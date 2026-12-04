@@ -50,6 +50,7 @@ const AGENT_NAMES: Record<LoginAgent, string> = {
   claude: "Claude Code",
   codex: "Codex",
   gemini: "Gemini CLI",
+  antigravity: "Antigravity",
   grok: "Grok",
   cursor: "Cursor",
   opencode: "OpenCode",

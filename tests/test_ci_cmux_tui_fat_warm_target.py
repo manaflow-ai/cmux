@@ -387,6 +387,18 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertNotEqual(self.pool_dir(RUNNER_NAME="cmux-runner-pool-e1c-0137-2"), str(self.disk))
         self.assertEqual(self.pool_dir(RUNNER_NAME="blacksmith-16vcpu-ubuntu-2404"), "")
 
+    def test_an_owned_server_slot_is_a_pool_runner_by_its_job_done_hook(self) -> None:
+        # Run 46640264235 (2026-12-01): the darwin leg on an owned server's pool-startup.sh slot that keeps
+        # HOME, was not recognized by name and rebuilt every workspace crate (65 min).
+        hook = "/usr/local/sbin/cmux-runner-job-done.sh"
+        self.assertEqual(self.pool_dir(RUNNER_NAME="owned-2-2"), "")
+        self.assertEqual(
+            self.pool_dir(RUNNER_NAME="owned-2-2", ACTIONS_RUNNER_HOOK_JOB_COMPLETED=hook),
+            f"{self.tmp}/home/.cache/cmux-next-ci/cmux-tui-fat-warm/owned-2-2/aarch64-apple-darwin",
+        )
+        self.assertEqual(self.pool_dir(RUNNER_NAME="../x", ACTIONS_RUNNER_HOOK_JOB_COMPLETED=hook), "")
+        self.assertEqual(self.pool_dir(RUNNER_NAME="owned-2-2", ACTIONS_RUNNER_HOOK_JOB_COMPLETED="/tmp/x.sh"), "")
+
     def test_a_recorded_pool_tree_is_a_hit_and_probes_as_one(self) -> None:
         self.assertEqual(self.warm("probe", self.STAMP).strip(), "miss")
         obj = self.build_once(self.STAMP)
@@ -428,6 +440,14 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertIn("pool host has", out)
         self.assertFalse(obj.exists())
         self.assertFalse((self.repo / "cmux-tui" / "target").exists())
+
+    def test_the_pool_free_floor_keeps_a_tree_on_a_host_with_38_gb_free(self) -> None:
+        # Job 140059291498: the darwin tree recorded 7.7 GB with 38.6 GB free on the host, and the
+        # 40 GiB floor removed it at once, so the leg never ran warm. The default sits below that.
+        script = WARM.read_text()
+        floor = re.search(r'MACHINE_CHANNEL_WARM_POOL_MIN_FREE_BYTES:-\$\(\((\d+) \* 1024 \* 1024 \* 1024\)\)', script)
+        self.assertIsNotNone(floor)
+        self.assertLess(int(floor.group(1)) * 1024**3, 38_627_414_016)
 
     def test_record_keeps_the_tree_for_later_readers_and_release_drops_it(self) -> None:
         # Job 140189679068: record removed the tree on a host short of disk, so the workspace
@@ -480,10 +500,47 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         out = self.warm("record", self.STAMP)
         self.assertIn("warm target: prune bound 450000 bytes", out)
 
+    def test_a_pool_restore_leaves_the_cargo_registry_a_directory(self) -> None:
+        # Entry v0-rust-cmux-tui-acpmux-tests-ad0a7f2f... held ~/.cargo/registry as a link into
+        # cmux-runner-pool-w4a-0079-2's tree; restored on another runner it dangled and cargo failed
+        # with "File exists (os error 17)" (jobs 140850174447, 140851740236, 2026-11-28).
+        registry = Path(self.env["CARGO_HOME"]) / "registry"
+        (registry / "cache" / "index" / "dep-1.0.crate").parent.mkdir(parents=True)
+        (registry / "cache" / "index" / "dep-1.0.crate").write_text("crate\n")
+        self.build_once(self.STAMP)
+        out = self.warm("restore", self.STAMP)
+        self.assertFalse(registry.is_symlink(), out)
+        self.assertTrue((registry / "cache" / "index" / "dep-1.0.crate").exists())
+        self.assertFalse((self.disk / "cargo-registry").exists())
+        self.assertEqual(os.readlink(self.repo / "cmux-tui" / "target"), str(self.disk / "target"))
+
+    def test_a_pool_restore_turns_a_link_an_earlier_job_left_back_into_a_directory(self) -> None:
+        registry = Path(self.env["CARGO_HOME"]) / "registry"
+        kept = self.disk / "cargo-registry" / "cache" / "index" / "dep-1.0.crate"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("crate\n")
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.symlink_to(self.disk / "cargo-registry")
+        out = self.warm("restore", self.STAMP)
+        self.assertIn("made a directory again", out)
+        self.assertFalse(registry.is_symlink())
+        self.assertTrue((registry / "cache" / "index" / "dep-1.0.crate").exists())
+        self.assertFalse((self.disk / "cargo-registry").exists())
+
+    def test_a_sticky_disk_restore_still_links_the_registry(self) -> None:
+        self.env["RUNNER_NAME"] = "blacksmith-16vcpu-ubuntu-2404"
+        (self.tmp / "bin" / "mountpoint").write_text("#!/bin/sh\nexit 0\n")
+        self.disk = self.tmp / "sticky"
+        self.disk.mkdir()
+        self.warm("restore", self.STAMP)
+        registry = Path(self.env["CARGO_HOME"]) / "registry"
+        self.assertEqual(os.readlink(registry), str(self.disk / "cargo-registry"))
+
     def test_workflow_routes_the_pool_darwin_leg_to_its_own_tree(self) -> None:
         locate = step("Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)")
         cond = str(locate["if"])
-        for part in ("startsWith(runner.name, 'cmux-runner-pool-')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
+        self.assertNotIn("cmux-runner-pool-", cond)  # the script decides: owned servers keep HOME too
+        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
             self.assertIn(part, cond)
         self.assertIn("pool-dir", str(locate["run"]))
         self.assertIn("probe", str(locate["run"]))

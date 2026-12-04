@@ -24,11 +24,20 @@ stand_down() {
 # variable does not exist (404, status 3), or the error (status 1). The status,
 # not the value, says unset, so no value can pass for a missing variable.
 var() {
-  local out
-  if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
-    tr -d '[:space:]' <<<"$out"; return 0
-  fi
-  if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
+  local out delay
+  local -a backoff
+  read -r -a backoff < <(printf '%s\n' "${WRITER_READ_BACKOFF_SECONDS:-5 15 30}")
+  for delay in "${backoff[@]}" ""; do
+    if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
+      tr -d '[:space:]' < <(printf '%s\n' "$out"); return 0
+    fi
+    if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
+    # A transient network error (a TLS handshake timeout on run 46222275131, 2026-11-29, refused a good build and
+    # left nightly-next stuck) is read again, bounded; an answer GitHub gave on purpose (401/403) is not.
+    if [ -z "$delay" ] || grep -qE "HTTP (401|403)" "$RUNNER_TEMP/var.err"; then break; fi
+    echo "::warning::reading $1 failed ($(tr '\n' ' ' < "$RUNNER_TEMP/var.err")); again in ${delay}s" >&2
+    sleep "$delay"
+  done
   tr '\n' ' ' < "$RUNNER_TEMP/var.err"; return 1
 }
 if [ "$TRACK" = nightly-next ]; then

@@ -27,6 +27,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         // in bench fc27ac4f) into the trip here, the main actor's queue, the setup pushes and the reply itself.
         if (message.body as? [String: Any])?["method"] as? String == "ready" {
             AgentPaneLaunchTimings.shared.mark("agent_pane.ready_received")
+            view?.model.pageStamps.mark("page_ready")
         }
         guard isTrusted(message) else {
             logger.error("agent pane message rejected as untrusted name=\(message.name, privacy: .public) url=\(message.frameInfo.request.url?.absoluteString ?? "", privacy: .public)")
@@ -54,6 +55,8 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             view.forwardFocusLoss(body["params"] as? [String: Any])
             view.flickerLog?.recordPage(body["params"] as? [String: Any], page: AgentPageFlickerLog.pageName(view),
                                         pid: view.flickerPid)
+            // A long frame is the page's thread running: app health holds its reload (`busy`).
+            if AgentPageFlickerLog.hasLongFrame(body["params"] as? [String: Any]) { view.page?.reportBusy() }
             return replyHandler(AgentPaneReply.success(), nil)
         }
         // Where a chat rests belongs to the chat, so it is answered here from the one store both

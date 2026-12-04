@@ -46,7 +46,7 @@ impl Hub {
     /// (`restart_resume.rs`). The shutdown ends or detaches agents only after `started` is set, so
     /// an end it caused reads this true. One read true may also have come on its own just before:
     /// that turn was cut too, and the next daemon continues it as this one would have.
-    pub(super) fn hands_off(&self, session: &Session) -> bool {
+    pub(crate) fn hands_off(&self, session: &Session) -> bool {
         let plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started && (!plan.end_agents || plan.keep.contains(&session.id))
     }
@@ -151,7 +151,7 @@ impl Hub {
     /// under (`start_retry.rs` `fail_unless_shutdown_settles`): that end is wholly before the
     /// shutdown began, or sees it. Returns the plan's `end_agents` and `keep`.
     fn start_shutdown(&self) -> (bool, std::collections::HashSet<String>) {
-        let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let _ends = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         let mut plan = self.shutdown_plan.lock().unwrap();
         plan.started = true;
         (plan.end_agents, plan.keep.clone())
@@ -198,11 +198,19 @@ impl Hub {
     pub(crate) async fn persist_for_handoff(self: Arc<Self>, deadline: tokio::time::Instant) {
         // Cancelling session cleanup may have dropped its metadata task handle. The blocking
         // index read still owns the sessions it will publish; include them before the fence.
+        let began = std::time::Instant::now();
         self.wait_store().await;
+        let store_wait = began.elapsed();
         let (metadata_done, metadata_saved) = tokio::sync::oneshot::channel::<()>();
         let store = {
             let hub = self.clone();
             tokio::task::spawn_blocking(move || {
+                let mut steps = Vec::with_capacity(6);
+                let mut at = std::time::Instant::now();
+                let mut lap = |name: &'static str| {
+                    steps.push((name, at.elapsed()));
+                    at = std::time::Instant::now();
+                };
                 for session in hub.sessions() {
                     // A cancelled async log loader can leave its blocking restore running.
                     // It may append recovered events and save metadata: join that chat's
@@ -218,21 +226,28 @@ impl Hub {
                 }
                 // Saving a changed title/repository also updates its ledger entry. Close
                 // that writer after these updates, while the store seals independently.
+                lap("chat metadata");
                 let _ = metadata_done.send(());
                 hub.store.seal();
                 if let Err(error) = hub.store.flush() {
                     tracing::warn!("store flush failed: {error}");
                 }
+                lap("store flush");
                 hub.outbox.compact();
+                lap("outbox compact");
                 flush_disk_writer();
+                lap("disk writer");
                 hub.peer_snapshots.flush_now();
+                lap("peer snapshots");
+                steps
             })
         };
         let ledger = {
             let hub = self.clone();
             async move {
                 let _ = metadata_saved.await;
-                tokio::task::spawn_blocking(move || {
+                let at = std::time::Instant::now();
+                let _ = tokio::task::spawn_blocking(move || {
                     let left = deadline.saturating_duration_since(tokio::time::Instant::now());
                     if !hub.ledger.close(left) {
                         tracing::warn!(
@@ -241,12 +256,14 @@ impl Hub {
                         hub.ledger.wait_closed();
                     }
                 })
-                .await
+                .await;
+                at.elapsed()
             }
         };
         // Every audit line was written at its event (`audit_log.rs`): this only joins the
         // thread's last sync, or a purge it is running, which holds the home lock until it ends.
         let audit = tokio::task::spawn_blocking(move || {
+            let at = std::time::Instant::now();
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if !self.audit.close(left) {
                 tracing::warn!(
@@ -254,8 +271,24 @@ impl Hub {
                 );
                 self.audit.wait_closed();
             }
+            at.elapsed()
         });
-        let _ = tokio::join!(store, ledger, audit);
+        let (store, ledger, audit) = tokio::join!(store, ledger, audit);
+        // Which writer held the home past the deadline: the next daemon waits on this lock.
+        if tokio::time::Instant::now() > deadline {
+            let mut phases = format!("store wait {} ms", store_wait.as_millis());
+            for (name, took) in store.unwrap_or_default() {
+                phases.push_str(&format!(", {name} {} ms", took.as_millis()));
+            }
+            if let Ok(took) = audit {
+                phases.push_str(&format!(", audit {} ms", took.as_millis()));
+            }
+            phases.push_str(&format!(", ledger {} ms", ledger.as_millis()));
+            tracing::warn!(
+                "persistence ran {} ms past the shutdown deadline: {phases}",
+                tokio::time::Instant::now().saturating_duration_since(deadline).as_millis()
+            );
+        }
     }
 
     /// Nothing this daemon does from here on reaches the log: the next daemon may read it before
@@ -312,6 +345,8 @@ impl Hub {
         self.wake_start_retries();
         // The log retention worker sees the shutdown begun and ends (`retention.rs`).
         self.retention_wake.notify_one();
+        // So does the lifecycle worker (`session_lifecycle.rs`).
+        self.lifecycle_wake.notify_one();
         // So does the cold archive's preview worker (`cold_archive.rs`).
         self.cold_wake.notify_one();
         // So does the cold segments' worker (`cold_segments.rs`).
@@ -329,7 +364,10 @@ impl Hub {
         // first, each stop yields, and the pass ends at its own budget, which each scan also
         // checks line by line; a chat left over, or whose scan was cut short, keeps only a
         // retry its journal held that the startup had not restored yet.
-        if !preserve_auto_resume {
+        // An update's handover (the app's version handoff included, `supervision::shutdown_cause`)
+        // keeps them for the next daemon as a restart does: settled here, a rate-limited chat's
+        // wait was gone for good (2026-12-02 07:47Z: 15 chats stranded for 21 h).
+        if !preserve_auto_resume && !crate::daemon::supervision::handing_over() {
             let budget = tokio::time::Instant::now() + RETRY_STOP_BUDGET;
             // A cold-archived chat holds no retry (`cold_archive.rs` archives none with a mark),
             // and a read of its log would bring it back.
@@ -411,7 +449,7 @@ impl Hub {
                 // next daemon that reads the log after it finds no cut turn. The shutdown's lock
                 // first, as `finish_turn` takes them.
                 let mut settled =
-                    self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+                    self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
                 let turn = s.turn.lock().unwrap_or_else(|e| e.into_inner()).take();
                 settled.extend(turn.map(|t| t.turn_id));
             }
@@ -462,7 +500,7 @@ impl Hub {
                 break;
             }
         }
-        let mut settled = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settled = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         for s in sessions {
             let ending = s.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
             let Some(turn) = ending else { continue };
@@ -478,7 +516,7 @@ impl Hub {
     /// its prompt future writes nothing more.
     fn settle_cancelled(&self, s: &Arc<Session>) {
         // The shutdown's lock first, as `finish_turn` takes them.
-        let mut settled = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settled = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         let Some(turn) = s.turn.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         settled.insert(turn.turn_id.clone());
         drop(settled);
@@ -487,7 +525,8 @@ impl Hub {
 
     /// The cancelled end Quit Everything gives a turn in progress (`settle_cancelled`).
     fn write_cancelled(&self, s: &Arc<Session>, turn: &TurnInfo) {
-        let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        let mut result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        Self::stamp_turn_harness(s, &mut result);
         self.end_trigger_background(s, &turn.turn_id);
         // Trigger results stay in the journal without moving the human-facing last turn.
         self.record_last_turn(s, &result);

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A small reply's latency behind a burst of list traffic on the same connection, and the
 //! fixture the reply size detector (`reply_size_tests.rs`) reads: a daemon with 2,000 chats of
 //! its own and 4,000 mirrored from two peers, whose whole list is about 30 MB, as one dogfood
@@ -476,6 +477,6 @@ async fn pane_reconnect_bench() {
 }
 
 // Declared here, not in `server/mod.rs`, which is over its size budget.
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "log_read_ack_bench_tests.rs"]
 mod log_read_ack_bench;

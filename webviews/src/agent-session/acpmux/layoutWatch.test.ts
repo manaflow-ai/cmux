@@ -416,7 +416,7 @@ test("each part that the watch reads on the default page is a class in that page
   const parts = ((watcher as Record<string, unknown>).NEW_TAB_SCREEN_PARTS as string[] | undefined) ?? [];
   expect(parts).toContain("nt-box");
   expect(parts).toContain("nt-field");
-  const blocks = ["NewTabScreen", "StageCards", "NowPlayingPlayer", "OpenTabsList", "ChatCards"];
+  const blocks = ["NewTabScreen", "StageCards", "NowPlayingPlayer", "ClosedList", "ChatCards"];
   const markup = [...blocks, "AllChatsList"]
     .map((file) => readFileSync(new URL(`./newtab/${file}.tsx`, import.meta.url), "utf8"))
     .join("\n");

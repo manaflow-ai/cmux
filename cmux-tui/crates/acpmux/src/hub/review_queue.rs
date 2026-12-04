@@ -137,6 +137,11 @@ impl Index {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether any chat's `gh` merged or closed the pull request at `url`.
+    pub(crate) fn pr_closed(&self, url: &str) -> bool {
+        self.lock().closed.contains(url)
+    }
+
     /// A `permission_request` (or `permission_reissued`) record of `session`.
     pub(crate) fn note_ask(&self, session: &str, msg: &Value, at: u64) {
         let Some(id) = msg.get("permissionId").and_then(Value::as_str) else { return };
@@ -548,7 +553,7 @@ fn pr_label(url: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
 

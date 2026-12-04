@@ -3,7 +3,7 @@
 // web/services/vms/images/agents.ts) with their models, and hides this Mac's own harness profiles
 // (claude-sr2, a folder's profile), which exist only here. Each is pickable whatever this Mac has: the
 // machine carries the binary, and what lets it run is a connection that serves Cloud (Settings > Cloud >
-// Models for Cloud, CloudModelsCard.tsx `cloudReadiness`), not this Mac's install or login. Claude and
+// Models), not this Mac's install or login. Claude and
 // Codex both run once their family is connected for Cloud; a send on one that is not gets the Set up
 // Cloud card (cloudSetup.ts, `cloud_setup_required`), whose buttons connect it and start the chat again.
 // Its last row opens Settings > Cloud, where the person sets up more ways to reach models on Cloud.
@@ -17,13 +17,19 @@ import type { ModelPickerProps } from "./modelPickerLayout";
 import { CLOUD_MACHINE_AGENTS } from "./harnessModes";
 import { postNative } from "./native";
 import { chatPlace, routeOnOwnCloud } from "./chatMachine";
+import type { CloudServed } from "./cloudServed";
+import { agentBrand } from "../shared/agentBrand";
 
 type Entry = ModelPickerProps["catalog"][number];
 
-/** True when the composer's chat starts on, or runs on, a Cloud machine. */
+/** True when the composer's chat starts on, or runs on, a Cloud machine, or Auto may start it there
+ *  (`cloudPicker`: Cloud and Auto share one picker, apart from This Mac's). */
 export function pickerOnCloud(snapshot: AcpmuxSnapshot): boolean {
   return (
-    snapshot.startsOnCloud === true || snapshot.summary?.hostKind === "cloud" || routeOnOwnCloud(chatPlace(snapshot))
+    snapshot.startsOnCloud === true ||
+    (snapshot.cloudPicker === true && (snapshot.summary?.turnCount ?? 0) === 0) ||
+    snapshot.summary?.hostKind === "cloud" ||
+    routeOnOwnCloud(chatPlace(snapshot))
   );
 }
 
@@ -36,6 +42,33 @@ export function cloudPickerEntries(entries: readonly Entry[]): Entry[] {
       const { notInstalled: _notInstalled, unavailable: _unavailable, ...rest } = entry;
       return { ...rest, pickable: true };
     });
+}
+
+/// The brands of the agents a Cloud machine carries (Claude, OpenAI for Codex, OpenCode, pi).
+const MACHINE_BRANDS: ReadonlySet<string> = new Set([...CLOUD_MACHINE_AGENTS].flatMap((id) => agentBrand(id) ?? []));
+
+/// The brand the picker draws and groups `entry` under: its icon's, then its family's, then its id's
+/// (AgentMark.tsx `knownMark`, quickModelMenuModel.ts `groupKey`).
+const brandOf = (entry: Entry) => [entry.icon, entry.family, entry.id].map(agentBrand).find(Boolean);
+
+/** The picker's entries on Cloud when the host says what Cloud serves (`cloud.readiness`, cloudServed.ts):
+ *  the machine's agents, the harnesses the host names, and other products' harnesses (they list as
+ *  "Runs on Cloud soon"). Never this Mac's own launch profiles of a machine agent (`claude-sr2`: icon
+ *  `claude`, a Claude Code launcher only this Mac has) or a folder's profile: drawn with the agent's mark,
+ *  they fold into its tab, and its account card listed them as accounts of the Cloud machine
+ *  (cmux#66503). */
+export function cloudServedEntries(entries: readonly Entry[], served: CloudServed): Entry[] {
+  const named = new Set([
+    ...(served.servedHarnesses ?? []),
+    ...(served.pendingHarnesses ?? []),
+    ...(served.unavailableEndpointHarnesses ?? []),
+  ]);
+  return entries.filter((entry) => {
+    if (entry.folder) return false;
+    if (CLOUD_MACHINE_AGENTS.has(entry.id.toLowerCase()) || named.has(entry.id)) return true;
+    const brand = brandOf(entry);
+    return !brand || !MACHINE_BRANDS.has(brand);
+  });
 }
 
 /** Opens Settings > Cloud: the app's Open Settings on its Cloud page (AgentPaneModel+Actions.swift

@@ -1,21 +1,40 @@
 // Settings > Updates: its own category with the updates rows and the Channels card, which draws
 // every channel's track from the host's `cmux.settings.channels.state` and no text of its own.
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, expect, test } from "bun:test";
 import { mockChannels, mockGoBack } from "./mockChannels";
 import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, run, settle } = await import("./testing");
+const { renderCard, renderPage, run, settle } = await import("./testing");
+const { useStore } = await import("./context");
+const { ChannelsCard } = await import("./components/ChannelsCard");
+
+function WithQuery({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
+}
+
+const renderChannels = (focus: string | null = null, options?: Parameters<typeof renderCard>[1]) =>
+  renderCard(
+    <WithQuery>
+      <ChannelsCard focus={focus} />
+    </WithQuery>,
+    options,
+  );
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="channels"]');
 
-test("Updates is its own category: the update rows, then the Channels card; General has neither", async () => {
+test("Updates is its own category with the update rows; General has neither; ChannelsCard renders standalone", async () => {
   const page = await renderPage({ path: "/settings/updates" });
   await settle();
   expect(page.container.querySelector('[data-row-key="updates.channel"]')).not.toBeNull();
-  expect(card(page.container)).not.toBeNull();
   page.unmount();
+  const standalone = await renderChannels(null);
+  expect(card(standalone.container)).not.toBeNull();
+  standalone.unmount();
   const general = await renderPage({ path: "/settings/general" });
   await settle();
   expect(general.container.querySelector('[data-row-key="updates.channel"]')).toBeNull();
@@ -24,7 +43,7 @@ test("Updates is its own category: the update rows, then the Channels card; Gene
 });
 
 test("one track per channel, the followed one marked, the installed build saying You Are Here", async () => {
-  const page = await renderPage({ path: "/settings/updates" });
+  const page = await renderChannels(null);
   await settle();
   const element = card(page.container)!;
   const tracks = [...element.querySelectorAll<HTMLElement>("[data-channel]")].map((node) => node.dataset.channel);
@@ -41,7 +60,7 @@ test("one track per channel, the followed one marked, the installed build saying
 });
 
 test("choosing another channel in the row above moves Following to it at once", async () => {
-  const page = await renderPage({ path: "/settings/updates" });
+  const page = await renderChannels(null);
   await settle();
   await run(() => page.store.set("updates.channel", "canary"));
   const followed = [...card(page.container)!.querySelectorAll("[data-channel-followed]")];
@@ -50,7 +69,7 @@ test("choosing another channel in the row above moves Following to it at once", 
 });
 
 test("each build shows its health and pull reason and links to its commit, PRs and the changes since yours", async () => {
-  const page = await renderPage({ path: "/settings/updates" });
+  const page = await renderChannels(null);
   await settle();
   const element = card(page.container)!;
   const pulled = element.querySelector<HTMLElement>('[data-channel-build="3421"]')!;
@@ -82,7 +101,7 @@ test("each build shows its health and pull reason and links to its commit, PRs a
 });
 
 test("a build with no canary verdict has no badge; a rated one keeps its badge", async () => {
-  const page = await renderPage({ path: "/settings/updates" });
+  const page = await renderChannels(null);
   await settle();
   const element = card(page.container)!;
   const unrated = element.querySelector<HTMLElement>('[data-channel-build="3422"]')!;
@@ -94,8 +113,7 @@ test("a build with no canary verdict has no badge; a rated one keeps its badge",
 });
 
 test("picking Nightly on a Dev build Nightly has not reached offers Go Back into the kept Nightly build", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channelSwitch = mockGoBack;
     },
@@ -121,7 +139,7 @@ test("picking Nightly on a Dev build Nightly has not reached offers Go Back into
 });
 
 test("every build but the installed and pulled ones has Switch, which asks the host for that build", async () => {
-  const page = await renderPage({ path: "/settings/updates" });
+  const page = await renderChannels(null);
   await settle();
   const dev = card(page.container)!.querySelector<HTMLElement>('[data-channel="dev"]')!;
   const switches = [...dev.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")];
@@ -135,8 +153,7 @@ test("every build but the installed and pulled ones has Switch, which asks the h
 });
 
 test("a host's refusal of a Switch shows on that build's row", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.switchRefusal = "That build is no longer offered for download.";
     },
@@ -150,8 +167,7 @@ test("a host's refusal of a Switch shows on that build's row", async () => {
 });
 
 test("an older host sends no switch flags: no build offers Switch", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = {
         ...mockChannels,
@@ -168,8 +184,7 @@ test("an older host sends no switch flags: no build offers Switch", async () => 
 });
 
 test("a host with no updater shows no Channels card", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = null;
     },
@@ -181,8 +196,7 @@ test("a host with no updater shows no Channels card", async () => {
 });
 
 test("the card names the app's acpmux daemon's build and whether it is up to date, as the host says", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = { ...mockChannels, daemon: { title: "acpmux daemon", value: "abc123 (restarting…)" } };
     },
@@ -193,8 +207,7 @@ test("the card names the app's acpmux daemon's build and whether it is up to dat
   expect(row.textContent).toContain("abc123 (restarting…)");
   page.unmount();
   // A host without a local daemon sends none, and the card has no such row.
-  const none = await renderPage({
-    path: "/settings/updates",
+  const none = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = { ...mockChannels, daemon: null };
     },
@@ -209,8 +222,7 @@ test("the card lists the machines that cannot update in place or failed to, in o
     "lofty-lemon-stoat runs a cmux too old to update in place. Its chats and terminals keep working; features newer than its cmux stay off there.",
     "Couldn't update build-box: Bootstrap failed: 125",
   ];
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = { ...mockChannels, machines: { title: "Other machines", lines } };
     },
@@ -222,8 +234,7 @@ test("the card lists the machines that cannot update in place or failed to, in o
   expect([...rows[0]!.querySelectorAll("[data-channel-machine]")].map((line) => line.textContent)).toEqual(lines);
   page.unmount();
   // None to list: no row.
-  const none = await renderPage({
-    path: "/settings/updates",
+  const none = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = { ...mockChannels, machines: null };
     },
@@ -234,8 +245,7 @@ test("the card lists the machines that cannot update in place or failed to, in o
 });
 
 test("a machine failing while the card shows joins its row at once, without a re-read", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = { ...mockChannels, machines: null };
     },
@@ -255,8 +265,7 @@ test("a machine too old to update in place has one Update button, which asks the
   const tooOld =
     "tidy-yellow-tern runs a cmux too old to update in place. Its chats and terminals keep working; features newer than its cmux stay off there.";
   const failed = "Couldn't update build-box: Bootstrap failed: 125";
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = {
         ...mockChannels,
@@ -295,8 +304,7 @@ test("a machine too old to update in place has one Update button, which asks the
 });
 
 test("an app that offers no Update button shows the lines only", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = {
         ...mockChannels,
@@ -318,18 +326,18 @@ test("Install an Earlier Nightly… opens the page at ?focus=channels[:N], which
     scrolled.push(this.dataset.card ?? this.tagName);
   };
   try {
-    const page = await renderPage({ path: "/settings/updates?focus=channels" });
+    const page = await renderChannels("channels");
     await settle();
     expect(card(page.container)).not.toBeNull();
     expect(scrolled).toContain("channels");
     page.unmount();
     scrolled.length = 0;
-    const again = await renderPage({ path: "/settings/updates?focus=channels:2" });
+    const again = await renderChannels("channels:2");
     await settle();
     expect(scrolled).toContain("channels");
     again.unmount();
     scrolled.length = 0;
-    const plain = await renderPage({ path: "/settings/updates" });
+    const plain = await renderChannels(null);
     await settle();
     expect(scrolled).not.toContain("channels");
     plain.unmount();
@@ -339,8 +347,7 @@ test("Install an Earlier Nightly… opens the page at ?focus=channels[:N], which
 });
 
 test("a switch's stages show on its row with a bar, every other button waits, and null clears it", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channelSwitch = mockGoBack;
     },
@@ -350,9 +357,11 @@ test("a switch's stages show on its row with a bar, every other button waits, an
   await settle();
   const element = card(page.container)!;
   const row = element.querySelector<HTMLElement>('[data-channel="nightly"] [data-channel-build="3422"]')!;
+  // A Switch waits in a disabled fieldset (ChannelsCard's SwitchWaits), which `disabled` on a button
+  // does not reflect.
   const enabled = () =>
     [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build], [data-channel-go-back]")].filter(
-      (button) => !button.disabled,
+      (button) => !button.matches(":disabled"),
     );
   expect(enabled().length).toBeGreaterThan(1);
   await run(() => page.provider.setSwitchProgress({ build: "3422", label: "Downloading… 42%", fraction: 0.42 }));
@@ -378,8 +387,7 @@ test("a switch's stages show on its row with a bar, every other button waits, an
 });
 
 test("a Go Back's stages show on the way back's row, not the kept build's Switch", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channelSwitch = mockGoBack;
     },
@@ -397,8 +405,7 @@ test("a Go Back's stages show on the way back's row, not the kept build's Switch
 });
 
 test("a card opened mid-switch shows the read's progress", async () => {
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.channels = { ...mockChannels, progress: { build: "3420", label: "Restarting…", fraction: null } };
     },
@@ -410,15 +417,16 @@ test("a card opened mid-switch shows the read's progress", async () => {
   expect(running[0]!.closest<HTMLElement>("[data-channel]")?.dataset.channel).toBe("nightly");
   expect(running[0]!.querySelector("[data-channel-switch-build]")?.textContent).toBe("Restarting…");
   expect(
-    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((button) => button.disabled),
+    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((button) =>
+      button.matches(":disabled"),
+    ),
   ).toBe(true);
   page.unmount();
 });
 
 test("a click shows busy at once, on the clicked row, before the host's first stage", async () => {
   let release!: () => void;
-  const page = await renderPage({
-    path: "/settings/updates",
+  const page = await renderChannels(null, {
     setup: (provider) => {
       provider.switchHold = new Promise<void>((resolve) => (release = resolve));
       provider.switchRefusal = "The download failed its signature check.";
@@ -435,7 +443,9 @@ test("a click shows busy at once, on the clicked row, before the host's first st
   expect(button.querySelector(".cv-spinner")).not.toBeNull();
   expect(button.textContent).toBe("Switch");
   expect(
-    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((other) => other.disabled),
+    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((other) =>
+      other.matches(":disabled"),
+    ),
   ).toBe(true);
   await run(() => page.provider.setSwitchProgress({ build: "3422", label: "Downloading… 7%", fraction: 0.07 }));
   expect(button.textContent).toBe("Downloading… 7%");
@@ -446,6 +456,6 @@ test("a click shows busy at once, on the clicked row, before the host's first st
   await settle();
   expect(row.dataset.running).toBeUndefined();
   expect(row.querySelector(".row-error")?.textContent).toBe("The download failed its signature check.");
-  expect(button.disabled).toBe(false);
+  expect(button.matches(":disabled")).toBe(false);
   page.unmount();
 });

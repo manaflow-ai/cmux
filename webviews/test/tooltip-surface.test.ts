@@ -31,7 +31,7 @@ await requireBrowserLane("tooltip-surface.test.ts", async () => {
     `import { installTooltips } from ${JSON.stringify(path.join(source, "ui/titleTooltips.ts"))};
      (window as unknown as { install: () => void }).install = () => void installTooltips(document);`,
   );
-  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0].text();
   fs.rmSync(path.dirname(entry), { recursive: true, force: true });

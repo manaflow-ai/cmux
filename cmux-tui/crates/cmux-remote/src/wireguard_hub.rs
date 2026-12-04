@@ -36,8 +36,8 @@ use crate::admin::verify_unix_peer_owner;
 pub use crate::provider::HubClientToken;
 use crate::provider::socks::{
     self, COMMAND_CONNECT, REPLY_ADDRESS_TYPE_NOT_SUPPORTED, REPLY_COMMAND_NOT_SUPPORTED,
-    REPLY_CONNECTION_REFUSED, REPLY_GENERAL_FAILURE, REPLY_NETWORK_UNREACHABLE, REPLY_NOT_ALLOWED,
-    REPLY_SUCCEEDED, Target,
+    REPLY_CONNECTION_REFUSED, REPLY_GENERAL_FAILURE, REPLY_HOST_UNREACHABLE,
+    REPLY_NETWORK_UNREACHABLE, REPLY_NOT_ALLOWED, REPLY_SUCCEEDED, REPLY_TTL_EXPIRED, Target,
 };
 use crate::unix_socket::{OwnedUnixListener, UnixSocketCleanup, UnixSocketError};
 
@@ -47,6 +47,16 @@ const MAX_HUB_CONNECTIONS: usize = 256;
 /// A client that opens the socket must finish the SOCKS exchange within this
 /// bound or it is dropped, so a stuck peer cannot pin a connection slot.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The hub's own bound on one tunneled TCP connect. It sits under ssh's
+/// `ConnectTimeout` (10 s, `carrier/ssh.rs`), which covers this connect plus
+/// the ssh banner when `cmux wg dial` is the `ProxyCommand`: past this bound
+/// the hub answers with why ([`connect_timeout_reply`]) while ssh is still
+/// listening, instead of ssh giving up first with only "Connection timed out
+/// during banner exchange".
+pub(crate) const HUB_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// A WireGuard session older than this cannot carry data (boringtun's
+/// `REJECT_AFTER_TIME`): a handshake that long ago is no handshake now.
+const SESSION_LIFETIME: Duration = Duration::from_secs(180);
 
 #[derive(Debug)]
 pub enum HubError {
@@ -196,7 +206,7 @@ pub async fn serve_wireguard_hub(
                     let token = token.clone();
                     connections.spawn(async move {
                         let _permit = permit;
-                        let _ = serve_connection(net, stream, token.as_ref()).await;
+                        let _ = serve_connection(net, stream, token.as_ref(), HUB_CONNECT_TIMEOUT).await;
                     });
                 }
             }
@@ -215,6 +225,7 @@ async fn serve_connection(
     net: Arc<WgNet>,
     mut stream: UnixStream,
     token: Option<&HubClientToken>,
+    connect_timeout: Duration,
 ) -> Result<(), socks::SocksError> {
     let greeted = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
         let greeting =
@@ -251,7 +262,15 @@ async fn serve_connection(
     // a hub slot; cancel here instead of waiting out the TCP SYN timeout.
     let mut premature = [0; 1];
     let connected = tokio::select! {
-        result = net.connect(target) => result,
+        result = tokio::time::timeout(connect_timeout, net.connect(target)) => match result {
+            Ok(result) => result,
+            Err(_) => {
+                let last_handshake = net.time_since_last_handshake().await.ok().flatten();
+                socks::server_reply(&mut stream, connect_timeout_reply(last_handshake), None)
+                    .await?;
+                return Ok(());
+            }
+        },
         read = stream.read(&mut premature) => {
             if read? != 0 {
                 return Err(socks::SocksError::Protocol("data before CONNECT succeeded".into()));
@@ -269,6 +288,20 @@ async fn serve_connection(
     socks::server_reply(&mut stream, REPLY_SUCCEEDED, Some(tunneled.local_addr())).await?;
     let _ = tokio::io::copy_bidirectional(&mut stream, &mut tunneled).await;
     Ok(())
+}
+
+/// The reply to a connect that did not finish within [`HUB_CONNECT_TIMEOUT`],
+/// split by whether the tunnel itself is up: with no live WireGuard session
+/// to the VM (never a handshake, or the last one past [`SESSION_LIFETIME`])
+/// it is `host unreachable` (`cmux wg dial` says "no WireGuard handshake with
+/// the VM"); with one, the VM's TCP stack did not answer the SYN, which is
+/// `TTL expired` ("TCP connect timed out after the WireGuard handshake"). A
+/// refused connect is `connection refused` ([`reply_for`]).
+pub(crate) fn connect_timeout_reply(last_handshake: Option<Duration>) -> u8 {
+    match last_handshake {
+        Some(age) if age < SESSION_LIFETIME => REPLY_TTL_EXPIRED,
+        _ => REPLY_HOST_UNREACHABLE,
+    }
 }
 
 fn reply_for(error: &WgError) -> u8 {

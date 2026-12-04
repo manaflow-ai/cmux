@@ -6,11 +6,13 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -147,19 +149,19 @@ async function press(field: HTMLElement, key: string) {
 
 test("a `/` at the start lists every command, cmux's own and the harness's built-ins included", async () => {
   await composer(chat(), "/");
-  expect(names()).toEqual(["/model", "/compact", "/review-pr", "/release"]);
-  // With no match there, the empty state, as before.
+  // The skills first, A to Z, then every other command in its own order (#65999, skillsFirst).
+  expect(names()).toEqual(["/release", "/review-pr", "/model", "/compact"]);
+  // With no match there, no menu: it opens only on a match, as the New Tab's (#65999).
   await composer(chat(), "/zzz");
-  expect(menu()).not.toBeNull();
-  expect(names()).toEqual([]);
+  expect(menu()).toBeNull();
 });
 
 test("mid-prompt the menu lists only skills and prompts, and opens only on a match", async () => {
   const { field } = await composer(chat(), "fix it /");
-  expect(names()).toEqual(["/review-pr", "/release"]);
+  expect(names()).toEqual(["/release", "/review-pr"]);
   expect(field.getAttribute("aria-activedescendant")).toBe("acpmux-slash-0");
   await composer(chat(), "fix it /re");
-  expect(names()).toEqual(["/review-pr", "/release"]);
+  expect(names()).toEqual(["/release", "/review-pr"]);
   // cmux's own command and the built-in run only from the start: nothing to offer, no menu.
   await composer(chat(), "fix it /mod");
   expect(menu()).toBeNull();
@@ -180,7 +182,7 @@ test("an input method's text opens the menu once it is committed, not while it c
   await act(async () => {
     editor.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true, data: "/re" }));
   });
-  expect(names()).toEqual(["/review-pr", "/release"]);
+  expect(names()).toEqual(["/release", "/review-pr"]);
 });
 
 test("a `/` inside a word, a path or a URL opens nothing", async () => {
@@ -195,11 +197,11 @@ test("a `/` inside a word, a path or a URL opens nothing", async () => {
 test("Return writes the pick in place, keeps the text around it, and one undo takes it back", async () => {
   const { field, prompt } = await composer(chat(), "fix the build then /re it");
   await act(async () => prompt.setCaret("fix the build then /re".length));
-  expect(names()).toEqual(["/review-pr", "/release"]);
+  expect(names()).toEqual(["/release", "/review-pr"]);
   await press(field, "Enter");
   expect(menu()).toBeNull();
-  expect(prompt.plainText()).toBe("fix the build then /review-pr it");
-  expect(prompt.caret()).toBe("fix the build then /review-pr ".length);
+  expect(prompt.plainText()).toBe("fix the build then /release it");
+  expect(prompt.caret()).toBe("fix the build then /release ".length);
   await act(async () => prompt.undo());
   expect(prompt.plainText()).toBe("fix the build then /re it");
 });
@@ -270,8 +272,8 @@ test("where a command shares a Codex skill's name, the first word goes as the sk
     return { ...snapshot, commands: [{ name: "emil-color", description: "", source: "agent" }, ...snapshot.commands!] };
   };
   const picked = await composer(both(), "/emil-c");
+  // The skill's row comes first (#65999, skillsFirst), the command's second.
   expect(names()).toEqual(["/emil-color", "/emil-color"]);
-  await press(picked.field, "ArrowDown");
   await press(picked.field, "Enter");
   expect(picked.prompt.plainText()).toBe("/emil-color ");
   await press(picked.field, "Enter");

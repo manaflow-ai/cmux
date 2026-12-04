@@ -1177,7 +1177,94 @@ test("acpmux's turn cap notice and inbox digest draw as acpmux's message, never 
     ["inbox_digest", "3 messages waited: 1 block, 2 FYIs"],
   ] as const) {
     const prompt = incomingPrompt(text, { _meta: { provenance: { kind } } });
-    expect(prompt).toEqual({ kind: "message", message: { name: "acpmux", text, raw: text } });
+    expect(prompt).toEqual({ kind: "message", message: { name: "acpmux", text, raw: text, tooling: true } });
     expect(incomingPrompt(text, {})).toBeUndefined();
   }
+});
+
+// acpmux marks a line Claude Code wrote into a turn with its `origin.kind` (adopt_replay.rs
+// `LineOrigin`, `_meta.lineOrigin`): the mark decides, never the text. Leo, 2026-11-24: "we can
+// indeed treat them as tool calls, even though they're bursted at the end/start of turns".
+test("a line marked a task notification is its summary, by the mark, whatever its client", () => {
+  const marked = (client: string) => ({ client, _meta: { lineOrigin: "task-notification" } });
+  const note =
+    "<task-notification><task-id>a1</task-id><status>completed</status><summary>Agent done</summary></task-notification>";
+  for (const client of ["adopt", "watch", "acpmux"])
+    expect(incomingPrompt(note, marked(client))).toEqual({
+      kind: "notice",
+      text: "Agent done",
+      lineOrigin: "task-notification",
+    });
+  // Text after the envelope does not make it the person's prompt: the mark says whose it is.
+  expect(incomingPrompt(`${note}\nNow ship it`, marked("adopt"))).toEqual({
+    kind: "notice",
+    text: "Agent done",
+    lineOrigin: "task-notification",
+  });
+  // Words in no envelope still read as the notification's line.
+  expect(incomingPrompt("Background command finished", marked("adopt"))).toEqual({
+    kind: "notice",
+    text: "Background command finished",
+    lineOrigin: "task-notification",
+  });
+  expect(incomingPrompt("<system-reminder>r</system-reminder>", marked("adopt"))).toEqual({ kind: "hidden" });
+});
+
+test("a line marked a peer's is that session's message, by the mark", () => {
+  const peer = { client: "adopt", _meta: { lineOrigin: "peer" } };
+  const text =
+    'Another Claude session sent a message:\n<cross-session-message from="s2" name="coord">Merged #1</cross-session-message>';
+  expect(incomingPrompt(text, peer)).toEqual({
+    kind: "message",
+    message: { name: "coord", text: "Merged #1", lineOrigin: "peer", raw: text },
+  });
+  expect(incomingPrompt("plain words", peer)).toMatchObject({
+    kind: "message",
+    message: { text: "plain words", lineOrigin: "peer" },
+  });
+});
+
+test("an unmarked or person-marked line keeps the text rules; an unknown mark is ignored", () => {
+  const note = "<task-notification><summary>Build finished</summary></task-notification>";
+  expect(incomingPrompt(note, { client: "adopt" })).toEqual({ kind: "notice", text: "Build finished" });
+  expect(incomingPrompt("Fix the grid", { client: "adopt", _meta: { lineOrigin: "person" } })).toBeUndefined();
+  expect(incomingPrompt("Fix the grid", { client: "adopt", _meta: { lineOrigin: "channel" } })).toBeUndefined();
+});
+
+// Leo, 2026-11-29: "people can label other messages as under hte tool call paradigm aka not looking
+// like a user message". A prompt tooling labeled `tooling: true`, naming no sender, is
+// tooling's line; an unlabeled prompt keeps the person's bubble, and a kind behind a switch stays its own.
+test("a prompt tooling labeled with a kind of its own draws as a tooling line, not the person's bubble", () => {
+  const text = "Nightly build 4910f9a0 is green.";
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "build_watch", tooling: true } } })).toEqual({
+    kind: "message",
+    message: { name: "acpmux", text, raw: text, tooling: true },
+  });
+  const surge = "Held during a message surge: 3 message(s) in 2 thread(s) need you.";
+  expect(incomingPrompt(surge, { _meta: { provenance: { kind: "surge_digest", digestId: "d" } } })).toEqual({
+    kind: "message",
+    message: { name: "acpmux", text: surge, raw: surge, tooling: true },
+  });
+  // No label, no sender: the person's prompt, as before; a kind behind its switch keeps its reading.
+  expect(incomingPrompt(text, {})).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { origin: { actor: "person" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "build_watch" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "user" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "subagent_resume" } } })?.kind).not.toBe("message");
+});
+
+test("a sender whose harness has no mark draws its model's maker's logo, never a guess from its name", async () => {
+  const { modelMark, senderMarkHarness } = await import("./incomingMessageCardModel");
+  // Leo, 2026-11-30, on received lines with the generic sparkle: "we might want to just show the model logo icon instead".
+  expect(modelMark("claude-opus-5-5")).toBe("claude");
+  expect(modelMark("Opus 5.5")).toBe("claude");
+  expect(modelMark("gpt-6.1-sol")).toBe("openai");
+  expect(modelMark("gemini-3-pro")).toBe("gemini");
+  expect(modelMark("openrouter/x-ai/grok-5")).toBe("grok");
+  expect(modelMark("mystery-model")).toBeUndefined();
+  expect(modelMark(undefined)).toBeUndefined();
+  expect(senderMarkHarness("codex", "claude-opus-5-5")).toBe("codex");
+  expect(senderMarkHarness(undefined, "claude-opus-5-5")).toBe("claude");
+  expect(senderMarkHarness("some-custom", "gpt-6")).toBe("openai");
+  expect(senderMarkHarness(undefined, undefined)).toBeUndefined();
 });

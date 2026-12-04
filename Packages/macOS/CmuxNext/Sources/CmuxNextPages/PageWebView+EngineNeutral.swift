@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextBrowserCore
 import Foundation
 import WebKit
@@ -217,5 +218,14 @@ private final class PageMessageRelay: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let view, message.webView === view.webKitView, message.frameInfo.isMainFrame else { return }
         handler(message.body)
+    }
+}
+
+extension PageWebView: ClearAreaPicturing {
+    /// ``clearAreaSnapshot()`` as a `CGImage` (the sidebar's Updated card keeps it for the next launch).
+    public func clearAreaPicture() async -> CGImage? {
+        guard let image = await clearAreaSnapshot() else { return nil }
+        var rect = NSRect(origin: .zero, size: image.size)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 }

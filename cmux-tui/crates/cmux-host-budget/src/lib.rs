@@ -16,8 +16,9 @@
 //!   `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical; Linux
 //!   `/proc/pressure/memory` `some avg10` at or above `psi_some_avg10` is warn);
 //! - available RAM is under `min_available_ram_fraction` of the total;
-//! - swap grows faster than `swap_growth_mb_per_min` (pages swapped out: macOS
-//!   `vm_stat` Swapouts, Linux `/proc/vmstat` pswpout).
+//! - swap grows faster than `swap_growth_mb_per_min`: the rise of swap in use (Linux
+//!   `/proc/meminfo` SwapTotal - SwapFree, macOS `vm.swapusage` used), never below 0; the
+//!   swap-out counter (`vm_stat` Swapouts, `/proc/vmstat` pswpout) only where that is unread.
 //!
 //! The formula's defaults are built in. An optional file, `$ACPMUX_HOST_BUDGET`
 //! or else `~/.config/cmux/host-budget.json` (`cmux-next` on macOS), overrides them: `{"enforce",
@@ -194,8 +195,14 @@ pub struct Sample {
     /// Linux `/proc/pressure/memory` `some avg10`.
     pub psi_some_avg10: Option<f64>,
     pub available_ram_fraction: Option<f64>,
-    /// Bytes swapped out since boot.
+    /// Bytes swapped out since boot (swap traffic, not growth: a host paging out and back in
+    /// counts both ways). Used for the rate only where [`Sample::swap_used_bytes`] is unread.
     pub swapout_bytes: Option<u64>,
+    /// Swap in use now (Linux `SwapTotal - SwapFree`, macOS `vm.swapusage` used). Its rise
+    /// between samples is the swap growth the budget judges: 2026-12-01 03:23Z a 48-core dedicated host swapped
+    /// out 597 MB in 20 s (1790 MB/min by `pswpout`) while swap in use fell 779 -> 715 MB, and
+    /// the swap-out rate made every placer read its memory "saturated" with 78.6% RAM free.
+    pub swap_used_bytes: Option<u64>,
     // RFD 0072 signals. Read, never judged: `evaluate` ignores them.
     /// The share of all CPUs busy since the last sample (0..1); none on the first.
     pub cpu_busy: Option<f64>,
@@ -236,6 +243,20 @@ pub struct Verdict {
     pub available_ram_fraction: Option<f64>,
     /// `None` until two samples at least `sample_seconds` apart.
     pub swap_mb_per_min: Option<f64>,
+    /// The share of all CPUs busy since the last sample, in percent (one decimal);
+    /// none on the first sample or where the platform has no reading. Read, never
+    /// judged: nothing here puts it in `over`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<f64>,
+    /// The time-weighted p50 (nearest rank) of `cpu_busy_pct` over the meter's
+    /// ring of its own samples (ten minutes), the way
+    /// host_budget.py's cpu-ring reads it: lane-place's measured lane cap needs it
+    /// (`measured_lane_cap`). None until the ring covers a minute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_p50_pct: Option<f64>,
+    /// The seconds the ring behind `cpu_p50_pct` covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_window_s: Option<f64>,
     /// Why it is over budget, one phrase each; empty when within it.
     pub over: Vec<String>,
     pub ok: bool,
@@ -300,12 +321,20 @@ pub fn evaluate(
             .available_ram_fraction
             .map(|a| (a * 1000.0).round() / 1000.0),
         swap_mb_per_min: swap_mb_per_min.map(|r| r.round()),
+        cpu_busy_pct: sample.cpu_busy.and_then(busy_pct),
+        cpu_p50_pct: None,
+        cpu_window_s: None,
         over,
         ok,
         warning,
         enforce: budget.enforce,
         formula: f.clone(),
     }
+}
+
+/// A busy share (0..1) as a percent with one decimal; none when it is not a share.
+pub fn busy_pct(share: f64) -> Option<f64> {
+    (share.is_finite() && (0.0..=1.0).contains(&share)).then(|| (share * 1000.0).round() / 10.0)
 }
 
 /// The word for a memory-pressure level as macOS numbers it
@@ -386,13 +415,17 @@ pub use meter::{Meter, SAMPLE_WAIT};
 mod probe;
 pub use probe::{
     HostProbe, Reclaim, cpu_busy, owner_idle_seconds, parse_loadavg, parse_meminfo_available,
-    parse_meminfo_swap_used, parse_proc_stat_cpu, parse_psi_avg60, parse_psi_some_avg10,
-    parse_thermal_millic_max, parse_vmstat_oom_kill, parse_vmstat_pswpout, parse_vmstat_reclaim,
-    performance_cores, thermal_pressure_word,
+    parse_meminfo_swap_used, parse_meminfo_swap_used_bytes, parse_proc_stat_cpu, parse_psi_avg60,
+    parse_psi_some_avg10, parse_thermal_millic_max, parse_vmstat_oom_kill, parse_vmstat_pswpout,
+    parse_vmstat_reclaim, performance_cores, thermal_pressure_word,
 };
 
 // Timer lateness, the interactive-speed signal (RFD 0072): a thread, and the pure window.
 pub mod lateness;
+
+// Memory stall shaped as PSI from `/proc/vmstat` where PSI is off (RFD 0182 B1): a thread,
+// and the pure averages.
+pub mod mem_stall;
 
 // The level the app shows, which does not flicker, and a verdict judged again
 // with a newer memory pressure.
@@ -427,6 +460,9 @@ pub mod reserve;
 // The JSON calls the app's C ABI makes, and that C ABI (`include/cmux_host_budget_ffi.h`).
 pub mod ffi;
 pub mod json;
+
+// One gauge per pressure the verdict carries (RFD 0182 B10), for the app's one gauge component.
+pub mod gauges;
 
 #[cfg(test)]
 mod tests;

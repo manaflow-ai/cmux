@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -47,6 +47,15 @@ class PublishedInTests(unittest.TestCase):
         # Served, then replaced past the feed's two items: shipped, at an unknown time.
         self.assertEqual(module.shipped_at(self.FEED, "4560000000001"), "")
 
+    def test_read_feed_sends_its_own_user_agent(self):
+        # Python's default user agent gets 403 from the files-next CDN (run 46363374454).
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"<rss/>"
+        with patch.object(module.urllib.request, "urlopen", return_value=response) as urlopen:
+            self.assertEqual(module.read_feed("https://feed/appcast-arm64.xml"), "<rss/>")
+        request = urlopen.call_args.args[0]
+        self.assertNotIn("Python-urllib", request.get_header("User-agent") or "Python-urllib")
+
     def test_main_skips_a_build_the_feed_does_not_serve(self):
         with patch.object(module, "read_feed", return_value=self.FEED), \
                 patch.object(module, "git_subjects") as subjects, \
@@ -55,6 +64,18 @@ class PublishedInTests(unittest.TestCase):
                                            "--feed", "https://feed/appcast-arm64.xml", "--build", "4580000000001"]):
             self.assertEqual(module.main(), 0)
         subjects.assert_not_called()
+
+    def test_main_stops_starting_prs_past_its_budget(self):
+        # Tail run 46363374454 held its run 42 min for 40 PRs: past --budget no new PR starts, and the PRs left are named.
+        clock = iter([0.0, 1.0, 999.0, 999.0])
+        with patch.object(module, "git_subjects", return_value=["a (#1)", "b (#2)", "c (#3)"]), \
+                patch.object(module, "existing_comments", return_value=({}, set())), \
+                patch.object(module, "publish", return_value="written") as publish, \
+                patch.object(module.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(sys, "argv", ["x", "--repo", "o/r", "--since", "a" * 40, "--head", "b" * 40,
+                                           "--name", "NIGHTLY 1", "--url", "https://x/n", "--budget", "60"]):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual([call.args[1] for call in publish.call_args_list], [1])
 
     def test_publication_lines_preserved_in_shared_status(self):
         nightly = module.build_line("nightly-next 2026101901", "https://x/n", "a" * 40)

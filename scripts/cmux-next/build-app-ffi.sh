@@ -21,7 +21,7 @@
 # libraries rustc names for it, and -dead_strip. dsymutil keeps the symbol
 # names in the xcframework's dSYM before the library is stripped of them.
 #
-# Usage: build-app-ffi.sh [--list-exports]
+# Usage: build-app-ffi.sh [--list-exports | --list-headers]
 # Environment:
 #   CMUX_APP_FFI_ARCHS  macOS architectures, arm64 and/or x86_64 (default: host)
 #   CMUX_APP_FFI_OUT    output directory (default: cmux-tui/target/cmux-app-ffi)
@@ -53,6 +53,7 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
             "$crates/cmux-app-ffi/include/cmux_files_lister.h:CCmuxFilesListerFFI"
             "$crates/cmux-app-ffi/include/cmux_system_calendar.h:CCmuxSystemCalendarFFI"
             "$crates/cmux-app-ffi/include/cmux_settings.h:CCmuxSettingsFFI"
+            "$crates/cmux-app-ffi/include/cmux_updater.h:CCmuxUpdaterFFI"
             "$crates/cmux-app-ffi/include/cmux_home.h:CCmuxHomeFFI"
             "$crates/cmux-app-ffi/include/cmux_interactivity.h:CCmuxInteractivityFFI"
             "$crates/cmux-launch-shell/include/cmux_launch_shell.h:CCmuxLaunchShellFFI"
@@ -67,9 +68,11 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
             "$crates/cmux-keymap/include/cmux_keymap.h:CCmuxKeymapFFI"
             "$crates/cmux-launch-image/include/cmux_launch_image.h:CCmuxLaunchImageFFI"
             "$crates/cmux-pane-pictures/include/cmux_pane_pictures.h:CCmuxPanePicturesFFI"
+            "$crates/cmux-design-core/include/cmux_design.h:CCmuxDesignFFI"
             "$crates/cmux-chat-markdown/include/cmux_chat_markdown.h:CCmuxChatMarkdownFFI"
             "$crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h:CCmuxAcpmuxRemoteWireFFI"
             "$crates/cmux-screenshots/include/cmux_screenshots.h:CCmuxScreenshotsFFI"
+            "$crates/cmux-screen-stream/include/cmux_screen_stream.h:CCmuxScreenStreamFFI"
             "$crates/cmux-sdk-ffi/include/cmux_sdk_ffi.h:CCmuxSdkFFI"
             "$crates/cmux-terminal-prediction/include/cmux_terminal_prediction.h:CCmuxTerminalPredictionFFI"
             "$crates/cmux-update-prewarm-core/include/cmux_update_prewarm.h:CCmuxUpdatePrewarmFFI"
@@ -83,6 +86,11 @@ list_exports() {
 }
 if [[ "${1:-}" == --list-exports ]]; then
   list_exports
+  exit
+fi
+# HEADER:MODULE per line, for the Linux parity check's header comparison.
+if [[ "${1:-}" == --list-headers ]]; then
+  printf '%s\n' "${headers_in[@]}"
   exit
 fi
 
@@ -103,7 +111,7 @@ for arch in ${CMUX_APP_FFI_ARCHS:-$(uname -m)}; do
 done
 installed="$(cd "$crate_dir" && rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -Fxq "$target" <<<"$installed" || { echo "error: Rust target $target is not installed" >&2; exit 1; }
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || { echo "error: Rust target $target is not installed" >&2; exit 1; }
 done
 
 export CARGO_TARGET_DIR="$out_root/cargo"
@@ -175,8 +183,23 @@ for target in "${targets[@]}"; do
   # --print native-static-libs: the system libraries and frameworks the static
   # library needs, which the dylib's own link names (the app's link did before).
   # Cargo replays the note from its cache when nothing rebuilds.
-  (cd "$crate_dir" && cargo rustc --lib --locked --release --target "$target" -- --print native-static-libs) 2>&1 \
-    | tee "$work/$target.cargo.log" >&2
+  build_slice() {
+    (cd "$crate_dir" && cargo rustc --lib --locked --release --target "$target" -- --print native-static-libs) 2>&1 \
+      | tee "$work/$target.cargo.log" >&2
+  }
+  if ! build_slice; then
+    # A kept directory is one per Mac, shared by every runner on it. Every app FFI release
+    # from 07:33Z to 10:53Z on 2026-11-27 failed there on four Macs with
+    # `error[E0463]: can't find crate for cmux_embed_macros` (runs 45966494059, 45978120624,
+    # 45983215588, 45985112967; no input or toolchain change since the green 45959223747),
+    # so the FFI pin sat 336 min behind. A release never fails for want of a warm cache:
+    # build cold in the job's own directory, as before the kept one.
+    [[ "$CARGO_TARGET_DIR" != "$out_root/cargo" ]] || exit 1
+    echo "warning: the build in the kept cargo target directory $CARGO_TARGET_DIR failed; building cold in $out_root/cargo" >&2
+    echo "::warning title=app FFI kept target::the build in $CARGO_TARGET_DIR failed for $target; this release builds cold" >&2
+    export CARGO_TARGET_DIR="$out_root/cargo"
+    build_slice
+  fi
   native="$(sed -n 's/^note: native-static-libs: //p' "$work/$target.cargo.log" | tail -n 1)"
   [[ -n "$native" ]] || { echo "error: cargo printed no native-static-libs for $target" >&2; exit 1; }
   # clang links libSystem itself (-lSystem, -lc and -lm are in it).

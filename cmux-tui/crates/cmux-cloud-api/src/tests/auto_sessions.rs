@@ -387,6 +387,7 @@ fn no_sign_in_sends_nothing_and_a_refused_one_is_reported() {
     run(async {
         let error = cloud.get(CHAT).await.unwrap_err();
         assert!(error.is_transport(), "{error}");
+        assert_eq!(error.sign_in_problem(), Some("Not signed in to cmux"), "{error}");
         assert!(seen.lock().unwrap().is_empty());
 
         lent.signed_out.store(false, Ordering::SeqCst);

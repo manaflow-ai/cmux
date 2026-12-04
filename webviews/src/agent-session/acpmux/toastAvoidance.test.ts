@@ -173,8 +173,30 @@ describe("toast avoidance", () => {
   test("the page's handshake resends the toast box once the host answers", () => {
     const app = readFileSync(join(import.meta.dir, "pane/paneSnapshot.ts"), "utf8");
     expect(app).toMatch(
-      />\("ready", reconnect \? \{ reconnect \} : \{\}\)\s*(\/\/[^\n]*\s*)?\.finally\(resendToastAvoidance\)/,
+      />\("ready", asksReconnect \? \{ reconnect: true \} : \{\}\)\s*(\/\/[^\n]*\s*)?\.finally\(resendToastAvoidance\)/,
     );
+  });
+
+  test("a parked (inert) dock or element never reports an avoid box", () => {
+    const { document, dock, place } = page();
+    place("form.acpmux-composer", { left: 20, top: 500, width: 434, height: 222 });
+    expect(bottomStackBox(dock)).toEqual({ left: 20, top: 500, right: 454, bottom: 722 });
+    // Parked directly on the dock (PaneBody.tsx `inert={parked || undefined}`).
+    dock.setAttribute("inert", "");
+    expect(bottomStackBox(dock)).toBeUndefined();
+    expect(elementBox(document.querySelector("form.acpmux-composer"))).toBeUndefined();
+    dock.removeAttribute("inert");
+    expect(bottomStackBox(dock)).toEqual({ left: 20, top: 500, right: 454, bottom: 722 });
+    // Parked on an ancestor container.
+    document.querySelector(".acpmux-main")!.setAttribute("inert", "");
+    expect(bottomStackBox(dock)).toBeUndefined();
+    document.querySelector(".acpmux-main")!.removeAttribute("inert");
+    expect(bottomStackBox(dock)).toEqual({ left: 20, top: 500, right: 454, bottom: 722 });
+  });
+
+  test("App.tsx reports the chat dock only while the chat view is shown, not while parked under New Tab", () => {
+    const app = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
+    expect(app).toContain("dock && showsChatView ? reportToastAvoidance(dock) : undefined");
   });
 
   test("no rule lets a toast band move the shell, the stage or the stack", () => {

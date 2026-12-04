@@ -21,6 +21,9 @@
 //! Refusals are answers, not errors: a remote connection's errors reach the app as one opaque
 //! code, and the app shows each refusal as its own message.
 
+#[cfg(unix)]
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -79,7 +82,8 @@ mod serve {
     impl std::error::Error for NotOwner {}
 
     fn owner(mux: &Mux, client: u64) -> bool {
-        let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+        let unix =
+            matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
         (unix && !mux.is_remote_client(client) && mux.conversation_principal(client) == LOCAL_USER)
             || mux.is_native_agent_owner(client)
     }

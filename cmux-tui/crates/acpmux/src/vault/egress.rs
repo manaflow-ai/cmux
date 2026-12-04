@@ -34,6 +34,10 @@
 //!   port kept, the tools such an agent runs (git, curl, gh, Python), which
 //!   read the trust files anew, keep working. Only the daemon writes the port
 //!   down: another acpmux process with a proxy of its own never moves it.
+//! - Whether the machine credential is served outlives the daemon too
+//!   ([`MACHINE_FILE`]): an agent an earlier daemon started for a joined launch
+//!   reaches the hub through the handed listener before any launch here asks
+//!   again, and its connection is judged at CONNECT.
 //! - The CA outlives the daemon too ([`kept_or_new_authority`]): its key is
 //!   kept in `vault-egress/ca-key.pem` beside its certificate (`ca.pem`), and
 //!   the next daemon serves the same CA; a new one only when they are missing,
@@ -47,7 +51,8 @@
 //!   ([`write_trust`]), so they hold the CA once however often it restarts.
 //! - Every spawn also gets [`EPOCH_VAR`], naming the CA it trusts (from the
 //!   certificate, so the same across daemons that serve it); an agent whose
-//!   env names our proxy and another CA is restarted between turns, on
+//!   env names our proxy and another CA, or a port this daemon's proxy no
+//!   longer serves ([`moved_proxy_env`]), is restarted between turns, on
 //!   adoption (`hub/stale_host_respawn.rs`) and before an automatic retry
 //!   (`hub/auto_resume.rs`), never in a turn ([`stale_proxy_env`]).
 
@@ -55,7 +60,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cmux_vault_egress::{Authority, Config, HostPattern, Policy, Resolver, Secret, placeholder};
+use cmux_vault_egress::{
+    Authority, Config, Hold, HostPattern, Policy, Resolver, Secret, Timings, placeholder,
+};
 
 use super::Given;
 
@@ -81,14 +88,28 @@ enum Slot {
 
 static SLOT: Mutex<Slot> = Mutex::new(Slot::Idle);
 const RETRY_START: Duration = Duration::from_secs(60);
+/// The listener the previous daemon's queue lives on, handed to this start
+/// (`daemon/listener_handover.rs`, `daemon/listener_keeper.rs`): served instead of a new bind.
+static HANDED: Mutex<Option<std::net::TcpListener>> = Mutex::new(None);
+/// The proxy's accept loop, stopped when another process holds its queue for the next daemon.
+static ACCEPTING: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
 /// How stale the entries the proxy serves may be.
 const POLICY_TTL: Duration = Duration::from_secs(2);
 static POLICY: Mutex<Option<(Instant, Arc<Policy>)>> = Mutex::new(None);
 static CONFLICT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A launch asked for the machine credential ([`machine_credential_env`]): only then does the
-/// policy hold it.
+/// policy hold it. Kept for the next daemon in [`MACHINE_FILE`] ([`start`] reads it back).
 static MACHINE_CREDENTIAL: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// The file, in `vault-egress/`, that tells the next daemon a launch of this machine asked for
+/// the machine credential. It holds no value: only that the built-in entry is served, toward the
+/// hub origin's host alone, as it was. Agent hosts outlive a daemon restart and the handed
+/// listener serves them at once; with the flag back at false, each such agent's next CONNECT to
+/// the hub was a blind tunnel, and every request on it reached the hub with the placeholder
+/// (401 "model route token is not valid", later 503 "sent the call without its machine
+/// credential") until the connection closed: on one lane VM, 2026-11-29, all four bursts
+/// (9 401s, 24 503s, each one a turn ended) began within 6 min of a daemon restart.
+const MACHINE_FILE: &str = "machine-credential-served";
 
 /// Bundles agents' TLS stacks read when `SSL_CERT_FILE` is unset, first found wins.
 const SYSTEM_BUNDLES: &[&str] = &[
@@ -103,6 +124,10 @@ const SYSTEM_BUNDLES: &[&str] = &[
 pub(crate) const EPOCH_VAR: &str = "CMUX_VAULT_EGRESS_EPOCH";
 /// The file, in `vault-egress/`, that keeps the proxy's port for the next daemon.
 const PORT_FILE: &str = "port";
+/// The file, in `vault-egress/`, that says a launch here was given the machine credential's
+/// placeholder ([`machine_credential_env`]): the next daemon that serves the same port holds the
+/// credential from its first connect, for the agents that outlive the restart.
+const MACHINE_CREDENTIAL_FILE: &str = "machine-credential";
 /// The files, in `vault-egress/`, that keep the CA for the next daemon: its
 /// key (0600, never given to agents) and its certificate.
 const CA_KEY_FILE: &str = "ca-key.pem";
@@ -143,13 +168,45 @@ pub(crate) fn stale_proxy_env(
     ours && get(EPOCH_VAR) != live
 }
 
-/// [`stale_proxy_env`] for the running process `pid`, judged against this
-/// daemon's proxy; false when its env cannot be read (unknown is not stale).
+/// The running proxy's port, if it runs in this daemon.
+fn live_port() -> Option<u16> {
+    match &*SLOT.lock().unwrap_or_else(|e| e.into_inner()) {
+        Slot::Up(running) => Some(running.port),
+        _ => None,
+    }
+}
+
+/// Whether an agent started with `env` was sent through this daemon's proxy
+/// (as in [`stale_proxy_env`]) at a port other than `live`, the one it serves
+/// now (None: the proxy has not started in this daemon, which
+/// [`stale_proxy_env`] judges). The CA can outlive a port: when another process
+/// holds the kept port, [`bind_stable`] takes a new one (`vault.egress_port_moved`)
+/// under the same CA and epoch, and every agent on the old port is refused on
+/// every turn. On a Freestyle lane (2026-11-28) the port moved 41591 -> 32881 at
+/// 11:01Z and three chats sat `harness_unavailable` on `ECONNREFUSED` for 11 h,
+/// auto resume at attempt 55, because only the epoch was compared.
+pub(crate) fn moved_proxy_env(env: &[(String, String)], node_ca: &Path, live: Option<u16>) -> bool {
+    let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    let Some(live) = live else { return false };
+    if get("NODE_EXTRA_CA_CERTS").is_none_or(|p| Path::new(p) != node_ca) {
+        return false;
+    }
+    let port = get("HTTPS_PROXY")
+        .and_then(|u| u.strip_prefix("http://127.0.0.1:"))
+        .map(|rest| rest.trim_end_matches('/'))
+        .and_then(|p| p.parse::<u16>().ok());
+    port.is_some_and(|p| p != live)
+}
+
+/// [`stale_proxy_env`] or [`moved_proxy_env`] for the running process `pid`,
+/// judged against this daemon's proxy; false when its env cannot be read
+/// (unknown is not stale).
 #[cfg(unix)]
 pub(crate) fn stale_proxy_pid(pid: u32) -> bool {
     let Some(env) = crate::agent_host::tree::environ(pid) else { return false };
     let node_ca = crate::config::home().join("vault-egress").join("node-extra-ca.pem");
     stale_proxy_env(&env, &node_ca, live_epoch().as_deref())
+        || moved_proxy_env(&env, &node_ca, live_port())
 }
 
 #[cfg(not(unix))]
@@ -244,8 +301,26 @@ pub(crate) fn machine_credential_env(
     if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
         // The next request reads the policy again, with the credential.
         *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let marker = crate::config::home().join("vault-egress").join(MACHINE_CREDENTIAL_FILE);
+        if let Err(e) = crate::home_fs::write(&marker, "1\n") {
+            tracing::warn!(code = "vault.egress_machine_credential_not_kept", kind = ?e.kind(), "vault egress machine credential use not kept");
+        }
+        keep_machine_credential(&crate::config::home().join("vault-egress"));
     }
     Some(env)
+}
+
+/// Write [`MACHINE_FILE`] in `dir` for the next daemon. Not keeping it costs only the next
+/// restart's fill for the agents this one started, never this daemon's.
+fn keep_machine_credential(dir: &Path) {
+    if let Err(e) = replace(&dir.join(MACHINE_FILE), "served\n") {
+        tracing::warn!(code = "vault.egress_machine_not_kept", kind = ?e.kind(), "vault egress: machine credential flag not kept");
+    }
+}
+
+/// Whether an earlier daemon served the machine credential from `dir` ([`MACHINE_FILE`]).
+fn kept_machine_credential(dir: &Path) -> bool {
+    dir.join(MACHINE_FILE).is_file()
 }
 
 /// The inherited `NO_PROXY` with loopback added (never the proxy's own
@@ -266,6 +341,29 @@ fn no_proxy(inherited: Option<String>) -> String {
 }
 
 /// The running proxy, starting it once (again a minute after a failure).
+/// Serve `listener`, handed over from the previous daemon, at once: connects already wait in its
+/// queue, and an agent the previous daemon started dials this port before anything asks for it.
+pub(crate) fn serve_handed(listener: std::net::TcpListener) {
+    *HANDED.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
+    let _ = ensure();
+}
+
+/// Stop accepting: the next daemon serves the queue from here on. Connections already accepted go
+/// on until this process ends.
+pub(crate) fn stop_accepting() {
+    if let Some(accepting) = ACCEPTING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        accepting.abort();
+    }
+}
+
+/// The handed listener when it is on the kept port; otherwise none (it closes).
+fn handed(dir: &Path) -> Option<std::net::TcpListener> {
+    let listener = HANDED.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    let kept = std::fs::read_to_string(dir.join(PORT_FILE)).ok()?.trim().parse::<u16>().ok()?;
+    let addr = listener.local_addr().ok()?;
+    (addr.port() == kept && addr.ip().is_loopback()).then_some(listener)
+}
+
 fn ensure() -> Option<Running> {
     let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
     match &*slot {
@@ -298,17 +396,50 @@ fn start(home: &Path) -> Result<Running, &'static str> {
         write_trust(&dir, authority.pem(), &inherited).map_err(|_| "vault.egress_trust_files")?;
     let argv: Vec<String> = std::env::args().collect();
     let daemon = crate::cli::is_daemon_run(&argv);
-    let listener = bind_stable(&dir, daemon).map_err(|_| "vault.egress_bind")?;
+    let listener = match handed(&dir) {
+        Some(listener) => listener,
+        None => bind_stable(&dir, daemon).map_err(|_| "vault.egress_bind")?,
+    };
     listener.set_nonblocking(true).map_err(|_| "vault.egress_bind")?;
+    // A copy for the next daemon, so a restart never closes this port's queue.
+    #[cfg(unix)]
+    if daemon {
+        use std::os::fd::AsFd as _;
+        crate::daemon::listener_handover::offer_egress(listener.as_fd());
+    }
     let port = listener.local_addr().map_err(|_| "vault.egress_bind")?.port();
+    // Before the first accept: a connect an agent of the previous daemon makes toward the hub
+    // must be intercepted, or it is a blind tunnel that carries the placeholder to the hub for as
+    // long as the agent keeps it alive, each request answered 401 (lane VMs 2026-11-29 01:24Z,
+    // 02:22Z, 02:42Z: the first 401 within 1 s of each restart's listener handover).
+    if serves_previous_agents_credential(&dir, port) {
+        MACHINE_CREDENTIAL.store(true, std::sync::atomic::Ordering::SeqCst);
+        *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tracing::info!(
+            port,
+            "vault egress serves the machine credential to agents from before this start"
+        );
+    }
+    // The agents an earlier daemon started for a joined launch dial this port before any launch
+    // of ours asks again: serve them the machine credential from the first CONNECT, as before.
+    if daemon && kept_machine_credential(&dir) {
+        MACHINE_CREDENTIAL.store(true, std::sync::atomic::Ordering::SeqCst);
+        *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tracing::info!(
+            port,
+            code = "vault.egress_machine_kept",
+            "vault egress: machine credential served as before the restart"
+        );
+    }
     let epoch = ca_epoch(authority.pem());
     let config = Arc::new(Config {
         policy: Arc::new(policy_now),
         authority,
         upstream_tls,
         resolver: Resolver::Dns,
+        hold: Some(Hold { applies: Arc::new(toward_hub), timings: Timings::default() }),
     });
-    runtime.spawn(async move {
+    let accepting = runtime.spawn(async move {
         let result = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => cmux_vault_egress::serve(listener, config).await,
             Err(e) => Err(e),
@@ -317,7 +448,17 @@ fn start(home: &Path) -> Result<Running, &'static str> {
             tracing::error!(code = "vault.egress_stopped", kind = ?e.kind(), "vault egress proxy stopped");
         }
     });
+    *ACCEPTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(accepting.abort_handle());
     Ok(Running { port, epoch, node_ca, bundle })
+}
+
+/// Whether this start serves `port`, the one the previous daemon's agents were given
+/// (`dir/port`), after a launch there was given the machine credential's placeholder.
+fn serves_previous_agents_credential(dir: &Path, port: u16) -> bool {
+    let kept = std::fs::read_to_string(dir.join(PORT_FILE))
+        .ok()
+        .and_then(|t| t.trim().parse::<u16>().ok());
+    kept == Some(port) && dir.join(MACHINE_CREDENTIAL_FILE).is_file()
 }
 
 /// A loopback listener on the port the last proxy had (`dir/port`), so the
@@ -461,6 +602,62 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     crate::home_fs::rename(&tmp, path)
 }
 
+/// Whether `host:port` is the joined hub the machine credential goes to: its model requests
+/// are held through 429s, 5xx and resets instead of failing the agent's turn
+/// (`cmux_vault_egress::Hold`), and a CONNECT to it is always intercepted, never a blind tunnel.
+fn toward_hub(host: &str, port: u16) -> bool {
+    let served = policy_now().secrets().iter().any(|s| {
+        s.name() == crate::joined_model_plane::CREDENTIAL_NAME
+            && s.hosts().iter().any(|h| h.matches(host, port))
+    });
+    served || joined_hub(host, port)
+}
+
+/// The hub this machine joined, as the egress pattern names it, at most [`POLICY_TTL`] old.
+static JOINED_HUB: Mutex<Option<(Instant, Option<HostPattern>)>> = Mutex::new(None);
+
+/// Whether `host:port` is the hub this machine joined, whatever the flag says; if so the machine
+/// credential is served from now on. Only an agent this daemon or an earlier one started for a
+/// joined launch dials the hub through this proxy, and a daemon whose predecessor left no marker
+/// ([`MACHINE_FILE`]) gave each such agent a blind tunnel that sent the placeholder to the hub
+/// until the connection closed (a Freestyle lane VM, 2026-11-29: 23 503s in 4 sessions, each
+/// retried every 5-6 min for 40 min). Reads the machine record, not the credential.
+fn joined_hub(host: &str, port: u16) -> bool {
+    let pattern = {
+        let mut cached = JOINED_HUB.lock().unwrap_or_else(|e| e.into_inner());
+        match &*cached {
+            Some((at, pattern)) if at.elapsed() < POLICY_TTL => pattern.clone(),
+            _ => {
+                let pattern = crate::machine_record::load()
+                    .ok()
+                    .flatten()
+                    .and_then(|record| crate::joined_model_plane::Join::of(&record.hub_origin))
+                    .and_then(|join| HostPattern::parse(join.host()));
+                *cached = Some((Instant::now(), pattern.clone()));
+                pattern
+            }
+        }
+    };
+    if !pattern.is_some_and(|h| h.matches(host, port)) {
+        return false;
+    }
+    if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tracing::info!(
+            port,
+            code = "vault.egress_machine_on_hub_connect",
+            "vault egress: machine credential served from a hub CONNECT"
+        );
+        // The next request reads the policy again, with the credential.
+        *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let dir = crate::config::home().join("vault-egress");
+        if let Err(e) = crate::home_fs::write(dir.join(MACHINE_CREDENTIAL_FILE), "1\n") {
+            tracing::warn!(code = "vault.egress_machine_credential_not_kept", kind = ?e.kind(), "vault egress machine credential use not kept");
+        }
+        keep_machine_credential(&dir);
+    }
+    true
+}
+
 /// The secrets the proxy serves now (at most [`POLICY_TTL`] old): the
 /// proxy entries a spawn would get, with their hosts.
 pub(crate) fn policy_now() -> Arc<Policy> {
@@ -471,7 +668,7 @@ pub(crate) fn policy_now() -> Arc<Policy> {
     }
     let machine = MACHINE_CREDENTIAL
         .load(std::sync::atomic::Ordering::SeqCst)
-        .then(crate::joined_model_plane::secret_now)
+        .then(crate::joined_model_plane::secret_for_proxy)
         .flatten();
     let policy = Arc::new(policy_with(machine, super::entries_now()));
     *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), policy.clone()));
@@ -497,6 +694,6 @@ pub(crate) fn policy_with(machine: Option<Secret>, entries: Vec<Given>) -> Polic
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "egress_tests.rs"]
 mod tests;

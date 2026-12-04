@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # acpmux overhead against each harness run raw, on a quiet Mac. Run alone on a worker:
 #   cmux-ci run --class exclusive --script scripts/measure/acpmux-overhead.sh --ref SHA \
-#     [--arg=n=20] [--arg=harness=claude,codex,opencode[,antigravity]] [--arg=before=SHA] \
+#     [--arg=n=20] [--arg=harness=claude,codex,opencode,gemini,pi[,antigravity]] [--arg=before=SHA] \
 #     [--arg=claude=2.1.303] [--arg=codex=0.163.0] [--arg=opencode=1.19.3] --timeout 5400
 # Builds acpmux at this ref (and at before=SHA, to compare a change), installs Claude Code,
-# Codex and OpenCode at pinned versions under the step (npm), uses Antigravity (agy) when the
-# worker has it on PATH (skipped with ACPMUX-OVERHEAD-SKIP otherwise), and runs
+# Codex, OpenCode, Gemini CLI and pi (with its ACP adapter, pi-acp) at pinned versions under the
+# step (npm), uses Antigravity (agy) when the worker has it on PATH (skipped with
+# ACPMUX-OVERHEAD-SKIP otherwise), and runs
 # scripts/cmux-next/acpmux-overhead-bench.py: each harness raw and through acpmux, against a
 # local stand-in model that answers at once (no credential, no network model), so a
-# difference is acpmux's own cost. Exit 1 when acpmux at this ref adds more than noise to the
-# p50 of any metric for any harness: guard_ms= (default 5) plus twice the standard error of
-# the raw median (cold starts vary by far more than 5 ms); guard_ms=0 measures only.
+# difference is acpmux's own cost. Each run is a new chat's first turn, a second prompt and a
+# third that makes tool_calls= (default 5) shell calls in a row (tool_rt: their median, each
+# call sent to its output back at the model; tool_nice/tool_pri: the priority the calls ran at,
+# which must match the harness run directly: the never-again guard for cmux#55856).
+# Exit 1 when acpmux at this ref adds more than its budget to the p50 of any metric for any
+# harness: guard_ms= (default 5) plus twice the standard error of the raw median (cold starts
+# vary by far more than 5 ms), plus the harness's and metric's allowance in
+# scripts/measure/acpmux-overhead-budgets.json (a known gap, each with its issue, ratcheted down
+# as each is fixed); guard_ms=0 measures only. The nightly gate:
+# .github/workflows/acpmux-harness-parity-nightly.yml.
 # Output: ACPMUX-OVERHEAD lines (the table per acpmux build); files under .build/acpmux-overhead.
 #
 # bench=daemon: the daemon's own budgets instead (plans/cmux-next/acpmux-audit.md): the release
@@ -69,9 +77,16 @@ before=""
 claude_version="2.1.303"
 codex_version="0.163.0"
 opencode_version="1.19.3"
+gemini_version="0.71.1"
+pi_version="1.7.0"
+pi_acp_version="0.0.35"
 guard_ms=5
+tool_calls=5
 bench=harness
 crate=cmux-history
+# daemon_env=NAME=VALUE (repeatable): an env var for the acpmux daemon under test, e.g.
+# daemon_env=ACPMUX_SPARE_HARNESS=0 to split the spare's share of a cold-start gap from the rest.
+daemon_env=()
 for arg in "$@"; do
   case "$arg" in
     bench=*) bench="${arg#bench=}" ;;
@@ -81,24 +96,30 @@ for arg in "$@"; do
     claude=*) claude_version="${arg#claude=}" ;;
     codex=*) codex_version="${arg#codex=}" ;;
     opencode=*) opencode_version="${arg#opencode=}" ;;
+    gemini=*) gemini_version="${arg#gemini=}" ;;
+    pi=*) pi_version="${arg#pi=}" ;;
     guard_ms=*) guard_ms="${arg#guard_ms=}" ;;
+    tool_calls=*) tool_calls="${arg#tool_calls=}" ;;
     crate=*) crate="${arg#crate=}" ;;
+    daemon_env=*) daemon_env+=("--daemon-env" "${arg#daemon_env=}") ;;
     *) echo "acpmux-overhead.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
 [[ -n "$n" ]] || { [[ "$bench" == procs ]] && n=4 || n=20; }
 [[ "$n" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "acpmux-overhead.sh: n is 1-999" >&2; exit 2; }
-[[ "$harness" =~ ^(claude|codex|opencode|antigravity)(,(claude|codex|opencode|antigravity)){0,3}$ ]] || { echo "acpmux-overhead.sh: harness=claude,codex,opencode,antigravity" >&2; exit 2; }
+[[ "$harness" =~ ^(claude|codex|opencode|antigravity|gemini|pi)(,(claude|codex|opencode|antigravity|gemini|pi)){0,5}$ ]] || { echo "acpmux-overhead.sh: harness=claude,codex,opencode,gemini,pi,antigravity" >&2; exit 2; }
 [[ -z "$before" || "$before" =~ ^[0-9a-f]{40}$ ]] || { echo "acpmux-overhead.sh: before= is a 40-character SHA" >&2; exit 2; }
-for v in "$claude_version" "$codex_version" "$opencode_version"; do
+for v in "$claude_version" "$codex_version" "$opencode_version" "$gemini_version" "$pi_version"; do
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "acpmux-overhead.sh: versions are X.Y.Z" >&2; exit 2; }
 done
+[[ "$tool_calls" =~ ^[1-9][0-9]?$ ]] || { echo "acpmux-overhead.sh: tool_calls is 1-99" >&2; exit 2; }
 [[ "$guard_ms" =~ ^[0-9]{1,4}$ ]] || { echo "acpmux-overhead.sh: guard_ms is a number" >&2; exit 2; }
 [[ "$bench" =~ ^(harness|daemon|prewarm|hibernate|build-turn|procs)$ ]] || { echo "acpmux-overhead.sh: bench=harness, daemon, prewarm, hibernate, build-turn or procs" >&2; exit 2; }
 [[ "$crate" =~ ^[a-z0-9_-]{1,64}$ ]] || { echo "acpmux-overhead.sh: crate= is a cmux-tui package name" >&2; exit 2; }
 [[ "$bench" != build-turn || "$harness" == claude ]] || { echo "acpmux-overhead.sh: bench=build-turn runs harness=claude only" >&2; exit 2; }
 # Every tool this bench always calls, checked before anything runs, so a worker without one says
-# which at once instead of failing after a build (cmux20-bench had no npm). Build tools are checked
+# which at once instead of failing after a build. npm is not one: a worker without it (cmux20-bench, ultra2) gets
+# a pinned Node from measure_ensure_npm (scripts/measure/pinned-node.sh), which needs curl, shasum and tar. Build tools are checked
 # where a build happens: cargo for the cmux fallback below, cargo and rustup in build-acpmux.sh when
 # no acpmux is cached, so a worker with cached builds is never refused for lacking them.
 need_tools() {  # need_tools WHAT TOOL...: exit 2 naming every TOOL not on PATH.
@@ -113,20 +134,22 @@ if [[ "$bench" == daemon ]]; then
   need_tools "bench=daemon" git sysctl sw_vers cargo
 elif [[ "$bench" == build-turn ]]; then
   # The turn's build runs cargo and perl (its clock); ps reads its shell's priority.
-  need_tools "bench=build-turn" git sysctl sw_vers curl shasum awk python3 npm ps cargo perl
+  need_tools "bench=build-turn" git sysctl sw_vers curl shasum tar awk python3 ps cargo perl
 elif [[ "$bench" == hibernate || "$bench" == procs ]]; then
   # Hibernation counts the agent's processes with ps (acpmux-overhead-bench.py).
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm ps
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3 ps
 else
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3
 fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 # Where before= is fetched from: a cmux-ci step tree has no `origin` remote, so origin's URL when
 # there is one, else the repository's own URL.
 fetch_url="${ACPMUX_OVERHEAD_FETCH_URL:-$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)}"
 work="$root/.build/acpmux-overhead"
-rm -rf "$work"
+measure_remove_scratch "$work"
 mkdir -p "$work/bin" "$work/tools"
 if [[ "$bench" == daemon ]]; then
   echo "ACPMUX-PERF-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cpu=\"$(sysctl -n machdep.cpu.brand_string)\" cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion) rev=$(git rev-parse HEAD) load=\"$(sysctl -n vm.loadavg)\""
@@ -159,7 +182,7 @@ if [[ "$bench" == daemon ]]; then
   if [[ -n "$before" ]]; then
     depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-    git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
+    git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
     git worktree add -q --detach "$work/before-src" "$before"
     trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
     perf before "$work/before-src" || before_rc=$?
@@ -200,15 +223,18 @@ if [[ -n "$before" ]]; then
   # --depth only in an already-shallow checkout; it would make a full clone shallow.
   depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-  git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
+  git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
   git worktree add -q --detach "$work/before-src" "$before"
   trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
   (cd "$work/before-src" && git submodule update --init --depth 1 ghostty-next && scripts/cmux-next/build-acpmux.sh --output "$work/before/acpmux")
 fi
 
-# The harnesses at pinned versions, under the step only.
+# The harnesses at pinned versions, under the step only; a worker without npm gets a pinned Node first.
+. "$root/scripts/measure/pinned-node.sh"
+measure_ensure_npm "$work/node" ACPMUX-OVERHEAD
 npm install --prefix "$work/tools" --no-fund --no-audit \
-  "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" "opencode-ai@$opencode_version" >/dev/null
+  "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" "opencode-ai@$opencode_version" \
+  "@google/gemini-cli@$gemini_version" "@earendil-works/pi-coding-agent@$pi_version" "pi-acp@$pi_acp_version" >/dev/null
 export PATH="$work/tools/node_modules/.bin:$PATH"
 # Antigravity (agy) has no npm package: it runs when the worker has agy on PATH (or
 # ACPMUX_BENCH_AGY names it), and otherwise is skipped with ACPMUX-OVERHEAD-SKIP, not failed.
@@ -221,11 +247,11 @@ if [[ ",$harness," == *,antigravity,* ]]; then
     agy_version=" antigravity $("$agy_bin" --version 2>/dev/null | head -n1)"
   else
     echo "ACPMUX-OVERHEAD-SKIP antigravity: $agy_bin is not on PATH; install the Antigravity CLI (agy) on this worker to measure it" >&2
-    harness="$(tr ',' '\n' <<<"$harness" | { grep -vx antigravity || true; } | paste -sd, -)"
+    harness="$(tr ',' '\n' < <(printf '%s\n' "$harness") | { grep -vx antigravity || true; } | paste -sd, -)"
     [[ -n "$harness" ]] || { echo "ACPMUX-OVERHEAD-MISSING-TOOL agy: harness=antigravity needs agy on PATH; run the step on a worker that has it" >&2; exit 2; }
   fi
 fi
-echo "ACPMUX-OVERHEAD-BIN claude $(claude --version) codex $(codex --version) opencode $(opencode --version)$agy_version"
+echo "ACPMUX-OVERHEAD-BIN claude $(claude --version) codex $(codex --version) opencode $(opencode --version) gemini $(gemini --version) pi $(pi --version)$agy_version"
 
 status=0
 mode=overhead
@@ -280,8 +306,8 @@ fi
 [[ "$bench" == procs ]] && mode=procs
 run() {
   local label="$1" bin="$2"
-  python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" \
-    --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
+  python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
+    ${daemon_env[@]+"${daemon_env[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
   [[ -n "$before" ]] && run before "$work/before/acpmux"
@@ -321,28 +347,76 @@ PY
   exit "$status"
 fi
 [[ -n "$before" ]] && run before "$work/before/acpmux"
-run after "$work/after/acpmux"
+# The daemon's log of the after side: its pool and spare lines say why a session/new started cold
+# (the parity red's cold-start gap, ACPMUX-START-POOL).
+BENCH_KEEP_LOG="$work/daemon-after.log" run after "$work/after/acpmux"
+if [[ -f "$work/daemon-after.log" ]]; then
+  grep -i -E 'spare|pool|claim|warming' "$work/daemon-after.log" | tail -n 80 | cut -c1-400 | sed 's/^/ACPMUX-OVERHEAD-POOLLOG /' || true
+fi
 [[ -n "$before" ]] && run before-again "$work/before/acpmux"
 echo "ACPMUX-OVERHEAD-LOAD end $(sysctl -n vm.loadavg)"
-python3 -I - "$work/after.json" "$guard_ms" <<'PY' || status=1
+# A noisy host (hq docs/handbook/background-indexer-skews-a-measurement.md): the worker marks a step it
+# started on a loaded Mac with CMUX_CI_HOST_NOISY=1, and load can also arrive during the runs (12-03 run
+# 47209200441: cmux9 load1 23 at start, 104 at the end on 14 cores, and acpmux came out 299 ms *faster* than
+# raw claude at ready, 1080 ms faster than raw gemini). A millisecond delta from such a host is noise, so it is
+# printed as ACPMUX-OVERHEAD-NOISY and not judged; counts, bytes, priority and failed runs still gate.
+noisy="${CMUX_CI_HOST_NOISY:-0}"
+load_bound="${CMUX_CI_MEASURE_NOISE_LOAD:-0.5}"
+end_load1="$(sysctl -n vm.loadavg | awk '{print $2}')"
+if awk -v l="$end_load1" -v c="$(sysctl -n hw.ncpu)" -v b="$load_bound" 'BEGIN{exit !(l > c * b)}'; then
+  noisy=1
+fi
+[[ "$noisy" == 1 ]] && echo "ACPMUX-OVERHEAD-NOISY host: start ${CMUX_CI_HOST_NOISE:-${CMUX_CI_HOST_NOISY:-0}}, load1 $end_load1 at the end on $(sysctl -n hw.ncpu) cores (bound $load_bound a core): millisecond deltas are not judged"
+python3 -I - "$work/after.json" "$guard_ms" scripts/measure/acpmux-overhead-budgets.json "$noisy" <<'PY' || status=1
 import json, statistics, sys
 d, guard = json.load(open(sys.argv[1])), float(sys.argv[2])
+noisy = len(sys.argv) > 4 and sys.argv[4] == "1"
+# A known gap's allowance per harness and metric, over guard and noise (each names its issue).
+budgets = json.load(open(sys.argv[3])).get("budgets", {})
 bad = []
 for h, s in d.items():
     if h.startswith("_"):
         continue
     if s["errors"]:
         bad.append(f"{h}: {len(s['errors'])} failed runs, first: {s['errors'][0]}")
-    for m in ("ready", "first", "end", "warm_first", "warm_end", "requests", "request_kb"):
+    # request_kb_each, not request_kb: the run's total scales with its request count (tool_calls),
+    # so the gate reads what acpmux adds to each model request (cmux#65869).
+    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb_each"):
         delta = s["delta_p50"][m]
-        raw = sorted(r[m] for r in s["runs"]["raw"])
+        raw = sorted(r[m] for r in s["runs"]["raw"] if r.get(m) is not None)
         # Noise: the standard error of the raw median (1.25 IQR / sqrt n), so a cold start
         # that varies by hundreds of ms is judged against its own spread, never under guard.
         iqr = raw[(3 * len(raw)) // 4] - raw[len(raw) // 4] if len(raw) >= 4 else 0.0
-        limit = guard + 2 * 1.25 * iqr / max(1, len(raw)) ** 0.5
-        print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} ms (limit {limit:.1f} ms)")
+        allowance = float((budgets.get(h) or {}).get(m, {}).get("ms", 0))
+        limit = guard + 2 * 1.25 * iqr / max(1, len(raw)) ** 0.5 + allowance
+        # Each metric in its own unit: a request count or KB read as ms misleads whoever fixes it.
+        unit = {"requests": "requests", "request_kb_each": "KB a request"}.get(m, "ms")
+        print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} {unit} (limit {limit:.1f} {unit})")
         if guard and (delta is None or delta > limit):
-            bad.append(f"{h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms)")
+            if noisy and unit == "ms" and delta is not None:
+                print(f"ACPMUX-OVERHEAD-NOISY {h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms), not judged on a noisy host")
+            else:
+                bad.append(f"{h} {m}: acpmux adds {delta} {unit} at p50 (limit {limit:.1f} {unit})")
+    # Priority (cmux#55856, Lawrence 2026-11-26: "remember the nice issue or process priority in
+    # acpmux? how to make sure it never happens again?"): every tool call an agent makes through
+    # acpmux runs at the priority it gets run directly, at any guard. The highest nice and the
+    # lowest scheduler priority any acpmux call ran at, against the same of the raw runs; macOS's
+    # background class shows as pri 4 against 31, a renice as nice above 0. And every run made all
+    # of its tool turn's calls.
+    def worst(side, m, f):
+        xs = [r[m] for r in s["runs"][side] if r.get(m) is not None]
+        return f(xs) if xs else None
+    rn, an = worst("raw", "tool_nice", max), worst("acpmux", "tool_nice", max)
+    rp, ap = worst("raw", "tool_pri", min), worst("acpmux", "tool_pri", min)
+    print(f"ACPMUX-OVERHEAD-PRIO {h} nice raw {rn} acpmux {an}; pri raw {rp} acpmux {ap}")
+    if an is None or (rn is not None and an > rn) or (rn is None and an > 0):
+        bad.append(f"{h}: an acpmux tool call ran at nice {an} (raw {rn})")
+    if ap is not None and rp is not None and ap < rp - 5:
+        bad.append(f"{h}: an acpmux tool call ran at scheduler priority {ap} (raw {rp}): a background class")
+    short = [r.get("tool_calls") for r in s["runs"]["acpmux"] if r.get("tool_calls") != max(
+        [x.get("tool_calls") or 0 for x in s["runs"]["raw"]] or [0])]
+    if short:
+        bad.append(f"{h}: {len(short)} acpmux runs made fewer tool calls than raw ({short[:3]})")
 for b in bad:
     print("ACPMUX-OVERHEAD-FAIL " + b)
 sys.exit(1 if bad else 0)

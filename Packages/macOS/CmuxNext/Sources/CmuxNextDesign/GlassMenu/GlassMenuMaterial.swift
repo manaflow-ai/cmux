@@ -107,6 +107,22 @@ public nonisolated struct GlassMenuMaterial {
         return (clear * 1000).rounded() / 1000
     }
 
+    /// The glass secondary ink's share of the text for `tokens`: WebTheme's `--cmux-glass-ink-secondary`. It starts at
+    /// ``webSecondaryInkShare`` and goes up in 0.02 steps, at most to the full text, until that ink reads 4.5:1 plus
+    /// ``contrastHeadroom`` on the theme's surface (or what the text itself reads there, less 0.05). Default themes keep
+    /// 68%; a soft-text theme such as Rose Pine Dawn (text ~7:1) read 3.3:1 at 68% and rises. The gallery's port is
+    /// webviews src/gallery/theme/overlays.ts `glassSecondaryInk`; the Rust one is cmux-design-core `web_secondary_ink`.
+    public static func webSecondaryInk(for tokens: ThemeTokens) -> Double {
+        let surface = tokens.surfaceBackground.withAlpha(1)
+        let primary = tokens.textPrimary.withAlpha(1)
+        let wants = min(4.5 + contrastHeadroom, primary.contrast(with: surface) - 0.05)
+        var share = webSecondaryInkShare
+        while share < 1, primary.withAlpha(share).composited(over: surface).contrast(with: surface) < wants {
+            share = min(1, share + 0.02)
+        }
+        return (share * 100).rounded() / 100
+    }
+
     /// A menu's glass over `page`, as the audit and the button looks model it: the theme's glass tint at the menu level,
     /// then the theme surface at `veil`.
     public static func glass(_ tokens: ThemeTokens, veil: CGFloat, over page: ThemeRGB) -> ThemeRGB {
@@ -125,7 +141,11 @@ public nonisolated struct GlassMenuMaterial {
     @MainActor public static var menuCornerRadius: CGFloat { menuCornerRadius(surface: cornerRadius) }
 
     /// ``menuCornerRadius`` for a surface radius of `surface`.
-    public static func menuCornerRadius(surface: CGFloat) -> CGFloat { surface > 0 ? surface + MenuMetrics.highlightInset : 0 }
+    public static func menuCornerRadius(surface: CGFloat) -> CGFloat {
+        DesignCore.value("menu.menuCornerRadius", CornerRequest(surface: Double(surface)), else: surface)
+    }
+
+    private nonisolated struct CornerRequest: Encodable { let surface: Double }
 }
 
 extension Glass {

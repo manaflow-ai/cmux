@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import workflow_jobs
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
@@ -188,6 +190,29 @@ class DriftReportingOverVariables(unittest.TestCase):
 
     def test_a_non_string_value_is_ignored_rather_than_crashing(self) -> None:
         self.assertEqual(drifted_runner_variables({"MACOS_RUNNER_15": None}), [])
+
+
+class RetiredXcodeRouting(unittest.TestCase):
+    """Keep retired runner labels out of active routing and preserve historical receipts."""
+
+    retired_label = re.compile(r"(?:-xcode-26\.6|glaeda-nightly-std-xcode-27\.2)(?![\d.])", re.I)
+
+    def test_workflow_runs_on_does_not_select_retired_labels(self) -> None:
+        stale = [
+            f"{path.name}: {name}"
+            for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+            for name, job in workflow_jobs.jobs(path).items()
+            if self.retired_label.search(workflow_jobs.runs_on(job))
+        ]
+        self.assertEqual(stale, [], "Use current pool labels in workflow runs-on")
+
+    def test_fallback_policy_does_not_declare_retired_labels(self) -> None:
+        policy = json.loads((ROOT / ".github" / "single-host-fallbacks.json").read_text())
+        labels = set(policy["labels"]) | set(policy["nightly_terminal_labels"])
+        for output in policy["nightly_job_outputs"].values():
+            labels.update(output["labels"])
+        stale = sorted(label for label in labels if self.retired_label.search(label))
+        self.assertEqual(stale, [], "Declare the current runner labels and picker outputs")
 
 
 HEALTH_REPORT_WORKFLOW = ROOT / ".github" / "workflows" / "ci-health-report.yml"

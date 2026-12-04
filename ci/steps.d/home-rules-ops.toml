@@ -1,0 +1,15 @@
+# cmux-next-guards' static-checks or own-change-checks runs this, a job a feat-cmux-next pull request skips, so a change
+# that broke it merged with it skipped (hosted#1651's class). It runs here on the pull request whose change it reads;
+# a `**` input routes on a pull request only with pr_scope = false (#57511).
+[step.home-rules-ops]
+job = "linux"
+timeout = 180
+title = "Swift calls only home rules ops cmux-home-rules answers"
+about = "check-home-rules-ops.py: every op the Swift app sends cmux-home-rules is one its ops.rs lists"
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/**.swift",
+  "cmux-tui/crates/cmux-home-rules/src/**",
+  "scripts/cmux-next/check-home-rules-ops.py",
+]
+pr_scope = false
+run = "python3 scripts/cmux-next/check-home-rules-ops.py --self-test && python3 scripts/cmux-next/check-home-rules-ops.py"

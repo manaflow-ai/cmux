@@ -66,75 +66,7 @@ extension AgentPaneTransport {
         var asked: AgentPaneModeConfirmation
     }
 
-    /// The decided frame, under its own lock. The main actor never reads it; the off-main stages
-    /// of its step get only what the lock hands out: the encoded text, or a yes or no.
-    nonisolated final class FrameBox: Sendable {
-        private let frame: Mutex<[String: Any]>
-
-        init(_ object: sending [String: Any]) { frame = Mutex(object) }
-
-        /// The frame's fresh serialization, with `id` set when given; nil when it does not encode.
-        func encoded(id: Int?) -> String? {
-            frame.withLock { object in
-                var copy = object
-                if let id { copy["id"] = id }
-                return AcpmuxRequestIds.encode(copy)
-            }
-        }
-
-        /// Replaces the frame with the parse of `text`; false when `text` is not one JSON object.
-        func replace(withJSON text: String) -> Bool {
-            frame.withLock { object in
-                guard let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return false }
-                object = parsed
-                return true
-            }
-        }
-
-        /// Frees a large frame here, off the main thread.
-        func free() { frame.withLock { $0 = [:] } }
-
-        /// A string param of the frame (after the folder check made folders canonical).
-        func param(_ key: String) -> String? {
-            frame.withLock { (($0["params"] as? [String: Any])?[key] as? String) }
-        }
-
-        /// Adds the decision proof (`_meta.acpmux`) of a relayed allow: the person's
-        /// (`personDecision`), or this Mac's signed one-time allow for a peer's prompt
-        /// (`approverDecision`, acpmux `hub/mac_approvers.rs`).
-        func setDecision(nonce: String, proof: some Sendable, field: String = "personDecision") {
-            setAcpmuxMeta(["decisionNonce": nonce, field: proof])
-        }
-
-        /// Whether the frame's `_meta.acpmux` has `key`.
-        func hasAcpmuxMeta(_ key: String) -> Bool {
-            frame.withLock { ((($0["params"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any])?[key] != nil }
-        }
-
-        /// Sets `key` of the frame's `_meta.acpmux`.
-        func setAcpmuxMeta(_ key: String, _ value: some Sendable) { setAcpmuxMeta([key: value]) }
-
-        private func setAcpmuxMeta(_ values: [String: any Sendable]) {
-            frame.withLock { object in
-                var params = object["params"] as? [String: Any] ?? [:]
-                var meta = params["_meta"] as? [String: Any] ?? [:]
-                var acpmux = meta["acpmux"] as? [String: Any] ?? [:]
-                for (key, value) in values { acpmux[key] = value }
-                meta["acpmux"] = acpmux
-                params["_meta"] = meta
-                object["params"] = params
-            }
-        }
-
-        /// Sets a string param of the frame.
-        func setParam(_ key: String, _ value: String) {
-            frame.withLock { object in
-                var params = object["params"] as? [String: Any] ?? [:]
-                params[key] = value
-                object["params"] = params
-            }
-        }
-    }
+    typealias FrameBox = AgentPaneFrameBox
 
     /// What one off-main pass over the line's frames did: the results of the frames it finished,
     /// in order, whether the connection's first frame went out, and the frame that waits for the
@@ -206,7 +138,7 @@ extension AgentPaneTransport {
             await afterAnalyze?()
             if batch.firstSent {
                 sentFirst = true
-                localAppToken = nil
+                localAppToken = nil; AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: true, socket: socket, asleep: beforePageWork != nil || pageSight.unseen, lastNotified: &lastNotifiedAsleep)
             }
             drainedBatches &+= 1
             for outcome in batch.outcomes { complete(outcome) }
@@ -458,7 +390,7 @@ extension AgentPaneTransport {
                 }
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
-                let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : refusal.missingPath
+                let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
                 return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason)
             }
         }
@@ -528,8 +460,12 @@ extension AgentPaneTransport {
                 let sent = facts.method == "session/prompt" && gestures.consumeForSend()
                 // Computer use acting as the person (``AgentPaneActAsMe``, on only by the person's own grant)
                 // backs Send, Retry and Approve, nothing else (``AgentPaneUserGestures/consumePosted(for:)``).
+                // The folder check above may have spent the person's one gesture on this frame (a
+                // typed folder made a root): that click is this frame's, so the rule takes it as
+                // given. Asking for a second one refused a Trust click on a folder outside the
+                // roots with "Couldn't save that" (cmux#66062).
                 granted = !automationSeedHolds(facts, personSent: sent || credit)
-                    && (redeemedQuestion || !facts.needsGesture || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
+                    && (redeemedQuestion || !facts.needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
                     && (facts.method == "session/prompt" ? gestures.consumeForSend() : gestures.consume())) || credit
                     || gestures.consumePosted(for: facts.method))
                 // A new chat on this Mac needs no gesture, but its send's (or the folder pick's) goes with its first
@@ -616,6 +552,16 @@ extension AgentPaneTransport {
             Self.logger.info("agent pane transport scope refused method=\(facts.method ?? "-", privacy: .public) \(self.gestures.debugDescription, privacy: .public)")
             return Self.refuse(.refuse(.gestureRequired, method: facts.method, requestID: facts.pageID), socket: socket)
         }
+        // A first prompt waits for what its start still carries to the machine (``firstPromptHold``), once.
+        if facts.method == "session/prompt", let hold = firstPromptHold {
+            await hold()
+            firstPromptHold = nil
+            guard id == current, self.socket === socket else {
+                socket.pageFrameNotSent(method: facts.method)
+                if let relayID { ids.cancel(relayID) }
+                return .stop(.staleConnection)
+            }
+        }
         // The person's prompt is on disk before it goes, until acpmux acknowledges it.
         let relay = facts.method == "session/prompt" ? promptRelay : nil
         let journaled = await relay?.record(box, ids: ids, relayID: relayID)
@@ -625,7 +571,7 @@ extension AgentPaneTransport {
         }
         if facts.isFirst {
             sentFirst = true
-            localAppToken = nil
+            localAppToken = nil; AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: true, socket: socket, asleep: beforePageWork != nil || pageSight.unseen, lastNotified: &lastNotifiedAsleep)
         } else {
             noteSent(facts, relayID: relayID)
             // A Sign in that took the person's click opens its page too, with no second click.

@@ -584,7 +584,7 @@
         {"by": "machine:vm_a", "op": "list", "refuse": {"status": 403, "code": "auth.forbidden"}},
         {"by": "machine:vm_a", "op": "create", "body": {"harness": "claude", "repo": {"remote": "git@example.com:a/b.git", "branch": "main"}, "firstMessage": {"id": "first", "text": "go"}}, "refuse": {"status": 403, "code": "auth.forbidden"}},
         {"by": "machine:vm_a", "op": "post_inbox", "id": "chat", "body": {"id": "m1", "text": "hello"}, "refuse": {"status": 403, "code": "auth.forbidden"}},
-        {"by": "machine:vm_a", "op": "keep", "id": "chat", "body": {"keepInCloud": true}, "refuse": {"status": 403, "code": "auth.forbidden"}},
+        {"by": "machine:vm_a", "op": "keep", "id": "chat", "body": {"keepInCloud": true}, "refuse": {"status": 404, "code": "not_found"}},
         {"by": "machine:vm_a", "op": "wait", "id": "chat", "query": {"after": 0, "timeoutMs": 0}, "refuse": {"status": 403, "code": "auth.forbidden"}},
         {"by": "owner", "op": "assignments", "query": {"timeoutMs": 0}, "refuse": {"status": 401, "code": "auth.unauthenticated"}},
         {"by": "owner", "op": "ack_assignment", "id": "chat", "body": {"holder": "vm:vm_a", "epoch": 1}, "refuse": {"status": 401, "code": "auth.unauthenticated"}},
@@ -799,12 +799,12 @@
       ]
     },
     {
-      "name": "a chat started with no laptop is made in Cloud mode when asked; a move is the owner's, names a laptop only to go local, and changes nothing for a chat that is already there",
+      "name": "a chat started with no laptop is made in Cloud mode when asked; a move is the owner's or its holder machine's, names a laptop only to go local, and changes nothing for a chat that is already there",
       "steps": [
         {"by": "owner", "op": "set_machine", "body": {"team": "$team", "machine": "vm_a"}},
         {"by": "owner", "op": "create", "body": {"title": "New chat", "harness": "claude", "repo": {"remote": "git@example.com:a/b.git", "branch": "main"}, "firstMessage": {"id": "first", "text": "go"}, "keepInCloud": true}, "expect": {"session": {"auto": true, "keepInCloud": true, "holder": "vm:vm_a", "epoch": 1, "state": "resuming"}}},
         {"by": "owner", "op": "move", "id": "$created", "body": {"to": "cloud"}, "expect": {"session": {"holder": "vm:vm_a", "epoch": 1, "state": "resuming", "keepInCloud": true, "move": null}}},
-        {"by": "machine:vm_a", "op": "move", "id": "$created", "body": {"to": "local"}, "refuse": {"status": 403, "code": "auth.forbidden"}},
+        {"by": "machine:vm_a", "op": "move", "id": "$created", "body": {"to": "local"}, "refuse": {"status": 409, "code": "auto.no_laptop"}},
         {"by": "owner", "op": "move", "id": "$created", "body": {"to": "cloud", "device": "device:mac1"}, "refuse": {"status": 400, "code": "validation.invalid"}},
         {"by": "owner", "op": "move", "id": "$created", "body": {"to": "local", "device": "vm:vm_a"}, "refuse": {"status": 400, "code": "validation.invalid"}},
         {"by": "owner", "op": "move", "id": "nochat", "body": {"to": "cloud"}, "refuse": {"status": 404, "code": "not_found"}},
@@ -825,6 +825,42 @@
         {"by": "owner", "op": "move", "id": "chat", "body": {"to": "cloud"}, "refuse": {"status": 409, "code": "auto.off"}},
         {"by": "owner", "op": "move", "id": "chat", "body": {"to": "local"}, "refuse": {"status": 409, "code": "auto.off"}},
         {"by": "owner", "op": "give", "id": "chat", "body": {"holder": "device:mac1", "epoch": 2}, "refuse": {"status": 409, "code": "auto.closed"}}
+      ]
+    },
+    {
+      "name": "a machine given a chat that never comes up gives it back: after ASSIGN_ACK_MS (180 s) unheard the chat goes to the laptop that stands by, saying no_machine, no longer kept in the Cloud",
+      "steps": [
+        {"by": "owner", "op": "set_machine", "body": {"team": "$team", "machine": "vm_a"}},
+        {"by": "owner", "op": "put", "id": "chat", "body": {"auto": true, "title": "Fix it", "harness": "claude", "device": "mac1"}},
+        {"by": "owner", "op": "append_events", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "events": [{"seq": 1, "record": {"k": "a"}}]}, "expect": {"lastSeq": 1}},
+        {"by": "owner", "op": "post_snapshot", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "manifest": {"v": 1, "at": 0, "lastSeq": 1, "harness": "claude", "harnessSessionId": "s1", "cwd": {"kind": "folder", "tar": []}}}, "expect": {"snapshot": 1}},
+        {"by": "owner", "op": "move", "id": "chat", "body": {"to": "cloud"}, "expect": {"session": {"holder": "device:mac1", "keepInCloud": true, "move": {"to": "cloud"}}}},
+        {"by": "owner", "op": "give", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1}, "expect": {"session": {"holder": "vm:vm_a", "epoch": 2, "state": "resuming", "keepInCloud": true}}},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false}, "expect": {"role": "lost"}},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 30000, "expect": {"role": "standby", "session": {"holder": "vm:vm_a", "epoch": 2, "state": "resuming"}}},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 30000},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 30000},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 30000},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 30000},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 29000, "expect": {"role": "standby", "session": {"holder": "vm:vm_a", "epoch": 2, "state": "resuming"}}},
+        {"advanceMs": 1000, "by": "owner", "op": "get", "id": "chat", "expect": {"session": {"holder": "device:mac1", "epoch": 3, "state": "local", "blocked": "no_machine", "keepInCloud": false, "move": null}}},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 3, "needsRun": false}, "expect": {"role": "holder", "session": {"holder": "device:mac1", "epoch": 3}}},
+        {"by": "machine:vm_a", "op": "ack_assignment", "id": "chat", "body": {"holder": "vm:vm_a", "epoch": 2}, "refuse": {"status": 409, "code": "auto.stale_epoch"}}
+      ]
+    },
+    {
+      "name": "Move back on a chat whose machine was never heard from takes it home at once: no wish left for a machine that may never come up",
+      "steps": [
+        {"by": "owner", "op": "set_machine", "body": {"team": "$team", "machine": "vm_a"}},
+        {"by": "owner", "op": "put", "id": "chat", "body": {"auto": true, "title": "Fix it", "harness": "claude", "device": "mac1"}},
+        {"by": "owner", "op": "append_events", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "events": [{"seq": 1, "record": {"k": "a"}}]}, "expect": {"lastSeq": 1}},
+        {"by": "owner", "op": "post_snapshot", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "manifest": {"v": 1, "at": 0, "lastSeq": 1, "harness": "claude", "harnessSessionId": "s1", "cwd": {"kind": "folder", "tar": []}}}, "expect": {"snapshot": 1}},
+        {"by": "owner", "op": "move", "id": "chat", "body": {"to": "cloud"}, "expect": {"session": {"holder": "device:mac1", "keepInCloud": true, "move": {"to": "cloud"}}}},
+        {"by": "owner", "op": "give", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1}, "expect": {"session": {"holder": "vm:vm_a", "epoch": 2, "state": "resuming", "keepInCloud": true}}},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false}, "expect": {"role": "lost"}},
+        {"by": "owner", "op": "lease", "id": "chat", "body": {"holder": "device:mac1", "epoch": 1, "needsRun": false, "standby": true}, "advanceMs": 5000, "expect": {"role": "standby"}},
+        {"by": "owner", "op": "move", "id": "chat", "body": {"to": "local"}, "expect": {"session": {"holder": "device:mac1", "epoch": 3, "state": "local", "keepInCloud": false, "move": null}}},
+        {"by": "machine:vm_a", "op": "assignments", "query": {"timeoutMs": 0}, "expect": {"assignments": []}}
       ]
     }
   ]

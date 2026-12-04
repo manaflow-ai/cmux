@@ -36,7 +36,8 @@ server.bind(path)
 server.listen(8)
 lock = threading.Lock()
 with open(log, "a") as out:
-    out.write(json.dumps({"method": "_launch", "params": {"no_activate": os.environ.get("CMUX_NEXT_NO_ACTIVATE")}}) + "\n")
+    out.write(json.dumps({"method": "_launch", "params": {"no_activate": os.environ.get("CMUX_NEXT_NO_ACTIVATE"),
+                                                         "skip_onboarding": os.environ.get("CMUX_NEXT_SKIP_ONBOARDING")}}) + "\n")
     markers = {key: os.environ[key] for key in ("CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "CMUX_TAG", "MUX_AGENT_TOKEN_FILE")
                if key in os.environ}
     out.write(json.dumps({"method": "_markers", "params": markers}) + "\n")
@@ -134,6 +135,27 @@ sys.exit(tour.main())
 '''
 
 
+# tour.py's CLI on a runner whose screen no route can capture: no screencapture route, no capture helper and no
+# window video, as on the Linux CI runners. Without it the probe on a Mac with a Screen Recording grant (an agent's
+# laptop) captured that Mac's real display, found the "direct" route, and the snapshot-error tests got a display
+# capture mode instead of the app window's (2 reds in AppWindowCaptureTests and EveryWindowCaptureTests).
+NO_ROUTE_LAUNCHER = r'''import sys
+sys.path.insert(0, sys.argv[1])
+import tour
+tour.HELPER_CANDIDATES = ()
+_init = tour.Session.__init__
+def no_routes(self):
+    _init(self)
+    self.capture_routes = []
+tour.Session.__init__ = no_routes
+def no_video(self):
+    self.reason = "no screen in this test"
+    return False
+tour.WindowVideo.start = no_video
+sys.argv = [tour.__file__] + sys.argv[2:]
+sys.exit(tour.main())
+'''
+
 def executable(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -166,7 +188,9 @@ class AppWindowCaptureTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if not key.startswith("CMUX_")}
         env.update(PATH=f"{self.root / 'bin'}{os.pathsep}{env.get('PATH', '')}", FAKE_LOG=str(self.log), **extra)
         out = self.root / "out"
-        argv = [sys.executable, str(SCRIPT)]
+        launcher = self.root / "no-route.py"
+        launcher.write_text(NO_ROUTE_LAUNCHER, encoding="utf-8")
+        argv = [sys.executable, str(launcher), str(SCRIPT.parent)]
         if screen_route:
             route, launcher = self.root / "route", self.root / "launch.py"
             executable(route, FAKE_ROUTE)
@@ -206,7 +230,15 @@ class AppWindowCaptureTests(unittest.TestCase):
         self.assertFalse(Path(f"{self.log}.osascript").exists())
         launches = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
         launches = [entry["params"] for entry in launches if entry["method"] == "_launch"]
-        self.assertEqual(launches, [{"no_activate": "1"}], "the app refuses activation itself")
+        self.assertEqual([entry["no_activate"] for entry in launches], ["1"], "the app refuses activation itself")
+
+    def test_the_tour_skips_first_run_onboarding(self) -> None:
+        # A fresh profile's onboarding sheet covered the window, so every shot showed it, not the tour.
+        done, _ = self.run_tour()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        launches = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        launches = [entry["params"] for entry in launches if entry["method"] == "_launch"]
+        self.assertEqual([entry["skip_onboarding"] for entry in launches], ["1"])
 
     def test_the_app_runs_as_under_capture_with_a_fixture_prompt(self) -> None:
         # pr-media's privacy check refused every core-tour shot for the CI Mac's name in the
@@ -1103,10 +1135,113 @@ class WindowVideoTests(unittest.TestCase):
             process.kill.assert_called_once_with()
             self.assertIsNone(recording.process)
 
+class RecorderEndTests(unittest.TestCase):
+    """A window whose frames stop for good is named in the manifest (frames_ended): warn-before-quit-shortcut's
+    before quits on the first ⌘Q, and whats-new-clips.py ends its clip on the window going away."""
+
+    def record(self, answers):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import tour
+        screen = mock.Mock(mode="direct")
+        queue = list(answers)
+
+        def capture(path, kind):
+            answer = queue.pop(0) if queue else answers[-1]
+            if answer is None:
+                path.write_bytes(b"jpg")
+            return answer
+        screen.capture.side_effect = capture
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(tour, "frame_interval", return_value=0.01):
+            recorder = tour.Recorder(screen, Path(root))
+            recorder.step = 2
+            recorder.start()
+            deadline = time.monotonic() + 5
+            while (queue or screen.capture.call_count < len(answers) + 2) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            frames = recorder.stop()
+        return frames, recorder.ended
+
+    def test_frames_that_stop_for_good_name_the_step_and_reason(self):
+        frames, ended = self.record([None, None, "no window server id for the app's window"])
+        self.assertEqual(len(frames), 2)
+        self.assertEqual((ended["step"], ended["reason"]), (2, "no window server id for the app's window"))
+
+    def test_a_capture_that_fails_once_then_recovers_ends_nothing(self):
+        _, ended = self.record([None, "busy", None])
+        self.assertIsNone(ended)
+
+    def test_a_window_never_captured_is_frames_error_not_an_end(self):
+        frames, ended = self.record(["no such window"])
+        self.assertEqual((frames, ended), ([], None))
+
+
+class StepEnvironmentTests(unittest.TestCase):
+    """A step's own CLI writes the files the launch's app reads: media run 45937441993's theme-flourishes ran
+    `cmux theme install` into the runner's ~/.config/cmux-next while its tagged app read its own, so every frame
+    of the clip was one unthemed window."""
+
+    def app(self, root: Path, **kwargs):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import tour
+        bundle = root / "cmux DEV ci-media-slot0-head.app"
+        (bundle / "Contents").mkdir(parents=True)
+        with (bundle / "Contents/Info.plist").open("wb") as plist:
+            plistlib.dump({"CFBundleExecutable": "fakeapp", "LSEnvironment": {"CMUX_TAG": "ci-media-slot0-head"}}, plist)
+        session = mock.Mock(prefix=[], capture_prefix=[], shareable=lambda path: (path.mkdir(parents=True, exist_ok=True), path)[1])
+        return tour.App(bundle, session, root / "work", **kwargs)
+
+    def test_the_cli_writes_the_tours_settings_file_and_customize_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"CMUX_NEXT_CONFIG_FILE": "/runner/own.json"}):
+            root = Path(temp)
+            customize, automations = str(root / "work/customize"), str(root / "work/env/automations")
+            app = self.app(root, settings={}, launch_env={"CMUX_CUSTOMIZE_DIR": customize,
+                                                          "CMUX_AUTOMATIONS_DIR": automations,
+                                                          "ACPMUX_HARNESS_FIXTURE": "/fixture.json"})
+            env = app.environment()
+            self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], str(root / "work/cmux-next.json"))
+            self.assertEqual(env["CMUX_CUSTOMIZE_DIR"], customize)
+            self.assertEqual(env["CMUX_AUTOMATIONS_DIR"], automations)
+            self.assertNotIn("ACPMUX_HARNESS_FIXTURE", env, "only the app's files, not every launch knob")
+
+    def test_with_no_tour_settings_each_run_starts_from_an_empty_settings_file(self) -> None:
+        """A tagged DEV app keeps its settings file between launches, so a tour with no `settings` used to inherit
+        what the last tour on that tag wrote: a1422's omnibar tour ended on `cmux settings set appearance.density
+        spacious`, its next run on the same tag started at Spacious, and its Default shots looked like Spacious, which
+        read as "the density setting does nothing" (2026-12-03). Every run gets its own empty file instead."""
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"CMUX_NEXT_CONFIG_FILE": "/runner/own.json"}):
+            root = Path(temp)
+            first = self.app(root / "first")
+            first_file = Path(first.environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(first_file, root / "first/work/cmux-next.json")
+            self.assertEqual(json.loads(first_file.read_text(encoding="utf-8")), {})
+            first_file.write_text(json.dumps({"appearance": {"density": "spacious"}}), encoding="utf-8")
+            second_file = Path(self.app(root / "second").environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(json.loads(second_file.read_text(encoding="utf-8")), {},
+                             "the last run's `settings set` must not reach the next run of the same tag")
+
+    def test_a_clip_that_installs_a_theme_has_its_own_settings_file(self) -> None:
+        """`theme install` writes the settings file and the themes beside it; without the tour's own file that is
+        the runner's, never the tagged app's."""
+        for path in sorted((ROOT / "release-notes/next/clips").glob("*.json")):
+            spec = json.loads(path.read_text(encoding="utf-8"))
+            writes = [step["title"] for step in spec.get("steps", [])
+                      if (step.get("cmux") or [])[:2] in (["theme", "install"], ["theme", "use"])]
+            if writes and spec.get("app", "mac") == "mac":
+                self.assertIn("settings", spec, f"{path.name}: {writes} write the settings file; give the spec "
+                                                "\"settings\": {} so they write the tour's own")
+
+
 class CustomizeTemplatesTourTests(unittest.TestCase):
     """The customize-templates tour types each template into the app's terminal (base64, so
     no shell expansion touches it, and no checkout is needed on the capture Mac); what it
     types must be the files in skills/cmux-customization/templates as they are now."""
+
+    def test_skill_sidebar_starter_matches_the_native_starter(self) -> None:
+        template = (ROOT / "skills/cmux-customization/templates/starter/main.js").read_text()
+        source = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift"
+        script = re.search(r'let starterScript = """\n(.*?)\n"""', source.read_text(), re.DOTALL)
+        self.assertIsNotNone(script, "could not find the Swift starter")
+        self.assertEqual(template, script[1], "the skill and native sidebar starter scripts must match")
 
     def test_the_tour_writes_the_checked_in_templates_and_probe(self) -> None:
         import base64

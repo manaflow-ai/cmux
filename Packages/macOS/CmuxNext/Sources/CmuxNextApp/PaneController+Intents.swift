@@ -8,6 +8,7 @@ import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextTabs
 import CmuxNextFocus
+import CmuxNextLayout
 import os
 
 // Tab strip intents -> daemon commands. Local-only state (selection,
@@ -64,18 +65,18 @@ extension PaneController {
         drawIfOnScreen("select")
         // The record can list the tab a main-actor hop before this strip (the focus topology) does: else the select is dropped.
         if stripIsStale { syncStripFromStore() }
-        // Only a switch this action may show is timed (a refused one never ends its interval).
-        if stripModel.selectedID != id, workspace != nil || ActionRunScope.viewChangeAllowed() { DebugTabSwitch.began(self) }
-        // A user's tab switch may end link-tab opener relations (Chrome's rule).
-        if source.isUserIntent, stripModel.selectedID != id {
-            services.cache.pageRequests.openers.userActivated(from: selectedTab?.surface, to: tab(id)?.surface)
-            if source != .cli, ActionRunScope.isPersonsAction() { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey) } // a click, a shortcut, the palette: not a script
+        // `pane_intents_select`: only a switch this action may show is timed (a refused one never ends its interval); a user's switch may end
+        // link-tab opener relations (Chrome's rule); a person's (a click, a shortcut, the palette: not a script) feeds the close rule.
+        let plan = PaneIntentRules.select(source: source.rawValue, alreadySelected: stripModel.selectedID == id, hasWorkspace: workspace != nil,
+                                          viewChangeAllowed: ActionRunScope.viewChangeAllowed(), personsAction: ActionRunScope.isPersonsAction())
+        if plan.timesSwitch { DebugTabSwitch.began(self) }
+        if plan.endsOpeners { services.cache.pageRequests.openers.userActivated(from: selectedTab?.surface, to: tab(id)?.surface) }
+        if plan.personSelects { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey) }
+        switch plan.route {
+        case .focus: workspace?.focus.send(.selectTab(pane: paneKey, tab: id.rawValue, source: source))
+        case .apply: applySelection(id)
+        case .drop: return
         }
-        guard let workspace else {
-            guard ActionRunScope.viewChangeAllowed() else { return }
-            return applySelection(id)
-        }
-        workspace.focus.send(.selectTab(pane: paneKey, tab: id.rawValue, source: source))
     }
 
     /// Selects `id` and shows it; called by the focus applier, never moves focus.
@@ -308,27 +309,22 @@ extension PaneController {
         // (close-animation DESIGN.md); the strip has nothing left to animate.
         let paneClose = stripModel.tabs.isEmpty ? showPaneClose() : nil
         return PreparedTabClose(surfaces: surfaces, commands: commands) { [self, services] failed, unknown in
+            // `pane_intents_close_settle`: a refused close shows what the daemon kept; one that missed its deadline under load usually still lands,
+            // so the tabs stay out until a snapshot ordered after the closes; else read-your-writes at the daemon's event sequence.
+            let sequence = transaction != nil && !failed && !unknown ? await daemon.connection?.eventSequence() : nil
+            let plan = PaneIntentRules.closeSettle(hasTransaction: transaction != nil, failed: failed, unknown: unknown, hasSequence: sequence != nil)
             if let transaction {
-                if failed {
-                    // The daemon kept some: the records show what it has.
-                    store.rejectIntent(transaction)
-                } else if unknown {
-                    // A close that missed its deadline under daemon load usually still
-                    // lands: the tabs stay out until a snapshot ordered after the closes
-                    // says which ones remain, instead of flashing them back.
-                    store.noteSettledAtNextSnapshot(transaction)
-                    await store.refresh()
-                } else if let sequence = await daemon.connection?.eventSequence() {
-                    // Read-your-writes: the tabs stay out until the store applied the
-                    // `tab-closed` events the daemon sent before its reply.
-                    store.noteSettled(transaction, at: sequence)
-                } else {
-                    store.noteSettledAtNextSnapshot(transaction)
+                switch plan.settle {
+                case .none: break
+                case .reject: store.rejectIntent(transaction)
+                case .nextSnapshotAndRefresh: store.noteSettledAtNextSnapshot(transaction); await store.refresh()
+                case .atSequence: if let sequence { store.noteSettled(transaction, at: sequence) }
+                case .nextSnapshot: store.noteSettledAtNextSnapshot(transaction)
                 }
             }
             finishPaneClose(paneClose, failed: failed)
             for key in keys { services.cache.release(key) }
-            if failed || unknown { resyncStrip() }
+            if plan.resync { resyncStrip() }
         }
     }
 
@@ -350,9 +346,10 @@ extension PaneController {
     func setPinned(_ id: StripTabID, pinned: Bool) {
         guard let tab = tab(id) else { return }
         let surface = tab.surface
-        // `tab.pin`/`tab.unpin` on a daemon with state resources.
-        let resource = daemon.store.servesStateResources ? tab.resourceID : nil
-        guard resource != nil || daemon.supports(DaemonCapability.tabMetadata.rawValue) else {
+        // `tab.pin`/`tab.unpin` on a daemon with state resources, else `tab-metadata` (`pane_intents_pin`).
+        let route = PaneIntentRules.pin(servesStateResources: daemon.store.servesStateResources, hasResource: tab.resourceID != nil, tabMetadata: daemon.supports(DaemonCapability.tabMetadata.rawValue))
+        let resource = route == .state ? tab.resourceID : nil
+        guard route != .refuse else {
             services.registry.refuse(daemon.missingCapabilityMessage(DaemonCapability.tabMetadata.rawValue))
             return
         }

@@ -43,7 +43,7 @@ fn replica_mux_with(defaults: HostReplicaOptions) -> (Arc<Mux>, u64, Arc<FakeBac
         ..defaults
     };
     assert!(install_host_replica(&mux, HostReplica::with_options(backend.clone(), options)));
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, client, backend)
 }
 

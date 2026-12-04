@@ -24,6 +24,8 @@ pub const CLOCK_CAP: &str = caps::CLOCK;
 pub const LEDGER_CAP: &str = caps::LEDGER;
 /// `RemoteRdHello.clipboardTextCap`.
 pub const CLIPBOARD_TEXT_CAP: &str = caps::CLIPBOARD_TEXT;
+/// `RemoteRdHello.clipboardMediaCap`.
+pub const CLIPBOARD_MEDIA_CAP: &str = caps::CLIPBOARD_MEDIA;
 /// `RemoteRdStreamTransport.inputServiceCap`.
 pub const INPUT_SERVICE_CAP: &str = caps::INPUT_SERVICE;
 /// `RemoteRdStreamTransport.remoteBrowserService`.
@@ -146,11 +148,16 @@ impl Hello {
     }
 
     /// The hello the stream transport sends (`RemoteRdStreamTransport.init`):
-    /// no UDP port, and `clipboard.text` added once when the caller offers it.
+    /// no UDP port, and `clipboard.text` and `clipboard.media` added once when the caller
+    /// offers the clipboard.
     pub fn for_stream(mut self, clipboard: bool) -> Self {
         self.udp_port = None;
-        if clipboard && !self.caps.iter().any(|c| c == CLIPBOARD_TEXT_CAP) {
-            self.caps.push(CLIPBOARD_TEXT_CAP.to_owned());
+        if clipboard {
+            for cap in [CLIPBOARD_TEXT_CAP, CLIPBOARD_MEDIA_CAP] {
+                if !self.caps.iter().any(|c| c == cap) {
+                    self.caps.push(cap.to_owned());
+                }
+            }
         }
         self
     }

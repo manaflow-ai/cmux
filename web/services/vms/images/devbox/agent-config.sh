@@ -21,12 +21,19 @@
 # persisted copy. The persisted file always mirrors the newest boot env.
 
 # The edge terminates the coderouter session with the platform CA it
-# installs at boot. curl, python, bun, and codex trust the system store;
-# Node (Claude Code, pi) does not, so point it at the CA when present. A
-# user-set NODE_EXTRA_CA_CERTS wins.
-if [ -z "${NODE_EXTRA_CA_CERTS-}" ] && [ -f /usr/local/share/ca-certificates/freestyle-tls.crt ]; then
-  NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/freestyle-tls.crt
-  export NODE_EXTRA_CA_CERTS
+# installs at boot (Freestyle's freestyle-tls.crt, or the second file below on
+# other hosts). curl, python, bun, and codex
+# trust the system store; Node (Claude Code, pi) does not, so point it at the
+# CA when present. A user-set NODE_EXTRA_CA_CERTS wins.
+if [ -z "${NODE_EXTRA_CA_CERTS-}" ]; then
+  for cmux_edge_ca in /usr/local/share/ca-certificates/freestyle-tls.crt /usr/local/share/ca-certificates/cmux-vmd-edge.crt; do
+    if [ -f "$cmux_edge_ca" ]; then
+      NODE_EXTRA_CA_CERTS=$cmux_edge_ca
+      export NODE_EXTRA_CA_CERTS
+      break
+    fi
+  done
+  unset cmux_edge_ca
 fi
 
 # Sets cmux_claude_plane_base/key to Claude's CodeRouter pair: the one this

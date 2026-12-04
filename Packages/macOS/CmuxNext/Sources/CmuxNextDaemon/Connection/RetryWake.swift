@@ -48,8 +48,11 @@ public final class RetryWake: Sendable {
     public let owner: String
     private let ledger: WakeupLedger
     private let probe: RetryWakeProbe
-    private let queue = DispatchQueue(label: "com.cmuxterm.next.retry-wake")
     private let state = Mutex<State>(State())
+    /// Held across ``arm()``: two arms (a vnode event moving the watch, a ``rebaseline()`` re-arming it) never
+    /// interleave between their `state` locks, so one cannot install a source over the other's or drop one uncancelled.
+    /// Only arms wait on it; `state` stays free for ``fire()`` and the waits.
+    private let arming = Mutex<Void>(())
 
     /// The folder the vnode watch is on.
     private struct WatchedFolder {
@@ -58,6 +61,11 @@ public final class RetryWake: Sendable {
         /// The folder one level down toward the file that exists but did not open (not
         /// readable): it is no reason to move the watch down.
         var blocked: Identity?
+        /// The folder one level down toward the file (``RetryWake/nextFolder(below:toward:)``), worked out once when
+        /// the watch is armed; nil when this folder is the file's own. A vnode event then costs a `stat` or two and no
+        /// path splitting: a folder such as `$TMPDIR` changes many times a second, and every connection whose socket
+        /// is there watches it.
+        var next: String?
     }
 
     private struct State {
@@ -72,7 +80,12 @@ public final class RetryWake: Sendable {
         var file: String?
         /// Files beside `file` that wake too (a daemon's ready marker).
         var companions: [String] = []
+        /// `file` then `companions`: the paths a vnode event compares with `baseline`, kept so an event builds no array.
+        var watched: [String] = []
         var baseline: [Identity?] = []
+        /// Bumped whenever `baseline` or `watched` is written: an event that read the files before such a write
+        /// (the `stat`s run outside the lock) does not overwrite the newer baseline.
+        var epoch: UInt64 = 0
         var folder: WatchedFolder?
         var source: (any DispatchSourceFileSystemObject)?
     }
@@ -115,6 +128,11 @@ public final class RetryWake: Sendable {
     public func watch(file path: String, companions: [String] = []) {
         let path = Self.absolute(path)
         let companions = companions.map(Self.absolute)
+        // A re-watch of the same files (each attempt makes one) changes nothing: skip its stats.
+        guard state.withLock({ $0.file != path || $0.companions != companions }) else { return }
+        let watched = [path] + companions
+        // The files are read outside the lock: a stat can block on a slow volume, and the lock is the waits' too.
+        let baseline = Self.identities(of: watched)
         let changed = state.withLock { state -> Bool in
             guard state.file != path || state.companions != companions else { return false }
             state.source?.cancel()
@@ -122,7 +140,9 @@ public final class RetryWake: Sendable {
             state.folder = nil
             state.file = path
             state.companions = companions
-            state.baseline = Self.identities(of: [path] + companions)
+            state.watched = watched
+            state.baseline = baseline
+            state.epoch &+= 1
             return true
         }
         if changed { arm() }
@@ -139,7 +159,9 @@ public final class RetryWake: Sendable {
             state.folder = nil
             state.file = nil
             state.companions = []
+            state.watched = []
             state.baseline = []
+            state.epoch &+= 1
         }
     }
 
@@ -159,9 +181,15 @@ public final class RetryWake: Sendable {
     /// loop's own attempt may have replaced the socket. Nil keeps nothing.
     @discardableResult
     public func rebaseline(keepingEventsAfter mark: UInt64?) -> WatchedFile {
+        let (watched, epoch) = state.withLock { ($0.watched, $0.epoch) }
+        let now = Self.identities(of: watched) // outside the lock, as in ``watch(file:companions:)``
         let needsArm = state.withLock { state -> Bool in
             state.latched = mark.map { state.events > $0 } == true ? .event : nil
-            state.baseline = state.file.map { Self.identities(of: [$0] + state.companions) } ?? []
+            // A watch of other files that came meanwhile set its own baseline.
+            if state.epoch == epoch {
+                state.baseline = state.file == nil ? [] : now
+                state.epoch &+= 1
+            }
             return state.file != nil && (state.source == nil || state.folder?.blocked != nil)
         }
         if needsArm { arm() }
@@ -233,6 +261,10 @@ public final class RetryWake: Sendable {
     /// a folder nobody watches (arm again, one level deeper), and the file
     /// itself made while arming sends none (fire now).
     private func arm() {
+        arming.withLock { _ in armLocked() }
+    }
+
+    private func armLocked() {
         while let file = state.withLock({ $0.file }) {
             guard let opened = Self.openNearestFolder(of: file) else {
                 state.withLock { state in
@@ -246,11 +278,17 @@ public final class RetryWake: Sendable {
             let folder = opened.folder
             let descriptor = opened.descriptor
             probe.folderChosen(folder.path)
-            // DispatchSource for file watching: no Foundation async equivalent (idle-wakeups.md).
+            // DispatchSource for file watching: no Foundation async equivalent (idle-wakeups.md). Its handler (a stat or
+            // two and a lock) runs on the ledger's one serial queue (``WakeupLedger/fileWatchQueue``): one queue for every watch, never two
+            // handlers of one watch at once.
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
-                                                                   eventMask: [.write, .link, .delete, .rename], queue: queue)
+                                                                   eventMask: [.write, .link, .delete, .rename], queue: ledger.fileWatchQueue)
             source.setEventHandler { [weak self] in self?.directoryChanged() }
-            source.setCancelHandler { close(descriptor) }
+            let probe = self.probe
+            source.setCancelHandler {
+                close(descriptor)
+                probe.descriptorClosed()
+            }
             source.resume()
             let installed = state.withLock { state -> Bool in
                 guard state.file == file else { return false }
@@ -290,11 +328,17 @@ public final class RetryWake: Sendable {
     /// identity differs from the baseline. Returns whether it did.
     @discardableResult
     private func fileChanged() -> Bool {
+        let read = state.withLock { state -> (watched: [String], epoch: UInt64)? in
+            state.file == nil ? nil : (state.watched, state.epoch)
+        }
+        guard let read else { return false }
+        let epoch = read.epoch
+        let now = Self.identities(of: read.watched) // outside the lock: the waits and ``fire()`` take it on other threads
         let changed = state.withLock { state -> Bool in
-            guard let file = state.file else { return false }
-            let now = Self.identities(of: [file] + state.companions)
-            guard now != state.baseline else { return false }
+            // A rebaseline or another watch that came while the files were read wrote a newer baseline.
+            guard state.file != nil, state.epoch == epoch, now != state.baseline else { return false }
             state.baseline = now
+            state.epoch &+= 1
             return true
         }
         if changed { resume(.socket, latchIfIdle: true) }
@@ -314,7 +358,8 @@ public final class RetryWake: Sendable {
             if let identity = directoryIdentity(of: directory) {
                 let descriptor = open(directory, O_EVTONLY | O_CLOEXEC)
                 if descriptor >= 0 {
-                    return (WatchedFolder(path: directory, identity: identity, blocked: blocked), descriptor)
+                    return (WatchedFolder(path: directory, identity: identity, blocked: blocked,
+                                          next: nextFolder(below: directory, toward: file)), descriptor)
                 }
                 blocked = identity
             } else {
@@ -338,8 +383,7 @@ public final class RetryWake: Sendable {
     /// `file` now exists (other than the one that did not open).
     private static func folderMoved(toward file: String, from folder: WatchedFolder) -> Bool {
         guard directoryIdentity(of: folder.path) == folder.identity else { return true }
-        guard let next = nextFolder(below: folder.path, toward: file),
-              let identity = directoryIdentity(of: next) else { return false }
+        guard let next = folder.next, let identity = directoryIdentity(of: next) else { return false }
         return identity != folder.blocked
     }
 

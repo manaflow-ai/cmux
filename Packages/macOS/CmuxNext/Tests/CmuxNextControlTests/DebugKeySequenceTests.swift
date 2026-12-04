@@ -2,6 +2,7 @@
 import CmuxNextControl
 import CmuxNextCompat
 import CmuxNextSettings
+import AppKit
 import CoreGraphics
 import Testing
 
@@ -49,6 +50,22 @@ import Testing
         #expect(events[4].flags.contains(.maskShift) && events[4].flags.contains(.maskCommand))
     }
 
+    /// macOS 27 (a fleet Mac, 2026-11-30): AppKit read the posted keys' mach-tick timestamps as nanoseconds, so every
+    /// held Cmd-T's input age was the machine's uptime. The posted event carries the intended seconds.
+    @Test func postedEventCarriesTheIntendedSeconds() throws {
+        let wrong = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 2_104.0,
+                                                  windowNumber: 0, context: nil, characters: "t", charactersIgnoringModifiers: "t",
+                                                  isARepeat: true, keyCode: 17))
+        let fixed = stamp.retimed(wrong, seconds: 87_677.7)
+        #expect(fixed.timestamp == 87_677.7 && fixed.type == .keyDown && fixed.keyCode == 17)
+        #expect(fixed.characters == "t" && fixed.isARepeat && fixed.modifierFlags.contains(.command))
+        #expect(stamp.retimed(fixed, seconds: 87_677.7) === fixed, "an event already at its time is posted as is")
+        let flags = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: 1,
+                                                  windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                  isARepeat: false, keyCode: 56))
+        #expect(stamp.retimed(flags, seconds: 5).timestamp == 5)
+    }
+
     /// macOS 27 (cmux18, 2026-10-31): a fresh probe event carries timestamp 0, so every sequence was refused
     /// ("no event timestamp"). The start then comes from the host clock: mach ticks now, at the timebase's rate.
     @Test func startFallsBackToTheHostClockWhenTheProbeHasNoTimestamp() throws {
@@ -67,6 +84,26 @@ import Testing
                                             timebaseNumer: 1, timebaseDenom: 1) == nil)
         #expect(DebugKeySequence.Stamp.start(probeTimestamp: 0, probeSeconds: 0, hostTicks: 10,
                                             timebaseNumer: 0, timebaseDenom: 1) == nil)
+    }
+
+    /// macOS 27 (cmux20 and cmux26, 2026-11-29): a never-activated app's window does not become key, so every burst
+    /// bench sequence was refused and `tab_close.*` never measured. A call that allows it is addressed to its window.
+    @Test func aWindowThatCannotBeKeyIsAddressedOnlyWhenTheCallAllowsItAndTheAppIsInactive() {
+        typealias Delivery = DebugKeySequence.Delivery
+        #expect(Delivery(becameKey: true, appActive: false, addressWhenInactive: true) == .keyWindow, "a key window is always the real path")
+        #expect(Delivery(becameKey: true, appActive: true, addressWhenInactive: false) == .keyWindow)
+        #expect(Delivery(becameKey: false, appActive: false, addressWhenInactive: true) == .addressed)
+        #expect(Delivery(becameKey: false, appActive: false, addressWhenInactive: false) == nil, "refused as before without the call's word")
+        #expect(Delivery(becameKey: false, appActive: true, addressWhenInactive: true) == nil, "an active app whose window is not key is a fault")
+        #expect(Delivery.keyWindow.rawValue == "key_window" && Delivery.addressed.rawValue == "addressed")
+    }
+
+    @Test func theReplySaysHowTheKeysReachTheWindow() throws {
+        let sequence = try #require(DebugKeySequence([["key_code": 13, "down": true], ["key_code": 13, "down": false, "after_ms": 20]]))
+        let stamp = DebugKeySequence.Stamp(base: 4_000_000_000, ticksPerSecond: 1e9)
+        let reply = sequence.scheduledReply(stamp: stamp, keyWindow: "shell", delivery: .addressed).objectValue
+        #expect(reply == ["scheduled": 2, "base_s": 4, "duration_ms": 20, "key_window": "shell", "delivery": "addressed"])
+        #expect(sequence.scheduledReply(stamp: stamp, keyWindow: nil, delivery: .keyWindow).objectValue?["key_window"] == .null)
     }
 
     @Test(.timeLimit(.minutes(1)))

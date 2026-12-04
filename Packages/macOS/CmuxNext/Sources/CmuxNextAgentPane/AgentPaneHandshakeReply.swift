@@ -37,6 +37,7 @@ enum AgentPaneHandshakeReply {
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_endpoint")
             // Only a chat without a session yet starts from the seed.
             if model.sessionId == nil, let seed = await model.seed?.take() {
+                if let hold = model.seed?.firstPromptHold { model.seed?.firstPromptHold = nil; model.transport.firstPromptHold = hold }
                 handshake.cwd = seed.cwd
                 handshake.draft = seed.draft
                 handshake.prompt = seed.prompt
@@ -79,6 +80,8 @@ enum AgentPaneHandshakeReply {
                 if handshake.cwd == nil { handshake.cwd = model.tabsNewTabFolder }
             }
             if model.sessionId == nil, let folderNeeded = model.seed?.folderNeeded { handshake.folderNeeded = AgentPaneHandshake.FolderNeeded(reason: folderNeeded.reason) }
+            // A start the last page sent and never saw end: this page shows it (AgentPaneCloudStartResume).
+            if request == .ready { handshake.cloudStartResume = model.cloudStartResumeForPage() }
             handshake.linkScheme = model.linkScheme
             handshake.tab = model.tabKey()
             // A chat on another machine names that machine (its host set it), never this Mac.
@@ -110,6 +113,10 @@ enum AgentPaneHandshakeReply {
                 step("repository")
             }
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_github")
+            // A subagent's pane stays its subagent's: a fresh page opens on the one the last page showed.
+            let chat = model.sessionId ?? handshake.sessionId
+            if let opened = AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: chat) { model.shownSubagent = opened }
+            if request == .ready { handshake.subagentPane = model.shownSubagent?.subagent(of: chat) }
             handshake.revealTurn = model.pendingRevealTurn
             model.pendingRevealTurn = nil
             // Only a fresh page reads it; a reconnect keeps it for the page's own ready.
@@ -120,6 +127,11 @@ enum AgentPaneHandshakeReply {
                 model.wakeSource = nil
                 step("wake")
                 handshake.wake = model.pendingWake
+                // The page opens on the wake's subagent (when no reveal opens another): the next page built does too.
+                if AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
+                   let woken = AgentPaneShownSubagent(subagent: model.pendingWake?.subagentPane, session: chat) {
+                    model.shownSubagent = woken
+                }
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
             }
@@ -143,26 +155,16 @@ enum AgentPaneHandshakeReply {
         } catch {
             let message = AgentPaneHostError.userMessage(for: error)
             var reply = AgentPaneReply.failure(code: "host_unavailable", message: message)
-            var details: [String: Any] = [:]
-            // The web pane shows nothing while a daemon starts or restarts and its retries can
-            // outlast it (``AgentPaneHostError/isTransient``); a refusal they cannot is said at once.
-            let hostError = error as? AgentPaneHostError
-            let unclassified = hostError == nil && !(error is any AgentPaneHostRefusal)
-            if hostError?.isTransient == true || unclassified { details["reconnecting"] = true }
-            // A restart the host carries out (an update's handoff, a start under way): the page's
-            // link is not down, so it shows no chip (webviews hostRetry.ts `hostPlannedRestart`).
-            if (error as? AgentPaneHostError)?.isPlannedRestart == true { details["handoff"] = true }
-            // A refused chat of another machine still names that machine on its chip (cx-k21v).
-            if let machine = (error as? any AgentPaneHostRefusal)?.machineName { details["machineName"] = machine }
-            // A daemon another binary runs holds this app's socket: the page offers Restart acpmux
-            // (`acpmux.restart`), which replaces it with this app's own.
-            if case .daemonRefused(_, _, _, _, let owner?) = error as? AgentPaneHostError {
-                details["restartAcpmux"] = true
+            // The page shows nothing while a daemon starts or restarts and its retries can outlast it, no chip for a
+            // restart the host carries out, a refused machine's name, and Restart acpmux when another binary holds
+            // this app's socket (cmux-agent-pane-policy `handshake_reply`).
+            let (details, restart) = AgentPaneHostError.failureDetails(for: error)
+            if restart, case .daemonRefused(_, _, _, _, let owner?) = error as? AgentPaneHostError {
                 model.acpmuxRestartOffered = owner
             } else {
                 model.acpmuxRestartOffered = nil
             }
-            if !details.isEmpty, var failure = reply["error"] as? [String: Any] {
+            if let details, var failure = reply["error"] as? [String: Any] {
                 failure["details"] = details
                 reply["error"] = failure
             }
@@ -181,4 +183,5 @@ enum AgentPaneHandshakeReply {
         guard let owner = model.acpmuxRestartOffered else { return AgentPaneModel.unsupported("acpmux.restart") }
         model.acpmuxRestartOffered = nil
         return AgentPaneReply.success(["stopped": await model.host.restartAcpmux(owner: owner)])
-    }}
+    }
+}

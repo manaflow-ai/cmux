@@ -37,91 +37,41 @@ public nonisolated struct ContextMenusSetting: Sendable, Hashable {
     }
 
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> ContextMenusSetting {
-        var setting = ContextMenusSetting()
-        if let show = root.value(at: showCustomizeItemPath) {
-            if let value = show.boolValue { setting.showsCustomizeItem = value } else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: showCustomizeItemPath.joined(separator: "."), message: "expected true or false"))
-            }
+        let reply = answer(root.keeping([configPath]), contexts: ActionMenuContext.allCases.map(\.rawValue))
+        diagnostics += (reply["diagnostics"]?.arrayValue ?? []).compactMap { item in
+            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
+            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
         }
-        guard let layouts = root.value(at: layoutsPath) else { return setting }
-        let id = layoutsPath.joined(separator: ".")
-        guard let members = layouts.objectValue else {
-            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: id, message: "expected an object of menu layouts"))
-            return setting
-        }
-        for (name, value) in members {
-            guard let context = ActionMenuContext(rawValue: name) else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "\(id).\(name)", message: "no right-click menu with this name"))
-                continue
-            }
-            guard let layout = layout(value) else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "\(id).\(name)",
-                                                      message: "expected {\"items\": [...], \"hidden\": [...]}: row keys, \"-\" and {\"key\", \"title\", \"items\"} submenus"))
-                continue
-            }
-            setting.layouts[context] = layout
+        var setting = ContextMenusSetting(showsCustomizeItem: reply["showCustomizeItem"]?.boolValue ?? showCustomizeItemDefault)
+        for (name, value) in reply["layouts"]?.objectValue ?? [:] {
+            if let context = ActionMenuContext(rawValue: name), let layout = decoded(value) { setting.layouts[context] = layout }
         }
         return setting
     }
 
-    /// The deepest submenu nesting and the most entries a layout may hold: a hand-edited file
-    /// cannot make every right-click walk an unbounded tree.
-    static let maxDepth = 8
-    static let maxEntries = 2_000
+    /// Rust `fields.context_menus`: `showCustomizeItem`, the good `layouts` and the diagnostics.
+    private static func answer(_ root: JSONValue, contexts: [String]) -> JSONValue {
+        SettingsRust.answer("fields.context_menus", ["root": root, "contexts": .array(contexts.map(JSONValue.string))])
+    }
 
     /// A layout object (cmux.json, or a Settings > Menus write): `items`, the menu as a tree (a row
     /// key, `-`, or `{"key", "title"?, "items"}` for a submenu), and `hidden` keys. The first
-    /// shape, `top` (keys) and `more` (keys moved into More), still reads. Nil for anything else.
+    /// shape, `top` (keys) and `more` (keys moved into More), still reads. Nil for anything else,
+    /// past 8 levels of submenus or past 2,000 entries (Rust `fields.context_menus` reads it).
     public static func layout(_ value: JSONValue) -> ContextMenuLayout? {
-        guard value.objectValue != nil else { return nil }
-        var count = 0
-        func keys(_ list: JSONValue?) -> [String]? {
-            guard let items = list?.arrayValue else { return nil }
-            let keys = items.compactMap(\.stringValue)
-            count += keys.count
-            return keys.count == items.count && count <= maxEntries ? keys : nil
+        let reply = answer(["contextMenus": ["layouts": ["menu": value]]], contexts: ["menu"])
+        return reply["layouts"]?["menu"].flatMap(decoded)
+    }
+
+    /// A layout as Rust answers it: `{items, hidden}` in the `items` shape.
+    private static func decoded(_ value: JSONValue) -> ContextMenuLayout? {
+        func node(_ item: JSONValue) -> ContextMenuLayout.Node? {
+            if let key = item.stringValue { return key == ContextMenuLayout.separator ? .separator : .item(key) }
+            guard let key = item["key"]?.stringValue, let items = item["items"]?.arrayValue else { return nil }
+            return .folder(key: key, title: item["title"]?.stringValue, items: items.compactMap(node))
         }
-        func nodes(_ list: JSONValue?, depth: Int) -> [ContextMenuLayout.Node]? {
-            guard depth <= maxDepth, let items = list?.arrayValue else { return nil }
-            var result: [ContextMenuLayout.Node] = []
-            for item in items {
-                count += 1
-                guard count <= maxEntries else { return nil }
-                if let key = item.stringValue {
-                    result.append(key == ContextMenuLayout.separator ? .separator : .item(key))
-                } else if let key = item["key"]?.stringValue, let children = nodes(item["items"] ?? .array([]), depth: depth + 1) {
-                    let title = item["title"]?.stringValue
-                    if ContextMenuLayout.isGroup(key), title == nil { return nil }
-                    result.append(.folder(key: key, title: title, items: children))
-                } else {
-                    return nil
-                }
-            }
-            return result
-        }
-        let hidden = value["hidden"] == nil ? [] : keys(value["hidden"])
-        guard let hidden else { return nil }
-        if value["items"] != nil {
-            guard let items = nodes(value["items"], depth: 0) else { return nil }
-            return ContextMenuLayout(items: items, hidden: hidden)
-        }
-        // The first shape: a top level of keys, and More's leading rows.
-        guard let top = keys(value["top"]) else { return nil }
-        let more = value["more"] == nil ? [] : keys(value["more"])
-        guard let more else { return nil }
-        var items: [ContextMenuLayout.Node] = top.map { key in
-            if key == ContextMenuLayout.separator { return .separator }
-            return key.hasPrefix("folder:") ? .folder(key: key, title: nil, items: []) : .item(key)
-        }
-        if !more.isEmpty {
-            let moved = more.map(ContextMenuLayout.Node.item)
-            if let at = items.firstIndex(where: { $0.key == ContextMenuLayout.moreKey }) {
-                items[at] = .folder(key: ContextMenuLayout.moreKey, title: nil, items: moved + [.separator])
-            } else {
-                items += [.separator, .folder(key: ContextMenuLayout.moreKey, title: nil, items: moved + [.separator])]
-            }
-        }
-        return ContextMenuLayout(items: items, hidden: hidden)
+        guard let items = value["items"]?.arrayValue else { return nil }
+        return ContextMenuLayout(items: items.compactMap(node), hidden: (value["hidden"]?.arrayValue ?? []).compactMap(\.stringValue))
     }
 
     /// The value to write for `layout`.

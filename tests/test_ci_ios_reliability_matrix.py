@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -308,6 +309,62 @@ class MatrixReportTest(unittest.TestCase):
                          {"at_dial": "pass", "revoked": "pass", "memory": "fail"})
         self.assertEqual(code, 1)
 
+    def test_a_matrix_line_split_inside_swift_test_name_keeps_the_verdict(self) -> None:
+        cells = [
+            cell("udp", "ios", "cellNetworkUDPBlocked", True),
+            cell("memory", "ios", "cellAppMemoryWarning", True),
+        ]
+        log = (
+            "◇ Test run started.\n"
+            "◇ Suite ConnectivityMatrixTests started.\n"
+            "◇ Test cellNetworkUDPBlocked() started.\n"
+            "◇ Test cellAppMemoryWarning() started.\n"
+            'MATRIX {"cell":"network_udp_blocked","path":"turnTLS","variant":"small"}\n'
+            "✔ Test cellNetworkUDPBloMATRIX {\"cell\":\"network_udp_blocked\"}\n"
+            "cked() passed after 0.009 seconds.\n"
+            "✘ Test cellAppMemoMATRIX {\"cell\":\"memory\"}\n"
+            "ryWarning() failed after 0.010 seconds with 1 issue.\n"
+            "✘ Test run with 2 tests in 1 suite failed after 0.020 seconds with 1 issue.\n"
+        )
+        code, rows = self.run_main(None, log, cells)
+        self.assertEqual({row["id"]: row["status"] for row in rows}, {"udp": "pass", "memory": "fail"})
+        self.assertEqual(code, 1)
+
+    def test_a_matrix_line_cut_before_the_swift_test_name_keeps_the_verdict(self) -> None:
+        # 2026-12-03 nightly: the cut came right after `Test `, so the name had no first part.
+        cells = [
+            cell("revoked", "ios", "cellPairingRevokedToken", True),
+            cell("at_dial", "ios", "cellPairingRevokedTokenRefusedAtDial", True),
+        ]
+        log = (
+            "◇ Test run started.\n"
+            "◇ Test cellPairingRevokedTokenRefusedAtDial() started.\n"
+            "◇ Test cellPairingRevokedToken() started.\n"
+            "✔ Test cellPairingRevokedTokenRefusedAtDial() passed after 0.067 seconds.\n"
+            '✔ Test MATRIX {"cell":"pairing_expired_token","dials":2,"variant":"small"}\n'
+            "cellPairingRevokedToken() passed after 0.067 seconds.\n"
+            "✔ Test run with 2 tests in 1 suite passed after 0.100 seconds.\n"
+        )
+        code, rows = self.run_main(None, log, cells)
+        self.assertEqual({row["id"]: row["status"] for row in rows}, {"revoked": "pass", "at_dial": "pass"})
+        self.assertEqual(code, 0)
+
+    def test_a_name_fragment_cannot_borrow_another_tests_verdict(self) -> None:
+        for continuation in (
+            "✔ Test unrelated() passed after 0.009 seconds.",
+            "ckedElsewhere() passed after 0.009 seconds.",
+            "MATRIX {\"note\":\"passed\"}",
+            "cked() failed after 0.009 seconds.",
+            "diagnostic\ncked() passed after 0.009 seconds.",
+        ):
+            with self.subTest(continuation=continuation):
+                log = (
+                    "◇ Test cellNetworkUDPBlocked() started.\n"
+                    '✔ Test cellNetworkUDPBloMATRIX {"cell":"other"}\n'
+                    + continuation + "\n** TEST SUCCEEDED **\n"
+                )
+                self.assertEqual(matrix.parse_swift(log)["cellNetworkUDPBlocked"], "fail")
+
     def test_a_rust_binary_that_dies_before_its_first_line_crashes_its_known_tests(self) -> None:
         code, rows = self.run_main(RUST_DIED_AT_STARTUP_LOG, None, [cell("restart", "rust", "cell_host_daemon_restart", True)])
         self.assertEqual(rows[0]["status"], "crashed")
@@ -355,6 +412,41 @@ class MatrixReportTest(unittest.TestCase):
                 self.assertIn(key, c, c["id"])
             if c["suite"] == "tick":
                 self.assertFalse(c["gate"], f"{c['id']}: new cells add no CI gate")
+
+    def test_each_gating_cell_names_a_test_that_exists(self) -> None:
+        # 2026-12-03: #73277 put the iPhone code back to 11-22 and took ten gating cells' tests with it;
+        # every matrix run read them "not run" and went red. A gating cell whose test is gone fails here,
+        # on the PR that removes it. One whose test is held out (`held`) gates again once it is back.
+        root = matrix.CELLS.parents[1]
+        names: set[str] = set()
+        for pattern in ("*.rs", "*.swift"):
+            for path in root.rglob(pattern):
+                names.update(re.findall(r"\b(?:fn|func)\s+(\w+)", path.read_text(errors="replace")))
+        for c in json.loads(matrix.CELLS.read_text())["cells"]:
+            if c["suite"] not in {"rust", "ios"}:
+                continue
+            name = c["test"].split("::")[-1]
+            if c["gate"]:
+                self.assertIn(name, names, f"{c['id']}: gating cell's test {name} is not in cmux-next-ios")
+                self.assertNotIn("held", c, f"{c['id']}: a gating cell is not held")
+            elif "held" in c:
+                self.assertNotIn(name, names, f"{c['id']}: {name} is back; set gate to true and drop held")
+
+    def test_each_workflow_test_target_exists_or_is_held(self) -> None:
+        # 2026-12-03: the same revert took tests/scroll_to_display.rs; the nightly's scroll gate ran
+        # `cargo test --test scroll_to_display`, cargo refused the missing target, and the protocol job
+        # went red every night. A `--test NAME` in the workflow either names a file that exists or
+        # holds itself on that file's absence (and so gates again once a replay brings it back).
+        root = matrix.CELLS.parents[2]
+        crates = root / "cmux-next-ios/rust/crates"
+        # The nightly workflow and the PR pipeline's ios-matrix-protocol step run the same targets.
+        for source in (".github/workflows/ios-reliability-matrix.yml", "ci/steps.toml"):
+            text = (root / source).read_text()
+            for crate, target in re.findall(r"-p (cmux-mobile-\S+) --test (\w+)", text):
+                rel = f"crates/{crate}/tests/{target}.rs"
+                if (crates / crate / "tests" / f"{target}.rs").is_file():
+                    continue
+                self.assertIn(f"[ ! -f {rel} ]", text, f"{source}: {rel} is missing and its step does not hold on that")
 
 
 if __name__ == "__main__":

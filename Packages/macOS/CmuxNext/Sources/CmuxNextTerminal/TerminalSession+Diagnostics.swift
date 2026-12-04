@@ -72,6 +72,7 @@ extension TerminalSession {
             "last_frame_holds": diagnostics.lastFrameHolds,
             "frame_held": diagnostics.holdingFrame,
         ]
+        value.merge(digestRepair.diagnosticFields) { _, probe in probe }
         if let bar = model.scrollbar {
             value["scrollbar"] = ["total_rows": bar.totalRows, "offset_rows": bar.offsetRows,
                                    "visible_rows": bar.visibleRows]
@@ -89,12 +90,21 @@ extension TerminalSession {
         return (drawn, grid.locked ? TerminalGridSize(columns: Int(grid.columns), rows: Int(grid.rows)) : nil)
     }
 
-    public var diagnostics: TerminalSurfaceDiagnostics {
-        let surface = surfaceView
-        return TerminalSurfaceDiagnostics(
+    /// The surface exists and got a replay or output: what the frame-timing log's blank signal reads of a terminal
+    /// (`blank_first_frame`). Two reads, no Ghostty call (``diagnostics`` makes several).
+    public var showsContent: Bool { surfaceView.surface != nil && surfaceHasContent }
+
+    public var diagnostics: TerminalSurfaceDiagnostics { TerminalSurfaceDiagnostics(of: self) }
+}
+
+extension TerminalSurfaceDiagnostics {
+    /// What `session`'s live surface shows now (``TerminalSession/diagnostics``).
+    @MainActor init(of session: TerminalSession) {
+        let surface = session.surfaceView
+        self.init(
             hasSurface: surface.surface != nil,
-            hasContent: surfaceHasContent,
-            renderingSuspended: isRenderingSuspended,
+            hasContent: session.surfaceHasContent,
+            renderingSuspended: session.isRenderingSuspended,
             drawing: surface.lastOcclusionVisible,
             pause: surface.pause,
             grid: surface.currentGrid,
@@ -107,15 +117,15 @@ extension TerminalSession {
                 guard ghostty_surface_drawn_grid(surface, &columns, &rows) else { return nil }
                 return TerminalGridSize(columns: Int(columns), rows: Int(rows))
             },
-            surfaceInHost: surface.superview === view,
+            surfaceInHost: surface.superview === session.view,
             inWindow: surface.window != nil,
             hidden: surface.isHiddenOrHasHiddenAncestor,
             viewSize: surface.bounds.size,
             layerSize: surface.layer?.bounds.size ?? .zero,
-            restoredSnapshots: restoredSnapshots,
-            swappedSurfaces: swappedSurfaces,
-            localHistoryMismatches: localHistoryMismatches,
-            localSnapshots: localSnapshots,
+            restoredSnapshots: session.restoredSnapshots,
+            swappedSurfaces: session.swappedSurfaces,
+            localHistoryMismatches: session.localHistoryMismatches,
+            localSnapshots: session.localSnapshots,
             renderCounters: surface.surface.map { surface in
                 let counters = ghostty_surface_render_counters(surface)
                 return TerminalRenderCounters(frames: counters.frames, cellRebuilds: counters.cell_rebuilds,
@@ -136,8 +146,8 @@ extension TerminalSession {
                 return CGRect(x: rect.minX / frame.width, y: 1 - rect.maxY / frame.height,
                               width: rect.width / frame.width, height: rect.height / frame.height)
             },
-            lastFrameHolds: lastFrameHolds,
-            holdingFrame: frameHold.isHolding
+            lastFrameHolds: session.lastFrameHolds,
+            holdingFrame: session.frameHold.isHolding
         )
     }
 }

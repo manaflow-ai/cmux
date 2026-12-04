@@ -16,10 +16,8 @@ Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ChiefPanelView.swift: priva
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteLatencyBanner.swift: let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteStateCard.swift: let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Tab/RemoteViewUnavailableView.swift: private let surface = Glass.makeOverlayPanel(cornerRadius: 16)
-Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNoticeCardView.swift: dismissButton.frame = NSRect(x: b.width - pad / 2 - dismissWidth, y: dismissMid - dismissHeight / 2, width: dismissWidth, height: dismissHeight)
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNowPlayingCardView.swift: let surface = CardSurfaceView()
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Share/ShareCmuxView.swift: surface = Glass.makeOverlayPanel(interactive: true, tone: .neutralGlass(.transient))
-webviews/src/agent-session/acpmux/backgroundTasks/backgroundTaskCard.css: .acpmux-bg-card { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/backgroundTasks/backgroundTasks.css: .acpmux-bg__prompt { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/cloudStart.css: .acpmux-cloud-start__card { border-radius: 14px }
 webviews/src/agent-session/acpmux/composer/dropOverlay.css: .acpmux-drop-sheet { border-radius: var(--acpmux-drop-ring-radius, var(--ds-radius-composer)) }
@@ -47,7 +45,6 @@ webviews/src/agent-session/acpmux/newtab/screen.css: .nt-cards[data-variant="lis
 webviews/src/agent-session/acpmux/newtab/screen.css: .nt-hovercard { border-radius: var(--ds-radius-popup) }
 webviews/src/agent-session/acpmux/newtab/screen.css: .nt-screen[data-template="cards"] .nt-card { border-radius: 14px }
 webviews/src/agent-session/acpmux/newtab/screen.css: .nt-stage-card { border-radius: 14px }
-webviews/src/agent-session/acpmux/quickModelColumns.css: .acpmux-cols-card { border-radius: var(--ui-popup-radius, var(--ds-radius-popup)) }
 webviews/src/agent-session/acpmux/repoTour/tourOfferDesigns.css: .tour-designs-card { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/run-board/variants/compare/styles.css: .compare-replay-banner { border-radius: 9px }
 webviews/src/agent-session/acpmux/started/sessionHover.css: .acpmux-session-hover-card.ui-card { border-radius: 12px }
@@ -74,7 +71,6 @@ webviews/src/pages/apps/styles.css: .apps-card { border-radius: 12px }
 webviews/src/pages/bookmarks/styles.css: .bm-notice { border-radius: 6px }
 webviews/src/pages/changelog/styles.css: .cln-card { border-radius: 12px }
 webviews/src/pages/changelog/updateSurfaces.css: .wn-card { border-radius: var(--cmux-sidebar-card-radius, 10px) }
-webviews/src/pages/chief-usage/styles.css: .cu-tile, .cu-card { border-radius: var(--ds-radius-lg) }
 webviews/src/pages/chief-usage/styles.css: .cu-tooltip { border-radius: var(--ds-radius-lg) }
 webviews/src/pages/chief-views/styles.css: .cv-card { border-radius: var(--cv-radius) }
 webviews/src/pages/cloud-progress/styles.css: .cloud-progress__card { border-radius: var(--ds-radius-xl) }

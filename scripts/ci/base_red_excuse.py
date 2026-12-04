@@ -46,6 +46,9 @@ No failure is exit 0: asked about no red run or check (or about a green ws-check
 red run or check it was named that shows no failed job is still refused (2026-11-05: land-judge asks it about
 every merge, and a green head read as exit 1).
 
+Exit 3 is "not judged, a retry" (a rate limit, a read that never happened); exit 4 is "not judged, a tool error": the
+lane-gh broker refused one of its queries for its shape, which no retry clears, and the words name the fix.
+
 Every run is bounded: past DEADLINE_SECONDS of wall clock (BASE_RED_EXCUSE_DEADLINE_SECONDS) it stops and refuses as
 infra, not a verdict. A --sha that is one character forty times (a test's "a" * 40, an all-zero sha) is refused at
 once, before any read, unless BASE_RED_EXCUSE_FIXTURE_SHA=1 says a test fixture answers for it. 2026-11-05: a
@@ -53,6 +56,25 @@ gh-merge-green test run's classifier, --sha aaaa... against a fake gh whose list
 for three days on gcp-agent-lane-2, holding 27.6 GB.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 # This check is a deterministic version comparison. Blacksmith's Actions log
 # exposes only the generic exit annotation, so there is no useful output line
@@ -63,13 +85,18 @@ CHROMIUM_CURRENCY_STEP = "Pinned Chromium against Chrome stable"
 
 import argparse
 import bisect
+import contextlib
 import contextvars
 import copy
 import functools
 import hashlib
+import base64
+import gzip
 import importlib.util
 import io
+import itertools
 import json
+import math
 import os
 import re
 import shlex
@@ -83,6 +110,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
@@ -99,6 +127,10 @@ try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absen
 except OSError:
     glaeda_log = None
 
+# infra_failure.py's dataclass needs its module in sys.modules: imported by name (this directory is on sys.path above),
+# as ci_steps.py does, never exec'd from a spec.
+import infra_failure  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("main_fix_evidence", Path(__file__).with_name("main_fix_evidence.py"))
 _evidence = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_evidence)
@@ -109,6 +141,9 @@ RateLimited = getattr(_evidence, "RateLimited", ())
 # A read that never happened (main_fix_evidence.Unread: a request past its deadline, an answer over the size cap, a
 # `gh` that failed): exit 3, "not judged, a retry", never a verdict on the red. A reader without it leaves ().
 Unread = getattr(_evidence, "Unread", ())
+# A read the lane-gh broker refuses for its shape (main_fix_evidence.BrokerRefused): exit 4, a tool error naming the
+# fix, never a retry (exit 3) and never a verdict on the red (exit 1). A reader without it leaves ().
+BrokerRefused = getattr(_evidence, "BrokerRefused", ())
 
 
 class RateLimitedRead(Exception):
@@ -129,6 +164,13 @@ class UnreadRead(Exception):
     rerun clears. leo-workspace#9276 and #9153 both sat unlandable on that line (2026-11-24). Not a Refused, so only
     main() catches it.
     """
+
+
+class BrokerRefusedRead(Exception):
+    """A read the lane-gh broker refused for its shape, as rate_limit_aware re-raises it so the comparison cannot
+    swallow it: UnreadRead's reason exactly. Before it, the refusal was an Unread, so main() exited 3 and land-judge
+    refused hq#30852 "quota: not judged, retry after 02:24Z (reset)" twice (2026-11-27) over a query the broker
+    refuses on every call. Not a Refused, so only main() catches it: exit 4, its words naming the fix."""
 
 
 class JobBudgetCut(Exception):
@@ -155,6 +197,11 @@ def unread_classes() -> tuple:
     rate_limited_classes: a reader without Unread leaves it the empty tuple, and `except ((), UnreadRead)` is a
     TypeError on every other refusal. Read at call time, so a caller that loads a reader with Unread is honoured."""
     return ((Unread,) if isinstance(Unread, type) else tuple(Unread)) + (UnreadRead,)
+
+
+def broker_refused_classes() -> tuple:
+    """What main() reports as a broker refusal (exit 4): rate_limited_classes' shape and reason."""
+    return ((BrokerRefused,) if isinstance(BrokerRefused, type) else tuple(BrokerRefused)) + (BrokerRefusedRead,)
 
 
 def json_shape(route: str, found, *, paginate: bool = False, none: bool = False):
@@ -198,7 +245,7 @@ def read_once(key: tuple, read: Callable[[], object]):
     if key not in memo:
         try:
             memo[key] = (True, read())
-        except (Refused, RateLimitedRead, UnreadRead) as why:
+        except (Refused, RateLimitedRead, UnreadRead, BrokerRefusedRead) as why:
             memo[key] = (False, why)
     ok, found = memo[key]
     if not ok:
@@ -292,6 +339,10 @@ def rate_limit_aware(github):
             def go(*args, **kwargs):
                 try:
                     found = attribute(*args, **kwargs)
+                except broker_refused_classes() as error:
+                    # First: a Refused subclass on main's reader, and a query the broker always refuses is no read
+                    # that a retry clears (UnreadRead) nor one a quota refused.
+                    raise BrokerRefusedRead(str(error)) from None
                 except unread_classes() as error:
                     # Before RateLimited: both are Refused subclasses on main's reader, and a read that never
                     # happened must not be answered as one that a quota refused.
@@ -481,8 +532,24 @@ def settled_answer(route: str):
         return kept if completed_state(kept) == state else NOT_KEPT
     if (found := SETTLED_RUN_JOBS.fullmatch(route)) is not None:
         state = completed_state(run_now(found["repo"], int(found["run"])))
-        return settled_get(route, state) if state is not None else NOT_KEPT
+        if state is None:
+            return NOT_KEPT
+        kept = settled_get(route, state)
+        if kept is NOT_KEPT and state[0] == 1:
+            kept = settled_get(sibling_jobs_route(route), state)
+        return kept
     return NOT_KEPT
+
+
+# One attempt, one list (2026-11-28, forge-land-no-github-read): a completed run of one attempt has the same jobs
+# under filter=all (last_real_jobs) and filter=latest (base_run_jobs), yet each was kept under its own route, so a
+# judgement that read a base run both ways spent two job-list reads on one answer. Each now serves the other's kept
+# list for that attempt only: a run re-run since names attempt 2, and is read live as before. Detector:
+# tests/test_base_red_excuse.py SettledEvidence.test_a_one_attempt_run_serves_both_filters_from_one_kept_list.
+def sibling_jobs_route(route: str) -> str:
+    """ROUTE (a run's jobs list) under the other filter: filter=all for filter=latest, and the reverse."""
+    return (route.replace("filter=all&", "filter=latest&", 1) if "filter=all&" in route
+            else route.replace("filter=latest&", "filter=all&", 1))
 
 
 def settle(route: str, found) -> None:
@@ -519,6 +586,50 @@ CONDITIONAL_ROUTE = re.compile(r"repos/[^/]+/[^/]+/(?:actions/runs(?:/\d+(?:/att
                                r"(?:\?.*)?")
 HTTP_STATUS = re.compile(r"HTTP/[0-9.]+ ([0-9]{3})")
 CONDITIONAL_SECONDS = 90  # main_fix_evidence.GitHub.run's bound
+
+# A read that never happened is asked once more within this run before the judgement gives up on it (exit 3, which
+# land-judge parks as "quota: not judged" and then judges again from the start). Twice, the agent hosts' gh says when
+# to: a budget refusal names its reset ("retry after 84s, resets at 10:33:06Z", the lane-gh broker's words), and a
+# read that passed its 90 s deadline (main_fix_evidence.GitHub.run) is asked again at once, since the next try is as
+# likely to answer as a whole judgement started later. cmux#58620 at a4b7e501 (2026-11-27 08:00-10:00Z) was parked as
+# quota five times between red_not_excused verdicts, each a fresh judgement of about 190 reads that a read past its
+# deadline or a broker holding the shared login for a minute had stopped. Bounded so the judgement stays inside
+# land-judge's CLASSIFIER_S (600 s): a reset further off than READ_RETRY_MAX_WAIT_SECONDS is not waited for here, and
+# the waits of one run, a timed-out read counting its full deadline, add up to at most READ_RETRY_BUDGET_SECONDS. A
+# hint read (NO_READ_RETRY: the suite checks) is never asked again: its caller reads the same answer over REST.
+READ_RETRY_MAX_WAIT_SECONDS = 90
+READ_RETRY_BUDGET_SECONDS = 180
+READ_RETRY_SLACK_SECONDS = 2
+READ_RETRY_AFTER = re.compile(r"\bretry after (\d{1,5})s\b")
+READ_TIMED_OUT = "GitHub evidence request exceeded 90 seconds"
+READ_RETRY_SPENT: list[float] = [0.0]  # the waits of reads outside a judgement (a judgement keeps its own)
+NO_READ_RETRY: contextvars.ContextVar = contextvars.ContextVar("no_read_retry", default=False)
+sleep = time.sleep  # the wait before a read is asked again; tests replace it
+
+
+def read_retry_wait(refusal: str) -> tuple[float, float] | None:
+    """(seconds to wait, seconds charged to READ_RETRY_BUDGET_SECONDS) before a read that never happened, whose
+    refusal is REFUSAL, is asked once more; None when it is not asked again (no reset named, one too far off, or the
+    budget spent)."""
+    if NO_READ_RETRY.get():
+        return None
+    if refusal.startswith(READ_TIMED_OUT):
+        wait, cost = 0.0, float(CONDITIONAL_SECONDS)
+    else:
+        named = [int(seconds) for seconds in READ_RETRY_AFTER.findall(refusal)]
+        if not named or max(named) > READ_RETRY_MAX_WAIT_SECONDS:
+            return None
+        wait = float(max(named) + READ_RETRY_SLACK_SECONDS)
+        cost = wait
+    if read_retry_spent()[0] + cost > READ_RETRY_BUDGET_SECONDS:
+        return None
+    return wait, cost
+
+
+def read_retry_spent() -> list[float]:
+    """The waits charged so far: this judgement's (JUDGEMENT_READS), else this process's."""
+    memo = JUDGEMENT_READS.get()
+    return READ_RETRY_SPENT if memo is None else memo.setdefault(("read retry spent",), [0.0])
 
 
 def etags_root() -> Path | None:
@@ -598,7 +709,23 @@ class GitHub(_evidence.GitHub):
         """gh ARGS (a read): conditional first when the caller named an ETag folder (etags_root), else plain."""
         root = etags_root()
         said = conditional_read(args, root) if root is not None else None
-        return said if said is not None else _evidence.GitHub.run(self, args, repo=repo)
+        if said is not None:
+            return said
+        try:
+            return _evidence.GitHub.run(self, args, repo=repo)
+        except Refused as error:
+            # A read that never happened (Unread), not a shape the broker refuses: once more, at the reset its
+            # refusal names or at once after a timeout (read_retry_wait); a second failure is the judgement's.
+            if not isinstance(error, unread_classes()) or isinstance(error, broker_refused_classes()):
+                raise
+            planned = read_retry_wait(str(error))
+            if planned is None:
+                raise
+            wait, cost = planned
+            read_retry_spent()[0] += cost
+            if wait > 0:
+                job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
+            return _evidence.GitHub.run(self, args, repo=repo)
 
     def log(self, repo: str, job: dict) -> str:
         # `gh run view --log` waits for every job in the run. The Actions job
@@ -617,9 +744,8 @@ class GitHub(_evidence.GitHub):
             return test_reds.plain(kept.replace("\ufeff", ""))
         try:
             return test_reds.plain(self.run(["api", ESCAPE_FLAG, route]).replace("\ufeff", ""))
-        except Refused as error:
-            said = str(error)
-            if not (said.startswith(REQUEST_FAILED) and escape_flag_unknown(said[len(REQUEST_FAILED):])):
+        except _evidence.RequestFailed as error:
+            if not escape_flag_unknown(error.stderr):
                 raise
         return test_reds.plain(self.run(["api", route]).replace("\ufeff", ""))
 
@@ -682,11 +808,18 @@ class GitHub(_evidence.GitHub):
     def artifact_file_whole(self, repo: str, artifact: int, member: str) -> str | None:
         """MEMBER's text in Actions ARTIFACT's zip, downloaded whole through gh. Refused when the download fails,
         passes ARTIFACT_SECONDS, or the zip or the file passes ARTIFACT_MAX_BYTES."""
-        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-            # gh in a group of its own: a gh wrapper's child holds stdout too, and only killing the whole group
-            # ends the read.
-            process = subprocess.Popen(["gh", "api", f"repos/{repo}/actions/artifacts/{int(artifact)}/zip"],
-                                       stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+        with contextlib.ExitStack() as stack:
+            # The temp files and gh's start are setup: one that fails is a Refused, never a traceback (cmux#41386
+            # review). gh in a group of its own: a gh wrapper's child holds stdout too, and only killing the whole
+            # group ends the read.
+            try:
+                output = stack.enter_context(tempfile.TemporaryFile())
+                errors = stack.enter_context(tempfile.TemporaryFile())
+                process = subprocess.Popen(["gh", "api", f"repos/{repo}/actions/artifacts/{int(artifact)}/zip"],
+                                           stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+            except SETUP_ERRORS as error:
+                raise Refused(f"artifact {artifact} could not be downloaded: {type(error).__name__}: {error}"[:300]) \
+                    from None
 
             def kill() -> None:
                 try:
@@ -862,15 +995,33 @@ def _past_deadline(signum, frame):
     raise Deadline()
 
 
+class NoHome(OSError):
+    """Path.home() could not name a home directory (no HOME, no passwd entry): an OSError, so SETUP_ERRORS has it."""
+
+
+def home_dir() -> Path:
+    """Path.home(), with its RuntimeError for a host that has no home turned into NoHome (an OSError)."""
+    try:
+        return Path.home()
+    except RuntimeError as error:
+        raise NoHome(str(error)) from None
+
+
 def source_cache() -> Path:
     named = os.environ.get(SOURCE_CACHE_ENV)
     if named:
         return Path(named)
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "base-red-excuse" / "src"
+    return Path(os.environ.get("XDG_CACHE_HOME") or home_dir() / ".cache") / "base-red-excuse" / "src"
 
 
 def git_remote(repo: str) -> str:
     return f"https://github.com/{repo}.git"
+
+
+# What a setup step (a cache's place, a directory, a temp file, a git or gh start) raises when the host cannot give it:
+# an OS error (no home directory included: home_dir) or a git that does not start or answer. Caught where the step
+# runs. Never RuntimeError: Refused is one, and a guard that caught it would rewrite or swallow a refusal.
+SETUP_ERRORS = (OSError, subprocess.SubprocessError)
 
 
 # The source cache's bound. Every object a fetch brings lands in a promisor pack, which `git gc` keeps whatever is
@@ -953,33 +1104,37 @@ def source_cache_hold(where: Path) -> bool:
 
 def git_cache(repo: str) -> Callable[..., subprocess.CompletedProcess] | None:
     """`git` in REPO's bare repo under source_cache(), made and pointed at REPO's remote (blob-less) on first use; None
-    when it cannot be."""
+    when it cannot be. Every setup step (the cache's place, its directory, `git init`, its config) is inside the one
+    guard, so an unwritable or unplaceable cache is None to every caller, never a traceback (cmux#41386 review)."""
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         return None
-    where = source_cache() / (repo.replace("/", "__") + ".git")
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
-
-    def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
-                              timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
-
     try:
-        source_cache_hold(where)
-    except OSError:
-        pass  # an unlockable cache is still read, only never rebuilt
-    if not (where / "HEAD").is_file():
-        where.mkdir(parents=True, exist_ok=True)
-        if subprocess.run(["git", "init", "-q", "--bare", str(where)], capture_output=True,
-                          timeout=GIT_SECONDS).returncode:
-            return None
+        where = source_cache() / (repo.replace("/", "__") + ".git")
+
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
+                                  timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
+
         try:
-            (where / SOURCE_CACHE_STAMP).touch()
+            source_cache_hold(where)
         except OSError:
-            pass
-    for key, value in (("remote.origin.url", git_remote(repo)), ("remote.origin.promisor", "true"),
-                       ("remote.origin.partialclonefilter", "blob:none")):
-        if git("config", key, value).returncode:
-            return None
+            pass  # an unlockable cache is still read, only never rebuilt
+        if not (where / "HEAD").is_file():
+            where.mkdir(parents=True, exist_ok=True)
+            if subprocess.run(["git", "init", "-q", "--bare", str(where)], capture_output=True,
+                              timeout=GIT_SECONDS, stdin=subprocess.DEVNULL).returncode:
+                return None
+            try:
+                (where / SOURCE_CACHE_STAMP).touch()
+            except OSError:
+                pass
+        for key, value in (("remote.origin.url", git_remote(repo)), ("remote.origin.promisor", "true"),
+                           ("remote.origin.partialclonefilter", "blob:none")):
+            if git("config", key, value).returncode:
+                return None
+    except SETUP_ERRORS:
+        return None
     return git
 
 
@@ -1001,7 +1156,7 @@ def git_commit(repo: str, ref: str) -> str | None:
         named = git("rev-parse", "--verify", f"{mine}^{{commit}}")
         commit = named.stdout.decode().strip() if not named.returncode else ""
         return commit if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) else None
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+    except (*SETUP_ERRORS, UnicodeDecodeError):
         return None
     finally:
         if git is not None:
@@ -1207,6 +1362,7 @@ BASE_WORKFLOW_FOR = {("feat-cmux-next", "ci.yml", "web"): "cmux-next-web.yml"}
 BASE_CHECK_FOR = {
     ("feat-cmux-next", "pr-router.yml", "pr pipeline / linux"): ("cmux-next-base-linux.yml", "base linux"),
     ("feat-cmux-next", "pr-router.yml", "pr pipeline / web-browser"): ("cmux-next-base-linux.yml", "base web-browser"),
+    ("feat-cmux-next", "pr-router.yml", "pr web pipeline / web-browser"): ("cmux-next-base-linux.yml", "base web-browser"),
 }
 # The post-merge batch tier (2026-11-21, cmux#48662): per-push base workflows move onto cmux-next-post-merge.yml,
 # which every ~2 h calls each suite of .github/post-merge-batch.json whose paths changed, as a caller job named by the
@@ -1247,6 +1403,35 @@ STEP_TABLE_SKIP_IF = "${{ github.event_name != 'pull_request' || github.base_ref
 # A route report the Guard status prints: always read, even for a job the contract does not name (refused as unknown).
 ROUTE_REPORT = r"workflow-guard-[\w-]+|linux_guard_\w+"
 HOOK_REFUSAL = "glaeda-cmux-runner-hook: refused"
+# A step that finds its machine unfit says so in a live annotation tagged `[cmux-ci machine: KIND]` (select-ci-xcode.sh's
+# xcode-pin-missing, apt-ensure.sh's apt-provision): the host lacks what the job pins, so the red is the machine's,
+# never the PR's. cmux#62929's 'cmux-next Release compile (Xcode 26)' (run 46070277122, 2026-11-27) went to
+# aws-m4pro-7-glaeda-6, which has Xcode 26.3 and 26.6 but not the pinned 27.2; its log did not map one to one onto its
+# steps, so it was refused own_red ("does not map one to one") and the land stopped. Read before any step mapping, only
+# on a `##[error]` line (the runner's echo of a script shows `::error::`, never `##[error]`), and refused in
+# merge_hold's setup words, which glaeda-gh reruns once per (head, run). BASE_RED_EXCUSE_MACHINE_TAG=0 turns it off.
+MACHINE_TAG = "[cmux-ci machine: "
+MACHINE_KIND = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\]")
+MACHINE_TAG_ENV = "BASE_RED_EXCUSE_MACHINE_TAG"
+
+
+def machine_fault(log: str | None) -> tuple[str, str] | None:
+    """(KIND, its line) of the first `##[error]` line of LOG tagged `[cmux-ci machine: KIND]` (MACHINE_TAG), else None;
+    None too when MACHINE_TAG_ENV is "0". Linear in LOG: each tag is found once, its line read once."""
+    if not log or os.environ.get(MACHINE_TAG_ENV, "1").strip() == "0":
+        return None
+    at = log.find(MACHINE_TAG)
+    while at >= 0:
+        start = log.rfind("\n", 0, at) + 1
+        end = log.find("\n", at)
+        end = len(log) if end < 0 else end
+        error = log.find("##[error]", start, at)
+        kind = MACHINE_KIND.match(log, at + len(MACHINE_TAG), end)
+        if error >= 0 and kind is not None:
+            return kind[0][:-1], log[error + len("##[error]"):end].strip()
+        at = log.find(MACHINE_TAG, end)
+    return None
+
 VERDICTS = frozenset({"success", "failure"})
 # How far back the base lookup reads. A feat-cmux-next push skips swift-test, so its base verdict comes
 # from the tip Swift suite (main's cmux-next-tip-swift-suite-dispatch.yml, about one run an hour), and
@@ -1356,16 +1541,34 @@ def never_carries(run: dict, name: str) -> bool:
     return name in SUITE_JOBS and jobs is not None and name not in jobs
 
 
+# A workflow_dispatch run runs on the branch it was dispatched on (feat-cmux-next's tip), so its head_sha is that tip
+# whatever head it looks at; a dispatch whose run name names its target says which: cmux-next-hot-verify.yml's
+# "cmux-next hot verify PR N <head>[ merge][ result]". cmux#63955 at 3bf87e15 (2026-11-28): its cmux/ui-proof linked
+# result run 46156338209, named for 3bf87e15, head_sha the tip 62a30cd0; refused "which tested 62a30cd0, not" the
+# head on every base merge, a loop no base merge breaks. The same misread was fixed for fast gates alone twice
+# (cmux#38640, cmux#62419). Detector: tests/test_base_red_excuse.py DispatchTestedShaTest.
+DISPATCH_TARGET = re.compile(r"\bPR \d+ ([0-9a-f]{40})(?: merge)?(?: result)?$")
+
+
 def tested_sha(run: dict) -> str:
-    """The commit a cmux-next.yml run tested: the sha its name ends in (a same-tree run tests it after the
-    branch moved on), else its head_sha."""
-    match = re.search(r" · ([0-9a-f]{40})$", run.get("display_title") or "")
+    """The commit a run tested: the sha a cmux-next.yml run's name ends in (a same-tree run tests it after the
+    branch moved on), the head a dispatch run's name targets (DISPATCH_TARGET), else its head_sha."""
+    title = run.get("display_title") or ""
+    match = re.search(r" · ([0-9a-f]{40})$", title)
+    if match is None and run.get("event") == "workflow_dispatch":
+        match = DISPATCH_TARGET.search(title)
     return match.group(1) if match else str(run.get("head_sha") or "")
 
 
 ANSI = test_reds.ANSI  # one pattern for every reader
 ERROR = re.compile(r"##\[error\]|\berror:")
 WARNING = re.compile(r"##\[warning\]|\bwarning:")
+# A line a tool tags a warning before any error word (`prepush-gate: WARNING: the pinned rustfmt is not available here
+# ...; Rust formatting NOT checked: error: 'rustfmt' is not installed for the toolchain '1.90.0-x86_64-...'`) is that
+# tool's warning quoting what it could not run, never a red, and its text names the host's toolchain, so the same
+# warning differs between a Linux head and a macOS base. Not an annotation: a `##[error]` line is the step's own red.
+WARNING_LED = re.compile(r"^(?!##\[error\])[^\n]{0,200}?\bWARNING:", re.IGNORECASE)
+WARNING_ERROR = re.compile(r"\berror\b", re.IGNORECASE)
 # A job whose own script says its one red on a line of its own, not an annotation: that line is its error line.
 # scripts/ci/cua_signed_host_check.py ends a red run with `FAIL: <why>` and then only the runner's generic exit-code
 # annotation, so 'signed host admission' had no error line to compare, and its base red on cmux#37855 (the same
@@ -1383,8 +1586,12 @@ SHELL_FAIL = re.compile(r"^FAIL: (?!\w+ \([\w.]+\)$)\S")
 # The parenthesized diagnostic is expected output, not a failed check; only
 # error annotations outside a successful `ok:` wrapper are evidence.
 SUCCESS_DIAGNOSTIC = re.compile(r"^\s*ok:\s+.*\berror:", re.IGNORECASE)
-# Summaries carry counts, and a test's own lines already name it.
-GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$")
+# Summaries carry counts, and a test's own lines already name it. Cargo's own `error: test failed, to rerun pass
+# `-p CRATE --test BIN`` after a binary's failed tests, and .github/scripts/rust-workspaces.py's
+# `\`cargo test ...\` failed in ROOT` after the run, are summaries of the `test NAME ... FAILED` lines above them:
+# compared as errors, every quarantined Rust flake read as an unrelated error too (hq#12066, cmux run 43865211609).
+GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$|"
+                     r"\berror: test failed, to rerun pass `[^`]+`$|`cargo test\b[^`]*` failed in \S+$")
 # A line a known-benign emitter printed from a step that did not fail. Every error line in a log is charged to the
 # side that printed it, so such a line refuses a red the base is failing too, and the first one in the log pre-empts
 # the failure a parser can name. 2026-11-22, cmuxterm-hq eb73df0c's 'go vet + go test' (job 137452468531):
@@ -1500,6 +1707,11 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
         values = None
         if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
             values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], str)
+              and matrix[key].strip().startswith("${{") and "uses" not in job):
+            # A computed key (ci-web.yml's Web tests: `shard: ${{ fromJSON(...) }}`, a post-merge probe runs one
+            # shard): the values are known only at run time, but Actions still names each job '<name> (<value>)'.
+            return {"exact": [], "prefixes": [f"{one.group(1)} ("]}
         elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
               and all(isinstance(row, dict) and key in row for row in matrix["include"])):
             values = [row[key] for row in matrix["include"]]
@@ -1801,8 +2013,14 @@ def normalise_error(text: str) -> str:
     said = FILE_NAME.sub(keep_path, said)
     said = re.sub(r"\d+", "#", said)
     # Each marker back to its id in one pass (a replace per id read the whole line once per path on it: a PR's line
-    # of N paths took N^2, PrLogReadersScale).
+    # of N paths took N^2, PrLogReadersScale). A marker longer than the largest one written here is the log's own
+    # text, left as it is and never decoded: decoding a forged one (a NUL, many letters, a NUL) built an integer as
+    # long as it, N^2 in its letters (160,000 took 5 CPU s; #41220's follow-up, AdversarialInputsScale).
+    longest = len(_marker(len(kept) - 1)) - 2 if kept else 0
+
     def restore(match: re.Match[str]) -> str:
+        if len(match[1]) > longest:
+            return match[0]
         index = _marker_index(match[1])
         return kept[index] if index < len(kept) else match[0]
     return MARKER.sub(restore, said) if kept else said
@@ -1880,8 +2098,16 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
     steps = [step for step in job.get("steps") or [] if step.get("conclusion") != "skipped"]
     if all(isinstance(step.get("number"), int) for step in steps):
         steps.sort(key=lambda step: step["number"])
-    keep = (FAILED,) if base else (FAILED, ERRORED)
-    vouched = rollup_vouched(steps, owned) | gate_vouched(steps, owned, step_names) if base else frozenset()
+    # A head keeps every ERRORED section unless its job's own failed rollup proves which checks were red (rollup_named):
+    # then an ERRORED section it does not name (nor a failed gated step: gate_vouched) is a step whose outcome passed
+    # and that merely printed a live `##[error]`, which is no more the head's red than the base's evidence. 2026-11-17:
+    # cmux#45463 and #45212's checks job was red for 'Main-thread concurrency' alone, as feat-cmux-next run 44103410573
+    # was, and was refused with "errors not on feat-cmux-next" for lines its passing "Script tests" step printed: its
+    # tests' fixture output ("could not post ... NO_VERDICT", "not a commit: 'nope'", a missing rustfmt's warning).
+    named = None if base else rollup_named(steps, owned, whole=True)
+    keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
+    vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
+        if keep == (FAILED,) else frozenset()
     sections: list[tuple[int, str, list[str]]] = []
     for line, k, status in owned:
         if status not in keep and not (status == ERRORED and k in vouched):
@@ -1927,19 +2153,31 @@ def rollup_vouched(steps: list[dict], owned: list[tuple[str, int | None, str]]) 
     sides, and a base view kept FAILED sections alone. A warn-only guard (WARN_ONLY_HEADER's list, no `red check:`
     line) and any ERRORED section the rollup does not name stay out: never evidence. A name two steps share, a rollup
     list that does not parse whole, or a rollup that did not fail vouches for nothing."""
+    return rollup_named(steps, owned) or frozenset()
+
+
+def rollup_named(steps: list[dict], owned: list[tuple[str, int | None, str]], *,
+                 whole: bool = False) -> frozenset[int] | None:
+    """rollup_vouched's indexes, or None when the job has no one failed rollup step whose list parses whole (no rollup,
+    two, one that passed, or a list rollup_log_reds does not read), and with WHOLE when a name on it is no one step of
+    the job: only a whole list says which checks were red, so only then is an ERRORED section it leaves out proven a
+    step that passed (failed_view's head rule)."""
     rollups = {k for k, step in enumerate(steps) if str(step.get("name") or "") in ROLLUP_STEPS  # step-name: classify
                and step.get("conclusion") == "failure"}
     if len(rollups) != 1:
-        return frozenset()
+        return None
     rollup = next(iter(rollups))
     named = rollup_log_reds("\n".join(line for line, k, status in owned if k == rollup and status == FAILED))
     if not named:
-        return frozenset()
+        return None
     by_name: dict[str, list[int]] = {}
     for k, step in enumerate(steps):
         by_name.setdefault(str(step.get("name") or ""), []).append(k)  # step-name: classify
-    return frozenset(by_name[name][0] for name in named
-                     if len(by_name.get(name, ())) == 1 and by_name[name][0] != rollup)
+    found = frozenset(by_name[name][0] for name in named
+                      if len(by_name.get(name, ())) == 1 and by_name[name][0] != rollup)
+    # A name the list gives that is no one step of the job leaves the head's reds unproven (failed_view keeps them all);
+    # a base still takes the ones it can place, as rollup_vouched always did.
+    return found if len(found) == len(named) or not whole else None
 
 
 def view_text(view: FailedView) -> str:
@@ -1957,10 +2195,12 @@ RUNNER_LEADING_STEPS = ("Set up runner",)
 RUNNER_TRAILING_STEPS = ("Complete runner",)
 
 
-def workflow_step_names(repo: str, job: dict, path, github, seen: dict) -> dict[int, bool] | StepNamesUnknown:
+def workflow_step_names(repo: str, job: dict, path, github, seen: dict, *, _depth: int = 0
+                        ) -> dict[int, bool] | StepNamesUnknown:
     """step_owners' STEP_NAMES for JOB: {the number of each of its jobs-API steps its workflow (PATH, read at the
     job's head_sha) lists: True when that step has a `name:`, False when it has none}, or STEP_NAMES_UNKNOWN. Only a
-    proven mapping names anything: one workflow job whose name is JOB's (no matrix, no called workflow), its steps
+    proven mapping names anything: one workflow job whose name is JOB's (no matrix; a called workflow's job is read
+    by the workflow it calls, _called_step_names), its steps
     matched to the jobs API's by order between the runner's own (RUNNER_LEADING_STEPS, RUNNER_TRAILING_STEPS), every
     fixed `name:` the step's API name, every unnamed step's API name `Run <its uses>` or, for a `run:` step, `Run ...`
     (_step_marks); a job whose name is an expression _check_matcher does not read (cmux-next.yml's
@@ -1997,6 +2237,7 @@ def workflow_step_names(repo: str, job: dict, path, github, seen: dict) -> dict[
     # The workflow job named like JOB, and every job whose name is not read (an expression may render as JOB's): each
     # that fits the jobs API's steps must give the same marks, so only one way of reading the steps is possible.
     named, rendered, unread = [], [], []
+    ids = {id(spec): str(job_id) for job_id, spec in jobs.items()}
     for job_id, spec in jobs.items():
         if not isinstance(spec, dict):
             return STEP_NAMES_UNKNOWN
@@ -2020,11 +2261,34 @@ def workflow_step_names(repo: str, job: dict, path, github, seen: dict) -> dict[
         unread += rendered
     else:
         named = rendered
+    # A job of a local called workflow ('rust-workspaces / plan (changed Cargo workspaces)', cmux-next-post-merge.yml's
+    # `uses: ./.github/workflows/rust-workspaces.yml`) is that workflow's job named by the rest: read there at the same
+    # sha. Unread, every base verdict of a job the post-merge batch calls was STEP_NAMES_UNKNOWN and its log unplaced,
+    # so cmux#63770's 'plan (changed Cargo workspaces)', red on the very same `##[error]` line as feat-cmux-next run
+    # 46106894410, was refused (cmux#64116; hq#35638 too). Only when that caller is the one job JOB can be, with no
+    # matrix (_check_matcher refuses one) and no other job whose steps could fit.
+    if (len(named) == 1 and isinstance(called := named[0].get("uses"), str) and not unread
+            and (local := re.fullmatch(r"\./(\.github/workflows/[\w.-]+\.ya?ml)", called))
+            and local[1] != path and seen.get(("called-depth", sha), 0) < 4):
+        caller = next((job_id for job_id, spec in jobs.items() if spec is named[0]), None)
+        prefixes = _check_matcher(str(caller), named[0], path)["prefixes"] if caller is not None else []
+        inner = next((str(job.get("name", ""))[len(start):] for start in prefixes
+                      if str(job.get("name", "")).startswith(start)), "")
+        if len(prefixes) != 1 or not inner:
+            return STEP_NAMES_UNKNOWN
+        seen[("called-depth", sha)] = seen.get(("called-depth", sha), 0) + 1
+        try:
+            return workflow_step_names(repo, dict(job, name=inner), local[1], github, seen)
+        finally:
+            seen[("called-depth", sha)] -= 1
     # A matrix leg is read like any job: its steps are the workflow's, in order, whatever the matrix values, and a
     # step name or script line that holds an expression is matched only up to it (_step_marks, _step_headers).
     # cmux#43014's 'Reviewer path (appstore, ipad)' (ios-review-gate.yml, matrix family) was refused because its
     # composite setup-cmux-tui-rust step printed three inner `Run` lines and no header was known to place them.
-    if len(named) != 1 or "uses" in named[0]:
+    if len(named) == 1 and "uses" in named[0]:
+        return _called_step_names(repo, job, path, named[0], unread, names, github, seen, _depth,
+                                  caller_id=ids.get(id(named[0])))
+    if len(named) != 1:
         return STEP_NAMES_UNKNOWN
     marks = _step_marks(named[0].get("steps"), names)
     if marks is None or any(_step_marks(spec.get("steps"), names) not in (None, marks) for spec in unread):
@@ -2045,6 +2309,43 @@ def workflow_step_names(repo: str, job: dict, path, github, seen: dict) -> dict[
            and _failure_gates(spec["steps"], api, marks) != found.gates for spec in unread):
         found.gates = None
     return found
+
+
+# How deep workflow_step_names follows a called workflow (a caller job's `uses: ./.github/workflows/X.yml`): cmux
+# nests one (pr-router.yml calls pr-pipeline.yml); the bound only ends a workflow that calls itself.
+CALLED_WORKFLOW_DEPTH = 4
+
+
+def _called_step_names(repo: str, job: dict, path: str, caller: dict, unread: list, names: list, github,
+                       seen: dict, depth: int = 0, *, caller_id: str | None = None
+                       ) -> dict[int, bool] | StepNamesUnknown:
+    """workflow_step_names for JOB, named '<CALLER's name> / <its job>' because CALLER (the one job of PATH named
+    like JOB) calls a local workflow: the called workflow's job of that inner name, read the same way at the same
+    head_sha. Only a fixed local call (`./.github/workflows/X.yml`, no `@ref`, no matrix) is followed, at most
+    CALLED_WORKFLOW_DEPTH deep, and only when no job of PATH whose name is not read has steps that fit JOB's (it could
+    be JOB instead). Anything else is STEP_NAMES_UNKNOWN. 2026-11-28: cmux#63846's 'pr pipeline / linux'
+    (pr-router.yml's pr-pipeline job calling pr-pipeline.yml, run 46108532940) failed only in its step table, the base
+    red of test_ci_daemon_pr_member_steps, and was refused with "does not map one to one onto its steps": five
+    upload-artifact steps that share a second were placeable only by their workflow's headers, which a caller job
+    never gave (a called workflow's job was always STEP_NAMES_UNKNOWN).
+
+    A CALLER with no `name:` is named by its id (CALLER_ID), as Actions names it and _check_matcher reads it.
+    2026-11-28: cmux-next-post-merge.yml's `rust-workspaces:` job has none, so its 'rust-workspaces / plan (changed
+    Cargo workspaces)' (feat-cmux-next run 46113542594, job 140884231693) was STEP_NAMES_UNKNOWN, its log unplaced
+    (two headers in one second), and cmux#64053's red of the same base duplicate was refused: "its red base verdict's
+    log does not map one to one onto its steps"."""
+    called = caller.get("uses")
+    own = caller.get("name", caller_id)
+    prefix = f"{own} / " if isinstance(own, str) else None
+    name = job.get("name")
+    if (depth >= CALLED_WORKFLOW_DEPTH or not isinstance(called, str) or prefix is None
+            or not re.fullmatch(r"\./\.github/workflows/[\w.-]+\.ya?ml", called)
+            or (caller.get("strategy") or {}).get("matrix") or "${{" in prefix
+            or not isinstance(name, str) or not name.startswith(prefix) or len(name) == len(prefix)
+            or any(_step_marks(spec.get("steps"), names) is not None for spec in unread)):
+        return STEP_NAMES_UNKNOWN
+    inner = dict(job, name=name[len(prefix):])
+    return workflow_step_names(repo, inner, called.removeprefix("./"), github, seen, _depth=depth + 1)
 
 
 def _rendered_name_fits(template, name) -> bool:
@@ -2334,6 +2635,13 @@ def owned_unnamed(own: "test_reds.Result", view: "FailedView | Unplaced",
     return own
 
 
+def warning_led(line: str) -> bool:
+    """LINE (lines_of's, its stamp dropped) is a tool's warning (WARNING_LED): a `WARNING:` tag with no error word
+    before it."""
+    match = WARNING_LED.match(line)
+    return match is not None and not WARNING_ERROR.search(line, 0, match.start() + len(match[0]) - len("WARNING:"))
+
+
 def step_errors(view: FailedView) -> set[tuple[str, str]]:
     """(the name of the step that printed it, the error line with numbers masked) for each error line of VIEW
     (failed_view) signature() reads. judge() excuses a head error only when a base printed it from a failed step of
@@ -2353,7 +2661,8 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
                                 or "snapshot" in job.get("name", "").lower())
                  and SUMMARY_FAILURE.search(line)))
                 and not GENERIC.search(line) and not WARNING.search(line) and not CRASH_LINE.search(line)
-                and not SUCCESS_DIAGNOSTIC.search(line) and not BENIGN.match(line)):
+                and not SUCCESS_DIAGNOSTIC.search(line) and not BENIGN.match(line)
+                and not warning_led(line)):
             k = scope[n][1]
             step = str(view.steps[k].get("name") or "")  # step-name: classify
             found.add((step, normalise_error(line)))
@@ -2436,7 +2745,8 @@ def unplaced_signature(job: dict, log: str) -> UnplacedSignature:
                                 or "snapshot" in job.get("name", "").lower())
                  and SUMMARY_FAILURE.search(line)))
                 and not GENERIC.search(line) and not WARNING.search(line) and not CRASH_LINE.search(line)
-                and not SUCCESS_DIAGNOSTIC.search(line) and not BENIGN.match(line)):
+                and not SUCCESS_DIAGNOSTIC.search(line) and not BENIGN.match(line)
+                and not warning_led(line)):
             errors[normalise_error(line)] += 1
     # The panic ratchet's RED rows word for word, counts kept (#41129's review F1): its summary error is the same at
     # any count, so 693 > baseline 686 at the head is not 692 at the base. Hit locations are left out, as ratchet_red.
@@ -2523,6 +2833,76 @@ def step_only_verdict(name: str, why: str, head: UnplacedSignature, found: Unpla
                       f"{where}'s ({step_keys_text(found.steps)})")
     return (f"excused '{name}': {STEP_ONLY_WHY}: the same failed steps ({step_keys_text(head.steps)[:300]}), as "
             f"often each, as {where}, which names no failing test or error line either")
+
+
+# A placed head that names no failing test beside a red base verdict whose log is unplaced (BASE_UNPLACED_WHY): its error
+# lines were never compared with the whole base log, since a passing base step can print one (#40542's fourth Codex
+# BLOCK, F2). A runner `##[error]` annotation that a `Process completed with exit code N` line follows before the next
+# step's `##[group]Run` header is a failing step's own: a passing step prints no exit line. When every error line on
+# both sides is such an annotation, they are the same ones as often each, the failed steps are the same, and neither
+# side names a test, crash or unnamed failure, the head's red is the base's. Anything else still refuses. cmux#64116:
+# cmux#63770's 'plan (changed Cargo workspaces)' and hq#35638 were refused on this while their one `##[error]` line
+# (scripts/bench/phone-speed is a Cargo workspace with no entry in .github/rust-workspaces.toml) was the base's.
+STEP_HEADER = re.compile(r"^##\[group\]Run ")
+
+
+def failing_annotations(log: str) -> tuple[Counter, Counter]:
+    """(the `##[error]` annotations of LOG a runner exit line closes before the next step header, the ones it does
+    not), each normalise_error'd as unplaced_signature counts errors and counted; the generic exit lines left out."""
+    lines = test_reds.lines_of(log)
+    closed: Counter = Counter()
+    open_: Counter = Counter()
+    # One pass from the end: `exits` is whether an exit line follows before the next step header (linear in LOG).
+    exits = False
+    for line in reversed(lines):
+        if STEP_HEADER.match(line):
+            exits = False
+            continue
+        if EXIT_LINE.match(line):
+            exits = True
+            continue
+        if line.startswith("##[error]") and not GENERIC.search(line):
+            (closed if exits else open_)[normalise_error(line)] += 1
+    return closed, open_
+
+
+def annotation_verdict(name: str, base: str, placed: tuple, head: UnplacedSignature, found: UnplacedSignature,
+                       head_log: str, base_log: str, base_run: dict) -> str:
+    """The audit line for placed red NAME (PLACED: its signature) that names no failing test, beside a red base verdict
+    (BASE_RUN) whose log is not placed, when every error line of both whole logs (HEAD, FOUND: unplaced_signature) is
+    a failing step's own annotation (failing_annotations) and they are the same, as often each; else Refused."""
+    where = f"{base} run {base_run.get('id')}"
+    refused = (f"'{name}': {BASE_UNPLACED_WHY}, and this head's failed steps name no failing test, so its error lines "
+               "are compared with the whole base log only as failing steps' own `##[error]` annotations")
+    if head.tests or head.unnamed or head.crashes or found.tests or found.unnamed or found.crashes:
+        raise Refused(f"{refused}; a failing test, crash or unnamed failure is named on one side")
+    if not head.steps or head.steps != found.steps:
+        raise Refused(f"{refused}; its failed steps ({step_keys_text(head.steps)}) are not {where}'s "
+                      f"({step_keys_text(found.steps)})")
+    mine, mine_open = failing_annotations(head_log)
+    theirs, theirs_open = failing_annotations(base_log)
+    if not head.errors or set(head.errors) != set(placed[2]):
+        raise Refused(f"{refused}; its whole log's error lines are not its failed steps' own")
+    for side, errors, closed, unclosed in (("its", head.errors, mine, mine_open),
+                                           (f"{where}'s", found.errors, theirs, theirs_open)):
+        if errors != closed or unclosed:
+            raise Refused(f"{refused}; {side} error lines are not all annotations a failing step's exit line closes")
+    if head.errors != found.errors:
+        more = sorted((head.errors - found.errors).elements())
+        raise Refused(f"{refused}; its annotations are not {where}'s"
+                      + (f": more on this head: {'; '.join(more)[:500]}" if more else ""))
+    return (f"excused '{name}': its base verdict's log does not map onto its steps, so its failing steps' own "
+            f"`##[error]` annotations were compared with that whole log: the same failed steps "
+            f"({step_keys_text(head.steps)[:200]}) and annotations, as often each, as {where}: "
+            f"{'; '.join(sorted(head.errors))[:400]}")
+
+
+def annotation_evidence(name: str, base: str, placed: tuple, head: UnplacedSignature, found: UnplacedSignature,
+                        github, repo: str, job, vrepo: str, base_job, base_run: dict) -> str:
+    """The fetcher for annotation_verdict: both whole logs, from GITHUB (the head's JOB in REPO, the base's BASE_JOB in
+    VREPO), handed to it alone."""
+    return annotation_verdict(name, base, placed, head, found, github.log(repo, job), github.log(vrepo, base_job),
+                              base_run)
 
 
 def unplaced_verdict(repo: str, name: str, base: str, head: UnplacedSignature, found: UnplacedSignature,
@@ -2866,7 +3246,9 @@ SETUP_ONLY_STEPS = {
             # cache, the archive seeder, and the release download helper behind them.
             "scripts/cmux-next/zig-fetch-all.sh", "scripts/ci/zig-packages.lock", "scripts/ci/zig-packages-r2.sh",
             "scripts/ci/seed-zig-package-archives.sh", "scripts/ci/r2-cache.sh",
-            "scripts/ci/github-release-download.sh", "scripts/ci/github_release_asset.py", *XCODE_PINS),
+            "scripts/ci/github-release-download.sh", "scripts/ci/github_release_asset.py",
+            # install-zig-ci.sh reads the pinned Zig tarball from the CI cache bucket first (#55341).
+            "scripts/ci/zig-tarball-r2.sh", *XCODE_PINS),
         # Picks the runner's Xcode from the pins (toolchain setup).
         "Select Xcode": ("scripts/select-ci-xcode.sh", *XCODE_PINS),
         # xcrun and xcodebuild only, of the selected Xcode: the runner's simulator runtime (toolchain setup).
@@ -3158,6 +3540,127 @@ def changed_in_full(repo: str, base: str, sha: str, github) -> tuple[set[str], s
             {str(commit.get("sha")) for commit in commits if isinstance(commit, dict)})
 
 
+# fleet/test-compile (fleet-test-compile.yml) runs on pull requests only, at the land handoff (cmux#66643), so no
+# feat-cmux-next run of it ever gives a base verdict, and every PR into a base whose Swift test targets stopped
+# compiling was refused as having none (2026-11-29: CloudIdlePauseTests.swift, LaunchSnapshotKeepsModelsTests.swift and
+# RemoteAcpmuxHostCallTests.swift were red on PRs that touch none of them, fixed by cmux#66621). The other base verdict,
+# the post-merge tip-test-compile, is a Mac compile: it passed at 5235acdb29 while the Linux pool failed those files
+# (Swift 6 Sendable errors are Linux-only), so it is no evidence either way. The verdict this needs is the same pool's
+# compile of the same packages at the PR's merge-base: test_compile_base_verdict asks the build fleet controller for
+# it (fleet_compile_result.read, the job's own reader; the read submits it, keyed by sha and package set, so every PR
+# on that merge-base shares one compile, and it costs nothing while the base compiles). Its rule:
+# - the merge-base compiles: the red is the PR's own (refused, whatever any peer shows);
+# - the head's failing file is one the PR changes: its own (refused);
+# - the head prints more errors than the merge-base: its own (refused);
+# - the merge-base fails with the head's first error, at the same file, line and column: the base's (excused);
+# - anything else (no record yet, a different first error, a log it cannot read): no verdict here, and the job is
+#   judged on as before (other_pr_setup_verdict, other_pr_peer_verdict).
+TEST_COMPILE_WORKFLOW = "fleet-test-compile.yml"
+TEST_COMPILE_JOB = "fleet/test-compile"
+TEST_COMPILE_BASES = frozenset({"feat-cmux-next"})
+# The job's error annotation (fleet-test-compile.yml's `fail)` arm) and its step's env line naming the plan's packages.
+TEST_COMPILE_RED = re.compile(r"A test target this change reaches does not compile: (?P<reason>.+)$")
+TEST_COMPILE_PACKAGES = re.compile(r"^PACKAGES: (?P<packages>[A-Za-z][A-Za-z0-9._ -]*)$")
+# The controller's fail reason (appDebugFailReason): the first compiler error and how many more there were. A test
+# target is in a package under Packages/, which is where the pool's checkout path ends and the repo path starts.
+# The path starts at a boundary (a lookbehind, not a lazy prefix run) and is cut at 400 characters, so a long line costs
+# linear time (PrLogPatternsScale).
+TEST_COMPILE_ERROR = re.compile(r"(?<![^\s:(/])(?P<path>Packages/[^\s:]{1,400}?):(?P<line>\d+):(?P<col>\d+): "
+                                r"error: (?P<message>.+?)(?: \(and (?P<more>\d+) more\))?(?:; https?://\S+)?\)?$")
+# One read of the merge-base's record: a pending one is asked again on the next judgement, never waited on here.
+TEST_COMPILE_WAIT_S = 25
+
+
+def test_compile_error(reason: str) -> dict | None:
+    """The first compiler error of a test-compile fail REASON: {path (repo path), line, col, message, more}, or None."""
+    found = TEST_COMPILE_ERROR.search(reason.strip())
+    if found is None:
+        return None
+    return {"path": found["path"], "line": int(found["line"]), "col": int(found["col"]),
+            "message": found["message"].strip(), "more": int(found["more"] or 0)}
+
+
+def test_compile_head_red(text: str) -> tuple[list[str], dict] | None:
+    """(the plan's packages, the first error) a red fleet/test-compile's failed step TEXT names, or None."""
+    packages, error = None, None
+    for line in lines_of(str(text)):
+        if packages is None and (named := TEST_COMPILE_PACKAGES.match(line)):
+            packages = sorted({x for x in named["packages"].replace(",", " ").split() if x})
+        if error is None and (red := TEST_COMPILE_RED.search(line)):
+            error = test_compile_error(red["reason"])
+    return (packages, error) if packages and error else None
+
+
+def fleet_compile_reader():
+    """fleet_compile_result.py beside this script (the job's own reader), loaded once."""
+    global _FLEET_COMPILE_RESULT
+    if _FLEET_COMPILE_RESULT is None:
+        spec = importlib.util.spec_from_file_location("fleet_compile_result",
+                                                      Path(__file__).with_name("fleet_compile_result.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _FLEET_COMPILE_RESULT = module
+    return _FLEET_COMPILE_RESULT
+
+
+_FLEET_COMPILE_RESULT = None
+
+
+def read_test_compile(repo: str, sha: str, packages: list[str]) -> tuple[str, str]:
+    """(word, reason) of the pool's test-target compile of PACKAGES at SHA (fleet_compile_result.read, no pull request:
+    a base commit), within TEST_COMPILE_WAIT_S; ("none", why) when the reader cannot be loaded."""
+    try:
+        reader = fleet_compile_reader()
+    except (OSError, ImportError, SyntaxError) as why:
+        return "none", f"fleet_compile_result.py could not be loaded ({why})"
+    return reader.read(sha, repo, "", TEST_COMPILE_WAIT_S, TEST_COMPILE_WAIT_S, phase="test-compile",
+                       packages=",".join(packages))
+
+
+def test_compile_base_verdict(repo: str, base: str, sha: str, name: str, workflow_info: dict, text, github,
+                              evidence: "Evidence", read=None) -> tuple[bool, str]:
+    """(True, the audit line) when red fleet/test-compile NAME at SHA (TEXT: its failed step's lines) fails at the
+    merge-base the same way, on a file this PR does not change (the rule above); (False, why not) when the rule has no
+    verdict; raises Refused when it shows the red is the PR's own. READ: read_test_compile (a test's fake)."""
+    if (repo != HOME_REPO or base not in TEST_COMPILE_BASES or name != TEST_COMPILE_JOB
+            or workflow_file(workflow_info) != TEST_COMPILE_WORKFLOW):
+        return False, "not a fleet/test-compile red"
+    if text is None or (head := test_compile_head_red(text)) is None:
+        return False, "its log names no planned package or first compiler error"
+    packages, error = head
+    where = f"{error['path']}:{error['line']}:{error['col']}"
+    merge_base = evidence.merge_base(sha)
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_base or ""):
+        return False, f"no merge-base of {sha[:12]} with {base}"
+    own = changed_in_full(repo, base, sha, github)
+    if own is None:
+        return False, f"its changed files against {base} could not be read in full"
+    if error["path"] in own[0]:
+        raise Refused(f"'{name}': this PR changes {error['path']}, the file that does not compile ({where}: error: "
+                      f"{error['message'][:200]}), so the red is its own")
+    word, why = (read or read_test_compile)(repo, merge_base, packages)
+    if word == "pass":
+        raise Refused(f"'{name}': the merge-base {merge_base[:12]} compiles the test targets of {', '.join(packages)} "
+                      f"on the same pool ({why}), so {where}: error: {error['message'][:200]} is this PR's own")
+    if word != "fail":
+        return False, (f"the pool's compile of {', '.join(packages)} at the merge-base {merge_base[:12]} has no "
+                       f"verdict yet ({word}: {why[:200]}); the read asked for it, so the next check reads it")
+    theirs = test_compile_error(why)
+    if theirs is None:
+        return False, f"the merge-base {merge_base[:12]} fails, but its reason names no compiler error ({why[:200]})"
+    if error["more"] > theirs["more"]:
+        raise Refused(f"'{name}': the head prints {error['more'] + 1} compiler errors and the merge-base "
+                      f"{merge_base[:12]} {theirs['more'] + 1}, so at least one is this PR's own")
+    if (theirs["path"], theirs["line"], theirs["col"], theirs["message"]) != (
+            error["path"], error["line"], error["col"], error["message"]):
+        return False, (f"the merge-base {merge_base[:12]} fails too, but at {theirs['path']}:{theirs['line']}:"
+                       f"{theirs['col']}, not the head's first error {where}")
+    return True, (f"excused '{name}': the base's: its first compiler error ({where}: error: "
+                  f"{error['message'][:200]}) is the merge-base {merge_base[:12]}'s on the same pool and packages "
+                  f"({', '.join(packages)}), {error['more'] + 1} error(s) to its {theirs['more'] + 1}, in a file "
+                  "this PR does not change")
+
+
 def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_info: dict, workflow: int,
                           github, seen: dict | None = None) -> tuple[bool, str]:
     """(True, the audit line) for red head JOB (NAME), whose workflow (WORKFLOW, its run WORKFLOW_INFO) has no BASE
@@ -3296,7 +3799,8 @@ def compile_errors(lines: list[str], job: dict) -> CompileErrors:
                  or ((marker := JOB_ERROR.get(job.get("name", ""))) is not None and marker.search(line))
                  or SHELL_FAIL.match(line))
                 and not GENERIC.search(line) and not WARNING.search(line) and not CRASH_LINE.search(line)
-                and not SUCCESS_DIAGNOSTIC.search(line) and not BENIGN.match(line)):
+                and not SUCCESS_DIAGNOSTIC.search(line) and not BENIGN.match(line)
+                and not warning_led(line)):
             continue
         said = line.strip()
         if CLIPPY_SCOPE.match(said):
@@ -4190,6 +4694,10 @@ SAME_TREE_SUFFIX = " (same-tree)"
 # dispatched run's head_sha is the feat-cmux-next tip, not the PR head, so its red is never compared by the run: it is
 # the PR's own at that base (a merger reruns one at a stale base), never a base red (cmux#38640, 2026-11-09).
 FAST_GATES_STATUS = "cmux-next/fast-gates"
+# cmux's UI proof gate (scripts/ci/ui_proof_verdict.py): a look's verdict, or no look ("UI look could not run: ...
+# the fleet's look queue was full"), never a CI job's red the base can share. A red one is refused as the head's own,
+# naming the act that clears it, before any run lookup (the run behind it is a dispatch: DISPATCH_TARGET).
+UI_PROOF_STATUS = "cmux/ui-proof"
 # The cmux-next-fast-gates.yml jobs behind that status: `fast gates` runs the checks on the merge with the base and
 # compares every red with the base itself (fast_gate_webviews_checks.py: a red the base has too passes), and `post`
 # posts FAST_GATES_STATUS. When `post` could not post (a rate limit), no status exists, so the status rule above never
@@ -4197,6 +4705,37 @@ FAST_GATES_STATUS = "cmux-next/fast-gates"
 # 20:36Z) landed a SetupCard import its own fast gates named ("3 error(s) the base has too", plus its own TS2307), and
 # broke the web bundle and two nightlies (retro rf214bf6c). A red of either job is the PR's own, as the status is.
 FAST_GATES_JOBS = frozenset({"fast gates", "post " + FAST_GATES_STATUS})
+# The HQ merge train's commit status at a boarded PR's head (cmuxterm-hq tools/fleet-reconcilers/merge_train.py). Its
+# `error` is the train turning the head away ("not seated: train T... took N seats, the next no sooner than HH:MMZ; its
+# base merge runs now (update_branch)"): by design the PR's base merge, then its land, never a red
+# (cmuxterm-hq docs/handbook/merge-train-turn-away.md). The train never runs on the base, so judged as a red it could
+# only refuse: cmux#59074 at a3d4b1e0 (2026-11-27 04:41Z) was refused twice "merge-train: has not run on exact head"
+# with its other 173 checks green. Its `failure` is the train's own red at this head, the PR's, never the base's.
+# Detector: tests/test_base_red_excuse.py MergeTrainTurnAwayIsNoRed.
+MERGE_TRAIN_STATUS = "merge-train"
+
+
+def merge_train_verdict(repo: str, sha: str, github) -> str:
+    """The audit line for the merge train's status at SHA (newest post of MERGE_TRAIN_STATUS, over the per-commit list:
+    the combined status's first page can leave a context out on a head with 100+ statuses): `ignored` for its
+    turn-away `error`; any other state is refused (a `failure` is the PR's own red on the train, a `pending` waits)."""
+    listed = github.json(f"repos/{repo}/commits/{sha}/statuses?per_page=100")
+    found = [s for s in listed if isinstance(s, dict) and s.get("context") == MERGE_TRAIN_STATUS] \
+        if isinstance(listed, list) else []
+    status = max(found, key=lambda s: str(s.get("created_at") or ""), default=None)
+    if status is None:
+        status = head_status(repo, sha, MERGE_TRAIN_STATUS, github)
+    if status is None:
+        raise Refused(f"'{MERGE_TRAIN_STATUS}': no status at {sha} to judge")
+    state, said = status.get("state"), str(status.get("description") or "")
+    if state == "error":
+        return (f"ignored '{MERGE_TRAIN_STATUS}': the merge train turned {sha[:12]} away ({said[:200]}): its error is "
+                "the train's fallback, the base merge and then the land, never a red "
+                "(cmuxterm-hq docs/handbook/merge-train-turn-away.md)")
+    if state == "pending":
+        raise Refused(f"'{MERGE_TRAIN_STATUS}': its status is still pending on {sha}")
+    raise Refused(f"'{MERGE_TRAIN_STATUS}': {state} at {sha[:12]} is the pull request's own red on the merge train, "
+                  f"never a base red ({said[:200] or 'no description'}); fix it, or base-merge for a new head")
 
 
 def fast_gates_job_red(name: str, job: dict) -> str | None:
@@ -4343,6 +4882,13 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
     state, job_name = status.get("state"), name.removesuffix(SAME_TREE_SUFFIX)
     if state == "pending":
         raise Refused(f"'{name}': its status is still pending on {sha}")
+    if name == FAST_GATES_STATUS and state == "success" and base:
+        # 2026-11-27, cmux#62419: the caller's list of reds came from a rollup read before a coordinator dispatched
+        # the gates again (a new status does not move the PR's updatedAt, so that read looked current). The newest
+        # status, read here, is green at this exact head: no red is left to excuse. The dispatched run's head_sha is
+        # the feat-cmux-next tip, never the PR head, so the linked-run comparison below would refuse it wrongly.
+        return (f"excused '{name}': its newest status on {sha} is success "
+                f"({status.get('description') or 'no description'}, {status.get('target_url') or 'no run'})")
     if name == FAST_GATES_STATUS and state in ("failure", "error"):
         description = status.get("description") or ""
         tested = re.search(r"\bbase ([0-9a-f]{40})\b", description)
@@ -4350,6 +4896,12 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
+    if name == UI_PROOF_STATUS and state in ("failure", "error"):
+        description = str(status.get("description") or "no description")
+        raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "
+                      "base red: a look at this head clears it (`cmux-ci hot-verify N --look --record`; "
+                      "a look at an older head carries across base merges alone), or a `Visual: none (WHY)` body line "
+                      "for a change with no visible output")
     if (name == LINUX_CROSS_STATUS and state in ("failure", "error")
             and LINUX_CROSS_COVERED.match(status.get("description") or "")):
         return linux_cross_covered(repo, sha, name, state, status, github)
@@ -4528,7 +5080,8 @@ def ffi_input(path: str) -> bool:
 # changing one could make the pin error print for any change, so neither rule below excuses it (review of cmux#39194,
 # the main copy of the step-A rule). Only these: a new FFI crate also changes app-ffi-release.yml, the router and the
 # licence list (cmux#37869), which do not decide the verdict (review of cmux#39471).
-FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
+FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/cmux-next/check_app_ffi_ops.py",
+                      "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
                       "scripts/ci/base_red_excuse.py", ".github/workflows/cmux-next.yml")
 # Generated Swift that is data only, never a call into the app FFI: step A's "changes Swift" rule ignores it. A step-A
 # Rust PR that changes the daemon's request schema regenerates it in the same PR (generated-files.json keeps it fresh),
@@ -4841,6 +5394,7 @@ def last_real_jobs(repo: str, run: int, github) -> list[dict]:
 # agent host's GitHub broker refuses a `nodes` root field, so there every suite read failed and every run was read over REST:
 # when `nodes` is refused, the suites are asked by their commits under `repository` (SUITE_COMMITS_QUERY) instead.
 SUITES_PER_QUERY = 25
+NODES_REFUSED = "root field nodes is refused"  # the lane-gh broker's words (cmuxterm-hq tools/lane-gh-broker)
 SUITE_CHECKS_QUERY = ("query($name: String!) {{ nodes(ids: [{ids}]) {{ ... on CheckSuite {{ id checkRuns(first: 100, "
                       "filterBy: {{checkType: ALL, checkName: $name}}) {{ nodes {{ conclusion }} pageInfo "
                       "{{ hasNextPage }} }} }} }} }}")
@@ -4856,12 +5410,32 @@ NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,200}")
 
 
 class SuiteChecks:
-    """The conclusions of each check suite's check runs of a name, every attempt, read in batches over GraphQL."""
+    """The conclusions of each check suite's check runs of a name, every attempt, read in batches over GraphQL.
+
+    A hint: a suite it cannot tell is None, and every caller then reads that run's job list over REST (may_hold), as
+    it did before suites were read at all. So a GraphQL read of it that never happened (a timeout, a spent or held
+    login) leaves its suites unknown and the judgement goes on, and no later batch of this judgement asks GraphQL
+    again (unread). On a lane VM every GraphQL read goes through the lane-gh broker on the shared login while the
+    REST job lists go on the read-pool App: on 2026-11-27 the broker answered "GitHub's secondary rate limit holds
+    login until 10:32Z ... retry after 84s" to the by-commit read for "cmux-next checks (god files, concurrency, crash
+    safety, l10n)", and the whole judgement of cmux#58620 exited 3 ("quota: not judged") while all 168 of its REST
+    reads had answered. Only a shape the broker refuses (BrokerRefusedRead, a tool error naming the fix) still stops
+    it, as before."""
 
     def __init__(self, github, repo: str = ""):
         self.github, self.repo = github, repo
         self.known: dict[tuple[str, str], frozenset[str] | None] = {}
         self.rooted = False  # `nodes` was refused: suites are read by commit (SUITE_COMMITS_QUERY)
+        self.unread: str | None = None  # why a read of this judgement never happened: none is asked again
+
+    def ask(self, args: list[str]):
+        """One GraphQL read of suites, parsed. Never asked again at a reset or after a timeout (NO_READ_RETRY): a
+        suite left unknown costs one REST job list on the App, not a minute's wait on the login."""
+        token = NO_READ_RETRY.set(True)
+        try:
+            return json.loads(self.github.run(args, repo=self.repo))
+        finally:
+            NO_READ_RETRY.reset(token)
 
     def conclusions(self, runs: list[dict], index: int, name: str) -> frozenset[str] | None:
         """The conclusions ('' for one not finished) of every check run named NAME in RUNS[INDEX]'s check suite, or
@@ -4882,17 +5456,30 @@ class SuiteChecks:
 
     def read(self, suites: dict[str, str], name: str) -> None:
         self.known.update(((suite, name), None) for suite in suites)
+        if self.unread is not None:
+            return  # a read of this judgement never happened: these are read over REST (the class docs)
         if not self.rooted:
             # Suite IDs name no repository: gh must use their repository even in a judge started from another
             # checkout. On cmuxterm-hq#22832 the unscoped read spent the jobs budget on twelve empty base runs.
             query = SUITE_CHECKS_QUERY.format(ids=", ".join(json.dumps(suite) for suite in suites))
             try:
-                found = json.loads(self.github.run(["api", "graphql", "-f", f"query={query}", "-f", f"name={name}"],
-                                                   repo=self.repo))
-            except Refused as why:
-                if "root field nodes is refused" not in str(why):
+                found = self.ask(["api", "graphql", "-f", f"query={query}", "-f", f"name={name}"])
+            except (Refused, UnreadRead, RateLimitedRead, BrokerRefusedRead) as why:
+                # The broker's refusal reaches here as a read that never happened (main_fix_evidence's Unread, a
+                # failed `gh`), which rate_limit_aware raises as UnreadRead: catching only Refused let it out, so
+                # every lane-VM judgement with a red exited 3, "not judged", and land-judge parked it as quota
+                # (cmux#60059 parked seven times, 2026-11-27). A refused `nodes` is answered by commit instead. A
+                # main_fix_evidence that names the broker's refusal raises BrokerRefused (BrokerRefusedRead here):
+                # for `nodes` the same fallback, never exit 4; any other refused shape is still exit 4, a tool error.
+                if NODES_REFUSED in str(why):
+                    self.rooted = True
+                elif isinstance(why, BrokerRefusedRead):
+                    raise  # a refused shape: exit 4, a tool error naming the fix
+                elif isinstance(why, (UnreadRead, RateLimitedRead)):
+                    self.unread = str(why)
+                    return  # a read that never happened: these suites, and every later one, are read over REST
+                else:
                     return  # read over REST instead, as before
-                self.rooted = True
             except ValueError:
                 return
             else:
@@ -4911,8 +5498,13 @@ class SuiteChecks:
         query = SUITE_COMMITS_QUERY.format(commits=" ".join(SUITE_COMMIT.format(n=n, sha=json.dumps(sha))
                                                             for n, sha in enumerate(shas)))
         try:
-            found = json.loads(self.github.run(["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
-                                                "-f", f"name={repo}", "-f", f"check={name}"]))
+            # Scoped to the repo twice: the owner and name variables (the broker's call repo, lane_gh_vm.graphql_repo)
+            # and GH_REPO, so a judge started from another checkout never reads another repo's suites (hq#22832).
+            found = self.ask(["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
+                              "-f", f"name={repo}", "-f", f"check={name}"])
+        except (UnreadRead, RateLimitedRead) as why:
+            self.unread = str(why)
+            return  # a read that never happened: read over REST (the class docs), never the judgement's exit 3
         except (Refused, ValueError):
             return
         data = found.get("data") if isinstance(found, dict) and not found.get("errors") else None
@@ -5017,7 +5609,10 @@ def jobs_cache() -> Path | None:
         return None
     if named:
         return Path(named)
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "base-red-excuse" / "jobs"
+    try:
+        return Path(os.environ.get("XDG_CACHE_HOME") or home_dir() / ".cache") / "base-red-excuse" / "jobs"
+    except NoHome:  # no home directory: no cache, the jobs are read (cmux#41386 review)
+        return None
 
 
 def base_run_jobs(repo: str, run: dict, github) -> list[dict]:
@@ -5195,6 +5790,46 @@ def superseded_by_green(repo: str, sha: str, job: dict, github, seen: dict) -> l
                 or run_workflow(repo, run, github, seen) != mine):
             return []
     return [check for _, check in reds]
+
+
+# A failed job a newer fresh run of its workflow passed (2026-12-03). cmux#71776 at 33f9dcdf: pr-router's synchronize
+# run 47201132623 failed 'Swift logic ratchet / Swift logic + mirror does not grow' because the PR body had no
+# Swift-growth line yet; once the body was edited, the `edited` run 47210986822 of the same workflow passed that job at
+# the same head. land-judge drops such a red (its _superseded_reds, leo-workspace#16729), but run 47201132623 also held
+# 'pr pipeline / linux', so it still came here as `--run 47201132623`, and every failed job of it was judged again: the
+# ratchet stopped the land red_not_excused. A rerun of the old run replays its old payload (the old body), so nothing
+# but the newer run can clear it. The rule is land-judge's: for a pull_request(_target) run, the newest completed run of
+# the same workflow (its workflow_id), event and head SHA that holds a job of the name is that job's verdict. "Newest"
+# is the run id (GitHub numbers runs as it creates them), never an attempt's start or a job id: a rerun of the old run
+# starts later and still judges the old payload. That run's job must be success; a newer failure, a skip, a cancel or
+# a run still going keeps the red, as does any run the head's list cannot place (fail closed).
+FRESH_RUN_EVENTS = ("pull_request", "pull_request_target")
+
+
+def superseding_fresh_run(repo: str, sha: str, job: dict, github, seen: dict) -> dict | None:
+    """The green job of failed JOB's name in the newest run at SHA of JOB's run's workflow and event, newer than JOB's
+    run, by the rule above (with its run under "run_id"); None when JOB's run is no fresh-event run the head's list
+    names, no newer run of it holds a job of the name, or the newest one that does is not a finished success."""
+    runs = head_runs(repo, sha, github, seen)
+    mine = runs.get(job.get("run_id"))
+    if (not isinstance(mine, dict) or mine.get("event") not in FRESH_RUN_EVENTS or mine.get("head_sha") != sha
+            or not isinstance(mine.get("workflow_id"), int)):
+        return None
+    newer = sorted((run for run in runs.values()
+                    if isinstance(run, dict) and isinstance(run.get("id"), int) and run["id"] > mine["id"]
+                    and run.get("head_sha") == sha and run.get("event") == mine["event"]
+                    and run.get("workflow_id") == mine["workflow_id"]), key=lambda run: run["id"], reverse=True)
+    for run in newer:
+        if run.get("status") != "completed":
+            return None  # the newest run of the workflow has no verdict yet: the red stays
+        found = [other for other in last_real_jobs(repo, run["id"], github) if other.get("name") == job.get("name")]
+        if not found:
+            continue  # this run never had the job (another route): an older newer run may hold it
+        newest = max(found, key=lambda other: int(other.get("id") or 0))
+        if newest.get("status") == "completed" and newest.get("conclusion") == "success":
+            return {**newest, "run_id": run["id"]}
+        return None
+    return None
 
 
 # A derived status (2026-11-11): a commit status whose red is a function of the head's other checks, never a verdict
@@ -5563,6 +6198,16 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
                     continue
                 jobs[job["id"]] = job
                 continue
+            if (job.get("status") == "completed" and job.get("conclusion") in VERDICT_REDS
+                    and (fresh := superseding_fresh_run(repo, sha, job, github, seen)) is not None):
+                # A newer pull_request(_target) run of its workflow passed it at this head (cmux#71776): that run is
+                # the verdict, and a rerun of this one would only replay its old payload.
+                if ignored is not None:
+                    ignored.append(f"ignored '{job.get('name', '')}': its {job['conclusion']} job {job.get('id')} in "
+                                   f"run {run} is superseded by job {fresh.get('id')} in the newer "
+                                   f"run {fresh['run_id']} of the same workflow and event, success on {sha}; the "
+                                   "newest completed run is the verdict")
+                continue
             if is_aggregate(job.get("name", ""), repo):
                 if job.get("conclusion") not in ("success", "skipped", "neutral", None):
                     (run_rollups if job.get("name") in rollups(repo)["run"] else guards).append(job)
@@ -5590,6 +6235,11 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
         aggregate_runs = []
         for name in checks:
             check = None
+            if name == MERGE_TRAIN_STATUS:  # the train's own status: its turn-away is no red (merge_train_verdict)
+                line = merge_train_verdict(repo, sha, github)
+                if excused is not None:
+                    excused.append(line)
+                continue
             if exact := [found for found in at_head if found.get("name") == name]:
                 check, why = named_check(repo, sha, name, exact, github, seen, newest=True)
                 if why is not None and excused is not None:
@@ -6078,12 +6728,20 @@ _FAIL_FAST = ("head fail-fast (head-fail-fast.yml, #54837): cancels the head's o
 GUARD_WORKFLOWS = {
     "cmux-next-guards.yml": {
         "coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the guards, reads no tree",
+        "app-store-shelf-pr": "installs every App Store shelf listing at the head (app-store-shelf-check.sh): "
+                              "a product check whose red reads the packages, judged as any job's",
         "pinned-asset-store": "reads the pinned asset store over the network, not the tree",
         "nightly-guards": "calls ci-guards.yml, whose jobs are classified there (GUARD_JOB_SUFFIXES)",
         "ci-guard-group": "judged step by step against the base by its own rule (GUARD_GROUP_JOB)",
         "release-notary": "skipped on a pull request (its `if:`): it judges a push to the branch on its own "
                           "(guards_new_reds.py --tip), so no pull request's red is its",
         "rust-notices-tree": _PRODUCT,
+        "app-store-shelf-pr": _PRODUCT,
+        "ios-placeholder-bounds": "reads the iOS app's Swift sources and placeholders.json: a red is the change's "
+                                  "own unbound placeholder, never a guard's",
+        "spec-checks": "checks cmux-tui's spec and bindings against the server and client sources; a red the base "
+                       "shares is already only a warning in the job (spec_checks.py run --base), so a red is the "
+                       "change's own",
         "pr-red-checks": _PUBLISH,
         "fast-check-route": "decides from the changed paths which guard jobs run; it checks nothing itself",
         "security-holes": "judges the workflow holes and secrets the change's own diff adds against the base's "
@@ -6092,7 +6750,21 @@ GUARD_WORKFLOWS = {
                                       "request's red is its",
         "tooling-tests-base-red": "decides whether tooling-tests skips while the base is red (base_red_skip.py); "
                                   "it checks nothing itself",
+        # #66021: a base push saves tooling-tests' verdict to the Actions cache for pull requests' decide.
+        "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
+                                 "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
+        "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
+                                 "`if:`); it checks nothing itself",
+        # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
+        "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
+                      "checks nothing itself",
+        # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
+        # Its egress-new-sites step (#67012, a job of its own until 2026-11-30): every pull request head's new
+        # outbound sites, against the merge commit's first parent.
+        "workflow-start-lint": "judges the workflow findings and the outbound sites the change's own diff adds "
+                               "against the base (workflow_start_lint.py, egress_new_sites.py), not a declared tree "
+                               "read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6104,16 +6776,17 @@ GUARD_WORKFLOWS = {
         "guard-status": "a routed rollup (ROUTED_ROLLUPS), judged by the jobs under it",
     },
     "cmux-next.yml": {
-        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait",
+        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait", "same-tree-refill",
                          "macos-placement", "app-compile-placement",
                          "fast-tier-rerun-placement", "fast-tier-handback-placement", "dev-daily-place",
                          "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff"), _PLACE),
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
-                         "swift-test", "fast-tier-fleet-mac",
-                         "daemon-test", "generated-files", "generated-verdict", "release-compile-fast",
-                         "release-compile", "swift-exports-cache", "cmux-scheme-compile", "crash-ends-app",
-                         "dev-landing-compile", "release-compile-revert", "compile-status",
+                         "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
+                         "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
+                         "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
+                         "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
+                         "compile-status",
                          "generated-files-linux"), _PRODUCT),
         **dict.fromkeys(("app-compile-fleet-fail-fast", "fast-tier-fail-fast", "fast-tier-cargo-fail-fast",
                          "web-bundles-fail-fast", "generated-files-fail-fast"), _FAIL_FAST),
@@ -6121,6 +6794,9 @@ GUARD_WORKFLOWS = {
                          "push-attribution", "same-tree-status-daemon", "same-tree-status-scheme"), _PUBLISH),
         "pure-checks-coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the pure checks, "
                                 "reads no tree",
+        # #67588 (CI_POSTMERGE_BATCH): the feat-cmux-next push's batch window, the same base-coalesce.yml gate.
+        "postmerge-batch": "the window gate (base-coalesce.yml): decides whether a push runs the heavy jobs, "
+                           "reads no tree",
         "generated-files-base-red": "decides whether generated-files skips while the base is red (base_red_skip.py); "
                                     "it checks nothing itself",
     },
@@ -6207,22 +6883,30 @@ PACKAGE_JOBS = {
                   # cmux-mobile-link-ffi depends on cmux-terminal-projection (#42219)
                   "cmux-tui/crates/cmux-terminal-projection/",
                   "cmux-tui/crates/cmux-transport/", "cmux-tui/crates/cmux-wg/",
+                  # The mobile dependency graph reaches the hop relay (#54363) and vault sealing (#56920).
+                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
                   # cmux-mobile-link-ffi depends on cmux-window-rules (#43111)
                   "cmux-tui/crates/cmux-window-rules/", "schemas/remote-tab/",
-                  # cmux-window-rules' tab group tests include_str! the shared vectors (#57843)
-                  "schemas/tab-group-rules/",
+                  # cmux-window-rules tests include both sets of shared vectors (#57843, #57997).
+                  "schemas/tab-group-rules/", "schemas/tab-layout-rules/",
                   # a crate the kit's manifests reach since #58214 (cmux-vnc's vnc_* JSON ops)
                   "cmux-tui/crates/cmux-vnc/",
                   # cmux-mobile-link and cmux-mobile-host send the dev build's space (cmux-build-space, #43648),
                   # which reads the bundle rule from cmux-agent-pane-policy; its `testing` feature adds cmux-scope
                   "cmux-tui/crates/cmux-build-space/", "cmux-tui/crates/cmux-agent-pane-policy/",
                   "cmux-tui/crates/cmux-scope/", "cmux-tui/crates/cmux-unix-socket/",
+                  # cmux-mobile-link depends on cmux-wire-lockstep (#54206); its tests read the committed wire
+                  # manifests and the backend relay sources they are checked against
+                  "cmux-tui/crates/cmux-wire-lockstep/", "cmux-tui/spec/wire/",
+                  "cmux-next-ios/backend/src/link-relay.ts", "cmux-next-ios/backend/src/team-hub.ts",
                   # cmux-next-ios/rust names the phone's message preview words (cmux-message-preview, d1024754)
                   "cmux-tui/crates/cmux-message-preview/",
                   # cmux-agent-pane-policy's bundle rule tests read the shared build-identity vectors
                   "schemas/build-identity/",
                   # cmux-wg's smoltcp is the vendored copy ([patch.crates-io] in cmux-next-ios/rust)
                   "cmux-tui/vendor/smoltcp/",
+                  # CmuxDeviceHub's glyph plugin reads the device kinds from the web (#43444)
+                  "webviews/src/ui/deviceGlyphKinds.json",
                   # cmux-mobile-host's tests read the Mac's lane policy to keep the two in step
                   "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time
@@ -6231,7 +6915,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-auto-session/", "cmux-tui/crates/cmux-braid-carrier/",
                   "cmux-tui/crates/cmux-braid-class/", "cmux-tui/crates/cmux-braid-path/",
                   "cmux-tui/crates/cmux-bundle/", "cmux-tui/crates/cmux-cloud-disk/",
-                  "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-start-core/",
+                  "cmux-tui/crates/cmux-cloud-handlers/", "cmux-tui/crates/cmux-cloud-phone-acp/",
+                  "cmux-tui/crates/cmux-cloud-start-core/",
                   "cmux-tui/crates/cmux-cloud-wire/", "cmux-tui/crates/cmux-composer-send/",
                   "cmux-tui/crates/cmux-deadline/", "cmux-tui/crates/cmux-egress/", "cmux-tui/crates/cmux-fault/",
                   "cmux-tui/crates/cmux-felt/", "cmux-tui/crates/cmux-follow-cam/",
@@ -6241,13 +6926,33 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-relay-snapshot/", "cmux-tui/crates/cmux-remote-protocol/",
                   "cmux-tui/crates/cmux-share-approval/", "cmux-tui/crates/cmux-tab-snapshots/",
                   "cmux-tui/crates/cmux-tailnet-join/", "cmux-tui/crates/cmux-tailnet/",
+                  # cmux-mobile-host reads tailscaled's path for a peer (direct-only, #68094)
+                  "cmux-tui/crates/cmux-tailnet-local/",
                   "cmux-tui/crates/cmux-terminal-sizing/", "cmux-tui/crates/ghostty-vt-sys/",
                   "cmux-tui/crates/ghostty-vt/",
+                  # cmux-remote reaches cmux-proxy (#53785); ghostty-vt-sys and cmux-tui-core reach
+                  # cmux-transport-rewrite (#56272)
+                  "cmux-tui/crates/cmux-proxy/", "cmux-tui/crates/cmux-transport-rewrite/",
+                  # cmux-next-ios/rust names cmux-json (its Cargo.toml path dependency)
+                  "cmux-tui/crates/cmux-json/",
+                  # cmux-mobile-host depends on cmux-api-compat, the typed floating pane schema (#63394)
+                  "cmux-tui/crates/cmux-api-compat/",
+                  # cmux-mobile-host depends on cmux-cloud-phone-acp, the phone_chat service (#64482)
+                  "cmux-tui/crates/cmux-cloud-phone-acp/",
                   # files those crates include_str! and paths the kit's Swift names as literals (same date)
                   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif",
                   "cmux-tui/crates/acpmux/src/share_approval_vectors.json", "design/icons/source/agent-composer.json",
                   "schemas/notice-timing/notice-timing.json", "schemas/settings/source/browser.json",
-                  "schemas/terminal-sizing/fixtures.json")
+                  "schemas/terminal-sizing/fixtures.json",
+                  # cmux-mobile-link-ffi reaches cmux-local-url, cmux-mobile-host reaches cmux-phone-page; the
+                  # window rules' tab layout tests and cmux-region-pick's tests include_str! these two (2026-11-27)
+                  "cmux-tui/crates/cmux-local-url/", "cmux-tui/crates/cmux-phone-page/",
+                  "schemas/tab-layout-rules/vectors.json", "cmux-next-ios/backend/src/placement.ts",
+                  # cmux-mobile-link reaches cmux-hop-relay (#54363); cmux-mobile-link-ffi reaches cmux-vault-e2e
+                  # (#56920)
+                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
+                  # Packages/Shared/CmuxDeviceHub's glyph generator plugin builds from the web's kind table
+                  "webviews/src/ui/deviceGlyphKinds.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
@@ -7498,6 +8203,18 @@ RERUN_ASK = re.compile(r"\bre-run this check(?:[.;]|$)", re.I)
 # error line beside it, or a failing test, keeps the comparison.
 GITHUB_QUOTA = re.compile(r"\bAPI rate limit exceeded\b|\bsecondary rate limit\b", re.I)
 
+# risk-tier.yml is a pull_request_target job from main. Its classifier runs from the PR base and emits this marker
+# only after a structured GitHub 403/429 quota response. Text that merely mentions a rate limit is deliberately not
+# enough for this job: a real takeback warning or any other failure must remain a red verdict.
+RISK_EVIDENCE_JOB = "risk evidence"
+RISK_EVIDENCE_STEP = "Grade the pull request"
+RISK_EVIDENCE_MARKER = re.compile(r"^risk-evidence\.rate-limited (?P<body>\{.*\})$")
+RISK_EVIDENCE_ENDPOINT = re.compile(
+    r"^repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/"
+    r"(?:pulls|compare|issues|commits|contents|collaborators)(?:/[A-Za-z0-9_.~%/@-]+)?"
+    r"(?:\?[A-Za-z0-9_.~%=&/-]+)?$")
+RISK_EVIDENCE_WORKFLOW = re.compile(r"^\.github/workflows/risk-tier\.yml(?:@refs/heads/main)?$")
+
 # The published-tree hand-off re-runs other commits' runs. Its own quota-only failure is a retryable gate state,
 # not a red in the pull request. The hand-off emits this live annotation without installation or request IDs.
 TREE_HANDOFF_JOB = "re-run the runs that deferred to the published tree"
@@ -7506,6 +8223,36 @@ TREE_HANDOFF_QUOTA = re.compile(
     r"^##\[error\]\[quota-only\] deferred runs not re-run for the published tree; run (?P<run>\d+); "
     r"no attempt before (?P<retry>\d{2}:\d{2}Z); the repo installation's API limit refused its API call\."
     r"(?: Deferred markers remain for the next run\.)?$")
+
+
+# A job whose only failed steps are tool-setup actions outside the repository (`uses: oven-sh/setup-bun@v2`) that each
+# printed nothing but @actions/io's `Error: Unable to locate executable file: <path>` decided nothing about the PR:
+# the runner's tool cache was restored without the tool. hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job
+# 144042801745, elastic runner w12) failed only 'Set up Bun (agent hub deploy targets)' on
+# `/home/runner/.bun/bin/bun`; main's run 47033911482 was green, so it was refused "not red on main ...; fix it on
+# this head", and a re-run of the failed jobs passed. Such a red is Infra (never excused, never the PR's own red),
+# with or without a base verdict. The pattern is infra_failure.py's SETUP_TOOL_MISSING. A `run:` step or a local
+# action (`./...`) that prints it runs the repo's code: compared as before, as is any other error line or failing test.
+SETUP_TOOL_MISSING = re.compile(infra_failure.SETUP_TOOL_MISSING)
+EXTERNAL_ACTION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]+@\S+$")
+
+
+def setup_tool_missing(view: "FailedView | Unplaced") -> str | None:
+    """The error line VIEW's failed steps printed when each of its sections is an external action's (its
+    `##[group]Run owner/repo@ref` header: EXTERNAL_ACTION) and each error line is SETUP_TOOL_MISSING, with no failing
+    test; else None."""
+    sig = signature(view)
+    if sig is UNPLACED:
+        return None
+    steps, tests, errors = sig
+    if not steps or tests or not errors or not all(SETUP_TOOL_MISSING.search(error) for error in errors):
+        return None
+    for _, _, lines in view.sections:
+        headers = [line[len("##[group]Run "):].strip() for line in lines_of("\n".join(lines))
+                   if line.startswith("##[group]Run ")]
+        if not headers or not all(EXTERNAL_ACTION.match(header) for header in headers):
+            return None
+    return sorted(errors)[0].strip()
 
 
 class JobRateLimited(Refused):
@@ -7556,6 +8303,114 @@ def tree_handoff_quota_only(job: dict, log: str) -> str | None:
     if len(errors) != 1 or not (match := TREE_HANDOFF_QUOTA.fullmatch(errors[0].rstrip())):
         return None
     return (f"run {match.group('run')}; job {job.get('id')}; no attempt before {match.group('retry')}")
+
+
+def risk_evidence_quota(view: "FailedView | Unplaced", workflow_info: dict | None = None) -> str | None:
+    """A structured quota refusal in the trusted workflow's placed failed grading step."""
+    if view is UNPLACED or view.job.get("name") != RISK_EVIDENCE_JOB:
+        return None
+    if (not isinstance(workflow_info, dict)
+            or RISK_EVIDENCE_WORKFLOW.fullmatch(str(workflow_info.get("path") or "")) is None
+            or workflow_info.get("event") != "pull_request_target"):
+        return None
+    job = view.job
+    steps = [step for step in job.get("steps") or [] if step.get("conclusion") != "skipped"]
+    if all(isinstance(step.get("number"), int) for step in steps):
+        steps.sort(key=lambda step: step["number"])
+    if sum(str(step.get("name") or "") == RISK_EVIDENCE_STEP  # step-name: display
+           for step in steps) != 1:
+        return None
+    failed = [str(step.get("name") or "")  # step-name: display
+              for step in steps if step.get("conclusion") == "failure"]
+    if failed != [RISK_EVIDENCE_STEP]:
+        return None
+    target = next((index for index, step in enumerate(view.steps)
+                   if str(step.get("name") or "") == RISK_EVIDENCE_STEP), None)  # step-name: display
+    if target is None:
+        return None
+    markers: list[dict] = []
+    marker_lines: list[int] = []
+    all_lines: list[str] = []
+    for raw, index in view.lines():
+        for text in test_reds.log_lines(raw):
+            line_number = len(all_lines)
+            all_lines.append(text)
+            match = RISK_EVIDENCE_MARKER.fullmatch(text)
+            if match is None:
+                continue
+            if index != target:
+                return None
+            try:
+                marker = json.loads(match.group("body"))
+            except (TypeError, ValueError):
+                return None
+            if not isinstance(marker, dict):
+                return None
+            markers.append(marker)
+            marker_lines.append(line_number)
+    echoed = test_reds.echoed(all_lines)
+    if (not 1 <= len(markers) <= 2 or any(line_number in echoed for line_number in marker_lines)
+            or any("takes back" in line.lower() or "takeback" in line.lower()
+                   for n, line in enumerate(all_lines) if n not in echoed)):
+        return None
+    if len(markers) == 2 and sum(
+            line in ("::warning::the glaeda-route App's read failed; grading on GITHUB_TOKEN",
+                     "##[warning]the glaeda-route App's read failed; grading on GITHUB_TOKEN")
+            for n, line in enumerate(all_lines) if n not in echoed) != 1:
+        return None
+    allowed = re.compile(
+        r"^(?:"
+        r"## Risk tier: ungraded|"
+        r"GitHub's API budget refused `[^`]+` with HTTP (?:403|429); the reset boundary is in the machine-readable marker below\.|"
+        r"That is not a verdict on this pull request\. The next push, edit or label regrades it, or rerun this job\.|"
+        r"Policy: docs/ci/risk-tiers\.md|"
+        r"(?:::|##\[)warning(?:::|\])the glaeda-route App's read failed; grading on GITHUB_TOKEN|"
+        r"(?:::|##\[)warning(?:::|\])risk evidence: ungraded, GitHub rate limit \(not a verdict on this pull request\)|"
+        # risk-tier.yml's own line when the reset is past RATE_LIMIT_WAIT_S (#64468 run 46145858015).
+        r"(?:::|##\[)warning(?:::|\])risk evidence: ungraded, the soonest budget reset \(\d{2}:\d{2}:\d{2}Z\) "
+        r"is past the \d+s wait; rerun after it|"
+        r"gh api .* exited [1-9]\d* \(GitHub API quota: structured refusal; endpoint [^,]+, HTTP (?:403|429)\)|"
+        r"gh api .*: GitHub rate limit; waiting \d+s for the budget|"
+        r"##\[error\]Process completed with exit code 1\.?|Cleaning up orphan processes"
+        r")$")
+    if any(line_number not in echoed and line and RISK_EVIDENCE_MARKER.fullmatch(line) is None
+           and allowed.fullmatch(line) is None for line_number, line in enumerate(all_lines)):
+        return None
+    if test_reds.failed_in(view_text(view)):
+        return None
+    def valid(marker: dict) -> bool:
+        try:
+            reset = float(marker.get("reset"))
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return (set(marker) == {"endpoint", "status", "reset", "graded"} and marker.get("graded") is False
+                and isinstance(marker.get("status"), int) and not isinstance(marker.get("status"), bool)
+                and marker["status"] in (403, 429) and isinstance(marker.get("endpoint"), str)
+                and RISK_EVIDENCE_ENDPOINT.fullmatch(marker["endpoint"]) is not None
+                and isinstance(marker.get("reset"), (int, float)) and not isinstance(marker.get("reset"), bool)
+                and math.isfinite(reset) and reset >= 0)
+    if not all(valid(marker) for marker in markers):
+        return None
+    marker = max(markers, key=lambda found: float(found["reset"]))
+    try:
+        when = datetime.fromtimestamp(float(marker["reset"]), timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return None
+    return f"risk evidence API quota at {marker['endpoint']} (HTTP {marker['status']}); rerun after {when}"
+
+
+def risk_evidence_quota_only(repo: str, job: dict, log: str, github, run_reads: dict, *, step_names) -> str | None:
+    """The one trusted risk-evidence quota marker, placed in the classifier's failed step."""
+    if str(job.get("name") or "") != RISK_EVIDENCE_JOB:
+        return None
+    workflow_info = run_reads.get(("run-record", job.get("run_id")))
+    if not isinstance(workflow_info, dict):
+        try:
+            workflow_info = rest_run(repo, int(job["run_id"]), github, run_reads)
+        except (KeyError, TypeError, ValueError, Refused):
+            return None
+    view = failed_view(job, log, step_names=step_names, base=False)
+    return risk_evidence_quota(view, workflow_info)
 
 
 def asks_only_rerun(view: "FailedView | Unplaced") -> str | None:
@@ -7693,8 +8548,18 @@ def quarantined_only(view: "FailedView | Unplaced", known: dict) -> bool:
 # whose failure cannot be read is refused.
 WS_CHECK = "ws-check"
 WS_CHECK_REPOS = {"teamleaderleo/leo-workspace": "manaflow-ai/cmuxterm-hq"}  # repo: the repo its runs are in
-WS_CHECK_COMMITS = 30  # base commits read for a verdict, newest first (most main commits get none)
-WS_CHECK_TESTED_TIPS = 20  # base commits whose squash tree a run may have tested (one local merge-tree each)
+# Both windows must hold every main merge that lands while one ws-check run is out. leo-workspace main takes up to
+# WS_CHECK_PEAK_MERGES merges in one run (55 min; 2026-11-21..23, the same figure as the leo-workspace timer's
+# tools/ws_check_timer.py MAIN_PEAK_MERGES, whose MAIN_HISTORY window of 80 is why main~N tips get their verdict at
+# all). At 30 and 20, 2026-11-27: main's newest finished verdict was 43 commits back (f5310494's, 09:55Z, while
+# 30 commits landed in 46 min), so lw#12062 at 0d6d738f was refused "none of the 30 newest main commits has a ws-check
+# verdict to compare with", and its own run, which tested main 25+ commits back, "tested another base or head" (the
+# 20-commit tree window). Every leo-workspace PR with a ws-check red was refused the same way, red_not_excused.
+# The commit list is one call either way (a page of up to 100); each commit past the first readable verdict costs
+# nothing, since the walk stops there.
+WS_CHECK_PEAK_MERGES = 66
+WS_CHECK_COMMITS = 100  # base commits read for a verdict, newest first (most main commits get none)
+WS_CHECK_TESTED_TIPS = 70  # base commits whose squash tree a run may have tested (one local merge-tree each)
 # leo-workspace tools/ws-check describes a failure "N of M steps failed: STEP", cut to 139 characters. It may lead with
 # "base red (main SHA8 fails it too) " (main's own run fails those steps) and end the step with a hint ("STEP; lints
 # before the next push: ..."); ws_check_names_step reads the step text.
@@ -7710,7 +8575,22 @@ WS_CHECK_DESCRIPTION = re.compile(r"(?:base red \(main [0-9a-f]{8} fails it too\
 # steps" and no per-test comparison ran: lw#12133 at fb44c444 ("4 failed after discounting 24 on main 33ce8b65:
 # test_review_pool_routing.py") and lw#12080 stopped red_not_excused on 2026-11-26. Read, its units are judged per
 # test against main like any other ws-check red: a unit that passes on main stays the head's red.
-WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8}): (.*)", re.S)
+# Since lw#12687 (2026-11-27) both discounted forms also count the run's flakes apart (units that failed, passed on main
+# and passed again on the PR's tree: never the PR's, never main's): "... (+K base red discounted, F flaky, main SHA8)" and
+# "N failed after discounting K on main SHA8, F flaky: UNIT". Unread, lw#12864 at 19dbd9c7 ("1 failed after discounting
+# 9 on main 67c96e79, 7 flaky: test_timing_asserts.py") was refused "names no failed steps". A flake is a FAILED label
+# the log keeps as the head's, so the counts split the log's labels as own + discounted + flaky, and the first unit is
+# any of the head's (the flakes, which ws-check leaves out of its own, are not marked in the log this reads).
+WS_CHECK_LONG_DESCRIPTION = re.compile(r"(\d+) failed after discounting (\d+) on main ([0-9a-f]{8})(?:, (\d+) flaky)?: (.*)",
+                                       re.S)
+WS_CHECK_FLAKY_MARKER = re.compile(r" \(\+\d+ base red discounted, (\d+) flaky, main [0-9a-f]{8}\)")
+# leo-workspace tools/ws-check publish_failed ends a main commit's red status with its failed set, " [fails N: HASHES]"
+# (5 base64url characters a label), cutting the text before it so the whole stays at 139. It is no part of the step a
+# description names, so it is dropped before the description is read. 2026-11-27: every red main status carried it
+# ("3 of 1295 steps failed: .github/workflows/tools-tes [fails 15: Iaih2...]"), each read "does not match run N's
+# WS_CHECK_RESULT", so no main commit had a readable verdict and land-judge refused lw#8374 at 110e5ff6 "none of the
+# 30 newest main commits has a ws-check verdict to compare with (... unreadable, first aaf171ff0309 ...)".
+WS_CHECK_PUBLISHED = re.compile(r" ?\[fails \d+: [A-Za-z0-9_-]*\]$")
 # ws_check_run.py's own base pass lines (leo-workspace tools/ws-check own_base_pass reads the same ones): one "whole" or
 # "cut" line naming the main the failed units ran again on, and a "FAILED on main too" line per unit that failed there.
 WS_CHECK_BASE_PASS = re.compile(r"^ws-check base pass (?:whole: main ([0-9a-f]{40}),|cut: main ([0-9a-f]{40}): "
@@ -7753,14 +8633,32 @@ def ws_check_described(named: re.Match, failed: list[str], steps, lines: list[st
     its run's WS_CHECK_RESULT: the count and first step of FAILED, or the count and first unit tools/ws-check left after
     discounting main's reds (the long form: the unit count, discount, main and first unit's file, cut at 139)."""
     if named.re is WS_CHECK_LONG_DESCRIPTION:
-        found = ws_check_discount(lines, at, failed)
-        if found is None or not found[0]:
+        # tools/ws-check discounts what this run's own base pass saw fail on main AND what other runs' passes of the
+        # same main learned (learn_base_reds), so its discount may exceed this log's FAILED-on-main-too lines: the
+        # learned units read here as the head's own. The status matches when its counts split this log's failed units
+        # (own + discounted == every FAILED label), it discounts at least what this log's pass saw, and its first
+        # unit is one this log keeps as the head's (its first exactly when nothing was learned). 2026-11-27: lw#12070
+        # at e9da65f7, "1 failed after discounting 7 on main 99f45fab: test_text_io_encoding.py" over a log whose
+        # pass saw 6 of 8 fail on main, was refused "does not match run 45922084826's WS_CHECK_RESULT".
+        found = ws_check_own_base(lines, at, failed)
+        if found is None or not found["head_only"] or not named[5]:
             return False
-        own, discounted, main = found
-        step, bracket, unit = own[0].partition(" [")
-        first = unit.removesuffix("]") if bracket else step
-        return ((int(named[1]), int(named[2]), named[3]) == (len(own), discounted, main[:8])
-                and bool(named[4]) and first.startswith(named[4]))
+        own, discounted, flaky = int(named[1]), int(named[2]), int(named[4] or 0)
+        firsts = []
+        for label in sorted(found["head_only"]):
+            step, bracket, unit = label.partition(" [")
+            firsts.append(unit.removesuffix("]") if bracket else step)
+        if named[3] != found["main"][:8] or own < 1 or discounted < len(found["on_main"]):
+            return False
+        if own + discounted + flaky != len(found["on_main"]) + len(found["head_only"]):
+            return False
+        def names(first: str) -> bool:
+            # the unit, maybe cut at the status's room, or the unit with more after it (more units, a lane run's tag:
+            # cmux#58085's "test_b.py, test_c.py" and "test_b.py cmux-cp-1; log x")
+            return first.startswith(named[5]) or named[5].startswith((first + ", ", first + " "))
+        if discounted == len(found["on_main"]) and not flaky:
+            return names(firsts[0])
+        return any(names(first) for first in firsts)
     count, total, described = int(named[1]), int(named[2]), named[5]
     if total != steps:
         return False
@@ -7770,13 +8668,17 @@ def ws_check_described(named: re.Match, failed: list[str], steps, lines: list[st
     if found is None or not found[0]:
         return False
     own, discounted, main = found
-    if count != len({label.split(" [", 1)[0] for label in own}):
+    flaky = WS_CHECK_FLAKY_MARKER.search(described) if not named[3] else None
+    own_steps = len({label.split(" [", 1)[0] for label in own})
+    # a flake is one of this log's head-only labels that ws-check counts apart: its step may be one the status leaves out
+    if count != own_steps and not (flaky and 1 <= count < own_steps):
         return False
-    marker = f" (+{discounted} base red discounted, main {main[:8]})"
+    flakes = f", {flaky[1]} flaky" if flaky else ""
+    marker = f" (+{discounted} base red discounted{flakes}, main {main[:8]})"
     if named[3]:  # lw#9754's shape: the marker before the unit
         return (int(named[3]), named[4]) == (discounted, main[:8]) and ws_check_names_step(described, own[0])
-    # The marker after the unit, both cut together at 139 characters.
-    return (own[0] + marker).startswith(described)
+    # The marker after the unit, both cut together at 139 characters; with flakes, the unit is any of the head's.
+    return any((label + marker).startswith(described) for label in (own if flaky else own[:1]))
 
 
 def ws_check_names_step(described: str, step: str) -> bool:
@@ -7891,9 +8793,12 @@ def ws_check_fleet_lines(where: str, run_id: str, run: dict, job: dict, fleet_id
 def ws_check_mirror(repo: str) -> Path | None:
     """This host's mirror of REPO (GH_MIRROR_ROOT, else ~/Projects/.wt-mirrors: wt's and gh_mirror_reads'), or None."""
     owner, _, name = repo.partition("/")
-    root = Path(os.environ.get("GH_MIRROR_ROOT") or Path.home() / "Projects" / ".wt-mirrors")
-    mirror = root / owner / f"{name}.git"
-    return mirror if (mirror / "HEAD").is_file() and (mirror / "objects").is_dir() else None
+    try:
+        root = Path(os.environ.get("GH_MIRROR_ROOT") or home_dir() / "Projects" / ".wt-mirrors")
+        mirror = root / owner / f"{name}.git"
+        return mirror if (mirror / "HEAD").is_file() and (mirror / "objects").is_dir() else None
+    except SETUP_ERRORS:  # no home, or a mirror root this user cannot read: no mirror, the cache fetches instead
+        return None
 
 
 # A commit neither this host's mirror nor the cache has is fetched into the mirror before it is refused unread. A host
@@ -7954,12 +8859,18 @@ def ws_check_squash_tree(repo: str, head: str, tip: str, branches: Callable[[], 
     else `git merge-tree --write-tree TIP HEAD`). Read from git only: git_cache(REPO) over this host's mirror's objects
     (ws_check_mirror), fetching a commit neither has. Refused when git cannot answer, the merge conflicts or the merged
     tree names no paths: never guessed."""
-    git = git_cache(repo)
-    if git is None or not (HEX40.fullmatch(head) and HEX40.fullmatch(tip)):
-        raise Refused(f"no git repository for {repo} to merge {head[:12]} with {tip[:12]} in")
-    where = source_cache() / (repo.replace("/", "__") + ".git")
+    nowhere = f"no git repository for {repo} to merge {head[:12]} with {tip[:12]} in"
+    if not (HEX40.fullmatch(head) and HEX40.fullmatch(tip)):
+        raise Refused(nowhere)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
-    mirror = ws_check_mirror(repo)
+    try:  # the setup too: an unwritable cache or a missing home is a Refused, never a traceback (cmux#41386 review)
+        git = git_cache(repo)
+        where = source_cache() / (repo.replace("/", "__") + ".git")
+        mirror = ws_check_mirror(repo)
+    except SETUP_ERRORS as error:
+        raise Refused(f"{nowhere}: {type(error).__name__}: {error}"[:300]) from None
+    if git is None:
+        raise Refused(nowhere)
     if mirror is not None:  # read through, never written: every object made here goes to the cache
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(mirror / "objects")
 
@@ -8069,6 +8980,56 @@ def ws_check_tested_tree(repo: str, base: str, sha: str, snapshot: dict, tips, g
     raise Refused(f"{where} tested tree {tested[:12]}, not {sha[:12]} merged with any of {base}'s {len(window)} newest "
                   f"commits (tip {made[0]}, oldest tried {made[-1]}): it tested another base or head. Run ws-check "
                   f"again at this head")
+
+
+# A moved run (2026-11-18, WS_CHECK_MOVE_S). A cmux-ci run that sits queued with no runner on its label is moved: its
+# dispatcher (the lane-gh broker's ci_reroute, or cmux-ci test's reroute, hq scripts/lib/testbox_test.py finish_move)
+# dispatches the same body again on another label (the build fleet's, or Blacksmith's), then cancels the stuck run.
+# ws-check run 44334431026 was moved so, its `ws-check` status still linked it, and it read "cancelled: no result to
+# read", so no red judged there could be excused as a base red. The replacement carries the stuck run's run-name
+# (WS_CHECK_RUN_NAME: the snapshot commit, made once per dispatching call, and the broker's job id when the broker
+# dispatched it; the runner is not in it), so it is the later fast-checks.yml workflow_dispatch run of exactly that
+# name, made after the stuck run and before WS_CHECK_MOVE_S past its cancel. A replacement cancelled in turn (moved
+# again) is passed over; the one left decides, and is then held to every check a linked run is (its WS_CHECK_RESULT,
+# the receipt's run id, the status's counts, the tested tree). Two left (a verdict beside another verdict or a run
+# still going) are refused, since which one the status meant is unknown; one still running is no result yet; and a
+# cancelled run with no replacement, or one with no cmux-ci run-name (fleet-reconciler's, one run for many heads),
+# stays no result. A move to the build-fleet controller (hq fast_checks_fleet.run_on_fleet) leaves no Actions run to
+# follow, but it takes manaflow-ai/cmux dispatches only, never a ws-check run (WS_CHECK_REPOS' host).
+WS_CHECK_WORKFLOW = "fast-checks.yml"
+WS_CHECK_MOVE_S = 900
+
+
+def ws_check_moved_run(host: str, run: dict, github) -> tuple[dict | None, str]:
+    """(the run cancelled RUN was moved to, "") by the rule above; (None, why none) when RUN has a cmux-ci run-name
+    and no replacement was made; (None, "") when RUN is not a run that is moved. Refused when two runs could be it."""
+    title = str(run.get("display_title") or "")
+    start, cancelled = created(run), created({"created_at": run.get("updated_at")})
+    path = run.get("path")
+    if (not re.fullmatch(WS_CHECK_RUN_NAME.format("[0-9a-f]{40}"), title) or start is None or cancelled is None
+            or run.get("event") not in (None, "workflow_dispatch")
+            or (path is not None and not str(path).endswith(f"/{WS_CHECK_WORKFLOW}"))):
+        return None, ""
+    until = cancelled + timedelta(seconds=WS_CHECK_MOVE_S)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    listed = github.json(f"repos/{host}/actions/workflows/{WS_CHECK_WORKFLOW}/runs?event=workflow_dispatch"
+                         f"&created={start.strftime(stamp)}..{until.strftime(stamp)}&per_page=100", paginate=True)
+    pages = listed if isinstance(listed, list) else [listed]
+    later = sorted((found for page in pages if isinstance(page, dict) for found in page.get("workflow_runs") or []
+                    if isinstance(found, dict) and found.get("display_title") == title
+                    and isinstance(found.get("id"), int) and found["id"] > int(run.get("id") or 0)
+                    and (when := created(found)) is not None and start <= when <= until
+                    and (path is None or found.get("path") in (None, path))), key=lambda found: found["id"])
+    # Every candidate that is not a cancel (moved on in turn): a verdict, or a run still going that may give one.
+    live = [found for found in later if found.get("status") != "completed"
+            or found.get("conclusion") in ("success", "failure")]
+    if len(live) > 1:
+        raise Refused(f"run {run.get('id')} was moved, but {len(live)} runs carry its run-name after it "
+                      f"({', '.join(str(found['id']) for found in live)}): which one holds its verdict is unknown")
+    if live:
+        return live[0], ""
+    return None, (f"no run took its run-name after it (no move to another label within {WS_CHECK_MOVE_S} s of its "
+                  "cancel)")
 
 
 def ws_check_status(repo: str, sha: str, github) -> dict | None:
@@ -8261,6 +9222,50 @@ def local_kept_run(repo: str, sha: str, state: str, url: str = "", env=os.enviro
     return max(found, key=lambda run: (run["ended"], int(run["run_id"])), default=None)
 
 
+# 2026-11-26: land-judge refused lw#11366 and lw#8853 as red_not_excused, "'ws-check' on ...: its status links nothing,
+# not a manaflow-ai/cmuxterm-hq Actions run". Their ws-check ran in place on a lane VM (leo-workspace tools/ws-check
+# lane_vm_check), whose status links no run and names a log kept only on the host that judged it, so no other host could
+# read which tests failed, and a test red on main in every lane run (test_cargo_target) blocked every such head. A red
+# lane run now publishes the lines this reads of a log (ws-check lane_verdict_lines: each failed unit's group, its
+# FAILED line, the run's base pass lines and WS_CHECK_RESULT) on the head itself, as a completed check run named
+# WS_CHECK_LANE_CHECK whose output text is JSON {"sha", "rev" (the merge it tested), "tree" (that merge's), "main", "vm",
+# "state", "lines" (gzip, base64)}. Only the statuses App's check run is read (WS_CHECK_LANE_APPS: GitHub names the App
+# that made a check run, and only a holder of its key can make one as it), the newest one, of this head and this state.
+WS_CHECK_LANE_CHECK = "ws-check verdict lines"  # leo-workspace tools/ws-check LANE_VERDICT_CHECK
+WS_CHECK_LANE_APPS = frozenset({"quota-goblin-9000"})  # leo-workspace machines/gh-app-roles.json: the statuses App
+WS_CHECK_LANE_TAG = re.compile(r" \[[^\[\]]+\]$")  # tools/ws-check LANE_TAG
+
+
+def ws_check_lane_published(repo: str, sha: str, state: str, github) -> dict | None:
+    """{"run_id", "snapshot" (the merge tested), "tree", "log", "lane": VM} of the verdict lines a lane VM run of
+    REPO's head SHA published (WS_CHECK_LANE_CHECK by a WS_CHECK_LANE_APPS App) for verdict STATE; the newest such
+    check run, or None when there is none to read."""
+    try:
+        runs = github.json(f"repos/{repo}/commits/{sha}/check-runs?check_name={urllib.parse.quote(WS_CHECK_LANE_CHECK)}"
+                           "&filter=all&per_page=100").get("check_runs") or []
+    except Refused:
+        return None
+    for run in sorted((r for r in runs if isinstance(r, dict)), key=lambda r: (str(r.get("completed_at") or ""),
+                                                                               int(r.get("id") or 0)), reverse=True):
+        app = run.get("app") if isinstance(run.get("app"), dict) else {}
+        if (run.get("name") != WS_CHECK_LANE_CHECK or run.get("head_sha") != sha or str(app.get("slug") or "")
+                not in WS_CHECK_LANE_APPS or run.get("status") != "completed"):
+            continue
+        try:
+            body = json.loads(((run.get("output") or {}).get("text")) or "")
+            text = gzip.decompress(base64.b64decode(body["lines"], validate=True)).decode("utf-8", errors="replace")
+        except (ValueError, KeyError, TypeError, OSError, EOFError, zlib.error):
+            continue
+        if not (isinstance(body, dict) and body.get("sha") == sha and body.get("state") == state
+                and isinstance(body.get("rev"), str) and HEX40.fullmatch(body["rev"])
+                and isinstance(body.get("tree"), str) and HEX40.fullmatch(body["tree"])
+                and isinstance(body.get("vm"), str) and body["vm"] and text.strip()):
+            continue
+        return {"run_id": f"lane-check-{run.get('id')}", "snapshot": body["rev"], "tree": body["tree"], "log": text,
+                "lane": body["vm"]}
+    return None
+
+
 def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     """(kind, verdict) of SHA's ws-check status: kind "none" (no result), "pass" or "fail". A fail's verdict has
     "steps" ({step: {"tests", "lines", "failures" ({test: its failure text})}}), "url" and "at" (the status time);
@@ -8277,7 +9282,8 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     where = f"'{WS_CHECK}' on {sha}"
     if state != "failure":
         raise Refused(f"{where}: an unknown status state {state!r}")
-    named = WS_CHECK_DESCRIPTION.fullmatch(description) or WS_CHECK_LONG_DESCRIPTION.fullmatch(description)
+    read_as = WS_CHECK_PUBLISHED.sub("", description)  # a main status's published set is no part of its step
+    named = WS_CHECK_DESCRIPTION.fullmatch(read_as) or WS_CHECK_LONG_DESCRIPTION.fullmatch(read_as)
     if not named:
         raise Refused(f"{where}: failure \"{description}\" names no failed steps; only 'N of M steps failed: ...' or "
                       "'N failed after discounting K on main SHA8: UNIT' is read per test")
@@ -8285,24 +9291,53 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     link = re.fullmatch(r"https://github\.com/" + re.escape(host) + r"/actions/runs/(\d+)(?:/job/\d+)?/?"
                         + WS_CHECK_FLEET_JOB, found["url"])
     fleet = kept = local = None
+    moved = unmoved = ""
     if not link:
         # No Actions run: the lane-gh broker ran it on its own host (local_kept_run), and kept its log there.
         local = local_kept_run(repo, sha, state, found["url"])
+        if local is None and not found["url"]:
+            # Or a lane VM ran it in place, and published its verdict lines as a check run (ws_check_lane_published).
+            local = ws_check_lane_published(repo, sha, state, github)
+            if local is not None:
+                # The status ends with the VM's tag (" [VM; log ...]"); the description is read without it.
+                tag = WS_CHECK_LANE_TAG.search(description)
+                untagged = (description[:tag.start()] if tag and tag[0].startswith(f" [{local['lane']}")
+                            else description)
+                named = (WS_CHECK_DESCRIPTION.fullmatch(untagged)
+                         or WS_CHECK_LONG_DESCRIPTION.fullmatch(untagged) or named)
         if local is None:
             raise Refused(f"{where}: its status links {found['url'] or 'nothing'}, not a {host} Actions run, and this "
                           f"host's lane-gh broker keeps no settled local run of {sha[:12]} ending {state} "
-                          "(local_kept_run: read on the broker host, within its record retention)")
+                          "(local_kept_run: read on the broker host, within its record retention), nor did a lane VM "
+                          f"publish its verdict lines ('{WS_CHECK_LANE_CHECK}' check run, ws_check_lane_published)")
         link = (found["url"], local["run_id"], None)
     if local is not None:
         run, lines = {}, lines_of(local["log"])
     else:
         run = github.json(f"repos/{host}/actions/runs/{link[1]}")
-        jobs = last_real_jobs(host, int(link[1]), github)
-        # fleet-reconciler-ws-check.yml runs one check job per head, named for it; fast-checks.yml runs one, `checks`.
-        picked = ([job for job in jobs if sha in (job.get("name") or "")]
-                  or [job for job in jobs if job.get("name") == "checks"])
+
+        def checks(run_id: str) -> list[dict]:
+            jobs = last_real_jobs(host, int(run_id), github)
+            # fleet-reconciler-ws-check.yml runs one check job per head, named for it; fast-checks.yml runs one,
+            # `checks`.
+            return ([job for job in jobs if sha in (job.get("name") or "")]
+                    or [job for job in jobs if job.get("name") == "checks"])
+
+        picked = checks(link[1])
+        if (not link[2] and isinstance(run, dict) and run.get("status") == "completed"
+                and run.get("conclusion") == "cancelled"
+                and not any(job.get("status") == "completed" and job.get("conclusion") in ("success", "failure")
+                            for job in picked)):
+            # A cancelled run its dispatcher moved to another label: the replacement holds the verdict (WS_CHECK_MOVE_S).
+            successor, unmoved = ws_check_moved_run(host, run, github)
+            if successor is not None:
+                moved = f"run {link[1]} moved to run {successor['id']}; "
+                found["url"] = f"https://github.com/{host}/actions/runs/{successor['id']}, moved from run {link[1]}"
+                link = (found["url"], str(successor["id"]), None)
+                run = successor
+                picked = checks(link[1])
         if len(picked) != 1:
-            raise Refused(f"{where}: run {link[1]} has {len(picked)} ws-check jobs for it, not one")
+            raise Refused(f"{where}: {moved}run {link[1]} has {len(picked)} ws-check jobs for it, not one")
         job = picked[0]
     if local is not None:
         pass  # the broker's own receipt is held below, with the run's WS_CHECK_RESULT
@@ -8315,10 +9350,11 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
             kept = fleet_kept_log(repo, host, link[1], sha, state)
         if kept is None and (job.get("status") != "completed" or job.get("conclusion") not in ("success", "failure")):
             # No verdict (startup_failure, cancelled, still running): no result, skipped on the base (cmux#36219 F2).
-            return "none", dict(found, why=f"job '{job.get('name')}' in run {link[1]} is {job.get('status')}/"
+            return "none", dict(found, why=f"{moved}job '{job.get('name')}' in run {link[1]} is {job.get('status')}/"
                                            f"{job.get('conclusion')}: no result to read"
                                            + (" (and this host keeps no build-fleet log for that run)"
-                                              if job.get("conclusion") == "cancelled" else ""))
+                                              if job.get("conclusion") == "cancelled" else "")
+                                           + (f"; {unmoved}" if unmoved else ""))
         lines = lines_of(kept) if kept is not None else lines_of(github.log(host, job))
         if kept is not None:
             # A log read off this host, not off GitHub: its receipt must name this run, whatever head it tested.
@@ -8329,8 +9365,8 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
                 receipt = {}
             if not (isinstance(receipt, dict) and str(receipt.get("run_id")) == link[1]
                     and receipt.get("ran_on") == "build-fleet"):
-                raise Refused(f"{where}: the build-fleet log kept for run {link[1]} has no FAST_CHECKS_RECEIPT naming "
-                              "that run")
+                raise Refused(f"{where}: {moved}the build-fleet log kept for run {link[1]} has no FAST_CHECKS_RECEIPT "
+                              "naming that run")
     at = next((n for n in range(len(lines) - 1, -1, -1) if lines[n].startswith("WS_CHECK_RESULT=")), None)
     try:
         result = json.loads(lines[at].split("=", 1)[1]) if at is not None else None
@@ -8340,7 +9376,14 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     if (not isinstance(failed, list) or not failed or not all(isinstance(step, str) and step for step in failed)
             or result.get("ok") is not False or len(set(failed)) != len(failed)):
         raise Refused(f"{where}: run {link[1]} has no WS_CHECK_RESULT line listing its failed steps")
-    if local is not None:
+    if local is not None and local.get("lane"):
+        # A lane VM ran ws-check on the head merged with main (REV), and its WS_CHECK_RESULT names that merge: the run
+        # is held to the merge's whole tree, as a broker-local run's is (ws_check_tested_tree).
+        if result.get("head") != local["snapshot"]:
+            raise Refused(f"{where}: the verdict lines {local['run_id']} published name another head "
+                          f"({str(result.get('head'))[:12]}, not the merge {local['snapshot'][:12]} it tested)")
+        found["snapshot"] = {"run": link[1], "tree": local["tree"], "whole": True}
+    elif local is not None:
         # The broker always tests a snapshot commit of the head merged with its base, and writes the receipt itself.
         receipt = next((text for text in reversed(lines) if text.startswith("FAST_CHECKS_RECEIPT=")), "")
         try:
@@ -8959,12 +10002,66 @@ def batch_check(repo: str, base: str, file: str, name: str, github) -> str | Non
     return None
 
 
+# A routed callee is its own base workflow (2026-12-03). pr-router.yml (and any pull-request-only caller) runs each
+# routed workflow as a `workflow_call` job, so a PR's red is '<caller name> / <job>' in a run of the caller, which never
+# runs on a base push. 15 of the router's 24 callees run on `push` to feat-cmux-next themselves, as '<job>'. Before
+# this only hand-kept maps (BASE_CHECK_FOR, BASE_WORKFLOW_FOR) pointed a caller's check at a base workflow, so every
+# other callee's red was refused as having no base verdict: cmux#73693 at 239968de and cmux#71132 at 56710e75 on
+# 'iOS link FFI on Linux / Swift to Rust FFI on Linux', while ios-link-ffi-linux.yml's own feat-cmux-next push runs
+# failed the same job. called_push_check derives the pair from the workflows: the caller job whose check prefix NAME
+# carries, the local workflow it `uses`, and that workflow's literal `on.push.branches` holding BASE. A callee with no
+# such push (pr-pipeline.yml, size budget) gets None and keeps the other routes (peers, BASE_DISPATCH). Detector:
+# RoutedCalleeIsItsOwnBase (tests/test_base_red_excuse.py).
+def called_push_check(repo: str, base: str, file: str, name: str, github) -> tuple[str, str] | None:
+    """(callee workflow file, its check) when NAME is '<P> / J' of a job of workflow FILE checked as 'P / ...' that calls
+    a local workflow whose `on.push.branches` lists BASE literally: that workflow's base push runs check J under J.
+    None for any other job, an unread workflow, or a callee that does not run on pushes to BASE."""
+    if " / " not in name:
+        return None
+    for job_id, job in workflow_jobs(repo, base, file, github).items():
+        uses = job.get("uses") if isinstance(job, dict) else None
+        if not isinstance(uses, str) or not uses.startswith("./.github/workflows/"):
+            continue
+        try:
+            prefixes = _check_matcher(str(job_id), job, f".github/workflows/{file}")["prefixes"]
+        except Refused:
+            continue
+        prefix = next((p for p in prefixes if name.startswith(p)), None)
+        if prefix is None:
+            continue
+        callee = uses.removeprefix("./.github/workflows/").split("@", 1)[0]
+        if callee == file:
+            return None
+        try:
+            if (WORKFLOWS / callee).is_file():
+                yaml = yaml_module()
+                try:
+                    doc = yaml.safe_load((WORKFLOWS / callee).read_text())
+                except yaml.YAMLError:
+                    doc = None
+            elif github is not None and hasattr(github, "blob"):
+                doc = workflow_doc(repo, base, f".github/workflows/{callee}", github)
+            else:
+                doc = None
+        except Refused:
+            doc = None
+        triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+        spec = triggers.get("push") if isinstance(triggers, dict) else None
+        branches = spec.get("branches") if isinstance(spec, dict) else None
+        branches = [branches] if isinstance(branches, str) else branches
+        if isinstance(branches, list) and base in branches:
+            return callee, name.removeprefix(prefix)
+        return None
+    return None
+
+
 def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tuple[str, str] | None:
     """(workflow file, check name) of the base's verdict for job NAME when RUN's own workflow no longer runs it on
     BASE: the post-merge batch tier's (batch_check), else a base-push job named in BASE_CHECK_FOR, else the workflow
     that runs the same called job on pushes to
-    BASE (BASE_WORKFLOW_FOR, a pull-request-only caller of the same reusable workflow) under NAME itself; None for any
-    other job, base, repo or unread workflow path."""
+    BASE (BASE_WORKFLOW_FOR, a pull-request-only caller of the same reusable workflow) under NAME itself, else the
+    called workflow itself when it runs on pushes to BASE (called_push_check); None for any other job, base, repo or
+    unread workflow path."""
     path = run.get("path") if isinstance(run, dict) else None
     if repo != HOME_REPO or not isinstance(path, str) or not path.startswith(".github/workflows/"):
         return None
@@ -8975,7 +10072,9 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
         return renamed
     caller = next((caller for (branch, pr_file, job_id), caller in BASE_WORKFLOW_FOR.items()
                    if branch == base and pr_file == file and name.startswith(f"{job_id} / ")), None)
-    return None if caller is None else (caller, name)
+    if caller is not None:
+        return caller, name
+    return called_push_check(repo, base, file, name, github)
 
 
 def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None) -> str | None:
@@ -9517,6 +10616,179 @@ class Head(NamedTuple):
     # Its compiler errors (compile_errors) of its failed sections, or of its whole log when VIEW is UNPLACED:
     # compile_errors_verdict compares them.
     compile: "CompileErrors | None" = None
+    # The base commit its run merged the head into (tested_base_of: actions/checkout's merge-ref line), or None.
+    tested_base: str | None = None
+
+
+# A stale tested base (2026-11-29, a PR in another repo): a pull_request run tests GitHub's merge ref, built when the
+# head was pushed, never rebuilt for a later base. Its 04:32Z run checked out "Merge HEAD into 399b8bfa...", main
+# at 02:40Z, whose own lint was red on a fixture main allowlisted 38 s later. The judge compared
+# that red with main's newest verdict, a pass at a commit after the fix, and refused it as "not red on main ...; fix
+# it on this head": the head had nothing to fix. A green base verdict at a commit after the base the run tested says
+# nothing about the head; the refusal says to test the tree that will land (merge the base and rerun) instead. It is
+# still a refusal: nothing is excused that was not before.
+MERGE_REF_LINE = re.compile(r"HEAD is now at [0-9a-f]{7,40} Merge ([0-9a-f]{40}) into ([0-9a-f]{40})\b")
+
+
+def tested_base_of(log: str | None, sha: str) -> str | None:
+    """The base commit LOG's checkout merged head SHA into (actions/checkout prints "HEAD is now at X Merge HEAD into
+    BASE" for a pull_request merge ref), or None when it names no merge of SHA."""
+    for found in MERGE_REF_LINE.finditer(log or ""):
+        if found.group(1) == sha:
+            return found.group(2)
+    return None
+
+
+def stale_tested_base(repo: str, tested_base: str | None, base_run: dict, github) -> str | None:
+    """Why BASE_RUN's verdict, at a commit after TESTED_BASE (the base the head's run merged it into), does not judge
+    the head's red; None when the head's run tested that commit, its base is unknown, or BASE_RUN is not after it."""
+    tested = tested_sha(base_run)
+    if (tested_base is None or not re.fullmatch(r"[0-9a-f]{40}", tested_base)
+            or not re.fullmatch(r"[0-9a-f]{40}", tested) or tested == tested_base):
+        return None
+    # Wording only: this runs where the red is refused anyway, so a compare that fails or reads as anything but a
+    # dict keeps the old refusal; it never turns that refusal into an error, a quota stop or an excuse.
+    try:
+        compared = github.json(f"repos/{repo}/compare/{tested_base}...{tested}?per_page=1")
+    except Exception:  # noqa: BLE001 (any failure: the old refusal stands)
+        return None
+    if not isinstance(compared, dict) or compared.get("status") != "ahead":
+        return None
+    return f"{tested_base[:12]}, behind {tested[:12]}, the commit base run {base_run['id']} passed it at"
+
+
+# Fixed after its tested base (2026-11-29, the desk's yes): a pull_request run tests refs/pull/N/merge, the head merged
+# into the base tip at push time. When that tip was red on a check and a commit merged after it greens the check, the
+# head's red is the base's of that moment, and stale_tested_base's refusal only asked for a rerun on a newer base.
+# Another repo's PR, 2026-11-29: its 'Skill test scope' ran on a base whose newest verdict was red with the same
+# failure; the fix merged 38 s after that base, and the first verdict after it was green. It was refused twice.
+# Narrow by design: the same check; the newest base verdict at or before the tested base is red with every head
+# failure among its own (compare_window, one verdict); the first base verdict after the tested base is green and
+# tested a commit ahead of it; that commit is the fix sha written in the receipt. Any read that fails, or any rule
+# that does not hold, leaves the stale-base refusal standing.
+FIXED_AFTER_RUNS = 100  # base runs listed per slice of time after the tested base's commit time (one page)
+FIXED_AFTER_SLICE_MINUTES = 10  # one slice: a busy base ran 33 runs of one workflow in the 10 min after (measured)
+FIXED_AFTER_HOURS = 3  # the slices read, oldest first, until the first verdict after the tested base
+FIXED_AFTER_JOB_READS = 8  # job lists read before and after the tested base, together
+
+
+def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: tuple, view: "FailedView",
+                            tested_base: str, base_run: dict, workflow, github, base_jobs: dict,
+                            evidence: "Evidence", suites: "SuiteChecks", run_reads: dict, *,
+                            chromium_without_diagnostics: bool, flake_state: dict | None, workflow_name: str) -> str:
+    """The audit line excusing red job NAME (HEAD: signature of VIEW) whose run tested TESTED_BASE, a base commit
+    behind green BASE_RUN, when the base was red with the same failure at TESTED_BASE and the first base verdict
+    after it is green (the rule above). Raises Refused naming the first part that does not hold."""
+    if evidence.parent is not None:
+        raise Refused("a stacked base's verdicts are its parent PR's checks, not base commits in order")
+    if head is UNPLACED or (not head[1] and not head[2]):
+        raise Refused("no failing test or error line to match with the base's red")
+    commit = github.json(f"repos/{repo}/commits/{tested_base}")
+    when = str((((commit if isinstance(commit, dict) else {}).get("commit") or {}).get("committer") or {})
+               .get("date") or "")
+    if not when:
+        raise Refused(f"the tested base {tested_base[:12]}'s commit time is unread")
+    reads = [0]
+
+    def verdict(runs: list[dict], index: int) -> dict | None:
+        """RUNS[INDEX]'s job NAME with a verdict, or None. A run whose check suite holds no check run of NAME costs
+        no job list: the GraphQL suite hint (may_hold) first, then one REST read of its suite's check runs of that
+        name (GraphQL timed out on a lane VM, and a busy base cancels most push runs: 14 cancelled runs lay between
+        the red verdict and the tested base, 14 more before the green one, measured, past CALL_JOB_READS)."""
+        run = runs[index]
+        if base_jobs.get(run["id"]) is None:
+            if not may_hold(suites, runs, index, name, verdict=True):
+                return None
+            if isinstance(run.get("check_suite_id"), int):
+                checks = github.json(f"repos/{vrepo}/check-suites/{run['check_suite_id']}/check-runs?"
+                                     f"check_name={urllib.parse.quote(name, safe='')}&filter=all&per_page=100")
+                listed = checks.get("check_runs") if isinstance(checks, dict) else None
+                if isinstance(listed, list) and not any(
+                        isinstance(check, dict) and check.get("name") == name
+                        and check.get("conclusion") in VERDICTS for check in listed):
+                    return None
+            if reads[0] >= FIXED_AFTER_JOB_READS:
+                raise Refused(f"{FIXED_AFTER_JOB_READS} {base} job lists read around the tested base, so the "
+                              "verdicts next to it are unknown")
+            reads[0] += 1
+            base_jobs[run["id"]] = base_run_jobs(vrepo, run, github)
+        found = next((found for found in base_jobs[run["id"]] or [] if found.get("name") == name), None)
+        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+            return found
+        return None
+
+    def usable(run: dict) -> bool:
+        return (run.get("status") == "completed" and run.get("conclusion") != "skipped"
+                and not never_carries(run, name))
+
+    # The newest verdict at or before the tested base: its own runs first, then the runs created before its commit.
+    own = [run for run in evidence.queried(workflow, f"head_sha={tested_base}", FIXED_AFTER_RUNS)
+           if usable(run) and tested_sha(run) == tested_base]
+    older = [run for run in evidence.queried(workflow, f"created=%3C%3D{urllib.parse.quote(when, safe='')}",
+                                             FIXED_AFTER_RUNS)
+             if usable(run) and str(run.get("created_at") or "") <= when and tested_sha(run) != tested_base]
+    behind = (sorted(own, key=lambda run: run.get("created_at") or "", reverse=True)
+              + sorted(older, key=lambda run: run.get("created_at") or "", reverse=True))
+    red = next(((run, found) for index, run in enumerate(behind)
+                if (found := verdict(behind, index)) is not None), None)
+    if red is None:
+        raise Refused(f"no {base} verdict for it at or before the tested base {tested_base[:12]} was found")
+    red_run, red_job = red
+    if tested_sha(red_run) != tested_base:
+        before = tested_sha(red_run)
+        compared = (github.json(f"repos/{repo}/compare/{before}...{tested_base}?per_page=1")
+                    if re.fullmatch(r"[0-9a-f]{40}", before) else None)
+        if not isinstance(compared, dict) or compared.get("status") not in ("ahead", "identical"):
+            raise Refused(f"run {red_run['id']}'s commit is not before the tested base {tested_base[:12]}")
+    if red_job.get("conclusion") != "failure":
+        raise Refused(f"{base} was {red_job.get('conclusion')} on it at or before the tested base {tested_base[:12]} "
+                      f"(run {red_run['id']}), so the red is not the base's")
+    same = compare_window(vrepo, base, name, head, view,
+                          [base_evidence(vrepo, base, name, red_run, red_job, github, run_reads)],
+                          chromium_without_diagnostics, flake_state=flake_state, workflow=workflow_name,
+                          head_pairs=step_errors(view))
+    # Only the first verdict after the tested base counts, so the time after it is read forward in slices, oldest
+    # first, stopping at the first verdict: GitHub lists newest first, and a busy base (about 190 runs of one
+    # workflow an hour, measured) pushes the oldest runs of any wide window past one page.
+    try:
+        start = datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except ValueError:
+        raise Refused(f"the tested base {tested_base[:12]}'s commit time {when!r} is unreadable") from None
+    stop = created(base_run) or start + timedelta(hours=FIXED_AFTER_HOURS)
+    stop = min(stop, start + timedelta(hours=FIXED_AFTER_HOURS))
+    first, low = None, start
+    while first is None and low < stop:
+        high = min(stop, low + timedelta(minutes=FIXED_AFTER_SLICE_MINUTES))
+        since, until = (moment.strftime("%Y-%m-%dT%H:%M:%SZ") for moment in (low, high))
+        listed = evidence.queried(workflow, "created=" + urllib.parse.quote(f"{since}..{until}", safe=""),
+                                  FIXED_AFTER_RUNS)
+        if len(listed) >= FIXED_AFTER_RUNS:
+            raise Refused(f"{len(listed)} {base} runs from {since} to {until}, more than are read, so the first "
+                          "verdict after the tested base is unknown")
+        after = sorted((run for run in listed
+                        if usable(run) and tested_sha(run) != tested_base
+                        and since <= str(run.get("created_at") or "") <= until),
+                       key=lambda run: run.get("created_at") or "")
+        first = next(((run, found) for index, run in enumerate(after)
+                      if (found := verdict(after, index)) is not None), None)
+        low = high
+    if first is None:
+        raise Refused(f"no {base} verdict for it in the {FIXED_AFTER_HOURS} h after the tested base "
+                      f"{tested_base[:12]} was found")
+    green_run, green_job = first
+    if green_job.get("conclusion") != "success":
+        raise Refused(f"the first {base} verdict after the tested base, run {green_run['id']}, is "
+                      f"{green_job.get('conclusion')}")
+    fix = tested_sha(green_run)
+    if not re.fullmatch(r"[0-9a-f]{40}", fix):
+        raise Refused(f"run {green_run['id']}'s tested commit is unknown")
+    compared = github.json(f"repos/{repo}/compare/{tested_base}...{fix}?per_page=1")
+    if not isinstance(compared, dict) or compared.get("status") != "ahead":
+        raise Refused(f"{fix[:12]} is not ahead of the tested base {tested_base[:12]}")
+    # The fix is a commit in TESTED_BASE..FIX (FIX's own verdict is the first green one); both shas in full.
+    return (f"excused '{name}': red on its tested base, fixed after it (fix in {tested_base}..{fix}: {base} run "
+            f"{green_run['id']} at {fix} is the first verdict after the tested base, green; red at or before it in "
+            f"run {red_run['id']} with the same failure: {same})")
 
 
 def checkout_death(repo: str, base: str, sha: str, job: dict, log: str | None, github) -> str | None:
@@ -9554,11 +10826,20 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
     names = job_step_names(repo, job, github, run_reads)
     if refused_at_setup(job, head_log):
         raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
+    if (fault := machine_fault(head_log)) is not None:
+        kind, said = fault
+        raise Refused(f"'{name}' was refused at setup by its runner (job {job.get('id')}: a machine fault, "
+                      f"[cmux-ci machine: {kind}]: {said[:300]}); it gets re-run, never excused")
     if (died := checkout_death(repo, base, sha, job, head_log, github)) is not None:
         raise Refused(f"'{name}' was refused at setup by its runner's {died}; it gets re-run, never excused")
     if name == TREE_HANDOFF_JOB and (said := tree_handoff_quota_only(job, head_log)) is not None:
         raise JobRateLimited(f"'{name}' reported only its repo installation API quota refusal ({said}); rerun the job "
                              "after that boundary")
+    if name == RISK_EVIDENCE_JOB and (said := risk_evidence_quota_only(repo, job, head_log, github, run_reads,
+                                                                       step_names=names)) is not None:
+        raise JobRateLimited(f"'{name}' reported only its structured API quota refusal ({said})")
+    if name == RISK_EVIDENCE_JOB:
+        raise Refused(f"'{name}' lacks its trusted structured quota marker; a real risk-evidence failure stays red")
     if name == GENERATED_VERDICT_JOB and (said := generated_no_verdict(head_log)) is not None:
         raise Refused(f"'{name}' gave no generated files verdict ({said[:300]}); "
                       "re-run its prerequisite and this dependent job together")
@@ -9612,7 +10893,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
     return Head(None, view, chromium_without_diagnostics, per_test,
                 unplaced_signature(job, head_log) if view is UNPLACED or bare else None,
                 compile_errors(test_reds.lines_of(head_log) if view is UNPLACED else list(lines_of(view_text(view))),
-                               job))
+                               job),
+                tested_base_of(head_log, sha))
 
 
 def compile_base_evidence(repo: str, run: dict, found: dict, github, run_reads: dict) -> "CompileErrors":
@@ -9934,6 +11216,56 @@ def job_base_condition(doc: object, name: str) -> str | None:
     return match.group(1) if match else None
 
 
+# A push-only base (2026-11-28, cmux#61489 at b5a5a3ad): "cmux-next degenerate lab" runs on pull requests and on
+# pushes to nightly-next, never on feat-cmux-next, so its red 'daemon-x0.02-idle' (run 46089276861) was refused as "no
+# feat-cmux-next run of its workflow has a verdict for it to compare with" while nightly-next's own push runs failed the
+# same workflow (6 of its last 9, the newest 46095639686 at 01:57Z). A workflow's base is wherever it runs on pushes:
+# when BASE has no verdict, the literal branches of its `on.push.branches` (PUSH_BRANCHES_READ of them) are read in
+# order, and the first with a verdict is the base for that job. Its verdicts are compared as BASE's would be: a red one
+# may excuse the head's red, a green one refuses it as the head's own, naming the branch.
+PUSH_BRANCHES_READ = 3
+
+
+def push_branches(repo: str, base: str, run: dict, github) -> list[str]:
+    """The literal branches (no glob, no `!`) of the `on.push.branches` of RUN's workflow as BASE has it, BASE left out,
+    in order, at most PUSH_BRANCHES_READ; [] for a run whose workflow BASE lacks or is unread. Never the PR head's copy:
+    a pull request does not choose the branch its red is compared with."""
+    path = str(run.get("path") or "").split("@", 1)[0] if isinstance(run, dict) else ""
+    if not path.startswith(".github/workflows/") or not hasattr(github, "blob"):
+        return []
+    doc = workflow_doc(repo, base, path, github)
+    triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+    spec = triggers.get("push") if isinstance(triggers, dict) else None
+    patterns = spec.get("branches") if isinstance(spec, dict) else None
+    patterns = [patterns] if isinstance(patterns, str) else patterns
+    if not isinstance(patterns, list):
+        return []
+    return [branch for branch in patterns
+            if isinstance(branch, str) and re.fullmatch(r"[\w./-]+", branch) and branch != base
+            ][:PUSH_BRANCHES_READ]
+
+
+def push_branch_verdicts(repo: str, base: str, name: str, workflow, run: dict, github, base_jobs: dict,
+                         job_reads: dict, suites, run_reads: dict):
+    """(branch, its Evidence, its base_verdicts for NAME, branches searched) for the first push branch of RUN's
+    workflow (push_branches) with a verdict for job NAME; (None, None, None, searched) when none has one. A branch
+    heading an open PR (a stacked parent) is passed over: its runs are no push-branch verdict."""
+    searched = []
+    for branch in push_branches(repo, base, run, github):
+        searched.append(branch)
+        other = evidence_source(repo, branch, github, run_reads)
+        try:
+            if other.parent is not None:
+                continue
+        except Refused:
+            continue
+        found = base_verdicts(repo, workflow, name, github, other, base_jobs, job_reads, suites)
+        first = next(found, None)
+        if first is not None:
+            return branch, other, itertools.chain([first], found), searched
+    return None, None, None, searched
+
+
 def workflow_doc(repo: str, ref: str, path: str, github) -> object:
     """Workflow PATH at REF, parsed (source_text, read once per judgement); None when it is unread, absent there or
     not YAML, or no YAML parser imports. A rate-limited read is raised (RateLimitedRead is no Refused)."""
@@ -10080,7 +11412,11 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     # The shared generated-files check is judged after its host (generated_stale_host).
     jobs = sorted(jobs, key=lambda found: found.get("name") == GENERATED_VERDICT_JOB)
     pr_only: set[tuple] = set()  # (run id, job name) excused by pr_only_step_verdict
+    # A job whose workflow never runs on BASE is judged against one of its push branches (push_branch_verdicts):
+    # BASE and EVIDENCE are that branch's for that job alone, and every job starts from the PR's own.
+    pr_base, pr_evidence = base, evidence
     for job in jobs:
+        base, evidence = pr_base, pr_evidence
         name = job.get("name", "")
         if (budget := job_budget()) is not None:
             budget["name"] = name  # whose judgement a JobBudgetCut cuts (one_judgement)
@@ -10190,18 +11526,36 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     base_run is None or before_merge_base(repo, base, sha, pushed_run, github, evidence) is None):
                 base_run, base_job, verdicts = pushed_run, pushed_job, pushed
                 base_workflow, base_name = caller, caller_name
+        searched: list[str] = []  # the push branches read when BASE has no verdict (push_branch_verdicts)
+        if base_run is None and evidence.parent is None:
+            branch, other, found, searched = push_branch_verdicts(
+                repo, base, name, workflow, workflow_info, github, base_jobs, job_reads, suites, run_reads)
+            if branch is not None:
+                (base_run, base_job), verdicts = next(found), found
+                audit.append(f"base for '{name}': {workflow_label(workflow_info, workflow)} never runs on {base} "
+                             f"(no {base} run has a verdict for it) but runs on pushes to {branch}; its {branch} "
+                             "runs are the base verdicts below")
+                base, evidence = branch, other
         # A quota-only red with no red base verdict to share is Infra (github_quota_only); a red base verdict keeps
         # its comparison below, which may excuse it as the base's.
         quota = ((github_quota_only(view) if view is not UNPLACED else unplaced_quota_only(got.unplaced))
-                 if base_run is None or base_job.get("conclusion") != "failure" else None)
+                 if name != RISK_EVIDENCE_JOB and (base_run is None or base_job.get("conclusion") != "failure") else None)
         if quota is not None:
             raise infra(name, job, f"its failed steps printed only GitHub's API rate-limit refusal {quota[:300]!r}")
+        if (missing := setup_tool_missing(view)) is not None:
+            raise infra(name, job, f"its failed setup action found no tool: {missing[:300]!r}")
         if base_run is None:
             if (old_base := retargeted_red(repo, base, sha, name, job, workflow_info, github, run_reads)) is not None:
                 audit.append(old_base)  # a red from the pull request's old base (retargeted_red)
                 continue
             if (asked := asks_only_rerun(view)) is not None:
                 raise infra(name, job, f"its check could not run and printed only {asked!r}")
+            compiled, why_not_compiled = test_compile_base_verdict(
+                repo, base, sha, name, workflow_info, view_text(view) if isinstance(view, FailedView) else None,
+                github, evidence)
+            if compiled:
+                audit.append(why_not_compiled)  # a test-target compile red the merge-base has (test_compile_base_verdict)
+                continue
             shared, why_not = other_pr_setup_verdict(repo, base, name, job, got, workflow_info, workflow, github,
                                                      run_reads, evidence)
             if shared:
@@ -10222,8 +11576,11 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                              if vrepo != repo else "")
                           + f"(read the {BASE_RUNS_PAGE} newest, up to {BASE_JOB_READS} job lists, "
                           f"and its tip suite runs)" + (f": {dispatch}" if dispatch else "")
+                          + (f"; nor on its push branches ({', '.join(searched)})" if searched else "")
                           + f"; not a setup red other PRs share: {why_not}"
-                          + f"; not the workflow's red on other PRs: {why_not_peers}")
+                          + f"; not the workflow's red on other PRs: {why_not_peers}"
+                          + (f"; not a merge-base test-compile red: {why_not_compiled}"
+                             if why_not_compiled != "not a fleet/test-compile red" else ""))
         if name == GUARD_GROUP_JOB:
             audit.append(guard_group(repo, base, name, job, view, base_run, base_job, github, sha, run_reads))
             continue
@@ -10282,6 +11639,26 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                                   f"a pass in run {base_run['id']}, {stale}; re-check once a {base} run at or after "
                                   "the merge-base has a verdict for it" + (f": {dispatch}" if dispatch else "")
                                   ) from None
+                if (behind := stale_tested_base(repo, got.tested_base, base_run, github)) is not None:
+                    fixed_after = None
+                    if view is not UNPLACED and aside is None:
+                        try:
+                            audit.append(fixed_after_tested_base(
+                                repo, vrepo, base, base_name, signature(view), view, got.tested_base, base_run,
+                                base_workflow, github, base_jobs, evidence, suites, run_reads,
+                                chromium_without_diagnostics=chromium_without_diagnostics, flake_state=flake_state,
+                                workflow_name=workflow_info.get("name", "")))
+                            continue
+                        except (JobBudgetCut, *rate_limited_classes(), *unread_classes(),
+                                *broker_refused_classes()):
+                            raise  # a read that never happened: the timed retry or tool error, as on every path
+                        except Exception as not_fixed:  # noqa: BLE001 (any other failure: the refusal stands)
+                            fixed_after = not_fixed
+                    raise Refused(f"'{name}' tested a stale base: its run {job.get('run_id')} merged this head into "
+                                  f"{behind}, so that pass does not judge it; merge the {base} base and rerun (the "
+                                  "tree that will land), never fix it on this head"
+                                  + (f"; not fixed after its tested base: {fixed_after}"
+                                     if fixed_after is not None else "")) from None
                 raise Refused(f"'{name}' is not red on {base} run {base_run['id']} ({base_job.get('conclusion')}), "
                               f"{workflow_label(base_run, base_workflow)}, the base's run of the head's red in run "
                               f"{job.get('run_id')} ({workflow_label(workflow_info, workflow)}), "
@@ -10391,8 +11768,12 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                 # are the placed head's own failed steps' (HEAD), never a passing step's line in its whole log (review
                 # F1 on #46811 at 5d7cb257).
                 if not head[1]:
-                    raise Refused(f"'{name}': {BASE_UNPLACED_WHY}, and this head's failed steps name no failing test, "
-                                  "so its error lines are not compared with a whole base log")
+                    # Unless every error line is a failing step's own annotation on both sides (failing_annotations),
+                    # the same ones as often each, which a passing step cannot print (cmux#64116).
+                    audit.append(annotation_evidence(name, base, head, mine, theirs, github, repo, job, vrepo,
+                                                     base_job, base_run)
+                                 + (f"; {aside}" if aside is not None else ""))
+                    continue
                 audit.append(unplaced_verdict(vrepo, name, base, mine, theirs, base_run, why=BASE_UNPLACED_WHY)
                              + (f"; {aside}" if aside is not None else ""))
                 continue
@@ -10510,6 +11891,11 @@ def main(argv: list[str] | None = None) -> int:
     except rate_limited_classes() as error:
         print(f"rate-limited: {error}", file=sys.stderr)
         return 3
+    except broker_refused_classes() as error:
+        # Not judged, and not a retry: the broker refuses this query on every call. Exit 4, which land-judge reads as
+        # a tool error (broker_refused) naming the fix in these words, never as a quota or a red.
+        print(f"not judged, tool error: {error}", file=sys.stderr)
+        return 4
     except unread_classes() as error:
         # Not "not excused": nothing was read, so nothing was judged. land-judge reads 3 as a retry
         # (classifier_rate_limited), never as the red_not_excused strike an exit 1 would record.

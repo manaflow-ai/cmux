@@ -89,8 +89,14 @@ export function withNetworkRetry(
 export function installProgress(line: string, t: Translate): string {
   if (line === OFFLINE_MARK) return t("harnesses.install.waitingNetwork");
   if (line === RETRY_MARK) return t("harnesses.install.retrying");
+  // A package manager's warnings and notices (`npm warn deprecated ...`) say nothing about the
+  // install's progress: the row keeps saying it is installing instead of showing them as news.
+  if (installerNoise.test(line)) return t("harnesses.installing");
   return line;
 }
+
+/// npm, pnpm and yarn warning/notice lines, and blank lines.
+const installerNoise = /^\s*$|^\s*(npm|pnpm|yarn)\s+(warn|notice|WARN|NOTICE)\b|^\s*WARN\s+deprecated\b/;
 
 /// The plain words for an install that failed, from its last output line: a dropped network, an
 /// installer's terminal advice (never shown: "--force"), or the line itself.

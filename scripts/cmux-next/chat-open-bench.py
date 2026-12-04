@@ -122,6 +122,11 @@ parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("--app", required=True)
 parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--turns", type=int, default=3000)
+parser.add_argument("--storm-chats", type=int, default=6,
+                    help="storm: the long chats (--turns each), one per workspace, that the storm switches between")
+parser.add_argument("--storm-rounds", type=int, default=8, help="storm: passes over the storm's workspaces")
+parser.add_argument("--storm-gap", type=float, default=0.08,
+                    help="storm: seconds between switches (a person's fast clicking; shorter than a long chat's hide)")
 parser.add_argument("--small-turns", type=int, default=30)
 parser.add_argument("--subagents", type=int, default=0, help="subagents in the subagent chat (default: --runs + 1)")
 parser.add_argument("--bloat", default="20 400 5", help="calls, updates per call, KiB per update")
@@ -324,7 +329,7 @@ def seed_templates(root):
     specs = {"small": {"turns": opts.small_turns}}
     if SUBAGENT_CASES & set(CASES):
         specs["subagent"] = {"subagents": SUBAGENTS}
-    if "big" in CASES:
+    if "big" in CASES or "storm" in CASES:
         specs["big"] = {"turns": opts.turns}
     if "bloated" in CASES:
         specs["bloated"] = {"bloat": opts.bloat}
@@ -358,7 +363,7 @@ def seed_templates(root):
                     sent = peer.acpmux("send", session, text, timeout=120)
                     if sent.returncode != 0:
                         raise SystemExit(f"chat-open: send {text!r}: {(sent.stdout + sent.stderr).strip()[-2000:]}")
-                return icl.read_chat(peer.home, session)
+                return peer.read_chat(session)
 
             makers = {
                 "small": lambda: {"small": chat("turn: 0", [f"turn: {i}" for i in range(1, opts.small_turns)])},
@@ -420,6 +425,8 @@ def seed(root):
             if "subagent_column" in CASES else [],
             "big": [copy_chat(home, big, f"Big {condition} {i}") for i in range(opts.runs)] if big else [],
             "bloated": [copy_chat(home, bloated, f"Bloated {condition} {i}") for i in range(opts.runs)] if bloated else [],
+            "storm": [copy_chat(home, big, f"Storm {condition} {i}") for i in range(opts.storm_chats)]
+            if "storm" in CASES and big else [],
         }
     sizes = {name: sum(len(v) for v in t["events"].values()) for name, t in
              (("small", small), ("subagent", sub), ("big", big), ("bloated", bloated)) if t}
@@ -1019,6 +1026,57 @@ def measure_click(run, case, session, base, label, index=0):
     return record
 
 
+def _pct(values, q):
+    values = sorted(v for v in values if v is not None)
+    return round(values[min(len(values) - 1, int(q * len(values)))], 1) if values else None
+
+
+def measure_storm(run, sessions):
+    """A switch storm over workspaces of long chats (Leo, 2026-11-30: "when i click around on different workspaces
+    there's just a massive queue of lag"). Each chat is opened and read once, then the storm goes to each workspace
+    in turn, --storm-gap apart, for --storm-rounds passes, as fast clicking does. The app's own switch clock
+    (`debug.workspace_switch`) gives each switch's intent to its Core Animation commit; the CPU every process of the
+    app spent over the storm, by kind (the chat pages' renderers among them), is its work. A switch cost that
+    queues shows as commit times that grow over the storm (`commit_ms_last_pass_p50` over the first pass's)."""
+    keys = [settle_open(run, s).get("key") for s in sessions]
+    keys = [k for k in keys if k]
+    if len(keys) < 2:
+        return {"error": f"storm: {len(keys)} of {len(sessions)} chats opened"}
+    time.sleep(3)  # test script: the opens' own work ends before the storm
+    procs = bm.owned(run.pid, APP)
+    before = {pid: bm.usage(pid) for pid in procs}
+    run.rpc("debug.hangs", {"clear": True})
+    run.rpc("debug.workspace_switch", {"action": "start"})
+    replies, started = [], time.monotonic()
+    for _ in range(opts.storm_rounds):
+        for key in keys:
+            sent = time.monotonic()
+            run.app.action("goToWorkspace", focus=True, workspace=key)
+            replies.append((time.monotonic() - sent) * 1000)
+            time.sleep(max(0.0, opts.storm_gap - (time.monotonic() - sent)))  # test script: the click cadence
+    storm_s = time.monotonic() - started
+    time.sleep(2)  # test script: the last switch's commit and the hidden pages' work end
+    timed = run.rpc("debug.workspace_switch", {"action": "stop"}) or {}
+    hangs = run.rpc("debug.hangs") or {}
+    cpu = {}
+    for pid, (kind, _cmd) in procs.items():
+        a, b = before.get(pid), bm.usage(pid)
+        if a and b:
+            cpu[kind] = round(cpu.get(kind, 0) + (b[3] - a[3]) / 1e6, 1)
+    rows = [r for r in timed.get("switches") or [] if isinstance(r, dict)]
+    commits = [r.get("commit_ms") for r in rows]
+    first, last = commits[:len(keys)], commits[-len(keys):]
+    return {
+        "chats": len(keys), "switches_sent": len(replies), "switches_timed": len(rows), "storm_s": round(storm_s, 2),
+        "commit_ms_p50": _pct(commits, 0.5), "commit_ms_p95": _pct(commits, 0.95), "commit_ms_max": _pct(commits, 1.0),
+        "commit_ms_first_pass_p50": _pct(first, 0.5), "commit_ms_last_pass_p50": _pct(last, 0.5),
+        "late_vsyncs_p95": _pct([r.get("late_vsyncs") for r in rows], 0.95),
+        "reply_ms_p50": _pct(replies, 0.5), "reply_ms_p95": _pct(replies, 0.95),
+        "main_max_gap_ms": hangs.get("max_gap_ms"), "main_stalls": hangs.get("count"),
+        "cpu_ms_by_kind": cpu, "cpu_ms_total": round(sum(cpu.values()), 1),
+    }
+
+
 def measure_case(run, case, sessions, index):
     session = sessions[case][index] if case != "reopen" else sessions["reopen"][index]
     if case in ("sidebar", "big", "bloated"):
@@ -1124,7 +1182,13 @@ def measure(aside):
             results.setdefault("load_avg", {})[condition] = load_average()
             base = shown_workspace(run)
             for case in [c for c in CASES if c not in ("restore", "relaunched")]:
-                if case in ("big", "bloated") and not sessions[condition][case]:
+                if case in ("big", "bloated", "storm") and not sessions[condition][case]:
+                    continue
+                if case == "storm":
+                    record = measure_storm(run, sessions[condition]["storm"])
+                    say(f"chat-open: {condition} storm: {json.dumps(record)}")
+                    results["raw"].setdefault(condition, {})["storm"] = [record]
+                    results.setdefault("storm", {})[condition] = record
                     continue
                 records = []
                 # Each click round leaves its chat's page kept (hidden, mounted): the app's footprint before

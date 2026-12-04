@@ -13,9 +13,50 @@ name: pr pipeline
 on:
   workflow_call:
     inputs:
+      defer_web_browser:
+        description: The router runs web-browser separately after the bundle producer.
+        required: false
+        type: boolean
+        default: false
+      # pr-router.yml's answer that no changed path reaches an iOS target (pr_router.py ios_fast_skip): the ios fast
+      # verdict runner skips, where its plan would answer run=false. Unset (another caller): it plans as before.
+      ios_fast_skip:
+        type: boolean
+        required: false
+        default: false
+      web_browser_only:
+        description: Do not plan the iOS fast verdict in the web-only invocation.
+        required: false
+        type: boolean
+        default: false
+      web_bundle_key:
+        required: false
+        type: string
+        default: ""
+      web_bundle_transport:
+        required: false
+        type: string
+        default: ""
+      web_bundle_artifact:
+        required: false
+        type: string
+        default: ""
       # The table's jobs the change routes, a JSON list (pr-router.yml's `table` output). Empty: every job runs
       # its routed steps (a job with none routed prints so and passes).
       jobs:
+        required: false
+        type: string
+        default: ""
+      # The steps the jobs run only, space-separated (pr-router.yml's `only` output: on a landing head of the affected
+      # tier, the steps the nightly also runs that the change routes, pr_router.py nightly_gate_table). Empty: every
+      # routed step.
+      only:
+        required: false
+        type: string
+        default: ""
+      # The commit the ios fast verdict checks out; empty: the event's (a pull request's merge commit).
+      # ios-fast-verdict-dispatch.yml passes the PR's merge commit, since its own event's commit is the base tip.
+      ref:
         required: false
         type: string
         default: ""
@@ -25,9 +66,13 @@ on:
       ios_fast_run:
         value: ${{ jobs.ios-fast-runner.outputs.run }}
       ios_fast_summary:
-        value: ${{ jobs.ios-fast-runner.outputs.summary }}
+        value: ${{ jobs.ios-fast-runner.outputs.reused == 'true' && format('{0} (reused the pass of {1})', jobs.ios-fast-runner.outputs.summary, jobs.ios-fast-runner.outputs.reused_run) || jobs.ios-fast-runner.outputs.summary }}
+      # false when the plan builds only to test the fast verdict's own files: no ios-flows proof applies.
+      ios_fast_proof:
+        value: ${{ jobs.ios-fast-runner.outputs.proof }}
+      # A reused pass (ios-fast-runner found one on the same inputs, so ios-fast never took a Mac) is success.
       ios_fast_verdict:
-        value: ${{ jobs.ios-fast.outputs.verdict }}
+        value: ${{ jobs.ios-fast.outputs.verdict || (jobs.ios-fast-runner.outputs.reused == 'true' && 'success' || '') }}
     secrets:
       # The org's manaflow-glaeda-route App key (read-only on runners), for the ios-runner job's live read of the
       # owned simulator Macs. Optional: without it the picker reads with the run's token.
@@ -37,12 +82,22 @@ on:
       # falls back to the repository routing token when it is unavailable.
       CMUX_BOT_APP_KEY:
         required: false
+      # The base-red decide's own App's pushed actions-read token (leo-workspace gh-app-roles.json push.actions_secrets).
+      # Optional: without it the decide reads with the run's token.
+      BASE_RED_READ_TOKEN:
+        required: false
 
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # ci_steps.py CI_STEP_KEY_JOB_BLOCK: every ci/run job here keys pr-pipeline.yml by its own job block, as the post-merge
+  # batches do (cmux-next-pr-pipeline-{linux,ios,mac}-batch.yml). Keyed by the whole file's blob id, any edit to any job
+  # (34 in the 34 h to 11-28 20:48Z) moved every step's key, so a pull request's next head after a base merge re-ran
+  # every routed step it had already passed. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time,
+  # period." The variable at 0 turns it off for the batches and here at once.
+  CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   linux:
@@ -50,15 +105,19 @@ jobs:
     # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition): a ready head into feat-cmux-next
     # runs this job only once it is handed to land (`ready-to-land` or `full-ci`), not on every push; then the label guard.
     # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'linux')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    # Above setup (10 min), the tool downloads (3 min), the waves of the slowest step (6 min; steps two at
-    # once on 2 CPUs) and the `alone` steps (ci-artifact-worker, web-production-build, the package conventions gate
-    # and the four web test shards 6 min each, the cmux_next_ daemon tests 65 min, the iOS matrix protocol 45 min,
-    # the App Store shelf 45 min, the acpmux instruction counts 40 min, the compile canary 30 min, the cmux VM Rust
-    # clients 30 min, the nightly and cmux-tui release guards 20 min, the cmux cloud CLI 15 min): 471 min with
-    # 41 shared steps (21 waves), plus room for the checkout, so a slow step is reported by the runner, not cut here.
-    timeout-minutes: 477
+    # CI_PR_LINUX_AT_LAND=1 (unset: as before): with ready-to-land on, only the `labeled` event that adds it runs this
+    # job, not every later push (update-branch, base merges) while the label sits, as cmux-next-ios-gestures.yml's
+    # heavy-at-land rule does; land-judge pulses ready-to-land at the head it lands, and the post-merge run is the
+    # backstop. pr pipeline / linux was ~38k runner-min/day on the 24 h to 2026-11-28T18:30Z (NOW by_workflow).
+    # CI_PR_FULL_AT_LAND=1 (unset: as before) does the same for linux, web-browser and mac at once, so the whole heavy
+    # set flips with one variable (ios and its picker never run on a pull request, #72470). Forks and bases other than
+    # feat-cmux-next still run on every push.
+    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'linux')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # A fixed ceiling, not a sum: ci/run bounds every step by its own `timeout` in ci/steps.toml and setup and the tool
+    # downloads by theirs, so a slow step is reported by the runner, not cut here. A new `alone` step no longer edits
+    # this line (every concurrent one did, and conflicted: #64705, #64732). PipelineTest checks the table still fits.
+    timeout-minutes: 2880
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
@@ -88,17 +147,56 @@ jobs:
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
           [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
+          # One reused workspace per sparse list (rnd rc-454d007c): jobs with different lists took turns with one .git on this
+          # VM, so a job after a narrower one widened the tree first (median 6.4 s widening the guards' list to the fast gates',
+          # 1.8 s reusing the same list, 5.1 s fresh: bench run 46133992029, 4 runs each). Each list keeps its own workspace
+          # beside $GITHUB_WORKSPACE, moved in and out by a rename on the same file system (no copy); 4 lists at most are kept.
+          ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
+          key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
+          have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
+          if [[ "$have" != "$key" ]] && { [[ "$have" =~ ^[0-9a-f]{16}$ ]] || [[ -d "$stash/$key" ]]; }; then
+            mkdir -p "$stash"; cd "$stash"
+            if [[ "$have" =~ ^[0-9a-f]{16}$ ]]; then rm -rf "${stash:?}/$have"; mv "$ws" "$stash/$have"; touch "$stash/$have"; else rm -rf "$ws"; fi
+            if [[ -d "$stash/$key" ]]; then mv "$stash/$key" "$ws"; else mkdir -p "$ws"; fi
+            ls -1t "$stash" | tail -n +5 | while read -r old; do rm -rf "${stash:?}/$old"; done
+          fi
           cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init -q .
-          echo "$mirror" > .git/objects/info/alternates
-          git config gc.auto 0
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          # Reuse a .git this step made (borrows the mirror, no promisor or partial-clone filter): `git checkout` then
+          # writes only what changed since the last job on this VM, not the whole tree (~10.7 s of ~13 s, rnd rc-0e8e7c8b).
+          reuse=fresh
+          if [[ -d .git && "$(cat .git/objects/info/alternates 2>/dev/null)" == "$mirror" ]] \
+            && [[ -z "$(git config --get remote.origin.promisor || true)$(git config --get extensions.partialclone || true)$(git config --get remote.origin.partialclonefilter || true)" ]] \
+            && [[ "$(git config --get remote.origin.url || true)" == "https://github.com/$GITHUB_REPOSITORY" ]] \
+            && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+            reuse=reused
+            if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
+            # `git sparse-checkout disable` (another job on this VM) moves sparsity into config.worktree, which
+            # overrides the core.sparseCheckout this step writes: keep .git/config the only config.
+            git config --unset-all extensions.worktreeConfig || true
+          fi
+          if [[ $reuse == fresh ]]; then
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            git init -q .
+            echo "$mirror" > .git/objects/info/alternates
+            git config gc.auto 0
+            git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          fi
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"
-          git checkout -q --detach "$SHA"
-          echo "checked out $(git rev-parse HEAD) from the pool mirror"
+          # GitHub sends only keepalives while it builds a pack: abort a transfer under 1 B/s for 60 s (never
+          # 1000 B/s), bound each try and try 3 times (handbook network-transfer-stalls-the-whole-job). The mirror holds
+          # the objects, so this repository is complete without a failed try and a retry into it is safe.
+          for try in 1 2 3; do
+            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
+            [[ $try -lt 3 ]] || { echo "::error::merge ref fetch failed on all 3 tries (240 s each) on runner ${RUNNER_NAME:-unknown}"; exit 1; }
+            echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
+          done
+          # 8 parallel workers halve writing the ~69k-file tree (12.5 -> 6.2 s median, fresh .git or a sparse widen after a
+          # narrower job on this VM; rnd rc-c6f133b4).
+          git -c checkout.workers=8 checkout -q -f --detach "$SHA"
+          [[ $reuse == fresh ]] || git sparse-checkout disable
+          [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
+          echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: List the changed paths
         # Every path the merge commit changes against the base tip, both sides of a rename (what the
         # router read). With no merge commit there is no list, and ci/run then runs every step.
@@ -115,14 +213,30 @@ jobs:
       # does not run tooling-tests-1..5, as it does not run the job (scripts/ci/base_red_skip.py: fails open, 10% of
       # skips still run as the audit, label full-ci runs them, vars.CI_SKIP_WHILE_BASE_RED == '0' turns it off). The
       # steps are left out of the run rather than passed, so no skip is stored as a pass under their inputs.
+      - name: Restore the base's saved tooling-tests verdict (no API call)
+        # One writer per shared answer: cmux-next-guards.yml's tooling-tests-verdict job saves each base push run's
+        # verdict to the Actions cache, so this decide reads 0 GITHUB_TOKEN calls on a fresh hit, not ~7.
+        id: tooling-tests-base-red-cache
+        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .base-red-verdict/tooling-tests.json
+          key: base-red-v1-cmux-next-guards-tooling-tests-none
+          restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
       - name: Tooling tests red on the base right now?
         id: tooling-tests-base-red
-        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}
+        run: |
+          trap 'rm -rf .base-red-verdict' EXIT
+          python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
+            --cached .base-red-verdict/tooling-tests.json >> "$GITHUB_OUTPUT"
       - name: Run the routed linux steps (ci/steps.toml)
         id: run
         # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." --pr-scope runs the steps
@@ -135,9 +249,29 @@ jobs:
           # tooling-tests-1..5 leave a step only a wide reach selects to the post-merge batch, as the job does.
           CI_TOOLING_TESTS_PR_SCOPE: ${{ vars.CI_TOOLING_TESTS_PR_SCOPE || '1' }}
           TOOLING_TESTS_BASE_RED: ${{ steps.tooling-tests-base-red.outputs.base_red }}
+          TIER: ${{ (vars.CI_PR_PIPELINE_TIER || 'pr') != 'full' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 'pr' || 'full' }}
+          ROUTER_ONLY: ${{ inputs.only }}
+          # guard-steps-reached (scripts/ci/guards_reached.sh) reads a red step's recorded base verdict from
+          # feat-cmux-next's push run instead of re-running it on the base. On by default;
+          # vars.CI_GUARDS_REACHED_BASE_VERDICTS=0 re-runs every red on the base, as before, and passes no token.
+          CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '1' }}
+          GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
+          # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
+          # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
+          # runner-min). Off when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0. While the base is red in
+          # tooling-tests it stays on: the run below leaves tooling-tests-1..5 out, so the base's red is not in this
+          # run to hide a head-only red behind it; only when that route cannot be read (every step runs, the base's
+          # red too) the run turns it off. It was off for every base-red run before, so each such linux job ran all
+          # its routed steps to the end.
+          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && '1' || '0' }}
         run: |
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
+          # The router's nightly gate (a landing head of the affected tier): only the steps the nightly also runs.
+          if [ -n "${ROUTER_ONLY:-}" ]; then
+            echo "Nightly gate: running only ${ROUTER_ONLY} (the steps the nightly also runs, or ci/steps.toml land_gate steps, that this change routes)."
+            exec ci/run run --job linux ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only "$ROUTER_ONLY" "${scope[@]}"
+          fi
           # The routed linux steps less tooling-tests-N; a route that cannot be read runs every step (fails open).
           only=""
           if [ "${TOOLING_TESTS_BASE_RED:-}" = true ] && only="$(ci/run route ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${scope[@]}" \
@@ -147,8 +281,13 @@ jobs:
               echo "No linux step is routed but tooling-tests-1..5, which the base's red skips."
               exit 0
             fi
+          elif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then
+            # The route could not be read: every step runs, the base's red tooling-tests too, so fail-fast must
+            # not stop the head's own steps on it.
+            echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off" >&2
+            export CI_RUN_FAIL_FAST=0
           fi
-          ci/run run --job linux ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"
+          ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"
       # A type check (the `web-typecheck` step) whose every error had one safe language-service fix, and passed with
       # them: the patch fixit_compile.py wrote to $RUNNER_TEMP/fixit-compile, for the cmuxterm-hq fixit-compile
       # reconciler (tools/ci-oops/fixit_push.py, which reads a run's `fixit-compile-*` artifacts) to push onto a
@@ -160,7 +299,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # A failed web test shard's JUnit report (the `web-tests-N` steps keep it only on failure), under the name
       # ci-web.yml's `Web tests (N/4)` job used, which scripts/ci/web_test_failure_census.py reads. No report, no artifact.
       - name: Upload the web test JUnit report (shard 1)
@@ -170,7 +309,7 @@ jobs:
           name: web-test-junit-shard1-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard1/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3  # retention-class: report
       - name: Upload the web test JUnit report (shard 2)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -178,7 +317,7 @@ jobs:
           name: web-test-junit-shard2-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard2/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3  # retention-class: report
       - name: Upload the web test JUnit report (shard 3)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -186,7 +325,7 @@ jobs:
           name: web-test-junit-shard3-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard3/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3  # retention-class: report
       - name: Upload the web test JUnit report (shard 4)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -194,7 +333,7 @@ jobs:
           name: web-test-junit-shard4-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard4/junit.xml
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3  # retention-class: report
 
   # The `web-browser` job: the browser suites (Playwright and real Chrome), on their own warm Linux VM so a
   # webview change never waits behind the linux job's guards, and a change that routes no browser step starts no
@@ -205,8 +344,8 @@ jobs:
     # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition): a ready head into feat-cmux-next
     # runs this job only once it is handed to land (`ready-to-land` or `full-ci`), not on every push; then the label guard.
     # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'web-browser')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    if: ${{ !inputs.defer_web_browser && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'web-browser')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Setup (10 min), the tool downloads (3 min), the web-browser steps two at once, each wave as long as its slowest
     # step, then each `alone` step (tests/test_ci_step_table.py holds this).
     timeout-minutes: 88
@@ -235,17 +374,56 @@ jobs:
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
           [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
+          # One reused workspace per sparse list (rnd rc-454d007c): jobs with different lists took turns with one .git on this
+          # VM, so a job after a narrower one widened the tree first (median 6.4 s widening the guards' list to the fast gates',
+          # 1.8 s reusing the same list, 5.1 s fresh: bench run 46133992029, 4 runs each). Each list keeps its own workspace
+          # beside $GITHUB_WORKSPACE, moved in and out by a rename on the same file system (no copy); 4 lists at most are kept.
+          ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
+          key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
+          have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
+          if [[ "$have" != "$key" ]] && { [[ "$have" =~ ^[0-9a-f]{16}$ ]] || [[ -d "$stash/$key" ]]; }; then
+            mkdir -p "$stash"; cd "$stash"
+            if [[ "$have" =~ ^[0-9a-f]{16}$ ]]; then rm -rf "${stash:?}/$have"; mv "$ws" "$stash/$have"; touch "$stash/$have"; else rm -rf "$ws"; fi
+            if [[ -d "$stash/$key" ]]; then mv "$stash/$key" "$ws"; else mkdir -p "$ws"; fi
+            ls -1t "$stash" | tail -n +5 | while read -r old; do rm -rf "${stash:?}/$old"; done
+          fi
           cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init -q .
-          echo "$mirror" > .git/objects/info/alternates
-          git config gc.auto 0
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          # Reuse a .git this step made (borrows the mirror, no promisor or partial-clone filter): `git checkout` then
+          # writes only what changed since the last job on this VM, not the whole tree (~10.7 s of ~13 s, rnd rc-0e8e7c8b).
+          reuse=fresh
+          if [[ -d .git && "$(cat .git/objects/info/alternates 2>/dev/null)" == "$mirror" ]] \
+            && [[ -z "$(git config --get remote.origin.promisor || true)$(git config --get extensions.partialclone || true)$(git config --get remote.origin.partialclonefilter || true)" ]] \
+            && [[ "$(git config --get remote.origin.url || true)" == "https://github.com/$GITHUB_REPOSITORY" ]] \
+            && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+            reuse=reused
+            if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
+            # `git sparse-checkout disable` (another job on this VM) moves sparsity into config.worktree, which
+            # overrides the core.sparseCheckout this step writes: keep .git/config the only config.
+            git config --unset-all extensions.worktreeConfig || true
+          fi
+          if [[ $reuse == fresh ]]; then
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            git init -q .
+            echo "$mirror" > .git/objects/info/alternates
+            git config gc.auto 0
+            git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          fi
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"
-          git checkout -q --detach "$SHA"
-          echo "checked out $(git rev-parse HEAD) from the pool mirror"
+          # GitHub sends only keepalives while it builds a pack: abort a transfer under 1 B/s for 60 s (never
+          # 1000 B/s), bound each try and try 3 times (handbook network-transfer-stalls-the-whole-job). The mirror holds
+          # the objects, so this repository is complete without a failed try and a retry into it is safe.
+          for try in 1 2 3; do
+            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
+            [[ $try -lt 3 ]] || { echo "::error::merge ref fetch failed on all 3 tries (240 s each) on runner ${RUNNER_NAME:-unknown}"; exit 1; }
+            echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
+          done
+          # 8 parallel workers halve writing the ~69k-file tree (12.5 -> 6.2 s median, fresh .git or a sparse widen after a
+          # narrower job on this VM; rnd rc-c6f133b4).
+          git -c checkout.workers=8 checkout -q -f --detach "$SHA"
+          [[ $reuse == fresh ]] || git sparse-checkout disable
+          [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
+          echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: List the changed paths
         run: |
           if git rev-parse -q --verify 'HEAD^2' >/dev/null; then
@@ -268,7 +446,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CI_PR_RECEIPTS: ${{ vars.CI_PR_RECEIPTS }}
-          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
           HEAD_REF: ${{ github.head_ref }}
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -290,6 +468,10 @@ jobs:
             && CI_PATHS_FILE="$lines" python3 -I scripts/ci/web_subareas.py has agent_pane; then
             echo "routed=true" >> "$GITHUB_OUTPUT"
           fi
+      # Before rust-cache: its cleanup must never reach a home a sibling runner builds from.
+      - name: Give this runner instance its own CARGO_HOME
+        if: ${{ steps.acpmux.outputs.routed == 'true' }}
+        uses: ./.github/actions/runner-cargo-home
       - name: Restore the agent pane's acpmux cargo build
         if: ${{ steps.acpmux.outputs.routed == 'true' }}
         continue-on-error: true
@@ -298,23 +480,58 @@ jobs:
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
-          shared-key: agent-pane-real-acpmux
+          shared-key: agent-pane-real-acpmux-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
           workspaces: cmux-tui -> target
+      - name: Source key of the web bundles
+        id: web-bundle-key
+        if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
+        run: echo "key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)" >> "$GITHUB_OUTPUT"
+      - name: Validate the producer source key
+        if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
+        env:
+          PRODUCER_KEY: ${{ inputs.web_bundle_key }}
+          SOURCE_KEY: ${{ steps.web-bundle-key.outputs.key }}
+        run: test -z "$PRODUCER_KEY" || test "$PRODUCER_KEY" = "$SOURCE_KEY"
+      - name: Restore this run's web bundles from R2
+        if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != '' && inputs.web_bundle_transport == 'r2'
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ inputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/web
+      - name: Restore this run's web bundles without a fleet identity
+        if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != '' && inputs.web_bundle_transport == 'github'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ inputs.web_bundle_artifact }}
+          path: ${{ runner.temp }}/web
+      - name: Verify this run's web bundles
+        id: web-bundle-run
+        if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
+        env:
+          KEY: ${{ steps.web-bundle-key.outputs.key }}
+          TRANSPORT: ${{ inputs.web_bundle_transport }}
+        run: |
+          test "$TRANSPORT" = r2 || test "$TRANSPORT" = github
+          python3 -I scripts/ci/compile_preflight.py web-artifact verify "$RUNNER_TEMP/web" "$KEY"
+          echo hit=true >> "$GITHUB_OUTPUT"
+
       - name: Run the routed web-browser steps (ci/steps.toml)
         if: ${{ steps.receipt.outputs.run == '' }}
         # The react-apps-check step asks scripts/ci/react_apps_fleet.py, as ci-web.yml's shard pick does, with these.
         env:
           CI_PR_BASE_REF: ${{ github.base_ref }}
-          CI_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          CI_FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CMUX_WEB_BUNDLES_FROM: ${{ steps.web-bundle-run.outputs.hit == 'true' && format('{0}/web', runner.temp) || '' }}
           CI_REACT_APPS_FLEET: ${{ vars.CI_REACT_APPS_FLEET || '1' }}
           CI_REACT_APPS_FLEET_AUDIT: ${{ vars.CI_REACT_APPS_FLEET_AUDIT || '16' }}
           CI_WEBVIEWS_FULL_TO_BATCH: ${{ vars.CI_WEBVIEWS_FULL_TO_BATCH || '1' }}
           CI_WEBVIEWS_PUSH_CLASSES: ${{ vars.CI_WEBVIEWS_PUSH_CLASSES || '1' }}
           CI_WEBVIEWS_CI_EDIT_SAMPLE: ${{ vars.CI_WEBVIEWS_CI_EDIT_SAMPLE || '1' }}
           CI_WEBVIEWS_NARROW_SELECTION: ${{ vars.CI_WEBVIEWS_NARROW_SELECTION || '1' }}
-        run: ci/run run --job web-browser ${PATHS_FILE:+--paths-file "$PATHS_FILE"}
+          TIER: ${{ (vars.CI_PR_PIPELINE_TIER || 'pr') != 'full' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 'pr' || 'full' }}
+        run: ci/run run --job web-browser --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"}
       - name: Write the green receipt for later heads (pr_receipt.py)
         id: record
         if: ${{ success() && steps.receipt.outputs.key != '' && steps.receipt.outputs.run == '' }}
@@ -328,7 +545,7 @@ jobs:
           name: pr-receipt-web-browser-${{ steps.receipt.outputs.key }}
           path: ${{ runner.temp }}/pr-receipt/receipt.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3  # retention-class: report
       # The real-daemon pane checks' measurements (the agent-pane-real-acpmux step writes $RUNNER_TEMP/agent-pane-real-acpmux).
       - name: Upload the agent pane measurements
         if: ${{ !cancelled() }}
@@ -337,7 +554,7 @@ jobs:
           name: agent-pane-real-acpmux-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/agent-pane-real-acpmux
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # The react-apps-check step's pick, lane logs and test results (scripts/ci/react-apps-check-fleet.sh).
       - name: Upload the react-apps-check logs
         if: ${{ !cancelled() }}
@@ -346,18 +563,20 @@ jobs:
           name: react-apps-check-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/react-apps-check
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
   # The `ios` job's Mac: an idle owned simulator Mac first (scripts/ci/ios_runner_pool.py, the `pipeline` lane: one
-  # simulator job on one Mac), Blacksmith macOS 26 on a re-run, a fork or a fork owner. The markers let the pool
+  # simulator job on one Mac), Blacksmith macOS 26 on the rescue bot's re-run, a fork or a fork owner; a person's
+  # re-run keeps this pick (Leo, 2026-11-16: past a bound on an owned label "it moves to Blacksmith", the bot's move). The markers let the pool
   # charge this run's simulator while it holds one, as cmux-next-ios-kit.yml's and ios-reliability-matrix.yml's
   # pickers do. Not a job of ci/steps.toml: it runs no step, only places the ios job, and only when that runs.
   ios-runner:
     name: ios runner
-    # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition), as linux and web-browser:
-    # a ready head into feat-cmux-next runs this job only once it is handed to land, not on every push.
-    # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Exactly the `ios` job's condition: a pull request never builds the iPhone app (#72470), so it never picks a Mac
+    # for it either. A push or a dispatch keeps the land tier (#54886's condition, tests/test_head_tier.py
+    # land_tier_condition), as linux and web-browser. Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of
+    # ci time, period."
+    if: ${{ github.event_name != 'pull_request' && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -446,7 +665,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) || (steps.route-token-repo-bot.outputs.token || steps.route-token-repo.outputs.token) }}
           FORK_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-          RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
+          RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
           IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
           OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
@@ -477,7 +696,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the simulator capacity marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -485,7 +704,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-glaeda-ios-sim
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the owned-pool watch marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -493,7 +712,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # The `ios` job: the CmuxMobileKit tests and the reliability matrix's phone cells (ci/steps.toml's ios steps), on
   # the Mac ios-runner picked, one iPhone simulator, one step after the other. The kit's macOS swift test
@@ -501,11 +720,10 @@ jobs:
   ios:
     name: ios
     needs: [ios-runner]
-    # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition), as linux and web-browser:
-    # a ready head into feat-cmux-next runs this job only once it is handed to land, not on every push.
-    # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || fromJSON(github.run_attempt > 1 && needs.ios-runner.outputs.retry_runs_on || needs.ios-runner.outputs.runs_on) }}
+    # A pull request does not build the iPhone app or run its kit tests. The land-tier condition stays for a
+    # push or a dispatch.
+    if: ${{ github.event_name != 'pull_request' && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.ios-runner.outputs.retry_runs_on || needs.ios-runner.outputs.runs_on) }}
     # ci/run's setup (10 min) and tool downloads (3 min), then the `alone` kit (80 min with the fleet pool's wait) and
     # phone cells (45 min), the fleet pool's build (25 min), with room for the checkout and Xcode
     # (tests/test_ci_step_table.py holds this).
@@ -598,8 +816,9 @@ jobs:
   # verdict (scripts/ci/ios_macos_leg.py): a red one skips the simulator leg and turns `ios` red, as before.
   ios-macos:
     name: ios macos
-    if: ${{ inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || 'cmux-mac' }}
+    # A pull request does not run the kit's macOS swift test.
+    if: ${{ github.event_name != 'pull_request' && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'cmux-mac' }}
     # ci/run's setup (10 min) and tool downloads (3 min), then the `alone` ios-kit-macos (45 min), with room for the
     # checkout and Xcode (tests/test_ci_step_table.py holds this).
     timeout-minutes: 70
@@ -610,7 +829,7 @@ jobs:
     # No picker to wait on: it starts with the run, on the mac job's Xcode.
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -644,25 +863,43 @@ jobs:
   # ios-fast builds that target on the warm owned mini (clean: false keeps the xcframework, DerivedData slot and
   # resolved packages) and runs only its tests, as its own check, so it reports before the full matrix. It does not
   # wait for the router's `ios` route (pr_router.json routes none since #57353): every full-tier pull request plans.
-  # vars.CI_IOS_FAST_VERDICT=0 turns it off.
+  # vars.CI_IOS_FAST_VERDICT=0 turns it off. format() because GitHub compares an unset variable (null) to '0' as
+  # 0 == 0: the bare comparison skipped this job whenever the variable was unset, the pipeline
+  # with it on a landing head, and left `cmux/ios-fast` pending at the head (cmux#57010, run 45957942340).
+  # !cancelled(): in a called workflow the implicit success() also reads the caller's needs, and pr-router.yml's
+  # pipeline needs fast-gates, which skips on a landing head (cmux#57755, router run 45952045688).
+  # vars.CI_IOS_FAST_AT_LAND=1 (unset: as before; read by pr-router.yml's route, which passes ios_fast_skip): a later
+  # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
+  # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
     name: ios fast verdict runner
-    if: ${{ vars.CI_IOS_FAST_VERDICT != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
+    # A pull request does not build the iPhone app. Nightly, iOS INTERNAL, and a push of feat-cmux-next do.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
+    env:
+      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
       contents: read
       actions: read
+      # The plan reads the head's earlier cmux/ios-fast statuses: a pass on the same iOS inputs is reused.
+      statuses: read
     outputs:
       run: ${{ steps.plan.outputs.run }}
       plan: ${{ steps.plan.outputs.plan }}
+      proof: ${{ steps.plan.outputs.proof }}
       summary: ${{ steps.plan.outputs.summary }}
       runs_on: ${{ steps.pool.outputs.runs_on }}
       retry_runs_on: ${{ steps.pool.outputs.retry_runs_on }}
       label: ${{ steps.pool.outputs.label }}
+      reuse_key: ${{ steps.reuse-key.outputs.key }}
+      reused: ${{ steps.reuse.outputs.hit }}
+      reused_run: ${{ steps.reuse.outputs.run_url }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.ref }}
           fetch-depth: 2
           sparse-checkout: |
             ci/
@@ -673,7 +910,37 @@ jobs:
           persist-credentials: false
       - name: Plan the changed iOS targets
         id: plan
+        env:
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/ios_fast_verdict.py plan
+      # Content-addressed skip (goal ci-runner-min-per-day-10k; Leo, 11-28: "im asking for 99% fewer minutes of ci
+      # time, period."). The key (scripts/ci/job_input_fingerprint.py ios-fast-verdict) is every path the ios-kit
+      # step routes at this merge commit, this check's own files, pr-pipeline.yml and the plan's targets, so a pass
+      # is reused only on identical iOS inputs with the same targets: a rerun, a re-push, a base move that touched
+      # nothing iOS reads. 11-27: 1,166 of 7,675 Mac min re-ran a head whose own run had passed. A hit skips
+      # ios-fast before it takes a Mac and the verdict reads success, naming the run that passed; any failure to
+      # key or look up is a miss and the job runs. vars.CI_IOS_FAST_REUSE=0 turns it off.
+      - name: Key the fast verdict's inputs
+        id: reuse-key
+        if: steps.plan.outputs.run == 'true' && format('{0}', vars.CI_IOS_FAST_REUSE) != '0'
+        continue-on-error: true
+        env:
+          PLAN: ${{ steps.plan.outputs.plan }}
+          XCODE_APP: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_CI_XCODE_APP_PR || '' }}
+        run: |
+          set -euo pipefail
+          targets=$(python3 -I -c 'import json, os; p = json.loads(os.environ["PLAN"]); print(json.dumps({k: p[k] for k in ("tests", "build", "app")}, sort_keys=True, separators=(",", ":")))')
+          python3 -I scripts/ci/job_input_fingerprint.py ios-fast-verdict \
+            --extra "plan=$targets" --extra "xcode_app=$XCODE_APP" >> "$GITHUB_OUTPUT"
+      - name: Look for a pass on the same inputs
+        id: reuse
+        if: steps.plan.outputs.run == 'true' && steps.reuse-key.outputs.key != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.reuse-key.outputs.key }}
+        run: python3 -I scripts/ci/job_reuse.py lookup --key "$KEY" | tee -a "$GITHUB_OUTPUT"
       - name: Mint the cmux-bot read token (even runs)
         # Even run ids read on cmux-bot's installation budget, odd ones on
         # manaflow-glaeda-route's, so per-PR reads stop draining the build
@@ -740,7 +1007,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) || (steps.route-token-repo-bot.outputs.token || steps.route-token-repo.outputs.token) }}
           FORK_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-          RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
+          # vars.CI_IOS_FAST_RUNNER (unset: off) names the hosted Mac for the fast verdict alone. Its floor is the build:
+          # run 46185444100 built kit and app at once in 314 s on blacksmith-6vcpu-macos-26 from a seeded DerivedData,
+          # both builds sharing 6 cores. blacksmith-12vcpu-macos-26 has the lane's Xcode and workspace path, so the same
+          # seed restores there. A label other than the 6vcpu default skips the owned-pool pick (ios_runner_pool.py).
+          RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
           IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
           OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
@@ -771,7 +1042,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the simulator capacity marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -779,7 +1050,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-glaeda-ios-sim
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the owned-pool watch marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -787,26 +1058,57 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   ios-fast:
     name: ios fast verdict
     needs: [ios-fast-runner]
-    if: ${{ needs.ios-fast-runner.outputs.run == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || fromJSON(github.run_attempt > 1 && needs.ios-fast-runner.outputs.retry_runs_on || needs.ios-fast-runner.outputs.runs_on) }}
+    if: ${{ needs.ios-fast-runner.outputs.run == 'true' && needs.ios-fast-runner.outputs.reused != 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.ios-fast-runner.outputs.retry_runs_on || needs.ios-fast-runner.outputs.runs_on) }}
     # Warm: about 3-4 min. Cold (a new Mac, a changed FFI or Package.resolved): the FFI (the fleet's copy, up to
-    # 10 min, or this Mac builds it) and a full kit build.
-    timeout-minutes: 40
+    # 10 min, or this Mac builds its simulator slice) and a full kit build. 50, not 40: one cold dispatched verdict
+    # (cmux#66704, the FFI built on the Mac) took 23 min on one 6-vCPU Mac (run 46451841043), 39m22s on another
+    # (run 46463896581, 38 s under the limit) and was cancelled at 40 on a third, its tests just started (run
+    # 46454351608). The simulator slice alone saves about 8 min of the slow two's FFI build, which still leaves
+    # the slowest at about 38 min: 40 left it no margin for a runner twice as slow as the fast one.
+    timeout-minutes: 50
     permissions:
       contents: read
+      # RFD 0051 route 9's Linux app build by OIDC on a Mac off the tailnet (ios_fast_verdict.sh, fleet_ios_build.py).
+      id-token: write
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     env:
       CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && startsWith(needs.ios-fast-runner.outputs.label, 'glaeda-') && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_CI_XCODE_APP_PR || '' }}
     steps:
-      - name: Checkout the merge commit
+      # A hosted Mac starts empty, and fetching the whole tree took 47 of the step's 54 s (run 46185444100,
+      # 2026-11-28; 54-59 s on every hosted run that day). cmux-next-ios/verify/ is a third of the tree's bytes
+      # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it: ios_fast_verdict.py plans
+      # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-fast-verdict-seed.yml
+      # checks out the same way, so the seed's recorded directory listings match. An owned Mac reuses one
+      # workspace across every job, so it keeps the full checkout. CI_IOS_FAST_SPARSE_CHECKOUT=0 turns this off.
+      # Kit tests read verify/agent-cli-hybrid/ from disk (AgentCLIHybridProofTests, 1.6 MB), so it stays in: without
+      # it every CmuxMobileLiveTests verdict on a hosted Mac failed (cmux#65051, run 46207514062).
+      # tests/test_ios_fast_sparse_keeps_test_fixtures.py fails when a kit test reads a verify/ path left out.
+      - name: Checkout the merge commit (hosted Mac, without verify/ media)
+        if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
+            /cmux-next-ios/verify/agent-cli-hybrid/
+          sparse-checkout-cone-mode: false
+      - name: Checkout the merge commit
+        if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           fetch-depth: 1
           submodules: false
@@ -818,13 +1120,142 @@ jobs:
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+      # A hosted Mac (the picker's fallback when every owned simulator Mac is busy, or a fork) has no warm
+      # xcframework and no build fleet client, so scripts/ci/ios_link_ffi.sh built the FFI here: 286 s of the 645 s
+      # build on cmux#61812 (2026-11-27, blacksmith-6vcpu-macos-26). ios-link-ffi-cache-seed.yml saves that framework
+      # once per input key on the feat-cmux-next push, under the fleet entry every iOS Mac job restores; this reads
+      # it, then marks it as this job's copy (the stamp ios_fast_verdict.sh checks, the mark ios_link_ffi.sh checks),
+      # so the build step reuses it. An owned Mac keeps its own warm copy and skips this. A miss builds, as before.
+      # A self-hosted Mac that starts each job in a fresh workspace has no warm copy either: it asked the build fleet
+      # for the FFI on every run, 261-468 s of the 40 min before a cold app build that the limit then cancelled
+      # (jobs 141164860816, 141182027021, 2026-11-29). So the fleet entry is read by any Mac whose workspace holds no
+      # copy stamped with this tree's FFI key, not only a hosted one. Detector: tests/test_ci_ios_fast_cold_mac.py.
+      - name: CmuxMobileLinkFFI.xcframework key (no warm copy)
+        id: xcf-key
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          inputs="$(python3 scripts/ci/ios_link_ffi_key.py)"
+          frameworks=cmux-next-ios/CmuxMobileKit/Frameworks
+          stamp="$(cat "$frameworks/.ios-fast-verdict-ffi" 2>/dev/null || true)"
+          mtime="$(python3 -I -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" 2>/dev/null || true)"
+          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted || -z "$mtime" || "$stamp" != "$inputs $mtime" ]]; then
+            echo "fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}" >> "$GITHUB_OUTPUT"
+          fi
+          # The DerivedData seed is built at a hosted Mac's workspace path; only a hosted Mac restores it.
+          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+            echo "hosted=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework
+        id: xcf-fleet-restore
+        if: ${{ steps.xcf-key.outputs.fleet_key != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          enableCrossOsArchive: true
+          key: ${{ steps.xcf-key.outputs.fleet_key }}
+      # The same entry in R2 (ios-link-ffi-cache-seed.yml's r2 job): a Blacksmith Mac's actions/cache reads a store of its
+      # own, which the seed's cmux-linux save never reaches, so the GitHub-store restore above misses there.
+      - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2
+        id: xcf-r2-restore
+        if: ${{ steps.xcf-key.outputs.fleet_key != '' && steps.xcf-fleet-restore.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          CI_CACHE_R2_NAMESPACE: any
+        with:
+          backend: r2
+          path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          key: ${{ steps.xcf-key.outputs.fleet_key }}
+      # With the FFI cached, a hosted Mac still built the kit (144 s) and the app (215 s) from empty DerivedData on
+      # cmux#61812. ios-fast-verdict-seed.yml saves one warm build of both, at this pool's workspace path, on the
+      # feat-cmux-next push; this restores the newest seed of this Xcode and package graph, replays its input times
+      # (scripts/ci/e2e_warm_derived_data.py), and gives the seed's FFI time to the restored framework when it is
+      # the seed's, so the build step rebuilds only what differs. An owned Mac keeps its slot and skips this. A miss
+      # builds cold, as before.
+      - name: iOS fast DerivedData seed key (hosted Mac)
+        id: dd-key
+        if: ${{ steps.xcf-key.outputs.hosted == 'true' }}
+        continue-on-error: true
+        run: python3 -I scripts/ci/ios_fast_dd_key.py --workspace "$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
+      - name: Restore the seeded iOS fast DerivedData
+        id: dd-restore
+        if: ${{ steps.dd-key.outputs.prefix != '' }}
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          CMUX_LAN_CACHE_TIMEOUT: "480"
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/ios-fast-dd
+          key: ${{ steps.dd-key.outputs.key }}
+          restore-keys: ${{ steps.dd-key.outputs.prefix }}
+      - name: Replay the seed's input times
+        if: ${{ steps.dd-restore.outputs.cache-matched-key != '' }}
+        continue-on-error: true
+        env:
+          FFI_HIT: ${{ steps.xcf-fleet-restore.outputs.cache-hit == 'true' || steps.xcf-r2-restore.outputs.cache-hit == 'true' }}
+          SEED: ${{ steps.dd-restore.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/ios-fast-dd"
+          python3 -I scripts/ci/e2e_warm_derived_data.py replay "$GITHUB_WORKSPACE" "$root/input-mtimes.json"
+          xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          if [[ "$FFI_HIT" == true && "$(cat "$root/link-ffi.key" 2>/dev/null)" == "$(python3 -I scripts/ci/ios_link_ffi_key.py)" ]]; then
+            find "$xcf" -exec touch -h -t 202601010000 {} +
+          else
+            # This head's FFI is not the seed's: the seed's precompiled CmuxMobileLinkFFIFFI module was built from
+            # the seed's header, and Xcode stops on it ("CmuxMobileLinkFFIFFI.h has been modified since the module
+            # file ... was built", then "cannot find uniffi_..._feed_move_edit in scope") instead of rebuilding it
+            # (cmux#61425, run 46273819340, twice). Drop that module and its framework copy so they build from this
+            # head's header; the rest of the seed stays warm.
+            find "$root" \( -name 'CmuxMobileLinkFFIFFI-*.pcm' -o -name 'CmuxMobileLinkFFIFFI.framework' \) -prune \
+              -exec rm -rf {} + 2>/dev/null || true
+            echo "iOS fast DerivedData: this head's FFI differs from the seed's; its precompiled FFI module rebuilds"
+          fi
+          echo "CMUX_IOS_FAST_DD_ROOT=$root" >> "$GITHUB_ENV"
+          echo "iOS fast DerivedData: seed $SEED"
+      - name: Mark the restored CmuxMobileLinkFFI.xcframework as this job's copy
+        if: ${{ steps.xcf-fleet-restore.outputs.cache-hit == 'true' || steps.xcf-r2-restore.outputs.cache-hit == 'true' }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          frameworks=cmux-next-ios/CmuxMobileKit/Frameworks
+          key="$(python3 -I scripts/ci/ios_link_ffi_key.py)"
+          mtime="$(python3 -I -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$frameworks/CmuxMobileLinkFFI.xcframework/Info.plist")"
+          printf '%s %s\n' "$key" "$mtime" > "$frameworks/.ios-fast-verdict-ffi"
+          printf '%s\n' "$key" > "$RUNNER_TEMP/link-ffi-fleet.key"
+          echo "CmuxMobileLinkFFI.xcframework: the build fleet's cached copy ($key)"
       - name: Build the changed iOS target and run its tests
         env:
           PLAN: ${{ needs.ios-fast-runner.outputs.plan }}
+          # RFD 0051 route 9: the app build on the build fleet's Linux pool. Unset is shadow (the Mac's verdict, the
+          # Linux build recorded beside it); on makes the Linux build the app verdict; off is the Mac only.
+          CMUX_IOS_APP_BUILD_LINUX: ${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}
           SUMMARY: ${{ needs.ios-fast-runner.outputs.summary }}
         run: |
           echo "::notice title=iOS fast verdict::$SUMMARY"
           bash scripts/ci/ios_fast_verdict.sh
+      # The pass ios-fast-runner's lookup reuses (scripts/ci/job_reuse.py): same-repository runs only.
+      - name: Record this pass for the same inputs
+        if: ${{ success() && needs.ios-fast-runner.outputs.reuse_key != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-job-pass"
+          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
+      - name: Save the pass
+        if: ${{ success() && needs.ios-fast-runner.outputs.reuse_key != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ needs.ios-fast-runner.outputs.reuse_key }}
+          path: ${{ runner.temp }}/ci-job-pass
+          if-no-files-found: error
+          retention-days: 3  # retention-class: report
+          overwrite: true
       # pr-router.yml's ios-fast-status posts this as `cmux/ios-fast`.
       - name: Record the verdict
         id: verdict
@@ -845,8 +1276,8 @@ jobs:
     # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition), as linux and web-browser:
     # a ready head into feat-cmux-next runs this job only once it is handed to land, not on every push.
     # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'mac')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || 'cmux-mac' }}
+    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'mac')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'cmux-mac' }}
     # The Mac setup below (Xcode, the owned build root, two cache restores of up to 8 min each), then ci/run: its
     # setup (10 min), the tool downloads (3 min), then the `alone` fast tier (tests/test_ci_step_table.py
     # holds this).
@@ -857,7 +1288,7 @@ jobs:
       id-token: write
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -943,7 +1374,7 @@ jobs:
           backend: r2
           path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
-          restore-keys: ${{ steps.fast-cache-key.outputs.swift-prefix }}
+          restore-keys: ${{ steps.fast-cache-key.outputs.swift-restore-keys }}
       - name: Name the restored seed
         id: fast-cache-seed
         if: steps.fast-cache-restore.outputs.cache-matched-key != ''
@@ -952,7 +1383,8 @@ jobs:
           PREFIX: ${{ steps.fast-cache-key.outputs.swift-prefix }}
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
         run: |
-          echo "commit=${MATCHED#"$PREFIX"}" >> "$GITHUB_OUTPUT"
+          echo "commit=${MATCHED##*-}" >> "$GITHUB_OUTPUT"
+          echo "home-key=${MATCHED/-swift-/-home-}" >> "$GITHUB_OUTPUT"
           if [[ "$SEED_ROOT" == 1 ]]; then python3 scripts/ci/owned_spm_scratch.py seeded; fi
       - name: Restore the CmuxHomeRender build of that seed
         if: steps.fast-cache-seed.outputs.commit != ''
@@ -964,7 +1396,7 @@ jobs:
         with:
           backend: r2
           path: ${{ format('{0}/Packages/Shared/CmuxHomeRender/.build', steps.spm-root.outputs.root || github.workspace) }}
-          key: ${{ steps.fast-cache-key.outputs.home-prefix }}${{ steps.fast-cache-seed.outputs.commit }}
+          key: ${{ steps.fast-cache-seed.outputs.home-key }}
       - name: Replay the seed's input times
         if: steps.fast-cache-seed.outputs.commit != ''
         continue-on-error: true
@@ -1003,7 +1435,7 @@ jobs:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3  # retention-class: report
 
   # The Mac fallback: a linux step that could not get its answer from the build fleet (the Swift canary with a
   # fail or no verdict) runs here on a Mac, and this run's verdict is the step's. Every run of this job is a
@@ -1014,13 +1446,13 @@ jobs:
     name: mac fallback
     needs: linux
     if: ${{ !cancelled() && needs.linux.outputs.mac_fallback != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 45
     permissions:
       contents: read
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

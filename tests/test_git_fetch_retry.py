@@ -17,6 +17,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+import sys as _nwt_sys; _nwt_sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E702
+from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -469,7 +471,7 @@ class StopOnRefusal(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_the_warm_fetch_and_submodule_update_are_bounded(self) -> None:
-        doc = yaml.safe_load(WORKFLOW.read_text())
+        doc = yaml.safe_load(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         self.assertEqual(step["env"]["WORKFLOW_SHA"], "${{ github.sha }}")
@@ -491,11 +493,11 @@ class Workflow(unittest.TestCase):
     def test_the_retry_wrapper_runs_from_a_fresh_workspace(self) -> None:
         # Extract the helper-fetch lines and the retry function and run them where the workspace has no
         # script and the workflow commit is not local: the cp/curl fallbacks must not abort under set -e.
-        doc = yaml.safe_load(WORKFLOW.read_text())
+        doc = yaml.safe_load(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         start = script.index('fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"')
-        end = script.index("# The mirror never got the commit", start)
+        end = script.index('if [ -z "$source" ] && [ -z "${FETCH_TOKEN:-}" ]; then', start)  # after retry() and once()
         with tempfile.TemporaryDirectory() as temp:
             workspace, runner_temp = Path(temp) / "ws", Path(temp) / "tmp"
             workspace.mkdir()

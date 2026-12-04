@@ -10,13 +10,17 @@
 //
 // l10n-allow-file: the notes are text for the agent, not the person, so they are not localized.
 import type { StringKey, Translate } from "./i18n";
+import browserUseTile from "./icons/browserUseTile.png";
 import computerUseTile from "./icons/computerUseTile.png";
-import { codeSpans, type SlashCommand } from "./slashCommands";
+import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
 
 /// Computer Use's tile (the midnight cursor): the composer's @computer-use and the setup window's head.
 /// Imported, not `new URL(..., import.meta.url)`: the shipped pages inline each PNG as a data URL, and a
 /// classic (non-module) script that bundles this file cannot parse `import.meta`.
 export const COMPUTER_USE_TILE: string = computerUseTile;
+
+/// Browser Use's tile (Lucas's globe on the computer use tile: same navy, glow and gradient): the composer's @browser-use.
+export const BROWSER_USE_TILE: string = browserUseTile;
 
 export type ToolMentionId = "computer-use" | "browser-use";
 
@@ -47,6 +51,8 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     label: "mention.browserUse",
     hint: "mention.browserUseHint",
     icon: "browser",
+    // Lucas 2026-12-02: the globe made from the computer use tile.
+    image: BROWSER_USE_TILE,
     words: ["browser-use", "browser use", "bu"],
   },
 ];
@@ -108,6 +114,12 @@ export function isToolCommand(command: SlashCommand): boolean {
   // `@computer-use` and `@browser-use` already name them.
   if (command.source !== "extension") return CMUX_TOOL_SKILLS.has(command.name);
   return TOOL_MENTIONS.some((tool) => command.name === tool.id && command.insert === `@${tool.id} `);
+}
+
+/// The `/` and `$` menus' list, the same in a chat and on the New Tab: no tool rows (they come after
+/// `@`), the skills first, A to Z (skillsFirst).
+export function slashMenuCommands(commands: readonly SlashCommand[]): SlashCommand[] {
+  return skillsFirst(commands.filter((command) => !isToolCommand(command)));
 }
 
 /// The cmux plugin's skills for the two tools, as Claude Code lists them.

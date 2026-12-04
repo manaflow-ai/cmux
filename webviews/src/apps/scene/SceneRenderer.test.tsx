@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 import { SceneFailure, sceneFailureCopy } from "./SceneFailure";
 import { SceneRenderer, sliderSnap, type SceneAssetResolver, type SceneDispatch } from "./SceneRenderer";
 import { translate } from "../../agent-session/acpmux/i18n";
-import { SCENE_FALLBACK_ICON, appSceneIcon } from "./SceneSymbol";
+import { appSceneIcon, SCENE_FALLBACK_ICON } from "./SceneSymbol";
 import { SceneStore, type SceneOp } from "./store";
 import { formatSceneDate, sceneClockRunning } from "./sceneDate";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -553,6 +553,65 @@ test("Slider sends each snapped change synchronously and drops values that snap 
   expect(slider.disabled).toBe(true);
 });
 
+// A slider's drag ends on its pointerup, and also where the page never hears one: the window's own
+// blur, or a move with no button down (the button came up over another window). Until it ends the
+// app's echo does not move the thumb; after, the app's value shows.
+for (const ending of ["the window's blur", "a move with no button down"] as const)
+  test(`Slider's drag ends on ${ending}: the app's value shows again`, () => {
+    const { container, store } = render([
+      { op: "create", id: "level", type: "Slider", props: { min: 0, max: 10, step: 1, value: 2, onChange: true } },
+      { op: "root", id: "level" },
+    ]);
+    const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!;
+    act(() => {
+      slider.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, buttons: 1 }));
+    });
+    // Held: a move with the button down and an element's blur elsewhere do not end it.
+    act(() => {
+      dom!.window.document.body.dispatchEvent(new dom!.window.MouseEvent("pointermove", { bubbles: true, buttons: 1 }));
+      dom!.window.document.body.dispatchEvent(new dom!.window.FocusEvent("blur"));
+      store.apply([{ op: "update", id: "level", props: { value: 7 } }]);
+    });
+    expect(slider.value).toBe("2");
+    act(() => {
+      if (ending === "the window's blur") dom!.window.dispatchEvent(new dom!.window.FocusEvent("blur"));
+      else
+        dom!.window.document.body.dispatchEvent(
+          new dom!.window.MouseEvent("pointermove", { bubbles: true, buttons: 0 }),
+        );
+    });
+    expect(slider.value).toBe("7");
+    act(() => store.apply([{ op: "update", id: "level", props: { value: 4 } }]));
+    expect(slider.value).toBe("4");
+  });
+
+// https://github.com/manaflow-ai/cmux/issues/65781: a page pointer capture on a range input takes the
+// mouseup from WebKit's thumb, which then follows the pointer with no button down. The press leaves
+// the mouse to the thumb, and the thumb's release (a mouseup, no pointerup) ends the drag.
+test("Slider press never captures the pointer, and the thumb's mouseup ends the drag", () => {
+  const { container, store } = render([
+    { op: "create", id: "level", type: "Slider", props: { min: 0, max: 10, step: 0.5, value: 2, onChange: true } },
+    { op: "root", id: "level" },
+  ]);
+  const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!;
+  const captured: number[] = [];
+  slider.setPointerCapture = (id: number) => void captured.push(id);
+  act(() => {
+    slider.dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
+  });
+  expect(captured).toEqual([]);
+  act(() => {
+    Object.getOwnPropertyDescriptor(dom!.window.HTMLInputElement.prototype, "value")!.set!.call(slider, "4");
+    slider.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  act(() => store.apply([{ op: "update", id: "level", props: { value: 3 } }]));
+  expect(slider.value).toBe("4");
+  act(() => {
+    slider.dispatchEvent(new dom!.window.MouseEvent("mouseup", { bubbles: true }));
+  });
+  expect(slider.value).toBe("3");
+});
+
 test("Slider snapping matches the native renderer's range, step and decimals", () => {
   expect(sliderSnap(0.30000000000000004, [0, 1], 0.1)).toBe(0.3);
   expect(sliderSnap(-4, [0, 1], 0.01)).toBe(0);
@@ -827,6 +886,20 @@ test("layout: HStack aligns top or bottom, ZStack centers, a shape's frame wins 
   expect(style("dot").height).toBe("10px");
   const css = require("node:fs").readFileSync(new URL("./scene.css", import.meta.url), "utf8") as string;
   expect(css).toMatch(/\.cmux-app-scene-zstack \{\s*display: grid;\s*place-items: center;/);
+});
+
+test("a Menu draws a chevron after its title; the looks' SF names map to pack icons", () => {
+  const { container } = render([
+    { op: "create", id: "menu", type: "Menu", props: { title: "All", menu: [{ title: "Unread" }] } },
+    { op: "root", id: "menu" },
+  ]);
+  const trigger = container.querySelector<HTMLButtonElement>(".cmux-app-scene-menu-trigger");
+  expect(trigger?.textContent).toBe("All");
+  expect(trigger?.querySelector(".cmux-app-scene-menu-chevron")).not.toBeNull();
+  expect(appSceneIcon("magnifyingglass")).toBe("search");
+  expect(appSceneIcon("bubble.left")).toBe("agent.chat");
+  expect(appSceneIcon("arrow.up")).toBe("composer.send");
+  expect(appSceneIcon("status.needsinput")).toBe("status.needsinput");
 });
 
 test("a drop in a Reorderable sends the list its item key and final index", () => {
@@ -1106,4 +1179,35 @@ test("frame maxWidth infinity takes a row's free width with no Spacer, and fills
   expect(css).toMatch(/\.cmux-app-scene-hstack > \[data-fill-width\] \{\s*flex: 1 1 0;\s*min-width: 0;/);
   expect(css).toMatch(/\.cmux-app-scene-root\) > \[data-fill-width\] \{\s*align-self: stretch;/);
   expect(css).toMatch(/\.cmux-app-scene-zstack > \[data-fill-width\] \{\s*justify-self: stretch;/);
+});
+
+// A release the page never hears (let go over another window) ends the drag on the next move with no
+// button down, and the thumb shows the app's value then, not the value the drag started from.
+test("Slider drag whose release is lost ends on a buttonless move at the app's latest value", () => {
+  const { container, store } = render([
+    { op: "create", id: "level", type: "Slider", props: { min: 0, max: 10, step: 0.5, value: 2, onChange: true } },
+    { op: "root", id: "level" },
+  ]);
+  const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!;
+  const doc = dom!.window.document;
+  act(() => {
+    slider.dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
+  });
+  act(() => {
+    Object.getOwnPropertyDescriptor(dom!.window.HTMLInputElement.prototype, "value")!.set!.call(slider, "4");
+    slider.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  // The app takes the drag's value while the button is still down.
+  act(() => store.apply([{ op: "update", id: "level", props: { value: 4 } }]));
+  act(() => {
+    doc.dispatchEvent(new dom!.window.MouseEvent("mousemove", { bubbles: true, buttons: 1 }));
+  });
+  expect(slider.value).toBe("4");
+  act(() => {
+    doc.dispatchEvent(new dom!.window.MouseEvent("mousemove", { bubbles: true, buttons: 0 }));
+  });
+  expect(slider.value).toBe("4");
+  // The drag ended: the app's next value shows at once.
+  act(() => store.apply([{ op: "update", id: "level", props: { value: 6 } }]));
+  expect(slider.value).toBe("6");
 });

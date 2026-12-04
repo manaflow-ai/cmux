@@ -46,6 +46,9 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct PageReplies {
     entries: Mutex<VecDeque<Entry>>,
+    /// Where each subagent's records start in its chat's log, once a read proved it
+    /// (`subagent_starts.rs`): its later pages read from there.
+    pub(crate) starts: super::paging::subagent_starts::SubagentStarts,
 }
 
 /// The ask's key: its params as sent, less `_meta` (who sent it, not what it asks).
@@ -107,6 +110,38 @@ impl super::Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "page_replies_tests.rs"]
 mod tests;
+
+/// Which rows a list read holds: this daemon's always, the ssh peers' when `peers`, the hub
+/// machines' (`mesh_book.rs`) when `hub`. A connection that cannot open a hub machine's chat (a
+/// web client with the listener token and no enrolled device, `server/mesh_read.rs`
+/// `may_reach_hub`) is never listed one: each was a row whose every open was refused
+/// `device.required` (cmux#54008 drew that refusal; Leo, 2026-11-30: "i feel like 54008 shouldnt
+/// land we should just prevent the problem from being fixed at the root").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub(crate) peers: bool,
+    pub(crate) hub: bool,
+}
+
+impl Reach {
+    /// Every row: this daemon's, the peers' and the hub machines'.
+    pub(crate) const ALL: Self = Self { peers: true, hub: true };
+    /// This daemon's rows alone (a peer daemon's link).
+    pub(crate) const OWN: Self = Self { peers: false, hub: false };
+    /// Every row but the hub machines'.
+    pub(crate) const NO_HUB: Self = Self { peers: true, hub: false };
+
+    /// [`Self::OWN`] when `own_only`, else [`Self::ALL`].
+    #[cfg(test)]
+    pub(crate) const fn own_only(own_only: bool) -> Self {
+        if own_only { Self::OWN } else { Self::ALL }
+    }
+
+    /// Whether it holds this daemon's rows alone.
+    pub(crate) const fn is_own(self) -> bool {
+        !self.peers && !self.hub
+    }
+}

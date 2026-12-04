@@ -48,7 +48,6 @@ pub(super) fn run(mux: &Mux, client: u64) -> anyhow::Result<Value> {
         return Err(refused.into());
     }
     let credentials = mux
-        .control_clients
         .browser_host
         .credentials()
         .map_err(|message| ProviderRefused { code: ENGINE_UNAVAILABLE, message })?;
@@ -64,7 +63,8 @@ pub(super) fn run(mux: &Mux, client: u64) -> anyhow::Result<Value> {
 /// otherwise why not. A client with no registry record is refused (fail
 /// closed).
 fn refusal(mux: &Mux, client: u64) -> Option<ProviderRefused> {
-    let state = mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state =
+        mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(record) = state.clients.get(&client) else {
         return Some(forbidden("needs a registered local connection", RequestOrigin::Agent));
     };

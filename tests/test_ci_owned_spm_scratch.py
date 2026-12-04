@@ -6,12 +6,15 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -26,6 +29,10 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 WORKFLOW = ROOT / ".github/workflows/ci-macos.yml"
+import sys as _step_sys  # noqa: E402
+from pathlib import Path as _StepPath  # noqa: E402
+_step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
+from cmux_next_step_text import inline_steps, step_run  # noqa: E402
 NEXT_WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 RUNNER = "mini-glaeda-2"
 
@@ -44,6 +51,25 @@ def git(workspace: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(workspace), *args], check=True, capture_output=True,
                    env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                         "GIT_COMMITTER_EMAIL": "t@t"})
+
+
+class OwnedRunner(unittest.TestCase):
+    def test_a_scheduler_runner_is_owned_and_a_hosted_one_is_not(self):
+        # Runs 46228845392 / 46233165323: a scheduler job built CmuxNext from nothing for want of this.
+        self.assertTrue(scratch.owned_runner("cmuxs-mac-mini-6-cv2-261129062600-0275"))
+        self.assertTrue(scratch.owned_runner(RUNNER))
+        for hosted in ("", "GitHub Actions 12", "blacksmith-6vcpu-macos-26-abc", "mini-cv2-x"):
+            self.assertFalse(scratch.owned_runner(hosted), hosted)
+
+    def test_the_swift_link_steps_take_scheduler_runners(self):
+        lines = NEXT_WORKFLOW.read_text().splitlines()
+        link_ifs = []
+        for i, line in enumerate(lines):
+            if "owned_spm_scratch.py link " in line:
+                link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
+        self.assertGreaterEqual(len(link_ifs), 2)
+        for cond in link_ifs:
+            self.assertIn("contains(runner.name, '-cv2-')", cond)
 
 
 class Scratch(unittest.TestCase):
@@ -474,6 +500,37 @@ class Scratch(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.lease()
 
+    def test_a_submodule_gitlinks_empty_directory_stays_in_the_root(self):
+        # The daemon tests' same-tree fetch runs `git status` in the root: a missing gitlink directory
+        # reads ` D ghostty-next` and pin-cmux-tui.sh refuses the tree as dirty.
+        self.checkout()
+        git(self.workspace, "update-index", "--add", "--cacheinfo",
+            "160000,1111111111111111111111111111111111111111,ghostty-next")
+        git(self.workspace, "commit", "-qm", "gitlink")
+        (self.workspace / "ghostty-next").mkdir()
+        source = self.lease()
+        self.assertTrue((source / "ghostty-next").is_dir())
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+        status = subprocess.run(["git", "-C", str(source), "status", "--porcelain", "--ignore-submodules=dirty",
+                                 "--", "ghostty-next"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(status, "")
+        scratch.release_holders()
+        (source / "ghostty-next/stale.c").write_text("a deinit leaves nothing here")
+        source = self.lease()
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+
+    def test_a_packed_refs_checkouts_empty_git_directories_stay_in_the_root(self):
+        # After pack-refs .git/refs/heads and refs/tags hold no file: dropping them leaves a .git git
+        # refuses ("not a git repository"), and build-web-bundles.sh's `git clean` fails (hosted#1705).
+        self.checkout()
+        git(self.workspace, "pack-refs", "--all")
+        self.assertEqual(list((self.workspace / ".git/refs/heads").iterdir()), [])
+        source = self.lease()
+        self.assertTrue((source / ".git/refs/heads").is_dir())
+        inside = subprocess.run(["git", "-C", str(source), "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True)
+        self.assertEqual((inside.returncode, inside.stdout.strip()), (0, "true"), inside.stderr)
+
     def test_a_directory_the_cleanup_walk_cannot_read_fails_the_mirror(self):
         # os.walk skips a directory it cannot list unless told otherwise: its stale files would stay in the root.
         self.checkout()
@@ -802,7 +859,7 @@ class Scratch(unittest.TestCase):
             self.reserve.start()
 
     def test_the_fast_tier_builds_in_the_leased_root(self):
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         job = text[text.index("\n  fast-tier:\n"):text.index("\n  fast-tier-cargo:\n")]
         self.assertIn("owned_spm_scratch.py lease", job)
         self.assertNotIn("owned_spm_scratch.py link", job)
@@ -871,6 +928,31 @@ class SeedRoot(unittest.TestCase):
         self.assertIsNone(self.seed_lease())  # the second job takes the shared roots instead
         scratch.release_holders()
         self.assertEqual(self.seed_lease(), self.seed)
+
+    def test_the_seed_job_builds_in_a_provisioned_root_not_beside_its_checkout(self):
+        # 2026-11-30: the seed jobs moved to owned Macs, whose checkout is under the runner's own _work, and the
+        # seed job's mirror refused every pool ("not beside"). seed-build holds the root as the fast tier does.
+        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
+        self.assertEqual(scratch.seed_build(self.workspace, self.seed, env, store=self.store), self.seed)
+        self.assertEqual((self.seed / "Packages/macOS/B/Sources/b.swift").read_text(), "let b = 1\n")
+        # Held: a fast-tier job (or a second seed job) on this mini takes no root, and the seed job seeds nothing.
+        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
+
+    def test_the_seed_job_seeds_nothing_in_an_unknown_or_unprovisioned_root(self):
+        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
+        other = Path(self.tmp.name) / "runner/_work/elsewhere/cmux"
+        self.assertIsNone(scratch.seed_build(self.workspace, other, env, store=self.store))
+        (self.seed.parent / SEED_MARKER).unlink()
+        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
+
+    def test_the_seed_workflow_takes_the_root_and_gates_its_build_on_it(self):
+        text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
+        self.assertIn('owned_spm_scratch.py seed-build "$POOL_WORKSPACE"', text)
+        self.assertNotIn("exit 1\n          fi\n          rm -rf \"$POOL_WORKSPACE\"", text)
+        for step in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
+                     "Check that every build passed"):
+            block = text.split(f"- name: {step}\n", 1)[1].split("- name:", 1)[0]
+            self.assertIn("steps.root.outputs.root != ''", block, step)
 
     PREFIX = "cmux-next-fast-v3-swift-macOS-ARM64-aaaa-bbbb-cccc-"
 
@@ -1037,7 +1119,7 @@ class SeedRoot(unittest.TestCase):
         self.assertEqual(self.names(), ["new", "old"])
 
     def test_the_workflow_names_the_off_switch_on_every_seed_lease(self):
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         self.assertEqual(text.count("CMUX_FAST_TIER_OWNED_SEED:"), text.count("CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}"))
 
     def test_the_jobs_own_workspace_is_never_the_seed_root(self):
@@ -1112,24 +1194,40 @@ class SeedRoot(unittest.TestCase):
 
     def test_the_second_root_is_tried_after_the_first_and_turns_off(self):
         self.assertEqual([root for root, _ in scratch.seed_roots({})],
-                         [scratch.SEED_WORKSPACE, scratch.SECOND_SEED_WORKSPACE])
+                         [scratch.SEED_WORKSPACE, scratch.SECOND_SEED_WORKSPACE, scratch.THIRD_SEED_WORKSPACE])
         self.assertEqual([root for root, _ in scratch.seed_roots({"CMUX_FAST_TIER_SECOND_SEED_ROOT": "0"})],
+                         [scratch.SEED_WORKSPACE, scratch.THIRD_SEED_WORKSPACE])
+        self.assertEqual([root for root, _ in scratch.seed_roots({"CMUX_FAST_TIER_SECOND_SEED_ROOT": "0",
+                                                                  "CMUX_FAST_TIER_THIRD_SEED_ROOT": "0"})],
                          [scratch.SEED_WORKSPACE])
         self.assertEqual(scratch.SECOND_SEED_WORKSPACE.parent.parent, scratch.SEED_WORKSPACE.parent.parent)
+        self.assertEqual(scratch.THIRD_SEED_WORKSPACE.parent.parent, scratch.SEED_WORKSPACE.parent.parent)
+        self.assertIs(dict(scratch.seed_roots({}))[scratch.THIRD_SEED_WORKSPACE], scratch.second_seed_fits)
+
+    def test_an_unmarked_third_root_is_never_taken(self):
+        """A mini takes the third root only where provisioning marked its parent (hq mini-fleet.json seedRoots)."""
+        third = Path(self.tmp.name) / "runner/_work/cmux-3/cmux"
+        third.parent.mkdir(parents=True)
+        self.assertIsNone(scratch.seed_lease(self.workspace, third, RUNNER, fits=scratch.second_seed_fits))
 
     def test_the_seed_workflow_builds_a_seed_at_the_second_root_behind_the_variable(self):
         text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
         self.assertIn(f'"workspace": "{scratch.SECOND_SEED_WORKSPACE}"', text)
         self.assertIn("SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}", text)
         self.assertIn('if p["pool"] != "blacksmith-root2"', text)
+        self.assertIn(f'"workspace": "{scratch.THIRD_SEED_WORKSPACE}"', text)
+        self.assertIn("THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}", text)
+        self.assertIn('if p["pool"] != "blacksmith-root3"', text)
         self.assertIn("CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}", text)
         for name in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
                      "Check that every build passed"):
             block = text[text.index(f"- name: {name}\n"):]
             block = block[:block.index("\n      - name:", 10)]
             self.assertIn("working-directory: ${{ matrix.workspace }}", block, name)
-        self.assertEqual(NEXT_WORKFLOW.read_text().count(
+        self.assertEqual(inline_steps(NEXT_WORKFLOW.read_text()).count(
             "CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  #"), 2)
+        self.assertEqual(inline_steps(NEXT_WORKFLOW.read_text()).count(
+            "CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  #"), 2)
 
     def test_a_restored_seed_is_reported_seeded(self):
         temp = Path(self.tmp.name) / "runner-temp"
@@ -1139,7 +1237,7 @@ class SeedRoot(unittest.TestCase):
         self.assertEqual((payload["state"], payload["reason"]), ("seeded", "base seed"))
 
     def test_the_workflow_restores_the_seed_on_an_owned_mini_behind_the_setting(self):
-        text = NEXT_WORKFLOW.read_text()
+        text = inline_steps(NEXT_WORKFLOW.read_text())
         job = text[text.index("\n  fast-tier:\n"):text.index("\n  fast-tier-cargo:\n")]
         self.assertIn("CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}", job)
         for step in ("Compute fast-tier cache keys", "Restore the CmuxNext build"):
@@ -1154,16 +1252,23 @@ class SeedRoot(unittest.TestCase):
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
         every step that reads the build or writes the checkout runs in that root, not the slot's workspace."""
-        text = NEXT_WORKFLOW.read_text()
-        start = text.index("\n  generated-files:\n")
-        job = text[start:text.index("\n  generated-verdict:\n", start)]
+        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["generated-files"]["steps"]
 
         def block(name):
-            found = job[job.index(f"- name: {name}\n"):]
-            return found[:found.index("\n      - name:", 10)]
+            # The step as the workflow resolves it, one `key: value` line per field (env: and with: by their keys):
+            # #72844 made several of this job's blocks YAML aliases of the fast tier's (`run:
+            # *owned-spm-scratch-prefetch`, `with: *restore-the-cmuxnext-build-the-base-seed-with`) to keep the
+            # workflow under its size budget, and a moved step's run is its script (step_run).
+            step = next(step for step in steps if step.get("name") == name)
+            lines = []
+            for key, value in step.items():
+                value = step_run(step) if key == "run" else value
+                pairs = value.items() if isinstance(value, dict) else [(key, value)]
+                lines += [f"{inner}: {each}" for inner, each in pairs]
+            return "\n".join(lines)
 
         lease = block("Keep Swift package builds on this owned Mac")
-        self.assertIn("owned_spm_scratch.py lease", lease)
+        self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
         self.assertIn("CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}", lease)
         self.assertIn("steps.spm-root.outputs.seed == '1'", block("Compute the fast-tier seed keys"))
         self.assertIn("format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace)",
@@ -1174,6 +1279,36 @@ class SeedRoot(unittest.TestCase):
                      "Check the settings exports", "Pack the exports for the base autofix",
                      "Pack the exports for the PR autofix", "Regenerate stale files"):
             self.assertIn("steps.spm-root.outputs.root || github.workspace", block(name).split("working-directory:", 1)[-1].split("\n", 1)[0], name)
+
+    def test_pr_autofix_mac_exports_build_in_a_shared_root(self):
+        """note-412: the PR autofix's Mac exports job takes a shared root (no seed) after Select Xcode, and
+        bun, the web bundles and both regenerators run there, building plain only when a root was taken.
+        The workspace's .git is still discarded at the end."""
+        text = (ROOT / ".github/workflows/cmux-next-pr-autofix.yml").read_text()
+        start = text.index("\n  action-exports:\n")
+        job = text[start:text.index("\n  repair:\n", start)]
+
+        def block(name):
+            found = job[job.index(f"- name: {name}\n"):]
+            end = found.find("\n      - ", 10)
+            return found if end < 0 else found[:end]
+
+        lease = block("Keep Swift package builds on this owned Mac")
+        self.assertIn("id: spm-root", lease)
+        self.assertIn("contains(runner.name, '-glaeda')", lease)
+        self.assertIn("continue-on-error: true", lease)
+        self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
+        self.assertNotIn("CMUX_FAST_TIER_OWNED_SEED", lease)
+        self.assertLess(job.index("- name: Select Xcode\n"), job.index("- name: Keep Swift package builds"))
+        for name in ("Give this job its own bun", "Install the restored web bundles", "Build the web bundles",
+                     "Regenerate the action exports", "Regenerate the settings exports"):
+            self.assertIn("${{ steps.spm-root.outputs.root || github.workspace }}",
+                          block(name).split("working-directory:", 1)[-1].split("\n", 1)[0], name)
+        self.assertIn('--from "$GITHUB_WORKSPACE/web-bundles-out"', block("Install the restored web bundles"))
+        for name in ("Regenerate the action exports", "Regenerate the settings exports"):
+            self.assertIn("CMUX_NEXT_JOB_BUILT: ${{ steps.spm-root.outputs.root && 'plain' || '' }}", block(name), name)
+        self.assertIn('rm -rf "$GITHUB_WORKSPACE/.git"',
+                      block("Discard the workspace repository (self-hosted reused workspace)"))
 
 if __name__ == "__main__":
     unittest.main()

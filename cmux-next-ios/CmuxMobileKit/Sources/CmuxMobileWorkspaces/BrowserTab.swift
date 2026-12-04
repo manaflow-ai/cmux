@@ -1,12 +1,10 @@
 #if os(iOS)
 import enum CmuxMobileModel.UserFacingError
 import Observation
-import CmuxMobileDesign
 import SwiftUI
 import UIKit
 import WebKit
 import CmuxMobileBrowserStream
-import CmuxMobileDesign
 import CmuxTabsKit
 
 /// One browser tab's `WKWebView` and the state the tab toolbar shows. The
@@ -24,8 +22,6 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
-    /// A snapshot was taken (`WorkspaceTabsSource` keeps it as the tab's last-known picture).
-    @ObservationIgnored var onSnapshot: (@MainActor (UIImage) -> Void)?
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -205,7 +201,16 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.canGoForward) { model, value in model.canGoForward = value }
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
+        // The page's own top color (its theme-color, else its top background, iOS 15's
+        // `underPageBackgroundColor`): the horizontal tabs' band under the top bar takes it.
+        watch(\.themeColor) { model, value in model.themeColor = value }
+        watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
+
+    private var themeColor: UIColor?
+    private var underPageColor: UIColor?
+    /// The color at the page's top edge, or nil before a page draws.
+    public var topColor: UIColor? { themeColor ?? underPageColor }
 
     public var host: String { url.map(TabsKitAddress.displayLabel(for:)) ?? "" }
 
@@ -225,6 +230,23 @@ public final class BrowserTabModel: BrowserTabState {
     public func goForward() {
         personNavigated?()
         _ = webView.goForward()
+    }
+
+    /// The page's back or forward list, nearest first: a title (the host when the page
+    /// had none) and the short address.
+    public func historyEntries(_ direction: TabsKitHistoryDirection) -> [(title: String, subtitle: String)] {
+        let list = direction == .back ? webView.backForwardList.backList.reversed() : webView.backForwardList.forwardList
+        return list.map { item in
+            let label = TabsKitAddress.displayLabel(for: item.url)
+            return (item.title.flatMap { $0.isEmpty ? nil : $0 } ?? label, label)
+        }
+    }
+
+    /// Jumps `steps` entries through the history (negative: back).
+    public func go(steps: Int) {
+        guard steps != 0, let item = webView.backForwardList.item(at: steps) else { return }
+        personNavigated?()
+        _ = webView.go(to: item)
     }
     public func reloadOrStop() {
         if isLoading {
@@ -272,9 +294,7 @@ public final class BrowserTabModel: BrowserTabState {
         guard webView.window != nil else { return }
         webView.takeSnapshot(with: nil) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                guard let image, let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image)
+                if let image { self?.snapshot = image }
             }
         }
     }
@@ -362,31 +382,6 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
-    /// A Mac dev server on `https://localhost:<port>` with its own certificate (self-signed,
-    /// mkcert, `vite --https`): this iPhone's listener on the port is the forward to the
-    /// Mac's loopback (RFD 0089), so the page trusts that certificate as the Mac's browser
-    /// does for its own `localhost`. Every other host keeps iOS's usual check.
-    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-                 completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-              let model, Self.trustsDevCertificate(host: space.host, port: space.port,
-                                                   isForwarded: { model.loopbackIsOpen?($0) ?? false })
-        else {
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-        completionHandler(.useCredential, URLCredential(trust: trust))
-    }
-
-    /// Whether a TLS server at `host:port` is a Mac loopback dev server this iPhone forwards.
-    static func trustsDevCertificate(host: String, port: Int, isForwarded: (URL) -> Bool) -> Bool {
-        let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-        guard (1...65535).contains(port), let url = URL(string: "https://\(name):\(port)/"),
-              PhoneReach(url) == .macLoopback else { return false }
-        return isForwarded(url)
-    }
-
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         // A navigation this guard let through (Back from a refused address too): the page shows again.
         model?.clearProblem()
@@ -413,13 +408,20 @@ struct BrowserPage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.backgroundColor = .systemBackground
         let web = model.webView
+        // The new container starts at the web view's own size, not zero: a web view laid out at
+        // zero for a frame clamps its scroll offset to the top, so a page brought back (a strip
+        // swipe, the grid) landed at another scroll place than the card it slid in as (Aziz,
+        // 2026-11-28: "flicker into a different scroll position or frame once the drag ends").
+        let container = UIView(frame: CGRect(origin: .zero, size: web.bounds.size))
+        container.backgroundColor = .systemBackground
+        let offset = web.scrollView.contentOffset
         web.removeFromSuperview()
         web.frame = container.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(web)
+        // And it keeps the place it was read at, which its card's picture shows.
+        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
         return container
     }
@@ -457,19 +459,10 @@ struct BrowserPage: UIViewRepresentable {
     }
 }
 
-/// A browser tab's grid card: its last snapshot, else its last-known picture, else the page's background.
+/// A browser tab's grid card: its last snapshot, else a blank page.
 struct BrowserCard: View {
     let model: BrowserTabModel?
     var insets: EdgeInsets
-    /// The tab's last-known picture (`TabCardSnapshots`): shown until this launch has a snapshot.
-    var lastKnown: UIImage?
-    var lastKnownPixelWidth: Int = 0
-    var lastKnownPixelHeight: Int = 0
-    /// The card's tab, for the UI tests' face probe (`TabCardFaceRecord`).
-    var tabID: String?
-    /// The page's host, for the site monogram (`SiteMonogram`, off by default).
-    var host: String?
-    @AppStorage(CmuxMobilePreferences.Key.tabCardMonograms) private var monograms = CmuxMobilePreferences.defaultTabCardMonograms
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -479,17 +472,14 @@ struct BrowserCard: View {
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
-            } else if lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) {
-                TabSnapshotPicture(image: lastKnown, pixelWidth: lastKnownPixelWidth, pixelHeight: lastKnownPixelHeight)
-            } else if monograms, SiteMonogram.letter(host) != nil {
-                SiteMonogramFace(host: host)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 72, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // No picture yet: the page's background, never a stand-in glyph (Leo, 2026-11-24, on
-            // a grid of globes: "wer need to chase all these placeholders doen and prevent them").
         }
-        .modifier(TabCardFaceRecord(tabID: tabID,
-                                    face: model?.snapshot != nil ? "snapshot" : lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) ? "lastKnown"
-                                        : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "nothing"))
     }
 }
 #endif

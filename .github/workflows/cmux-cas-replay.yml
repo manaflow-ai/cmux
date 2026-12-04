@@ -23,13 +23,20 @@ permissions:
 
 concurrency:
   group: cmux-cas-replay-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to feat-cmux-next is never cancelled: a run cancelled mid-way burned its runner minutes for no result
+  # (about 40 runner-h/day cancelled, cmuxterm-hq#29655). The group keeps one run going and the newest push pending
+  # (GitHub drops an older pending one, which holds no runner). A pull request's newer head still supersedes its run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   w1:
     if: github.repository == 'manaflow-ai/cmux'
     name: replay web OTA bundles through cas/1
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -41,7 +48,9 @@ jobs:
 
       - name: Build cas-replay
         working-directory: cmux-tui
-        run: cargo build --locked --release -p cmux-cas --bin cas-replay
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked --release -p cmux-cas --bin cas-replay
 
       - name: Replay
         env:
@@ -54,6 +63,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cmux-cas-replay-w1
+          retention-days: 3  # retention-class: report
           path: |
             ${{ runner.temp }}/cas-replay/rows.jsonl
             ${{ runner.temp }}/cas-replay/summary.json

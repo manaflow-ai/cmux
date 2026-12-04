@@ -15,7 +15,12 @@
 //!   [`NET_BUSY_BYTES_PER_S`] (every interface but loopback, both ways, from `/proc/net/dev`): a
 //!   download or a clone waits on the network, not the CPU, so its `curl` or `git` uses almost
 //!   none, and a 45 MB toolchain download over a slow link read as idle and was paused mid-way
-//!   (a 2-vCPU Cloud machine, 2026-11-25).
+//!   (a 2-vCPU Cloud machine, 2026-11-25). The bytes count only while a connected socket belongs
+//!   to real work: a process that is not the system's, not a keepalive daemon
+//!   ([`KEEPALIVE_PROCESSES`]: warp-svc, tailscaled, sshd, cmux-rd, ...) and not a chat's own
+//!   agent (its chat says whether it works). Keepalive and transport traffic alone never holds a
+//!   machine awake. A container's sockets are in its own network namespace, which these tables
+//!   do not show, so transfer on a container bridge ([`BRIDGE_PREFIXES`]) counts by bytes alone.
 //! - `listening_ports`: TCP sockets in LISTEN (IPv4 and IPv6, loopback included: a dev server on
 //!   127.0.0.1 is still a dev server). A socket whose owner cannot be found counts.
 //! - `timers`: user crontabs, `/etc/cron.d` entries, at jobs, transient (`systemd-run`) timers
@@ -50,6 +55,19 @@ pub const NET_BUSY_BYTES_PER_S: u64 = 64 * 1024;
 /// The name the network transfer counts under in `busy_processes` (never a real `comm`: those
 /// hold no parentheses at the start and end both).
 pub const NETWORK_BUSY: &str = "(network)";
+
+/// Processes by `comm` (exact) whose connections are keepalive and transport traffic, never a
+/// person's or an agent's transfer: the VPN and mesh daemons, remote access, the remote desktop
+/// daemon and cmux's own relay. Their sockets never make the network busy (nor do those of any
+/// [`SYSTEM_PROCESSES`] entry). Their CPU is judged as before.
+/// Leo, 2026-12-03, on a machine these kept running: "wtf we already have subsecond pausing".
+pub const KEEPALIVE_PROCESSES: &[&str] =
+    &["warp-svc", "warp-dex", "tailscaled", "sshd", "sshd-session", "cmux-rd", "cmux-server"];
+
+/// Interface name prefixes of container and VM bridges. A container's sockets live in its own
+/// network namespace, which this probe's socket tables do not show, so transfer on these counts
+/// by bytes alone.
+pub const BRIDGE_PREFIXES: &[&str] = &["docker", "br-", "veth", "cni", "podman", "virbr"];
 
 /// System processes by `comm` (exact): never busy, their listeners never count.
 pub const SYSTEM_PROCESSES: &[&str] = &[
@@ -105,6 +123,28 @@ pub const SYSTEM_PROCESSES: &[&str] = &[
 
 /// System processes by `comm` prefix: the terminal daemon and its terminal hosts.
 pub const SYSTEM_PROCESS_PREFIXES: &[&str] = &["cmux-tui", "__terminal"];
+
+/// Coding agents by `comm` (exact). One a chat runs ([`chat_agents`]) never counts by its own CPU:
+/// the chat's state says whether it works (`active_sessions` counts a turn at work, and the Cloud
+/// reads sessions before the workload), and an idle agent CLI still wakes every few seconds (a
+/// Node or Bun event loop, a status poll) above [`CPU_BUSY_PERCENT`]. Before this, a machine whose
+/// chats were all quiet read busy every 3 to 5 minutes from its agent alone and never paused: the
+/// fleet's kept reasons over one hour (2026-11-27 11:45Z, 211 lines) were 109 `workload`, its
+/// most named busy process `claude`, then `opencode`. The agent's children (a build, a test, a dev
+/// server it started) still count by their own CPU, and an agent a person runs in a terminal
+/// counts as any process does.
+pub const AGENT_PROCESSES: &[&str] =
+    &["claude", "codex", "codex-acp", "opencode", "gemini", "pi", "cursor-agent", "amp"];
+
+/// The chat launcher's `comm`: an agent it started, through no shell and no terminal host, is a
+/// chat's agent.
+const CHAT_LAUNCHER: &str = "acpmux";
+
+/// How many parents [`chat_agents`] climbs at most: past this, a chain is not a chat's.
+const CHAT_DEPTH_MAX: usize = 16;
+
+/// Shells by `comm`: an agent under one was started by hand or by a script, not by a chat.
+const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "fish"];
 
 /// Timer units that are the system's: the distribution's housekeeping (the same list
 /// [`crate::config::HOUSEKEEPING_TIMERS`] stops at park, plus common others) and cmux's own.
@@ -169,6 +209,8 @@ pub fn is_system_timer(name: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcStat {
     pub pid: u32,
+    /// The parent's pid (0 for init and kernel threads' parent).
+    pub ppid: u32,
     pub comm: String,
     /// Start time in clock ticks after boot: with the pid, the process's identity.
     pub start: u64,
@@ -189,7 +231,39 @@ pub fn parse_stat(pid: u32, text: &str) -> Option<ProcStat> {
     let flags = field(9)?;
     let ticks =
         [14, 15, 16, 17].iter().try_fold(0u64, |sum, k| Some(sum.saturating_add(field(*k)?)))?;
-    Some(ProcStat { pid, comm, start: field(22)?, ticks, kthread: flags & PF_KTHREAD != 0 })
+    let ppid = u32::try_from(field(4)?).ok()?;
+    Some(ProcStat { pid, ppid, comm, start: field(22)?, ticks, kthread: flags & PF_KTHREAD != 0 })
+}
+
+/// The pids of the agents chats run: a process named in [`AGENT_PROCESSES`] whose parents reach
+/// [`CHAT_LAUNCHER`] within [`CHAT_DEPTH_MAX`] steps through no shell, no terminal host and no other
+/// agent. Anything else (an agent in a terminal, one a script started) is not a chat's.
+pub fn chat_agents(procs: &[ProcStat]) -> BTreeSet<u32> {
+    let by_pid: BTreeMap<u32, &ProcStat> = procs.iter().map(|p| (p.pid, p)).collect();
+    procs
+        .iter()
+        .filter(|p| !p.kthread && AGENT_PROCESSES.contains(&p.comm.as_str()))
+        .filter(|p| {
+            let mut at = p.ppid;
+            for _ in 0..CHAT_DEPTH_MAX {
+                let Some(parent) = by_pid.get(&at) else { return false };
+                let comm = parent.comm.as_str();
+                if comm == CHAT_LAUNCHER {
+                    return true;
+                }
+                if SHELLS.contains(&comm)
+                    || comm.starts_with("__terminal")
+                    || AGENT_PROCESSES.contains(&comm)
+                    || parent.ppid == 0
+                {
+                    return false;
+                }
+                at = parent.ppid;
+            }
+            false
+        })
+        .map(|p| p.pid)
+        .collect()
 }
 
 /// The LISTEN sockets of one `/proc/net/tcp` or `/proc/net/tcp6`: (port, inode), or None when a
@@ -235,6 +309,13 @@ pub struct Snapshot {
     /// Bytes received and sent on every interface but loopback since boot, None when
     /// `/proc/net/dev` does not read (the network then never counts as busy).
     pub net_bytes: Option<u64>,
+    /// Bytes received and sent on container bridges ([`BRIDGE_PREFIXES`]) since boot, None when
+    /// there is none.
+    pub bridge_bytes: Option<u64>,
+    /// The owner, as (pid, `comm`), of each connected socket (TCP ESTABLISHED, a UDP socket with
+    /// a peer), None for a socket no process was found holding. None for the whole list when a
+    /// table did not read: the network then counts by bytes alone, as before.
+    pub net_users: Option<Vec<Option<(u32, String)>>>,
 }
 
 /// The workload as the report carries it.
@@ -251,6 +332,21 @@ impl Snapshot {
     /// Whether an `acpmux` process (a daemon, or a CLI call) is in the process list.
     pub fn acpmux_running(&self) -> bool {
         self.procs.iter().any(|p| !p.kthread && p.comm == "acpmux")
+    }
+
+    /// Whether a connected socket belongs to real work: a process that is not the system's, not
+    /// a keepalive daemon and not one of `chats` (a chat's own agent), or a socket whose owner
+    /// was not found. With no tables read this is true, so the bytes decide as before.
+    pub fn transfer_owned(&self, chats: &BTreeSet<u32>) -> bool {
+        let Some(users) = &self.net_users else { return true };
+        users.iter().any(|user| match user {
+            None => true,
+            Some((pid, comm)) => {
+                !is_system_process(comm)
+                    && !KEEPALIVE_PROCESSES.contains(&comm.as_str())
+                    && !chats.contains(pid)
+            }
+        })
     }
 }
 
@@ -296,6 +392,7 @@ type Ticks = BTreeMap<(u32, u64), u64>;
 pub struct Tracker {
     prev: Option<(u64, Ticks)>,
     prev_net: Option<u64>,
+    prev_bridge: Option<u64>,
     last_busy_at: Option<u64>,
 }
 
@@ -317,6 +414,42 @@ pub fn parse_net_dev(text: &str) -> Option<u64> {
     total
 }
 
+/// Bytes received plus sent on container bridges ([`BRIDGE_PREFIXES`]) from `/proc/net/dev`'s
+/// text, or None when there is none.
+pub fn parse_bridge_bytes(text: &str) -> Option<u64> {
+    let mut total: Option<u64> = None;
+    for line in text.lines() {
+        let Some((name, rest)) = line.split_once(':') else { continue };
+        let name = name.trim();
+        if !BRIDGE_PREFIXES.iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let fields: Vec<u64> = rest.split_whitespace().filter_map(|f| f.parse().ok()).collect();
+        if let (Some(rx), Some(tx)) = (fields.first(), fields.get(8)) {
+            total = Some(total.unwrap_or(0).saturating_add(*rx).saturating_add(*tx));
+        }
+    }
+    total
+}
+
+/// The inodes of the connected sockets of one `/proc/net/{tcp,tcp6,udp,udp6}` table (state 01:
+/// TCP ESTABLISHED, or a UDP socket with a peer), or None when a row does not read.
+pub fn parse_connected(text: &str) -> Option<Vec<u64>> {
+    let mut inodes = Vec::new();
+    for line in text.lines().skip(1) {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.is_empty() {
+            continue;
+        }
+        let state = u8::from_str_radix(f.get(3)?, 16).ok()?;
+        let inode = f.get(9)?.parse::<u64>().ok()?;
+        if state == 0x01 && inode > 0 {
+            inodes.push(inode);
+        }
+    }
+    Some(inodes)
+}
+
 impl Tracker {
     /// The workload from this probe (`wall_ms`: its Unix time), or None while CPU use is not
     /// known yet (the first probe) or the clock did not move.
@@ -324,12 +457,14 @@ impl Tracker {
         let ticks: Ticks = snap.procs.iter().map(|p| ((p.pid, p.start), p.ticks)).collect();
         let prev = self.prev.replace((snap.mono_ms, ticks));
         let prev_net = std::mem::replace(&mut self.prev_net, snap.net_bytes);
+        let prev_bridge = std::mem::replace(&mut self.prev_bridge, snap.bridge_bytes);
         let (prev_ms, prev_ticks) = prev?;
         let window_ms = snap.mono_ms.checked_sub(prev_ms).filter(|ms| *ms > 0)?;
         let clk_tck = snap.clk_tck.max(1);
         let mut busy = BTreeSet::new();
+        let chats = chat_agents(&snap.procs);
         for p in &snap.procs {
-            if p.kthread || is_system_process(&p.comm) {
+            if p.kthread || is_system_process(&p.comm) || chats.contains(&p.pid) {
                 continue;
             }
             // A process new since the last probe used all its ticks inside the window.
@@ -341,8 +476,17 @@ impl Tracker {
             }
         }
         // A counter that went down (an interface gone, a wrap) is no transfer.
-        if let (Some(now), Some(before)) = (snap.net_bytes, prev_net)
-            && now.saturating_sub(before).saturating_mul(1000) > NET_BUSY_BYTES_PER_S * window_ms
+        let moved = |now: Option<u64>, before: Option<u64>| match (now, before) {
+            (Some(now), Some(before)) => {
+                now.saturating_sub(before).saturating_mul(1000) > NET_BUSY_BYTES_PER_S * window_ms
+            }
+            _ => false,
+        };
+        // Bytes alone are not work: keepalives, the relay, the mesh and VPN daemons move them on
+        // a machine nobody uses. They count while a socket of real work is connected, or on a
+        // container bridge, whose sockets these tables do not show.
+        if (moved(snap.net_bytes, prev_net) && snap.transfer_owned(&chats))
+            || moved(snap.bridge_bytes, prev_bridge)
         {
             busy.insert(NETWORK_BUSY.to_owned());
         }
@@ -375,7 +519,7 @@ pub use reader::read_snapshot;
 #[cfg(unix)]
 mod reader {
     use super::{ProcStat, Snapshot, crontab_has_jobs, parse_listeners, parse_stat};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::path::Path;
 
@@ -405,18 +549,36 @@ mod reader {
             return None;
         }
         let mut sockets: Vec<(u16, u64)> = Vec::new();
+        let mut connected: Option<Vec<u64>> = Some(Vec::new());
         for table in ["net/tcp", "net/tcp6"] {
             match fs::read_to_string(proc_dir.join(table)) {
-                Ok(text) => sockets.extend(parse_listeners(&text)?),
+                Ok(text) => {
+                    sockets.extend(parse_listeners(&text)?);
+                    note_connected(&mut connected, &text);
+                }
                 // No IPv6 table (a kernel without IPv6): nothing listens there. IPv4's is required.
                 Err(e) if table == "net/tcp6" && e.kind() == std::io::ErrorKind::NotFound => {}
                 // A table that exists but does not read could hide a listener: unknown.
                 Err(_) => return None,
             }
         }
-        let owners = socket_owners(&proc_dir, &procs, &sockets);
-        let listeners =
-            sockets.iter().map(|(port, inode)| (*port, owners.get(inode).cloned())).collect();
+        // UDP (a QUIC download): a missing table is no socket; a garbled one leaves the bytes
+        // alone to decide, as before.
+        for table in ["net/udp", "net/udp6"] {
+            if let Ok(text) = fs::read_to_string(proc_dir.join(table)) {
+                note_connected(&mut connected, &text);
+            }
+        }
+        let mut wanted: BTreeSet<u64> = sockets.iter().map(|(_, inode)| *inode).collect();
+        wanted.extend(connected.iter().flatten().copied());
+        let owners = socket_owners(&proc_dir, &procs, &wanted);
+        let listeners = sockets
+            .iter()
+            .map(|(port, inode)| (*port, owners.get(inode).map(|(_, comm)| comm.clone())))
+            .collect();
+        let net_users =
+            connected.map(|inodes| inodes.iter().map(|i| owners.get(i).cloned()).collect());
+        let net_dev = fs::read_to_string(proc_dir.join("net/dev")).ok();
         // SAFETY: sysconf has no preconditions.
         let clk_tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
         Some(Snapshot {
@@ -425,10 +587,19 @@ mod reader {
             procs,
             listeners,
             timers: timers(root),
-            net_bytes: fs::read_to_string(proc_dir.join("net/dev"))
-                .ok()
-                .and_then(|text| super::parse_net_dev(&text)),
+            net_bytes: net_dev.as_deref().and_then(super::parse_net_dev),
+            bridge_bytes: net_dev.as_deref().and_then(super::parse_bridge_bytes),
+            net_users,
         })
+    }
+
+    /// Adds one table's connected sockets; a table that does not read makes the list unknown.
+    fn note_connected(connected: &mut Option<Vec<u64>>, text: &str) {
+        match (super::parse_connected(text), connected.as_mut()) {
+            (Some(inodes), Some(all)) => all.extend(inodes),
+            (None, _) => *connected = None,
+            (Some(_), None) => {}
+        }
     }
 
     /// A read failed because the process exited (its `/proc` entry is gone).
@@ -436,17 +607,16 @@ mod reader {
         e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
     }
 
-    /// The `comm` of the process holding each wanted socket inode (`/proc/<pid>/fd`).
+    /// The pid and `comm` of the process holding each wanted socket inode (`/proc/<pid>/fd`).
     fn socket_owners(
         proc_dir: &Path,
         procs: &[ProcStat],
-        sockets: &[(u16, u64)],
-    ) -> BTreeMap<u64, String> {
-        let mut owners = BTreeMap::new();
-        if sockets.is_empty() {
+        wanted: &BTreeSet<u64>,
+    ) -> BTreeMap<u64, (u32, String)> {
+        let mut owners: BTreeMap<u64, (u32, String)> = BTreeMap::new();
+        if wanted.is_empty() {
             return owners;
         }
-        let wanted: std::collections::BTreeSet<u64> = sockets.iter().map(|(_, i)| *i).collect();
         for p in procs.iter().filter(|p| !p.kthread) {
             let Ok(fds) = fs::read_dir(proc_dir.join(format!("{}/fd", p.pid))) else { continue };
             for fd in fds.flatten() {
@@ -459,13 +629,14 @@ mod reader {
                 if let Some(inode) = inode.filter(|i| wanted.contains(i)) {
                     // A socket shared by a system parent and a user child counts as the user's.
                     let system =
-                        owners.get(&inode).is_some_and(|c: &String| super::is_system_process(c));
+                        owners.get(&inode).is_some_and(|(_, c)| super::is_system_process(c));
                     if !owners.contains_key(&inode) || system {
-                        owners.insert(inode, p.comm.clone());
+                        owners.insert(inode, (p.pid, p.comm.clone()));
                     }
                 }
             }
-            if owners.len() == wanted.len() && owners.values().all(|c| !super::is_system_process(c))
+            if owners.len() == wanted.len()
+                && owners.values().all(|(_, c)| !super::is_system_process(c))
             {
                 break;
             }

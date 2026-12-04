@@ -1,32 +1,27 @@
 // "Thinking 4s": a running turn before its first output, with the time since the prompt (`since`),
-// ticking each second, so a long first think never reads as a stuck label. No mark blinks before it
-// (Leo, 2026-10-20: "wtf have we removed this yet"); the word itself carries the motion, as the Codex
-// and ChatGPT apps draw it: a light band in the theme accent sweeps across it (`is-shimmer`,
+// ticking each second. No mark blinks before it (Leo, 2026-10-20: "wtf have we removed this yet");
+// the word carries the motion: a theme-accent light band sweeps across it (`is-shimmer`,
 // conversation.css), still under Reduce Motion and the static status look. Before the turn, while
-// the prompt waits for its agent to start, the same line already reads "Thinking", with no start
-// status and no Cancel (Leo, 2026-11-01), so the line keeps one place and one look from send to
-// the first output (cx-ncc.58). Only the status is the live region. While the chat waits on the person (an
-// ask above the composer, waitingOn.ts), the line says that instead, with no time, under the same sweep (Leo, 2026-11-22: all in the thinking spot glimmers):
-// never "Thinking" while the agent is blocked on them. It reads as Claude desktop's "Needs your input"
-// pill: the attention dot and the words on a tinted pill. Once answered, the dot shrinks into the
-// Thinking line that takes its place (Leo, 2026-11-05: "there's a little animation that plays. It,
-// like, shrinks the thing, the circle into the Thinking... portion afterwards which is cute"), and
-// when an ask opens under a line already drawn, the dot grows in the same way (Leo, 2026-11-08: "I
-// mostly just meant the yellow circle thing. I thought that was cute").
+// the prompt waits for its agent, the line already reads "Thinking" with no start status and no
+// Cancel (Leo, 2026-11-01), so it keeps one place and look from send to first output (cx-ncc.58).
+// Only the status is the live region. While the chat waits on the person (an ask above the
+// composer, waitingOn.ts), the line says that instead, with no time, under the same sweep (Leo,
+// 2026-11-22: all in the thinking spot glimmers), never "Thinking". Words only, in the line's own
+// tone: no dot, no pill, as the question card's header (question/QuestionCard.tsx) draws "Needs your input".
 import {
   type RefObject,
   useContext,
-  useEffect,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
+  useEffect,
+  useReducer,
 } from "react";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
-import { useT } from "../i18n";
+import { usePaneLanguage, useT } from "../i18n";
 import { agentStartLook } from "./agentStart.experiment";
 import { compactingLine } from "./compactingLine.experiment";
 import { liveLineTimes } from "./liveLineTimes.experiment";
@@ -36,6 +31,7 @@ import { RunningTime } from "./RunningTime";
 import { BackgroundHint } from "./BackgroundHint";
 import { useSubsessionInfo } from "../subagents/subsessions";
 import { LiveShimmer } from "./LiveShimmer";
+import { WaitingWords } from "./WaitingWords";
 import { ThinkingGlyph } from "./ThinkingGlyph";
 import { JumpDots } from "./JumpDots";
 import { useThinkingLook } from "./thinkingLook";
@@ -44,7 +40,8 @@ import { slotVariant, useSlotVariant } from "../../../slots/registry";
 import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slots/thinkingIndicator";
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
-import { WAITING_LABEL, type WaitingOn, WaitingOnContext } from "./waitingOn";
+import { WaitingOnContext } from "./waitingOn";
+import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
 import { motionAllowed } from "../subagents/trayMotionModel";
@@ -52,19 +49,22 @@ import { verbLeads } from "./toolVerbModel";
 import { statusVerbAt, statusVerbLabels, useStatusVerbConfig } from "../statusVerbs";
 import { thinkingVerb, ThinkingVerbsContext } from "./thinkingVerbs";
 import type { AcpmuxCompaction, AcpmuxTurnRetry } from "../model";
-import { retryParts, SILENT_MS, WRITING_MS, liveLead, retryBusy, retryShown } from "./thinkingModel";
+import { retryParts, retryQuietMs, SILENT_MS, WRITING_MS, liveLead } from "./thinkingModel";
 import { useConnectionQuietFrom } from "../../../ui/lasting";
 import { CACHE_EXPIRY_REASON } from "./cacheCompaction";
 import type { LiveLinePulse } from "./liveLinePulse";
 import { useAgentSignature } from "./agentSignatureModel";
 import { AgentSignature } from "./AgentSignature";
 import { type LiveWait, subagentsLabel, waitingLabel } from "./liveWait";
+import { LiveCount } from "../summary/LiveCount";
+import { useLiveLineTokens } from "./liveLineTokens";
+import { TurnTokens } from "./TurnTokens";
+import { workingTokens } from "./turnTokensModel";
 import "../../../ui/motion/motion.css";
-/// False while `key` changed in the last `ms`, true once it held still that long (or there is none).
-/// `since`, when known, is when the key's text was written: a key that was already that old when the
-/// line mounted (a chat opened long after its reply paused) is quiet from the first frame, instead
-/// of counting `ms` from the mount as if it had just moved.
-/// `pulse`, on the transcript's live line, moves the key on each chunk without a draw (liveLinePulse.ts):
+/// False while `key` changed within the last `ms`, true once it held still that long (or is none).
+/// `since`, when known, is when the key's text was written: a key already that old at mount is quiet
+/// from the first frame instead of counting `ms` from the mount.
+/// `pulse`, on the transcript's live line, moves the key per chunk without a draw (liveLinePulse.ts):
 /// the line draws only when it turns quiet or a chunk ends its quiet.
 function useQuiet(
   key: string | undefined,
@@ -75,23 +75,22 @@ function useQuiet(
 ): boolean {
   const age = () => (since === undefined ? 0 : Math.max(0, now() - since));
   const [quiet, setQuiet] = useState(() => key === undefined || age() >= ms);
-  // The key the line mounted with: only that one is timed from `since`; a later key just moved.
+  // The key at mount: only it is timed from `since`; a later key just moved.
   const mounted = useRef(key);
-  // The newest key the line has heard, from its props or the pulse, and when its window ends. A draw
-  // that brings a key the pulse already brought (the frame drew for its place, long after the chunk)
-  // keeps that window: it is no new chunk.
+  // The newest key heard, from props or the pulse, and when its window ends. A draw bringing a key
+  // the pulse already brought keeps that window: it is no new chunk.
   const latest = useRef<{ key: string; until: number } | undefined>(undefined);
-  // The first streamed assistant chunk inserts the answer and changes `key` in the same commit.
-  // The line reads "Writing" before that commit paints; an effect would leave one frame of
-  // "Thinking" under the first token. The timer remains an ordinary effect so it never blocks layout.
+  // The first streamed chunk inserts the answer and changes `key` in the same commit. A layout
+  // effect makes the line read "Writing" before paint, not one frame of "Thinking" under the first
+  // token. The timer stays an ordinary effect so it never blocks layout.
   useLayoutEffect(() => {
     if (key === undefined) {
       latest.current = undefined;
       setQuiet(true);
       return;
     }
-    // When the window ends: `ms` after the key last moved. The timer looks again when it fires, so a
-    // chunk heard in between only moves this, never a timer.
+    // The window ends `ms` after the key last moved. The timer rechecks when it fires, so a chunk
+    // heard meanwhile only moves this, never a timer.
     if (latest.current?.key !== key)
       latest.current = { key, until: now() + (key === mounted.current ? ms - age() : ms) };
     const span = latest.current;
@@ -124,20 +123,19 @@ function useQuiet(
   return quiet;
 }
 
-/// When the transcript's live line last heard anything, to the next whole second, for one heard
-/// without a draw (liveLinePulse.ts `heard`); undefined off the transcript. It draws the line at most
-/// once a second while events stream, as its clock does, and at once when a silent line hears one.
+/// When the transcript's live line last heard anything, to the next whole second, for events heard
+/// without a draw (liveLinePulse.ts `heard`); undefined off the transcript. It draws the line at
+/// most once a second while events stream, and at once when a silent line hears one.
 function useHeardPulse(pulse: LiveLinePulse | undefined): number | undefined {
   const heard = () => pulse?.heard();
   return useSyncExternalStore(pulse?.subscribe ?? noSubscription, heard, heard);
 }
 const noSubscription = () => () => {};
 
-/// When `key` last changed while the line was mounted (on `now`'s clock), or undefined while it is
-/// still the key the line mounted with: the moment the line saw a new event or a new state, for
-/// what carries no time of its own (a streamed reply's chunks, a state the line itself derives).
-/// `earlier` says when a key was already heard without a draw (the live line's pulse): a draw that
-/// brings it late takes that time, or none, never the draw's.
+/// When `key` last changed while mounted (on `now`'s clock), or undefined while it is still the
+/// mount key: for what carries no time of its own (streamed chunks, a derived state).
+/// `earlier` says when a key was already heard without a draw (the live line's pulse): a draw
+/// bringing it late takes that time, or none, never the draw's.
 function useChangedAt(
   key: string | undefined,
   now: () => number,
@@ -158,12 +156,12 @@ type Roll = {
   lead?: { lead: string; rest: string };
   turns: number;
   out?: Roll;
-  /// What followed the words when they rolled out: their time and counts ("1m · 1.7K tokens").
+  /// What followed the words when they rolled out: time and counts ("1m · 1.7K tokens").
   tail?: string;
 };
 
-/// What the line says, from its props: a change of any of these rolls the line (`useRoll`). Its
-/// clocks, counts and pulse are not here; they go on under whichever words it shows.
+/// What the line says, from props: a change of any rolls the line (`useRoll`). Clocks, counts and
+/// pulse are not here; they continue under whichever words show.
 const SAYS = [
   "starting",
   "doing",
@@ -186,12 +184,11 @@ type Says = Pick<ThinkingProps, (typeof SAYS)[number]>;
 type ThinkingProps = NonNullable<Parameters<typeof ThinkingLine>[0]>;
 
 /// The least time one set of words stays on the line before the next replaces it, in full motion.
-/// A turn that sends messages in quick succession flips the line from "Thinking" to "Sending message
-/// to X", to a call and back many times a second; each flip rolled at once, so the line flickered
-/// (Leo, 2026-11-25: "the sending messages in rapid succession is really bad looking. it's just your
-/// tool call/thinking glimmer text rapidly flickering up with very bad/nonexistent fade-in fade-out").
-/// Words that change sooner wait for the dwell's end and roll once to the latest; words that come
-/// back to what the line shows before then roll nothing. Three rolls (80 ms each) at most a second.
+/// Quick message sends flipped the line between "Thinking", "Sending message to X" and a call many
+/// times a second, flickering (Leo, 2026-11-25: "the sending messages in rapid succession is really
+/// bad looking. it's just your tool call/thinking glimmer text rapidly flickering up with very
+/// bad/nonexistent fade-in fade-out"). Words changing sooner wait for the dwell's end and roll once
+/// to the latest; words returning to what shows roll nothing. At most three 80 ms rolls a second.
 export const LINE_DWELL_MS = 320;
 
 function saysKey(props: ThinkingProps): string {
@@ -223,9 +220,8 @@ function pickSays(props: ThinkingProps): Says {
 }
 
 /// The line's words held for `LINE_DWELL_MS` since they last changed (one timeout per held change,
-/// cleared by the next; no loop). The timeout firing ends the dwell whatever the clock reads, so a
-/// clock that stands still (a frozen `now`) never holds the words for good. Reduced or no motion shows
-/// each change at once: nothing rolls there.
+/// cleared by the next). The timeout ends the dwell whatever the clock reads, so a frozen `now`
+/// never holds words for good. Reduced or no motion shows each change at once.
 function useLineDwell(props: ThinkingProps): ThinkingProps {
   const key = saysKey(props);
   const clock = props.now ?? Date.now;
@@ -236,13 +232,13 @@ function useLineDwell(props: ThinkingProps): ThinkingProps {
   if (shown.key !== key) {
     const at = clock();
     hold =
-      // Only words that roll into words wait: a start look or a retry, and the words back after one, show at once.
+      // Only words that roll into words wait; a start look, a retry, and words back after one show at once.
       !rollsNothing(props) &&
       !rollsNothing(shown.says) &&
       at - shown.at < LINE_DWELL_MS &&
       woken === shown.woken &&
       motionMode() === "full" &&
-      // The line as it was before the dwell, for the gallery's before frames (agent-pane.status-swap `rapid-send-before`).
+      // The line as before the dwell, for the gallery's before frames (agent-pane.status-swap `rapid-send-before`).
       document.documentElement.dataset.liveDwell !== "off";
     if (!hold) setShown({ key, at, says: pickSays(props), woken });
   }
@@ -255,7 +251,7 @@ function useLineDwell(props: ThinkingProps): ThinkingProps {
   return hold ? { ...props, ...shown.says } : props;
 }
 
-/// A running turn's live line (`ThinkingLine`), its words held a moment so quick changes never flash.
+/// A running turn's live line (`ThinkingLine`), its words held briefly so quick changes never flash.
 export function Thinking(props: ThinkingProps = {}) {
   return <ThinkingLine {...useLineDwell(props)} />;
 }
@@ -273,46 +269,43 @@ export function Thinking(props: ThinkingProps = {}) {
 /// (`drawn`, the last commit's) rolls out with its words, and the new tail rolls in with the new
 /// words (`.cv-worked--live[data-roll]`), so no count pops off or on while the words roll.
 function useRoll(key: string | undefined, label: string, lead: Roll["lead"], tail: string): Roll {
-  const [roll, setRoll] = useState<Roll>({ key, label, lead, turns: 0 });
-  // The tail as last committed. Refs are read only in layout effects, never in render: a new roll's
-  // old tail is filled in below, before paint, so only a key change costs a second render and a tick
-  // costs none.
-  const drawn = useRef(tail);
-  // A new roll (its `turns` changed) takes the tail the last commit drew. Declared before the effect
-  // that records this commit's tail, so it still reads the one before.
-  const rolledOut = roll.out !== undefined;
-  useLayoutEffect(() => {
-    if (!rolledOut) return;
-    const before = drawn.current;
-    setRoll((now) => (now.out && now.turns === roll.turns ? { ...now, out: { ...now.out, tail: before } } : now));
-  }, [rolledOut, roll.turns]);
-  useLayoutEffect(() => {
-    drawn.current = tail;
-  });
+  // `drawn`: the tail these words were last drawn with, kept in the render that draws it, so a new
+  // roll takes the old tail in the render that rolls. A layout effect would cost each tool call's
+  // start or end a second commit (and a layout read) before paint.
+  const [roll, setRoll] = useState<Roll & { drawn: string }>({ key, label, lead, turns: 0, drawn: tail });
   if (key !== roll.key) {
     const rolls = key !== undefined && roll.key !== undefined;
-    setRoll({
+    const next = {
       key,
       label,
       lead,
-      // Away clears the count too: the words that come back draw no roll in.
+      // Away clears the count too: words coming back draw no roll in.
       turns: key === undefined ? 0 : roll.turns + (rolls ? 1 : 0),
-      // Its tail is the one last drawn, filled in by the first layout effect above.
-      out: rolls ? { ...roll, out: undefined, tail: undefined } : undefined,
-    });
-  } else if (label !== roll.label) setRoll({ ...roll, label, lead });
+      // The old words roll out with the tail they were last drawn with.
+      out: rolls
+        ? { key: roll.key, label: roll.label, lead: roll.lead, turns: roll.turns, tail: roll.drawn }
+        : undefined,
+      drawn: tail,
+    };
+    setRoll(next);
+    return next;
+  }
+  if (label !== roll.label || tail !== roll.drawn) {
+    const next = { ...roll, label, lead, drawn: tail };
+    setRoll(next);
+    return next;
+  }
   return roll;
 }
 
-/// Whether the live line's boxes may have moved since its last commit: the two hooks below read
-/// layout (a forced layout when the commit wrote the DOM) only then, never on a commit that changed
-/// nothing drawn, as each streamed chunk does (its new `quietKey` and `heardKey`). They move when
-/// what the line draws changes (`drawn`: its words, time, counts and look, compared as effect deps
-/// are) or its node is new, both known in the commit itself; or when a box resizes with no commit
-/// of the line (the pane's width, a font, a theme's slot), which a ResizeObserver on the line and
-/// its boxes marks for the next commit. Read in layout effects only, after this hook's own.
+/// Whether the live line's boxes may have moved since its last commit: the hooks below read layout
+/// only then, never on a commit that changed nothing drawn, as each streamed chunk does. They move
+/// when what the line draws changes (`drawn`: words, time, counts, look, compared as effect deps)
+/// or its node is new, or when a box resizes with no commit (pane width, font, theme slot), which a
+/// ResizeObserver on the line and its boxes marks for the next commit. Read in layout effects only,
+/// after this hook's own.
 /// The line's boxes as last observed (`useLineMoved`): one ResizeObserver from `connect` to its
-/// cleanup, which disconnects it, and the boxes it watches, kept to the line's current ones.
+/// cleanup, watching the line's current boxes.
 class LineBoxes {
   /// Whether the last commit's `check` found the boxes may have moved. Read in layout effects only.
   moved = true;
@@ -322,9 +315,12 @@ class LineBoxes {
   private observer: ResizeObserver | undefined;
   private boxes = new Map<Element, string>();
   /// The words' box (`output.cv-thinking`) width as the observer last reported it: the width they
-  /// were last drawn at, kept when a new words box replaces it until that one's first report, read
-  /// with no forced layout (`useRollOutWidth`). Undefined until a first report.
+  /// were drawn at, kept across a new box until its first report, read with no forced layout
+  /// (`useRollOutWidth`). Undefined until a first report.
   wordsWidth: number | undefined;
+  /// The counts' left offsets as last laid out, read in the observer's callback (layout is clean
+  /// there) whenever a watched box reports (`useCountGlide`). Undefined until a first report.
+  countLefts: number[] | undefined;
 
   /// Whether a ResizeObserver reports the boxes: then `wordsWidth` is theirs and nothing reads layout.
   get observing(): boolean {
@@ -347,6 +343,7 @@ class LineBoxes {
         // A box's first report is its size when observed, already read in that commit.
         if (before !== undefined && before !== size) this.resized = true;
       }
+      if (this.node) this.countLefts = readLefts(this.node);
     });
     this.observer = observer;
     return () => {
@@ -354,12 +351,13 @@ class LineBoxes {
       if (this.observer === observer) this.observer = undefined;
       this.boxes = new Map();
       this.wordsWidth = undefined;
+      this.countLefts = undefined;
       // A remount (Strict Mode's second pass) reads and observes again.
       this.drawn = undefined;
     };
   }
 
-  /// This commit's check: sets `moved`, and observes the line's boxes again when what it draws changed.
+  /// This commit's check: sets `moved`, and re-observes the boxes when what the line draws changed.
   check(node: HTMLDivElement | undefined, drawn: readonly unknown[]) {
     const was = this.drawn;
     const changed =
@@ -374,8 +372,8 @@ class LineBoxes {
     if (changed) this.track(node);
   }
 
-  /// Observe the line, its direct boxes (whose sizes place the counts) and the words' own box; let go
-  /// of those gone. Only while connected: the observer's cleanup lets go of every box.
+  /// Observe the line, its direct boxes (whose sizes place the counts) and the words' box; release
+  /// those gone. Only while connected.
   private track(node: HTMLDivElement | undefined) {
     const observer = this.observer;
     if (!observer) return;
@@ -395,16 +393,14 @@ class LineBoxes {
   }
 }
 
-/// Whether the live line's boxes may have moved since its last commit: the two hooks below read
-/// layout (a forced layout when the commit wrote the DOM) only then, never on a commit that changed
-/// nothing drawn, as each streamed chunk does (its new `quietKey` and `heardKey`). They move when
-/// what the line draws changes (`drawn`: its words, time, counts and look, compared as effect deps
-/// are) or its node is new, both known in the commit itself; or when a box resizes with no commit
-/// of the line (the pane's width, a font, a theme's slot), which a ResizeObserver on the line and
-/// its boxes marks for the next commit. Read `moved` in layout effects only, after this hook's own.
+/// Whether the live line's boxes may have moved since its last commit: the hooks below read layout
+/// only then, never on a commit that changed nothing drawn, as each streamed chunk does. They move
+/// when what the line draws changes (`drawn`: words, time, counts, look, compared as effect deps)
+/// or its node is new, or when a box resizes with no commit (pane width, font, theme slot), which a
+/// ResizeObserver marks for the next commit. Read `moved` in layout effects only, after this hook's own.
 function useLineMoved(line: RefObject<HTMLDivElement | null>, drawn: readonly unknown[]): LineBoxes {
   const [boxes] = useState(() => new LineBoxes());
-  // One observer for the line's life, disconnected when it unmounts.
+  // One observer for the line's life, disconnected on unmount.
   useLayoutEffect(() => boxes.connect(), [boxes]);
   useLayoutEffect(() => {
     boxes.check(line.current ?? undefined, drawn);
@@ -412,15 +408,13 @@ function useLineMoved(line: RefObject<HTMLDivElement | null>, drawn: readonly un
   return boxes;
 }
 
-/// The old words roll out as they were drawn (review of cmux#41078): cut at the width the words had
-/// (ellipsis and all), their time and counts from where they sat, never the full words running their
-/// tail on past it, set on the roll's copies in the commit that makes them, before paint; refs only
-/// in the effect. The width is the words' box as the line's ResizeObserver last reported it
-/// (`LineBoxes.wordsWidth`), so no commit forces a layout to read it (Leo, 2026-11-26: "Why should non
-/// visible thing even affect the renderer thread anyways?"): the read here took 340 ms of forced
-/// style and layout in a traced replay under load, once per commit that moved the line, each tick
-/// of its time among them. With no observer (a page without one) it reads the box once a commit
-/// that moved it (`useLineMoved`), as before.
+/// Old words roll out as drawn (review of cmux#41078): cut at their width (ellipsis and all), time
+/// and counts where they sat, never the full words past it, set on the roll's copies in the commit
+/// that makes them, before paint. The width is the words' box as the ResizeObserver last reported
+/// it (`LineBoxes.wordsWidth`), so no commit forces a layout (Leo, 2026-11-26: "Why should non
+/// visible thing even affect the renderer thread anyways?"): the old read cost 340 ms of forced
+/// style and layout in a traced replay under load. Without an observer it reads the box once per
+/// commit that moved it (`useLineMoved`).
 function useRollOutWidth(line: RefObject<HTMLDivElement | null>, turns: number, moved: LineBoxes) {
   const drawn = useRef<{ turns: number; width?: number }>({ turns });
   useLayoutEffect(() => {
@@ -450,22 +444,25 @@ function useRollOutWidth(line: RefObject<HTMLDivElement | null>, turns: number, 
 }
 
 /// The line's counts glide to where their words leave them (Leo, 2026-11-11: "the animation system
-/// is so borked and unintegrated"): a count that moves sideways while the line does not roll (its
-/// time grows a digit, its words change width under one key) slides from where it was drawn on the
-/// arrival step, transform only, so it never jumps a frame. A roll moves it with the words instead
-/// (`useRoll`), and the gates that stop the roll stop this too.
+/// is so borked and unintegrated"): a count moving sideways without a roll (time grows a digit,
+/// words change width under one key) slides from where it was drawn, transform only, so it never
+/// jumps. A roll moves it with the words (`useRoll`); the roll's gates stop this too.
 function useCountGlide(line: RefObject<HTMLDivElement | null>, turns: number, moved: LineBoxes) {
   const drawn = useRef<{ turns: number; lefts: number[] }>({ turns, lefts: [] });
   useLayoutEffect(() => {
     const node = line.current;
     if (!node) return;
-    // Nothing drawn moved: the counts sit where they were read last, so none glides.
+    // Nothing drawn moved: the counts sit where last read, so none glides.
     if (turns === drawn.current.turns && !moved.moved) return;
-    const counts = [...node.querySelectorAll<HTMLElement>(":scope > .cv-worked__count")];
-    const lefts = counts.map((count) => count.offsetLeft);
-    const before = drawn.current;
+    // Observed, where counts were drawn is the observer's last report, and only a glide reads where
+    // they land: a roll or motion off reads no layout.
+    const reported = moved.observing ? moved.countLefts : undefined;
+    const before = reported ? { turns: drawn.current.turns, lefts: reported } : drawn.current;
+    const glides = before.turns === turns && motionAllowed(node) && countsMove(node);
+    const lefts = glides || !reported ? readLefts(node) : [];
     drawn.current = { turns, lefts };
-    if (before.turns !== turns || !motionAllowed(node) || !countsMove(node)) return;
+    if (!glides) return;
+    const counts = [...node.querySelectorAll<HTMLElement>(":scope > .cv-worked__count")];
     counts.forEach((count, index) => {
       const from = before.lefts[index];
       const dx = from === undefined ? 0 : from - lefts[index]!;
@@ -476,6 +473,11 @@ function useCountGlide(line: RefObject<HTMLDivElement | null>, turns: number, mo
       });
     });
   });
+}
+
+/// The live line's counts' left offsets, read from layout.
+function readLefts(node: HTMLDivElement): number[] {
+  return [...node.querySelectorAll<HTMLElement>(":scope > .cv-worked__count")].map((count) => count.offsetLeft);
 }
 
 /// The same gates as the roll (conversation.css `cv-roll-*`).
@@ -514,48 +516,6 @@ function arriveMs(node: Element): number {
 /// wait never reads as that long a think or call. All shimmer. While text streams (`quietKey` moves) the
 /// line stays where it is and reads "Writing": it never leaves and comes back mid-turn (Leo,
 /// 2026-11-04: "it appears and disappears????").
-/// The longest the dot's grow or shrink lasts, should it never end (motion off draws no animation).
-const SETTLE_MS = 400;
-
-/// True from the render the chat stops waiting on the person until the dot's shrink ends (`done`)
-/// or SETTLE_MS passes: the line draws the shrinking dot before its words for that long.
-function useAnswered(waiting: WaitingOn | undefined): [boolean, () => void] {
-  const [answered, setAnswered] = useState(false);
-  const was = useRef(waiting);
-  useLayoutEffect(() => {
-    const before = was.current;
-    was.current = waiting;
-    if (waiting || !before) {
-      setAnswered(false);
-      return;
-    }
-    setAnswered(true);
-    const timer = setTimeout(() => setAnswered(false), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return [answered, () => setAnswered(false)];
-}
-
-/// True from the render the chat starts waiting on the person, under a line already drawn, until the
-/// dot's grow ends (`done`) or SETTLE_MS passes. A line that mounts waiting (a chat opened mid-ask)
-/// draws the dot still: only an ask that opens while the person watches grows in.
-function useAsked(waiting: WaitingOn | undefined): [boolean, () => void] {
-  const [asked, setAsked] = useState(false);
-  const was = useRef(waiting);
-  useLayoutEffect(() => {
-    const before = was.current;
-    was.current = waiting;
-    if (!waiting || before) {
-      setAsked(false);
-      return;
-    }
-    setAsked(true);
-    const timer = setTimeout(() => setAsked(false), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return [asked, () => setAsked(false)];
-}
-
 /// The words inside the live line's `<output>`. The thinking indicator is a theme slot
 /// (schemas/theme/slots.json `chat.thinkingIndicator`); a named step is the line's own. While the slot
 /// draws cmux's default variant, both are ONE `LiveShimmer` here, so the shimmer band is one element
@@ -574,9 +534,7 @@ function LiveWords({
   return <LiveShimmer label={indicator.label} verbs={decorative ? indicator.verbs : undefined} lead={lead} />;
 }
 
-/// The one shimmer every status in the live spot draws with (conversation.css `.cv-thinking.is-shimmer`):
-/// "Thinking", a step, "Sending message to …", "Waiting", "Writing", a compaction, a retry and a wait
-/// on the person alike.
+/// The one shimmer every status in the live spot draws with (conversation.css `.cv-thinking.is-shimmer`): thinking, steps, sending, waiting, writing, compaction, retry.
 export const SHIMMER_CLASS = "is-shimmer";
 
 function ThinkingLine({
@@ -604,6 +562,7 @@ function ThinkingLine({
   waitAt,
   turnTotal = false,
   untimed = false,
+  headed = false,
   verbKey,
   quietKey,
   quietAt,
@@ -614,40 +573,32 @@ function ThinkingLine({
   pulse,
   glyphTrigger = starting ? "turnStart" : "thinking",
 }: {
-  /// The prompt waits for its agent to start (harnessSwitch.ts): the start look's arm draws it.
+  /// The prompt waits for its agent to start (harnessSwitch.ts).
   starting?: boolean;
   since?: number;
   now?: () => number;
   doing?: string;
-  /// The live line draws a look's working dots before its words (thinkingLook.ts `jumpButton: "dots"`).
+  /// The live line draws working dots before its words (thinkingLook.ts `jumpButton: "dots"`).
   activityDots?: boolean;
   doingAt?: number;
   doingShell?: boolean;
-  /// The call in flight sends a message to `sendTo` (the sub-session `sendSession`, by its name
-  /// once the list has it): "Sending message to tests".
+  /// The call in flight sends a message to `sendTo` (sub-session `sendSession`, by name once listed): "Sending message to tests".
   sendTo?: string;
   sendSession?: string;
   draft?: boolean;
-  /// `doing` is a finished step ("Ran grep …"). The transcript's live line no longer holds one
-  /// (turns.ts `codexLiveTurn` reads "Thinking" the moment a call completes); a host may still.
+  /// `doing` is a finished step ("Ran grep …"). The transcript's live line no longer holds one (turns.ts `codexLiveTurn`); a host may.
   done?: boolean;
-  /// The id of the call `doing` names (turns.ts `codexLiveTurn`): while it stays the same, its words
-  /// change in place ("Writing a file", "Writing gen.py", "Wrote gen.py"), one row from pending to
-  /// done; only the next call rolls in (oneRowPerCall.experiment.ts).
+  /// The id of the call `doing` names (turns.ts `codexLiveTurn`): while unchanged, its words change in place ("Writing gen.py", "Wrote gen.py"); only the next call rolls in (oneRowPerCall.experiment.ts).
   call?: string;
-  /// How long that finished step took: the time beside it with `turnTotal`.
+  /// How long that finished step took: shown beside it with `turnTotal`.
   doneMs?: number;
-  /// With no call named: the agent waits on `liveAgents` foreground subagents, or writes its reply
-  /// (turns.ts `codexLiveTurn`), or compacts the conversation (`compacting`: `liveCompaction`
-  /// running, timed from `doingAt`). Otherwise it reads "Thinking".
+  /// With no call named: waiting on `liveAgents` foreground subagents, writing a reply (turns.ts `codexLiveTurn`), or compacting (`liveCompaction` running, timed from `doingAt`). Otherwise "Thinking".
   liveState?: "subagents" | "writing" | "compacting";
   liveAgents?: number;
-  /// The subagents' names (turns.ts `foregroundAgentNames`): "Waiting on subagent Explore auth".
+  /// The subagents' names (turns.ts `foregroundAgentNames`).
   liveAgentNames?: readonly string[];
   liveCompaction?: AcpmuxCompaction;
-  /// "Thinking" past the first step: when this stretch of thinking began (turns.ts `liveClock`), the
-  /// time beside the word ticking from it; and when the turn last heard anything (`heardAt`, and
-  /// `heardKey`, which changes with every event), after which SILENT_MS of nothing reads "Waiting".
+  /// "Thinking" past the first step: when this stretch began (turns.ts `liveClock`), and when the turn last heard anything (`heardAt`; `heardKey` changes every event); SILENT_MS of nothing reads "Waiting".
   phaseAt?: number;
   heardAt?: number;
   heardKey?: string;
@@ -655,60 +606,48 @@ function ThinkingLine({
   /// bare "Waiting" (Leo, 2026-11-22: "everything that goes in there write more detailed things than
   /// just waiting").
   liveWait?: LiveWait;
-  /// "Waiting on N subagents": when that wait began (turns.ts `codexLiveTurn`), the time beside the
-  /// words ticking from it, or from when the line itself turned to the wait, whichever is later.
+  /// "Waiting on N subagents": when that wait began (turns.ts `codexLiveTurn`); the time ticks from it or from when the line turned to the wait, whichever is later.
   waitAt?: number;
-  /// Past the turn's first step the clock reads as the turn's whole time ("2s · 4m"), after the
-  /// finished step's own time when it has one, so no wait reads as that long a think or call.
+  /// Past the first step the clock reads as the turn's whole time ("2s · 4m"), after the finished step's own time if any.
   turnTotal?: boolean;
   untimed?: boolean;
-  /// The turn's prompt id, used to keep one playful verb for the whole turn when Rotate is on.
+  /// Under a running turn's "Working for" header (turns.ts): the header says what the chat waits on.
+  headed?: boolean;
+  /// The turn's prompt id: keeps one playful verb per turn when Rotate is on.
   verbKey?: string;
   quietKey?: string;
-  /// When the reply `quietKey` names was written (turns.ts `codexLiveTurn`): a reply already
-  /// still past WRITING_MS when the line mounts reads "Thinking" at once.
+  /// When the reply `quietKey` names was written (turns.ts `codexLiveTurn`): one already quiet past WRITING_MS at mount reads "Thinking".
   quietAt?: number;
   /// The turn's last row (conversation/turns.ts): as tall as the footer that replaces it.
   below?: boolean;
-  /// The call in flight is a command: the line offers ⌃B, as the command's own row does
-  /// (BackgroundHint.tsx), since the row is not drawn while it runs.
+  /// The call in flight is a command: the line offers ⌃B, since its own row (BackgroundHint.tsx) is not drawn while it runs.
   command?: boolean;
-  /// The harness retries a failed model request (acpmux `turn_retrying`): the line says that
-  /// (`retryParts`), a model out of reach once it has lasted the shared bound (`retryShown`).
+  /// The harness retries a failed model request (acpmux `turn_retrying`): the line says so (`retryParts`) after acpmux's bound (`retryQuietMs`).
   retry?: AcpmuxTurnRetry;
-  /// When the retries began (the line's `retryAt`, conversation/turns.ts `withRetry`): the bound
-  /// counts from then; without it, from when the line first saw the retry.
+  /// When the retries began (`retryAt`, conversation/turns.ts `withRetry`): the bound counts from then, else from the line's first sight of the retry.
   retryAt?: number;
-  /// The transcript's live line hears its chunks and events here without a draw (liveLinePulse.ts).
+  /// The live line hears chunks and events here without a draw (liveLinePulse.ts).
   pulse?: LiveLinePulse;
-  /// What a look's thinking glyph plays (thinkingGlyphModel.ts `glyphTrigger`, from the row's activity).
+  /// What a look's thinking glyph plays (thinkingGlyphModel.ts `glyphTrigger`).
   glyphTrigger?: string;
 } = {}) {
   const t = useT();
   const thinkingGlyph = useThinkingLook().glyph;
   const waiting = useContext(WaitingOnContext);
+  const reconnecting = useContext(LiveReconnectingContext);
   const { jumpButton } = useThinkingLook();
-  const [answered, settled] = useAnswered(waiting);
-  const [asked, grown] = useAsked(waiting);
-  const startLook = starting && !waiting ? experimentArm(agentStartLook) : "thinking";
-  // A reply that paused only a moment is still being written; one silent for longer is the agent
-  // thinking before its next step, which reads "Thinking" (Leo, 2026-11-03).
+  const startLook = starting && !waiting && !reconnecting ? experimentArm(agentStartLook) : "thinking";
+  // A reply paused only a moment is still being written; one silent longer is the agent thinking, reading "Thinking" (Leo, 2026-11-03).
   const stillWriting = !useQuiet(liveState === "writing" ? quietKey : undefined, WRITING_MS, quietAt, now, pulse);
-  // Once the reply has stopped, nothing the agent does is timed until its next step: the line says
-  // "Thinking" with no clock or token count, which until the turn's end ticked on under the reply as if
-  // the agent still worked (Leo, 2026-11-12: "the thinking timer is overstaying its welome after you
-  // just replied!"). The next call, thought or reply brings the turn's clock back.
+  // Once the reply stops, nothing is timed until the next step: "Thinking" with no clock or tokens (Leo, 2026-11-12: "the thinking timer is overstaying its welome after you
+  // just replied!"). The next call, thought or reply restores the clock.
   const replied = liveState === "writing" && !stillWriting;
-  // The turn's time, from the prompt, whatever the line names: it keeps counting across steps and
-  // never starts again at a call (Leo, 2026-11-01: "it should just keep going").
+  // The turn's time runs from the prompt across steps, never restarting at a call (Leo, 2026-11-01: "it should just keep going").
   const from = untimed || replied ? undefined : since;
-  const timed = !waiting && from !== undefined;
-  // The clock also runs on a line with no time of its own (the turn's clock over the work,
-  // liveTurnClock.experiment.ts `top`) while it could fall silent, so it can say "Waiting".
-  const listening = !waiting && turnTotal && heardAt !== undefined && doing === undefined;
+  const timed = !waiting && !reconnecting && from !== undefined;
+  // The clock also runs on a line with no time of its own (liveTurnClock.experiment.ts `top`) so it can say "Waiting".
+  const listening = !waiting && !reconnecting && turnTotal && heardAt !== undefined && doing === undefined;
   const time = useTicking(timed || listening, now);
-  // The countdown to the harness's next try ticks each second while a deadline is announced.
-  const retryNow = useTicking(retry?.retryAt !== undefined, now);
   const statusVerbConfig = useStatusVerbConfig();
   const thinkingVerbs = useContext(ThinkingVerbsContext);
   const verbs = useMemo(
@@ -718,18 +657,15 @@ function ThinkingLine({
   const sendName = useSubsessionInfo(sendSession)?.name ?? sendTo;
   const waitsOnAgents = liveState === "subagents" && liveAgents > 0;
   const writing = liveState === "writing" && stillWriting;
-  // A compaction says so with its own clock: no model thinks or writes then, so never "Thinking"
-  // and no token count (Leo, 2026-11-07: "You're not thinking during this time. So it shouldn't be
-  // labeled as thinking"). The look's arm sets its clock (compactingLine.experiment.ts).
+  // A compaction has its own clock, never "Thinking" or a token count (Leo, 2026-11-07: "You're not thinking during this time. So it shouldn't be
+  // labeled as thinking"). The look's arm sets it (compactingLine.experiment.ts).
   const compacting = doing === undefined && liveState === "compacting";
   const compactLook = compacting ? experimentArm(compactingLine) : undefined;
   const elapsedMs = timed ? Math.max(0, time - from) : 0;
   const turnVerb = thinkingVerb(thinkingVerbs, verbKey);
-  // The line's state is the live one, read on the page's clock each second, never the last event's
-  // kind: a turn past its first step that has heard nothing for SILENT_MS is not seen thinking, so
-  // it says "Waiting" with the time since it last heard, never a stale "Thinking 683ms" (Leo,
+  // State is read live on the page's clock each second, not from the last event's kind: a turn past its first step silent for SILENT_MS says "Waiting" with time since last heard, never a stale "Thinking 683ms" (Leo,
   // 2026-11-12: "the whatever ms gets stuck and becomes false really quickly.... or else gets
-  // stale?"). It last heard at the rows' latest dated moment, or when a new event reached the line.
+  // stale?"). Last heard is the rows' latest dated moment or when a new event reached the line.
   const heardChanged = useChangedAt(
     heardKey,
     now,
@@ -739,10 +675,9 @@ function ThinkingLine({
   const heard = heardAt === undefined ? undefined : Math.max(heardAt, heardChanged ?? heardAt, heardPulse ?? heardAt);
   const thinkingNow = doing === undefined && !waitsOnAgents && !writing && !compacting;
   const silent = thinkingNow && listening && heard !== undefined && time - heard >= SILENT_MS;
-  // How long it has heard nothing: the one time on a waiting line, whichever clock the turn shows.
+  // How long it has heard nothing: the one time on a waiting line.
   const silentFor = silent && heard !== undefined ? formatDuration(Math.max(0, time - heard)) : undefined;
-  // This stretch of thinking began when the turn's rows say (`phaseAt`), or later, when the line
-  // itself turned to Thinking (a reply gone quiet, a silence that ended).
+  // This stretch of thinking began when the rows say (`phaseAt`), or later when the line itself turned to Thinking.
   const stateChanged = useChangedAt(
     silent ? "waiting" : thinkingNow ? "thinking" : waitsOnAgents ? "subagents" : "other",
     now,
@@ -770,6 +705,9 @@ function ThinkingLine({
           ? waitingLabel(t, liveWait)
           : (turnVerb ??
             (statusVerbConfig.mode === "custom" ? statusVerbAt(elapsedMs, { mode: "custom", verbs }) : t("thinking")));
+  // A subagent wait needs no words (Leo, 2026-11-23: ""running"
+  // doesn't need text. it can usually just be. you can put symbols for state."): the line draws the mark and count (summary/LiveCount.tsx); words stay for hover and VoiceOver.
+  const agentsMark = doing === undefined && !compacting && waitsOnAgents;
   const label =
     doing === undefined
       ? idleLabel
@@ -787,11 +725,10 @@ function ThinkingLine({
                 : idleLabel
           : doing;
   const lead = doing === undefined ? undefined : liveLead(label, verbLeads(t), !doingShell && sendName === undefined);
-  // "Can't reach the model" waits out the shared bound; until then the line reads as it did.
-  const unreachableLasting = useConnectionQuietFrom(retry !== undefined && !retryBusy(retry), retryAt, now);
-  const retrying = retryShown(retry, unreachableLasting);
-  // A retry or a start look draws other words in place of the line: coming back rolls nothing.
-  const away = waiting !== undefined || retrying || startLook !== "thinking";
+  // A retry shows once it has lasted acpmux's bound (`retryQuietMs`); until then the line is unchanged.
+  const retrying = useConnectionQuietFrom(retry !== undefined, retryAt, now, retry && retryQuietMs(retry));
+  // A retry, reconnect or start look replaces the line's words: coming back rolls nothing.
+  const away = waiting !== undefined || reconnecting !== undefined || retrying || startLook !== "thinking";
   const sameCall = call !== undefined && doing !== undefined && experimentArm(oneRowPerCall) === "morph";
   const turnTime = timed ? formatDuration(Math.max(0, time - from)) : undefined;
   // Past the first step a finished step's own time stands beside the label, and the turn's clock
@@ -802,9 +739,8 @@ function ThinkingLine({
   // "same here it's annoying to look at"). The turn's clock stays its own element (`cv-worked__time`)
   // that keeps ticking from the prompt.
   const total = turnTotal && turnTime !== undefined;
-  // What stands beside the label then, never a clock that starts again at a call (Leo, 2026-11-01:
-  // "it should just keep going"): a finished step's own start to end, the time since this stretch of thinking began, or since a
-  // silent turn last heard anything ("Waiting 12s").
+  // Beside the label, never a clock restarting at a call (Leo, 2026-11-01:
+  // "it should just keep going"): a finished step's start to end, time since this thinking began, or since a silent turn last heard ("Waiting 12s").
   const compactMs = compacting && timed && doingAt !== undefined ? Math.max(0, time - doingAt) : undefined;
   const ownMs = compacting
     ? compactLook === "turn"
@@ -828,9 +764,7 @@ function ThinkingLine({
       : done
         ? doneMs
         : undefined;
-  // A finished step's time under a second says its milliseconds, as the step's own row does
-  // ("856ms"), never "0s"; a live clock ticks in whole seconds, like the turn's beside it.
-  // Two bare durations never stand side by side: each is named, "step 3s · turn 21s" (Leo's capture,
+  // A finished step under a second shows milliseconds like its row ("856ms"), never "0s"; live clocks tick in whole seconds. Two bare durations are named: "step 3s · turn 21s" (Leo's capture,
   // 2026-11-07, of "python3 - <<'EOF' 3s · 21s · 549 tokens"; liveLineTimes.experiment.ts).
   const timesLook = experimentArm(liveLineTimes);
   const ownTime =
@@ -839,8 +773,7 @@ function ThinkingLine({
         ? formatDuration(ownMs)
         : spanDuration(t, ownMs)
       : undefined;
-  // Only a finished step's time is named "step": the thinking time beside "Thinking" (or a
-  // compaction's clock beside its words) already reads as that word's.
+  // Only a finished step's time is named "step"; thinking and compaction clocks already read as theirs.
   const own =
     ownTime && timesLook === "labelled" && doing !== undefined ? t("turn.live.stepTime", { time: ownTime }) : ownTime;
   // "Thinking" with no own time stands beside the turn's clock alone, unnamed: "Thinking 1m 24s", never
@@ -849,7 +782,7 @@ function ThinkingLine({
   const turnClock =
     own && turnTime && timesLook === "labelled" ? t("turn.live.turnTime", { time: turnTime }) : turnTime;
   const turnTitle = own && turnTime && timesLook === "hover" ? t("turn.live.turnTime", { time: turnTime }) : undefined;
-  // The compaction's own clock alone (`own` arm), never the turn's: the turn did not think that long.
+  // The compaction's own clock alone (`own` arm), never the turn's.
   const elapsed = compacting
     ? compactLook === "own" && compactMs !== undefined
       ? formatDuration(compactMs)
@@ -859,36 +792,42 @@ function ThinkingLine({
     : silentFor !== undefined && own === undefined
       ? silentFor
       : waitsOnAgents && own === undefined && ownMs !== undefined
-        ? // One clock (the `turn` look): beside "Waiting on 1 subagent" it is the wait's, never the
-          // turn's, which read 7m 39s for a two-minute wait (Leo, 2026-11-20).
+        ? // One clock (the `turn` look): beside "Waiting on 1 subagent" it is the wait's, not the turn's, which read 7m 39s for a two-minute wait (Leo, 2026-11-20).
           formatDuration(ownMs)
         : (own ?? turnTime);
-  // What follows the time (the page a background command serves); the tray counts the running work.
+  // What follows the time; the tray counts the running work.
   const counts = useContext(WorkingCountsContext);
-  // The chat's dot signature (appearance.agentSignature): undefined, and never asked for, while off.
+  // The turn's tokens after its time when the look asks (liveLineTokens.ts): one count ("47.4K tokens") or output and input apart. Never on a wait.
+  const tokensLook = useLiveLineTokens();
+  const language = usePaneLanguage();
+  const liveTokens = tokensLook !== "off" && !waiting && counts?.tokens ? counts.tokens : undefined;
+  const liveSplit = tokensLook === "split" && liveTokens !== undefined ? counts?.split : undefined;
+  // The chat's dot signature (appearance.agentSignature): undefined while off.
   const signature = useAgentSignature();
   const parts = counts && !waiting ? workingParts(counts) : [];
-  // What follows the words, as text: their time, the turn's clock and counts, for the old line's copy
-  // to roll out with them (`useRoll`).
+  // What follows the words, as text, for the old line's copy to roll out with them (`useRoll`).
   const tail = [
     elapsed,
     own && !waiting && timesLook !== "hover" ? turnClock : undefined,
+    liveTokens !== undefined ? workingTokens(t, language, liveTokens) : undefined,
     ...parts.map((part) => part.label),
   ]
     .filter(Boolean)
     .join(" · ");
-  const roll = useRoll(away ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label, label, lead, tail);
+  // The mark appears and disappears at once, never rolls: Leo wants the swap-in gone (2026-11-23, on "running a command").
+  const roll = useRoll(
+    away || agentsMark ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label,
+    label,
+    lead,
+    tail,
+  );
   const lineRef = useRef<HTMLDivElement>(null);
-  // Every status in this spot shimmers as "Thinking" does, a wait and each compaction look too: one
-  // look for the live spot, no plain or white special case (Leo, 2026-11-22: "the "waiting" also
+  // Every status here shimmers like "Thinking", waits and compaction looks too, no white special case (Leo, 2026-11-22: "the "waiting" also
   // shouldnt be special cased as white. all in the "thinking" spot should glimmer like that").
-  // Everything the line draws that sizes or places its words and counts; a streamed chunk changes
-  // none of it (its `quietKey` and `heardKey` only time the line).
+  // Below: everything that sizes or places the line's words; a streamed chunk changes none of it (`quietKey`, `heardKey` only time it).
   const moved = useLineMoved(lineRef, [
     below,
     waiting,
-    asked,
-    answered,
     decorative,
     compacting,
     label,
@@ -899,18 +838,39 @@ function ThinkingLine({
     own,
     turnClock,
     timesLook,
+    liveTokens,
+    liveSplit?.output,
     tail,
     roll.out?.tail,
     command && !done && doing !== undefined ? doingAt : undefined,
   ]);
   useRollOutWidth(lineRef, roll.turns, moved);
   useCountGlide(lineRef, roll.turns, moved);
-  // The question card already asks for an answer above the composer.
-  if (waiting === "question") return null;
-  // A model the harness cannot reach: said calmly in the line's own box, so nothing moves when it
-  // starts or ends (Leo, 2026-11-03). What the chat waits on the person for still comes first.
+  // The question card already asks above the composer. Under a "Working for" header (`headed`, turns.ts) that already says what the chat waits on (WorkingFor.tsx), so the line omits it (Lucas,
+  // 2026-11-28). With no header the line keeps the words. "Reconnecting…" likewise: the header says it (WorkingFor.tsx), so the line under it stays out.
+  if (waiting === "question" || ((waiting || reconnecting) && headed)) return null;
+  // The pane is not live-attached to the machine (kept mid-turn tail awaiting attach or a dropped
+  // link): say "Reconnecting…" in the same box instead of ticking a fake "Waiting on the model"
+  // timer. Waiting on the person still comes first.
+  if (reconnecting && !waiting) {
+    return (
+      <div
+        className={`cv-worked cv-worked--live${below ? " is-below" : ""}`}
+        data-find-skip
+        data-lead-slot
+        data-reconnecting=""
+      >
+        <output className={`cv-thinking ${SHIMMER_CLASS}`}>
+          <span className="cv-shimmer__row">
+            <LiveShimmer label={reconnecting} />
+          </span>
+        </output>
+      </div>
+    );
+  }
+  // An unreachable model: one calm line in the line's own box so nothing moves when it starts or ends (Leo, 2026-11-03), unchanged between retries; failure, count and raw error are its tooltip (`retryParts`). Waiting on the person still comes first.
   if (retry && !waiting && retrying) {
-    const parts = retryParts(t, retry, retryNow);
+    const parts = retryParts(t, retry);
     return (
       <div
         className={`cv-worked cv-worked--live${below ? " is-below" : ""}`}
@@ -924,28 +884,6 @@ function ThinkingLine({
             <LiveShimmer label={parts.label} />
           </span>
         </output>
-        <span className="cv-worked__count">
-          <span className="cv-worked__sep" aria-hidden="true">
-            ·
-          </span>
-          {parts.count}
-        </span>
-        {parts.countdown && (
-          <span className="cv-worked__count" data-retry-countdown="">
-            <span className="cv-worked__sep" aria-hidden="true">
-              ·
-            </span>
-            {parts.countdown}
-          </span>
-        )}
-        {parts.error && (
-          <span className="cv-worked__count cv-retrying__error">
-            <span className="cv-worked__sep" aria-hidden="true">
-              ·
-            </span>
-            <span className="cv-retrying__words">{parts.error}</span>
-          </span>
-        )}
       </div>
     );
   }
@@ -960,39 +898,24 @@ function ThinkingLine({
       </div>
     );
   return (
-    // `cv-worked--live`: its words start on the icon column, with no icon slot (conversation.css).
+    // `cv-worked--live`: words start on the icon column, no icon slot (conversation.css).
     <div
       ref={lineRef}
       className={`cv-worked cv-worked--live${below ? " is-below" : ""}`}
       data-find-skip
       data-compacting={compacting && !waiting ? "" : undefined}
-      // The line's tail rolls in with its words (conversation.css `cv-roll-*`), through the shared
-      // text roll's faded edges and on its clock (ui/motion/TextRoll.tsx, motion.css `data-text-roll`).
+      // The tail rolls with the words (conversation.css `cv-roll-*`) via the shared text roll (ui/motion/TextRoll.tsx, motion.css `data-text-roll`).
       data-roll={waiting || roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
       data-text-roll-host=""
       data-text-roll={waiting || roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
     >
       {waiting ? (
-        <output className={`cv-thinking ${SHIMMER_CLASS} cv-waiting`} data-waiting={waiting}>
-          <span
-            className={`cv-needs-input-glyph${asked ? " is-asked" : ""}`}
-            aria-hidden="true"
-            onAnimationEnd={asked ? grown : undefined}
-          />
-          <span className="cv-waiting__pill">
-            <span className="cv-shimmer__row">
-              <LiveShimmer label={t(WAITING_LABEL[waiting])} />
-            </span>
-          </span>
-        </output>
+        <WaitingWords waiting={waiting} />
       ) : (
         <span className="cv-shimmer__row">
           {/* A look's thinking dots before the words (thinkingLook.ts `glyph`, unset by default). */}
           {thinkingGlyph && <ThinkingGlyph className="cv-thinking-glyph" doc={thinkingGlyph} trigger={glyphTrigger} />}
-          {activityDots && jumpButton === "dots" && !done && !answered && <JumpDots inline />}
-          {answered && (
-            <span className="cv-needs-input-glyph is-answered" aria-hidden="true" onAnimationEnd={settled} />
-          )}
+          {activityDots && jumpButton === "dots" && !done && <JumpDots inline />}
           {/* The words before, rolling out above: drawn from attributes, so no reader, Find or copy
               meets them twice (conversation.css `cv-roll-out`); keyed by the change, so each rolls. */}
           {roll.out && (
@@ -1008,7 +931,7 @@ function ThinkingLine({
             />
           )}
           {roll.out?.tail && (
-            // The old line's time and counts, from where they sat after its words (their drawn width).
+            // The old line's time and counts, placed after its words' drawn width.
             <span
               key={`tail-${roll.turns}`}
               className="cv-roll-out__tail"
@@ -1024,14 +947,18 @@ function ThinkingLine({
             aria-label={decorative ? t("thinking") : undefined}
             aria-live={decorative ? "off" : undefined}
           >
-            <LiveWords
-              decorative={decorative}
-              label={label}
-              lead={lead}
-              verbs={verbs}
-              elapsed={elapsed}
-              elapsedMs={elapsedMs}
-            />
+            {agentsMark ? (
+              <LiveCount n={liveAgents} label={label} />
+            ) : (
+              <LiveWords
+                decorative={decorative}
+                label={label}
+                lead={lead}
+                verbs={verbs}
+                elapsed={elapsed}
+                elapsedMs={elapsedMs}
+              />
+            )}
           </output>
           {elapsed && (
             // tooltip-allow: a time; the tooltip is the one place the whole turn's time shows.
@@ -1050,6 +977,14 @@ function ThinkingLine({
             ·
           </span>
           <span className="cv-worked__time">{turnClock}</span>
+        </span>
+      )}
+      {liveTokens !== undefined && (
+        <span className="cv-worked__count cv-worked__live-tokens">
+          <span className="cv-worked__sep" aria-hidden="true">
+            ·
+          </span>
+          <TurnTokens total={liveTokens} split={liveSplit} />
         </span>
       )}
       {parts.map((part) => (

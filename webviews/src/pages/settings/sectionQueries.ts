@@ -3,7 +3,8 @@
 // link reads them ahead of the click, and the card that draws them (useQuery with the same
 // options) finds them in the cache: no card mounts empty and fills in a frame later.
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
-import { categoryById } from "./categories";
+import { categoryById, type CategoryCard } from "./categories";
+import { PHASE1_CARDS, PHASE1_PAGES, type Phase1LeadWidget } from "./phase1Overhaul";
 import { resolveSettingsLink } from "./settingsLinks";
 import type {
   AgentsState,
@@ -221,32 +222,54 @@ export function keysQuery(store: SettingsStore) {
   });
 }
 
-/** The section a route shows: where the link resolves (settingsLinks.ts): the focused key's home,
- * else the path's category, card, row or connection. */
+/** The old CLI login anchors include bare names that the Settings link registry cannot resolve. */
+export function modelConnectionFocus(focus: string | undefined | null): string | null {
+  return focus === "claude-login" ||
+    focus === "codex-login" ||
+    focus === "gemini-login" ||
+    focus === "antigravity-login"
+    ? `models.connection.${focus}`
+    : null;
+}
+
+/** The focused key's home, else the path's category, card, row or connection. */
 export function routeSection(section: string | undefined, focus: string | undefined | null): string {
+  if (modelConnectionFocus(focus)) return "models";
   return resolveSettingsLink(section, focus).section;
 }
 
 /** One read a section draws from: its query options, and whether a stale copy refreshes. */
-export type SectionRead = { options: { queryKey: readonly unknown[] }; revalidate: boolean };
+export type SectionRead = {
+  options: { queryKey: readonly unknown[] };
+  revalidate: boolean;
+  paintWhileLoading?: boolean;
+};
 
 /** Every read `section` draws from; empty for a section with only schema rows. */
 export function sectionReads(store: SettingsStore, section: string): SectionRead[] {
   const category = categoryById(section);
-  const cards = new Set([...category.lead, ...category.trail]);
+  const phase1 = PHASE1_CARDS[category.id];
+  const cards = new Set([...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)]);
+  const actions = phase1 ? phase1.actions : category.actions;
   const reads: SectionRead[] = [];
   // The store's own keys (theme colors, accounts, harnesses) read through its query defaults and
   // stay fresh until the host pushes a change; the per-section host reads refresh when stale.
-  for (const id of category.actions) reads.push({ options: sectionActionsQuery(store, id), revalidate: true });
+  for (const id of actions) reads.push({ options: sectionActionsQuery(store, id), revalidate: true });
   if (cards.has("themeStudio")) reads.push({ options: { queryKey: settingsKeys.themeColors }, revalidate: false });
-  if (cards.has("accounts") || cards.has("integrationsHub"))
+  if (cards.has("accounts") || cards.has("integrationsHub") || cards.has("models"))
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
-  if (cards.has("harnesses")) reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
-  if (cards.has("models") || cards.has("cloudModels"))
-    reads.push({ options: { queryKey: settingsKeys.models }, revalidate: false });
+  if (cards.has("harnesses") || cards.has("models"))
+    reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
+  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
+    reads.push({
+      options: { queryKey: settingsKeys.models },
+      revalidate: false,
+      paintWhileLoading: true,
+    });
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });
-  if (cards.has("archivedWorkspaces")) reads.push({ options: archivedQuery(store), revalidate: true });
+  if (cards.has("archivedWorkspaces") || category.id === "general")
+    reads.push({ options: archivedQuery(store), revalidate: true, paintWhileLoading: category.id === "general" });
   if (cards.has("customizeLibrary") || cards.has("customizeChecklist"))
     reads.push({ options: libraryQuery(store), revalidate: true });
   if (cards.has("looksGallery")) reads.push({ options: looksQuery(store), revalidate: true });
@@ -267,18 +290,34 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   return reads;
 }
 
+const LEAD_WIDGET_CARD: Readonly<Partial<Record<Phase1LeadWidget, CategoryCard>>> = {
+  updateHero: "appUpdate",
+  textSize: "textSize",
+};
+
+/** Every lazy card module `section` renders (lead, trail, and embedded Phase 1 lead widgets). */
+export function sectionCards(section: string): CategoryCard[] {
+  const category = categoryById(section);
+  const phase1 = PHASE1_CARDS[category.id];
+  const cards: CategoryCard[] = phase1 ? [...phase1.lead, ...phase1.trail] : [...category.lead, ...category.trail];
+  for (const spec of PHASE1_PAGES[category.id] ?? []) {
+    const widgetCard = spec.leadWidget ? LEAD_WIDGET_CARD[spec.leadWidget] : undefined;
+    if (widgetCard && !cards.includes(widgetCard)) cards.push(widgetCard);
+  }
+  return cards;
+}
+
 /**
  * Ensures `section`'s cards' code is loaded and every read it draws from is in the cache: cached data answers at once (a stale
  * one refreshes in the background), a missing one is read. Never rejects: a failed read shows as
  * its card's own empty state, never as a route error.
  */
 export async function ensureSection(queryClient: QueryClient, store: SettingsStore, section: string): Promise<void> {
-  const category = categoryById(section);
   await Promise.all([
-    // The section's cards' code: each card is its own chunk (components/cardModules.tsx).
-    loadCards([...category.lead, ...category.trail]),
-    ...sectionReads(store, section).map(({ options, revalidate }) =>
-      queryClient.ensureQueryData({ ...options, revalidateIfStale: revalidate }).catch(() => undefined),
-    ),
+    loadCards(sectionCards(section)),
+    ...sectionReads(store, section).map(({ options, revalidate, paintWhileLoading }) => {
+      const read = queryClient.ensureQueryData({ ...options, revalidateIfStale: revalidate }).catch(() => undefined);
+      if (!paintWhileLoading) return read;
+    }),
   ]);
 }

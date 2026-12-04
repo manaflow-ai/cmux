@@ -41,8 +41,10 @@ const SECONDS_PER_DAY: u64 = 86_400;
 /// This daemon's advertised list, grown with tokens of the same shape until
 /// it is at least `bytes` long as JSON.
 fn capabilities_of_at_least(bytes: usize) -> Value {
-    let mut names: Vec<String> =
-        crate::server::static_capabilities().into_iter().map(str::to_owned).collect();
+    let mut names: Vec<String> = (crate::server_hooks::server_hooks().static_capabilities)()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let mut index = 0;
     while serde_json::to_string(&names).unwrap().len() < bytes {
         names.push(format!("disk-budget-probe-{index}-v1"));

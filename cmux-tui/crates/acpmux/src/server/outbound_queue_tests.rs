@@ -1,10 +1,11 @@
+#![cfg(acpmux_tests_server)]
 //! The byte-bounded outbound queue (`outbound.rs`): nothing dropped from the middle, a reader
 //! past its bound disconnected with a typed reason, and replies counted like every other line.
 
 use super::Message;
 use super::outbound::{
     BULK_WINDOW, COALESCE_FROM, Lane, Limits, OUTBOUND_BYTE_BOUND, OVERRUNS, ROW_BYTE_BOUND, Row,
-    TOTAL_OVERRUNS, start_bounded, start_limited, start_rows_bounded,
+    STALLED_SHARE, TOTAL_OVERRUNS, start_bounded, start_limited, start_rows_bounded,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -210,6 +211,42 @@ async fn past_the_daemon_wide_bound_a_reader_over_its_fair_share_is_disconnected
     assert!(!small.is_closed());
 }
 
+/// Duress bigchat leg, 2026-11-29: a hundred never-read readers each under the fair share held
+/// 214 MB together, and the daemon waited in its memory.high throttle. Past the total bound a
+/// stalled reader keeps only `STALLED_SHARE`; under it, the same reader keeps its fair share.
+#[tokio::test]
+async fn past_the_total_bound_a_stalled_reader_keeps_only_the_stalled_share() {
+    const OWN: usize = 4 << 20;
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let pool = own_pool();
+    let limits = |total_bound| Limits {
+        pool,
+        total_bound,
+        fair_share: 2 << 20,
+        reader_stall: Duration::ZERO,
+    };
+    let fill = |q: &std::sync::Arc<super::outbound::Outbound>, upto: usize| {
+        let mut n = 0;
+        while n * 200 < upto && q.push(note(n)) {
+            n += 1;
+        }
+        n * 200
+    };
+    // Under the total bound: a stalled reader past the stalled share is still served.
+    let (t1, _rx1) = mpsc::channel(1);
+    let (calm, _) = start_limited(&scope, None, t1, OWN, limits(1 << 40));
+    assert!(fill(&calm, 2 * STALLED_SHARE) >= 2 * STALLED_SHARE);
+    assert!(!calm.is_closed(), "under the total bound the fair share holds");
+    // Past it (the calm reader's bytes alone are past this one's bound): cut at the stalled share.
+    let (t2, _rx2) = mpsc::channel(1);
+    let (stuck, _) = start_limited(&scope, None, t2, OWN, limits(STALLED_SHARE));
+    let cuts = TOTAL_OVERRUNS.load(Ordering::Relaxed);
+    let held = fill(&stuck, 2 * STALLED_SHARE);
+    assert!(stuck.is_closed(), "a stalled reader past the total bound is cut");
+    assert!(held <= STALLED_SHARE + 400, "cut at the stalled share, held {held}");
+    assert!(TOTAL_OVERRUNS.load(Ordering::Relaxed) > cuts);
+}
+
 /// cosmic-gray, 2026-11-21 (ask-0e0d5a479b): past the daemon-wide bound, the cut fell on the app's
 /// coordinator chats while they read a huge replay, and each cut cost a whole re-attach. A reader
 /// that is taking lines keeps its connection up to its own bound; one that took nothing for the
@@ -259,6 +296,118 @@ async fn past_the_daemon_wide_bound_a_reader_taking_lines_keeps_its_connection()
         assert!(more < 10, "the stalled reader over its share is disconnected");
     }
     assert!(cli.is_closed());
+}
+
+/// Duress bigchat leg, 2026-11-26: a hundred readers that never read each held under their own
+/// bound until every queue together reached the daemon-wide one, a GiB swapped out past a 768 MiB
+/// memory ceiling, and `acpmux ls` waited on it. A stalled reader over its fair share ends with
+/// the total far under its bound, so what never-read readers hold does not grow with their count;
+/// one under its share that never reads keeps its connection.
+#[tokio::test]
+async fn a_stalled_reader_over_its_fair_share_ends_with_the_total_far_under_its_bound() {
+    const FAIR: usize = 8 << 10;
+    const OWN: usize = 1 << 20;
+    const STALL: Duration = Duration::from_millis(200);
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let pool = own_pool();
+    // A total no queue here comes near: only the stall and the share decide.
+    let limits = || Limits { pool, total_bound: 1 << 40, fair_share: FAIR, reader_stall: STALL };
+    let mut readers = vec![];
+    let mut held = vec![];
+    for _ in 0..20 {
+        let (t, rx) = mpsc::channel(1);
+        let (q, _) = start_limited(&scope, None, t, OWN, limits());
+        held.push(rx);
+        readers.push(q);
+    }
+    let (t, _quiet_rx) = mpsc::channel(1);
+    let (quiet, _) = start_limited(&scope, None, t, OWN, limits());
+    // Each fills past its share while new: none is stalled yet.
+    let mut n = 0;
+    for q in &readers {
+        for _ in 0..(2 * FAIR / 200) {
+            assert!(q.push(note(n)), "a reader within its stall bound is kept");
+            n += 1;
+        }
+    }
+    assert!(quiet.push(note(0)));
+    let cuts = TOTAL_OVERRUNS.load(Ordering::Relaxed);
+    tokio::time::sleep(STALL + Duration::from_millis(50)).await;
+    for q in &readers {
+        assert!(!q.push(note(n)), "a stalled reader over its share ends at its next line");
+        assert!(q.is_closed());
+    }
+    assert!(TOTAL_OVERRUNS.load(Ordering::Relaxed) >= cuts + 20, "counted as stall cuts");
+    assert!(quiet.push(note(1)), "a reader under its share that never reads is still served");
+    assert!(!quiet.is_closed());
+    assert!(
+        pool.load(Ordering::Relaxed) < 2 * FAIR,
+        "the stalled readers' bytes left the total: {}",
+        pool.load(Ordering::Relaxed)
+    );
+}
+
+/// The duress bigchat leg after the stall cut above: a hundred readers attached to quiet chats
+/// each kept the pages of its replay, since no next line came to end them. The pump, waiting on
+/// a reader that takes nothing, ends it itself once it is stalled over its fair share; one under
+/// its share is kept.
+#[tokio::test]
+async fn a_stalled_reader_over_its_share_ends_with_no_next_line() {
+    const FAIR: usize = 8 << 10;
+    const OWN: usize = 1 << 20;
+    const STALL: Duration = Duration::from_millis(200);
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let pool = own_pool();
+    let limits = || Limits { pool, total_bound: 1 << 40, fair_share: FAIR, reader_stall: STALL };
+    let (t1, _stuck_rx) = mpsc::channel(1);
+    let (t2, _quiet_rx) = mpsc::channel(1);
+    let (stuck, _) = start_limited(&scope, None, t1, OWN, limits());
+    let (quiet, _) = start_limited(&scope, None, t2, OWN, limits());
+    for n in 0..(4 * FAIR / 200) {
+        assert!(stuck.push(note(n)));
+    }
+    assert!(quiet.push(note(0)) && quiet.push(note(1)));
+    assert!(stuck.held() > FAIR);
+    tokio::time::timeout(STALL * 10, stuck.closed())
+        .await
+        .expect("the pump ends a stalled reader over its share with no next line");
+    assert!(stuck.is_closed());
+    tokio::time::sleep(STALL * 2).await;
+    assert!(!quiet.is_closed(), "a stalled reader under its share is kept");
+    assert!(pool.load(Ordering::Relaxed) < 2 * FAIR, "the stalled reader's bytes left the total");
+}
+
+/// Leo's iPhone, cosmic-gray 2026-11-30 19:40Z and 19:53Z ("ios not connceting right now"): its
+/// first load of the chat list over a relay held 18 MB, then 4 MB, took nothing for the stall
+/// bound, and was cut both times. A reader over the network is slow, not stuck: past its fair
+/// share and the stall bound, and past the total bound too, it is kept, up to its own bound.
+#[tokio::test]
+async fn a_network_reader_past_its_share_and_the_stall_bound_is_kept() {
+    const FAIR: usize = 8 << 10;
+    const OWN: usize = 1 << 20;
+    const STALL: Duration = Duration::from_millis(200);
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let pool = own_pool();
+    let limits = || Limits { pool, total_bound: FAIR, fair_share: FAIR, reader_stall: STALL };
+    let (t1, _phone_rx) = mpsc::channel(1);
+    let (t2, _local_rx) = mpsc::channel(1);
+    let (phone, _) = start_limited(&scope, None, t1, OWN, limits());
+    let (local, _) = start_limited(&scope, None, t2, OWN, limits());
+    phone.describe("web cmux-ios test".into(), true);
+    phone.set_network(true);
+    for n in 0..(4 * FAIR / 200) {
+        assert!(phone.push(note(n)));
+        assert!(local.push(note(n)));
+    }
+    tokio::time::timeout(STALL * 10, local.closed())
+        .await
+        .expect("a local reader stalled over its share still ends");
+    tokio::time::sleep(STALL * 2).await;
+    for n in 0..10 {
+        assert!(phone.push(note(n)), "a network reader past the stall bound takes more lines");
+    }
+    assert!(!phone.is_closed(), "a network reader is never cut as stalled");
+    assert!(phone.held() > FAIR);
 }
 
 fn list_row(n: usize) -> String {
@@ -494,6 +643,42 @@ async fn rows_past_their_bound_end_the_connection_once() {
     assert_eq!(reason["error"]["data"]["limit"], ROWS);
 }
 
+/// Perf cron `god` shape, 2026-11-27: a host whose peers list hundreds of chats at once queued
+/// 4.5 MB of rows to the app's watcher during its first status read, and the rows' bound cut it
+/// before it saw one. A list reader is spared them instead: one `_acpmux/lagged` that says to read
+/// the list again, and the connection stays.
+#[tokio::test]
+async fn a_list_reader_past_the_rows_bound_is_spared_them_instead_of_disconnected() {
+    const ROWS: usize = 64 << 10;
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let (transport, mut rx) = mpsc::channel(1);
+    let out = start_rows_bounded(&scope, transport, OUTBOUND_BYTE_BOUND, ROWS);
+    out.describe("local test-watcher".into(), true);
+    for chat in 0..200 {
+        assert!(out.lock().push_row(row(chat, chat), Lane::Bulk, key(chat)), "kept at {chat}");
+        assert!(out.held() <= ROWS + BULK_WINDOW, "held {}", out.held());
+    }
+    assert!(!out.is_closed());
+    assert!(out.push(Message::ok(json!("end"), json!({})).to_line()));
+    let (mut rows, mut dropped) = (0, 0);
+    loop {
+        let line = next(&mut rx).await.expect("a line");
+        if line["id"] == "end" {
+            break;
+        }
+        match line["method"].as_str() {
+            Some("_acpmux/session_changed") => rows += 1,
+            Some("_acpmux/lagged") => {
+                assert_eq!(line["params"]["watch"], true, "{line}");
+                dropped += line["params"]["dropped"].as_u64().unwrap();
+            }
+            _ => panic!("unexpected {line}"),
+        }
+    }
+    assert!(dropped > 0, "rows were left out");
+    assert_eq!(rows + dropped, 200, "every row came or was counted as left out");
+}
+
 mod flood_bulk;
 mod flood_interactive;
 
@@ -527,3 +712,298 @@ async fn a_set_window_bounds_the_bulk_bytes_in_the_transport() {
     }
 }
 mod stall_check_order;
+
+/// A hidden page (`Outbound::set_list_paused(true)`) queues no other chats' list notices
+/// (`session_changed`, `session_patch`, `peer_rows_changed`), evicts any already queued, never
+/// trips `shed_list_notices`, still keeps attached-chat rows (`Row::Attached`) and stream/replies,
+/// and reports the suppressed count on resume so one catch-up notice goes out.
+#[tokio::test]
+async fn a_hidden_page_suppresses_list_notices_and_counts_catchup_on_show() {
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let (transport, mut rx) = mpsc::channel(1);
+    let (out, _) = start_bounded(&scope, None, transport, BOUND);
+    out.describe("local hidden-page-test".into(), true);
+
+    // Fill the transport slot so queued lines stay in `out`'s queue.
+    assert!(out.push(note(0)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while rx.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("first line reaches transport");
+
+    // Queue 2 other-chat list notices while still visible, then hide the page.
+    assert!(out.lock().push_row(list_row(1), Lane::Bulk, Row::Latest("other-1".into())));
+    assert!(out.lock().push_row(list_row(2), Lane::Bulk, Row::Latest("other-2".into())));
+    let held_before_hide = out.held();
+    assert!(held_before_hide > note(0).len());
+
+    assert_eq!(out.set_list_paused(true), 0);
+    assert!(out.is_list_paused());
+    assert!(out.held() < held_before_hide, "queued list notices evicted on hide");
+
+    let held_after_hide = out.held();
+    // Push 500 other-chat list notices (full rows, patches, peer batches): none queue, no shed.
+    for n in 0..500 {
+        let patch = Message::notification(
+            "_acpmux/session_patch",
+            json!({"sessionId": format!("o{n}"), "patch": {"title": format!("t{n}")}, "rowSeq": 2, "baseRowSeq": 1}),
+        )
+        .to_line();
+        let peer_batch =
+            Message::notification("_acpmux/peer_rows_changed", json!({"peer": "p1", "listSeq": n}))
+                .to_line();
+        assert!(out.lock().push_row(
+            row_of(n, 4 << 10),
+            Lane::Bulk,
+            Row::Latest(format!("o{n}").into())
+        ));
+        assert!(out.push(patch));
+        assert!(out.push(peer_batch));
+    }
+    assert_eq!(
+        out.held(),
+        held_after_hide,
+        "hidden page queued zero bytes of other-chat list notices"
+    );
+
+    // Attached chat's own row (`Row::Attached`) and stream updates still pass while hidden.
+    assert!(out.lock().push_row(list_row(99), Lane::Bulk, Row::Attached));
+    assert!(out.push(note(1)));
+
+    // Showing resumes list pushing and returns the total suppressed count (2 evicted + 1500 dropped).
+    let suppressed = out.set_list_paused(false);
+    assert!(!out.is_list_paused());
+    assert_eq!(suppressed, 1502);
+    assert!(out.push(Message::ok(json!("end"), json!({})).to_line()));
+
+    let mut got_methods = Vec::new();
+    loop {
+        let line = next(&mut rx).await.expect("a line");
+        if line["id"] == "end" {
+            break;
+        }
+        got_methods.push(line["method"].as_str().unwrap_or("").to_owned());
+    }
+    // Only the initial note(0), the attached row, and note(1) crossed the transport.
+    assert_eq!(got_methods, vec!["session/update", "_acpmux/session_changed", "session/update"]);
+}
+
+/// Many hidden pages (both attached-hidden with `quietHidden: true` and unattached page-hidden
+/// via `_acpmux/view` notification) receive zero other chats' list updates while hidden and
+/// receive exactly one `_acpmux/lagged` (`watch: true`, `reason: "hidden"`) catch-up on show.
+#[tokio::test]
+async fn many_hidden_pages_receive_no_list_pushes_and_one_catchup_on_show() {
+    use crate::config::{Config, StoreMode};
+    use crate::rpc::method;
+    use crate::server::{Origin, serve_connection_with};
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Local;
+    let store = crate::store::open(&cfg.store, tmp.path()).unwrap();
+    let hub = crate::hub::Hub::new(cfg, store);
+
+    struct ConnClient {
+        input: mpsc::Sender<String>,
+        outgoing: mpsc::Receiver<String>,
+        buffered: Vec<Value>,
+        next_id: u64,
+    }
+    impl ConnClient {
+        async fn connect(hub: &Arc<crate::hub::Hub>, name: &str) -> Self {
+            let (input, incoming) = mpsc::channel(64);
+            let (output, outgoing) = mpsc::channel(1024);
+            tokio::spawn(serve_connection_with(hub.clone(), incoming, output, Origin::Local));
+            let mut c = Self { input, outgoing, buffered: Vec::new(), next_id: 1 };
+            let reply = c
+                .call(
+                    method::INITIALIZE,
+                    json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": name, "version": "1"}}),
+                )
+                .await;
+            assert!(reply.get("error").is_none(), "init failed: {reply}");
+            c
+        }
+        async fn call(&mut self, m: &str, params: Value) -> Value {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.input.send(Message::request(id, m, params).to_line()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let line = self.outgoing.recv().await.expect("conn closed");
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if v["id"] == json!(id) {
+                        return v;
+                    }
+                    if v.get("id").is_none() {
+                        self.buffered.push(v);
+                    }
+                }
+            })
+            .await
+            .expect("reply within 10s")
+        }
+        async fn notify(&self, m: &str, params: Value) {
+            self.input.send(Message::notification(m, params).to_line()).await.unwrap();
+        }
+        fn drain_notifications(&mut self) -> Vec<Value> {
+            let mut out = std::mem::take(&mut self.buffered);
+            while let Ok(line) = self.outgoing.try_recv() {
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && v.get("id").is_none()
+                {
+                    out.push(v);
+                }
+            }
+            out
+        }
+    }
+
+    // Create one chat that attached-hidden tabs watch, plus one "other" chat that mutates the list.
+    let mut driver = ConnClient::connect(&hub, "driver").await;
+    let own = driver.call(method::SESSION_NEW, json!({"cwd": tmp.path().to_str().unwrap()})).await;
+    let own_id = own["result"]["sessionId"].as_str().unwrap().to_owned();
+    let other =
+        driver.call(method::SESSION_NEW, json!({"cwd": tmp.path().to_str().unwrap()})).await;
+    let other_id = other["result"]["sessionId"].as_str().unwrap().to_owned();
+
+    // Connect 16 attached-hidden tabs (`quietHidden: true`, `visible: false`) and 16 unattached
+    // page-hidden tabs (`_acpmux/view {visible: false}` notification), all watching the list.
+    let mut attached_hidden = Vec::new();
+    for i in 0..16 {
+        let mut c = ConnClient::connect(&hub, &format!("attached-hidden-{i}")).await;
+        let _ = c.call(method::MUX_WATCH, json!({"enabled": true})).await;
+        let _ = c
+            .call(
+                method::MUX_ATTACH,
+                json!({"sessionId": own_id, "visible": false, "quietHidden": true}),
+            )
+            .await;
+        let _ = c.drain_notifications();
+        attached_hidden.push(c);
+    }
+    let mut page_hidden = Vec::new();
+    for i in 0..16 {
+        let mut c = ConnClient::connect(&hub, &format!("page-hidden-{i}")).await;
+        let _ = c.call(method::MUX_WATCH, json!({"enabled": true})).await;
+        c.notify(method::MUX_VIEW, json!({"visible": false})).await;
+        // Round-trip a cheap read so the notification has been processed in order.
+        let _ = c.call(method::MUX_STATUS, json!({})).await;
+        let _ = c.drain_notifications();
+        page_hidden.push(c);
+    }
+
+    // Generate 40 list changes on `other_id`.
+    for n in 0..40 {
+        let r = driver
+            .call(
+                method::MUX_RENAME,
+                json!({"sessionId": other_id, "newName": format!("rename-{n}")}),
+            )
+            .await;
+        assert!(r.get("error").is_none(), "rename failed: {r}");
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    // Every hidden page must have received ZERO list updates for `other_id`.
+    for (i, c) in attached_hidden.iter_mut().enumerate() {
+        let notes = c.drain_notifications();
+        let other_rows: Vec<_> = notes
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["method"].as_str(),
+                    Some(
+                        "_acpmux/session_changed"
+                            | "_acpmux/session_patch"
+                            | "_acpmux/peer_rows_changed"
+                    )
+                ) && v["params"]["sessionId"].as_str() == Some(other_id.as_str())
+            })
+            .collect();
+        assert!(
+            other_rows.is_empty(),
+            "attached-hidden-{i} received other-chat list rows: {other_rows:?}"
+        );
+    }
+    for (i, c) in page_hidden.iter_mut().enumerate() {
+        let notes = c.drain_notifications();
+        let other_rows: Vec<_> = notes
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["method"].as_str(),
+                    Some(
+                        "_acpmux/session_changed"
+                            | "_acpmux/session_patch"
+                            | "_acpmux/peer_rows_changed"
+                    )
+                )
+            })
+            .collect();
+        assert!(
+            other_rows.is_empty(),
+            "page-hidden-{i} received list rows while hidden: {other_rows:?}"
+        );
+    }
+
+    // Show one attached-hidden page and one page-hidden page: each gets exactly ONE catch-up
+    // `_acpmux/lagged` (`watch: true`, `reason: "hidden"`), and then live list updates resume.
+    let show_a = attached_hidden[0]
+        .call(method::MUX_VIEW, json!({"sessionId": own_id, "visible": true}))
+        .await;
+    assert!(show_a.get("error").is_none(), "show failed: {show_a}");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let notes_a = attached_hidden[0].drain_notifications();
+    let lags_a: Vec<_> = notes_a
+        .iter()
+        .filter(|v| {
+            v["method"] == "_acpmux/lagged"
+                && v["params"]["watch"] == true
+                && v["params"]["reason"] == "hidden"
+        })
+        .collect();
+    assert_eq!(lags_a.len(), 1, "attached-hidden expected 1 catch-up lag, got: {notes_a:?}");
+
+    page_hidden[0].notify(method::MUX_VIEW, json!({"visible": true})).await;
+    let _ = page_hidden[0].call(method::MUX_STATUS, json!({})).await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let notes_p = page_hidden[0].drain_notifications();
+    let lags_p: Vec<_> = notes_p
+        .iter()
+        .filter(|v| {
+            v["method"] == "_acpmux/lagged"
+                && v["params"]["watch"] == true
+                && v["params"]["reason"] == "hidden"
+        })
+        .collect();
+    assert_eq!(lags_p.len(), 1, "page-hidden expected 1 catch-up lag, got: {notes_p:?}");
+
+    // Now visible, another rename reaches both shown pages live.
+    let _ = driver
+        .call(method::MUX_RENAME, json!({"sessionId": other_id, "newName": "after-show"}))
+        .await;
+    async fn wait_live(c: &mut ConnClient, expected_id: &str) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let line = c.outgoing.recv().await.expect("conn closed");
+                let v: Value = serde_json::from_str(&line).unwrap();
+                if v["method"] == "_acpmux/session_changed"
+                    && v["params"]["sessionId"].as_str() == Some(expected_id)
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("shown page receives live list updates again");
+    }
+    wait_live(&mut attached_hidden[0], &other_id).await;
+    wait_live(&mut page_hidden[0], &other_id).await;
+}

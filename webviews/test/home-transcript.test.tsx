@@ -2,18 +2,20 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { DetailToggle, readDetail } from "../src/pages/home-channels/presentation";
-import { runBlocks } from "../src/pages/home-channels/runBlocks";
-import { HomeToolGroup } from "../src/pages/home-channels/HomeToolGroup";
-import { RunTranscript } from "../src/pages/home-channels/RunTranscript";
-import { RunsContext } from "../src/pages/home-channels/RunCard";
-import { MessageRow } from "../src/pages/home-channels/MessageRow";
-import { RunBook } from "../src/pages/home-channels/runs";
 import type { HomeMessage, HomeRun, HomeRunStep } from "../src/pages/home-channels/types";
 import table from "../src/pages/home-channels/generated/strings.json";
 import paneTable from "../src/pages/home-channels/generated/pane-strings.json";
-import { createStrings } from "../src/pages/shared/i18n";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { DetailToggle, readDetail } = await importWithDom(() => import("../src/pages/home-channels/presentation"));
+const { runBlocks } = await importWithDom(() => import("../src/pages/home-channels/runBlocks"));
+const { HomeToolGroup } = await importWithDom(() => import("../src/pages/home-channels/HomeToolGroup"));
+const { RunTranscript } = await importWithDom(() => import("../src/pages/home-channels/RunTranscript"));
+const { RunsContext } = await importWithDom(() => import("../src/pages/home-channels/RunCard"));
+const { MessageRow } = await importWithDom(() => import("../src/pages/home-channels/MessageRow"));
+const { RunBook } = await importWithDom(() => import("../src/pages/home-channels/runs"));
+const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
 
 const strings = createStrings(table, ["en"]);
 let dom: JSDOM;
@@ -197,7 +199,7 @@ test("Normal places all steps above the reply and Messages restores the run card
     reactions: [],
   };
   book.setSteps(run, steps, true);
-  const render = (detail: "messages" | "normal") =>
+  const render = (detail: "messages" | "normal" | "thinking") =>
     act(async () =>
       root!.render(
         <RunsContext.Provider value={{ book, strings, detail, onLoad: () => {}, onOpen: () => {} }}>
@@ -216,11 +218,15 @@ test("Normal places all steps above the reply and Messages restores the run card
   await render("normal");
   const transcript = container.querySelector(".lg-run-transcript")!;
   expect(transcript.textContent).toContain("progress");
-  expect(transcript.textContent).toContain("reason");
+  // Normal draws no reasoning (https://github.com/manaflow-ai/cmux/issues/66574); Thinking does.
+  expect(transcript.textContent).not.toContain("reason");
   expect(transcript.textContent).toContain("report");
-  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(5);
+  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(4);
   expect(container.querySelector(".lg-run-toggle")).toBeNull();
   expect(container.textContent!.indexOf("progress")).toBeLessThan(container.textContent!.indexOf("Final reply"));
+  await render("thinking");
+  expect(container.querySelector(".lg-run-transcript")!.textContent).toContain("reason");
+  expect(container.querySelector(".lg-run-transcript")!.querySelectorAll(".lg-run-block")).toHaveLength(5);
   await render("messages");
   expect(container.querySelector(".lg-run-transcript")).toBeNull();
   expect(container.querySelector(".lg-run-toggle")).not.toBeNull();

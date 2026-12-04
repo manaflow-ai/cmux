@@ -17,6 +17,7 @@ import type { FeedDO } from "./feed-do.ts"
 import type { UsageMeterDO } from "./usage-meter-do.ts"
 import type { SpendGuardDO } from "./inference/spend-guard-do.ts"
 import type { ModelCatalogDO } from "./models-catalog/catalog-do.ts"
+import type { ClientCensusDO } from "./client-census.ts"
 import type { FreeDeviceDO } from "./inference/free-device-do.ts"
 import type { AutomationRunParams, SchedulerDO } from "./scheduler-do.ts"
 import type { TeamDO } from "./team-do.ts"
@@ -83,8 +84,21 @@ export interface WorkerBindings {
   readonly HANDS_MAC_OWNERS?: string
   /** Base URL of the published acpmux files the hand installer downloads (default https://files.cmux.com/cmux-tui). */
   readonly HAND_RELEASE_BASE?: string
-  /** Secret: the hands-only Freestyle key (hand-sandbox.ts is its only reader). Never logged. */
+  /**
+   * Hand sandbox provider settings (hand-providers.ts): secrets and vars the platform's adapters read, sent with
+   * each provider call (machine-providers.ts). Keys are never logged.
+   */
   readonly HAND_FREESTYLE_API_KEY?: string
+  /** HAND_FREESTYLE_API_KEY's neutral name (the platform catalog's aliases). */
+  readonly HAND_VM_API_KEY?: string
+  readonly HAND_E2B_API_KEY?: string
+  readonly HAND_E2B_TEMPLATE?: string
+  readonly HAND_E2B_API_URL?: string
+  readonly HAND_E2B_DOMAIN?: string
+  readonly HAND_DAYTONA_API_KEY?: string
+  readonly HAND_DAYTONA_SNAPSHOT?: string
+  readonly HAND_DAYTONA_TARGET?: string
+  readonly HAND_DAYTONA_API_URL?: string
   /** The mac-hand classifier's model (hand-classify.ts; default claude-haiku-5-5, else the route's model). */
   readonly HAND_CLASSIFIER_MODEL?: string
   /** The classifier's time limit in ms (at most and by default 8000); a test sets it low to prove the timeout path. */
@@ -105,7 +119,7 @@ export interface WorkerBindings {
   readonly TRAJECTORY_DO: DurableObjectNamespace<TrajectoryDO>
   /** "1": the trajectory routes answer (development, tests). Unset: 404 cloud.trajectory.disabled. */
   readonly CLOUD_TRAJECTORIES_ENABLED?: string
-  /** "1": integration.approval.approve answers (approve-one-call.ts; development and staging). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
+  /** "1": integration.approval.approve answers (approve-one-call.ts; development, staging and production). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
   readonly CLOUD_APPROVE_ONE_CALL?: string
   /** One TeamVmDO per team: the team VM record, wake leases, provider calls (plans/cmux-next/team-vm-plan.md S2). */
   readonly TEAM_VM_DO: DurableObjectNamespace<TeamVmDO>
@@ -115,6 +129,8 @@ export interface WorkerBindings {
    * Until then production refuses every provider call with team_vm.plan_gate_missing (PRODUCTION_PLAN_GATE_LANDED).
    */
   readonly FREESTYLE_API_KEY?: string
+  /** FREESTYLE_API_KEY's neutral name (the platform catalog's aliases). */
+  readonly TEAM_VM_API_KEY?: string
   readonly FREESTYLE_API_URL?: string
   /** Var: the snapshot team VMs boot from (lane 1's image with the team role). */
   readonly TEAM_VM_SNAPSHOT?: string
@@ -415,8 +431,12 @@ export interface WorkerBindings {
   readonly CHIEF_CC_OWNERS?: string
   /** Secret: the Freestyle key of the account that holds CHIEF_CC_SNAPSHOT (no other code reads it). */
   readonly CHIEF_CC_FREESTYLE_API_KEY?: string
+  /** CHIEF_CC_FREESTYLE_API_KEY's neutral name (vm.ts ccKey: read first). */
+  readonly CHIEF_CC_VM_API_KEY?: string
   /** Test only: the Freestyle API base for the Claude Code route. */
   readonly CHIEF_CC_FREESTYLE_API_URL?: string
+  /** CHIEF_CC_FREESTYLE_API_URL's neutral name (vm.ts ccApiUrl: read first). */
+  readonly CHIEF_CC_VM_API_URL?: string
   /** Secret: {"client_id","client_secret"} of the Tailscale OAuth client that mints one-use tag:agent-cloud keys (scope auth_keys). */
   readonly CHIEF_CC_TS_OAUTH?: string
   /** The tag of each turn machine's tailnet node (default tag:agent-cloud); the OAuth client above must own it. Production: tag:lawrence-chief. */
@@ -504,6 +524,10 @@ export interface WorkerBindings {
   readonly SPEND_GUARD_DO: DurableObjectNamespace<SpendGuardDO>
   /** The live model catalog (src/models-catalog): one instance "global" holds published versions, kills and scout runs. */
   readonly MODEL_CATALOG_DO?: DurableObjectNamespace<ModelCatalogDO>
+  /** RFD 0224 Phase 6 (src/client-census.ts): one instance "global" counts client versions and refusals, no ids. */
+  readonly CLIENT_CENSUS_DO?: DurableObjectNamespace<ClientCensusDO>
+  /** The floor every client must meet (`client.too_old` below it, header absent passes). Unset: off. */
+  readonly CLIENT_MINIMUM_VERSION?: string
   /** Secret: the bearer of the catalog's internal routes (publish, kill switch, scout runs). Unset: they answer 401. */
   readonly MODELS_CATALOG_TOKEN?: string
   /** Free tier (src/inference/free.ts): one FreeDeviceDO per App Attest key. */

@@ -1,4 +1,4 @@
-import { isDevice, isVm, LEASE_MS, liveStandby, MAX_STANDBY, MOVE_MS, PARKED, pendingInbox, vmHolder, type AssignmentKind, type AutoCaller, type AutoFail, type AutoMachine, type AutoRecord, type AutoRepo, type InboxState, type RefusalExtra, type Standby } from "./model.ts"
+import { ASSIGN_ACK_MS, isDevice, isVm, LEASE_MS, liveStandby, MAX_STANDBY, MOVE_MS, PARKED, pendingInbox, vmHolder, type AssignmentKind, type AutoCaller, type AutoFail, type AutoMachine, type AutoRecord, type AutoRepo, type InboxState, type RefusalExtra, type Standby } from "./model.ts"
 
 /**
  * The rules that move an Auto chat's record (DESIGN.md "Lease", "Handback", "A laptop that cannot reach the Cloud
@@ -51,9 +51,9 @@ export const fence = (r: AutoRecord, by: AutoCaller, holder: string, epoch: numb
   return null
 }
 
-const park = (r: AutoRecord, from: string | null): AutoRecord => ({ ...r, holder: PARKED, epoch: r.epoch + 1, parkedFrom: from, resumedEpoch: 0, assignment: null, needsRun: false, leaseExpiresAt: 0, owesImport: false, move: null })
+const park = (r: AutoRecord, from: string | null): AutoRecord => ({ ...r, assignedAt: 0, holder: PARKED, epoch: r.epoch + 1, parkedFrom: from, resumedEpoch: 0, assignment: null, needsRun: false, leaseExpiresAt: 0, owesImport: false, move: null })
 /** The chat goes to a Cloud machine, which has to pick it up (`kind`) before it shows as running there. */
-export const assign = (r: AutoRecord, m: AutoMachine, kind: AssignmentKind): AutoRecord => ({ ...r, holder: vmHolder(m.machine), epoch: r.epoch + 1, team: m.team, machine: m.machine, assignment: kind, blocked: null, parkedFrom: null, resumedEpoch: 0, needsRun: true, leaseExpiresAt: 0, owesImport: false, move: null })
+export const assign = (r: AutoRecord, m: AutoMachine, kind: AssignmentKind, now: number): AutoRecord => ({ ...r, assignedAt: now, holder: vmHolder(m.machine), epoch: r.epoch + 1, team: m.team, machine: m.machine, assignment: kind, blocked: null, parkedFrom: null, resumedEpoch: 0, needsRun: true, leaseExpiresAt: 0, owesImport: false, move: null })
 /**
  * Whether a message alone may send the chat to a machine: the store has a snapshot to import. A machine given a
  * chat with events and no snapshot cannot import it, and one given an empty copy would start a chat the laptop
@@ -67,9 +67,9 @@ export const hasCopy = (r: AutoRecord): boolean => r.snapshot > 0
  */
 const takesBack = (r: AutoRecord, keepInCloud: boolean): boolean => !(keepInCloud && hasCopy(r))
 /** A parked chat with a message waiting goes to the Auto machine, or is marked as waiting for one. Without a snapshot it stays as it is: the message waits for the laptop. */
-const settle = (r: AutoRecord, machine: AutoMachine | null): AutoRecord => {
+const settle = (r: AutoRecord, machine: AutoMachine | null, now: number): AutoRecord => {
   if (r.holder !== PARKED || !pendingInbox(r) || !hasCopy(r)) return r
-  return machine ? assign(r, machine, "takeover") : { ...r, blocked: "no_machine" }
+  return machine ? assign(r, machine, "takeover", now) : { ...r, blocked: "no_machine" }
 }
 
 /** A laptop takes the chat. `owes`: it did not hold the chat last, so it has to import the Cloud copy (`owesImport`). */
@@ -85,6 +85,7 @@ export const takenBy = (r: AutoRecord, holder: string, needsRun: boolean, now: n
   owesImport: owes,
   move: null,
   leaseExpiresAt: now + LEASE_MS,
+  assignedAt: 0,
   standby: r.standby.filter((s) => s.holder !== holder)
 })
 
@@ -143,7 +144,8 @@ export const openRecord = (id: string, owner: string, team: string | null, input
   version: 1,
   createdAt: now,
   updatedAt: now,
-  leaseExpiresAt: now + LEASE_MS
+  leaseExpiresAt: now + LEASE_MS,
+  assignedAt: 0
 })
 export type OpenInput = { readonly title: string; readonly harness: string; readonly device: string; readonly keepInCloud?: boolean; readonly repo?: AutoRepo | null }
 
@@ -158,7 +160,8 @@ export const cloudRecord = (id: string, owner: string, machine: AutoMachine, inp
   needsRun: true,
   assignment: "create",
   inbox: 1,
-  leaseExpiresAt: 0
+  leaseExpiresAt: 0,
+  assignedAt: now
 })
 
 /**
@@ -263,7 +266,7 @@ export const release = (r: AutoRecord, by: AutoCaller, holder: string, epoch: nu
   if (unread && machine && vmHolder(machine.machine) === r.holder) return r.assignment !== null ? { out: null } : { out: null, loud: true, rec: { ...r, assignment: "deliver" } }
   // To another machine only with a snapshot to import; without one the message waits in the parked chat.
   const movable = unread && hasCopy(r)
-  if (movable && machine) return { out: null, loud: true, rec: assign(r, machine, "takeover") }
+  if (movable && machine) return { out: null, loud: true, rec: assign(r, machine, "takeover", now) }
   const parked = park(r, isDevice(r.holder) ? r.holder : null)
   return { out: null, loud: true, rec: movable ? { ...parked, blocked: "no_machine" } : parked }
 }
@@ -300,11 +303,31 @@ export const ackedInbox = (r: AutoRecord, through: number, now: number): AutoRec
 export const deliver = (r: AutoRecord, machine: AutoMachine | null, now: number): { readonly rec: AutoRecord; readonly state: InboxState } => {
   if (isDevice(r.holder)) return { rec: r, state: "delivered" }
   if (isVm(r.holder)) return { rec: { ...r, assignment: r.assignment ?? "deliver" }, state: r.assignment === null && r.leaseExpiresAt > now ? "delivered" : "resuming" }
-  const rec = settle(r, machine)
+  const rec = settle(r, machine, now)
   return { rec, state: isVm(rec.holder) ? "resuming" : "queued" }
 }
 
 export const leaseDue = (r: AutoRecord, now: number): boolean => r.auto && isDevice(r.holder) && r.leaseExpiresAt <= now
+
+/**
+ * The machine that holds the chat was given it and was never heard from since: no renewal, no ack of the chat or of
+ * a message (`leaseExpiresAt` is still 0). It has run none of the chat, so nothing of it is only there.
+ */
+export const unheard = (r: AutoRecord): boolean => isVm(r.holder) && r.assignment !== null && r.leaseExpiresAt === 0
+
+/** A machine given the chat has had ASSIGN_ACK_MS to be heard from and was not. */
+export const ackDue = (r: AutoRecord, now: number): boolean => r.auto && unheard(r) && r.assignedAt + ASSIGN_ACK_MS <= now
+
+/**
+ * The chat of a machine that never answered (`ackDue`, a machine that did not come up or cannot reach the store):
+ * it goes back to the laptop that stands by, which imports the Cloud copy, or waits parked for one. Either way it
+ * says why (`no_machine`) and is no longer kept in the Cloud, so the next lease does not send it straight back.
+ */
+const handBack = (r: AutoRecord, now: number): AutoRecord => {
+  const home = laptopFor(r, null, now)
+  const back = home ? takenBy(r, home.holder, r.needsRun, now, true) : { ...park(r, null), needsRun: r.needsRun }
+  return { ...back, keepInCloud: false, blocked: "no_machine" }
+}
 
 /**
  * The alarm's move: a laptop's lease that ran out gives the chat to the Auto machine when work waits, parks it
@@ -312,13 +335,14 @@ export const leaseDue = (r: AutoRecord, now: number): boolean => r.auto && isDev
  * only with a snapshot to import (`hasCopy`); without one the chat is parked and the message waits for the laptop.
  * A laptop that had not imported the chat it was given (`owesImport`) leaves it parked as the Cloud's: it may not
  * take it back "as it is", and Auto off stays refused. A wish to move the chat that its holder did not act on for
- * MOVE_MS is dropped: the chat stays where it is.
+ * MOVE_MS is dropped: the chat stays where it is. A machine given the chat and not heard from for ASSIGN_ACK_MS gives it
+ * back (`handBack`).
  */
 export const tick = (r: AutoRecord, machine: AutoMachine | null, now: number): AutoRecord | null => {
-  let next = r
+  let next = ackDue(r, now) ? handBack(r, now) : r
   if (leaseDue(r, now)) {
     const work = r.needsRun || (pendingInbox(r) && hasCopy(r))
-    next = work && machine ? assign(r, machine, "takeover") : { ...park(r, r.owesImport ? null : r.holder), needsRun: work, blocked: work ? "no_machine" : null }
+    next = work && machine ? assign(r, machine, "takeover", now) : { ...park(r, r.owesImport ? null : r.holder), needsRun: work, blocked: work ? "no_machine" : null }
   }
   if (next.move && next.move.at + MOVE_MS <= now) next = { ...next, move: null }
   const live = liveStandby(next, now)
@@ -333,17 +357,18 @@ export const tick = (r: AutoRecord, machine: AutoMachine | null, now: number): A
  * chat for good. A machine that was heard from keeps it, acked assignment or not: the messages it acked are in its
  * log alone until its next copy. Null when the chat stays as it is.
  */
-export const machineSet = (r: AutoRecord, machine: AutoMachine): AutoRecord | null => {
+export const machineSet = (r: AutoRecord, machine: AutoMachine, now: number): AutoRecord | null => {
   if (!r.auto) return null
-  if (r.holder === PARKED) return r.blocked === "no_machine" ? assign(r, machine, "takeover") : null
-  if (isVm(r.holder) && r.holder !== vmHolder(machine.machine) && (r.assignment === "takeover" || r.assignment === "create") && r.leaseExpiresAt === 0) return assign(r, machine, r.assignment)
+  if (r.holder === PARKED) return r.blocked === "no_machine" ? assign(r, machine, "takeover", now) : null
+  if (isVm(r.holder) && r.holder !== vmHolder(machine.machine) && (r.assignment === "takeover" || r.assignment === "create") && r.leaseExpiresAt === 0) return assign(r, machine, r.assignment, now)
   return null
 }
 
-/** When the alarm has to look again: a laptop's lease end, the first standby to lapse, or the end of a wish to move the chat. */
+/** When the alarm has to look again: a laptop's lease end, the first standby to lapse, the end of a wish to move the chat, or the end of an unheard machine's time to answer. */
 export const nextDue = (r: AutoRecord): number | null => {
   const times = r.standby.map((s) => s.expiresAt)
   if (r.auto && isDevice(r.holder)) times.push(r.leaseExpiresAt)
   if (r.move) times.push(r.move.at + MOVE_MS)
+  if (r.auto && unheard(r)) times.push(r.assignedAt + ASSIGN_ACK_MS)
   return times.length > 0 ? Math.min(...times) : null
 }

@@ -15,9 +15,9 @@ fn subscribe(mux: &Arc<Mux>, client: u64, writer: &MessageWriter) -> anyhow::Res
 fn one_connection_cannot_open_unbounded_event_subscriptions() {
     let mux = Mux::new_for_test("subscribe-cap", SurfaceOptions::default());
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let (other_writer, _other_outbound) = captured_writer();
-    let other = mux.control_clients.register(ClientTransport::Unix, other_writer.clone());
+    let other = mux.control_clients().register(ClientTransport::Unix, other_writer.clone());
 
     for index in 0..CAP {
         if let Err(error) = subscribe(&mux, client, &writer) {
@@ -34,7 +34,7 @@ fn one_connection_cannot_open_unbounded_event_subscriptions() {
     assert!(refused.to_string().contains("subscriptions"), "{refused}");
     assert!(other_reply.is_ok(), "{other_reply:?}");
     // Each stream's thread ends with its connection and gives its place back.
-    let admission = &mux.control_clients.event_subscription_admission;
+    let admission = &mux.control_clients().event_subscription_admission;
     assert!(
         admission.wait_until_idle(Instant::now() + Duration::from_secs(10)),
         "{} subscription permits outlived their closed connections",

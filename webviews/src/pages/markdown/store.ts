@@ -19,6 +19,7 @@ import {
   MARKDOWN_EDITED_OP,
   MARKDOWN_HISTORY_OP,
   MARKDOWN_LOAD_REMOTE_IMAGES_OP,
+  MARKDOWN_RENAME_OP,
   MARKDOWN_SAVE_OP,
   MARKDOWN_SET_PREFERENCE_OP,
   isMarkdownConfig,
@@ -28,6 +29,7 @@ import {
   type MarkdownConflict,
   type MarkdownLook,
   type MarkdownReadOnlyReason,
+  type MarkdownRenameResult,
   type MarkdownSaveResult,
 } from "./host";
 
@@ -391,7 +393,8 @@ export class MarkdownStore {
   edited(): void {
     if (this.state.readOnly || this.state.phase !== "ready") return;
     this.reporter.edited();
-    if (this.state.status !== "saving") this.set({ status: "edited" });
+    // Only a change of status: a set on each keystroke rendered the whole page again (5 ms a key).
+    if (this.state.status !== "saving" && this.state.status !== "edited") this.set({ status: "edited" });
     this.cancelAutosave?.();
     if (this.state.conflict) return;
     this.cancelAutosave = this.schedule(() => {
@@ -479,6 +482,43 @@ export class MarkdownStore {
       if (!this.state.conflict && this.state.status !== "saved") await this.save();
     } else if (this.state.status === "edited" && !this.state.conflict) {
       this.edited();
+    }
+  }
+
+  /**
+   * Renames the current file inside its folder (Google Docs-style inline title rename). Flushes
+   * unsaved edits first so the renamed file has the latest content, then updates `config.path`
+   * and the active history entry.
+   */
+  async rename(name: string): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+    const config = this.state.config;
+    if (!config || !this.client || this.state.readOnly || this.state.conflict) {
+      return { ok: false, error: "File cannot be renamed right now" };
+    }
+    const trimmed = name.trim();
+    if (!trimmed) return { ok: false, error: "File name cannot be empty" };
+    if (this.currentText() !== this.savedText) {
+      await this.save();
+      if (this.state.conflict || this.state.status === "failed") {
+        return { ok: false, error: "Save failed before renaming" };
+      }
+    }
+    try {
+      const result = await this.client.call<MarkdownRenameResult>(MARKDOWN_RENAME_OP, {
+        path: config.path,
+        name: trimmed,
+      });
+      if (this.state.config?.path !== config.path) {
+        return { ok: true, path: result.path };
+      }
+      const nextConfig: MarkdownConfig = { ...this.state.config, path: result.path };
+      const current = this.history.entries[this.history.index];
+      if (current && current.path === config.path) current.path = result.path;
+      this.set({ config: nextConfig });
+      return { ok: true, path: result.path };
+    } catch (error) {
+      const message = isPageError(error) ? error.message : String(error);
+      return { ok: false, error: message };
     }
   }
 

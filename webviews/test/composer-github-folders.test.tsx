@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, expect, test, beforeEach } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
 
@@ -33,12 +33,12 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
-const { createGitHubPicker, useGitHubPicker, githubFolderRepo, githubStatusFromReply } =
+const { createGitHubPicker, useGitHubPicker, githubFolderRepo, githubStatusFromReply, reopenAfterConnect } =
   await import("../src/agent-session/acpmux/githubRepos");
 const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
 const { setNativeHost } = await import("../src/agent-session/acpmux/native");
 const { installPageKey } = await import("../src/agent-session/acpmux/pageKey");
-const { widestLines } = await import("../src/agent-session/acpmux/FolderPopover");
+const { widestLines } = await import("../src/agent-session/acpmux/folderFit");
 const { useState } = await import("react");
 const { forgetAddedRepos, rememberAddedRepo, setFolderUseTimes } =
   await import("../src/agent-session/acpmux/addedRepos");
@@ -624,7 +624,7 @@ test("repository search survives an outside click, Back returns, and Escape clos
   }
 });
 
-test("Cloud lists this Mac's folders with the repositories but no typed paths or Git URLs (cmux#53226)", async () => {
+test("Cloud lists this Mac's folders with the repositories and a typed Mac path; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1);
@@ -650,17 +650,19 @@ test("Cloud lists this Mac's folders with the repositories but no typed paths or
     // This Mac's folders are listed too: a Cloud start copies the picked one to the machine.
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["acme/api", "acme/web", "app", "notes"]);
     expect(option("acme/api")?.querySelector(".acpmux-location-action-icon svg")).toBeTruthy();
+    // A typed path of this Mac is offered too: the Cloud start copies it like a listed folder (#63257).
     await type("/Users/me/elsewhere");
-    expect(doc().querySelectorAll("[data-use-path]").length).toBe(0);
+    expect(doc().querySelector("[data-use-path]")?.textContent).toContain("/Users/me/elsewhere");
     await type("");
     await openSources();
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
       "Folder on a Cloud machine",
+      "Git URL",
       "Empty project",
     ]);
     expect(source("folders")?.querySelector(".acpmux-source-status")?.textContent).toBe("None yet");
-    expect(source("url")).toBeNull();
+    expect(source("url")).not.toBeNull();
     expect(source("browse")).toBeNull();
     await press(source("folders")!);
     expect(message()).toBe("No Cloud folders yet");
@@ -759,7 +761,8 @@ test("the filesystem root stays out of the projects list and can still be used a
     expect(fit.textContent).toBe("");
     expect(labels(".ui-combobox-pinned [role=option]")).toEqual(["Add project…", "No folder"]);
     expect(option("No folder")?.querySelector("[data-no-folder] .acpmux-location-action-icon svg")).toBeTruthy();
-    expect(option("notes")?.querySelector(".acpmux-location-action-icon svg")).toBeTruthy();
+    // A folder row draws the project's badge, as the chip does (ProjectBadge: a plain folder here).
+    expect(option("notes")?.querySelector(".acpmux-project-badge svg")).toBeTruthy();
     await type("/");
     const usePath = option("Use /");
     expect(usePath?.textContent).toBe("Use /");
@@ -1367,8 +1370,11 @@ test("a pending connection's words never sit under Connect to GitHub, and a clic
 // cmux#53226: the This Mac folder menu listed GitHub right under the last folder, its heading with no
 // line over it, and its repositories arrived after the open, the rows filling in under the pointer.
 const persistent = { runMode: { mode: "persistent", onMode: () => {} } };
-/// Which icon a row drew (FolderPopover LocationIcon `data-icon`): "github" or "folder".
-const icon = (row: Element | undefined | null) => row?.querySelector("[data-icon]")?.getAttribute("data-icon");
+/// Which icon a row drew: "github" (FolderPopover LocationIcon) for a repository from GitHub, or "project" for a
+/// folder of this Mac, which draws the project's own badge as the chip does (ProjectBadge).
+const icon = (row: Element | undefined | null) =>
+  row?.querySelector("[data-icon]")?.getAttribute("data-icon") ??
+  (row?.querySelector(".acpmux-project-badge") ? "project" : undefined);
 const listRow = (name: string) =>
   [...doc().querySelectorAll<HTMLElement>(".ui-combobox-scroll [role=option]")].find((item) =>
     item.textContent?.includes(name),
@@ -1395,7 +1401,7 @@ test("one list, most recently used first: an added GitHub repository sits among 
   }
 });
 
-test("a folder that is a clone of an added GitHub repository is its one row, with the folder icon (cmux#53226)", async () => {
+test("a folder that is a clone of an added GitHub repository is its one row, with the project badge (cmux#53226)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2000);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1000);
@@ -1419,10 +1425,10 @@ test("a folder that is a clone of an added GitHub repository is its one row, wit
     // Before, the clone was listed as a folder and the repository again under GitHub.
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["acme/web", "app", "api"]);
     const clone = listRow("api")!;
-    // A clone is a folder on this Mac: the folder icon, never GitHub's mark (cmux#53226).
-    expect(icon(clone)).toBe("folder");
+    // A clone is a folder on this Mac: the project's badge, never GitHub's mark (cmux#53226).
+    expect(icon(clone)).toBe("project");
     // A plain folder keeps its own icon.
-    expect(icon(listRow("app"))).toBe("folder");
+    expect(icon(listRow("app"))).toBe("project");
     await type("api");
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["api"]);
   } finally {
@@ -1523,8 +1529,8 @@ test("with Cloud picked, this Mac's folders and the added repositories are one r
     // Before: only GitHub repositories, every one on the account, under a GitHub heading.
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["app", "notes", "web"]);
     expect(doc().querySelectorAll(".ui-combobox-scroll [data-section]")).toHaveLength(0);
-    expect(icon(listRow("web"))).toBe("folder");
-    expect(icon(listRow("notes"))).toBe("folder");
+    expect(icon(listRow("web"))).toBe("project");
+    expect(icon(listRow("notes"))).toBe("project");
     await press(listRow("notes")!);
     expect(picked).toEqual([["/Users/me/notes", undefined]]);
     // The chip names the picked folder; it is not dropped for having no GitHub repository.
@@ -1538,7 +1544,7 @@ test("with Cloud picked, this Mac's folders and the added repositories are one r
 // The user's screenshots (2026-11-25): my-first-project and strauss, cmux chat worktrees of clones whose `origin` is on
 // GitHub, showed GitHub's mark. Any folder on this Mac is a folder; GitHub's mark is only for a repository from the
 // GitHub connection that is no folder here.
-test("a worktree of a clone with a GitHub origin shows the folder icon; only a repository from GitHub shows the mark (cmux#53226)", async () => {
+test("a worktree of a clone with a GitHub origin shows the project badge; only a repository from GitHub shows the mark (cmux#53226)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1000);
   const worktree = "/Users/me/.cmux/worktrees.noindex/strauss/chat-2e499e";
@@ -1560,7 +1566,7 @@ test("a worktree of a clone with a GitHub origin shows the folder icon; only a r
     await openFolderMenu();
     const strauss = listRow("strauss")!;
     expect(strauss).toBeTruthy();
-    expect(icon(strauss)).toBe("folder");
+    expect(icon(strauss)).toBe("project");
     // The repository listed from GitHub, with no folder here, is the one row with the mark.
     expect(icon(listRow("acme/web"))).toBe("github");
     expect(doc().querySelectorAll('.acpmux-folder-popover [data-icon="github"]')).toHaveLength(1);
@@ -1887,6 +1893,87 @@ test("Connect to GitHub from Add project opens the palette again on its reposito
     expect(option("acme/web")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
+    uninstall();
+  }
+});
+
+// cmux#55104: "Why is that menu just gone after I press Connect?" The app's own GitHub sheet says where it stands as it
+// goes (on GitHub, finishing), and each step re-reads the status, still not connected: those steps keep the reopen
+// armed, and the palette opens again on the repositories once the app finished the connect.
+const sheetSteps = async (gh: ReturnType<typeof host>) => {
+  const changed = async () => {
+    await act(async () => dom.window.dispatchEvent(new dom.window.Event("cmux-github-changed")));
+    await settle();
+  };
+  gh.answers["github.status"] = status("not_connected", { progress: "on_github" });
+  await changed();
+  gh.answers["github.status"] = status("not_connected", { progress: "finishing" });
+  await changed();
+  gh.answers["github.status"] = status("ready", { repos_scope: "selected", progress: "connected", account: "acme" });
+  gh.answers["github.repos.list"] = installed;
+  await changed();
+  await settle();
+};
+
+test("Connect to GitHub in the app's own sheet opens Add project again on the repositories (cmux#55104)", async () => {
+  const uninstall = installPageKey(doc());
+  const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
+  const { root } = await renderTray({}, gh.store);
+  try {
+    await openFolderMenu();
+    await openSources();
+    await press(gitHubRow());
+    await press(option("Connect to GitHub")!);
+    // GitHub's sheet takes the keys: the palette closes.
+    await key("Escape");
+    await key("Escape");
+    expect(palette()).toBeNull();
+    await sheetSteps(gh);
+    expect(palette()).not.toBeNull();
+    expect(option("acme/api")).toBeDefined();
+    expect(option("acme/web")).toBeDefined();
+  } finally {
+    await act(async () => root.unmount());
+    uninstall();
+  }
+});
+
+test("reopen waits while GitHub's page is still open, even with GitHub ready (cmux#55104)", () => {
+  const from = githubStatusFromReply(status("ready", { repos_scope: "selected" }));
+  const onGitHub = githubStatusFromReply(status("ready", { repos_scope: "selected", progress: "on_github" }));
+  const connected = githubStatusFromReply(status("ready", { repos_scope: "selected", progress: "connected" }));
+  const cancelled = githubStatusFromReply(status("not_connected"));
+  expect(reopenAfterConnect(from, { status: from })).toBe("wait");
+  expect(reopenAfterConnect(from, { status: onGitHub })).toBe("wait");
+  expect(reopenAfterConnect(from, { status: connected, connecting: true })).toBe("wait");
+  expect(reopenAfterConnect(from, { status: connected })).toBe("reopen");
+  expect(reopenAfterConnect(from, { status: cancelled })).toBe("drop");
+});
+
+test("the native palette stays on its GitHub page through Connect and fills in the repositories (cmux#55104)", async () => {
+  const uninstall = installPageKey(doc());
+  const gh = host({ "github.status": status("not_connected"), "github.connect": { opened: true } });
+  const native = mockProjectPalette();
+  const { root } = await renderTray({}, gh.store);
+  try {
+    await openFolderMenu();
+    await openSources();
+    await native.event({ type: "pick", page: "add", id: "github" });
+    expect(native.model()?.page).toBe("github");
+    await native.event({ type: "pick", page: "github", id: "\0connection" });
+    await settle();
+    expect(gh.calls.at(-1)?.[0]).toBe("github.connect");
+    // GitHub's sheet took the keys: the host steps the palette aside (ProjectPaletteBridge.opensGitHub), so the page
+    // hears no close, and the repositories reach the same session as an update of its GitHub page.
+    await sheetSteps(gh);
+    const shows = native.calls.filter(({ method }) => method === "projectPalette.show");
+    expect(shows).toHaveLength(1);
+    expect(native.calls.some(({ method }) => method === "projectPalette.close")).toBe(false);
+    expect(native.calls.at(-1)).toMatchObject({ method: "projectPalette.update", model: { page: "github" } });
+    expect(native.model()?.rows.map(({ id }) => id)).toEqual(expect.arrayContaining(["acme/api", "acme/web"]));
+  } finally {
+    await act(async () => root.unmount());
+    setNativeHost(undefined);
     uninstall();
   }
 });

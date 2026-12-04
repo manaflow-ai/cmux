@@ -23,6 +23,7 @@ struct DaemonLanePolicyResourceTests {
         for request in [
             resource("notification.clear", current, key: "cmux-next-ios-notification-clear-1"),
             resource("sidebar_layout.get", current),
+            resource("sidebar.get", current),
         ] {
             guard case .rewrite(let sent) = policy.evaluate(request) else {
                 Issue.record("refused \(String(decoding: request, as: UTF8.self))")
@@ -32,12 +33,34 @@ struct DaemonLanePolicyResourceTests {
         }
     }
 
+    /// New Agent Chat asks where the workspace's chat starts (policy.rs
+    /// `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`): the workspace
+    /// alone, never a `cwd` seed.
+    @Test func readsWhereAWorkspacesNewChatStartsAndNamesNoFolder() {
+        let ask = resource("workspace.agent_start.get", current.merging(["workspace": "ws_b2c3483ae996a3f7f8f21c42d17f407e"]) { a, _ in a })
+        guard case .rewrite(let sent) = policy.evaluate(ask) else { Issue.record("refused the start-folder read"); return }
+        #expect(sent == ask)
+        let keyed = resource("workspace.agent_start.get", current.merging(["workspace": "ws_1"]) { a, _ in a }, key: "k")
+        guard case .refuse = policy.evaluate(keyed) else { Issue.record("forwarded a keyed read"); return }
+        for extra: [String: Any] in [["workspace": "ws_1", "cwd": "/Users/me/.ssh"], ["workspace": "current"], [:]] {
+            guard case .refuse = policy.evaluate(resource("workspace.agent_start.get", current.merging(extra) { a, _ in a })) else {
+                Issue.record("forwarded \(extra)")
+                continue
+            }
+        }
+    }
+
     /// This lane cannot read the Mac's layout or tree to confirm the phone's object,
     /// so Unpin and the sidebar order stay refused here (cmux-mobile-host checks them).
     @Test func ownershipLinesAreRefusedOnThisLane() {
         let unpin = resource("sidebar_layout.update", current.merging(["op": ["kind": "item.remove", "id": "itm_abcdefgh234567ab"]]) { a, _ in a },
                              key: "cmux-next-ios-unpin-1")
         guard case .refuse = policy.evaluate(unpin) else { Issue.record("forwarded an unpin"); return }
+        let item = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"
+        for operation in ["sidebar.pin", "sidebar.unpin"] {
+            let pin = resource(operation, current.merging(["items": [item]]) { a, _ in a }, key: "cmux-next-ios-pin-1")
+            guard case .refuse = policy.evaluate(pin) else { Issue.record("forwarded \(operation)"); return }
+        }
         guard case .refuse = policy.evaluate(line(["cmd": "set-personal-workspace", "id": "m2", "session_id": "reg",
                                                    "workspace_key": "k", "index": 3])) else {
             Issue.record("forwarded set-personal-workspace")

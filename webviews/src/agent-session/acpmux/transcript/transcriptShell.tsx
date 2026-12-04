@@ -1,17 +1,12 @@
 import React from "react";
-import { transcriptLiveVars } from "../transcriptGrid";
 import { type AcpmuxRow, type PlacedLayout } from "../model";
 import { ThreadMinimap } from "../threadMinimap/ThreadMinimap";
-import { transcriptFadeReach, type RowsChange } from "../threadMinimap/model";
-import { ChatMinimap } from "../chatMinimap/ChatMinimap";
-import { PromptMarksSession } from "../threadMinimap/promptMarks";
-import { fadesBelow } from "../conversation/scrollAnchor";
+import { type RowsChange } from "../threadMinimap/model";
 import { RetryTargetContext } from "../conversation/turnActions";
-import { GuestActionsBoundary } from "../conversation/GuestActionsBoundary";
-import { FindReveal, type ChatFind } from "../conversation/chatFind";
+import { type FindReveal, type ChatFind } from "../conversation/chatFind";
 import { ChatFindBar } from "../conversation/ChatFindBar";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
-import { DisclosureMotion, type RunDisclosure } from "../conversation/transcriptDisclosureModel";
+import { type RunDisclosure } from "../conversation/transcriptDisclosureModel";
 import { type TranscriptNeedsYou } from "../needsYou/JumpPill";
 import { UnreadBanner } from "../conversation/SinceDivider";
 import { topZoneOffset } from "../overlayLayout";
@@ -21,67 +16,22 @@ import "../jumpPlace.css";
 import type { useT } from "../i18n";
 import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
-import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
 import { standInElements } from "./rowFrames";
-import { JumpToLatest, JumpUp } from "./JumpButtons";
+import { rowInsetPxOn } from "./RowInsetPx";
+import { JumpUp } from "./JumpButtons";
+import { LIVE_STEP_VARS } from "./liveStepVars";
+import {
+  ChatMinimapMemo,
+  JumpToLatestMemo,
+  ReadOnlyBoundary,
+  RowMotionContexts,
+  TranscriptContext,
+} from "./TranscriptShellParts";
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { OlderLoadingMark } from "./OlderLoadingMark";
-
-/// The box of the spinner over the loaded rows while older ones load (`.acpmux-older-loading`): it
-/// shows only where the room held for them has this much space above the first loaded row.
-const OLDER_SPINNER_BOX = 32;
-
-/// The live line's box and gap in a run as custom properties on the scroller (transcriptGrid.ts transcriptLiveVars):
-/// conversation.css sizes the line with them. Constant, so the scroller's per-scroll restyle never changes them.
-const LIVE_STEP_VARS = transcriptLiveVars();
-
-/// A wheel tick re-renders the transcript; these draw again only when their own props change (the minimap reads
-/// the scroll from its scroller, not from a prop).
-const JumpToLatestMemo = React.memo(JumpToLatest);
-const ChatMinimapMemo = React.memo(ChatMinimap);
-
-/// What rows read about their motion: the live line's pulse and a disclosure's one transition
-/// (useDisclosure.ts). One wrapper, so a new row context never re-indents the shell's JSX.
-function RowMotionContexts({
-  livePulse,
-  runDisclosure,
-  children,
-}: {
-  livePulse: React.ContextType<typeof LiveLinePulseContext>;
-  runDisclosure: RunDisclosure;
-  children: React.ReactNode;
-}) {
-  return (
-    <LiveLinePulseContext.Provider value={livePulse}>
-      <DisclosureMotion.Provider value={runDisclosure}>{children}</DisclosureMotion.Provider>
-    </LiveLinePulseContext.Provider>
-  );
-}
-
-/// A read-only transcript draws inside the guest boundary (conversation/GuestActionsBoundary.tsx).
-function ReadOnlyBoundary({ readOnly, children }: { readOnly: boolean; children: React.ReactNode }) {
-  return readOnly ? <GuestActionsBoundary>{children}</GuestActionsBoundary> : <>{children}</>;
-}
-
-/// What the transcript's rows read from it: Find's reveal target and, for a prompt's own bookmark
-/// button, the session its marks key into (threadMinimap/promptMarks.ts).
-function TranscriptContext({
-  find,
-  sessionId,
-  children,
-}: {
-  find: React.ContextType<typeof FindReveal>;
-  sessionId?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <FindReveal.Provider value={find}>
-      <PromptMarksSession.Provider value={sessionId ?? ""}>{children}</PromptMarksSession.Provider>
-    </FindReveal.Provider>
-  );
-}
+import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
+import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -103,7 +53,6 @@ export type TranscriptShellDeps = {
   renderScroll: { top: number };
   origin: number;
   renderFollowing: boolean;
-  below: number;
   jumpButton: boolean;
   behind: boolean;
   dockSpace: number;
@@ -120,6 +69,8 @@ export type TranscriptShellDeps = {
   canLoadOlder: boolean;
   /** The room that seats a short first page at the view's foot: not older room. */
   footRoom: number;
+  /** The open's rows wait out of sight for the older fill read (openHold.ts). */
+  openHeld: boolean;
   /// The chat is still reading its rows.
   loading: boolean;
   later: MinimapProps["later"];
@@ -178,7 +129,6 @@ export function drawTranscriptShell({
   renderScroll,
   origin,
   renderFollowing,
-  below,
   jumpButton,
   behind,
   dockSpace,
@@ -194,6 +144,7 @@ export function drawTranscriptShell({
   canLoadNewer,
   canLoadOlder,
   footRoom,
+  openHeld,
   loading,
   later,
   promptCount,
@@ -248,6 +199,8 @@ export function drawTranscriptShell({
             data-live-line={liveLineMounted || undefined}
             // A read-only transcript's right-clicks are reported to no host (conversation/messageMenu.ts).
             data-read-only-transcript={readOnly ? "" : undefined}
+            // A short cut chat waiting out of sight for the older fill read (transcript/openHold.ts).
+            data-open-hold={openHeld || undefined}
             // Its place comes back after a web update's reload (reportAnchor, pages/shared/webSwap.ts).
             {...(onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
             aria-label={t("transcript.label")}
@@ -256,28 +209,16 @@ export function drawTranscriptShell({
             // Its thin scrollbar stays shown while the chat overflows, as in every agent app, and never
             // flashes as rows arrive or the view follows them (scrollers.ts, Leo 2026-10-21).
             {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "" }}
-            // Soft edges (conversation.css): the top once scrolled from the start, the bottom while more
-            // lies below. A followed reply has nothing below it, even while its growth outruns the offset.
-            // The bottom one takes follow's deadband: a reader resting at the end saw the band above the
-            // composer flicker on and off as a row's measure or the stack moved the end by a pixel (Leo,
-            // 2026-10-23: "that little bit above composer can flicker").
-            data-fade-top={renderScroll.top - origin > 0.5 || undefined}
-            data-fade-bottom={fadesBelow(renderFollowing, below) || undefined}
+            // Soft edges (data-fade-top, data-fade-bottom and their reach) are written by the transcript
+            // from its scroll handler and after each commit (VirtualTranscript `paintSoftEdges`), not here.
             // Jump to latest stands in that band: the fade reaches past it, so rows (a date line) pass
             // out of sight behind it instead of reading through its glass.
             data-jump-shown={(jumpButton && behind) || undefined}
             // Under the bottom stack: rows there stay out of sight (conversation.css), and focus or Find
             // scroll a row into view above it.
             data-docked={dockSpace > 0 || undefined}
-            // How deep each soft edge draws (threadMinimap/model.ts transcriptFadeReach): none at that end
-            // of the chat, deeper the farther the view is from it. Non-inherited (conversation.css), so a
-            // scroll restyles the scroller alone.
             style={
               {
-                "--acpmux-fade-top-reach": transcriptFadeReach(renderScroll.top - origin),
-                "--acpmux-fade-bottom-reach": renderFollowing
-                  ? 0
-                  : transcriptFadeReach(below - FOLLOW_BOTTOM_DEADBAND_PX),
                 ...(dockSpace > 0 ? { "--acpmux-dock-space": `${dockSpace}px` } : {}),
                 ...(dockHoles ? { "--acpmux-dock-holes": dockHoles } : {}),
                 // The live line's box and the gap over it in a run, from their one source (transcriptGrid.ts).
@@ -338,21 +279,33 @@ export function drawTranscriptShell({
                 // Older history is left to load. The room is not the sign of it: it goes once the reader
                 // nears the loaded top with no page there yet (`giveRoomNearTop`), while pages still come.
                 data-loads-older={canLoadOlder || undefined}
+                // The rows' insets resolved once as px (`cmux.acpmux.rowInsetPx`, off by default; RowInsetPx.ts).
+                data-row-inset-px={rowInsetPxOn() || undefined}
                 style={{
                   height: layout.totalHeight,
                   width: lane > 0 ? `calc(100% + ${lane}px)` : undefined,
                 }}
               >
                 {/* A chat still reading its rows with none to show yet: a spinner, never an empty pane
-                    (cmux#48605). The spacer is at least the view's height, so it sits in the view's middle. */}
+                    (cmux#48605). The spacer is at least the view's height, so it sits in the view's middle.
+                    The status is announced at once; the spinner waits the pane's beat, so switching to a
+                    chat whose rows come in quickly never flashes one (Leo, 2026-12-01: "not flicker the
+                    spinner like that. Just show what should be there"). */}
                 {loading && rows.length === 0 && (
                   <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-                    <WaitSpinner size={20} loading />
+                    <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
                   </output>
                 )}
                 {/* Older history still to load: a spinner just above the first loaded row, in the room held
-                    for that history, so a reader who scrolls up to the loaded top sees the next page is coming. */}
-                {canLoadOlder && rows.length > 0 && (layout.origin ?? 0) >= OLDER_SPINNER_BOX && (
+                    for that history, shown only when scrolled up so a short/collapsed live tail never floats
+                    a spinner in the empty space above it. */}
+                {showsOlderLoadingMark({
+                  canLoadOlder,
+                  rowCount: rows.length,
+                  origin: layout.origin ?? 0,
+                  footRoom,
+                  following: renderFollowing,
+                }) && (
                   <OlderLoadingMark
                     label={t("transcript.loadingOlder")}
                     style={{ top: lift + topInset + THREAD_TOP + (layout.origin ?? 0) - OLDER_SPINNER_BOX }}
@@ -374,6 +327,11 @@ export function drawTranscriptShell({
               </div>
             </TranscriptContext>
           </div>
+          {openHeld && (
+            <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
+              <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
+            </output>
+          )}
           {afterLatest && (
             <div
               className="acpmux-transcript-after-latest"

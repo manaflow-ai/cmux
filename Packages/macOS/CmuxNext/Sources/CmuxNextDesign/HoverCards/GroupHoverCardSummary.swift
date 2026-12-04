@@ -2,8 +2,9 @@ public import Foundation
 public import CmuxNextDesignTokens
 
 /// What a group's hover card says: its title and one block of lines per shown section, in the
-/// order `GroupHoverCardOptions` picks. Pure: the sidebar's group headers and the tab strip's
-/// group chips build it from their members, and `GroupHoverCardView` draws it.
+/// order `GroupHoverCardOptions` picks. The sidebar's group headers and the tab strip's group chips
+/// build it from their members, and `GroupHoverCardView` draws it. Which blocks and lines show is the
+/// Rust `group_hover_summary` op (cmux-layout-reducer group_hover_summary.rs); Swift keeps the words.
 public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
     /// The kind of group, for the member count's noun.
     public enum Kind: Sendable, Hashable {
@@ -12,7 +13,7 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
 
     /// The status line's color, mapped to a `HoverCardTone` where the card draws it (that type is
     /// main-actor isolated; this summary is built anywhere).
-    public enum Tone: Sendable, Hashable {
+    public enum Tone: String, Sendable, Hashable {
         case secondary, working, attention, danger
     }
 
@@ -39,65 +40,45 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
     ///   - now: The time ages are measured from.
     public static func make(title: String, kind: Kind, members: [GroupHoverCardMember],
                             options: GroupHoverCardOptions, now: Date) -> Self {
-        var blocks: [Block] = []
-        for section in options.sections {
-            switch section {
-            case .status:
-                blocks.append(status(members))
-            case .members:
-                // A member with no title has nothing to list: it counts, but draws no empty bullet line.
-                let titled = members.map(\.title).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                let shown = titled.prefix(max(1, options.maxMembers))
-                var lines = [GroupHoverCardStrings.count(kind, members.count)] + shown.map { "\u{2022} " + $0 }
-                if titled.count > shown.count { lines.append(GroupHoverCardStrings.more(titled.count - shown.count)) }
-                blocks.append(Block(section: .members, lines: lines, tone: .secondary))
-            case .activity:
-                let latest = members.compactMap { member in member.lastActivity.map { (member, $0) } }.max { $0.1 < $1.1 }
-                if let (member, date) = latest {
-                    blocks.append(Block(section: .activity, lines: [GroupHoverCardStrings.latest(member.title, age: age(since: date, now: now))],
-                                        tone: .secondary))
-                }
-            case .git:
-                let branches = unique(members.compactMap(\.branch))
-                if !branches.isEmpty {
-                    blocks.append(Block(section: .git, lines: [GroupHoverCardStrings.branches(joined(branches))], tone: .secondary))
-                }
-            case .ports:
-                let ports = unique(members.compactMap(\.ports).flatMap { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } })
-                if !ports.isEmpty {
-                    blocks.append(Block(section: .ports, lines: [GroupHoverCardStrings.ports(joined(ports))], tone: .secondary))
-                }
-            }
+        let request = GroupHoverSummaryWire.Request(
+            members: members.map { GroupHoverSummaryWire.Member(title: $0.title, activity: "\($0.activity)", unread: $0.unread,
+                                               last_activity: $0.lastActivity?.timeIntervalSinceReferenceDate,
+                                               branch: $0.branch, ports: $0.ports) },
+            sections: options.sections.map(\.rawValue), max_members: options.maxMembers,
+            now: now.timeIntervalSinceReferenceDate)
+        guard let reply = GroupHoverSummaryWire.call(request) else { return Self(title: title, blocks: []) }
+        let blocks = reply.blocks.compactMap { block -> Block? in
+            guard let section = GroupHoverCardOptions.Section(rawValue: block.section) else { return nil }
+            return Block(section: section, lines: block.lines.map { words($0, kind) }, tone: Tone(rawValue: block.tone) ?? .secondary)
         }
         return Self(title: title, blocks: blocks)
     }
 
-    /// "Working: 2 · Waiting: 1 · Unread: 3", or "All idle".
-    private static func status(_ members: [GroupHoverCardMember]) -> Block {
-        let working = members.count { $0.activity == .working }
-        let waiting = members.count { $0.activity == .waiting }
-        let failed = members.count { $0.activity == .failed }
-        let unread = members.reduce(0) { $0 + max(0, $1.unread) }
-        var parts: [String] = []
-        if working > 0 { parts.append(GroupHoverCardStrings.working(working)) }
-        if waiting > 0 { parts.append(GroupHoverCardStrings.waiting(waiting)) }
-        if failed > 0 { parts.append(GroupHoverCardStrings.failed(failed)) }
-        if unread > 0 { parts.append(GroupHoverCardStrings.unread(unread)) }
-        let tone: Tone = failed > 0 ? .danger : waiting > 0 ? .attention : working > 0 ? .working : .secondary
-        return Block(section: .status, lines: [parts.isEmpty ? GroupHoverCardStrings.allIdle : parts.joined(separator: " \u{00B7} ")], tone: tone)
-    }
-
-    /// The most values one line names before "+N".
-    static let maxListed = 4
-
-    private static func joined(_ values: [String]) -> String {
-        let shown = values.prefix(maxListed).joined(separator: ", ")
-        return values.count > maxListed ? shown + " " + GroupHoverCardStrings.more(values.count - maxListed) : shown
-    }
-
-    private static func unique(_ values: [String]) -> [String] {
-        var seen = Set<String>()
-        return values.filter { !$0.isEmpty && seen.insert($0).inserted }
+    /// One Rust line in the app's localized words.
+    private static func words(_ line: GroupHoverSummaryWire.Line, _ kind: Kind) -> String {
+        let count = line.count ?? 0
+        let listed = (line.listed ?? "") + ((line.more ?? 0) > 0 ? " " + GroupHoverCardStrings.more(line.more ?? 0) : "")
+        switch line.line {
+        case "status":
+            let parts = (line.parts ?? []).map { part in
+                switch part.kind {
+                case "working": GroupHoverCardStrings.working(part.count)
+                case "waiting": GroupHoverCardStrings.waiting(part.count)
+                case "failed": GroupHoverCardStrings.failed(part.count)
+                default: GroupHoverCardStrings.unread(part.count)
+                }
+            }
+            return parts.isEmpty ? GroupHoverCardStrings.allIdle : parts.joined(separator: " \u{00B7} ")
+        case "count": return GroupHoverCardStrings.count(kind, count)
+        case "member": return "\u{2022} " + (line.title ?? "")
+        case "more": return GroupHoverCardStrings.more(count)
+        case "latest":
+            let age = line.just_now == true ? GroupHoverCardStrings.justNow
+                : ageFormatter.string(from: line.age_seconds ?? 0) ?? GroupHoverCardStrings.justNow
+            return GroupHoverCardStrings.latest(line.title ?? "", age: age)
+        case "branches": return GroupHoverCardStrings.branches(listed)
+        default: return GroupHoverCardStrings.ports(listed)
+        }
     }
 
     private static let ageFormatter: DateComponentsFormatter = {
@@ -107,11 +88,4 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
         formatter.allowedUnits = [.weekOfMonth, .day, .hour, .minute]
         return formatter
     }()
-
-    /// "12m", "5h"; "Just now" under a minute.
-    static func age(since date: Date, now: Date) -> String {
-        let seconds = now.timeIntervalSince(date)
-        guard seconds >= 60 else { return GroupHoverCardStrings.justNow }
-        return ageFormatter.string(from: seconds) ?? GroupHoverCardStrings.justNow
-    }
 }

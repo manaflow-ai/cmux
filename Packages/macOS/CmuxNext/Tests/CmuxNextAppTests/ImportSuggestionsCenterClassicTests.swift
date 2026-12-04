@@ -99,7 +99,8 @@ struct ImportSuggestionsCenterClassicTests {
         runs.end(.success(0))
         await center.settled(Self.id)
         #expect(runs.started == 2)
-        #expect(Self.card(center)?.status == "Imported 0 sessions")
+        // A run that opens no workspace reads "Done" (ImportCardDeck.doneStatus, #53730).
+        #expect(Self.card(center)?.status == "Done")
     }
 
     @Test func oneWorkspaceIsOneSession() async throws {

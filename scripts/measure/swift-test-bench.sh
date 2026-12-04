@@ -105,7 +105,7 @@ main() {
   local restore_paths=() path
   if [[ -n "$restore_list" ]]; then
     local items=()
-    IFS=, read -r -a items <<< "$restore_list,"
+    IFS=, read -r -a items < <(printf '%s\n' "$restore_list,")
     for path in ${items[@]+"${items[@]}"}; do
       if ! [[ "$path" =~ ^[A-Za-z0-9_][A-Za-z0-9_.+/-]*$ ]] || [[ "/$path/" == */../* || "/$path/" == */./* || "$path" == */ || "$path" == *//* ]]; then
         echo "swift-test-bench.sh: restore= takes file paths relative to PACKAGE, comma-separated (got '$path')" >&2; exit 2
@@ -152,7 +152,7 @@ main() {
   for sha in "$source_sha" "$restore_sha"; do
     [[ -n "$sha" ]] || continue
     if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
-      git fetch -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha" ||
+      git fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha" ||
         { echo "swift-test-bench.sh: could not fetch $sha" >&2; exit 3; }
     fi
   done

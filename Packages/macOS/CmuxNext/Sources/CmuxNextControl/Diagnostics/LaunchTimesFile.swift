@@ -158,6 +158,9 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
     /// (`home.saved_page_shown`), else the Chief's first page (`home.first_page`, classic Home); nil when
     /// Home showed by its deadline first.
     public var homeFirstPageMs: Double?
+    /// Process start to Home's reveal (`reveal.home`), including a reveal caused by the deadline.
+    /// This is the app-owned launch-to-Home reading; `homeFirstPageMs` remains nil for a deadline reveal.
+    public var homeRevealMs: Double?
     /// What showed Home: `mark` (its first page came) or `deadline` (``LaunchReveal``'s deadline passed first).
     public var homeRevealedBy: String?
     /// Process start to the window taking keys (`window_usable`): Home's message field has the keyboard in the key
@@ -206,7 +209,7 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case startedAt = "started_at", version, build, commit
         case preMainMs = "pre_main_ms", mainMs = "main_ms", firstWindowFrameMs = "first_window_frame_ms"
-        case homeFirstPageMs = "home_first_page_ms", homeRevealedBy = "home_revealed_by"
+        case homeFirstPageMs = "home_first_page_ms", homeRevealMs = "reveal_home_ms", homeRevealedBy = "home_revealed_by"
         case windowUsableMs = "window_usable_ms", firstShellLiveMs = "first_shell_live_ms", noSnapshot = "no_snapshot"
         case priorChatPaintedMs = "prior_chat_painted_ms", priorChatLiveMs = "prior_chat_live_ms"
         case prewarmed, prewarmReason = "prewarm_reason", firstLaunchOfBuild = "first_launch_of_build", phases
@@ -226,6 +229,7 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
         firstWindowFrameMs = round(marks["first_window_frame_committed"])
         if let main = marks["main_start"], let frame = marks["first_window_frame_committed"] { mainMs = round(frame - main) }
         homeFirstPageMs = round(marks["home.saved_page_shown"] ?? marks["home.first_page"])
+        homeRevealMs = round(marks["reveal.home"])
         if marks["reveal.home"] != nil { homeRevealedBy = marks["reveal.home.by_deadline"] != nil ? "deadline" : "mark" }
         windowUsableMs = round(marks["window_usable"])
         firstShellLiveMs = round(marks["first_shell_live"])
@@ -254,23 +258,21 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
         }
     }
 
-    /// The marks the record waits for before it is written: the first window frame and Home's reveal.
-    public static let awaitedMarks = ["first_window_frame_committed", "reveal.home"]
-
     /// The launch marks a row keeps under ``phases``, in launch order (`cmux app launch-times --phases`).
     /// Every launch mark a stage splits into is here, so a stage's regression names its step from the file alone,
     /// outside a harness's marks pipe too (startup-tti, 2026-11-21).
     public static let phaseMarks = [
         "premain.first_initializer", "main.setup_done", "main.warmup_started",
-        "main.environment", "main.state_folder", "main.reads_started", "main.crash_handlers", "main.nsapp_made", "main.launch_shell_made", "main.delegate.fields", "main.control.fields", "main.delegate.first_frame_gate", "main.delegate.main_work", "main.delegate.control", "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry", "app.launch_snapshot_awaited",
+        "main.environment", "main.state_folder", "main.reads_started", "main.crash_handlers", "main.nsapp_made", "main.launch_shell_made", "main.delegate.fields", "main.control.fields", "main.delegate.first_frame_gate", "main.delegate.main_work", "main.delegate.control", "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry", "app.launch_snapshot_awaited", "app.cloud_env_awaited", "app.cloud_env_failed", "app.settings_awaited", "app.daemon_prestarted",
+        "settings_read.started", "settings_read.file", "settings_read.managed_reader", "settings_read.source", "settings_read.managed", "settings_read.parsed", "settings_read.merged", "settings_read.themes", "settings_read.sidebar_look", "settings_read.snapshot", "settings_read.done",
         "cloud_env.start", "cloud_env.cli_exited", "cloud_env.awaited",
-        "did_finish_launching_start", "dfl.settings_read", "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
+        "app.control_start", "control.first_frame_seen", "control.socket_bound", "control.errors_made", "control.release_methods", "control.publisher_started", "app.control_started", "app.control_methods_registered", "did_finish_launching_start", "dfl.settings_read", "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
         "daemon.prepare_start", "daemon.binary_resolved", "daemon.spawned", "daemon.reused", "daemon.prepare_end", "daemon.socket_connected", "daemon_connected",
         "dfl.daemon_cloud_updater", "dfl.first_window_hooks", "dfl.home_history",
-        "launch_snapshot_applied", "launch_snapshot_shown", "window.make_start", "window.sidebar_made", "window.root_made", "window.shell_made", "window.content_installed", "window.backdrop_applied",
-        "window.init_done", "window.configured", "window.workspace_shown", "window.ordered_front",
-        "dfl.windows", "did_finish_launching_end", "window.restore_wait_start", "window.restore_wait_end",
-        "frame.commit_start", "window.display_done", "window.flush_done", "frame.loop_1", "frame.loop_2", "frame.loop_3", "frame.loop_4", "after_open.menu_start", "after_open.menu_done", "daemon_snapshot_loaded", "connecting_view_shown", "connecting_view_left", "workspace_content_shown",
+        "launch_snapshot_applied", "launch_snapshot_shown", "window.make_start", "window.sidebar_bridge_made", "window.profile_control_made", "window.sidebar_made", "window.root_made", "window.shell_made", "window.content_installed", "window.backdrop_applied",
+        "window.init_done", "window.animation_set", "window.sidebar_restored", "window.handoff_installed", "window.configured", "window.workspace_shown", "window.present.sections_done", "window.present.background_done", "window.present.show_start", "window.ordered_front",
+        "dfl.windows", "dfl.chromium_runtime", "dfl.web_auth", "dfl.opened_urls", "did_finish_launching_end", "window.restore_wait_start", "window.restore_wait_end",
+        "frame.commit_start", "window.display_done", "window.flush_done", "frame.main_queue_drained_to_flush", "frame.turn_1", "frame.turn_2", "frame.turn_3", "frame.turn_4", "frame.turn_5", "frame.turn_6", "frame.turn_7", "frame.turn_8", "frame.turn_9", "frame.turn_10", "frame.turn_11", "frame.turn_12", "frame.turn_13", "frame.turn_14", "frame.turn_15", "frame.turn_16", "frame.turn_17", "frame.turn_18", "frame.turn_19", "frame.turn_20", "frame.turn_21", "frame.turn_22", "frame.turn_23", "frame.turn_24", "frame.turn_25", "frame.turn_26", "frame.turn_27", "frame.turn_28", "frame.turn_29", "frame.turn_30", "frame.turn_31", "frame.turn_32", "frame.loop_1", "frame.loop_2", "frame.loop_3", "frame.loop_4", "after_open.menu_start", "after_open.menu_done", "first_frame.open_start", "first_frame.open_done", "after_open.non_paint_services_start", "after_open.non_paint_services_done", "after_open.binding_checks_start", "after_open.binding_checks_done", "daemon_snapshot_loaded", "connecting_view_shown", "connecting_view_left", "workspace_content_shown",
         "sidebar_rows_shown", "first_window_flushed", "pages.deferred_until_frame", "agent_pane.launch_image_shown",
         "first_terminal_surface_created", "first_terminal_content", "first_terminal_content_applied", "first_terminal_frame",
         "cef.initialize_start", "chromium_page.make_start", "chromium_page.browser_created", "home.page_host_made",
@@ -345,13 +347,9 @@ public nonisolated struct LaunchTimesFile: Sendable {
         return support.appending(path: bundleID, directoryHint: .isDirectory)
     }
 
-    /// The app's file; nil in a test process (`swift test`, XCTest hosts), so no test writes the person's file.
+    /// The app's file; nil in a test process (``TestProcess``), so no test writes the person's file.
     public static func app(bundleID: String, process: ProcessInfo = .processInfo) -> LaunchTimesFile? {
-        let environment = process.environment
-        if ["swiftpm-testing-helper", "xctest"].contains(process.processName)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains(where: environment.keys.contains) {
-            return nil
-        }
+        if TestProcess(process).matches { return nil }
         return LaunchTimesFile(url: supportDirectory(bundleID: bundleID).appending(path: fileName))
     }
 
@@ -410,6 +408,12 @@ public nonisolated final class LaunchBinderLaps: Sendable {
             state.times[name, default: 0] += Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
             state.last = now
         }
+    }
+
+    /// Starts the next lap now: the binders the App runs after its first frame lap from their own start.
+    public func restart() {
+        let now = ContinuousClock.now
+        state.withLock { $0.last = now }
     }
 
     /// Each binder's milliseconds so far.

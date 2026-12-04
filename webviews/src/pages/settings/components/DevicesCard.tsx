@@ -4,15 +4,18 @@
 // `cmux.settings.devices.changed`) and runs each gesture (`cmux.settings.devices.run`); the page
 // only draws and forwards. A relay secret typed in the editor lives in that form's state until it
 // is sent, never in the store, is cleared after Save, and is never drawn back.
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { RemoteHostsExperiment } from "./RemoteHostsExperiment";
+import { EmptyCallout } from "./EmptyCallout";
 import { Button } from "../../../ui/Button";
+import { DeviceGlyph } from "../../../ui/DeviceGlyph";
+import { deviceKindOf } from "../../../ui/deviceKinds";
 import { Icon } from "../icons";
 import { Input } from "../../../ui/Input";
 import { useSettingsState, useStore } from "../context";
 import { revealRow } from "../keyboard";
 import { joinConsentKey } from "../search";
-import { Highlight } from "./Highlight";
+import { t } from "../strings";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import type {
@@ -27,7 +30,62 @@ import type {
   DevicesState,
   DevicesTone,
 } from "../ops";
+import { Highlight } from "./Highlight";
 import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+
+function statusToneOf(tone: DevicesTone): string {
+  switch (tone) {
+    case "success":
+      return "success";
+    case "attention":
+      return "attention";
+    case "danger":
+      return "danger";
+    default:
+      return "quiet";
+  }
+}
+
+function HubMark() {
+  return (
+    <span className="accounts-service-icon" aria-hidden="true">
+      <svg
+        viewBox="0 0 18 18"
+        width="20"
+        height="20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="2.25" y="3.5" width="13.5" height="9" rx="1.75" />
+        <path d="M1.25 14.5h15.5" />
+      </svg>
+    </span>
+  );
+}
+
+function RelayMark() {
+  return (
+    <span className="accounts-service-icon" aria-hidden="true">
+      <svg
+        viewBox="0 0 18 18"
+        width="20"
+        height="20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="9" cy="9" r="6.5" />
+        <path d="M2.75 9h12.5" />
+        <path d="M9 2.5a9.5 9.5 0 0 1 2.75 6.5A9.5 9.5 0 0 1 9 15.5 9.5 9.5 0 0 1 6.25 9 9.5 9.5 0 0 1 9 2.5Z" />
+      </svg>
+    </span>
+  );
+}
 
 /** `focus` is the route's focused key: a join consent switch's (`devices.join.control`) is revealed,
  * scrolled to with its switch focused. */
@@ -57,18 +115,16 @@ export function DevicesCard({ focus = null }: { focus?: string | null }) {
  * person's own click, then over a line acpmux proves as the person; off always works). Each switch's row
  * is the place a deep link or Settings search opens (`devices.join.<surface>`, Swift `SettingsPageAnchor`):
  * the focused one is revealed. In search results only the matching switches show (`only`), with the
- * query marked, and neither the joined line nor Turn All Off.
+ * query marked (Highlight), and neither the joined line nor Turn All Off.
  */
 export function JoinGroup({
   join,
   focus = null,
   only = null,
-  query = "",
 }: {
   join: DevicesJoinState;
   focus?: string | null;
   only?: ReadonlySet<string> | null;
-  query?: string;
 }) {
   const store = useStore();
   const [setting, setSetting] = useState<string | null>(null);
@@ -85,11 +141,13 @@ export function JoinGroup({
       <div className="rows">
         {!only && (
           <div className="row">
-            <div className="row-label">
-              <div className="row-title" data-devices-join="">
-                {join.joined}
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title" data-devices-join="">
+                  {join.joined}
+                </div>
+                <div className="row-help">{join.help}</div>
               </div>
-              <div className="row-help">{join.help}</div>
             </div>
           </div>
         )}
@@ -107,10 +165,10 @@ export function JoinGroup({
               <div className="row-main">
                 <div className="row-label">
                   <div className="row-title" id={`${titleId}-${item.surface}`}>
-                    <Highlight text={item.title} query={query} />
+                    <Highlight text={item.title} />
                   </div>
                   <div className="row-help">
-                    <Highlight text={item.help} query={query} />
+                    <Highlight text={item.help} />
                   </div>
                 </div>
                 <div className="row-control">
@@ -140,22 +198,25 @@ export function JoinGroup({
         ))}
         {join.revoke_all && !only && (
           <div className="row">
-            <div className="row-control">
-              {/* Off always works, from any input: turning every switch off needs no record to be read. */}
-              <Button
-                type="button"
-                className="button"
-                data-devices-join-action="revokeAll"
-                disabled={join.busy || setting !== null}
-                onClick={() => {
-                  setSetting("all");
-                  void (async () => {
-                    for (const item of join.switches) await store.setJoinConsent(item.surface, false);
-                  })().finally(() => setSetting(null));
-                }}
-              >
-                {join.revoke_all}
-              </Button>
+            <div className="row-main">
+              <div className="row-label" />
+              <div className="row-control">
+                {/* Off always works, from any input: turning every switch off needs no record to be read. */}
+                <Button
+                  type="button"
+                  className="button"
+                  data-devices-join-action="revokeAll"
+                  disabled={join.busy || setting !== null}
+                  onClick={() => {
+                    setSetting("all");
+                    void (async () => {
+                      for (const item of join.switches) await store.setJoinConsent(item.surface, false);
+                    })().finally(() => setSetting(null));
+                  }}
+                >
+                  {join.revoke_all}
+                </Button>
+              </div>
             </div>
           </div>
         )}
@@ -189,8 +250,7 @@ function RunError({ error }: { error: string | null }) {
 
 function Status({ tone, children }: { tone: DevicesTone; children: ReactNode }) {
   return (
-    <span className="accounts-status devices-status" data-tone={tone}>
-      <span className="accounts-dot" aria-hidden="true" />
+    <span className="accounts-status devices-status-pill" data-status={statusToneOf(tone)} data-tone={tone}>
       {children}
     </span>
   );
@@ -206,42 +266,52 @@ function DevicesBody({
   focus: string | null;
 }) {
   const [error, run] = useRun();
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const { labels } = state;
-  const header = (
+  const needsBannerCard = !state.available || Boolean(state.signIn) || Boolean(state.error) || Boolean(error);
+
+  const header = needsBannerCard ? (
     <section className="group" data-devices-header="">
-      <div className="accounts-header devices-header">
-        <Status tone={state.status.tone}>
-          <span data-devices-status="">{state.status.text}</span>
-        </Status>
-        {state.available && state.signIn && (
-          <Button
-            type="button"
-            className="button"
-            data-devices-action="signIn"
-            onClick={() => void run({ action: "signIn" })}
-          >
-            {state.signIn}
-          </Button>
-        )}
-        {state.available && (
-          <Button
-            type="button"
-            className="button"
-            data-devices-action="refresh"
-            onClick={() => void run({ action: "refresh" })}
-          >
-            {labels.refresh}
-          </Button>
-        )}
-      </div>
-      {state.available && state.error && (
-        <div className="row-error" data-devices-state-error="">
-          {state.error}
+      <div className="rows">
+        <div className="row accounts-row">
+          <div className="row-main">
+            <HubMark />
+            <div className="row-label">
+              <div className="row-title" data-devices-status="">
+                {state.status.text}
+              </div>
+              {state.available && state.error && (
+                <div className="row-error" data-devices-state-error="">
+                  {state.error}
+                </div>
+              )}
+              <RunError error={error} />
+            </div>
+            {state.available && state.signIn && (
+              <div className="row-control accounts-buttons">
+                <Button
+                  type="button"
+                  variant="solid"
+                  className="button accounts-primary-btn"
+                  data-devices-action="signIn"
+                  onClick={() => void run({ action: "signIn" })}
+                >
+                  {state.signIn}
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
-      )}
-      <RunError error={error} />
+      </div>
     </section>
+  ) : (
+    <div className="devices-topbar" data-devices-header="">
+      <Status tone={state.status.tone}>
+        <span data-devices-status="">{state.status.text}</span>
+      </Status>
+    </div>
   );
+
   // Without a device hub in this build the card says so; a joined Mac's consent still shows.
   if (!state.available)
     return (
@@ -266,8 +336,10 @@ function DevicesBody({
       <section className="group" data-devices-group="others">
         <h3 className="group-title">{labels.othersSection}</h3>
         {state.others.length === 0 ? (
-          <div className="row-help" data-devices-empty="others">
-            {labels.noOthers}
+          <div className="rows">
+            <div className="row row-callout">
+              <EmptyCallout icon="devices" body={labels.noOthers} bodyAttr={{ "data-devices-empty": "others" }} />
+            </div>
           </div>
         ) : (
           <div className="rows">
@@ -277,8 +349,38 @@ function DevicesBody({
           </div>
         )}
       </section>
-      <RelaysGroup relays={state.relays} labels={labels} />
-      <HistoryGroup state={state} />
+      <div className="devices-advanced-bar">
+        <Button
+          bare
+          type="button"
+          className="devices-advanced-toggle"
+          aria-expanded={showAdvanced}
+          data-devices-advanced-toggle=""
+          onClick={() => setShowAdvanced((was) => !was)}
+        >
+          <span>{showAdvanced ? "Hide relays and history" : "Relays and history"}</span>
+          <svg
+            className="bg-shelf-chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m4.2 6.2 3.8 3.8 3.8-3.8" />
+          </svg>
+        </Button>
+      </div>
+      {showAdvanced && (
+        <>
+          <RelaysGroup relays={state.relays} labels={labels} />
+          <HistoryGroup state={state} />
+        </>
+      )}
     </>
   );
 }
@@ -301,7 +403,7 @@ function Confirm({
 }) {
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-    <div className="accounts-form" data-devices-confirm="" role="group" aria-label={title}>
+    <div className="accounts-form devices-inline-panel" data-devices-confirm="" role="group" aria-label={title}>
       <div className="row-title">{title}</div>
       {body && <div className="row-help">{body}</div>}
       <div className="accounts-buttons">
@@ -327,7 +429,15 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
   const [error, run, setError] = useRun();
   const [mode, setMode] = useState<"rename" | "remove" | null>(null);
   const [name, setName] = useState(device.name);
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | null>(null);
   const titleId = useId();
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    },
+    [],
+  );
   const rename = async () => {
     const result = await run({ action: "rename", id: device.id, name: name.trim() });
     if (!result.error) setMode(null);
@@ -336,6 +446,16 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
     const result = await run({ action: "remove", id: device.id });
     if (!result.error) setMode(null);
   };
+  const copyFingerprint = async () => {
+    if (!device.fingerprintFull) return;
+    await store.copy(device.fingerprintFull);
+    setCopied(true);
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => {
+      copyTimer.current = null;
+      setCopied(false);
+    }, 1600);
+  };
   return (
     <div
       className="row accounts-row devices-device"
@@ -343,63 +463,76 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
       data-this-device={device.thisDevice ? "" : undefined}
     >
       <div className="row-main">
+        <span
+          className="accounts-service-icon devices-service-icon"
+          data-offline={!device.online || undefined}
+          aria-hidden="true"
+        >
+          <DeviceGlyph
+            kind={deviceKindOf(device.kind) ?? "generic"}
+            className="devices-glyph"
+            width={20}
+            height={20}
+            offline={!device.online}
+          />
+        </span>
         <div className="row-label">
-          <div className="row-title devices-title" id={titleId}>
-            <span data-device-name="">{device.name}</span>
+          <div className="accounts-title-line devices-title" id={titleId}>
+            <span className="row-title" data-device-name="">
+              {device.name}
+            </span>
             {device.thisDevice && (
-              <span className="badge devices-badge" data-device-badge="">
+              <span className="accounts-badge devices-badge" data-device-badge="">
                 {labels.thisDeviceBadge}
               </span>
             )}
-          </div>
-          <div className="row-help">
-            {device.platform}
             {!device.thisDevice && (
+              <Status tone={device.online ? "success" : "neutral"}>
+                <span data-device-presence={device.online ? "online" : "offline"}>{device.presence}</span>
+              </Status>
+            )}
+          </div>
+          <div className="row-help devices-meta">
+            <span>{device.platform}</span>
+            {device.sharesText && (
               <>
-                {" · "}
-                <Status tone={device.online ? "success" : "neutral"}>
-                  <span data-device-presence={device.online ? "online" : "offline"}>{device.presence}</span>
-                </Status>
+                <span className="devices-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span data-device-shares="">{device.sharesText}</span>
               </>
             )}
           </div>
           {device.fingerprint && (
-            <div className="row-help" data-device-fingerprint="">
-              {labels.fingerprint}{" "}
+            <div className="devices-fingerprint-row" data-device-fingerprint="">
+              <span className="devices-fingerprint-label">{labels.fingerprint}</span>
               <WithFacts facts={[{ value: device.fingerprintFull ?? "", code: true }]}>
                 {(facts) => (
-                  <code {...facts} className="font-mono selectable">
+                  <code {...facts} className="devices-fingerprint-code font-mono selectable">
                     {device.fingerprint}
                   </code>
                 )}
               </WithFacts>
               {device.fingerprintFull && (
-                <>
-                  {" "}
-                  <Button
-                    type="button"
-                    className="button devices-copy"
-                    data-device-copy-fingerprint=""
-                    onClick={() => void store.copy(device.fingerprintFull!)}
-                  >
-                    {labels.copy}
-                  </Button>
-                </>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="devices-copy"
+                  data-device-copy-fingerprint=""
+                  onClick={() => void copyFingerprint()}
+                >
+                  {copied ? t("settingsPage.tailnet.copied") : labels.copy}
+                </Button>
               )}
             </div>
           )}
-          {device.sharesText && (
-            <div className="row-help" data-device-shares="">
-              {device.sharesText}
-            </div>
-          )}
         </div>
-        <div className="row-control">
+        <div className="row-control devices-controls accounts-buttons">
           {device.screenAction && (
             <Button
               type="button"
               className="button devices-screen-action"
-              size="sm"
               aria-label={device.screenAction.title}
               title={device.screenAction.title}
               data-device-action={device.screenAction.kind === "share" ? "shareScreen" : "viewScreen"}
@@ -419,7 +552,7 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
           )}
           {!device.thisDevice && device.access !== null && (
             <span className="devices-access" data-device-access="">
-              <span className="row-help" id={`${titleId}-access`}>
+              <span className="devices-access-label" id={`${titleId}-access`}>
                 {labels.access}
               </span>
               <Select
@@ -453,8 +586,9 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
           </Button>
           <Button
             danger
+            variant="ghost"
             type="button"
-            className="button danger"
+            className="button accounts-ghost-danger"
             data-device-action="remove"
             aria-describedby={titleId}
             onClick={() => {
@@ -466,45 +600,62 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
           </Button>
         </div>
       </div>
-      {mode === "rename" && (
-        <form
-          className="accounts-form devices-form"
-          data-device-rename=""
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim()) void rename();
-          }}
-        >
-          <div className="row-title">{labels.renameTitle}</div>
-          <Input
-            className="field"
-            type="text"
-            aria-label={labels.nameField}
-            placeholder={labels.nameField}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <div className="accounts-buttons">
-            <Button type="submit" className="button" data-device-action="saveName" disabled={!name.trim()}>
-              {labels.save}
-            </Button>
-            <Button type="button" className="button" data-device-action="cancelRename" onClick={() => setMode(null)}>
-              {labels.cancel}
-            </Button>
-          </div>
-        </form>
+      {(mode !== null || error) && (
+        <div className="accounts-body accounts-body-flush">
+          {mode === "rename" && (
+            <form
+              className="accounts-form devices-form devices-inline-panel"
+              data-device-rename=""
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (name.trim()) void rename();
+              }}
+            >
+              <div className="row-title">{labels.renameTitle}</div>
+              <div className="devices-rename-row">
+                <Input
+                  className="field"
+                  type="text"
+                  aria-label={labels.nameField}
+                  placeholder={labels.nameField}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <div className="accounts-buttons">
+                  <Button
+                    type="submit"
+                    variant="solid"
+                    className="button accounts-primary-btn"
+                    data-device-action="saveName"
+                    disabled={!name.trim()}
+                  >
+                    {labels.save}
+                  </Button>
+                  <Button
+                    type="button"
+                    className="button"
+                    data-device-action="cancelRename"
+                    onClick={() => setMode(null)}
+                  >
+                    {labels.cancel}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          )}
+          {mode === "remove" && (
+            <Confirm
+              title={device.removeConfirm.title}
+              body={device.removeConfirm.body}
+              confirm={device.removeConfirm.confirm}
+              cancel={labels.cancel}
+              onConfirm={() => void remove()}
+              onCancel={() => setMode(null)}
+            />
+          )}
+          <RunError error={error} />
+        </div>
       )}
-      {mode === "remove" && (
-        <Confirm
-          title={device.removeConfirm.title}
-          body={device.removeConfirm.body}
-          confirm={device.removeConfirm.confirm}
-          cancel={labels.cancel}
-          onConfirm={() => void remove()}
-          onCancel={() => setMode(null)}
-        />
-      )}
-      <RunError error={error} />
     </div>
   );
 }
@@ -593,12 +744,13 @@ function RelaysGroup({ relays, labels }: { relays: DevicesRelay[]; labels: Devic
   const edited = editing && editing !== "new" ? (relays.find((relay) => relay.id === editing) ?? null) : null;
   return (
     <section className="group" data-devices-group="relays">
-      <h3 className="group-title">{labels.relaysSection}</h3>
-      <div className="accounts-header devices-relays-header">
-        <div className="row-help devices-relays-help">{labels.relaysHelp}</div>
+      <div className="accounts-sec-head">
+        <h3 className="group-title">{labels.relaysSection}</h3>
         <Button
           type="button"
-          className="button"
+          variant="ghost"
+          size="sm"
+          className="accounts-sec-action"
           data-devices-action="addRelay"
           disabled={editing === "new"}
           onClick={() => setEditing("new")}
@@ -606,22 +758,27 @@ function RelaysGroup({ relays, labels }: { relays: DevicesRelay[]; labels: Devic
           {labels.addRelay}
         </Button>
       </div>
-      {editing === "new" && <RelayEditor key="new" relay={null} labels={labels} onDone={() => setEditing(null)} />}
-      {relays.length === 0 ? (
-        <div className="row-help" data-devices-empty="relays">
-          {labels.relaysEmpty}
-        </div>
-      ) : (
-        <div className="rows">
-          {relays.map((relay) => (
+      {labels.relaysHelp && <p className="accounts-sec-desc">{labels.relaysHelp}</p>}
+      <div className="rows">
+        {editing === "new" && (
+          <div className="row accounts-row">
+            <RelayEditor key="new" relay={null} labels={labels} onDone={() => setEditing(null)} />
+          </div>
+        )}
+        {relays.length === 0 ? (
+          <div className="row row-callout">
+            <EmptyCallout icon="link" body={labels.relaysEmpty} bodyAttr={{ "data-devices-empty": "relays" }} />
+          </div>
+        ) : (
+          relays.map((relay) => (
             <RelayRow key={relay.id} relay={relay} labels={labels} onEdit={() => setEditing(relay.id)}>
               {edited?.id === relay.id && (
                 <RelayEditor key={relay.id} relay={relay} labels={labels} onDone={() => setEditing(null)} />
               )}
             </RelayRow>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
     </section>
   );
 }
@@ -650,19 +807,21 @@ function RelayRow({
     const result = await run({ action: "deleteRelay", id: relay.id });
     if (!result.error) setConfirming(false);
   };
+  const hasExpansion = confirming || Boolean(children) || Boolean(error);
   return (
     <div className="row accounts-row" data-relay={relay.id}>
       <div className="row-main">
+        <RelayMark />
         <div className="row-label">
-          <div className="row-title devices-title" id={titleId}>
-            <span>{relay.name}</span>
+          <div className="accounts-title-line devices-title" id={titleId}>
+            <span className="row-title">{relay.name}</span>
             {!relay.enabled && (
-              <span className="badge devices-badge" data-relay-off="">
+              <span className="accounts-badge devices-badge" data-relay-off="">
                 {labels.relayOff}
               </span>
             )}
           </div>
-          <div className="row-help selectable" data-relay-urls="">
+          <div className="row-help selectable devices-relay-urls" data-relay-urls="">
             {relay.urls.join(", ")}
           </div>
           <div className="row-help">{relay.modeText}</div>
@@ -678,7 +837,7 @@ function RelayRow({
             )
           )}
         </div>
-        <div className="row-control">
+        <div className="row-control devices-controls accounts-buttons">
           <Button
             type="button"
             className="button"
@@ -694,8 +853,9 @@ function RelayRow({
           </Button>
           <Button
             danger
+            variant="ghost"
             type="button"
-            className="button danger"
+            className="button accounts-ghost-danger"
             data-relay-action="delete"
             aria-describedby={titleId}
             onClick={() => {
@@ -707,18 +867,22 @@ function RelayRow({
           </Button>
         </div>
       </div>
-      {confirming && (
-        <Confirm
-          title={labels.deleteRelayTitle}
-          body={labels.deleteRelayBody}
-          confirm={labels.deleteRelay}
-          cancel={labels.cancel}
-          onConfirm={() => void remove()}
-          onCancel={() => setConfirming(false)}
-        />
+      {hasExpansion && (
+        <div className="accounts-body accounts-body-flush">
+          {confirming && (
+            <Confirm
+              title={labels.deleteRelayTitle}
+              body={labels.deleteRelayBody}
+              confirm={labels.deleteRelay}
+              cancel={labels.cancel}
+              onConfirm={() => void remove()}
+              onCancel={() => setConfirming(false)}
+            />
+          )}
+          {children}
+          <RunError error={error} />
+        </div>
       )}
-      {children}
-      <RunError error={error} />
     </div>
   );
 }
@@ -797,7 +961,7 @@ function RelayEditor({
   const keep = editing ? labels.relaySecretKeep : undefined;
   return (
     <form
-      className="accounts-form devices-form"
+      className="accounts-form devices-form devices-inline-panel"
       data-relay-editor={relay?.id ?? "new"}
       onSubmit={(event) => {
         event.preventDefault();
@@ -806,7 +970,7 @@ function RelayEditor({
     >
       <div className="row-title">{editing ? labels.editRelay : labels.addRelay}</div>
       <label className="devices-field">
-        <span className="row-help">{labels.relayName}</span>
+        <span className="devices-field-label">{labels.relayName}</span>
         <Input
           className="field"
           type="text"
@@ -817,7 +981,7 @@ function RelayEditor({
         />
       </label>
       <label className="devices-field">
-        <span className="row-help">{labels.relayURLs}</span>
+        <span className="devices-field-label">{labels.relayURLs}</span>
         <textarea
           className="field devices-urls font-mono"
           data-relay-field="urls"
@@ -832,21 +996,44 @@ function RelayEditor({
           {labels.relayURLsHelp}
         </span>
       </label>
-      <div className="devices-field" data-relay-field="mode">
-        <span className="row-help" id={modeId}>
-          {labels.relayMode}
-        </span>
-        <Select value={mode} disabled={false} labelId={modeId} onChange={(value) => setMode(value as DevicesRelayMode)}>
-          {labels.modeOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.title}
-            </option>
-          ))}
-        </Select>
+      <div className="devices-field-grid">
+        <div className="devices-field" data-relay-field="mode">
+          <span className="devices-field-label" id={modeId}>
+            {labels.relayMode}
+          </span>
+          <Select
+            value={mode}
+            disabled={false}
+            labelId={modeId}
+            onChange={(value) => setMode(value as DevicesRelayMode)}
+          >
+            {labels.modeOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.title}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <label className="devices-field">
+          <span className="devices-field-label">{labels.relayPriority}</span>
+          <Input
+            className="field devices-priority"
+            type="number"
+            step={1}
+            data-relay-field="priority"
+            aria-label={labels.relayPriority}
+            aria-describedby={priorityHelpId}
+            value={priority}
+            onChange={(event) => setPriority(event.target.value)}
+          />
+          <span className="row-help" id={priorityHelpId}>
+            {labels.relayPriorityHelp}
+          </span>
+        </label>
       </div>
       {mode === "shared_secret" ? (
         <label className="devices-field">
-          <span className="row-help">{labels.relaySecret}</span>
+          <span className="devices-field-label">{labels.relaySecret}</span>
           <Input
             className="field"
             type="password"
@@ -859,9 +1046,9 @@ function RelayEditor({
           />
         </label>
       ) : (
-        <>
+        <div className="devices-field-grid">
           <label className="devices-field">
-            <span className="row-help">{labels.relayUsername}</span>
+            <span className="devices-field-label">{labels.relayUsername}</span>
             <Input
               className="field"
               type="text"
@@ -875,7 +1062,7 @@ function RelayEditor({
             />
           </label>
           <label className="devices-field">
-            <span className="row-help">{labels.relayPassword}</span>
+            <span className="devices-field-label">{labels.relayPassword}</span>
             <Input
               className="field"
               type="password"
@@ -887,30 +1074,14 @@ function RelayEditor({
               onChange={(event) => setPassword(event.target.value)}
             />
           </label>
-        </>
+        </div>
       )}
       <div className="devices-field devices-field-inline" data-relay-field="enabled">
-        <span className="row-help" id={enabledId}>
+        <span className="devices-field-label" id={enabledId}>
           {labels.relayEnabled}
         </span>
         <Switch checked={enabled} disabled={false} labelId={enabledId} onToggle={setEnabled} />
       </div>
-      <label className="devices-field">
-        <span className="row-help">{labels.relayPriority}</span>
-        <Input
-          className="field devices-priority"
-          type="number"
-          step={1}
-          data-relay-field="priority"
-          aria-label={labels.relayPriority}
-          aria-describedby={priorityHelpId}
-          value={priority}
-          onChange={(event) => setPriority(event.target.value)}
-        />
-        <span className="row-help" id={priorityHelpId}>
-          {labels.relayPriorityHelp}
-        </span>
-      </label>
       {checked !== null && (
         <div className="row-help" data-relay-check="">
           {checked}
@@ -920,7 +1091,8 @@ function RelayEditor({
       <div className="accounts-buttons">
         <Button
           type="submit"
-          className="button"
+          variant="solid"
+          className="button accounts-primary-btn"
           data-relay-action="save"
           disabled={name.trim() === "" || relayURLs(urls).length === 0}
         >
@@ -950,8 +1122,12 @@ function HistoryGroup({ state }: { state: DevicesState }) {
     <section className="group" data-devices-group="history">
       <h3 className="group-title">{labels.historySection}</h3>
       {state.history.length === 0 ? (
-        <div className="row-help" data-devices-empty="history">
-          {labels.historyEmpty}
+        <div className="rows">
+          <div className="row">
+            <div className="row-help" data-devices-empty="history">
+              {labels.historyEmpty}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="rows devices-history-scroll">

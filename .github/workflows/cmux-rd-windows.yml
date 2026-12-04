@@ -18,6 +18,9 @@ on:
       # A README or notes file alone starts nothing here (tests/test_ci_docs_only_prs.py); no build reads them.
       - "!**/README.md"
       - "!**/COORDINATION.md"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
+      - "scripts/e2e/require-fresh-tailnet-host.sh"
   workflow_dispatch:
 
 permissions:
@@ -30,13 +33,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   host:
     name: Windows capture and encode selftest${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 35
     # A runs-on expression hides the OS from actionlint; the steps are PowerShell, the Windows default.
@@ -196,13 +199,20 @@ jobs:
           name: cmux-rd-windows-x86_64-${{ github.sha }}
           path: ${{ runner.temp }}/cmux-rd-windows/cmux-rd.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3  # retention-class: report
 
   live-windows-host:
     name: Windows live host (tailnet)
     # Never on a pull request today; the same-repo guard and RD_WINDOWS_PR_TAILNET say so to the tailnet gate
     # (tests/test_ci_workflow_tailnet_oidc_pr_gate.py) and keep a later PR trigger off the identity until it admits PRs.
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) }}
+    # The tailnet join needs its own Tailscale trust credential. The ios-e2e identity behind
+    # TS_E2E_OIDC_CLIENT_ID trusts only ios-e2e.yml under workflow_dispatch (docs/ci/ios-e2e.md#secrets),
+    # so this workflow's join got 403 "Unauthorized" on every run since at least 11-19 (run 43840394161).
+    # The job runs once a tailnet admin creates an identity trusting this file (subject
+    # repo:manaflow-ai/cmux:environment:ios-e2e, workflow .github/workflows/cmux-rd-windows.yml, tag:e2e-backend)
+    # and sets TS_RD_WINDOWS_OIDC_CLIENT_ID and TS_RD_WINDOWS_OIDC_AUDIENCE
+    # (tests/test_ci_tailnet_oidc_identity_scope.py).
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 15
     defaults:
@@ -221,7 +231,7 @@ jobs:
       - name: Print OIDC subject (no secret)
         shell: pwsh
         env:
-          OIDC_AUDIENCE: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
+          OIDC_AUDIENCE: ${{ vars.TS_RD_WINDOWS_OIDC_AUDIENCE }}
         run: |
           $ErrorActionPreference = 'Stop'
           $audience = [Uri]::EscapeDataString($env:OIDC_AUDIENCE)
@@ -233,11 +243,30 @@ jobs:
           Write-Output "OIDC sub: $($claims.sub)"
           Write-Output "OIDC aud: $($claims.aud)"
 
+      # Same rule as the macOS viewer below: a runner already on the tailnet keeps its own node, since the join would
+      # re-register it under the CI tag and the post-step logout would drop the host (a fleet runner host, 2026-11-29).
+      - name: Preserve an existing runner tailnet identity
+        id: tailnet
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $existing = 'false'
+          if (Get-Command tailscale -ErrorAction SilentlyContinue) {
+            $state = tailscale status --json 2>$null | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($state) {
+              if ($state.BackendState -ne 'Running' -or -not $state.Self.Online -or -not $state.Self.TailscaleIPs) {
+                throw "runner $env:COMPUTERNAME runs Tailscale but is not online; leave its identity unchanged"
+              }
+              $existing = 'true'
+            }
+          }
+          Add-Content $env:GITHUB_OUTPUT "existing=$existing"
+
       - name: Join the CI tailnet
+        if: steps.tailnet.outputs.existing == 'false'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
+          oauth-client-id: ${{ vars.TS_RD_WINDOWS_OIDC_CLIENT_ID }}
+          audience: ${{ vars.TS_RD_WINDOWS_OIDC_AUDIENCE }}
           tags: tag:e2e-backend
           hostname: cmux-rd-win-${{ github.run_id }}
 
@@ -286,7 +315,14 @@ jobs:
     name: macOS live viewer (tailnet)
     # Never on a pull request today; the same-repo guard and RD_WINDOWS_PR_TAILNET say so to the tailnet gate
     # (tests/test_ci_workflow_tailnet_oidc_pr_gate.py) and keep a later PR trigger off the identity until it admits PRs.
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'full-ci') || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) }}
+    # The tailnet join needs its own Tailscale trust credential. The ios-e2e identity behind
+    # TS_E2E_OIDC_CLIENT_ID trusts only ios-e2e.yml under workflow_dispatch (docs/ci/ios-e2e.md#secrets),
+    # so this workflow's join got 403 "Unauthorized" on every run since at least 11-19 (run 43840394161).
+    # The job runs once a tailnet admin creates an identity trusting this file (subject
+    # repo:manaflow-ai/cmux:environment:ios-e2e, workflow .github/workflows/cmux-rd-windows.yml, tag:e2e-backend)
+    # and sets TS_RD_WINDOWS_OIDC_CLIENT_ID and TS_RD_WINDOWS_OIDC_AUDIENCE
+    # (tests/test_ci_tailnet_oidc_identity_scope.py).
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_IOS || vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_26) }}
     timeout-minutes: 15
     environment: ios-e2e
@@ -301,7 +337,7 @@ jobs:
 
       - name: Print OIDC subject (no secret)
         env:
-          OIDC_AUDIENCE: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
+          OIDC_AUDIENCE: ${{ vars.TS_RD_WINDOWS_OIDC_AUDIENCE }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -350,10 +386,20 @@ jobs:
         if: steps.tailnet.outputs.existing == 'false'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
+          oauth-client-id: ${{ vars.TS_RD_WINDOWS_OIDC_CLIENT_ID }}
+          audience: ${{ vars.TS_RD_WINDOWS_OIDC_AUDIENCE }}
           tags: tag:e2e-backend
           hostname: cmux-rd-mac-${{ github.run_id }}
+          # Keep the runner's own DNS: MagicDNS as a hosted Mac's system resolver
+          # resolves no public name, so the cargo build below could not fetch
+          # (ios-e2e.yml run 46603788832). The Windows peer is found by `tailscale ip`.
+          args: --accept-dns=false
+
+      # The action sets a Mac's DNS to 100.100.100.100 whatever --accept-dns says
+      # (scripts/ci/macos-tailnet-keep-dns.sh): put the runner's own back.
+      - name: Give the runner back its own DNS
+        if: steps.tailnet.outputs.existing == 'false'
+        run: ./scripts/ci/macos-tailnet-keep-dns.sh
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -369,15 +415,16 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 210); do
-            if nc -z -w 2 "$HOST" 4103; then break; fi
+            # The join keeps the runner's DNS (--accept-dns=false): resolve the peer through tailscaled.
+            host_ip="$(tailscale ip -4 "$HOST" 2>/dev/null || true)"
+            if [ -n "$host_ip" ] && nc -z -w 2 "$host_ip" 4103; then break; fi
             if [ "$attempt" -eq 210 ]; then
               echo "Windows host did not accept TCP on $HOST:4103" >&2
               exit 1
             fi
             sleep 2
           done
-          # The benchmark accepts SocketAddr, which requires a numeric address.
-          host_ip="$(python3 -c 'import os, socket; print(socket.gethostbyname(os.environ["HOST"]))')"
+          # The benchmark accepts SocketAddr, which requires a numeric address: host_ip, from the wait above.
           target/debug/cmux-rd bench --addr "$host_ip:4103" --carrier stream --input none --duration-s 10 --decoder videotoolbox \
             > "$RUNNER_TEMP/cmux-rd-live.json" 2> "$RUNNER_TEMP/cmux-rd-live.log"
           cat "$RUNNER_TEMP/cmux-rd-live.log"
@@ -403,4 +450,4 @@ jobs:
             ${{ runner.temp }}/cmux-rd-live.json
             ${{ runner.temp }}/cmux-rd-live.log
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report

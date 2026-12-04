@@ -610,6 +610,50 @@ Mac. Design and history: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux
 | Mutates or destroys objects the session does not own? | No. A join admits only the session's two devices, and a `wg-relay` signal is admitted only within its session. |
 | Reads local state the remote should not see? | No. The Worker sees ciphertext, sizes and the two device ids, as TURN sees ciphertext and addresses. |
 
+## Link transport: Tailscale only (`feat-cnx-ios-tailscale-only`)
+
+Settings → Transport → **Tailscale only** carries the link over the person's own
+tailnet (PROTOCOL.md "Tailscale-only links"): one plain TCP connection from the
+phone's tailnet address to a one-session listener on the Mac's, through the
+Tailscale app's VPN. cmux's own WireGuard, STUN, TURN and ICE never run. Neither
+cmux mode installs a VPN configuration (the built-in WireGuard is userspace); this
+mode only keeps cmux's own tunnel off.
+
+- **Who may connect.** The dial is still admitted by the hub and hostd like any
+  other (`fromUserId` is the Mac's own user, else `bye not_admitted`). The Mac
+  opens the listener only for that admitted session, on its tailnet addresses
+  only (100.64.0.0/10, fd7a:115c:a1e0::/48), with an OS-chosen port, for at most
+  30 s, and closes it once the link and its input lane are taken. A connection
+  must come from a tailnet address and present the session's 32-byte random
+  token (sent phone → Mac through the hub, never shown) within 5 s; a wrong one
+  is closed, and 16 bad ones close the listener. A token is good for one session.
+- **What the link may do is unchanged.** The first channel is still `auth`
+  (pairing, Mac identity pin): a connection that passes the token but is not a
+  paired phone gets `unpaired` on every channel, exactly as on WireGuard.
+- **Confidentiality and integrity come from Tailscale.** The TCP bytes are not
+  encrypted by cmux; Tailscale's WireGuard encrypts them between the two
+  devices' nodes. Anyone the person lets onto their tailnet can reach the
+  listener's port during those 30 s, but not without the token, and not past
+  `auth`. The hub sees the token (as it sees `wg-init` keys today): a hub that
+  also sat on the person's tailnet could connect, and still not pass `auth`.
+- **Fall back to WireGuard** (off by default) dials the built-in transport when
+  Tailscale is off on either side; it is the same WireGuard path as the default,
+  nothing new.
+- **Debug `CMUX_MOBILE_DEV_TAILSCALE=on|off`** only changes what the phone
+  believes about its own Tailscale state (Settings row, dial refusal); it is
+  compiled out of Release.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. It changes how the link's bytes travel, not what the link may do; `auth` still gates every channel. |
+| Mutates or destroys objects the session does not own? | No. The listener serves one admitted session and closes. |
+| Reads local state the remote should not see? | No. The hub sees a random token and `ip:port` tailnet addresses, which reveal no more than `wg-init` endpoints do. |
+
+Decision for the person (Leo, `tbd-leo`): whether a link may rely on Tailscale's
+encryption instead of cmux's own. Recommendation: yes, as an opt-in mode the
+person picks, since Tailscale's WireGuard gives the same guarantees between the
+two nodes and pairing still authenticates the phone.
+
 ## Media lane: browser video as RTP (WebRTC track or WireGuard UDP)
 
 The media lane (PROTOCOL.md "Media lane") adds a way for bytes to travel, not
@@ -700,6 +744,11 @@ the Mac.
 | Reads local state the remote should not see? | No new read. The tab then shows a session the phone can already attach to over `acpmux`, the same reach as `new-conversation-tab`'s `agent_session.session`. |
 
   Tests: `a_phone_binds_only_an_unbound_agent_tab` (policy).
+
+  Since 2026-11-28 the phone app no longer sends this command: the unbound tab shows its "hasn't
+  started in this tab" notice again and the chat starts from the Mac (#47551's phone start was
+  undone). The policy stays as written so hostd keeps matching the Mac lane's list
+  (`mirrors_the_swift_allowlist`).
 
 ## `daemon`: terminal agents in the Feed
 
@@ -931,6 +980,35 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
   home folder (or above) gets "Agent chats start in a project folder" instead of
   acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
 
+### A workspace with no folder: its own private folder (I17, 2026-12-03)
+
+A workspace with no terminal tab (or only one in the home folder) gave the phone no folder, and
+the phone told the person to open a terminal tab first. The Mac's own New Agent Chat starts such
+a chat in the workspace's private agent-home folder, `<data folder>/cmux-next/agent-home/<workspace
+key>`, which it makes (owner-only, marked made by cmux). The phone now does what the Mac does:
+
+- It asks the Mac's daemon where the chat starts: `workspace.agent_start.get {workspace}`, the
+  one rule the Mac reads (`state/agent_start.rs`: the chosen folder, a terminal's project folder,
+  else the agent-home folder; never home). Both phone lanes allow it as a read with only a
+  workspace id (cmux-mobile-host `policy.rs`, `DaemonLanePolicy`). Never a `cwd` seed: the daemon
+  checks a seed on disk, so a phone's would tell it which folders exist on the Mac.
+- acpmux's remote guard admits a Web `session/new` whose `cwd` is exactly such a folder (a direct
+  child of the agent-home base named by a workspace key, `[A-Za-z0-9_-]`, 1 to 128) and makes it
+  as the app does: every folder at or under the base a real folder, never a symlink; the missing
+  ones made 0700; the folder this user's; the made-by-cmux marker written
+  (`server/remote_guard/agent_home_folder.rs`). It is admitted outside the Web roots.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | An agent starts in an empty private folder cmux made for that workspace's chats, under every Web rule above (asking policy, no MCP servers, an asking mode, each tool approval answered by the person). |
+| Mutates or destroys objects the session does not own? | It can make an empty owner-only folder under the agent-home base, named by a workspace key. It replaces or follows nothing (a symlink anywhere refuses it). |
+| Reads local state the remote should not see? | The folder holds only what that workspace's chats wrote there. The answer names a folder the phone's own tree already shows, or the agent-home path. The base, a folder deeper in it and every other folder outside the roots stay refused. |
+| Whose objects? | The person's own workspaces. A phone that names another workspace key gets that workspace's folder, which the same phone could already chat in. |
+
+- **Tests:** acpmux `tests/remote_guard_agent_home.rs` and `agent_home_folder.rs`'s unit tests;
+  cmux-mobile-host `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`;
+  `DaemonLanePolicyResourceTests`; CmuxMobileLive `NoFolderAgentStartTests`.
+
 ## Parity with the Mac app's tab and workspace actions (`feat-cnx-ios-parity`)
 
 `verify/parity-mac.md` lists every Mac action and the phone's state. The
@@ -966,6 +1044,8 @@ mirror test checks the commands, the resource operations and their params):
 | `set-personal-workspace` (command) | `{session_id, workspace_key, index}` only, and hostd forwards it only when the Mac's own `list-workspaces` (read on a separate connection) has that `registry_id` and that workspace `key` | Move Workspace Up / Down on a Mac with personal order (the Mac's `movePersonalWorkspace`). |
 | `notification.clear` (resource op) | `params {machine: current, session: current}`, an idempotency key | Clear All Notifications (the Mac's `clearAllNotifications`). |
 | `sidebar_layout.get` (resource op, read) | `params {machine: current, session: current}` | Which workspaces the person pinned (tiles in the Mac's pinned section). |
+| `sidebar.get` (resource op, read) | `params {machine: current, session: current}` | The sidebar document (`sidebar-doc-v1`): which workspaces the person pinned, on a Mac whose sidebar draws from it (its old `sidebar_layout` is frozen then). |
+| `sidebar.pin` / `sidebar.unpin` (resource ops) | `params.items` = exactly one workspace item id (`itm_w_<session uuid>_ws_<hex>`), an idempotency key, and hostd forwards it only when the Mac's own `list-workspaces` has that session as `registry_id` and lists that workspace | Pin / Unpin Workspace on a Mac with the sidebar document, as the Mac's own sidebar: moves the item between Pinned and its own machine section. |
 | `sidebar_layout.update` (resource op) | `params.op = {"kind":"item.remove","id":"itm_<16 base32>"}`, an idempotency key, and hostd forwards it only when a fresh `sidebar_layout.get` it reads itself has that item in `sec_pinned` with a `workspace` ref | Unpin Workspace: removes the pinned tile, as the Mac's `unpinOp`. |
 
 A `cmux.protocol/2` line was refused outright before (no `cmd`). Now hostd
@@ -1110,6 +1190,27 @@ so a prompt carrying an image reaches acpmux whole. A frame sequence that is
 not JSON closes the channel with `bad_request`. This adds no new method and
 does not change acpmux's own guard.
 
+## `acpmux`: one zstd stream per channel (`zstd-stream-v1`, 2026-11-24)
+
+A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
+acpmux message from the Mac through one zstd stream kept for the channel's
+life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
+policy: hostd compresses only what `acpmux_policy` already let through to this
+phone, after filtering. Two things to know:
+
+- **Size hints across messages.** Like WebSocket permessage-deflate's context
+  takeover, a message that repeats something earlier on the channel comes out
+  smaller. The plaintext and the sizes of the compressed messages are only
+  visible inside the WireGuard tunnel, which is end to end between the phone
+  and the Mac; outside it, datagram sizes were already content-dependent with
+  per-message deflate. The stream carries only the Mac's messages to the
+  phone, so the phone cannot mix chosen text with the Mac's secrets in one
+  context (the CRIME/BREACH shape), and no relay or Worker sees either.
+- **Decoder bounds.** The phone's decoder (Rust, `ZstdStreamDecoder`) refuses a
+  window over 1 MiB, a text over 64 MiB and any envelope that does not decode
+  to exactly its stated length; a refusal closes the channel. Before the
+  pairing check the joiner's held-byte budget still bounds what it keeps.
+
 ## `upload`: phone attachments into this Mac
 
 `upload {name, size, cwd?}` writes the bytes that follow into one new file
@@ -1130,6 +1231,30 @@ sent as an ACP `resource_link` to that path.
   the `upload` cases in `tests/host.rs`: a plain upload, a workspace folder, a
   folder that is no tab's and outside the roots (`forbidden`), and
   `an_upload_past_the_old_100_mib_cap_is_saved_whole` (no size cap).
+- Resumable uploads (`upload_id`) use the authenticated device identity across
+  link sessions. Parts stay inside the authorized publish directory in a
+  device-keyed `.parts-<sha256(device)>` directory (0700); files are 0600.
+  The staging directory cannot be a symlink. Knowing another device's upload ID
+  does not permit resuming or truncating its bytes. Cleanup visits only that
+  device's staging directory, never the publish directory's parent.
+- Completion receipts bind the upload ID, declared name and size to the published
+  inode and content digest, including uploads satisfied by deduplication. A retry
+  after a lost final reply returns the same path without another copy. Publication
+  interrupted before its receipt is recovered by matching the retained part inode. Receipts expire with partial uploads after 24 hours; replaced files are
+  refused, as are same-inode content changes. Receipts are written atomically.
+  `upload_completion_recovers_interrupted_publication_and_checks_bytes` covers
+  crash recovery and changed bytes. `resumable_upload_reports_have_acks_and_path` checks replay at three
+  offsets, ID reuse with another name, and replacement of the published inode.
+- Legacy development receipts without a content digest, and partial authoritative
+  receipts from the earlier writer, fail closed without changing the receipt or
+  published file. They are not migrated from the current file's bytes. A phone
+  encountering one must start a new upload ID; retrying that old ID remains an
+  error. `upload_completion_refuses_legacy_hashless_and_partial_receipts` checks
+  this policy with and without a supplied digest.
+- **Regression detectors:** `another_phone_cannot_resume_an_earlier_upload_part`,
+  `resumable_upload_reopens_from_the_last_ack`,
+  `resumable_upload_root_alias_does_not_clean_workspace_parent`, and the
+  `upload_parts_*` unit tests cover isolation, redial, confinement and permissions.
 - **Open:** there is no total quota per phone, and old uploads are not
   cleaned up. Both are bounded only by the person's disk.
 
@@ -1211,12 +1336,6 @@ person's devices that this Mac already paired can now answer it (`src/pair_reque
   waiting prompt with the same keys, only while the answering device is still on its paired list,
   through the same path as the person's Allow or Don't Allow (`IPhoneHostService.answerFromPairedDevice`).
   The answer is recorded in Activity.
-- **On the phone** (`MacPairRequests`, decisions in cmux-mobile-link-ffi `pair_requests.rs`): a
-  linked Mac whose hostd lists `pair-requests-v1` is listed on link open, on foreground, every 3 s
-  while an "Allow on this phone" card shows and every 10 s for 5 minutes after, then not until
-  the next foreground. The card shows the asking device's name and the 16-hex fingerprint in groups
-  of four; Allow and Don't Allow send `answer` with that fingerprint. The phone's channel args are
-  strings, so hostd takes `allow` as `true`/`false` or `"true"`/`"false"` and nothing else.
 - Not changed: the first device of an account still needs the Mac's Allow (or a pairing code),
   and nothing approves with account credentials alone.
 
@@ -1435,7 +1554,10 @@ Mobile removal work as for any paired phone. Recommendation filed on #13742.
 
 Its other half holds in every build and only removes prompts: a request from a dev iPhone app
 (`dev.cmux.mobile.<tag>`) to any Mac but its own tag's dev build (NIGHTLY, release, another tag)
-shows no prompt, banner or Dock bounce; it waits in Settings > Mobile, where the person can still
+shows no prompt, banner or Dock bounce, except an app with no build space (cmux Dev
+`dev.cmux.mobile.dev`, Production `.prod`, Demo `.demo`) on a NIGHTLY, RC or release Mac, which is
+that app's own Mac and shows the usual "Allow … to connect?" prompt (2026-11-28: cmux Dev only waited
+quietly on the person's NIGHTLY, so it never connected). A quiet request waits in Settings > Mobile, where the person can still
 allow it. Quiet requests have their own few places (`MobileHostPairPrompts.quietLimit`, the oldest
 going first) and never take one of the places that cap real prompts, so dev phones can never block
 the next real phone's prompt. A signed-in phone dials the Macs it lists, which can be another build on the same
@@ -1589,3 +1711,20 @@ link request.
   until approved.
 - None for the service: production builds use the production Worker
   (`https://mobile-api.cmux.dev`), and development builds use the dev Worker.
+
+## Not from a phone: API tokens (Settings > Developer, RFD 0183)
+
+The Mac's Settings > Developer page makes, lists and revokes personal and team API tokens (`cmux_pat_`) and team
+GitHub Actions rules (cmux#56806). Its page ops, `cmux.settings.tokens.state` and `cmux.settings.tokens.run`, are
+served only by the Mac's settings page bridge (`CmuxNextAgentIntegrations/SettingsDeveloperTokens.swift`), which runs
+the bundled `cmux token ... --json`. No link service carries them: they are on neither the daemon allowlist
+(`policy.rs`, `DaemonLanePolicy.swift`) nor any other service's, so a phone request for them is refused as any
+unlisted op is.
+
+Why it is kept off the phone: a token lasts up to a year (or never expires), holds account scopes beyond any
+one Mac and is shown once. A paired phone is trusted to act on its owner's Mac, not to issue account credentials. Offering
+minting from the phone would let a stolen or borrowed phone make lasting credentials that outlive revoking the phone's pairing.
+That is a new trust class, so it needs its own section here before any phone surface. Revocation alone is the likely first
+candidate (it only removes access), and it would talk to Cloud with the account's sign-in, not through the Mac.
+
+Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md` (not from a phone).

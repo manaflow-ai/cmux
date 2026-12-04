@@ -12,14 +12,19 @@ public import Foundation
 /// `/gp/video`. A leading `*.` and a scheme are ignored. The most specific pattern wins (the
 /// longest host, then the longest path). Only `http` and `https` pages match.
 ///
-/// The default is empty: protected (Widevine) media plays in cmux's Chromium (H.264/AAC from
-/// `proprietary_codecs`, the component updater's CDM loaded by the plain helper,
-/// plans/cmux-next/browser.md, open question 6). Setting the key replaces the whole list.
+/// The default sends sites whose protected (DRM) media does not play in cmux's Chromium to WebKit.
+/// Chromium loads the Widevine CDM and gets MediaKeys, but it has no VMP signing, so a license
+/// server that enforces VMP never answers its license request: Spotify plays a track's clear lead
+/// (about 10 s), stalls, and skips to the next track (issue 57785; plans/cmux-next/browser.md,
+/// open question 6). Setting the key replaces the whole list, so a person can remove a default site.
 public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
     /// Normalized pattern (lowercase host, optional `/path`) to engine.
     public let rules: [String: BrowserDefaultEngine]
+    /// `browser.learnedWebKitSites`, read with the rules (BrowserSiteEngines+Learned.swift): not
+    /// part of ``rules`` until ``learning(_:)`` merges them.
+    public internal(set) var learned: [String] = []
 
-    /// The default rules (none): `siteEnginesDefault`, from
+    /// Every protected-media site on WebKit: `siteEnginesDefault`, from
     /// schemas/settings/source/browser.json (SettingsSchema+Browser.generated.swift).
     public static let fallback = BrowserSiteEngines(rules: (siteEnginesDefault.objectValue ?? [:]).compactMapValues {
         $0.stringValue.flatMap(BrowserDefaultEngine.init(rawValue:))
@@ -27,14 +32,15 @@ public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
 
     /// - Parameter rules: Site pattern to engine; patterns are normalized (lowercase, no scheme,
     ///   no `*.`, no trailing `/`), and one that is empty after that is dropped.
+    ///
+    /// Rust answers the normalizing, matching and parse (cmux-config `app_ops/site_engines.rs`,
+    /// the `site_engines.*` ops), so the app and the daemon pick the same engine.
     public init(rules: [String: BrowserDefaultEngine]) {
-        var normalized: [String: BrowserDefaultEngine] = [:]
-        for (pattern, engine) in rules {
-            guard let key = Self.normalize(pattern) else { continue }
-            normalized[key] = engine
-        }
-        self.rules = normalized
+        let reply = SettingsRust.answer("site_engines.normalized", ["rules": .object(rules.mapValues { .string($0.rawValue) })])
+        self.rules = Self.engines(reply["rules"])
     }
+
+    private init(normalized: [String: BrowserDefaultEngine]) { rules = normalized }
 
     /// The engine the most specific rule gives `url`, nil when no rule matches (the default
     /// engine decides).
@@ -42,22 +48,11 @@ public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
     /// - Parameter url: The page a tab opens.
     /// - Returns: The rule's engine, or nil.
     public func engine(for url: URL?) -> BrowserDefaultEngine? {
-        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              var host = url.host?.lowercased(), !host.isEmpty else { return nil }
-        if host.hasSuffix(".") { host.removeLast() }
-        let path = url.path.isEmpty ? "/" : url.path.lowercased()
-        var best: (hostLength: Int, pathLength: Int, engine: BrowserDefaultEngine)?
-        for (pattern, engine) in rules {
-            let (patternHost, patternPath) = Self.split(pattern)
-            guard host == patternHost || host.hasSuffix("." + patternHost) else { continue }
-            if let patternPath {
-                guard path == patternPath || path.hasPrefix(patternPath + "/") else { continue }
-            }
-            let rank = (patternHost.count, patternPath?.count ?? 0)
-            if let current = best, (current.hostLength, current.pathLength) >= rank { continue }
-            best = (rank.0, rank.1, engine)
-        }
-        return best?.engine
+        guard let url, let scheme = url.scheme, let host = url.host else { return nil }
+        let reply = SettingsRust.answer("site_engines.engine", [
+            "rules": jsonValue, "scheme": .string(scheme), "host": .string(host), "path": .string(url.path),
+        ])
+        return reply["engine"]?.stringValue.flatMap(BrowserDefaultEngine.init(rawValue:))
     }
 
     /// The value cmux.json holds for these rules.
@@ -69,40 +64,19 @@ public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
     /// that is not an object is the default plus a diagnostic; an entry whose engine is not
     /// `chromium` or `webkit` is left out, with a diagnostic.
     static func parse(_ root: JSONValue) -> (BrowserSiteEngines, [SettingsDiagnostic]) {
-        guard case .object(let browser)? = root["browser"], let value = browser["siteEngines"] else { return (fallback, []) }
-        guard case .object(let members) = value else {
-            return (fallback, [SettingsDiagnostic(kind: .invalidValue, path: "browser.siteEngines",
-                                                  message: "expected an object of site to \"chromium\" or \"webkit\"")])
+        let browser = root["browser"].map { JSONValue.object(["browser": $0]) } ?? .object([:])
+        let reply = SettingsRust.answer("site_engines.read", ["root": browser])
+        let diagnostics = (reply["problems"]?.arrayValue ?? []).compactMap(\.stringValue).map {
+            SettingsDiagnostic(kind: .invalidValue, path: "browser.siteEngines", message: $0)
         }
-        var rules: [String: BrowserDefaultEngine] = [:]
-        var diagnostics: [SettingsDiagnostic] = []
-        for (pattern, engine) in members {
-            guard let text = engine.stringValue, let engine = BrowserDefaultEngine(rawValue: text), normalize(pattern) != nil else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.siteEngines",
-                                                      message: "\(pattern): expected a site and \"chromium\" or \"webkit\""))
-                continue
-            }
-            rules[pattern] = engine
-        }
-        return (BrowserSiteEngines(rules: rules), diagnostics)
+        var parsed = fallback
+        if case .object? = reply["rules"] { parsed = BrowserSiteEngines(normalized: engines(reply["rules"])) }
+        let (learned, learnedDiagnostics) = parseLearned(root)
+        parsed.learned = learned
+        return (parsed, diagnostics + learnedDiagnostics)
     }
 
-    /// `HTTPS://*.Open.Spotify.com/` is `open.spotify.com`; nil for an empty pattern or one with
-    /// no host.
-    static func normalize(_ pattern: String) -> String? {
-        var text = pattern.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let scheme = text.range(of: "://") { text = String(text[scheme.upperBound...]) }
-        if text.hasPrefix("*.") { text.removeFirst(2) }
-        while text.hasSuffix("/") { text.removeLast() }
-        let (host, _) = split(text)
-        guard !host.isEmpty, !host.contains(" ") else { return nil }
-        return text
-    }
-
-    /// The host and the path prefix (`/gp/video`, nil for none) of a normalized pattern.
-    private static func split(_ pattern: String) -> (host: String, path: String?) {
-        guard let slash = pattern.firstIndex(of: "/") else { return (pattern, nil) }
-        let path = String(pattern[slash...])
-        return (String(pattern[..<slash]), path == "/" ? nil : path)
+    private static func engines(_ value: JSONValue?) -> [String: BrowserDefaultEngine] {
+        (value?.objectValue ?? [:]).compactMapValues { $0.stringValue.flatMap(BrowserDefaultEngine.init(rawValue:)) }
     }
 }

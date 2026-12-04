@@ -23,13 +23,26 @@
 //! - The person (the app's pane, a proven connection, their own terminal): any move.
 //! - A chat's own agent, for its own chat only: off the Mac (to `auto` or `cloud`, or between the
 //!   two) only while the person's `cloud.autoCloud` setting is on, since that setting is their
-//!   standing yes to the Cloud running their chats. Back to `local` always asks the person: it
-//!   writes into their Mac's folder. A move the agent may not make answers `needs_person` with
-//!   the command the person runs, and changes nothing.
+//!   standing yes to the Cloud running their chats. Back to `local` too ("to and from"): only a
+//!   chat with Auto on is anywhere else, and Auto's own return already brings the Cloud's work
+//!   into the Mac's folder. A move the agent may not make on its own is asked of the person
+//!   ([`MoveAsks`]): the app shows the ask in the chat (a card, or a notification when no tab
+//!   shows the chat), the call answers `asked` with the ask's id ("asked; approve in cmux (ask
+//!   ID)", or waits for the answer with `wait`), and only the person's Move makes it. Leo,
+//!   2026-12-03: "but i didnt see an approval dialogue".
+//! - On a Cloud machine, the person's `cloud.autoCloud` setting is theirs to read on the Mac:
+//!   a chat there was sent by the person, which is that yes (`Asker::Agent`'s `auto_cloud`). The
+//!   machine moves a chat it runs home to the laptop that stands by, where it runs as `auto`
+//!   (`cmux chat move --on local` there again makes it this Mac only), or between `cloud` and
+//!   `auto` (the store takes `move` and `keep` from the chat's holder).
+//! - A connection on the agent's side that names no chat (an agent's shell running `cmux chat
+//!   move`): asked of the person, as above.
 //! - Anyone else's agent, for another chat: refused.
 //!
 //! The agent's half has a kill switch: `CMUX_AGENT_CHAT_MOVE=off` (or `0`, `false`) makes every
-//! agent ask answer `needs_person`. The person's moves stay.
+//! agent ask go to the person. The person's moves stay.
+
+use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
@@ -103,6 +116,9 @@ pub enum Asker {
     /// An agent: whether the chat is its own, the person's `cloud.autoCloud` setting, and whether
     /// the kill switch is off (agent moves on).
     Agent { own_chat: bool, auto_cloud: bool, enabled: bool },
+    /// A connection on the agent's side that named no chat (an agent's shell running `cmux chat
+    /// move`): the person decides.
+    Unnamed,
 }
 
 /// What a move ask comes to.
@@ -112,7 +128,7 @@ pub enum Consent {
     Already,
     /// Move it.
     Go,
-    /// Only the person may: why, for the answer.
+    /// Only the person may: the daemon asks them in the app ([`MoveAsks`]). Why, for the ask.
     NeedsPerson(&'static str),
     /// Never, for this asker.
     Refused(&'static str),
@@ -128,6 +144,13 @@ pub fn consent(from: Place, to: Place, asker: Asker) -> Consent {
                 Consent::Go
             }
         }
+        Asker::Unnamed => {
+            if from == to {
+                Consent::Already
+            } else {
+                Consent::NeedsPerson("the move was asked from a shell that names no chat")
+            }
+        }
         Asker::Agent { own_chat: false, .. } => {
             Consent::Refused("an agent may move only its own chat")
         }
@@ -137,9 +160,9 @@ pub fn consent(from: Place, to: Place, asker: Asker) -> Consent {
             } else if !enabled {
                 Consent::NeedsPerson("agent moves are switched off (CMUX_AGENT_CHAT_MOVE=off)")
             } else if to == Place::Local {
-                Consent::NeedsPerson(
-                    "bringing a chat back to the Mac writes into the person's folder",
-                )
+                // Home: the chat has Auto on (it is not local), whose return writes the Cloud's
+                // work into the folder anyway.
+                Consent::Go
             } else if !auto_cloud {
                 Consent::NeedsPerson("AutoCloud is off in the person's settings (cloud.autoCloud)")
             } else {
@@ -166,20 +189,117 @@ pub fn person_command(session: &str, to: Place) -> String {
     format!("cmux chat move {session} --on {}", to.as_str())
 }
 
-/// The answer for a move that was not made: `already` or `needs_person`.
-pub fn not_moved(session: &str, from: Place, to: Place, consent: &Consent) -> Value {
-    match consent {
-        Consent::NeedsPerson(why) => json!({
-            "status": "needs_person",
-            "from": from.as_str(),
-            "to": to.as_str(),
-            "why": why,
-            "command": person_command(session, to),
-        }),
-        _ => json!({"status": "already", "from": from.as_str(), "to": to.as_str()}),
+/// The answer for a move that is already made.
+pub fn already(from: Place, to: Place) -> Value {
+    json!({"status": "already", "from": from.as_str(), "to": to.as_str()})
+}
+
+/// What the CLI prints for an open ask.
+pub fn asked_message(id: &str) -> String {
+    format!("asked; approve in cmux (ask {id})")
+}
+
+/// The answer for a move asked of the person: the ask's id, and the command that makes the move
+/// from the person's own terminal instead.
+pub fn asked(ask: &MoveAsk) -> Value {
+    json!({
+        "status": "asked",
+        "askId": ask.id,
+        "from": ask.from.as_str(),
+        "to": ask.to.as_str(),
+        "why": ask.why,
+        "message": asked_message(&ask.id),
+        "command": person_command(&ask.session, ask.to),
+    })
+}
+
+/// One move asked of the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveAsk {
+    pub id: String,
+    pub session: String,
+    pub from: Place,
+    pub to: Place,
+    pub why: &'static str,
+    /// What the agent said the move is for, shown on the ask.
+    pub reason: String,
+}
+
+impl MoveAsk {
+    /// The ask as the app reads it (`_acpmux/chat_move/asks` and its notification).
+    pub fn to_json(&self) -> Value {
+        json!({
+            "askId": self.id,
+            "sessionId": self.session,
+            "from": self.from.as_str(),
+            "to": self.to.as_str(),
+            "why": self.why,
+            "reason": self.reason,
+            "message": asked_message(&self.id),
+        })
     }
 }
 
-#[cfg(test)]
+/// The person's answer to an ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Approve,
+    Decline,
+}
+
+/// The open asks, one per chat: asking again for the same place answers the same ask (an agent
+/// that retries never stacks cards); asking for another place replaces it.
+#[derive(Debug, Default)]
+pub struct MoveAsks {
+    open: HashMap<String, MoveAsk>,
+    next: u64,
+}
+
+impl MoveAsks {
+    /// Opens an ask for `session` to `to`, or answers the open one for that place. The bool is
+    /// whether the ask is new (the app is told only then).
+    pub fn raise(
+        &mut self,
+        session: &str,
+        from: Place,
+        to: Place,
+        why: &'static str,
+        reason: &str,
+    ) -> (MoveAsk, bool) {
+        if let Some(open) = self.open.get(session).filter(|a| a.to == to) {
+            return (open.clone(), false);
+        }
+        self.next += 1;
+        let id = format!("mv-{:x}{:x}", std::process::id() & 0xfff, self.next);
+        let ask =
+            MoveAsk { id, session: session.to_owned(), from, to, why, reason: reason.to_owned() };
+        self.open.insert(session.to_owned(), ask.clone());
+        (ask, true)
+    }
+
+    /// The person answered ask `id`: it closes, and is returned when it was open.
+    pub fn answer(&mut self, id: &str) -> Option<MoveAsk> {
+        let session = self.open.values().find(|a| a.id == id)?.session.clone();
+        self.open.remove(&session)
+    }
+
+    /// The open ask for `session`, if any (a move made another way closes it).
+    pub fn close_session(&mut self, session: &str) -> Option<MoveAsk> {
+        self.open.remove(session)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&MoveAsk> {
+        self.open.values().find(|a| a.id == id)
+    }
+
+    /// Every open ask, oldest first (an app that connects after the ask still shows it).
+    pub fn list(&self) -> Vec<MoveAsk> {
+        let mut all: Vec<MoveAsk> = self.open.values().cloned().collect();
+        all.sort_by(|a, b| a.id.len().cmp(&b.id.len()).then_with(|| a.id.cmp(&b.id)));
+        all
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "chat_place_tests.rs"]
 mod tests;

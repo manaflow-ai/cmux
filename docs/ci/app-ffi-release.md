@@ -218,10 +218,14 @@ release workflow's push paths, the router, `build_class.py` and
    opens the re-pin pull request (branch `app-ffi-repin`), which
    next-autoland lands first (see above). A function that step A adds to a header is not
    port drift (`scripts/cmux-next/ffi_caller_ratchet.py`) while the pinned
-   release lacks it: the app cannot call it yet, so the check prints a note,
-   not a finding. From the re-pin on, it needs its Swift caller, which is
-   step B. A re-pin, the bot's or one by hand, is never refused by the
-   check.
+   release lacks it: the app cannot call it yet. Step A lists it in
+   `scripts/cmux-next/ffi-caller-baseline.txt` (`python3
+   scripts/cmux-next/ffi_caller_ratchet.py --update` writes the line; the
+   check names the function until it is there), so the re-pin, the bot's or
+   one by hand, is never refused by the check: it cannot write Swift.
+   Step B then calls it, and `--update` drops the line. Before this, an
+   unlisted step A export turned the re-pin's merge red, and the app's pin
+   sat hours behind main (#65686, 2026-11-29).
 
    A step A that changes the action catalog marks what the pinned FFI does not
    have yet with one file per entry under
@@ -231,7 +235,8 @@ release workflow's push paths, the router, `build_class.py` and
    shortcut added or dropped, `fields/<id>` (one JSON pointer per line) for
    changed fields of an existing action, `family/<family>/<id>` for a new palette
    family member, `bindings/<list>` (one JSON pointer into the list per line,
-   `/2/when_text`) for changed fields of a `key_binding_defaults` list. Text after a `#` is a note. `swift_parity` names the file to
+   `/2/when_text`, or `/` for the whole list when rows were added or removed) for
+   changed fields of a `key_binding_defaults` list. Text after a `#` is a note. `swift_parity` names the file to
    create when an export lacks a change, and the file to delete once the re-pin
    carries it. One file per id means two pull requests that mark or clear
    different ids never touch the same path, so they never conflict there.

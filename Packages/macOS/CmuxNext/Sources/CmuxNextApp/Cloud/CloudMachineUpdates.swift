@@ -2,6 +2,7 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextRemote
 import Foundation
 import os
 
@@ -27,9 +28,7 @@ final class CloudMachineUpdates {
     private var follower = HandshakeFollower()
     private nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.machine-update")
 
-    private init(services: AppServices) {
-        self.services = services
-    }
+    private init(services: AppServices) { self.services = services }
 
     /// Follows the app's Cloud machines until the app quits, starting after the first frame.
     @discardableResult
@@ -132,7 +131,7 @@ final class CloudMachineUpdates {
 
     /// Whether the Cloud API runs commands on the machine of `session` (the legacy update's channel).
     private static func allowsExec(_ session: CloudMachineSession?) -> Bool {
-        session?.machine.allows(.exec) == true
+        session?.allows(.exec) == true
     }
 
     /// The machine's daemon as the app sees it: on a live handshake (its build and level), refused
@@ -153,5 +152,12 @@ final class CloudMachineUpdates {
         guard let session else { return nil }
         if let connection = session.daemon.connection, let path = await connection.endpoint?.socketPath { return path }
         return await session.appLink.currentSocket
+    }
+}
+
+extension CloudLegacyMachineUpdate {
+    /// The guest script, from the app's resources.
+    nonisolated static var script: String? {
+        Bundle.module.url(forResource: "cmux-tui-upgrade", withExtension: "sh").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 }

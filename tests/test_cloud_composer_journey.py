@@ -27,11 +27,68 @@ class CellFilter(unittest.TestCase):
         self.assertEqual(len(cells), 30)
 
 
+class Race(unittest.TestCase):
+    """--only raceN: N composer starts against N CLI starts, each paired with its machine and timed from its own start."""
+
+    def test_only_a_race_filter_is_a_race(self):
+        self.assertEqual(journey.race_count("race5"), 5)
+        self.assertEqual(journey.race_count("race50"), 10)
+        self.assertEqual(journey.race_count("race0"), 1)
+        for other in ("", "none", "race", "race5,none", "small-repo/personal/default"):
+            self.assertEqual(journey.race_count(other), 0)
+
+    def test_one_exec_says_which_drivers_reply_the_machine_holds(self):
+        command = journey.race_token_command({"composer": "42 rcaaaa", "cli": "57 rcbbbb"})
+        self.assertIn('"42 rcaaaa"', command)
+        self.assertIn("&& echo composer", command)
+        self.assertIn("&& echo cli", command)
+        self.assertTrue(command.endswith("echo up"))
+
+    def test_a_start_is_timed_from_its_own_send_on_its_own_machine(self):
+        sends = [
+            {"driver": "composer", "index": 1, "began": 2.0, "card_machine": "cloud-chats-a"},
+            {"driver": "cli", "index": 1, "began": 3.0, "machine": "vm_cli"},
+            {"driver": "composer", "index": 2, "began": 10.0},
+            {"driver": "cli", "index": 2, "began": 11.0, "machine": "", "message": "refused"},
+        ]
+        machines = {
+            "vm_a": {"listed": 12.0, "connected": 30.0, "replied": 34.0, "title": "cloud-chats-a", "driver": "composer"},
+            "vm_cli": {"listed": 40.0, "connected": 100.0, "title": "t", "driver": "cli"},
+            "vm_b": {"listed": 25.0, "connected": 41.0, "replied": 50.0, "title": "cloud-chats-b", "driver": "composer"},
+        }
+        rows = journey.race_rows(sends, machines)
+        first, cli, second, refused = rows
+        self.assertEqual((first["machine"], first["paired"]), ("vm_a", "card"))
+        self.assertEqual((first["listed_s"], first["connected_s"], first["replied_s"]), (10.0, 28.0, 32.0))
+        self.assertEqual((cli["machine"], cli["paired"]), ("vm_cli", "answer"))
+        self.assertEqual((cli["listed_s"], cli["connected_s"], cli["replied_s"]), (37.0, 97.0, None))
+        # No card name: the composer machine left, in listing order, and the row says it is an estimate.
+        self.assertEqual((second["machine"], second["paired"]), ("vm_b", "order"))
+        self.assertEqual(second["replied_s"], 40.0)
+        self.assertEqual((refused["machine"], refused["listed_s"]), ("", None))
+        table = journey.race_table(rows)
+        self.assertIn("| composer | 1 | 10.0 | 28.0 | 32.0 | card |", table)
+        self.assertIn("| cli | 2 | - | - | - |  | refused |", table)
+        self.assertIn("| **composer** | 2 of 2 replied | | | median 40.0 |", table)
+        self.assertIn("| **cli** | 0 of 2 replied | | | median - |", table)
+
+
 class Args(unittest.TestCase):
     def test_defaults_parse(self):
         args = journey.parse_args(["--cli", "/bin/true", "--out", "/tmp/ccj-test"])
         self.assertTrue(args.tag.startswith("ccj-"))
         self.assertEqual(args.parallel, 1)
+
+    def test_sets_every_field_matrix_reads(self):
+        # Matrix (cloud-chat-matrix.py) is the composer's base class: a field it reads that the composer's
+        # parse_args never sets fails the whole journey at launch (run 46487330322, `cache_claude_login`).
+        import re
+        source = (ROOT / "scripts/cmux-next/cloud-chat-matrix.py").read_text()
+        body = source[source.index("class Matrix"):]
+        body = body[:body.index("\ndef ", body.index("class Matrix")) if "\ndef " in body else len(body)]
+        read = set(re.findall(r"\bargs\.([a-z_]+)", body))
+        args = journey.parse_args(["--cli", "/bin/true", "--out", "/tmp/ccj-test"])
+        self.assertEqual(sorted(name for name in read if not hasattr(args, name)), [])
 
     def test_app_needs_its_backend(self):
         with self.assertRaises(SystemExit):

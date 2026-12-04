@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ci-guards.yml's `ci` group runs for feat-cmux-next pull requests and pushes.
+"""The ci guard group remains reachable on opted-in feat pull requests and pushes.
 
 ci.yml's "CI fast guards" job runs the group (scripts/ci/guards-local.sh, among them
 tests/test_preflight_trust.py and every workflow lint) but skips pull requests into
@@ -7,8 +7,8 @@ feat-cmux-next, and ci-guards.yml's routed matrix leaves the group to it. So not
 for the branch: test_preflight_trust.py errored in all five tests there unseen (#23006).
 """
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 import sys
 import shutil
 import subprocess
@@ -29,10 +29,10 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import docs_only_paths  # noqa: E402
+from pr_test_lanes import Expression, truthy  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from real_git import real_git, run_bounded  # noqa: E402
 WORKFLOWS = ROOT / ".github/workflows"
-LAND_TIER = "(github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))"
 
 
 def triggers(workflow: dict) -> dict:
@@ -50,17 +50,31 @@ def covers_feat(trigger) -> bool:
     return unfiltered and (branches is None or "feat-cmux-next" in branches)
 
 
-def runs_ci_group(job: dict) -> bool:
-    """The job runs guards-local.sh's default set (the `ci` group) and nothing keeps it off feat-cmux-next."""
-    # The pull_request_skip guard's base clause runs the job on other bases; it never keeps it off feat-cmux-next.
-    condition = str(job.get("if", "")).replace("!startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') ||", "")
-    # The land tier (tests/test_head_tier.py) runs it at the head handed to land, and the label guard
-    # (tests/test_ci_label_events_skip_full_ci.py) skips only other labels' events: neither keeps it off feat-cmux-next.
-    condition = condition.replace(LAND_TIER, "")
-    condition = re.sub(r"!\(github\.event_name == 'pull_request' && github\.event\.pull_request\.base\.ref == "
-                       r"'feat-cmux-next' && \(github\.event\.action == 'labeled'.*?github\.event\.label\.name\)\)", "",
-                       condition)
-    if "feat-cmux-next" in condition and "!=" in condition:
+class GuardExpression(Expression):
+    @staticmethod
+    def call(name, args):
+        if name.lower() == "contains" and len(args) == 2 and isinstance(args[0], list):
+            return args[1] in args[0]
+        return Expression.call(name, args)
+
+
+def runs_ci_group(job: dict, event: str) -> bool:
+    """The opted-in full-CI PR or a push can run the default ci guard group."""
+    context = {
+        "github.event_name": event,
+        # The one-shot full-ci (#63464): the full tier runs on the `full-ci` label event, not every push after it.
+        "github.event.action": "labeled" if event == "pull_request" else "",
+        "github.event.label.name": "full-ci" if event == "pull_request" else "",
+        "github.event.pull_request.base.ref": "feat-cmux-next",
+        "github.event.pull_request.labels.*.name": ["full-ci"],
+        "vars.CI_GUARD_GROUP_ON_FULL_CI": "1",
+        "needs.coalesce.outputs.run": "true",
+        "needs.full-carry.outputs.tier": "full",
+        "needs.fast-check-route.outputs.ci_guard_group": "true",
+        "needs.fast-check-route.result": "success",
+    }
+    condition = str(job.get("if", "true")).removeprefix("${{").removesuffix("}}").strip()
+    if truthy(GuardExpression(condition, context).evaluate()) is not True:
         return False
     for step in job.get("steps") or []:
         command = str(step.get("run", ""))
@@ -72,7 +86,7 @@ def runs_ci_group(job: dict) -> bool:
 
 
 class FeatRunsTheCiGuardGroup(unittest.TestCase):
-    def test_a_workflow_runs_the_ci_group_on_feat_pull_requests_and_pushes(self):
+    def test_a_workflow_runs_the_ci_group_on_opted_in_feat_pull_requests_and_pushes(self):
         for event in ("pull_request", "push"):
             with self.subTest(event=event):
                 found = []
@@ -82,7 +96,7 @@ class FeatRunsTheCiGuardGroup(unittest.TestCase):
                     if event not in on or not covers_feat(on[event]):
                         continue
                     found += [f"{path.name}:{name}" for name, job in (workflow.get("jobs") or {}).items()
-                              if runs_ci_group(job)]
+                              if runs_ci_group(job, event)]
                 self.assertTrue(found, f"no {event} workflow for feat-cmux-next runs scripts/ci/guards-local.sh")
 
 
@@ -266,7 +280,11 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
     2026-11-01: "we should have resized a long-ass time ago." It takes the size .github/runners.json linux_sizes
     measured for it, with
     the Blacksmith outage guard the compile jobs use (tests/test_ci_linux_compile_runners.py), and as many workers
-    as the runner has cores."""
+    as the slot has cores, not the host: no more than a worker per CPU of its cgroup cpu.max quota and per GiB of its
+    memory. A slot that sees 96 threads under an 8 GiB memory.max ran 96 workers and cut its head pass at 900 s with
+    448 of 730 steps unrun (job 143801484064).
+    Its passes end 3 minutes before the job's timeout-minutes; the deadline stayed at minute 22 when the timeout went
+    from 25 to 35, so the head was cut with 13 minutes of the job unused."""
 
     def job(self) -> dict:
         workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
@@ -277,12 +295,17 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
         # is one persistent pool (hq decisions/junctions.md 2026-11-20): cmux-linux past the fork branches.
         # The window gate (base-coalesce.yml) and the 2-vCPU path route (fast_check_route.py): a pull request that
         # touches nothing a guard group reads skips it; an empty route (a push, a router failure) runs it.
-        self.assertEqual(self.job()["needs"], ["coalesce", "fast-check-route"])
-        self.assertTrue(self.job()["if"].startswith(  # then the land tier (tests/test_head_tier.py)
-                        "${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false' && "
-                        "needs.fast-check-route.outputs.ci_guard_group != 'false' && "
-                        "(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && "),
-                        self.job()["if"])
+        self.assertEqual(self.job()["needs"], ["coalesce", "fast-check-route", "full-carry"])
+        condition = self.job()["if"]
+        for required in (
+            "!cancelled()",
+            "needs.coalesce.outputs.run != 'false'",
+            "needs.full-carry.outputs.tier != 'none'",
+            "needs.fast-check-route.outputs.ci_guard_group != 'false'",
+            "github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped'",
+            "vars.CI_GUARD_GROUP_ON_FULL_CI == '1'",
+        ):
+            self.assertIn(required, condition)
         self.assertEqual(
             workflow_jobs.single_runs_on(self.job()),
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request'"
@@ -290,16 +313,25 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
             " || 'cmux-linux' }}",
         )
 
-    def test_each_guard_pass_uses_a_worker_per_core(self):
+    def test_each_guard_pass_sizes_its_workers_by_memory_and_cores(self):
         run = "\n".join(str(step.get("run", "")) for step in self.job()["steps"])
         calls = [line for line in run.splitlines() if "scripts/ci/guards-local.sh" in line and "--list" not in line]
         # The head (one call for a pull request and a push), then the base.
         self.assertEqual(len(calls), 2, calls)
         for call in calls:
             with self.subTest(call=call):
-                # getconf, not nproc: a mini (macOS) has no GNU coreutils.
-                self.assertIn('--jobs "$(getconf _NPROCESSORS_ONLN)"', call)
+                self.assertIn('--jobs "$workers"', call)
                 self.assertNotIn("--jobs 8", call)
+        # getconf, not nproc: a mini (macOS) has no GNU coreutils. The count is the slot's: cores, CPU quota (never
+        # under 4: a cpu.max can read 1 CPU for a tick), memory.
+        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota '
+                      '--quota-floor 4 --max "$(getconf _NPROCESSORS_ONLN)")', run)
+        # A failed sizing (no count) runs 8, never the host's threads: the empty-output guard and the fallback together.
+        self.assertIn('$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', run)
+        # The passes' deadline is the job's own timeout less 3 minutes, so the two cannot drift apart again.
+        deadline = re.search(r"GUARD_JOB_STARTED:-\$step_started\} \+ \((\d+) - 3\) \* 60", run)
+        self.assertIsNotNone(deadline, "no job deadline counted from the job's timeout-minutes")
+        self.assertEqual(int(deadline.group(1)), int(self.job()["timeout-minutes"]))
 
 
 if __name__ == "__main__":

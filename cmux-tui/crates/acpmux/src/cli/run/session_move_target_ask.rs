@@ -7,11 +7,6 @@
 //! land.
 use super::*;
 
-/// The schemas `transfer_begin` gives a bundle (`hub/transfer_out.rs`): the durable one for
-/// cmux-harness, else v1.
-const TRANSFER_SCHEMA: &str = "acpmux.transfer.v1";
-const DURABLE_TRANSFER_SCHEMA: &str = "acpmux.transfer.v2";
-
 /// A client of the target's daemon: the ssh forward that carries it (none for this machine's
 /// own daemon, `--machine local`), and the daemon's `initialize` reply on it.
 pub(super) struct Opened {
@@ -33,30 +28,16 @@ pub(super) async fn open(target: &Target, remote: &RemoteDaemon) -> Result<Opene
     Ok(Opened { forward, dst, init })
 }
 
-/// The manifest `transfer_begin` would answer, as far as the chat's `_acpmux/info` tells it
-/// before the freeze: its id, harness and schema, and the epoch the move would carry (one past
-/// the chat's own; a source that does not report it sends none, and the target then does not
-/// judge the epoch).
-pub(super) fn manifest(id: &str, info: &Value) -> Value {
-    let harness = info.get("harness").and_then(Value::as_str).unwrap_or_default();
-    let schema = if harness == "cmux-harness" { DURABLE_TRANSFER_SCHEMA } else { TRANSFER_SCHEMA };
-    let mut manifest = json!({"schema": schema, "sessionId": id, "session": {"harness": harness}});
-    if let Some(epoch) = info.get("ownershipEpoch").and_then(Value::as_u64) {
-        manifest.set("epoch", json!(epoch + 1));
-    }
-    // The agent its harness runs, when the chat's info says: the target names its own harness
-    // for the same agent in a refusal, and checks `--as` against it.
-    if let Some(family) = info.get("family").and_then(Value::as_str).filter(|f| !f.is_empty()) {
-        manifest.set("harnessFamily", json!(family));
-    }
-    manifest
-}
+/// The manifest the target is asked about ([`crate::transfer_preflight::manifest`]): one builder for
+/// this CLI's dry run and the app's `cmux link agent move --preflight`.
+pub(super) use crate::transfer_preflight::manifest;
 
 /// What the target said of the chat.
 #[derive(Debug, PartialEq)]
 pub(super) enum Answer {
-    /// It would take it.
-    Takes,
+    /// It would take it. `lacking`: the recorded env names a start there would lack (none from
+    /// a target older than the question, or with the manifest off there).
+    Takes { lacking: Vec<String> },
     /// Its acpmux is older than the question: it could not be asked.
     Unasked,
 }
@@ -74,10 +55,31 @@ pub(super) async fn ask(
         params.set("asHarness", json!(name));
     }
     match dst.request("_acpmux/transfer_preflight", params).await {
-        Ok(_) => Ok(Answer::Takes),
+        Ok(answer) => Ok(Answer::Takes { lacking: lacking(&answer) }),
         Err(e) if unasked(&e) => Ok(Answer::Unasked),
         Err(e) => Err(e),
     }
+}
+
+/// The preflight answer's `envLacking` names (and a hub move's `moved` answer's).
+pub(super) fn lacking(answer: &Value) -> Vec<String> {
+    answer
+        .get("envLacking")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The line a move prints when its target lacks recorded env: the chat would start there
+/// without it (its first turn may fail on a missing key). A statement, never a gate.
+pub(super) fn lacking_text(chat: &str, target: &str, lacking: &[String]) -> Option<String> {
+    (!lacking.is_empty()).then(|| {
+        format!(
+            "{chat}: {target} lacks env its agent started with here: {} (set it in that \
+             machine's harness profile or preset, or the chat starts there without it)",
+            lacking.join(", ")
+        )
+    })
 }
 
 /// Whether the error is a daemon that does not know the request (JSON-RPC method not found).
@@ -101,38 +103,6 @@ pub(super) fn refusal_code(e: &anyhow::Error) -> Option<&'static str> {
     .find(|code| message.strip_prefix(code).is_some_and(|rest| rest.starts_with(':')))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::rpc::RpcError;
-
-    fn daemon(code: i64, message: &str) -> anyhow::Error {
-        anyhow::Error::from(crate::client::DaemonError(RpcError::new(code, message)))
-    }
-
-    #[test]
-    fn the_manifest_names_the_harness_and_the_epoch_the_move_would_carry() {
-        let m = manifest("s1", &json!({"harness": "claude-sr2", "ownershipEpoch": 3}));
-        assert_eq!(m["schema"], TRANSFER_SCHEMA);
-        assert_eq!(m["sessionId"], "s1");
-        assert_eq!(m["session"]["harness"], "claude-sr2");
-        assert_eq!(m["epoch"], 4);
-        let durable = manifest("s2", &json!({"harness": "cmux-harness"}));
-        assert_eq!(durable["schema"], DURABLE_TRANSFER_SCHEMA);
-        assert!(durable.get("epoch").is_none(), "an unreported epoch is not invented");
-    }
-
-    #[test]
-    fn an_older_target_is_unasked_and_a_refusal_keeps_the_daemons_code() {
-        assert!(unasked(&daemon(-32601, "Method not found: _acpmux/transfer_preflight")));
-        let refused = daemon(-32000, "transfer.harness: agent \"x\" is not configured here");
-        assert!(!unasked(&refused));
-        assert_eq!(refusal_code(&refused), Some("transfer.harness"));
-        assert_eq!(
-            refusal_code(&daemon(-32000, "transfer.exists: chat s is here already")),
-            Some("transfer.exists")
-        );
-        assert_eq!(refusal_code(&daemon(-32000, "transfer.harnessed: no")), None);
-        assert_eq!(refusal_code(&anyhow!("ssh failed")), None);
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "session_move_target_ask_tests.rs"]
+mod tests;

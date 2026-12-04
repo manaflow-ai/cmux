@@ -1,0 +1,33 @@
+# Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
+# Adding a label here needs a live runner behind it.
+cmux-fleet-linux-x64
+cmux-gcp-build-jit-x64
+cmux-gcp-deploy-jit-x64
+cmux-gcp-gate-jit-x64
+cmux-gcp-lane-build-x64
+cmux-gcp-nightly-jit-x64
+cmux-gcp-nightly-x64
+cmux-gcp-perf-jit-x64
+cmux-gcp-pr-control-jit-x64
+cmux-gcp-queue-jit-x64
+cmux-gcp-repair-jit-x64
+cmux-gcp-secret-jit-x64
+cmux-has-netem
+cmux-lane-host-linux
+cmux-lawrence-2
+cmux-linux
+cmux-mac
+cmux-owned-build-x64
+glaeda-nightly-only-m4pro
+glaeda-trusted-next-compile-guest
+glaeda-trusted-next-signing
+mac-gateway
+mac-gui
+mac-nightly
+mac-std
+macos-15
+macos-26
+ubuntu-24.04
+ubuntu-24.04-arm
+ubuntu-latest
+windows-2025

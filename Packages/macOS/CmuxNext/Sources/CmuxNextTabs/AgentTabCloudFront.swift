@@ -1,6 +1,6 @@
 /// The Cloud chat a Mac tab shows in place (cmux#47677): its machine, tab and the workspace that holds it there.
 /// Kept across relaunches as JSON (`machine`, `key`, `workspace`).
-public struct AgentTabCloudFront: Codable, Hashable, Sendable {
+public nonisolated struct AgentTabCloudFront: Codable, Hashable, Sendable {
     public let machine: String
     public let key: String
     public let workspace: String

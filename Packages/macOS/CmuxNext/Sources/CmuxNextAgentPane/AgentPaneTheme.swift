@@ -46,6 +46,8 @@ enum AgentPaneTheme {
             "text": css(tokens.textPrimary),
             "mutedText": css(tokens.textSecondary),
             "softText": css(tokens.textTertiary),
+            // The tool rows' ink never drops below text contrast (ThemeTokens.toolRowInkFloor), in whole percent.
+            "toolRowInkFloor": "\(Int((tokens.toolRowInkFloor * 100).rounded(.up)))%",
             "accent": css(tokens.accent),
             "onAccent": css(tokens.onAccent),
             "accentSoft": css(tokens.selectionFill),

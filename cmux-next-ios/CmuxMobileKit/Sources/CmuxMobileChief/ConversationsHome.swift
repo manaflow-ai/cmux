@@ -40,15 +40,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// The filtered list, built once per change of the rows or the search.
     @State private var listMemo = MacHomeList.Memo()
     @State private var query = ""
-    /// Home's list retries on its own while it is not live (Leo, 2026-11-22: "vacuous decisions like that
-    /// should be just done"): no Retry on the toast or the empty state.
-    @State private var homeAutoRetry = AutoRetry()
-    /// The Cloud Chief's failed look (``ChiefSources/CloudAction/retry``) looks again on its own;
-    /// its line shows only past the quiet bound, with no Try Again.
-    @State private var cloudAutoRetry = AutoRetry()
-    /// A Turn On that failed (no answer, a server error) is made again on its own: the person
-    /// asked for it, and turning a brain on twice is the same as once.
-    @State private var turnOnAutoRetry = AutoRetry()
+    @State private var homeRetries = 0
     /// The New Chief name prompt is up.
     @State private var namingChief = false
     @State private var newChiefName = ""
@@ -89,7 +81,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// The Mac whose Home shows: the one its rows came from, else the Mac Chief's.
     private var homeMacID: String? { feed.macID ?? sources.mac.macID }
 
-    /// Home's list is not live (``connectionStatus``): the read failed or the Mac is offline.
+    /// Home's list is not live (``connectionStatus``): the read failed or the Mac is offline,
+    /// and for as long as a retry runs.
     private var showsHomeProblem: Bool { connectionStatus != nil }
 
     private var homeIsOffline: Bool {
@@ -102,51 +95,61 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     private var connectionStatus: HomeConnectionStatus? {
         let mac = homeMacID.flatMap { id in store.activeTeam?.macs.first { $0.id == id } }
         return HomeConnectionStatus.make(linkDown: homeIsOffline, macOnline: mac?.isOnline, failed: feed.problem != nil,
-                                         retrying: false, macName: macTag)
+                                         retrying: homeRetries > 0, macName: macTag)
     }
 
-    /// The connection chip over kept rows, the states Workspaces' banner uses
-    /// (``ConnectionBannerState``). Every state but a Mac known to be offline waits out the shared
-    /// quiet bound (``homeQuiet``): a retry or a redial that answers within it draws nothing over
-    /// the kept rows.
+    /// Rows show in the list (the kept ones a Delete Conversation from List did not hide).
+    private var keptRowsShow: Bool { !hiddenRows.visible(feed.rows ?? []).isEmpty }
+
+    /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
     private var homeBanner: ConnectionBannerState? {
-        guard let status = connectionStatus, feed.rows != nil else { return nil }
+        guard let status = connectionStatus, keptRowsShow else { return nil }
         let mac = macTag ?? String(localized: "your Mac")
-        if status.kind != .macOffline, !homeQuiet.isShown { return nil }
+        if status.isRetrying { return .reconnecting(to: mac, identity: homeMacID) }
         switch status.kind {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
-        case .unreachable, .connecting: return ConnectionBannerState.connectionFailed.identified(homeMacID)
+        case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
+        case .connecting: return .connecting(to: mac, identity: homeMacID)
         }
     }
 
-    /// Holds Home's quiet link states (connecting, can't reach, a failed read) for the shared bound
-    /// (``QuietStatusGate/threshold``) before anything is drawn for them.
-    ///
-    /// Leo, 2026-11-23: "i dont wanna see connecting to cosmic-gray... with the spinner, i want it
-    /// to just work."
-    @State private var homeQuiet = QuietStatusGate()
-
-    /// A connection state can occupy the list only before its first answer. A known empty list
-    /// keeps its own empty state with the same connection banner as a populated list.
-    /// A link that is still coming up draws no empty state until the quiet bound (``homeQuiet``);
-    /// a Mac known to be offline shows at once.
+    /// Workspaces' empty state stands in for the list (nothing kept to show, no search or filter).
     private func showsProblemEmptyState(searching: Bool) -> Bool {
-        guard let status = connectionStatus, feed.rows == nil, !searching else { return false }
-        return status.kind == .macOffline || homeQuiet.isShown
+        connectionStatus != nil && !keptRowsShow && !searching
     }
 
-    /// Home's list should be read again on its own: it is not live and there is something to dial
-    /// (an offline Mac has nothing to dial; its link reconnects when it is back).
-    private var homeNeedsRetry: Bool {
-        guard let status = connectionStatus else { return false }
-        return status.kind != .macOffline
-    }
+    /// The status the arrival retry last ran for: returning to Home in the same state (from a
+    /// kept conversation, say) does not dial again; the Mac's link reconnects on its own.
+    @State private var autoRetriedFor: String?
 
-    /// One automatic retry (``homeAutoRetry``): dials the Mac when its link is down, then reads the
-    /// list; returns once the read answers. Nothing new is drawn while it runs: the kept rows stay.
+    /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
+    @State private var pulling = false
+
+    /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
+    /// "Updating…" until the retry answers: reconnecting clears the offline state first.
     private func retryHome() async {
+        guard homeRetries == 0 else { return }
+        homeRetries += 1
+        defer { homeRetries -= 1 }
         await HomeRetryAction(feed: feed, reconnect: reconnect).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+    }
+
+    /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
+    /// "the Chiefs list should have swipe to refresh just like the Workspaces list does"): dials
+    /// the Mac again when its link is down, then reads the list again; the wheel turns until the
+    /// read answers.
+    private func pullToRefresh() async {
+        pulling = true
+        defer { pulling = false }
+        #if DEBUG
+        // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
+        if let seconds = ListStressSettings.shared.refreshSeconds {
+            try? await Task.sleep(for: .seconds(seconds))
+            return
+        }
+        #endif
+        await retryHome()
     }
 
     /// Under a Chief's name: where it runs ("Cloud", or the Mac's name), as the Mac's list tags each Chief.
@@ -294,7 +297,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .padding(.horizontal, 8)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
-                .listRowBackground(CmuxMobileBackdrop.listRow)
+                .listRowBackground(theme.colors.bg.color)
             }
             // New Chief's Create was tapped: the new Chief shows at once, as a row with a spinner,
             // until the read after its create and turn-on lands (``ChiefSources/creatingChief``).
@@ -308,14 +311,13 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                     CmuxSpinner().controlSize(.small)
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-                .listRowBackground(CmuxMobileBackdrop.listRow)
+                .listRowBackground(theme.colors.bg.color)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("home.chief.creating")
                 .transition(.opacity)
-            } else if !searching, let card = sources.offCard?.shown(failingPastBound: turnOnAutoRetry.isQuietLineShown) {
+            } else if !searching, let card = sources.offCard {
                 // The Cloud Chief's brain is off: say so and offer Turn On (a Chief that
-                // never answers would otherwise sit silent on a phone with no Mac). A failed
-                // Turn On is made again on its own (``turnOnAutoRetry``), with no Try Again.
+                // never answers would otherwise sit silent on a phone with no Mac).
                 VStack(spacing: 8) {
                     ChiefOffCardView(card, name: primaryName) {
                         guard case let .turnOn(chief)? = sources.cloudAction else { return }
@@ -334,12 +336,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .padding(.bottom, 8)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
-                .listRowBackground(CmuxMobileBackdrop.listRow)
+                .listRowBackground(theme.colors.bg.color)
                 .animation(theme.motion.smooth.animation.unlessReduceMotion, value: card)
-            } else if !searching, let status = sources.cloudStatus,
-                      sources.cloudAction != .retry || cloudAutoRetry.isQuietLineShown {
-                // The Cloud Chief could not take the pin: say why (a failed look only once it has
-                // lasted the quiet bound; it is looked up again on its own meanwhile).
+            } else if !searching, let status = sources.cloudStatus {
+                // The Cloud Chief could not take the pin: say why.
                 VStack(spacing: 6) {
                     Text(status)
                         .font(.footnote)
@@ -352,7 +352,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .padding(.bottom, 8)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
-                .listRowBackground(CmuxMobileBackdrop.listRow)
+                .listRowBackground(theme.colors.bg.color)
             } else if !searching, let error = sources.changeError {
                 // A refused switch or create while the Cloud Chief is open.
                 Text(error)
@@ -363,7 +363,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                     .padding(.bottom, 8)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                    .listRowBackground(CmuxMobileBackdrop.listRow)
+                    .listRowBackground(theme.colors.bg.color)
                     .accessibilityIdentifier("home.chief.changeError")
             }
             let entries = entries(list)
@@ -376,7 +376,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                     HomeListRow(model: model, open: open, feed: feed, delete: askToDelete)
                         .equatable()
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-                        .listRowBackground(CmuxMobileBackdrop.listRow)
+                        .listRowBackground(theme.colors.bg.color)
                         // Trailing only, as Workspaces' rows: a rightward swipe belongs to the
                         // team drawer, and while these are open it closes them instead
                         // (SidebarContainer finds the slid List row, RowSwipeActions).
@@ -400,25 +400,28 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 // Nothing kept: Workspaces' empty state for the same Mac.
                 if let empty = status.empty {
                     // Interpolated, so a Mac's name is shown as written (never read as Markdown).
-                    // No Retry: Home reads again on its own (``homeAutoRetry``).
-                    EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)")
+                    EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
+                               primaryTitle: empty.canRetry ? "Retry" : nil,
+                               isPrimaryLoading: status.isRetrying,
+                               primary: empty.canRetry ? { Task { await retryHome() } } : nil)
                         .padding(.top, 80)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
-                        .listRowBackground(CmuxMobileBackdrop.listRow)
+                        .listRowBackground(theme.colors.bg.color)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("home.note.problem")
+                } else {
+                    loadingNote(HomeConnectionStatus.connectingTitle(macName: macTag), identifier: "home.note.connecting")
                 }
             } else if !showsHomeProblem {
                 // Rows that exist but are still loading never show as an empty list.
                 switch listNote(searching: searching) {
+                case .connecting:
+                    loadingNote(String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
+                                identifier: "home.note.connecting")
                 case .loading:
-                    // placeholder-ok: this account has no cached Home rows yet.
                     loadingNote(String(localized: "Loading conversations…"), identifier: "home.note.loading")
-                        .placeholderBound("home.conversations.loading", .milliseconds(2000))
-                case .connecting, .none:
-                    // `.connecting` draws nothing (Leo, 2026-11-23: "i dont wanna see connecting to
-                    // cosmic-gray... with the spinner, i want it to just work."): the rows come with the link.
+                case .updating, .none:
                     EmptyView()
                 }
             }
@@ -437,7 +440,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 .padding(.vertical, 8)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
-                .listRowBackground(CmuxMobileBackdrop.listRow)
+                .listRowBackground(theme.colors.bg.color)
                 .accessibilityIdentifier("home.showHidden")
             }
             // A search over the top of the list waits for the rest before it says "none".
@@ -451,36 +454,56 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                     .padding(.top, 120)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                    .listRowBackground(CmuxMobileBackdrop.listRow)
+                    .listRowBackground(theme.colors.bg.color)
                     .accessibilityIdentifier("home.empty")
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(CmuxMobileBackdrop().ignoresSafeArea())
-        // Kept rows show while the Mac's list loads, with no note over them (Leo, 2026-11-12:
-        // "just show the cache"; 2026-11-24: "they dont need to know that it's updating before
-        // they KNOW it's updating"); a list that cannot load says so past the quiet bound.
-        // While its list is not live Home dials the Mac and reads again on its own, with backoff,
-        // and at once on returning to the foreground: no Retry to tap.
-        .autoRetry(homeAutoRetry, failing: homeNeedsRetry) { await retryHome() }
-        .autoRetry(cloudAutoRetry, failing: sources.cloudAction == .retry) { await sources.retryLookup() }
-        .autoRetry(turnOnAutoRetry, failing: sources.offCard == .failed) {
-            guard case let .turnOn(chief)? = sources.cloudAction else { return }
-            await sources.turnOn(chief)
+        .background(theme.colors.bg.color.ignoresSafeArea())
+        // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
+        .cmuxMobileListPullToRefresh { await pullToRefresh() }
+        // Kept rows show while the Mac's list loads: say they are being updated, over the
+        // list (no row moves when it goes).
+        .overlay(alignment: .bottom) {
+            // The wheel at the top says it while a pull refreshes: no second note at the bottom.
+            if listNote(searching: searching) == .updating, !pulling {
+                HStack(spacing: 6) {
+                    CmuxSpinner().controlSize(.small)
+                    Text("Updating…")
+                        .font(.footnote)
+                        .foregroundStyle(theme.colors.label2.color)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: .capsule)
+                .padding(.bottom, 8)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("home.note.updating")
+            }
+        }
+        // Arriving at Home while its list is not live dials the Mac again (Workspaces dials a
+        // failed Mac again on a choice); the Mac's link also reconnects on its own.
+        .task(id: homeMacID) {
+            guard let status = connectionStatus, status.empty?.canRetry != false, homeRetries == 0 else { return }
+            let key = "\(homeMacID ?? "")|\(status.kind)"
+            guard autoRetriedFor != key else { return }
+            autoRetriedFor = key
+            await retryHome()
+        }
+        .onChange(of: connectionStatus == nil) { _, live in
+            if live { autoRetriedFor = nil }
         }
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
-        // swipe hides it. No Retry on it: Home retries on its own. With nothing kept, the empty state says it instead.
-        .cmuxMobileBanner(homeBanner)
-        .onChange(of: connectionStatus.map { $0.kind != .macOffline } ?? false, initial: true) { _, quiet in
-            homeQuiet.update(down: quiet)
-        }
+        // swipe hides it. With nothing kept, the empty state says it instead.
+        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
             // (The toast over kept rows announces itself.)
-            guard old == nil || old == kind, let status = connectionStatus, !status.isRetrying, feed.rows == nil,
+            guard old == nil || old == kind, let status = connectionStatus, !status.isRetrying, !keptRowsShow,
                   let title = status.empty?.title else { return }
             AccessibilityNotification.Announcement(title).post()
         }
@@ -550,7 +573,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             Color.clear
                 .alert("New Chief", isPresented: $namingChief) {
                     TextField("Name", text: $newChiefName)
-                        // Names and prompts are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                        // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
+                        .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .accessibilityIdentifier("home.chief.newName")
                     Button("Cancel", role: .cancel) {}
@@ -606,7 +630,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         .buttonStyle(.cmuxPressFill)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-        .listRowBackground(CmuxMobileBackdrop.listRow)
+        .listRowBackground(theme.colors.bg.color)
         // Trailing only, as every Home row (the drawer keeps the rightward swipe).
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if chief.conversationID != nil {
@@ -637,7 +661,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         .buttonStyle(.cmuxPressFill)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-        .listRowBackground(CmuxMobileBackdrop.listRow)
+        .listRowBackground(theme.colors.bg.color)
         .accessibilityIdentifier("home.chief.cloud.\(chief.id)")
     }
 
@@ -668,9 +692,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
-        HomeListNote.make(rows: feed.rows, homeMacID: homeMacID,
-                          macsMayExist: HomeListNote.macsMayAnswer(live: store.tracksMacData, macsKnown: store.activeTeam != nil,
-                                                                   anyOnline: macs.contains(where: \.isOnline)),
+        HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
+                          macsMayExist: store.activeTeam == nil || !macs.isEmpty,
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
     }
 
@@ -687,7 +710,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .padding(.vertical, 8)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
-        .listRowBackground(CmuxMobileBackdrop.listRow)
+        .listRowBackground(theme.colors.bg.color)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
     }
@@ -831,8 +854,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             case .create:
                 Button("Create Cloud Chief", action: startNewChief)
                     .accessibilityIdentifier("home.chief.create")
-            case .turnOn, .retry, nil:
-                // A failed look runs again on its own (``cloudAutoRetry``): no Try Again.
+            case .retry:
+                Button("Try Again") { sources.refresh() }
+                    .accessibilityIdentifier("home.chief.retry")
+            case .turnOn, nil:
                 // Turn On is the off card's (``ChiefOffCardView``), above.
                 EmptyView()
             }
@@ -1017,21 +1042,15 @@ struct HomeTile: View, Identifiable {
     let open: () -> Void
     let menu: AnyView?
 
-    /// The bubble's height as laid out (one or two lines; the typing dots).
-    @State private var bubbleHeight: CGFloat = 0
+    @ScaledMetric(relativeTo: .body) private var scaledClearance: CGFloat = 10
+    private var bubbleClearance: CGFloat { min(max(scaledClearance, 10), 18) }
     private var showsBubble: Bool { working || bubble != nil }
-    /// How far the bubble's bottom tucks over the avatar's top edge, as in
-    /// Messages. Only this much: a bubble that reached down over the avatar's
-    /// letters, or up over the row above, read as overlapping labels (iOS
-    /// release bar read-back: "Home offline: no overlapping labels").
-    static let bubbleTuck: CGFloat = 6
 
     var body: some View {
         Button(action: open) {
             tile
                 .frame(maxWidth: .infinity)
-                // The bubble's room above the avatar is the tile's own, so it never reaches the row above.
-                .padding(.top, 14 + (showsBubble ? max(0, bubbleHeight - Self.bubbleTuck) : 0))
+                .padding(.top, showsBubble ? 14 + bubbleClearance : 14)
                 .padding(.bottom, 10)
                 .contentShape(.rect)
         }
@@ -1051,42 +1070,28 @@ struct HomeTile: View, Identifiable {
         return Text("\(name), pinned")
     }
 
-    /// The typing or preview bubble over the avatar's top-leading corner, its
-    /// bottom `bubbleTuck` below the avatar's top. An overlay: it moves
-    /// nothing; the tile's top padding makes its room.
-    @ViewBuilder private var bubbleView: some View {
-        Group {
-            if working {
-                TypingBubble()
-                    .offset(x: -14)
-                    .transition(Self.bubbleTransition)
-            } else if let bubble {
-                Text(bubble)
-                    .font(.caption2)
-                    // A glance, not the message: it stays a small bubble at accessibility sizes too.
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                    .lineLimit(2)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: 100, alignment: .leading)
-                    .background(theme.colors.surfaceRaised.color, in: .rect(cornerRadius: 12, style: .continuous))
-                    // Up to 100 pt wide, though the overlay offers the avatar's 72.
-                    .frame(width: 100, alignment: .leading)
-                    .offset(x: -24)
-                    .transition(Self.bubbleTransition)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bubbleHeight = $0 }
-        .alignmentGuide(.top) { $0[.bottom] - Self.bubbleTuck }
-    }
-
-    private static let bubbleTransition: AnyTransition = .scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity)
-
     private var tile: some View {
         VStack(spacing: 6) {
-            ChiefAvatar(text: avatar, size: 72)
-                .overlay(alignment: .topLeading) { bubbleView }
+            ZStack(alignment: .topLeading) {
+                ChiefAvatar(text: avatar, size: 72)
+                if working {
+                    TypingBubble()
+                        .offset(x: -14, y: -18)
+                        .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
+                } else if let bubble {
+                    Text(bubble)
+                        .font(.caption2)
+                        // A glance, not the message: it stays a small bubble at accessibility sizes too.
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .lineLimit(2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: 100, alignment: .leading)
+                        .background(theme.colors.surfaceRaised.color, in: .rect(cornerRadius: 12, style: .continuous))
+                        .offset(x: -24, y: -26)
+                        .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
+                }
+            }
             HStack(spacing: 4) {
                 if unread {
                     Circle().fill(theme.colors.label.color).frame(width: 8, height: 8)
@@ -1144,8 +1149,7 @@ struct MacConversationScreen: View {
         Group {
             // One branch for the kept and the live session: the screen stays as it goes live.
             // A failed first open shows the conversation too (its title, what this phone kept and
-            // the composer), never a full-screen error; a normal reconnect says nothing over it, and
-            // only past the quiet bound is it marked not live (``MacConversationLoader``).
+            // the composer) under its bar's "Not connected" and Try Again, never a full-screen error.
             if let session = loader.session ?? shownKept {
                 ChiefConversationScreen(session: session)
             } else {

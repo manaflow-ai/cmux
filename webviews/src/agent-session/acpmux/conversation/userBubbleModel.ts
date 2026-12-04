@@ -1,6 +1,8 @@
 import type { AcpmuxRow, PromptContentPart } from "../model";
 import { type FileAttachmentInfo } from "../FileAttachment";
 import { attachmentPath } from "../fileAttachmentModel";
+import { withoutAttachedFileNotes } from "../attachments";
+import { videoRatio } from "../composer/videoShape";
 
 /// The files a recorded prompt sent (its `inlineParts`: documents, audio, resource links), drawn
 /// as a sent prompt draws them; a file that is an image's companion, a video, or an image's
@@ -23,14 +25,17 @@ export function recordedFiles(
 /// "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?"). Its path, or undefined.
 export function linkedImagePath(file: {
   kind?: string;
+  name?: string;
   mimeType?: string;
   companionOf?: number;
   text?: string;
   uri?: string;
   path?: string;
 }): string | undefined {
-  if (file.kind !== undefined && file.kind !== "file") return undefined;
-  if (file.companionOf !== undefined || file.text) return undefined;
+  // `link`: the pane's own row before acpmux's echo keeps the composer's link chip as it was sent.
+  if (file.kind !== undefined && file.kind !== "file" && file.kind !== "link") return undefined;
+  // A folder's link chip names it with a trailing `/` (attachments.ts `linkAttachment`): `cache.png/`.
+  if (file.companionOf !== undefined || file.text || file.name?.endsWith("/")) return undefined;
   if (file.mimeType && file.mimeType !== "application/octet-stream" && !file.mimeType.startsWith("image/"))
     return undefined;
   const path = file.path ?? attachmentPath(file.uri);
@@ -58,13 +63,20 @@ export const SENT_IMAGE_MAX_WIDTH = 480;
 /// (Leo, 2026-11-22: "having this square is kinda strange"). Its size, from its frames note, its chip's
 /// host read or the size acpmux kept with it (sentVideos.ts), is known before the tile draws; one with
 /// only its chip's header shape (composer/videoShape.ts) takes that shape; square while neither is known.
+/// Its shape is the composer chip's: the chip's own when it has one, else videoShape.ts videoRatio of
+/// its size (within VIDEO_RATIO, the poster cropped past it), so the composer and the bubble never
+/// compute two shapes for one video.
 export function sentVideoSize(video: { width?: number; height?: number; shape?: number }): {
   width: number;
   height: number;
 } {
-  if (video.width && video.height) return sentImageSize(video);
-  if (video.shape) return sentImageSize({ width: 1000 * video.shape, height: 1000 });
-  return { width: SENT_IMAGE_HEIGHT, height: SENT_IMAGE_HEIGHT };
+  // The chip's shape when it went from the composer (the box it drew there), else its own size's
+  // under the composer's rule: one shape from the paste to the sent message, and after a reload.
+  const sized = Boolean(video.width && video.height);
+  const ratio = video.shape || (sized ? videoRatio(video) : 0);
+  if (!ratio) return { width: SENT_IMAGE_HEIGHT, height: SENT_IMAGE_HEIGHT };
+  const height = sized ? video.height! : 1000;
+  return sentImageSize({ width: height * ratio, height });
 }
 
 /// A sent image's thumbnail box for an image of `size`: the whole image in its own shape, at most
@@ -78,4 +90,21 @@ export function sentImageSize(size: { width?: number; height?: number }): { widt
     width: Math.max(1, Math.round(size.width * scale)),
     height: Math.max(1, Math.round(size.height * scale)),
   };
+}
+
+/// A sent prompt's row without the notes the composer added for its linked files (attachments.ts
+/// `promptText`: "Attached file: … Read the linked file with your tools."). They went to the agent
+/// only; the bubble draws the file as its chip or thumbnail, and the person never typed them.
+export function withoutFileNotes<Row extends { text?: string; inlineParts?: PromptContentPart[] }>(row: Row): Row {
+  const text = row.text === undefined ? undefined : withoutAttachedFileNotes(row.text);
+  let changed = text !== row.text;
+  const parts = row.inlineParts?.flatMap((part): PromptContentPart[] => {
+    if (part.kind !== "text") return [part];
+    const kept = withoutAttachedFileNotes(part.text);
+    if (kept === part.text) return [part];
+    changed = true;
+    return kept ? [{ ...part, text: kept }] : [];
+  });
+  if (!changed) return row;
+  return { ...row, ...(text !== undefined ? { text } : {}), ...(parts ? { inlineParts: parts } : {}) };
 }

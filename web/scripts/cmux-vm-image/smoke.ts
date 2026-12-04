@@ -12,7 +12,7 @@
  * between the clones (machine-id is reported); the idle-wakeup check
  * (devboxIdleWakeupCheckCommand) and idle CPU-s/min; every program in the
  * lock runs from /opt/cmux/current/bin (`acpmux --version` too: cmux-tui's acpmux name);
- * `acpmux ls --json` starts and lists the machine's acpmux; `cr capabilities --json`; Postgres
+ * `acpmux ls --json` starts and lists the machine's acpmux; Postgres
  * binaries present with no cluster; docker.socket active and docker.service
  * inactive; no secret patterns (paths and pattern kinds only); /tmp empty;
  * sshd trusts only the bound CA on loopback (empty CA refuses, throwaway CA
@@ -52,13 +52,15 @@ import { CREDENTIAL_FILES_CHECK, devTreeCredentialCheckCommand, devTreeUserPaths
 import { daemonIdentifyCommand, parseDaemonIdentify } from "./identify";
 import { DNS_SMOKE_COMMAND, dnsCheckProblems } from "./dns";
 import { ipv6RouteProblems, ipv6RouteSmokeCommand } from "./ipv6-route";
+import { netBaselineProblems, netBaselineSmokeCommand } from "./net-baseline";
 import { machineHealthSmokeCommand, machineHealthSmokeProblems } from "./machine-health";
-import { argValue, createVm, type CreateTlsRule, deleteVm, firstExec, freestyleClient, Ledger, run, sleep, type Vm } from "./guest";
+import { argValue, createVm, type CreateTlsRule, deleteVm, firstExec, freestyleClient, Ledger, run, runHeld, sleep, type Vm } from "./guest";
 import { bakedPrograms, CURRENT_BIN, DEFAULT_LOCK_PATH, type InputsLock, percentile, readInputsLock, ROLES_MANIFEST_PATH, sq } from "./lock";
 import { AGENT_TOOLS_BIN } from "./agent-tools";
 import { browserRoleProbe } from "./browser-probe";
 import { GH_SHIM } from "./github-auth";
 import { API_ORIGINS, HOST_CLI, HOST_JOURNAL, SELF_UPDATE_OFF } from "./host-agent";
+import { oversizedBoot } from "./boot-size";
 import { agentBindProbe, resizeProbe } from "./probes";
 import { type CheckNote, type CheckResult, checkRegressionGate, LIVE_FAILING_FILE, liveBootImage, liveFailingLines } from "./harness-gate";
 import { daemonHoldCommand, daemonUptimeDetail, daemonUptimeProblems, forcedRebindCommand, HOLD_SECONDS } from "./daemon-uptime";
@@ -256,14 +258,66 @@ export class ProviderUnfinished extends Error {
  * clone 3 took 13.8 s, then its daemon missed the 30 s listen poll but was ready at 145 s: the provider
  * stalled that guest. Such a clone is replaced, and the replacement must pass; a clone that answered
  * promptly and still has no daemon fails the image.
+ * 5 s, not 10 s: across the 14 smokes of 2026-11-29 (70 clones) a healthy guest's first exec came at most 3.4 s
+ * after the create returned (roll 46224219811), and every stalled one at 7.1 s or later. Roll 46265509897's two
+ * clones at 7.1 s and 9.4 s missed the poll, were ready at 67 s and 77 s, and failed the image under a 10 s line.
  */
-export const PROVIDER_STALL_MS = 10_000;
+export const PROVIDER_STALL_MS = 5_000;
+
+/**
+ * A create call this slow means the provider is overloaded (a healthy create returns in about 0.5 s), and a guest
+ * restored under that load may miss the listen poll and the ready wait with nothing wrong in the image. Rolls
+ * 46720613237 and 46766938096 (2026-12-01) each failed daemon-listening on one such clone (creates of 134 s and 74 s,
+ * first exec 2.5 s and 2.1 s after), while every clone from a create under 30 s in those rolls listened. Such a clone is
+ * replaced like a stalled one, and the replacement must pass.
+ */
+export const PROVIDER_SLOW_CREATE_MS = 30_000;
+
+/** How often keepClonesAwake sends each kept clone's network some traffic: well inside the provider's 300 s idle pause. */
+export const CLONE_KEEPALIVE_MS = 60_000;
+
+/** One short outbound request: the provider's idle pause counts network traffic, not execs (inventory.ts, #63475). */
+export const CLONE_KEEPALIVE_COMMAND = "curl -sS -o /dev/null --max-time 10 -I https://github.com || true";
+
+/**
+ * Keeps the smoke's kept clones off the provider's network-idle pause (HARNESS_IDLE_TIMEOUT_SECONDS, at most 300 s)
+ * until stop() is called. Under a slow provider the clone loop alone outlasts it: roll 46731406561's clone 1 was last
+ * used at 20:54:44 and next at 21:01:45, roll 46720613237's at 19:08:10 and 19:19:22. Each found its clone paused, and
+ * the start that the identity exec needed was refused ("placement rejected: storage start admission ..." and "cold
+ * backing start capacity reached"), failing the image on the provider's capacity. Clones in `skip` (clone 1 during
+ * its measured idle window) get nothing. A failed keepalive is logged, never thrown: the check that uses the clone
+ * judges it.
+ */
+export function keepClonesAwake(
+  clones: readonly Clone[],
+  skip: ReadonlySet<string>,
+  deps: { exec?: (vm: Vm, command: string) => Promise<unknown>; everyMs?: number; log?: (line: string) => void } = {},
+): { stop: () => Promise<void> } {
+  const exec = deps.exec ?? ((vm: Vm, command: string) => run(vm, command, 30_000));
+  const log = deps.log ?? ((line: string) => console.log(line));
+  let stopped = false;
+  let wake: () => void = () => {};
+  const loop = (async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, deps.everyMs ?? CLONE_KEEPALIVE_MS);
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
+      if (stopped) break;
+      await Promise.all(clones.filter((c) => !skip.has(c.vmId)).map((c) =>
+        exec(c.vm, CLONE_KEEPALIVE_COMMAND).catch((error: unknown) => log(`WARN keepalive ${c.vmId}: ${String(error).slice(0, 200)}`))));
+    }
+  })();
+  return { stop: async () => { stopped = true; wake(); await loop; } };
+}
 
 /** Why a clone whose daemon missed the listen poll is the provider's stall, or undefined when it is the image's. */
 export function providerStall(createApiMs: number, createToFirstExecMs: number, listenCode: number): string | undefined {
+  if (listenCode === 0) return undefined;
   const firstExecAfterCreate = createToFirstExecMs - createApiMs;
-  if (listenCode === 0 || firstExecAfterCreate <= PROVIDER_STALL_MS) return undefined;
-  return `guest stalled: first exec ${firstExecAfterCreate} ms after the create returned, then no daemon listening in the 30 s poll`;
+  if (firstExecAfterCreate > PROVIDER_STALL_MS) return `guest stalled: first exec ${firstExecAfterCreate} ms after the create returned, then no daemon listening in the 30 s poll`;
+  if (createApiMs > PROVIDER_SLOW_CREATE_MS) return `provider overloaded: the create call took ${createApiMs} ms, then no daemon listening in the 30 s poll`;
+  return undefined;
 }
 
 const providerUnfinished =(clone: Clone | undefined, step: string) => (error: unknown): never => {
@@ -501,14 +555,7 @@ async function functionalChecks(vm: Vm, lock: InputsLock, report: Report): Promi
   const ran = programs.stdout.trim().split("\n");
   report.programs = ran;
   check(report, "programs-run", problems.length === 0, problems.join("\n") || `${ran.length} commands ran from ${CURRENT_BIN}`);
-  const caps = await run(vm, `sudo -n -u ${DEVBOX_WORK_USER} -H bash -lc 'cr capabilities --json' </dev/null`);
-  let capsOk = false;
-  try {
-    capsOk = caps.code === 0 && typeof JSON.parse(caps.stdout) === "object";
-  } catch {
-    capsOk = false;
-  }
-  check(report, "cr-capabilities", capsOk, caps.stdout.trim().slice(0, 300) || caps.stderr.slice(-300));
+  // No cr-capabilities check: the image no longer carries coderouter's cr (#57348).
   const pg = await run(vm, POSTGRES_CHECK);
   check(report, "postgres-binaries-no-cluster", pg.code === 0, pg.stdout.trim() || pg.stderr.slice(-300));
   const docker = await run(vm, DOCKER_CHECK);
@@ -602,6 +649,14 @@ async function ipv6RouteChecks(vm: Vm, report: Report): Promise<void> {
   check(report, "ipv6-public-routed", problems.length === 0, problems.join("\n") || out.stdout.trim().split("\n").filter((l) => !l.startsWith("==")).join(" ; "));
 }
 
+/** The fleet's network baseline is live on a clone: first SYN resent after 200 ms, BBR where baked, IPv6 first (net-baseline.ts). */
+async function netBaselineChecks(vm: Vm, report: Report): Promise<void> {
+  const out = await run(vm, netBaselineSmokeCommand(), 60_000);
+  const problems = netBaselineProblems(out.stdout);
+  report.netBaseline = out.stdout.trim().split("\n");
+  check(report, "net-baseline", problems.length === 0, problems.join("\n") || out.stdout.trim().split("\n").join(" ; "));
+}
+
 /**
  * The session host stays up HOLD_SECONDS after boot and again after one forced rebind (daemon-uptime.ts).
  * Last on its clone: the rebind restarts the session host and rewrites the bound id.
@@ -614,7 +669,7 @@ async function daemonUptimeChecks(vm: Vm, report: Report): Promise<void> {
 const HOLD_TIMEOUT_MS = (HOLD_SECONDS + 60) * 1000;
 
 async function daemonBootHold(vm: Vm, report: Report): Promise<void> {
-  const boot = await run(vm, daemonHoldCommand(), HOLD_TIMEOUT_MS);
+  const boot = await runHeld(vm, "daemon-stays-up", daemonHoldCommand(), HOLD_TIMEOUT_MS);
   const bootProblems = daemonUptimeProblems(boot.stdout);
   check(report, "daemon-stays-up", boot.code === 0 && bootProblems.length === 0, bootProblems.join("\n") || daemonUptimeDetail(boot.stdout));
 }
@@ -624,7 +679,7 @@ async function daemonRebindHold(vm: Vm, report: Report): Promise<void> {
   const hold = HOLD_TIMEOUT_MS;
   const rebind = await run(vm, forcedRebindCommand(), 120_000);
   const rebound = /^rebound=1$/m.test(rebind.stdout);
-  const after = rebound ? await run(vm, daemonHoldCommand(), hold) : undefined;
+  const after = rebound ? await runHeld(vm, "daemon-stays-up-after-rebind", daemonHoldCommand(), hold) : undefined;
   const afterProblems = after ? daemonUptimeProblems(after.stdout) : [`forced rebind did not finish: ${rebind.stdout.trim() || rebind.stderr.slice(-200)}`];
   check(report, "daemon-stays-up-after-rebind", after?.code === 0 && afterProblems.length === 0, afterProblems.join("\n") || daemonUptimeDetail(after?.stdout ?? ""));
 }
@@ -659,9 +714,21 @@ export function imageLatency(rows: Array<Record<string, number | string>>): Reco
   return { createDoneToFirstExec: s.createDoneToFirstExec, createDoneToListening: s.createDoneToListening, createDoneToReady: s.createDoneToReady, guestWait: s.guestWait };
 }
 
-/** Every clone the provider finished had its daemon listening and ready. */
+/**
+ * Every clone the provider finished had its daemon listening and ready. The ready probe
+ * (devboxDaemonReadyCondition) requires the daemon's :0539 listener too, and waits 60 s
+ * where the listen poll stops at 30 s, so a clone whose poll ran out but which came ready
+ * did listen, only late: rolls 46538391750 and 46562866885 failed on one such clone each
+ * (ready at 42 s) while the next roll on the same base passed. A late clone stays in
+ * imageLatency as -1 and is named by lateListeners; a daemon that never came ready fails.
+ */
 export function daemonListening(rows: Array<Record<string, number | string>>): boolean {
-  return rows.length > 0 && rows.every((r) => Number(r.createDoneToListeningMs) >= 0 && Number(r.createDoneToReadyMs) >= 0);
+  return rows.length > 0 && rows.every((r) => Number(r.createDoneToReadyMs) >= 0);
+}
+
+/** Clones whose daemon listened only after the 30 s listen poll, seen by the ready probe. */
+export function lateListeners(rows: Array<Record<string, number | string>>): string[] {
+  return rows.filter((r) => Number(r.createDoneToListeningMs) < 0 && Number(r.createDoneToReadyMs) >= 0).map((r) => `${r.vmId} ready at ${r.createDoneToReadyMs} ms`);
 }
 
 export async function smoke(options: { snapshotId: string; tag: string; clones: number; idleSeconds: number; outDir: string; lockPath: string; agentProbe?: boolean; resizeProbe?: boolean; browserProbe?: boolean; expectCapabilities?: readonly string[]; teamVm?: boolean; labsNpmHostCache?: boolean; edgeBaseline?: "live" | "none" }): Promise<Report> {
@@ -672,11 +739,14 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
   const report: Report = { snapshotId: options.snapshotId, checks: {}, pending: PENDING_BIND_AGENT_CHECKS };
   const kept: Clone[] = [];
   const rows: Array<Record<string, number | string>> = [];
+  const idleSkip = new Set<string>();
+  let keepalive: { stop: () => Promise<void> } | undefined;
   try {
     // One at a time: creating them at once made every create wait about 13 s at the provider (run
     // 42012003953, against about 0.5 s each one by one), and create latency is what this measures.
     const budget = { left: PROVIDER_RETRIES, unfinished: [] as string[] };
     report.providerUnfinished = budget.unfinished;
+    keepalive = keepClonesAwake(kept, idleSkip);
     for (let i = 1; i <= options.clones; i++) {
       const { clone, row } = await measureCloneRetrying(
         (attempt) => measureClone(fs, ledger, `cmuxnp-dev-vmimg-${options.tag}-smoke-${i}${attempt ? `r${attempt}` : ""}`, options.snapshotId),
@@ -697,7 +767,9 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     report.latency = summarize(rows);
     report.providerLatency = providerLatency(rows, budget.unfinished);
     console.log(`INFO provider-latency ${JSON.stringify(report.providerLatency)}`);
-    check(report, "daemon-listening", daemonListening(rows), JSON.stringify(imageLatency(rows)));
+    const late = lateListeners(rows);
+    check(report, "daemon-listening", daemonListening(rows), JSON.stringify({ ...imageLatency(rows), ...(late.length ? { lateListeners: late } : {}) }));
+    if (late.length) console.log(`::warning title=Image daemon slow to listen::${late.length} clone(s) listened after the 30 s poll: ${late.join("; ")}`);
     const ids = await Promise.all(kept.slice(0, 2).map((c) => run(c.vm, IDENTITY_PROBE, 60_000).then((r) => kv(r.stdout))));
     report.identity = ids.map((id) => ({ instance: id.instance, bound: id.bound, sshkey: id.sshkey, daemon: id.daemon?.slice(0, 12), machineid: id.machineid?.slice(0, 8), bootid: id.bootid?.slice(0, 8) }));
     check(report, "daemon-bound", ids.every((id) => id.instance && id.instance === id.bound && id["identity-present"] === "1"), JSON.stringify(report.identity));
@@ -727,6 +799,7 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
       await machineHealthChecks(kept[1].vm, report);
       await resolverChecks(kept[1].vm, report);
       await ipv6RouteChecks(kept[1].vm, report);
+      await netBaselineChecks(kept[1].vm, report);
       if (options.agentProbe) {
         const probe = await agentBindProbe(kept[1].vm);
         check(report, "vm-agent-bind-probe", probe.ok, probe.detail);
@@ -741,20 +814,42 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
       else await daemonUptimeChecks(kept[1].vm, report);
     };
     const phases: Record<string, number> = {};
-    const timed = (label: string, f: () => Promise<void>) => async () => { const t = Date.now(); await f(); phases[label] = Date.now() - t; };
+    // A phase that throws names itself: roll 46106332407's smoke failed as a bare "TimeoutError: The operation timed
+    // out." with four phases running at once and nothing saying which one hung.
+    const timed = (label: string, f: () => Promise<void>) => async () => {
+      const t = Date.now();
+      try {
+        await f();
+      } catch (error) {
+        throw new Error(`${label} after ${Math.round((Date.now() - t) / 1000)} s: ${String(error)}`);
+      }
+      phases[label] = Date.now() - t;
+    };
     // The edge-rule clone needs the dev API for its bind probe, as the agent probe does.
     const edgeRule = async () => {
       await edgeRuleChecks(fs, ledger, options.tag, options.snapshotId, report).catch((error: unknown) => {
         check(report, "edge-rule-resolve", false, `edge-rule clone failed: ${String(error).slice(0, 400)}`);
       });
     };
-    await Promise.all([timed("idleClone1Ms", () => idlePhase(kept[0].vm, report, options.idleSeconds))(), timed("checksClone2Ms", onClone2)(),
+    await Promise.all([timed("idleClone1Ms", async () => {
+      // Its idle window measures wakeups with nothing touching the clone; the keepalive resumes after it.
+      idleSkip.add(kept[0].vmId);
+      try {
+        await idlePhase(kept[0].vm, report, options.idleSeconds);
+      } finally {
+        idleSkip.delete(kept[0].vmId);
+      }
+    })(), timed("checksClone2Ms", onClone2)(),
       ...(rebindClone ? [timed("rebindClone3Ms", () => daemonRebindHold(rebindClone.vm, report))()] : []),
       ...(options.agentProbe ? [timed("edgeRuleCloneMs", edgeRule)()] : [])]);
     report.phasesMs = phases;
     if (options.agentProbe && options.edgeBaseline === "live") await edgeRuleLiveControl(fs, ledger, options.tag, options.snapshotId, options.outDir, report);
     if (options.resizeProbe) {
-      report.resize = await resizeProbe(kept[0].vm);
+      report.resize = await resizeProbe(kept[0].vm).catch((error: unknown) => { throw new Error(`resize-probe: ${String(error)}`); });
+      // The clone booted from the snapshot before the probe grew it: an image whose snapshot carries a grown builder's
+      // size would boot every default create larger than asked (people are billed by size), so it is refused here.
+      const before = JSON.parse(String((report.resize as Record<string, unknown>).before)) as { cpu: number; memoryMb: number; rootMb: number };
+      check(report, "boots-at-base-size", oversizedBoot(before) === null, oversizedBoot(before) ?? JSON.stringify(before));
       const after = JSON.parse(String((report.resize as Record<string, unknown>).after)) as { cpu: number; memoryMb: number; rootMb: number };
       check(report, "resize-sm-to-md", after.cpu >= 4 && after.memoryMb >= 7000 && after.rootMb >= 32768 * 0.85, JSON.stringify(report.resize));
     }
@@ -762,6 +857,7 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     report.error = String(error);
     console.error(`SMOKE FAILED: ${report.error}`);
   } finally {
+    await keepalive?.stop();
     for (const c of kept) await deleteVm(c.vm, c.vmId, c.name, ledger);
     // A clone whose worker failed after its create is in the ledger but not in `kept`.
     for (const row of ledger.live().filter((r) => r.kind === "vm" && r.name.startsWith(`cmuxnp-dev-vmimg-${options.tag}-smoke-`))) {

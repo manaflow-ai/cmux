@@ -15,6 +15,7 @@ use crate::conversation_store::ConversationEvent;
 use crate::conversation_store::runs::{
     MAX_RUN_PAGE, MAX_RUNS_PAGE, RunInput, RunStatus, StepInput, valid_key,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `conversation-run-append`, `conversation-runs`, `conversation-run` and the
 /// `conversation-run-changed` event on `subscribe` for a connection that
@@ -63,7 +64,7 @@ pub(super) struct RunParams {
 
 fn require_local(mux: &Mux, client: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        mux.control_clients.is_owner_client(client) && !mux.is_remote_client(client),
+        mux.control_clients().is_owner_client(client) && !mux.is_remote_client(client),
         "conversation runs require a trusted local connection"
     );
     Ok(())

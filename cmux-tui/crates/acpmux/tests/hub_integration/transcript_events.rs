@@ -96,6 +96,9 @@ async fn events_and_attach_page_backwards_through_transcript_records() {
 async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "through").await;
+    // Shown while its turns end, so no read record lands after `last` when a later attach shows it
+    // (a prompt alone holds it hidden, cmux#66105).
+    c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     for text in ["one", "two", "three"] {
         c.request(method::SESSION_PROMPT, prompt(&id, text, None)).await.unwrap();
     }
@@ -127,6 +130,8 @@ async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     // the log's last seq.
     let newest = a.request(method::MUX_ATTACH, ask(method::MUX_ATTACH, json!({})).1).await.unwrap();
     assert_eq!(newest["hasMore"], true);
+    // The person showing the chat with that attach may log a record of its own first.
+    let last = hub.resolve("through").unwrap().meta().last_seq;
     assert_eq!(newest["pageThrough"], json!(last));
     // So does the app's tail-first ask, whose beforeSeq is a sentinel past the end, with or
     // without its cursor: no confirming read is needed.
@@ -520,6 +525,170 @@ async fn turn_result_carries_error_text_and_streamed_error_chunks() {
     assert!(last_result(&hub).msg.get("errorText").is_none());
     let summary = hub.session_summary(&hub.resolve("errs").unwrap());
     assert_eq!(summary["lastTurn"]["status"], "completed");
+}
+
+#[tokio::test]
+async fn antigravity_inband_warning_chunks_fail_the_turn_and_mark_chunks() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {
+            "antigravity": {
+                "argv": ["python3", fake],
+                "family": "antigravity"
+            }
+        },
+        "defaultHarness": "antigravity"
+    }))
+    .unwrap();
+    cfg.auto_resume_delays_ms = Some(vec![]);
+    cfg.store.mode = StoreMode::Memory;
+    cfg.permission_policy = PermissionPolicy::ApproveAll;
+    let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let mut c = connect(&hub).await;
+    let id = new_session(&mut c, "agy-errs").await;
+    let last_result = |hub: &Arc<Hub>| {
+        hub.events(&id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .rev()
+            .find(|e| e.kind == "turn_result")
+            .unwrap()
+    };
+
+    // 1. Mid-turn NOT_FOUND (code 404) streamed as "\n⚠ ...\n" with stopReason "end_turn".
+    let err = c
+        .request(
+            method::SESSION_PROMPT,
+            prompt(&id, "agy-fail: NOT_FOUND (code 404): Requested entity was not found.", None),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, "NOT_FOUND (code 404): Requested entity was not found.");
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "failed");
+    assert_eq!(r.msg["errorText"], "NOT_FOUND (code 404): Requested entity was not found.");
+    assert_eq!(r.msg["errorSource"], "antigravity");
+    let err_chunk = hub
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "agent_message_chunk")
+        .unwrap();
+    assert_eq!(r.msg["errorChunkSeqs"], json!([err_chunk.seq]));
+    let summary = hub.session_summary(&hub.resolve("agy-errs").unwrap());
+    assert_eq!(summary["lastTurn"]["status"], "failed");
+
+    // 2. Executor model-not-found gets errorCode "model_not_found".
+    let model_err = "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found";
+    let err = c
+        .request(method::SESSION_PROMPT, prompt(&id, &format!("agy-fail: {model_err}"), None))
+        .await
+        .unwrap_err();
+    assert_eq!(err, model_err);
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "failed");
+    assert_eq!(r.msg["errorCode"], "model_not_found");
+    assert_eq!(r.msg["errorSource"], "antigravity");
+
+    // 3. Network error after partial text fails the turn and marks only the error chunk seq.
+    let err = c
+        .request(
+            method::SESSION_PROMPT,
+            prompt(
+                &id,
+                "agy-partial-fail: Checking files... | There was a network issue connecting to the server, please try again.",
+                None,
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, "There was a network issue connecting to the server, please try again.");
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "failed");
+    assert_eq!(r.msg["errorSource"], "antigravity");
+    let chunks: Vec<_> = hub
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "agent_message_chunk")
+        .collect();
+    let last_two = &chunks[chunks.len() - 2..];
+    assert_eq!(r.msg["errorChunkSeqs"], json!([last_two[1].seq]));
+
+    // 4. A warning chunk followed by a real reply completes normally.
+    c.request(method::SESSION_PROMPT, prompt(&id, "agy-warn-then-ok: transient notice", None))
+        .await
+        .unwrap();
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "completed");
+    assert!(r.msg.get("errorText").is_none());
+}
+
+#[tokio::test]
+async fn antigravity_inband_not_found_and_network_errors_auto_resume() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    for (idx, err_text) in [
+        "NOT_FOUND (code 404): Requested entity was not found.",
+        "There was a network issue connecting to the server, please try again.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut cfg: Config = serde_json::from_value(json!({
+            "harnesses": {
+                "antigravity": {
+                    "argv": ["python3", fake],
+                    "family": "antigravity"
+                }
+            },
+            "defaultHarness": "antigravity"
+        }))
+        .unwrap();
+        cfg.auto_resume_delays_ms = Some(vec![50]);
+        cfg.store.mode = StoreMode::Memory;
+        cfg.permission_policy = PermissionPolicy::ApproveAll;
+        let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let mut c = connect(&hub).await;
+        let name = format!("agy-resume-{idx}");
+        let id = new_session(&mut c, &name).await;
+        let pid = format!("p-agy-{idx}");
+        let res = c
+            .request(
+                method::SESSION_PROMPT,
+                json!({
+                    "sessionId": id,
+                    "prompt": [{"type": "text", "text": format!("agy-fail-once: {err_text}")}],
+                    "_meta": {"acpmux": {"promptId": pid}}
+                }),
+            )
+            .await;
+        assert_eq!(res.unwrap_err(), err_text);
+
+        let mut results = Vec::new();
+        for _ in 0..200 {
+            results = hub
+                .events(&id, 0, 10_000)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.kind == "turn_result")
+                .collect();
+            if results.len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(results.len(), 2, "expected automatic continuation for {err_text}");
+        assert_eq!(results[0].msg["status"], "failed");
+        assert_eq!(results[0].msg["errorSource"], "antigravity");
+        assert_eq!(results[1].msg["status"], "completed");
+        let events = hub.events(&id, 0, 10_000).unwrap();
+        assert!(events.iter().any(|e| e.kind == "auto_resume_scheduled"));
+        let summary = hub.session_summary(&hub.resolve(&id).unwrap());
+        assert_eq!(summary["lastTurn"]["status"], "completed", "{summary}");
+    }
 }
 
 /// The fake agent over an on-disk store whose event segments roll every `segment_bytes`.

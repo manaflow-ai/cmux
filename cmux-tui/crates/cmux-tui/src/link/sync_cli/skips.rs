@@ -50,6 +50,9 @@ pub(super) enum Why {
     Reserved,
     /// A pull's merge with conflict markers, kept on this Mac.
     ConflictMerge,
+    /// A linked worktree's `.git` file inside a folder copied outside git: it names a folder of
+    /// this Mac.
+    NestedRepository,
 }
 
 impl Why {
@@ -70,6 +73,7 @@ impl Why {
             Self::Heavy => "heavy",
             Self::Ignored => "ignored",
             Self::Reserved | Self::ConflictMerge => "reserved",
+            Self::NestedRepository => "repository",
         }
     }
 
@@ -94,6 +98,9 @@ impl Why {
             Self::Ignored => "ignored (by .gitignore; stays on this Mac)",
             Self::Reserved => "the name of the sync record",
             Self::ConflictMerge => "a sync conflict's merge, kept on this Mac",
+            Self::NestedRepository => {
+                "a linked worktree's .git file (it names a folder on this Mac)"
+            }
         }
     }
 }
@@ -298,6 +305,13 @@ pub(crate) fn credential_folder_of(folder: &str) -> Option<&'static str> {
 /// seed's untracked files: the same rule a plain copy leaves files out by ([`credential`]).
 pub(crate) fn credential_text(relative: &str) -> Option<&'static str> {
     credential(relative, false).map(Why::text)
+}
+
+/// Why the file at `relative` (under `top`) stays on this Mac as a secret, in words: the copy's
+/// own rule ([`secret_at`], then [`credential`]), for a snapshot of the folder
+/// (`seed/snapshot.rs`) that must leave out exactly what the copy does.
+pub(crate) fn secret_text(top: &Path, relative: &str) -> Option<&'static str> {
+    secret_at(top, relative).or_else(|| credential(relative, false)).map(Why::text)
 }
 
 /// The first of [`CREDENTIAL_FOLDERS`] under `home` that the canonical `folder` is in or holds, in any case:

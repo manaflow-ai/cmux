@@ -40,6 +40,7 @@ import { teamVmOps } from "./team-vm-ops.ts"
 import { teamMemberOps } from "./team-member-ops.ts"
 import { teamSshOps } from "./team-ssh-ops.ts"
 import { teamAgentKeyOps } from "./team-agent-key-ops.ts"
+import { teamProviderKeyOps } from "./team-provider-key-ops.ts"
 import { teamModelsPolicyOps } from "./team-models-policy-ops.ts"
 import { cloudMachineOps } from "./cloud-machine-ops.ts"
 import { cloudEnvironmentOps } from "./cloud-environment-ops.ts"
@@ -281,6 +282,7 @@ export const cloudOps = [
   ...teamCloudSessionOps,
   ...teamSshOps,
   ...teamAgentKeyOps,
+  ...teamProviderKeyOps,
   ...teamModelsPolicyOps,
   ...cloudMachineOps,
   ...cloudEnvironmentOps,

@@ -45,6 +45,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// outage; cmux-platform#1192), as Rust read it: the start card offers Retry. A rate limit's window in seconds.
         public var retryable = false
         public var retryAfterS: Int?
+        /// Where the run's time went, flat, in ms, as Rust read its line (`cli::phases`): the place view keeps it with the
+        /// step the run was (``CloudPlaceFlows/phases(_:_:_:)``), so the move probe can say which part of a slow step was slow.
+        public var phases: [String: Int]?
 
         public init(ok: Bool, errorCode: String? = nil, error: String? = nil, sessionID: String? = nil, transferID: String? = nil,
                     conflicts: [String] = [], side: String? = nil, updated: Bool = false, build: String? = nil, notOlder: Bool = false,
@@ -106,6 +109,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
         public var createTeam: String?
         public var createSent: Bool = false
         public var environmentId: String?
+        public var ensuredEnvironment: String?
         public var setup: CloudStartSetup?
         /// `machine` was made for this send by this plan (the platform's workspace machine it created now): a start
         /// that can't go on deletes it, as one the App made for it. A machine it found or a reservation it bound is never deleted.
@@ -116,14 +120,17 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// The ledger keeps a sent create's route (this cmux-tui and this app's Rust core both know it). Without it a
         /// retry could not tell a direct send from a relayed one, so every create of the start is the relay's.
         public var keepsCreateRoute: Bool = false
+        /// The automatic pick reused `machine` (not one the person chose, nor one made for this send): when it never connects
+        /// (paused, stuck starting), the send plans again without it, a new machine or another of the person's (Rust's `falls_back`).
+        public var fallsBack: Bool = false
 
         public init(machine: String? = nil, newName: String? = nil, createKey: String, tabKey: String,
                     environmentId: String? = nil, setup: CloudStartSetup? = nil, targetPane: String? = nil,
                     createTeam: String? = nil, createSent: Bool = false, madeForSend: Bool = false,
-                    createRoute: CloudCreateRoute? = nil, keepsCreateRoute: Bool = false) {
+                    createRoute: CloudCreateRoute? = nil, keepsCreateRoute: Bool = false, fallsBack: Bool = false) {
             (self.machine, self.newName, self.createKey, self.tabKey, self.targetPane) = (machine, newName, createKey, tabKey, targetPane)
             (self.createTeam, self.createSent, self.environmentId, self.setup) = (createTeam, createSent, environmentId, setup)
-            (self.madeForSend, self.createRoute, self.keepsCreateRoute) = (madeForSend, createRoute, keepsCreateRoute)
+            (self.madeForSend, self.createRoute, self.keepsCreateRoute, self.fallsBack) = (madeForSend, createRoute, keepsCreateRoute, fallsBack)
         }
 
         /// Whether the app's create for this start may go straight to the Cloud API as the person (`ownCreate`):
@@ -135,7 +142,7 @@ public nonisolated struct CloudMoveCLI: Sendable {
         /// The route to record with a send on `route`: nil for a ledger that keeps none (it takes no `--route`).
         public func recorded(_ route: CloudCreateRoute) -> CloudCreateRoute? { keepsCreateRoute ? route : nil }
 
-        enum CodingKeys: String, CodingKey { case machine, newName, createKey, tabKey, targetPane, createTeam, createSent, environmentId, setup, madeForSend, createRoute, keepsCreateRoute }
+        enum CodingKeys: String, CodingKey { case machine, newName, createKey, tabKey, targetPane, createTeam, createSent, environmentId, ensuredEnvironment, setup, madeForSend, createRoute, keepsCreateRoute, fallsBack }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -147,11 +154,13 @@ public nonisolated struct CloudMoveCLI: Sendable {
             createTeam = try container.decodeIfPresent(String.self, forKey: .createTeam)
             createSent = try container.decodeIfPresent(Bool.self, forKey: .createSent) ?? false
             environmentId = try container.decodeIfPresent(String.self, forKey: .environmentId)
+            ensuredEnvironment = try container.decodeIfPresent(String.self, forKey: .ensuredEnvironment)
             setup = try container.decodeIfPresent(CloudStartSetup.self, forKey: .setup)
             madeForSend = try container.decodeIfPresent(Bool.self, forKey: .madeForSend) ?? false
             // A route this app does not know is none: with the create sent, that is the relay (``CloudMachineRequest/createRoute(personsOwnCreate:team:)``).
             createRoute = try container.decodeIfPresent(String.self, forKey: .createRoute).flatMap(CloudCreateRoute.init(rawValue:))
             keepsCreateRoute = try container.decodeIfPresent(Bool.self, forKey: .keepsCreateRoute) ?? false
+            fallsBack = try container.decodeIfPresent(Bool.self, forKey: .fallsBack) ?? false
         }
     }
 
@@ -213,13 +222,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         case refused(StartChatPreflightRefusal)
         /// `bytes`: what the copy sends (`estimate_bytes`); `size`: the chat size that holds it (`needed_size`), nil past
         /// the largest. Both nil when the preflight could not read the folder (a cmux-tui that answers no size).
-        case passed(bytes: Int64?, size: CloudChatSize?)
+        /// `footprint`: the least size a projected folder wants for its whole listing and reads (`footprint_size`,
+        /// cmux-tui `preflight::footprint_size`), which a first pass's bytes do not show; nil for a folder an `sm`
+        /// machine serves, one that is copied, or a cmux-tui that answers none.
+        case passed(bytes: Int64?, size: CloudChatSize?, footprint: CloudChatSize? = nil)
 
         /// The answer an object names: a refusal (``StartChatPreflightRefusal``), else a pass with its fields.
         public init(answer: [String: Any]) {
             if let refusal = StartChatPreflightRefusal(answer: answer) { self = .refused(refusal); return }
             let bytes = (answer["estimate_bytes"] as? NSNumber)?.int64Value
-            self = .passed(bytes: bytes, size: (answer["needed_size"] as? String).flatMap(CloudChatSize.init(rawValue:)))
+            let footprint = (answer["projected"] as? Bool) == true
+                ? (answer["footprint_size"] as? String).flatMap(CloudChatSize.init(rawValue:)) : nil
+            self = .passed(bytes: bytes, size: (answer["needed_size"] as? String).flatMap(CloudChatSize.init(rawValue:)), footprint: footprint)
         }
 
         /// The size to ask the machine's create for (nil: the chat size), or the start's refusal: a folder the largest
@@ -228,9 +242,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         public func size(folder: String) throws -> CloudChatSize? {
             switch self {
             case .refused(let refusal): throw refusal
-            case .passed(let bytes?, nil):
+            case .passed(let bytes?, nil, _):
                 throw StartChatPreflightRefusal(message: "\(folder) is too big for a Cloud machine", folder: folder, bytes: Double(bytes))
-            case .passed(_, let size): return size
+            case .passed(_, let size, _): return size
             }
         }
     }
@@ -277,18 +291,37 @@ public nonisolated struct CloudMoveCLI: Sendable {
     /// changes once the chat is frozen, then `thenSync` (Move to Another Machine: a pull from the machine the chat
     /// leaves, then a seed of the one it goes to); `askFirst` narrows it to an asking policy first; `vmKind` is the
     /// Cloud API's answer for this app on the link in use. `login`: the owner's agent login, on stdin only
-    /// (`--login-stdin`), which the machine starts the moved chat's agent with.
+    /// (`--login-stdin`), which the machine starts the moved chat's agent with. The Mac's acpmux
+    /// socket lets the CLI recheck Cloud consent for the saved connection after the frozen copy.
     public func agentMove(from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync? = nil, thenSync: FrozenSync? = nil,
-                          askFirst: Bool = false, vmKind: String? = nil, toPID: Int32? = nil, login: [String: String]? = nil) async throws -> Answer {
+                          askFirst: Bool = false, vmKind: String? = nil, toPID: Int32? = nil, login: CloudAgentCredential? = nil,
+                          loginConnection: String? = nil, loginSocket: String? = nil) async throws -> Answer {
         struct Call: Encodable {
             var verb = "agent-move"
             var from: String, surface: UInt64, to: String, cwd: String, sync: FrozenSync?, thenSync: FrozenSync?, askFirst: Bool, vmKind: String?
             var toPid: Int32?
             var login: Bool
         }
-        let stdin = try login.map { try JSONSerialization.data(withJSONObject: ["env": $0]) }
+        let stdin: Data?
+        if let login {
+            guard let loginSocket else { return Answer(ok: false, errorCode: "connections.not_cloud") }
+            var consent: [String: String] = ["socket": loginSocket, "id": login.connectionID]
+            consent["instance"] = login.instance
+            var credentials: [String: Any] = ["env": login.env, "consent": consent]
+            if let loginConnection { credentials["connection"] = loginConnection }
+            stdin = try JSONSerialization.data(withJSONObject: credentials)
+        } else {
+            stdin = nil
+        }
         return try await run(Call(from: from, surface: surface, to: to, cwd: cwd, sync: sync, thenSync: thenSync, askFirst: askFirst,
                                   vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
+    }
+
+    /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
+    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318), nil when the move goes on (Leo's 40+ s, 2026-12-03).
+    public func refusalBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> String? {
+        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
+        return try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight").refusal
     }
 
     /// `cmux link machine update`: updates the machine's cmux-tui to this app's own pinned build when it is outdated;
@@ -388,8 +421,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     /// ``startChatWarmSpare(platform:account:access:install:end:claimed:ready:generation:scope:currentScope:)``'s warm,
     /// with the spare it named whether or not a copy is asked; nil with no spare, a teammate's, or a refusal.
-    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String) async -> WarmedSpare? {
-        let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil)
+    public func startChatWarmedSpare(platform: URL, account: String, access: String, install: String,
+                                     size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) async -> WarmedSpare? {
+        let request = Self.spareWarmRequest(platform: platform, account: account, end: nil, claimed: nil, size: size)
         return Self.warmedSpare(await spareWarmReply(request, access: access, install: install), account: account)
     }
 
@@ -418,14 +452,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
     }
 
     /// The `warm-spare` request: a warm, the end of its copy (`end`), or the copy a reserve's or claim's machine asks for (`claimed`).
-    static func spareWarmRequest(platform: URL, account: String, end: SpareWarmEnd?, claimed: String?, ready: String? = nil) -> [String: Any] {
+    static func spareWarmRequest(platform: URL, account: String, end: SpareWarmEnd?, claimed: String?, ready: String? = nil,
+                                 size: (cpu: Int, memoryMb: Int, diskMb: Int)? = nil) -> [String: Any] {
         var request: [String: Any] = ["platform": platform.absoluteString, "account": account]
         switch end {
         case .installed(let machine): request["installed"] = machine
         case .verified(let machine): request["verified"] = machine
         case .finished(let machine): request["finished"] = machine
         case .abandoned(let machine): request["abandoned"] = machine
-        case nil: request["claimed"] = claimed; request["ready"] = claimed == nil ? ready : nil
+        case nil:
+            request["claimed"] = claimed
+            request["ready"] = claimed == nil ? ready : nil
+            if let size { request["size"] = ["cpu": size.cpu, "memory_mb": size.memoryMb, "disk_mb": size.diskMb] }
         }
         return request
     }
@@ -503,6 +541,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         let object = read.object.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
         guard read.answer.ok, let id = object?["machine"]?.stringValue else {
             throw CloudAppOpFailure(code: read.answer.errorCode ?? "cmux.cloud.bad_response", message: read.answer.error ?? "the workspace ensure answered no machine")
+        }
+        if let selected = object?["selected_environment"]?.stringValue, selected != environment {
+            throw CloudAppOpFailure(code: "environment_mismatch", message: "The chosen machine cannot serve the selected Cloud environment.")
         }
         return id
     }
@@ -630,16 +671,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         var plan: StartChatPlan?
         var copy: Copy?
         var trust: Trust?
+        var refusal: String?
         /// The reservation's answer object, as JSON.
         var object: Data?
 
-        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, object }
+        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, object }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             answer = try container.decode(Answer.self, forKey: .answer)
             plan = try container.decodeIfPresent(StartChatPlan.self, forKey: .plan)
             copy = try container.decodeIfPresent(Copy.self, forKey: .copy)
             trust = try container.decodeIfPresent(Trust.self, forKey: .trust)
+            refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
             object = try container.decodeIfPresent(JSONValue.self, forKey: .object).flatMap { try? JSONEncoder().encode($0) }
         }
 
@@ -665,11 +708,17 @@ public nonisolated struct CloudMoveCLI: Sendable {
     private func run<Call: Encodable>(_ call: Call, reading: String = "plain", stdin: Data? = nil,
                                       stderrLine: (@Sendable (String) -> Void)? = nil, limit: Duration? = nil) async throws -> Read {
         let result = try await output(call, stdin: stdin, stderrLine: stderrLine, bound: limit)
-        let request = ReadRequest(reading: reading, stdout: String(decoding: result.stdout, as: UTF8.self),
-                              stderr: String(decoding: result.stderr, as: UTF8.self), status: result.status)
+        let stdout = String(decoding: result.stdout, as: UTF8.self)
+        let request = ReadRequest(reading: reading, stdout: stdout,
+                                  stderr: String(decoding: result.stderr, as: UTF8.self), status: result.status)
         var read = CloudMoveCore().call("cli_read", request, as: Read.self)
             ?? Read(answer: Answer(ok: false, errorCode: Self.badAnswer, error: "exit \(result.status)"))
-        read.answer = Self.withSeedFields(read.answer, stdout: request.stdout)
+        read.answer = Self.withSeedFields(read.answer, stdout: stdout)
+        if reading == "start-chat-plan", read.answer.ok, read.plan?.ensuredEnvironment == nil,
+           let line = stdout.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("{") }),
+           let reply = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)) {
+            read.plan?.ensuredEnvironment = reply["ensured"]?["selected_environment"]?.stringValue
+        }
         return read
     }
 }

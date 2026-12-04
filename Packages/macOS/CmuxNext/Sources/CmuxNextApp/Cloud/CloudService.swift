@@ -8,6 +8,7 @@ import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDevices
 import CmuxNextHomeEngine
 import CmuxNextPhoneAccess
 import Foundation
@@ -56,7 +57,7 @@ final class CloudService {
     /// Chief hands: levels, the presence key and requests waiting for the owner (cx-om025).
     @ObservationIgnored let hands: HandsService
     /// The owner's model credentials for Cloud chats and their refresh (``CloudAgentCredentials``); read wired in AgentTabs+Wiring.
-    @ObservationIgnored let agentCredentials = CloudAgentCredentials()
+    @ObservationIgnored let agentCredentials: CloudAgentCredentials
     @ObservationIgnored let gateway: PersonalGateway // this Mac answers its person's Cloud machines' model calls (``PersonalGateway``)
     @ObservationIgnored let setup = CloudSetup() // Cloud first use: whether a connection serves the picker's model (CloudStartChat.wireSetup)
     @ObservationIgnored let machines: MachineRegistry
@@ -65,6 +66,8 @@ final class CloudService {
     /// The app's `cmux-tui` (the moves', the carrier's) and its daemon's state directory (the carrier's `CMUX_TUI_STATE_DIR`).
     @ObservationIgnored let binary: URL?
     @ObservationIgnored let tuiState: URL?
+    /// Each team's last good machine list, shown at once on a cold start (``CloudLastSeenMachines``).
+    @ObservationIgnored private(set) lazy var lastSeen = CloudLastSeenMachines(stateDirectory: tuiState)
     @ObservationIgnored let desktopStreams = CloudCarrierStreams() // The account's carriers (desktop dials, streams, serves); its end or Cloud turned off ends them.
     /// This Mac's `cmux link` across the session (cx-rtipa S3).
     @ObservationIgnored private let link: CloudLinkLifecycle
@@ -75,7 +78,7 @@ final class CloudService {
     @ObservationIgnored private var linkEvents: UInt64?
     @ObservationIgnored var portChanged: @MainActor (CloudPortChange) -> Void = { _ in }
     @ObservationIgnored var signedIn: @MainActor () -> Void = {} // an account just signed in: the App warms its spare (CloudStartChat.wireSetup), called only in front (CloudSpareReadiness.warmsAtSignIn)
-    @ObservationIgnored private lazy var machineWire = CloudMachineWire(apiBaseURL: configuration.ownerAPIBaseURL(), auth: auth, teams: { [weak self] active in guard let self else { return nil }; return await CloudMoveCLI.wireTeams(binary: self.move.cli, identity: self.installIdentity, active: active) }, onSpareReady: { [weak self] in self?.spareReadiness.prime($0) }).onPausing { [weak self] in if let session = self?.machines.session($0), session.machine.status.isLive { session.suspend() } } // hears readiness in every team Rust's wireTeams names (the active one and the install token's); primes in the install token's team (CloudSpareReadiness.Dependencies.team); a machine the platform is about to pause parks its link before any list shows it (the list's live-to-paused edge repeats it harmlessly; a pause that never lands reconnects on the next attach)
+    @ObservationIgnored private lazy var machineWire = CloudMachineWire(apiBaseURL: configuration.ownerAPIBaseURL(), auth: auth, cli: .cli(resources: Bundle.main.resourceURL, work: work), teams: { [weak self] active in guard let self else { return nil }; return await CloudMoveCLI.wireTeams(binary: self.move.cli, identity: self.installIdentity, active: active) }, onSpareReady: { [weak self] in self?.spareReadiness.prime($0, ready: true) }).onPausing { [weak self] in if let session = self?.machines.session($0), session.machine.status.isLive { session.suspend() } }.onAutoSize { [weak self] in self?.place.autoSize(frame: $0, team: $1) } // AutoSize notices go to Rust's feed (CloudPlaceFlows.autoSize); hears readiness in every team Rust's wireTeams names (the active one and the install token's); primes in the install token's team (CloudSpareReadiness.Dependencies.team); a machine the platform is about to pause parks its link before any list shows it (the list's live-to-paused edge repeats it harmlessly; a pause that never lands reconnects on the next attach)
     @ObservationIgnored private(set) lazy var spareReadiness = CloudSpareReadiness(CloudStartChat.spareReadiness(self)) // the warm spare keyed and linked ahead of its claim
     /// The `credential` provider family on the local daemon (cx-wb5.63):
     /// app servers' Cloud API calls, sent with the install token.
@@ -86,13 +89,15 @@ final class CloudService {
     @ObservationIgnored let sendTimelines = CloudSendTimelines()
     /// The last list or connection failure, for diagnostics and refusals.
     private(set) var lastError: String?
+    @ObservationIgnored private(set) var lastListFailure: CloudAppOpFailure? // the last list's refusal as the daemon answered it: a start reads a down link from it (CloudMoveFailure.linkDown)
+    private(set) var planReadError: String? // the last failed plan read's reason, nil once one answers: the Chief's Computer tab shows it, not an upsell (#59902)
     private(set) var hasLoadedMachines = false
     /// Whom the loaded list is for (``listAccount`` when it landed).
     @ObservationIgnored private var loadedAccount: [String?]?
     /// The machines the loaded list named (and machines made since for that account): a session the
     /// store keeps while an omission waits on a newer read (``reconcile(_:read:connectsAtRead:)``)
     /// may be another team's, and is not one of them.
-    private(set) var listedMachineIDs: Set<String> = []
+    var listedMachineIDs: Set<String> = [] // CloudMachineConfirm adds a machine its record found
     /// Whether the store holds a list the server answered for the user and team signed in now
     /// (``CloudMachineListFacts/hasLoadedCurrentMachines`` owns the rule and why a team switch matters).
     var hasLoadedCurrentMachines: Bool { listFacts.hasLoadedCurrentMachines }
@@ -106,6 +111,8 @@ final class CloudService {
     /// The person's confirmation of a create (set by AppServices: a sheet in the active window, or the
     /// sidebar card for an agent's or a script's request while that sidebar shows); none answers false.
     @ObservationIgnored var confirmCreate: (@MainActor (CloudMachineCreateFlow.Prompt) async -> Bool)?
+    /// The Default Machine Size a create uses (one property per `@ObservationIgnored`: the Release build's macro needs it).
+    @ObservationIgnored var defaultMachineShape: (@MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)?)?
     /// How a create no person started goes: asks first (`cloud.agentsStartWithoutAsking` off), idle-pauses (`labs.pauseAgentMachines`); unset, neither.
     @ObservationIgnored var agentCreatePolicy: @MainActor () -> CloudMachineCreatePolicy = { CloudMachineCreatePolicy() }
     /// At the plan's cap: the card's pick for a person's create (nil: Not now), and the notice naming the machine paused to make room.
@@ -175,6 +182,9 @@ final class CloudService {
         self.mainWork = mainWork
         self.work = work
         configuration = selectedConfiguration ?? .unavailable
+        let buildSpace = configuration.buildSpace
+        let deviceSpace: DeviceHubBuildSpace = buildSpace.space.map { .dev($0.headerValue) } ?? .nightly
+        agentCredentials = CloudAgentCredentials(machineIdentity: buildSpace.refusal == nil ? DeviceMachine.current(in: deviceSpace).id : nil)
         auth = CloudAuth(configuration: configuration, captureFixture: authCaptureFixture, consentSession: SessionConsentClient.consentSession(configuration))
         let basePaths = CloudPaths.standard(bundleID: configuration.bundleID)
         paths = configuration.runtimeSelection?.storageNamespace.map { CloudPaths(root: basePaths.root.appendingPathComponent($0, isDirectory: true)) } ?? basePaths
@@ -185,13 +195,13 @@ final class CloudService {
             tokens: { try await auth.tokens() },
             teamID: { await auth.teamID })
         let configuration = self.configuration, paths = self.paths, deviceName = Self.deviceName
-        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work, daemonLink: machines.local.cloudAPILink))
         let install = { @Sendable (api: URL, folder: String) in
             MacInstallIdentity(
                 store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
                                service: "\(configuration.bundleID ?? "cmux").install-key\(configuration.runtimeSelection?.storageNamespace.map { "." + $0 } ?? "").\(api.host ?? "unknown")",
                                team: CodeSigningTeam.current(), isDebugBuild: configuration.isDebugBuild, loginKeychain: loginKeychain),
-                transport: InstallHTTPTransport(baseURL: api, buildSpace: configuration.buildSpace), deviceName: deviceName, clientVersion: clientVersion, buildSpace: configuration.buildSpace)
+                transport: InstallHTTPTransport(baseURL: api, buildSpace: configuration.buildSpace, machineIO: machineIO), deviceName: deviceName, clientVersion: clientVersion, buildSpace: configuration.buildSpace)
         }
         let identity = install(configuration.ownerAPIBaseURL(), "install")
         installIdentity = identity
@@ -199,7 +209,6 @@ final class CloudService {
         let shareDefault = shareAPI == ownerAPI ? identity : install(shareAPI, "install-share")
         shareInstalls = ShareInstalls(root: paths.root, given: [(ownerAPI, identity), (shareAPI, shareDefault)], fallback: shareDefault,
                                      accepts: { [configuration] in configuration.acceptsShareAPI($0) }, make: install)
-        let machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root, work: work))
         machineAPI = CloudDaemon.workerMachines(baseURL: configuration.ownerAPIBaseURL(), accessToken: { try await auth.tokens().access },
                                                    teamID: { (try? await identity.installToken()).flatMap(MacInstallIdentity.team(ofToken:)) },
                                                    machineIO: machineIO, installToken: { try await identity.installToken() }, buildSpace: configuration.buildSpace)
@@ -210,9 +219,9 @@ final class CloudService {
             apiBaseURL: configuration.ownerAPIBaseURL(), accessToken: { [auth] in try await auth.tokens().access }, identity: installIdentity,
             presence: HandPresenceKeyStore(directory: paths.root.appendingPathComponent("install", isDirectory: true)), cli: .cli(resources: Bundle.main.resourceURL, work: work)); gateway = PersonalGateway(cli: .cli(resources: Bundle.main.resourceURL, work: work), api: configuration.ownerAPIBaseURL(), folder: paths.root)
         let build = LaunchIdentity.current().build
-        let capability = CloudPreApproval(platform: configuration.relayAPIBaseURL(), headers: identity.requestHeaders, buildSpace: configuration.buildSpace)
+        let capability = CloudPreApproval(platform: configuration.relayAPIBaseURL(), headers: identity.requestHeaders, buildSpace: configuration.buildSpace, machineIO: machineIO)
         self.capability = capability
-        let relay = CloudCredentialRelay.live(identity: identity, baseURL: configuration.ownerAPIBaseURL(), buildSpace: configuration.buildSpace, capability: capability,
+        let relay = CloudCredentialRelay.live(identity: identity, baseURL: configuration.ownerAPIBaseURL(), buildSpace: configuration.buildSpace, machineIO: machineIO, capability: capability,
             signedIn: { [auth] in await MainActor.run { auth.isSignedIn } }, allowedOps: { await CloudCredentialRelay.bundledServedOps() },
             carrierSocket: { @MainActor [weak machines] id in let s = machines?.session(id); return await CloudLinkSession.carrierAnswer(s?.appLink, machine: id, paused: s?.machine.shownStatus.isPaused == true) })
         credentialProvider = CloudCredentialProvider(relay: relay)
@@ -222,7 +231,7 @@ final class CloudService {
         (binary, tuiState) = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment), DaemonLauncher.appNames(build: build).stateDirectory)
         move.cli = binary
         move.ledger = .standard
-        movedChats.defaults = { [weak self] in self?.move.ledger }
+        movedChats.wire(ledger: { [weak self] in self?.move.ledger }, tuiState: { [weak self] in self?.tuiState })
         moveRetries.defaults = { [weak self] in self?.move.ledger }
         bringBackRetries.defaults = { [weak self] in self?.move.ledger }
         moveAsks.defaults = { [weak self] in self?.move.ledger }
@@ -275,12 +284,23 @@ final class CloudService {
     }
 
     func start() {
-        // A failed client-config bootstrap leaves the local app usable, but
-        // must not restore auth or start the credential relay/Cloud observers.
-        guard !configuration.apiBaseURL.isFileURL else { return }
+        guard !configuration.apiBaseURL.isFileURL else { return } // A failed bootstrap leaves the app local.
         installIDs.preload(localStore: machines.local.store)
         auth.start(); changes.start(); changes.startPush(machineAPI.stateWatch(baseURL: configuration.relayAPIBaseURL(), connection: { [machines] in machines.local.connection })) { [weak self] record in if let self, let session = machines.session(record.id) { apply(record, to: session, read: beginRecordRead(machineID: record.id)) } }
         startCredentialProvider()
+        agentCredentials.withdrawGuestBindings = { [weak self] bindings in
+            guard let self, !policyDisabled, let owner = auth.platformUserID else { return true }
+            return await CloudAgentCredentials.withdrawModelConnections(bindings, on: machines.cloud.compactMap { machine in
+                !machine.daemon.isLive ? nil : CloudAgentCredentials.withdrawalOwnerLink(for: machine.machine, user: owner, appLink: machine.appLink).map { ($0, AgentTabRemoteHost.endpoint(on: machine.daemon)) }
+            })
+        }
+        // task-owner: observers; reconcile on reconnect and when a live link confirms ownership.
+        observers.append(Task { [weak self] in
+            for await _ in ObservationStream({ [weak self] in
+                let daemons = self.map { [$0.machines.local] + $0.machines.cloud.filter(\.appLink.ownership.callerOwnsVM).map(\.daemon) } ?? []
+                return daemons.reduce(into: [String: Int]()) { $0[$1.machineID] = !$1.isLive ? nil : $1.store.connectionEpoch }
+            }) { self?.agentCredentials.credentialConnectionsChanged() }
+        })
         if linkEvents == nil {
             // `cloud.link.changed` arrives on the local daemon as an app server event.
             let machines = machines, changes = changes
@@ -431,15 +451,8 @@ final class CloudService {
             guard let connection = local?.connection else { return }
             provider.handle(event) { result in _ = try await connection.request(result) }
         }
-        // task-owner: observers; cancelled in stop()
-        observers.append(Task {
-            for await state in ObservationStream({ local.store.connectionState }) {
-                guard case .connected = state, let connection = local.connection else { continue }
-                provider.stop()
-                let allowed = await connection.userOriginAllowed
-                _ = await CloudCredentialProvider.register(userOriginAllowed: allowed) { try await connection.request($0) }
-            }
-        })
+        // task-owner: observers; cancelled in stop(), which also cancels the registration it started
+        observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.connection }, provider: provider) })
     }
 
     // MARK: Machine list
@@ -449,16 +462,18 @@ final class CloudService {
     /// after the account's machines were dropped (sign-out, another account),
     /// or after this app added or removed a machine, is stale.
     @ObservationIgnored private var listGeneration = 0
+    @ObservationIgnored var approvalScopeEpoch = 0 // bumped at account teardown: fences a keyed start still in flight
     /// Each plan read's turn: an older read that lands late does not replace a newer one.
     @ObservationIgnored private var planGeneration = 0
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
     @ObservationIgnored private var recordReads = 0
     /// Per machine, the read whose record it holds: an older read's answer that lands later changes nothing.
-    @ObservationIgnored private var recordReadApplied: [String: Int] = [:]
+    @ObservationIgnored var recordReadApplied: [String: Int] = [:]
     /// Only one-record reads protect their own machine from an older list's removal.
     @ObservationIgnored private(set) var recordReadsOutstanding: [Int: String] = [:]
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
+    @ObservationIgnored private(set) lazy var confirm = CloudMachineConfirm(self) // a machine the app doesn't hold, asked of its own record
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -493,18 +508,18 @@ final class CloudService {
         do {
             let list = try await appServerMachines()
             guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
-            lastError = nil
+            (lastError, lastListFailure) = (nil, nil)
             reconcile(list, read: read, connectsAtRead: connectsAtRead)
             readPlan(account: account)
             changes.listed(machines.cloud.map(\.machine)) { [weak self] in _ = await self?.refresh() }
             hasLoadedMachines = true
             loadedAccount = account
-            listedMachineIDs = Set(list.filter { $0.status != .destroyed }.map(\.id))
+            listedMachineIDs = CloudMachineConfirm.listed(list, previous: listedMachineIDs) { machines.session($0) != nil }
             listLoadedAt = .now
             return true
         } catch {
             guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
-            lastError = CloudStrings.errorText(error)
+            (lastError, lastListFailure) = (CloudStrings.errorText(error), error as? CloudAppOpFailure)
             logger.error("machine list failed: \(CloudAppOpFailure.logText(error), privacy: .public)")
             // The plan is its own read: a list that fails (the API not answering at launch) must not
             // leave a paying account behind a paywall until the next list.
@@ -526,10 +541,11 @@ final class CloudService {
             let answer: JSONValue
             do { answer = try await appOps("cloud.plan.get", .object([:]), nil, .script) } catch {
                 logger.error("plan read failed: \(String(describing: error), privacy: .public)")
+                if planGeneration == generation, listAccount == account, auth.isSignedIn { planReadError = CloudStrings.errorText(error) }
                 return
             }
             guard planGeneration == generation, listAccount == account, auth.isSignedIn else { return }
-            planRead(answer)
+            planReadError = nil; planRead(answer)
         }
     }
 
@@ -538,7 +554,7 @@ final class CloudService {
     func planRead(_ answer: JSONValue) {
         let limits = CloudMachineLimits(nextPlan: answer)
         machines.cloudLimits = limits
-        logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)")
+        logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) state=\(answer["plan_state"]?.stringValue ?? "absent", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)") // the Cloud MVP readback reads state=
         if let limits { planObserved(limits.planId) }
     }
 
@@ -592,7 +608,7 @@ final class CloudService {
                 guard read > recordReadApplied[machine.id, default: 0] else { continue }
                 // The machine's record now comes from this list: older reads land behind it.
                 recordReadApplied[machine.id] = read
-                addSession(changes.applyingPending(to: machine, read: read))
+                addSession(changes.applyingPending(to: setup.machineEnvironment(machine, account: account, defaults: move.ledger), read: read))
             }
         }
         let ids = Set(visible.map(\.id))
@@ -613,18 +629,14 @@ final class CloudService {
             // A status request for another machine cannot delay this removal.
             guard !recordReadsOutstanding.contains(where: { $0.key > read && $0.value == machineID }) else { continue }
             deferredRecordRemovals[machineID] = nil
-            recordReadApplied[machineID] = max(read, recordReadApplied[machineID, default: 0])
-            // A list omission is not proof that the provider VM was destroyed: retired
-            // provider rows can be filtered while the VM still exists. Revoke delivered
-            // access, but retain the broker target/auth mode unless destruction is explicit.
-            removeConfirmedMachine(machineID, destructionConfirmed: false)
+            confirm.omitted(machineID) // its own record decides, never the omission alone
         }
     }
 
     /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
     /// filtered retired-provider row while the VM survives.
-    private func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
-        deferredRecordRemovals[machineID] = nil
+    func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
+        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID)
         guard machines.session(machineID) != nil else { return }
         changes.removed(machineID)
         creations.machineRemoved(machineID)
@@ -648,11 +660,11 @@ final class CloudService {
         }
         // Read ordering admits the record; mutation tracking supplies presentation until the
         // matching operation settles, so an in-flight status read cannot reopen action gates.
-        session.listed(changes.applyingPending(to: machine, read: read), connectsAtRead: connectsAtRead ?? session.connects)
+        session.listed(changes.applyingPending(to: setup.machineEnvironment(machine, account: account, defaults: move.ledger), read: read), connectsAtRead: connectsAtRead ?? session.connects)
     }
 
     @discardableResult
-    private func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
+    func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
         guard !policyDisabled else { return nil }
         // The carrier: one `cmux carrier serve` for the session; the record's creator is a platform user id (`user_…`).
         let serve = spareReadiness.link(for: machine.id, team: machine.team) ?? CloudCarrierDial.Connector(machine: machine.id, service: .mux, cli: binary, auth: auth, platform: configuration.relayAPIBaseURL(),
@@ -665,7 +677,7 @@ final class CloudService {
                                           localIdentity: { [weak local] in local?.identity }, mainWork: mainWork)
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
-        session.daemon.paneNotReadyText = machines.local.paneNotReadyText
+        session.daemon.paneNotReadyText = machines.local.paneNotReadyText; agentCredentials.watchLink(session.daemon.store, machine: machine.id) // its chats' credentials again on each reconnect
         // An attach to a paused machine resumes it through Resume Machine's own path.
         session.resumer = { [weak self] id, origin in try await self?.resumeMachine(id, origin: origin == .user ? .user : .script) }
         // An attach reads a record that may be stale (paused behind the app) again first.
@@ -677,7 +689,8 @@ final class CloudService {
         return session
     }
 
-    private func dropAllMachines() {
+    func dropAllMachines() { // internal: a test signs out under an omission check
+        approvalScopeEpoch &+= 1 // an old account's keyed start still in flight never binds its signer
         // Account teardown must also fence a mutation that finishes after sign-out.
         // The next permitted refresh re-enables tracking for the current account.
         changes.stop()
@@ -687,8 +700,8 @@ final class CloudService {
         for session in machines.cloud { machines.remove(session.machineID)?.disconnect() }
         recordReadApplied = [:]
         recordReadsOutstanding = [:]
-        deferredRecordRemovals = [:]
-        machines.cloudLimits = nil
+        deferredRecordRemovals = [:]; confirm.reset(); listedMachineIDs = []
+        machines.cloudLimits = nil; planReadError = nil
         hasLoadedMachines = false
         listLoadedAt = nil
     }
@@ -699,13 +712,12 @@ final class CloudService {
     /// `creation` moves to its `creating` stage when the request is sent.
     /// `startedByPerson`: the person's own gesture in this app (`ownCreate`: one no agent, script or socket run started, sent as the person); any other
     /// create goes out at once on a paid plan (a person's create at the cap gets the cap card, ``CloudMachineCap``; ``agentCreatePolicy`` or the legacy opt-in `cloud.askBeforeAgentCreate` asks first) (``CloudMachineCreateFlow``); `askedBy` names the agent chat that asked.
-    /// `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
+    /// `folder`: a chat's folder, which names an unnamed machine. `request`: `cloud new-machine`'s size and idle pause, sent with the create. A server that did
     /// not store the idle pause gets it through `PUT /api/vm/{id}/idle-pause` right after.
-    /// `proceed` runs once the server answered, before anything else about the new machine (its
-    /// idle pause, joining this Mac's list, connecting): its throw (the account that asked is no
-    /// longer signed in) leaves it out.
+    /// `proceed` checks that the same account still owns the request before a create or a pause
+    /// at the cap, and after the server answers before the machine joins this Mac's list.
     func createMachine(name: String?, creation: CloudMachineCreation? = nil, startedByPerson: Bool, ownCreate: Bool = false, capCard: Bool = true, askedBy: String? = nil,
-                       request: CloudMachineRequest = CloudMachineRequest(),
+                       folder: String? = nil, request: CloudMachineRequest = CloudMachineRequest(),
                        onAppServerSent: (@MainActor @Sendable (String, CloudCreateRoute) async throws -> Void)? = nil,
                        proceed: () throws -> Void = {}) async throws -> CloudMachineSession {
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
@@ -721,7 +733,7 @@ final class CloudService {
         } else if name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             name = CloudMachine.defaultName(
                 taken: machines.cloud.map(\.machine.title) + creations.all.compactMap(\.pinnedMachineName) + machineNamesInFlight,
-                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:))
+                base: CloudStrings.defaultMachineName, numbered: CloudStrings.defaultMachineName(numbered:), folder: folder)
         }
         creation?.pinnedMachineName = name
         // Held until this create ends, typed names included, so a default picked meanwhile is another one.
@@ -736,14 +748,21 @@ final class CloudService {
         var machine = try await CloudMachineCap.creating(person: startedByPerson && capCard, cap: { [weak self] error in
             guard case CloudMachineCreateFlow.Failure.upgradeRequired(let reason) = error else { return CloudMachineCap.refusal(error) }
             return self.map { CloudMachineCap.plan(freePlan: reason == .freePlan, pauseFrees: reason == .pool, machines: $0.machines.cloud.map(\.machine), user: $0.auth.user?.id) }
-        }, choose: { [weak self] in await self?.chooseAtCap?($0) },
-                                                         pause: { [weak self] in try await self?.pauseMachine($0) }) { again in
+        }, choose: { [weak self] cap in
+            guard (try? proceed()) != nil else { return nil }
+            return await self?.chooseAtCap?(cap)
+        }, pause: { [weak self] in
+            try proceed()
+            try await self?.pauseMachine($0)
+        }) { again in
+            try proceed()
             var request = request // after a Pause, a new key: the first one's stored answer is the refusal
             if again { request.idempotencyKey = UUID().uuidString }
             return try await appServerCreate(name: name, startedByPerson: startedByPerson, ownCreate: ownCreate && startedByPerson, asksFirst: asksFirst, askedBy: askedBy, environment: request.environment, creation: creation, request: request, onSent: onSent, persistSent: onAppServerSent, onAnswer: { spare = CloudStartCore().spareNote(answer: $0) })
         }
         let answeredAt = ContinuousClock.now; logger.notice("created machine \(machine.id, privacy: .public) \(spare, privacy: .public)")
         try proceed()
+        machine = setup.machineEnvironment(machine, account: account, defaults: move.ledger)
         // The machine exists either way: a failed write leaves its idle pause as the server says,
         // and the answer's `persistent` reads false, so the caller can run `cloud set-idle-pause`.
         if let idlePause, machine.idlePauseMinutes != idlePause {
@@ -760,7 +779,7 @@ final class CloudService {
             // The write waited: the account is checked again before the machine joins the list.
             try proceed()
         }
-        if let existing = machines.session(machine.id) { existing.sizePick = machine.sizePick ?? existing.sizePick; return existing }
+        if let existing = machines.session(machine.id) { existing.sizePick = machine.sizePick ?? existing.sizePick; existing.machine.environmentId = machine.environmentId ?? existing.machine.environmentId; return existing }
         guard let session = addSession(machine) else { throw ActionFailure(message: CloudStrings.noClient) }
         listedMachineIDs.insert(machine.id); session.answeredAt = answeredAt // the record the create's (or spare claim's) answer just gave
         // A list in flight was asked before this machine existed.
@@ -819,7 +838,12 @@ final class CloudService {
     /// (the device hub signs this Mac out of its sessions at once).
     var willSignOut: [@MainActor () -> Void] = [{ AgentPaneTailCache.shared.clear() }]
 
+    private(set) var isSigningOut = false
+
     func signOut() async {
+        guard !isSigningOut else { return }
+        isSigningOut = true
+        defer { isSigningOut = false }
         signedOutCreation.cancel()
         // Start-session asks and runs end now, not after the link and install cleanup below.
         startSessionRuns.forgetAll()
@@ -829,6 +853,7 @@ final class CloudService {
         // signed-out branch above, after auth.signOut).
         link.beginEnding()
         dropAllMachines()
+        lastSeen.forget() // the next person on this Mac never sees this account's machines
         await link.endLink(final: false)
         // Revoke the install while the Stack session still exists.
         if let stackUser = auth.user?.id {

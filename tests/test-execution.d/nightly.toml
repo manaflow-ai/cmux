@@ -35,11 +35,24 @@ path = "tests/test_nightly_builder.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_cargo_net_retry.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_cef_job_cache.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_cef_job_cache.py"
+
+[[test]]
 path = "tests/test_nightly_chief_cache_repair.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_cmux_tui_resolve.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_component_fallbacks.py"
 lane = "linux-guard"
 
 [[test]]
@@ -70,9 +83,19 @@ path = "tests/test_nightly_early_webviews.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_failure_suspects.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_failure_suspects.py"
+
+[[test]]
 path = "tests/test_nightly_fallback_covers.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_covers.py"
+
+[[test]]
+path = "tests/test_nightly_fallback_predicate_agree.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_predicate_agree.py"
 
 [[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
@@ -80,8 +103,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_git_token_env.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_git_token_env.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_guard_steps.py"
@@ -132,6 +154,11 @@ lane = "manual"
 reason = "Run by hand with python3 when nightly_next_artifact_check.py or the canary and launch-smoke workflows change; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
 
 [[test]]
+path = "tests/test_nightly_next_build_floor_race.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_build_floor_race.py"
+
+[[test]]
 path = "tests/test_nightly_next_build_step_bound.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that nightly-next-one's Release compile has its own timeout-minutes, so a stalled compile cannot hold the push slot for the job's 300 minutes; run python3 tests/test_nightly_next_build_step_bound.py yourself after changing that step (about 1 s, no Mac)."
@@ -163,6 +190,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_fix_forward.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_next_gates.py"
 lane = "linux-guard"
 
 [[test]]
@@ -221,6 +252,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the one-job nightly-next path (vars.NIGHTLY_NEXT_ONE_JOB, the nightly-next-one job on cmux15's signer label) of nightly.yml: its gate, label, concurrency, signing admission, no app artifact hop, the stray-process checks before its secrets, and that the split jobs skip only when it is on; run python3 tests/test_nightly_next_one_job.py yourself after changing either path (about 2 s, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_next_pkg_in_one.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_post_publish.py"
 lane = "linux-guard"
 
@@ -239,6 +274,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_release_notes_fetch.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_next_republish_off_signer.py"
 lane = "linux-guard"
 
 [[test]]
@@ -290,9 +329,12 @@ path = "tests/test_nightly_next_train_drive_pin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_variant_from_r2.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_web_bundles_gate.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_web_bundles_gate.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_web_bundles_order.py"
@@ -300,6 +342,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_notarization_poll_loop.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_notarize_channel_matches.py"
 lane = "linux-guard"
 
 [[test]]
@@ -313,6 +359,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the o
 
 [[test]]
 path = "tests/test_nightly_owned_minis_only.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_pr_build.py"
 lane = "linux-guard"
 
 [[test]]
@@ -332,9 +382,12 @@ path = "tests/test_nightly_publish_guard.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_published_feed_check.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_release_downloads.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_release_downloads.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_notes.py"
@@ -342,13 +395,11 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_product_key.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_release_product_key.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_product_reuse.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_release_product_reuse.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_republish_delta_guard.py"
@@ -431,8 +482,7 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Runs the war
 
 [[test]]
 path = "tests/test_nightly_warm_checkout_bounded.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_warm_checkout_bounded.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_warm_checkout_sparse.py"

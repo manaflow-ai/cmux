@@ -78,6 +78,12 @@ Usage:
 Skip once, with a reason that names the evidence (logged in the push output):
     CMUX_WEB_LINT_SKIP_REASON="webviews check:text-focus is red on base 1a2b3c4" git push
 
+Hosts that lint remotely: CMUX_WEB_LINT_REMOTE=1 leaves the hook's web lint to CI, which runs this same file
+remotely (the pull request's `web lint (fast)` job, feat-cmux-next's web lint); the hook runs nothing, not even a
+lint tree. The lint never refuses a push, so on a loaded laptop it was minutes of CPU for a note: 2026-12-02 agents' pushes
+ran it about 5 minutes each at load 100+, and agents skipped it with CMUX_WEB_LINT_SKIP_REASON or --no-verify.
+A host whose agents build remotely sets it in their shells. CMUX_WEB_LINT_STRICT=1 still lints here.
+
 Hosts that run no heavy checks: a shared agent host or a laptop sets CMUX_LOCAL_HEAVY_CHECKS=0.
 There the hook installs nothing, builds nothing, compares nothing against a base, and runs only
 an allowlist: `vp fmt --check` exactly (LIGHT_COMMANDS), source-check scripts run as
@@ -156,6 +162,8 @@ MAX_SCRIPT_DEPTH = 8
 HEAVY_NICE = 10
 HEAVY_GOMEMLIMIT = "6GiB"
 HEAVY_NODE_HEAP_MB = 4096
+# One type-aware check's peak (the type-aware lint, above): heavy_slots() starts one per this much free memory.
+HEAVY_PEAK_GIB = 9.0
 # The type-aware tools: `vp lint` and `vp check` (tsgolint, #27177). Started together with the other vp checks on a
 # 4 vCPU CI runner, the web lint took 185 to 698 s over four fast-gates dispatches and once outgrew the job's 15 min;
 # with them sharing heavy_slots() it took 99.9 and 135.8 s (#39782). The runner was not short of memory or CPU then
@@ -251,6 +259,7 @@ class Result:
     returncode: int
     output: str
     seconds: float
+    infra: bool = False  # killed twice (tool_crashed()): an infra error, not a finding
 
 
 @dataclass
@@ -272,6 +281,14 @@ def git(repo: Path, *args: str, check: bool = True, lazy: bool = True) -> str:
     """LAZY=False for a read of refs and commits only: see no_lazy_fetch()."""
     result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True,
                             env=None if lazy else no_lazy_fetch())
+    if check and result.returncode in (-9, -15, 137, 143):
+        # The host killed git (a lane VM's memory cap, `git worktree add` of a 49,000-file lint tree): no verdict.
+        # Exit 137 so the fast gates runner names it a kill, never a finding (2026-12-01: web lint "failed (exit 1)"
+        # 17 s in, right after this worktree add, on a push whose every other red was a kill).
+        print(f"::error title=web lint (infra)::web-lint: git {' '.join(args)[:160]} was killed "
+              f"(exit {result.returncode}): an infra error, likely out of memory, not a finding of this change; free "
+              "memory or rerun the gate", flush=True)
+        raise SystemExit(137)
     if check and result.returncode != 0:
         raise SystemExit(f"web-lint: git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -1245,16 +1262,183 @@ def local_heavy_checks(mode: str = "web lint") -> bool:
     return free_memory_heavy(mode)
 
 
-def available_gib(meminfo: str = "/proc/meminfo") -> float | None:
-    """MemAvailable in GiB, or None where it cannot be read (macOS, no /proc)."""
+def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> float | None:
+    """The least memory.max - memory.current over this process's cgroup v2 and its parents, in GiB; None when no
+    level sets a limit (or there is no cgroup v2). An acpmux session runs in a slice capped at 16 GiB on a 64 GiB
+    lane VM: MemAvailable said 56 GiB while the slice's OOM killer stopped tsgolint at 5.6 GiB (2026-11-28,
+    receipt 2fbf846289c: web lint red twice on a push with no web file)."""
+    try:
+        line = next((ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::")), None)
+    except OSError:
+        return None
+    if line is None:
+        return None
+    best = None
+    top = Path(root)
+    level = top / line[3:].strip().lstrip("/")
+    while True:
+        try:
+            limit = (level / "memory.max").read_text().strip()
+            if limit != "max":
+                room = (int(limit) - int((level / "memory.current").read_text().strip())) / (1024 ** 3)
+                best = room if best is None else min(best, room)
+        except (OSError, ValueError):
+            pass
+        if level == top or top not in level.parents:
+            break
+        level = level.parent
+    return None if best is None else max(0.0, best)
+
+
+def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float | None:
+    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); None where neither
+    can be read (macOS, no /proc)."""
+    free = None
     try:
         with open(meminfo) as handle:
             for line in handle:
                 if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) / (1024 * 1024)
+                    free = int(line.split()[1]) / (1024 * 1024)
+                    break
+    except (OSError, ValueError, IndexError):
+        free = None
+    room = cgroup_headroom_gib() if cgroup else None
+    if room is None:
+        return free
+    return room if free is None else min(free, room)
+
+
+def memory_caps(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> list[tuple[str, int]]:
+    """Every cgroup v2 level over this process's cgroup and its parents that sets memory.max, outermost first, with
+    that limit in bytes: each is a kill domain every process under it shares. An acpmux background task has two, its
+    own scope (2.7 GiB) inside the session's tasks slice (7.3 GiB, 2026-11-30), so two tasks share the outer one."""
+    try:
+        line = next((ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::")), None)
+    except OSError:
+        return []
+    if line is None:
+        return []
+    caps = []
+    top = Path(root)
+    level = top / line[3:].strip().lstrip("/")
+    while True:
+        try:
+            limit = (level / "memory.max").read_text().strip()
+            if limit != "max":
+                caps.append((str(level.relative_to(top)), int(limit)))
+        except (OSError, ValueError):
+            pass
+        if level == top or top not in level.parents:
+            break
+        level = level.parent
+    return caps[::-1]
+
+
+def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> tuple[str, int] | None:
+    """The memory_caps() level with the least limit, or None when no level sets one."""
+    caps = memory_caps(proc_cgroup, root)
+    return min(caps, key=lambda cap: cap[1]) if caps else None
+
+
+# The fast gates run their lanes side by side (cmux_next_fast_gates.py's run_gate_batch): web lint and the webviews
+# checks each sized their weighty checks alone, from the headroom each saw when it started, so in a 7.3 GiB acpmux
+# tasks slice web lint's tsgolint (6.2 GB) ran beside the webviews type check's tsgolint and the bundle matrix's
+# esbuild, and the slice's OOM killer stopped them, on the merge and again on the base (2026-11-30, #68407's push:
+# 7 tsgolint, 2 esbuild kills in 20 min). Two caps that each fit sum past the one they share (hq handbook
+# an-agent-shares-its-memory-cap-with-what-it-starts). Every weighty check under one cgroup limit, from any gate
+# process, now takes one of each limit's pool_slots() first: flock'd files keyed by the limiting cgroup, released by
+# the kernel when the holder exits however it exits.
+HEAVY_POOL_DIR_ENV = "CMUX_HEAVY_POOL_DIR"
+
+
+def pool_slots(limit_bytes: int) -> int:
+    """How many weighty checks run at once under a cgroup limit of LIMIT_BYTES, across every process: one per
+    HEAVY_PEAK_GIB of the limit and one per two cores, at least one."""
+    return max(1, min(usable_cores() // 2, int(limit_bytes / 1024 ** 3 // HEAVY_PEAK_GIB)))
+
+
+@contextlib.contextmanager
+def heavy_pool_slot(what: str = "", cap: tuple[str, int] | None | bool = True, poll: float = 0.5):
+    """Hold one slot (pool_slots()) of every cgroup limit over this process (memory_caps(), outermost first, so two
+    holders never wait on each other in opposite orders) for the with-block; CAP names one limit instead, None none.
+    With no limit there is no pool and it holds nothing."""
+    caps = memory_caps() if cap is True else [cap] if cap else []
+    with contextlib.ExitStack() as stack:
+        for one in caps:
+            stack.enter_context(one_pool_slot(what, one, poll))
+        yield
+
+
+@contextlib.contextmanager
+def one_pool_slot(what: str, cap: tuple[str, int], poll: float):
+    """One of CAP's pool_slots(): flock'd files keyed by the cgroup, released by the kernel when the holder exits
+    however it exits. Says once when it waits."""
+    where, limit = cap
+    slots = pool_slots(limit)
+    directory = (Path(os.environ.get(HEAVY_POOL_DIR_ENV) or tempfile.gettempdir())
+                 / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16])
+    directory.mkdir(parents=True, exist_ok=True)
+    said = False
+    while True:
+        for slot in range(slots):
+            handle = open(directory / f"slot-{slot}", "a")
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                continue
+            try:
+                yield
+            finally:
+                handle.close()
+            return
+        if not said:
+            print(f"heavy pool: {what or 'a weighty check'} waits for one of {slots} slot(s) of {where}'s "
+                  f"{limit / 1024 ** 3:.1f} GiB limit (another gate's check holds it)", file=sys.stderr, flush=True)
+            said = True
+        time.sleep(poll)
+
+
+# A tool that died of a signal (the cgroup's OOM killer, a timeout) prints no finding, only how it died, and that text
+# differs between two runs (paths, pids, which worker died), so the base comparison charged it as "1 finding(s) this
+# change adds" (#68407's push, 2026-11-30: `Error running tsgolint: "exit status: exit status: 1"`, `signal:
+# 'SIGKILL'`, esbuild's `The service was stopped: EPIPE`). Such a red runs again alone once; a second crash is an
+# infra error, named as one, never this change's finding.
+TOOL_CRASH = re.compile(
+    r"Linting could not start|signal: '?SIGKILL'?|^Killed\b|The service was stopped: EPIPE"
+    r"|exit status: signal: killed|JavaScript heap out of memory|fatal error: runtime: out of memory",
+    re.MULTILINE)
+
+
+def tool_crashed(output: str) -> bool:
+    return bool(TOOL_CRASH.search(output or ""))
+
+
+def oom_kills(vmstat: str = "/proc/vmstat") -> int | None:
+    """The kernel's OOM kill count (memory cgroup kills included), or None where it can't be read."""
+    try:
+        with open(vmstat) as handle:
+            for line in handle:
+                if line.startswith("oom_kill "):
+                    return int(line.split()[1])
     except (OSError, ValueError, IndexError):
         return None
     return None
+
+
+OOM_KILLS_AT_START = oom_kills()
+
+
+def crash_note(what: str) -> str:
+    """One line: WHAT was killed twice, how many OOM kills the kernel counted since this process started, and the
+    cgroup limit it ran under: an infra error, not a finding of the change."""
+    now = oom_kills()
+    kills = (f"{now - OOM_KILLS_AT_START} OOM kill(s) on this host since the gate started"
+             if now is not None and OOM_KILLS_AT_START is not None else "OOM kills unknown")
+    cap = memory_cap()
+    limit = f"cgroup {cap[0]} capped at {cap[1] / 1024 ** 3:.1f} GiB" if cap else "no cgroup memory limit"
+    return (f"{what} was killed twice, alone the second time ({kills}; {limit}): an infra error, likely out of "
+            "memory, not a finding of this change; free memory or rerun the gate")
 
 
 def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
@@ -1738,11 +1922,18 @@ def weighty(piece: str, scripts: dict, seen: tuple[str, ...] = ()) -> bool:
     return False
 
 
-def heavy_slots() -> int:
+def heavy_slots(free_gib: float | None = None) -> int:
     """How many WEIGHTY checks (and ESLint runs) run at once, in CI or not: one per two cores this process may use,
-    at least one. nice lowers their priority, not the run queue: on a 2 vCPU lane VM with no bound the hook ran about
-    8 checks at once for 141 s at load 17.8 (2026-11-15). A busy machine makes the hook slower, never makes it fail."""
-    return max(1, usable_cores() // 2)
+    and one per HEAVY_PEAK_GIB of free memory (available_gib(), which a cgroup limit lowers), at least one. nice
+    lowers their priority, not the run queue: on a 2 vCPU lane VM with no bound the hook ran about 8 checks at once
+    for 141 s at load 17.8 (2026-11-15). On a 32 vCPU lane VM in a 16 GiB session slice the core bound alone let 16
+    type-aware checks start and the OOM killer stopped tsgolint (2026-11-28). A busy machine makes the hook slower,
+    never makes it fail."""
+    slots = max(1, usable_cores() // 2)
+    free = available_gib() if free_gib is None else free_gib
+    if free is not None:
+        slots = min(slots, max(1, int(free // HEAVY_PEAK_GIB)))
+    return slots
 
 
 def check_slots() -> int:
@@ -1765,7 +1956,8 @@ def run_checks(repo: Path, plan: Plan, jobs: list[tuple]) -> list[Result]:
         if not weighs[index]:
             with cores:
                 return run(*jobs[index])
-        with gate, cores:
+        # The cross-process pool before a core: a check waiting on another gate's tsgolint holds no core.
+        with gate, heavy_pool_slot(f"{jobs[index][0]}: {jobs[index][1]}"), cores:
             return run(*jobs[index])
 
     order = sorted(range(len(jobs)), key=lambda index: not weighs[index])
@@ -1925,15 +2117,93 @@ def sparse_refusal(plan: Plan, mode: str) -> str:
             "Lint a commit instead (`scripts/web-lint.sh --head HEAD`), which is written whole from git's objects.")
 
 
+HOLDER_PREFIX = "cmux-web-lint-"
+HOLDER_OWNER = ".owner-pid"
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # EPERM: another user's live process
+    return True
+
+
+def sweep_orphan_holders(repo: Path, grace_seconds: float = 600.0) -> int:
+    """Remove lint-tree holders (cmux-web-lint-*, ~1.9 GB each) in the temp folder whose owner process is gone: a
+    lint killed by SIGKILL, a timeout or a closed terminal never reached tree_of()'s finally, and acpmux keeps the
+    session TMPDIR they sit in (fs-agent-lane-40, 2026-11-27: +39 GB/day in /tmp/acpmux-*/t). A holder with no owner
+    file is judged by age (GRACE_SECONDS) so one still being made is kept. Returns how many were removed."""
+    root = Path(tempfile.gettempdir())
+    removed = 0
+    try:
+        entries = [p for p in root.iterdir() if p.name.startswith(HOLDER_PREFIX) and p.is_dir() and not p.is_symlink()]
+    except OSError:
+        return 0
+    for holder in entries:
+        try:
+            owner = int((holder / HOLDER_OWNER).read_text().strip())
+            dead = not pid_alive(owner)
+        except (OSError, ValueError):
+            try:
+                dead = time.time() - holder.stat().st_mtime > grace_seconds
+            except OSError:
+                continue
+        if dead:
+            shutil.rmtree(holder, ignore_errors=True)
+            removed += 1
+    if removed and has_work_tree(repo):
+        git(repo, "worktree", "prune", check=False)  # the removed holders' worktree registrations
+    return removed
+
+
+@contextlib.contextmanager
+def terminate_cleanly():
+    """SIGTERM/SIGHUP raise SystemExit while inside, so the `finally` that removes a lint tree runs (Python's default
+    action ends the process with no cleanup). Only from the main thread, and only over the default action."""
+    saved = {}
+    if threading.current_thread() is threading.main_thread():
+        def stop(signum, _frame):
+            raise SystemExit(128 + signum)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(sig) == signal.SIG_DFL:
+                saved[sig] = signal.SIG_DFL
+                signal.signal(sig, stop)
+    try:
+        yield
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+def make_holder(repo: Path) -> Path:
+    sweep_orphan_holders(repo)
+    holder = Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX))
+    (holder / HOLDER_OWNER).write_text(str(os.getpid()))
+    return holder
+
+
 @contextlib.contextmanager
 def tree_of(repo: Path, sha: str | None, directories: list[str], only: list[str] | None = None):
+    if sha is None or is_checked_out(repo, sha):
+        yield repo
+        return
+    with terminate_cleanly():
+        with tree_of_holder(repo, sha, directories, only) as tree:
+            yield tree
+
+
+@contextlib.contextmanager
+def tree_of_holder(repo: Path, sha: str | None, directories: list[str], only: list[str] | None = None):
     """A directory holding exactly commit `sha` (the checkout when it already is), or the checkout for None.
     Full, not sparse: the webviews checks read the whole repository (check-dialog-key-hints.py ..). Except with
     ONLY (piece_tree_paths(): a plan of lone source-check pieces): then just those files of the commit."""
     if sha is None or is_checked_out(repo, sha):
         yield repo
         return
-    holder = Path(tempfile.mkdtemp(prefix="cmux-web-lint-"))
+    holder = make_holder(repo)
     tree = holder / "tree"
     if only is not None:
         try:
@@ -2069,6 +2339,25 @@ def charge_new_only(repo: Path, base: str, plan: Plan, tree: Path, results: list
         agains = run_checks(base_tree, plan, [(r.label, r.command, base_tree / r.label,
                                                package_env(base_tree, r.label)) for r in reruns])
         for result, again in zip(reruns, agains):
+            if tool_crashed(result.output) or again.returncode and tool_crashed(again.output):
+                # Killed, not failed: run the killed side again alone, then compare as usual or call it infra.
+                print(f"::warning title=web lint (crashed)::{result.label}: {result.command} was killed; it runs "
+                      "again alone", file=sys.stderr)
+                if tool_crashed(result.output):
+                    head = run_checks(tree, plan, [(result.label, result.command, tree / result.label,
+                                                    package_env(tree, result.label))])[0]
+                    result.returncode, result.output = head.returncode, head.output
+                    if result.returncode == 0:
+                        continue
+                if again.returncode and tool_crashed(again.output):
+                    again = run_checks(base_tree, plan, [(again.label, again.command, base_tree / again.label,
+                                                          package_env(base_tree, again.label))])[0]
+                if tool_crashed(result.output) or again.returncode and tool_crashed(again.output):
+                    side = "on the merge" if tool_crashed(result.output) else f"on the base {base[:12]}"
+                    result.infra = True
+                    result.output = (crash_note(f"{result.label}: {result.command} ({side})") + "\n"
+                                     + result.output.rstrip()[-2000:])
+                    continue
             if again.returncode == 0:
                 continue
             new, old = compare.compare(result.output, again.output, str(tree), str(base_tree))
@@ -2098,6 +2387,12 @@ def report(results: list[Result], seconds: float, mode: str, timings: bool = Fal
         print(f"\n--- {result.label}: {result.command} (exit {result.returncode}, {result.seconds:.1f}s)",
               file=sys.stderr)
         print(result.output.rstrip()[-6000:], file=sys.stderr)
+        if result.infra:
+            print(f"::error title=web lint (infra)::{result.output.splitlines()[0]}", file=sys.stderr)
+    if all(r.infra for r in failed):
+        print(f"\n{mode}: web lint could not run in {seconds:.1f}s (a tool was killed, not a finding): "
+              + ", ".join(f"{r.label}: {r.command}" for r in failed), file=sys.stderr)
+        return 1
     print(f"\n{mode}: web lint failed in {seconds:.1f}s: "
           + ", ".join(f"{r.label}: {r.command}" for r in failed), file=sys.stderr)
     print(f"Fix: run `{FIX_COMMAND}`, review and commit the changes, then push again.", file=sys.stderr)
@@ -2150,6 +2445,11 @@ def main(argv: list[str] | None = None) -> int:
 
     mode = "pre-push" if args.pre_push else "web-lint"
     if args.pre_push:
+        remote = os.environ.get("CMUX_WEB_LINT_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
+        if remote and os.environ.get("CMUX_WEB_LINT_STRICT", "").strip() != "1":
+            print("pre-push: web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1): the pull request's "
+                  "`web lint (fast)` job and feat-cmux-next's web lint run it; nothing runs here.", file=sys.stderr)
+            return 0
         reason = os.environ.get("CMUX_WEB_LINT_SKIP_REASON", "").strip()
         if reason:
             if len(reason) < MIN_SKIP_REASON:

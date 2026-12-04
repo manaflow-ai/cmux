@@ -138,11 +138,19 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
     /// The daemon reports the terminal running again after a dead report.
     public func processRevived() { send(.processRevived) }
     public func close() { send(.close) }
-    /// The view's local history did not match the host's: ask the live link
-    /// for READY + history (`snapshot-request`, reason gap). Not a machine
-    /// event: the link and its geometry stay as they are.
-    public func requestResync() {
-        core.withLock { $0.machine.liveLink }?.link.sendSnapshotRequest(reason: .gap)
+    /// Closes, handing back the input queued while attaching (``TerminalAttachMachine/takeQueuedInput()``)
+    /// instead of dropping it; taken and closed under one lock, so no key slips between the two.
+    public func closeHandingOffInput() -> [Data] {
+        var held: [Data] = []
+        send(.close) { held = $0.machine.takeQueuedInput() }
+        return held
+    }
+    /// The view's mirror cannot be trusted: ask the live link for READY + history (`snapshot-request`).
+    /// `reason`: `gap` when its local history did not match the host's, `digest_mismatch` when its screen
+    /// differs from the host's idle screen digest. Not a machine event: the link and its geometry stay as
+    /// they are.
+    public func requestResync(reason: SnapshotRequestReason = .gap) {
+        core.withLock { $0.machine.liveLink }?.link.sendSnapshotRequest(reason: reason)
     }
 
     // MARK: Diagnostics
@@ -152,8 +160,9 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 
     // MARK: Reducer and applier
 
-    private func send(_ event: Machine.Event) {
+    private func send(_ event: Machine.Event, first: ((inout Core) -> Void)? = nil) {
         var batch = core.withLock { core -> [Machine.Effect] in
+            first?(&core)
             let effects = core.machine.reduce(event)
             if let onGridSent { Self.reportGrids(effects, of: core.machine, to: onGridSent) }
             core.outbox += effects
@@ -254,7 +263,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                 case .replay: owner.value?.send(.replayDelivered(ref))
                 // A link's first READY is its replay; later ones are no-ops there.
                 case .snapshot(let frame) where frame.phase == .ready: owner.value?.send(.replayDelivered(ref))
-                case .grid, .output, .snapshot, .exited, .status, .sizing: break
+                case .grid, .output, .snapshot, .exited, .status, .sizing, .digest: break
                 }
             }
             if case .closed(let reason) = event {

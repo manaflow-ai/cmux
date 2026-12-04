@@ -22,8 +22,12 @@ export const HOLD_MAX_KINDS = 16;
 /// acpmux's names for many kinds at once, which a hold refuses.
 const CATEGORIES = new Set(["transcript", "mux", "wire", "all"]);
 
-/// The hold's params: acpmux's `AttachParams` with `hold`, which the generated type does not name yet.
-export type HoldAttach = Pick<AttachParams, "sessionId"> & {
+/// The hold's params: acpmux's `AttachParams` with `hold` set, only the keys a hold sends (each one the
+/// relay's params rule checks).
+export type HoldAttach = Pick<
+  AttachParams,
+  "sessionId" | "hold" | "eventStream" | "kinds" | "visible" | "attending"
+> & {
   hold: true;
   eventStream: true;
   kinds: string[];
@@ -43,7 +47,22 @@ export function holdAttach(
   return { sessionId, hold: true, eventStream: true, kinds: [...kinds], visible, attending };
 }
 
+/// Whether the cmux host refused the hold as malformed: a host whose params rule does not take
+/// `hold` (AcpmuxPaneMethods+Params.swift, cmux-agent-pane-policy policy.json) answers
+/// `transport.intent_invalid`. Asking the hold again gets the same answer; the chat opens on v1.
+export function holdAttachRefused(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "transport.intent_invalid";
+}
+
 /// What of a record streamed on a hold the page reads: a `subsession` record only as its `limits`.
 export function holdReads(event: { kind?: unknown; msg?: { event?: unknown } }): boolean {
   return event.kind !== "subsession" || event.msg?.event === "limits";
 }
+
+/// How many records of each kind a chat on the hold keeps in the client's log (direct.ts `holdLive`).
+/// Every kind on the hold is page state that a newer record of it says again whole (the usage, the
+/// status, the command list, the config, the mode, the title), and none is a row: the store draws the
+/// rows. Kept without a bound, a chat left open streamed one usage or status record per step into the
+/// log for as long as it ran, in the renderer every chat page shares (2026-11-19: 4 GB). A few of each
+/// kind stay, the newest, so a fold again of the log ends on the same page state.
+export const HOLD_RECORDS_PER_KIND = 8;

@@ -25,7 +25,8 @@ alias of it, and a channel pointer at a tree), and `expires_at`. Every Linux rel
 explicit version and stays valid (`--allow-expired`).
 
 Usage:
-  web-ota-pointer.py payload --manifest M --abi-file F --channel C --commit SHA --committed-at T --out P
+  web-ota-pointer.py payload --manifest M --abi-file F --channel C --commit SHA --committed-at T --out P [--cas CAS]
+      --cas: cas-publish's {"manifest", "pack"}; the payload gains "cas": {prefix, manifest, pack}
   web-ota-pointer.py sign --payload P --key PEM [--extra-key PEM2]... --keys KEYS --out POINTER
       --extra-key: a rotation's next key; signs too when KEYS lists it, else skipped with a warning
   web-ota-pointer.py verify --pointer POINTER --keys KEYS [--channel C] [--purpose P [--allow-expired]]
@@ -42,10 +43,13 @@ Usage:
       print the Linux release file's sequence (the stamp in its version for a phase-1 file), 0 when none
       verifies; newer refuses a Linux release pointer that would not raise it
 
-Signing and verifying run openssl (3.0 or newer: `pkeyutl -rawin` with ed25519).
+Signing and verifying run openssl 3.0 or newer (`pkeyutl -rawin` with ed25519): $CMUX_OPENSSL when set,
+else the first OpenSSL 3 `openssl` on PATH, else Homebrew's keg-only openssl@3. A Mac's /usr/bin/openssl is
+LibreSSL, which reads no ed25519 key; taking it signed nothing and refused every pointer.
 """
 import argparse
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -56,6 +60,8 @@ import tempfile
 import time
 
 SCHEMA = 1
+# Homebrew's openssl@3 is keg-only (not on PATH), at one of these on a Mac.
+OPENSSL3_KEGS = ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
 CHANNELS = ("every-merge", "nightly")
 # The SubjectPublicKeyInfo DER prefix of an ed25519 key; the raw 32 bytes follow.
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -100,6 +106,10 @@ def load_keys(path):
     return keys
 
 
+# Where `cas-publish`'s objects live on files.cmux.com: m/<manifest>, p/<pack>.pack, p/<pack>.idx.
+CAS_PREFIX = "cmux-next-web/cas/"
+
+
 def make_payload(args):
     manifest = json.load(open(args.manifest))
     abi = json.load(open(args.abi_file))["abi"]
@@ -123,21 +133,84 @@ def make_payload(args):
         "sha256": manifest["sha256"], "size": int(manifest["size"]), "outputs": manifest["outputs"], "abi": abi,
         "commit": args.commit, "committed_at": int(args.committed_at), "published_at": int(time.time()),
     }
+    if args.cas:
+        payload["cas"] = cas_field(args.cas)
+    # RFD 0224's staged rollout: the share of apps that take this pointer, bucketed by the Mac and
+    # the commit (cmux-rollout). Left out, the payload names no `rollout` and every app takes it.
+    if args.rollout_pct is not None:
+        if not 0 <= args.rollout_pct <= 100:
+            fail(f"--rollout-pct {args.rollout_pct} is not 0..100")
+        payload["rollout"] = {"pct": args.rollout_pct}
     with open(args.out, "wb") as out:
         out.write(compact(payload))
 
 
+def cas_field(path):
+    """The pointer's `cas` field (RFD 0166, cas/1): the manifest and pack `cas-publish` wrote for this
+    key's tree, under CAS_PREFIX on files.cmux.com. An app that reads it fetches only the chunks it
+    lacks; one that does not reads `archive` as before."""
+    cas = json.load(open(path))
+    for field in ("manifest", "pack"):
+        if not re.fullmatch(r"[0-9a-f]{64}", str(cas.get(field) or "")):
+            fail(f"{path}: bad cas {field} {cas.get(field)!r}")
+    return {"prefix": CAS_PREFIX, "manifest": cas["manifest"], "pack": cas["pack"]}
+
+
+def openssl_version(path):
+    """The name and version `openssl version` prints for the binary at `path` ("OpenSSL 3.5.1",
+    "LibreSSL 3.3.6"), "" when it does not run."""
+    try:
+        result = subprocess.run([path, "version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " ".join(result.stdout.split()[:2]) if result.returncode == 0 else ""
+
+
+def is_openssl3(version):
+    match = re.match(r"OpenSSL (\d+)\.", version)
+    return bool(match) and int(match.group(1)) >= 3
+
+
+@functools.lru_cache(maxsize=None)
+def openssl_binary():
+    """(path, version) of the OpenSSL 3 `openssl` signing and verifying run (the module docstring says
+    which); exits 1 naming each binary it tried, and its version, when there is none."""
+    explicit = os.environ.get("CMUX_OPENSSL")
+    if explicit:
+        version = openssl_version(explicit)
+        if not is_openssl3(version):
+            fail(f"CMUX_OPENSSL={explicit} is {version or 'not a working openssl'}; signing and verifying "
+                 "need OpenSSL 3.0 or newer (ed25519)")
+        return explicit, version
+    candidates = [os.path.join(folder, "openssl") for folder in os.environ.get("PATH", os.defpath).split(os.pathsep)
+                  if folder]
+    tried, seen = [], set()
+    for path in [*candidates, *OPENSSL3_KEGS]:
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)) or os.path.realpath(path) in seen:
+            continue
+        seen.add(os.path.realpath(path))
+        version = openssl_version(path)
+        if is_openssl3(version):
+            return path, version
+        tried.append((path, version or "does not run"))
+    found = "; ".join(f"{path} is {version}" for path, version in tried) or "no openssl on PATH"
+    fail(f"signing and verifying need OpenSSL 3.0 or newer (ed25519), and none was found ({found}); "
+         "install openssl@3 or set CMUX_OPENSSL")
+
+
 def openssl(*argv):
-    result = subprocess.run(["openssl", *argv], capture_output=True)
+    result = subprocess.run([openssl_binary()[0], *argv], capture_output=True)
     return result.returncode == 0, result.stdout
 
 
 def signature_of(payload, pem, keys, keys_path):
-    """(key_id, signature) of `payload` by the ed25519 private key `pem`; Refused unless `keys` lists it."""
-    der = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"], capture_output=True)
-    if der.returncode != 0 or not der.stdout.startswith(ED25519_SPKI_PREFIX) or len(der.stdout) != 44:
-        raise Refused(f"the signing key {pem} is not an ed25519 private key")
-    raw = der.stdout[len(ED25519_SPKI_PREFIX):]
+    """(key_id, signature) of `payload` by the ed25519 private key `pem`; Refused unless `keys` lists it.
+    No message names more of the key than the key list's id."""
+    ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
+    if not ok or not der.startswith(ED25519_SPKI_PREFIX) or len(der) != 44:
+        binary, version = openssl_binary()
+        raise Refused(f"the signing key is not an ed25519 private key {binary} ({version}) can read")
+    raw = der[len(ED25519_SPKI_PREFIX):]
     key_id = hashlib.sha256(raw).hexdigest()[:16]
     if keys.get(key_id) != raw:
         raise Refused(f"the signing key {key_id} is not in {keys_path}; the app would refuse its pointers")
@@ -264,6 +337,44 @@ def without_packages(value):
                                  for target, files in targets.items()}}
 
 
+def rollout_pct(value):
+    """The payload's staged rollout share (`rollout.pct`, cmuxterm-hq RFD 0224): a missing field is every host."""
+    rollout = value.get("rollout")
+    pct = rollout.get("pct") if isinstance(rollout, dict) else None
+    return pct if is_int(pct) and 0 <= pct <= 100 else 100
+
+
+def internal_pct(value):
+    """The internal ring's share (`rollout.rings.internal.pct`, RFD 0224's internal-first ring), never below the
+    customer share; a file with one ring is the customer share for both."""
+    rollout = value.get("rollout")
+    rings = rollout.get("rings") if isinstance(rollout, dict) else None
+    internal = rings.get("internal") if isinstance(rings, dict) else None
+    pct = internal.get("pct") if isinstance(internal, dict) else None
+    customer = rollout_pct(value)
+    return max(pct, customer) if is_int(pct) and 0 <= pct <= 100 else customer
+
+
+def ring_shares(value):
+    return rollout_pct(value), internal_pct(value)
+
+
+def widens(new, current):
+    """True when NEW is CURRENT's Cloud machine build (same commit, key and bytes for every target) with a larger
+    `rollout.pct`: the ring gate's next step (cmux-machine-channel.py step). A machine already on the build has
+    nothing to download; a machine outside the old share takes it once the new share covers its bucket."""
+    if new.get("purpose") != MACHINE_UPDATE or current.get("purpose") != MACHINE_UPDATE:
+        return False
+    if (new.get("commit"), new.get("key"), new.get("committed_at")) != \
+            (current.get("commit"), current.get("key"), current.get("committed_at")):
+        return False
+    if new.get("targets") != current.get("targets"):
+        return False
+    # Either ring wider, neither narrower: the ring gate steps the internal ring first, then the customer one.
+    pairs = list(zip(ring_shares(new), ring_shares(current)))
+    return all(n >= c for n, c in pairs) and any(n > c for n, c in pairs)
+
+
 def completes(new, current):
     """True when NEW is CURRENT's commit with more targets and the same bytes (sha256) for every
     binary of every target CURRENT names: a Cloud machine file that adds the aarch64 build to the
@@ -282,6 +393,9 @@ def completes(new, current):
         if not isinstance(entry, dict):
             return None
         return {name: binary.get("sha256") if isinstance(binary, dict) else None for name, binary in entry.items()}
+    # The ring gate may have widened the x86_64 file already: a completion never narrows it back.
+    if any(n < c for n, c in zip(ring_shares(new), ring_shares(current))):
+        return False
     return all(shas(current_targets[target]) is not None and shas(new_targets[target]) == shas(current_targets[target])
                for target in current_targets)
 
@@ -364,6 +478,8 @@ def main(argv):
     p = sub.add_parser("payload")
     for name in ("--manifest", "--abi-file", "--channel", "--commit", "--committed-at", "--out"):
         p.add_argument(name, required=True)
+    p.add_argument("--cas", help="cas.json from cas-publish: add the cas/1 manifest and pack (RFD 0166)")
+    p.add_argument("--rollout-pct", type=int, help="staged rollout: the share of apps, 0..100, that take it (RFD 0224)")
     s = sub.add_parser("sign")
     for name in ("--payload", "--key", "--keys", "--out"):
         s.add_argument(name, required=True)
@@ -433,6 +549,12 @@ def run(args):
         if completes(new, current):
             print(f"the published pointer ({current['commit'][:12]}) names {sorted(current['targets'])}; "
                   f"this file adds {sorted(set(new['targets']) - set(current['targets']))}", file=sys.stderr)
+            return 0
+        # The ring gate's next step of the published build: the same build at a larger `rollout.pct`.
+        if widens(new, current):
+            print(f"the published pointer ({current['commit'][:12]}) is at rollout {rollout_pct(current)}% "
+                  f"(internal {internal_pct(current)}%); this file widens it to {rollout_pct(new)}% "
+                  f"(internal {internal_pct(new)}%)", file=sys.stderr)
             return 0
         # Same key: nothing to move. An older commit never replaces a newer one (two runs that
         # finish out of order).

@@ -5,6 +5,46 @@
 
 use super::*;
 
+/// What the agent's stream says about the current assistant message, used
+/// to record `message_superseded` and to attach streamed error text to
+/// `turn_result`.
+#[derive(Debug, Default)]
+pub(super) struct StreamState {
+    pub(super) capacity_retries: capacity_retry::Retries,
+    /// `messageId` of the assistant message streaming now.
+    pub(super) open_message: Option<String>,
+    /// Set by a harness retry signal while `open_message` was streaming:
+    /// (abandoned messageId, the retry notice text).
+    pub(super) retry_from: Option<(String, String)>,
+    /// A terminal error the harness reported in-band during this turn.
+    pub(super) harness_error: Option<Value>,
+    /// Text and sequences of the trailing `agent_message_chunk` records of
+    /// the current message; compared with the error text when a turn fails.
+    pub(super) trailing_text: String,
+    pub(super) trailing_seqs: Vec<u64>,
+    pub(super) trailing_overflow: bool,
+    /// Text and sequence of the most recent `agent_message_chunk` in the current
+    /// message segment, so an in-band Antigravity `"\n⚠ <error>\n"` chunk is still
+    /// caught when it follows partial streamed text.
+    pub(super) last_chunk_text: String,
+    pub(super) last_chunk_seq: Option<u64>,
+    /// The reply segment streaming now (`stream.rs` `reply_segment`): the id stamped on each of
+    /// its `agent_message_chunk` records, until a new message or a prompt (a steer) ends it.
+    pub(super) reply_segment: Option<String>,
+    /// Reply segments started in this turn, which numbers the next one.
+    pub(super) reply_segments: u32,
+    /// Reply segments started outside any turn since the daemon started (`reply_segment_for`):
+    /// never reset, so text between turns never reuses an earlier id.
+    pub(super) loose_segments: u32,
+    /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
+    pub(super) segment_turn: Option<String>,
+    pub(super) segment_message: Option<String>,
+    /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
+    /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
+    pub(super) agent_worked: bool,
+    pub(super) reply_chars: usize,
+}
+
 /// Largest trailing message text kept for the error comparison.
 const TRAILING_LIMIT: usize = 64 * 1024;
 
@@ -39,6 +79,62 @@ fn codex_error(update: &Value) -> Option<(bool, Value)> {
     }
     let will_retry = err.get("willRetry").and_then(Value::as_bool).unwrap_or(false);
     Some((will_retry, err.clone()))
+}
+
+/// Whether `meta` belongs to an Antigravity ACP session (`agy acp` / `agy_acp_server`).
+pub(super) fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
+    meta.family.as_deref() == Some("antigravity")
+        || meta.harness.eq_ignore_ascii_case("antigravity")
+        || meta
+            .agent_info
+            .as_ref()
+            .and_then(|v| v.get("name"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| name.to_ascii_lowercase().contains("antigravity"))
+}
+
+/// Strips Antigravity ACP Server's synthetic error framing (`"\n⚠ <error>\n"` or
+/// `"\n⚠️ <error>\n"`) and returns the trimmed error message.
+pub(super) fn strip_antigravity_warning(raw: &str) -> Option<&str> {
+    let rest =
+        raw.strip_prefix("\n\u{26a0}\u{fe0f} ").or_else(|| raw.strip_prefix("\n\u{26a0} "))?;
+    let body = rest.strip_suffix('\n')?.trim();
+    (!body.is_empty()).then_some(body)
+}
+
+/// Whether `body` carries a recognized Antigravity/provider error signature when it follows
+/// partial assistant text in the same segment (avoiding false positives on a normal reply
+/// that happens to end with a warning line).
+fn looks_like_antigravity_error(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let grpc_status = [
+        "NOT_FOUND",
+        "RESOURCE_EXHAUSTED",
+        "INTERNAL",
+        "UNAVAILABLE",
+        "DEADLINE_EXCEEDED",
+        "PERMISSION_DENIED",
+        "UNAUTHENTICATED",
+        "INVALID_ARGUMENT",
+        "FAILED_PRECONDITION",
+        "ABORTED",
+        "UNKNOWN",
+    ]
+    .iter()
+    .any(|status| {
+        body.strip_prefix(status)
+            .is_some_and(|rest| rest.starts_with(" (code ") || rest.starts_with(':'))
+    });
+    grpc_status
+        || lower.contains("agent executor error")
+        || lower.contains("failed to construct executor")
+        || lower.contains("network issue connecting to the server")
+        || crate::turn_errors::transient_cause(body).is_some()
+        || crate::turn_errors::is_limit_error(body)
+        || crate::turn_errors::is_refused_request(body)
+        || crate::turn_errors::is_context_overflow(body)
+        || crate::model_catalog::is_model_error(body)
+        || crate::recovery::auth_kind(body).is_some()
 }
 
 /// Discovery tools that only load deferred schemas (the pane's `hiddenTools.ts` PLUMBING_TOOLS): the
@@ -225,6 +321,8 @@ impl Hub {
                         st.trailing_text.clear();
                         st.trailing_seqs.clear();
                         st.trailing_overflow = false;
+                        st.last_chunk_text.clear();
+                        st.last_chunk_seq = None;
                     }
                     st.open_message = id.map(str::to_owned);
                 }
@@ -268,6 +366,8 @@ impl Hub {
                         st.trailing_text.clear();
                         st.trailing_seqs.clear();
                         st.trailing_overflow = false;
+                        st.last_chunk_text.clear();
+                        st.last_chunk_seq = None;
                     }
                 }
             }
@@ -298,8 +398,16 @@ impl Hub {
         else {
             return;
         };
-        let mut st = session.stream.lock().unwrap();
+        let mut st = session.stream.lock().unwrap_or_else(|e| e.into_inner());
         st.reply_chars = st.reply_chars.saturating_add(visible_chars(text));
+        if text.len() <= TRAILING_LIMIT {
+            st.last_chunk_text.clear();
+            st.last_chunk_text.push_str(text);
+            st.last_chunk_seq = Some(rec.seq);
+        } else {
+            st.last_chunk_text.clear();
+            st.last_chunk_seq = None;
+        }
         if st.trailing_overflow {
             return;
         }
@@ -311,6 +419,44 @@ impl Hub {
         }
         st.trailing_text.push_str(text);
         st.trailing_seqs.push(rec.seq);
+    }
+
+    /// Antigravity ACP Server (`agy_acp_server`) emits fatal turn errors as a trailing
+    /// `agent_message_chunk` framed `"\n⚠ <error>\n"` and still resolves `session/prompt`
+    /// with `stopReason: "end_turn"`. Promote that trailing error into `harness_error` so
+    /// `finish_turn` records a failed turn, marks its chunk(s) hidden, and lets `auto_resume`
+    /// or `model_reroute` recover.
+    pub(super) fn promote_antigravity_stream_error(&self, session: &Session) {
+        if !session.read_meta(is_antigravity_meta) {
+            return;
+        }
+        let mut st = session.stream.lock().unwrap_or_else(|e| e.into_inner());
+        if st.harness_error.is_some() {
+            return;
+        }
+        let detected = if !st.trailing_overflow && !st.trailing_seqs.is_empty() {
+            strip_antigravity_warning(&st.trailing_text)
+                .map(|text| (text.to_owned(), st.trailing_seqs.clone()))
+                .or_else(|| {
+                    let seq = st.last_chunk_seq?;
+                    let text = strip_antigravity_warning(&st.last_chunk_text)?;
+                    looks_like_antigravity_error(text).then(|| (text.to_owned(), vec![seq]))
+                })
+        } else {
+            st.last_chunk_seq.and_then(|seq| {
+                let text = strip_antigravity_warning(&st.last_chunk_text)?;
+                looks_like_antigravity_error(text).then(|| (text.to_owned(), vec![seq]))
+            })
+        };
+        let Some((text, chunk_seqs)) = detected else {
+            return;
+        };
+        st.harness_error = Some(json!({
+            "text": text,
+            "code": Value::Null,
+            "source": "antigravity",
+            "chunkSeqs": chunk_seqs,
+        }));
     }
 
     /// Whether a turn that failed with `error` did work (`SessionMeta::claude_unstored_work`):
@@ -339,14 +485,18 @@ impl Hub {
         session: &Session,
         error: Option<(&str, Value)>,
     ) -> serde_json::Map<String, Value> {
-        let st = session.stream.lock().unwrap();
+        let st = session.stream.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = serde_json::Map::new();
-        let (text, code, source) = match (error, &st.harness_error) {
-            (Some((t, c)), _) => (t.to_owned(), c, "agent"),
+        let (text, code, source, explicit_chunks) = match (error, &st.harness_error) {
+            (Some((t, c)), _) => (t.to_owned(), c, "agent", None),
             (None, Some(h)) => (
                 h.get("text").and_then(Value::as_str).unwrap_or("").to_owned(),
                 h.get("code").cloned().unwrap_or(Value::Null),
-                "codex",
+                h.get("source").and_then(Value::as_str).unwrap_or("codex"),
+                h.get("chunkSeqs")
+                    .and_then(Value::as_array)
+                    .filter(|seqs| !seqs.is_empty())
+                    .cloned(),
             ),
             (None, None) => return out,
         };
@@ -357,48 +507,19 @@ impl Hub {
         out.insert("errorText".into(), Value::String(text));
         out.insert("errorCode".into(), code);
         out.insert("errorSource".into(), Value::String(source.into()));
-        if streamed {
+        if let Some(seqs) = explicit_chunks {
+            out.insert("errorChunkSeqs".into(), Value::Array(seqs));
+        } else if streamed {
             out.insert("errorChunkSeqs".into(), json!(st.trailing_seqs));
         }
         out
     }
 }
 
-#[cfg(test)]
-mod reply_segment_tests {
-    use super::StreamState;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stream_reply_segment_tests.rs"]
+mod reply_segment_tests;
 
-    /// Text between turns never takes an id an earlier run of such text had, however many turns
-    /// come between them (cmux#48659: `-.<boot>.1` named two replies an hour apart).
-    #[test]
-    fn replies_with_no_turn_never_reuse_a_segment() {
-        let mut st = StreamState::default();
-        let first = st.reply_segment_for(None, Some("msg_a"), "b");
-        assert_eq!(first, "-.b.1");
-        assert_eq!(
-            st.reply_segment_for(None, Some("msg_a"), "b"),
-            first,
-            "one message, one segment"
-        );
-        assert_eq!(st.reply_segment_for(Some("t1"), Some("msg_b"), "b"), "t1.b.1");
-        assert_eq!(st.reply_segment_for(Some("t1"), Some("msg_c"), "b"), "t1.b.2");
-        let later = st.reply_segment_for(None, Some("msg_d"), "b");
-        assert_eq!(later, "-.b.2");
-        assert_ne!(later, first);
-        assert_eq!(
-            st.reply_segment_for(Some("t2"), Some("msg_e"), "b"),
-            "t2.b.1",
-            "a turn counts from 1"
-        );
-        assert_eq!(st.reply_segment_for(None, Some("msg_f"), "b"), "-.b.3");
-    }
-
-    /// A cut (`reply_segment` cleared) starts a new segment of the same message.
-    #[test]
-    fn a_cut_starts_a_new_segment_of_the_same_message() {
-        let mut st = StreamState::default();
-        assert_eq!(st.reply_segment_for(None, Some("msg_a"), "b"), "-.b.1");
-        st.reply_segment = None;
-        assert_eq!(st.reply_segment_for(None, Some("msg_a"), "b"), "-.b.2");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stream_antigravity_error_tests.rs"]
+mod antigravity_error_tests;

@@ -42,7 +42,7 @@ on:
         default: "3"
         type: string
       suites:
-        description: "What to run: fling, golden (the golden interactions), both, instant (Cmd-N/T/D/Shift-D key to frame, idle and loaded), or perf (cold and warm launch, browser tab memory at 1/10/20 tabs)"
+        description: "What to run: fling, golden (the golden interactions), both, instant (Cmd-N/T/D/Shift-D key to frame, idle and loaded), perf (cold and warm launch, browser tab memory at 1/10/20 tabs), or frames (golden.py's motion_frames alone: blank or late frames on Cmd-Shift-Enter, Cmd-P, Cmd-W)"
         required: false
         default: fling,golden
         type: string
@@ -55,12 +55,12 @@ concurrency:
   # One bench at a time: every run uses the same tag, socket and console session. A
   # golden-only run (a pull request's) has a tag and a group per ref, where a newer push
   # supersedes the older run and other branches' runs never cancel its build.
-  group: ${{ (inputs.suites == 'golden' || inputs.suites == 'instant' || inputs.suites == 'perf') && format('cmux-next-frame-pacing-{0}-{1}', inputs.suites, inputs.ref) || 'cmux-next-frame-pacing' }}
-  cancel-in-progress: ${{ inputs.suites == 'golden' || inputs.suites == 'instant' || inputs.suites == 'perf' }}
+  group: ${{ (inputs.suites == 'golden' || inputs.suites == 'instant' || inputs.suites == 'perf' || inputs.suites == 'frames') && format('cmux-next-frame-pacing-{0}-{1}', inputs.suites, inputs.ref) || 'cmux-next-frame-pacing' }}
+  cancel-in-progress: ${{ inputs.suites == 'golden' || inputs.suites == 'instant' || inputs.suites == 'perf' || inputs.suites == 'frames' }}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   SUITES: ${{ inputs.suites || 'fling,golden' }}
 
 jobs:
@@ -69,6 +69,53 @@ jobs:
     uses: ./.github/workflows/resolve-dispatch-ref.yml
     with:
       ref: ${{ inputs.ref || 'feat-cmux-next' }}
+
+  desktop-input-key:
+    needs: resolve-ref
+    if: needs.resolve-ref.outputs.sha != ''
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      files: ${{ steps.key.outputs.files }}
+      revision: ${{ needs.resolve-ref.outputs.sha }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.resolve-ref.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-cmux-tui-rust
+            .github/actions/runner-cargo-home
+            .github/golden-inputs.json
+            cmux-tui
+            # cargo loads every cmux-tui member; one links this by path (tests/test_ci_sparse_cargo_path_deps.py).
+            workers/cmux-vm/cli
+            # cmux-tui's bin crate links the Cloud app server (cmux-cloud) by path too.
+            first-party-apps/cloud/server
+            scripts
+            Cargo.toml
+            rust-toolchain.toml
+            .cargo
+            .gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Build cmux-shotdiff and compute the frame-pacing input key
+        id: key
+        working-directory: cmux-tui
+        env:
+          INPUT_REVISION: ${{ needs.resolve-ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
+          keyjson="$(target/release/cmux-shotdiff key --inputs "$GITHUB_WORKSPACE/.github/golden-inputs.json" \
+            --family desktop-frame-pacing --variant 120hz --rev "$INPUT_REVISION" --repo "$GITHUB_WORKSPACE")"
+          echo "key=$(jq -r .key <<<"$keyjson")" >> "$GITHUB_OUTPUT"
+          echo "files=$(jq -r .files <<<"$keyjson")" >> "$GITHUB_OUTPUT"
 
   gate:
     environment:
@@ -91,7 +138,7 @@ jobs:
           REF_INPUT: ${{ inputs.ref }}
         run: |
           tag=frame-pacing
-          if [ "$SUITES_INPUT" = golden ] || [ "$SUITES_INPUT" = instant ] || [ "$SUITES_INPUT" = perf ]; then
+          if [ "$SUITES_INPUT" = golden ] || [ "$SUITES_INPUT" = instant ] || [ "$SUITES_INPUT" = perf ] || [ "$SUITES_INPUT" = frames ]; then
             slug="$(printf '%s' "$REF_INPUT" | tr '[:upper:]' '[:lower:]' | sed -E -e 's/[^a-z0-9]+/-/g' | cut -c1-32 | sed -E -e 's/^-+//' -e 's/-+$//')"
             # The checksum keeps two refs that share a 32-character prefix on their own tags.
             sum="$(printf '%s' "$REF_INPUT" | cksum | cut -d' ' -f1)"
@@ -125,8 +172,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -137,8 +184,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
       - name: Run only while an owned Mac is free
@@ -200,9 +247,9 @@ jobs:
       backend_mode: local
 
   bench:
-    needs: [resolve-ref, gate, build]
+    needs: [resolve-ref, desktop-input-key, gate, build]
     if: needs.gate.outputs.run == 'true' && github.run_attempt <= 2
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.gate.outputs.runner || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || 'blacksmith-6vcpu-macos-26') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.gate.outputs.runner || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || 'macos-26') }} # ephemeral-required: bench_memory.py uses sudo, which fails on an owned mini
     # The GUI-token wait and bench step both fit in this job timeout.
     timeout-minutes: 45
     env:
@@ -211,6 +258,8 @@ jobs:
       # that produced it; the summary remains warning-only for now.
       CMUX_PERF_SOURCE_SHA: ${{ needs.resolve-ref.outputs.sha }}
       CMUX_PERF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CMUX_DESKTOP_FRAME_KEY: ${{ needs.desktop-input-key.outputs.key }}
+      CMUX_DESKTOP_FRAME_KEY_FILES: ${{ needs.desktop-input-key.outputs.files }}
     steps:
       # All suites share the GUI lock: fling still creates a virtual display in the
       # console session, so it must not overlap pixel-producing suites.
@@ -295,6 +344,28 @@ jobs:
           # The console user runs the bench and writes out/.
           chmod -R a+rwX "$work"
 
+      - name: Record the desktop frame-pacing input key
+        if: steps.gui.outputs.taken == 'true'
+        env:
+          INPUT_REVISION: ${{ needs.desktop-input-key.outputs.revision }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/frame-pacing"
+          jq -n \
+            --arg family desktop-frame-pacing \
+            --arg runtime macos \
+            --arg engine webkit \
+            --arg variant 120hz \
+            --arg key "$CMUX_DESKTOP_FRAME_KEY" \
+            --arg files "$CMUX_DESKTOP_FRAME_KEY_FILES" \
+            --arg revision "$INPUT_REVISION" \
+            '{schema:"cmux.desktop-input-key/v1", family:$family, runtime:$runtime,
+              engine:$engine, variant:$variant, key:$key, files:($files|tonumber), revision:$revision,
+              store:("desktop-frame-pacing-" + $runtime + "-" + $engine + "-" + $variant + "-" + $key)}' \
+            > "$work/out/input-key.json"
+          jq -r '"### Desktop frame-pacing input key\n\n- runtime: `" + .runtime + "`\n- engine: `" + .engine + "`\n- variant: `" + .variant + "`\n- key: `" + .key + "`\n- files: " + (.files|tostring)' \
+            "$work/out/input-key.json" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Fling bench at 120 Hz
         if: steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')
         continue-on-error: true
@@ -303,10 +374,14 @@ jobs:
           FLINGS: ${{ inputs.flings || '3' }}
         run: scripts/ci/frame-pacing/console-session.sh scripts/ci/frame-pacing/bench.sh "$RUNNER_TEMP/frame-pacing" "$FLINGS"
 
+      # `frames` (cmux-next-motion-frames.yml, a pull request touching a motion area) drives only
+      # golden.py's motion_frames: blank or late frames around Cmd-Shift-Enter, Cmd-P and Cmd-W.
       - name: Golden interactions at 120 Hz
-        if: steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'golden')
+        if: steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))
         continue-on-error: true
         timeout-minutes: 10
+        env:
+          GOLDEN_ONLY: ${{ !contains(env.SUITES, 'golden') && 'motion_frames' || '' }}
         run: scripts/ci/frame-pacing/console-session.sh scripts/ci/frame-pacing/golden.sh "$RUNNER_TEMP/frame-pacing"
 
       # Cmd-N, Cmd-T, Cmd-D, Cmd-Shift-D through the real key path: key to visible frame and to
@@ -378,7 +453,7 @@ jobs:
             --tabs 1,10,20 --urls real --settle 30 --measure 10 --out "$out/memory-tabs-real.json" || true
       # Warning only: exits 1 (an annotation and a red step) when an animation did not run.
       - name: Judge the golden interactions
-        if: always() && steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'golden')
+        if: always() && steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))
         continue-on-error: true
         run: python3 scripts/ci/frame-pacing/golden.py judge "$RUNNER_TEMP/frame-pacing/out/golden" >> "$GITHUB_STEP_SUMMARY"
 
@@ -414,7 +489,7 @@ jobs:
         with:
           name: frame-pacing-${{ github.run_id }}
           path: ${{ runner.temp }}/frame-pacing/out
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   # A gate skip prevents the bench job from starting, so keep a receipt for
   # that outcome too. This makes skipped nights distinguishable from missing
@@ -456,4 +531,4 @@ jobs:
         with:
           name: frame-pacing-${{ github.run_id }}
           path: ${{ runner.temp }}/frame-pacing/out
-          retention-days: 7
+          retention-days: 7  # retention-class: publish

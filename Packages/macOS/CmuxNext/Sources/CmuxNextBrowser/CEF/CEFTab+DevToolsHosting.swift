@@ -8,7 +8,17 @@ extension CEFTab {
     }
 
     public func setDevToolsFocused(_ focused: Bool) {
+        // In tree the tools' view takes the keys as cmux's window's first responder, which only a grant lets through.
+        if focused, let host = devToolsController.views?.host, host.inTree.isInTree {
+            host.inTree.grantFocus { devToolsController.setFocused(true) }
+            return
+        }
         devToolsController.setFocused(focused)
+    }
+
+    public func devToolsContains(view: NSView) -> Bool {
+        guard devTools.isOpen, let host = devToolsController.views?.host, host.inTree.isInTree else { return false }
+        return view.isDescendant(of: host)
     }
 
     public func devToolsContains(window: NSWindow) -> Bool {
@@ -105,6 +115,24 @@ extension CEFTab {
         guard host.visibleTab === self, host.hostView.superview === container else { return CEFHostView.outermost(occlusionRects + bars) }
         let frame = host.hostView.frame
         return CEFHostView.outermost(host.hostView.occlusionRects.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } + bars)
+    }
+
+    /// Whether the page's pixels show in the window's own layer tree now (``CEFLayerHosting/page``, detached or
+    /// attached): a layer clip over the pane cuts them. False while the page draws in its child window (hosting off,
+    /// refused, or not asked for yet).
+    public var pageDrawsInHostLayer: Bool {
+        host.visibleTab === self && host.hostView.superview === container && host.hostView.layerHosting.page != nil
+    }
+
+    /// Whether the page's frames reach its window where its host view is now: it is the shown tab, its host view is
+    /// in this tab's container in a window and lies inside that window, and a hosted page is attached
+    /// (``CEFLayerHosting/isDetached``: a page held out for its first frame, parked away or in a resize draws no frame
+    /// the window shows). The page reports its paint before this holds on a relaunch (2026-11-30).
+    public var pageDrawsInWindow: Bool {
+        let view = host.hostView
+        guard host.visibleTab === self, view.superview === container, view.window != nil, !view.isHiddenOrHasHiddenAncestor,
+              !CEFLayerHosting.liesOutsideWindow(view) else { return false }
+        return view.layerHosting.page == nil || !view.layerHosting.isDetached
     }
 
     /// The page window's clip, in window coordinates (`CEFHostView.pageClip`: the pane's rounded

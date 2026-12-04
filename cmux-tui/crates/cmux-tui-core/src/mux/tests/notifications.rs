@@ -63,8 +63,7 @@ fn cmux_next_notification_source_is_on_event_marker_and_snapshot_and_survives_re
     assert!(sources.contains(&serde_json::json!("terminal")), "{sources:?}");
     assert!(sources.contains(&serde_json::json!("cli")), "{sources:?}");
     drop(events);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open();
     let ledger = mux.resource_notifications(16);
@@ -75,8 +74,7 @@ fn cmux_next_notification_source_is_on_event_marker_and_snapshot_and_survives_re
         mux.terminal_notification(&terminal_id).map(|marker| marker.source),
         Some(NotificationSource::Terminal)
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -469,8 +467,7 @@ fn assert_held_agent_finish_retries(release_event: &str) {
     mux.apply_agent_hook_record(&release, 5).unwrap();
     assert_eq!(mux.resource_notifications(16).len(), 1, "a replay must not post twice");
     drop(connection);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1203,4 +1200,93 @@ fn agent_hook_block_keeps_its_own_alert_and_posts_no_second_blocked_notification
     .unwrap();
     let posted = posted_during(&mux, || mux.apply_agent_hook_record(&ingress, 1).unwrap());
     assert_eq!(posted, vec![("Claude needs approval".to_owned(), true)]);
+}
+
+#[test]
+fn antigravity_stop_waits_for_fully_idle_before_notifying_finished() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().unwrap();
+    let ingress = |event: &str, native: Value| {
+        crate::agent_hooks::agent_hook_journal_ingress(
+            "antigravity",
+            event,
+            Some(&terminal_id.to_string()),
+            native,
+        )
+        .unwrap()
+    };
+
+    let start = ingress(
+        "PreInvocation",
+        serde_json::json!({"conversationId": "conv-agy-1", "invocationNum": 1}),
+    );
+    assert_eq!(start.kind, "agent.turn.started");
+    assert_eq!(start.payload["normalized"]["agent_session_id"], serde_json::json!("conv-agy-1"));
+    mux.apply_agent_hook_record(&start, 1).unwrap();
+    assert_eq!(
+        mux.agent_records.lock().unwrap().get(&terminal_id).map(|record| record.state),
+        Some(AgentState::Working)
+    );
+
+    // Intermediate Stop while background tasks or subagents are still running.
+    let busy_payload = serde_json::json!({
+        "conversationId": "conv-agy-1",
+        "terminationReason": "NO_TOOL_CALL",
+        "fullyIdle": false,
+        "message": "Waiting on subagents"
+    });
+    assert_eq!(
+        crate::agent_hooks::agent_hook_live_reply("antigravity", "Stop", &busy_payload),
+        None
+    );
+    let busy_stop = ingress("Stop", busy_payload);
+    assert_eq!(busy_stop.kind, "agent.state.changed");
+    mux.apply_agent_hook_record(&busy_stop, 2).unwrap();
+    assert!(
+        mux.resource_notifications(16).is_empty(),
+        "Stop with fullyIdle=false must not notify finished"
+    );
+    assert_eq!(
+        mux.agent_records.lock().unwrap().get(&terminal_id).map(|record| record.state),
+        Some(AgentState::Working)
+    );
+
+    // Final Stop once all background work is done.
+    let idle_payload = serde_json::json!({
+        "conversationId": "conv-agy-1",
+        "terminationReason": "NO_TOOL_CALL",
+        "fullyIdle": true,
+        "message": "All done"
+    });
+    assert_eq!(
+        crate::agent_hooks::agent_hook_live_reply("antigravity", "Stop", &idle_payload).as_deref(),
+        Some("All done")
+    );
+    let idle_stop = ingress("Stop", idle_payload);
+    assert_eq!(idle_stop.kind, "agent.turn.completed");
+    mux.apply_agent_hook_record(&idle_stop, 3).unwrap();
+    let posted = mux.resource_notifications(16);
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].title, "Antigravity finished");
+    assert_eq!(
+        mux.agent_records.lock().unwrap().get(&terminal_id).map(|record| record.state),
+        Some(AgentState::Idle)
+    );
+}
+
+#[test]
+fn antigravity_stop_without_fully_idle_still_completes() {
+    let ingress = crate::agent_hooks::agent_hook_journal_ingress(
+        "antigravity",
+        "Stop",
+        None,
+        serde_json::json!({"conversationId": "conv-agy-legacy"}),
+    )
+    .unwrap();
+    assert_eq!(ingress.kind, "agent.turn.completed");
+    assert_eq!(
+        ingress.payload["normalized"]["agent_session_id"],
+        serde_json::json!("conv-agy-legacy")
+    );
 }

@@ -219,6 +219,19 @@ import PackageDescription
 // Since 2bd5d2503 and a84a1c7e4..5c01c7171 (release/cmux-vt-1.0.1-cell-bg): a
 // --no-ff merge of the two lines above, both changes in one pin.
 //
+// Since 5c01c7171..dc2b97454 (release/cmux-vt-1.0.1-cell-bg, fork PR #97):
+// Screen.setAttributes inlines the SGR decode (sgr.Parser.next); same
+// attributes, raw_parse +5-8%. No C API change.
+//
+// Since dc2b97454..eec9bac44 (release/cmux-vt-1.0.1-cell-bg, fork PRs #99 and
+// #100): a resize's deferred prompt clear moves the cursor both ways and
+// bash's redraw=last clears every row readline repaints (#99); and the
+// screen digest (#100): ghostty_surface_screen_digest, an output function,
+// gives the active screen, its grid, the cursor and one hash per active row
+// with no colors or cursor style, the same values as the daemon's
+// ghostty_terminal_screen_digest, so the mirror's drift probe (T7) compares
+// its screen with the daemon's idle digest.
+//
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin
 // a7c40619a or 3e9dfca98 (apple-v6 without the lib prefix on the macOS
@@ -242,8 +255,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "GhosttyNextKit",
-            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-5c01c7171dc2c00d486f231adda7fb5bf6e55c97-apple-v6/GhosttyNextKit.xcframework.zip",
-            checksum: "ead90aeb4d72cc0ac19226ff8ebaf6b0c70862b274d063d4f263ab10f99c686c"
+            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-eec9bac449738e2b0fe0f7bef2e6985bf5be11d2-apple-v6/GhosttyNextKit.xcframework.zip",
+            checksum: "c254eb28ebf5dcb7a9211bbd5730a60e5896dea91ffd61cb078848476d578e7c"
         ),
     ]
 )

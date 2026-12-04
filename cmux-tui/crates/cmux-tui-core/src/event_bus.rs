@@ -311,6 +311,7 @@ impl SurfaceSessionScope {
             | MuxEvent::FeedViewChanged { .. }
             | MuxEvent::FeedReportsChanged { .. }
             | MuxEvent::GitHubChanged { .. }
+            | MuxEvent::WindowRecordsChanged
             | MuxEvent::SettingsChanged(_)
             | MuxEvent::KeybindingsChanged(_)
             | MuxEvent::AgentSessionShareChanged { .. }
@@ -326,6 +327,7 @@ impl SurfaceSessionScope {
             | MuxEvent::TasksChanged(_)
             | MuxEvent::ComputerUseActivity(_)
             | MuxEvent::ComputerUsePreview(_)
+            | MuxEvent::SwapDone(_)
             | MuxEvent::ChatsChanged { .. }
             | MuxEvent::Empty => true,
         }

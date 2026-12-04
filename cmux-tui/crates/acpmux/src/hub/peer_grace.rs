@@ -126,7 +126,7 @@ impl Hub {
             };
             let work = tokio::select! {
                 notice = rx.recv() => match notice {
-                    Some((peer, generation, notice)) => Work::Notice(peer, generation, notice),
+                    Some((peer, generation, notice)) => Work::Notice(peer, generation, notice, Instant::now()),
                     None => break,
                 },
                 () = rearmed => continue,
@@ -186,10 +186,18 @@ impl Hub {
             let Work::Notice(peer, ..) = &work else { continue };
             let Some(shard) = shards.get(notice_shard(peer)) else { continue };
             // A full shard holds only the notices behind it here; the other shards keep going.
+            let work = match shard.try_send(work) {
+                Ok(()) => continue,
+                Err(mpsc::error::TrySendError::Closed(_)) => break,
+                Err(mpsc::error::TrySendError::Full(work)) => work,
+            };
+            // The loop waits on this one shard: `stages.dispatchBlocked` times it.
+            let blocked = Instant::now();
             tokio::select! {
                 sent = shard.send(work) => if sent.is_err() { break },
                 _ = stop.changed() => break,
             }
+            crate::gauges::peer_notices().stages.dispatch_blocked.record(blocked.elapsed());
         }
         // The workers stop on the same signal (or on their closed queue); the last cache save
         // waits for them, so no notice lands after it.
@@ -236,13 +244,18 @@ impl Hub {
         grace: Arc<Grace>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
+        // A queued notice that could not join a run of changed rows: applied next, alone.
+        let mut pending: Option<Work> = None;
         loop {
             if *stop.borrow() {
                 break;
             }
-            let work = tokio::select! {
-                work = rx.recv() => work,
-                _ = stop.changed() => break,
+            let work = match pending.take() {
+                Some(work) => Some(work),
+                None => tokio::select! {
+                    work = rx.recv() => work,
+                    _ = stop.changed() => break,
+                },
             };
             let Some(work) = work else { break };
             // A strong hub only while one item is applied: between items a shard holds none, as
@@ -253,17 +266,34 @@ impl Hub {
                     this.expire_peer_rows(&grace, peer, generation);
                     continue;
                 }
-                Work::Notice(peer, generation, notice) => (peer, generation, notice),
+                Work::Notice(peer, generation, notice, sent) => {
+                    crate::gauges::peer_notices().stages.shard_wait.record(sent.elapsed());
+                    (peer, generation, notice)
+                }
             };
             let started = Instant::now();
             let queued = rx.len() as u64;
-            let label = notice.label();
             if let Some(bytes) = notice.list_bytes() {
                 crate::gauges::peer_lists().taken(bytes);
             }
             let Some(current) = this.peer(&peer).filter(|p| p.generation == generation) else {
                 continue;
             };
+            let notice = match notice {
+                PeerNotice::WaitingList(number) => {
+                    let Some(rows) = current.take_waiting_list(number) else {
+                        continue;
+                    };
+                    PeerNotice::Sessions(rows)
+                }
+                other => other,
+            };
+            if matches!(notice, PeerNotice::SessionsPatch { .. })
+                && current.list_baseline_missing.load(Ordering::SeqCst)
+            {
+                continue;
+            }
+            let label = notice.label();
             let settles = matches!(
                 notice,
                 PeerNotice::Connected | PeerNotice::Disconnected(_) | PeerNotice::Restarting
@@ -321,9 +351,86 @@ impl Hub {
                     if matches!(notice, PeerNotice::Connected) {
                         this.restore_peer_journals(&peer, generation);
                     }
-                    this.apply_peer_notice(&peer, generation, notice);
-                    if warms {
-                        this.warm_peer_copies(&peer);
+                    let run_of = this.batchable_change(&peer, &notice).map(str::to_owned);
+                    if let Some(mux) = run_of {
+                        // Changed rows queued behind this one join it under one taking of the
+                        // rows writer lock (`peers/changes.rs`), in the order they came; the
+                        // first that cannot join goes next, alone. A session's change joins a
+                        // run that has one of its session only when both fold into one row
+                        // (`Hub::change_folds`, `apply_session_changes`).
+                        let folds = |n: &PeerNotice| match n {
+                            PeerNotice::SessionChanged { kind, .. } => Hub::change_folds(kind),
+                            _ => false,
+                        };
+                        let mut seen: HashMap<(String, String), (u64, bool)> =
+                            HashMap::from([((peer.clone(), mux), (generation, folds(&notice)))]);
+                        let mut run = vec![(peer.clone(), generation, notice)];
+                        let mut labels = Vec::new();
+                        while run.len() < super::peers::CHANGES_PER_HOLD {
+                            let Ok(next) = rx.try_recv() else { break };
+                            let joins = |p: &String, g: u64, n: &PeerNotice| {
+                                let current = this.peer(p).filter(|c| c.generation == g)?;
+                                let mux = this.batchable_change(p, n)?;
+                                let joins = match seen.get(&(p.clone(), mux.to_owned())) {
+                                    None => true,
+                                    Some(&(was, folded)) => was == g && folded && folds(n),
+                                };
+                                joins.then(|| (current, mux.to_owned()))
+                            };
+                            let joined = match &next {
+                                Work::Notice(p, g, n, _) => joins(p, *g, n),
+                                Work::Expire(..) => None,
+                            };
+                            match (next, joined) {
+                                (Work::Notice(p, g, n, sent), Some((current, mux))) => {
+                                    crate::gauges::peer_notices()
+                                        .stages
+                                        .shard_wait
+                                        .record(sent.elapsed());
+                                    {
+                                        let mut state = grace.lock();
+                                        let key = (p.clone(), g);
+                                        state.drops.remove(&key);
+                                        state.firing.remove(&key);
+                                    }
+                                    current.outage_ended.store(false, Ordering::SeqCst);
+                                    labels.push(n.label());
+                                    seen.insert((p.clone(), mux), (g, folds(&n)));
+                                    run.push((p, g, n));
+                                }
+                                (other, _) => {
+                                    pending = Some(other);
+                                    break;
+                                }
+                            }
+                        }
+                        let mut warm = vec![peer.clone()];
+                        let stages = &crate::gauges::peer_notices().stages;
+                        stages.ran(run.len());
+                        let changes = this.apply_session_changes(run);
+                        let announcing = Instant::now();
+                        for change in changes {
+                            if !warm.iter().any(|p| p == change.peer()) {
+                                warm.push(change.peer().to_owned());
+                            }
+                            this.session_change_announce(change);
+                        }
+                        stages.announce.record(announcing.elapsed());
+                        for p in &warm {
+                            this.warm_peer_copies(p);
+                        }
+                        stages.run.record(started.elapsed());
+                        // Each joined notice counted as applied, at the run's time.
+                        let micros =
+                            u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        for label in labels {
+                            crate::gauges::peer_notices().applied(label, micros, queued);
+                        }
+                    } else {
+                        this.apply_peer_notice(&peer, generation, notice);
+                        if warms {
+                            this.warm_peer_copies(&peer);
+                        }
                     }
                 }
             }
@@ -370,7 +477,8 @@ fn notice_shard(peer: &str) -> usize {
 }
 
 enum Work {
-    Notice(String, u64, PeerNotice),
+    /// A peer's notice, and when the notice loop handed it to its shard.
+    Notice(String, u64, PeerNotice, Instant),
     /// The timer found this instance's row deadline due (`Grace::firing`).
     Expire(String, u64),
 }

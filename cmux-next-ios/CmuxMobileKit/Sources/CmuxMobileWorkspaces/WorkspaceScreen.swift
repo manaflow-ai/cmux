@@ -3,7 +3,6 @@ import Foundation
 import CmuxSpinner
 import CmuxTabsKit
 import CmuxMobileDesign
-import CmuxMobileLinkFFI
 import CmuxMobileModel
 import CmuxMobileScreenSharing
 import SwiftUI
@@ -58,13 +57,15 @@ public struct WorkspaceScreen: View {
     @State private var holder = SourceHolder()
     private let makeSource: @MainActor () -> WorkspaceTabsSource
     @State private var showsGrid: Bool
-    /// The tab overview's columns at this page's width.
-    @State private var overviewColumnCount = 2
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Settings › Horizontal tabs: the top bar's paged strip of the active tab's pane.
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+    /// Developer switch `devswitch.tabs.quickSlide`: the strip's quick slide prototype.
+    @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -91,19 +92,16 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    private var tabsTheme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        theme.metrics.quickSlide = TabsKitQuickSlide(rawValue: quickSlide) ?? .off
+        return theme
+    }
+
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
-            .tabsKitTheme(.mobile)
-            // The overview shows as many columns as the page's width fits (Rust's
-            // `overview_columns`): two on a phone, more on an unfolded screen.
-            .environment(\.tabsKitOverviewColumns, overviewColumnCount)
-            .onGeometryChange(for: Int.self) { proxy in
-                Int(overviewColumns(width: Double(proxy.size.width)))
-            } action: { columns in
-                overviewColumnCount = columns
-                // Agent cards draw their pictures at the grid's card size.
-                if source.overviewColumns != columns { source.overviewColumns = columns }
-            }
+            .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {
@@ -123,9 +121,6 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            // Its own layer: the Workspaces bar (title, Macs online, Search) never
-            // draws over it through a swipe back (Leo, 2026-11-24).
-            .cmuxMobilePaneLayer()
             .background(InteractivePopEnabler())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
@@ -152,8 +147,7 @@ public struct WorkspaceScreen: View {
             // New Agent Chat With…: the Mac's agents and models.
             .sheet(isPresented: Binding(get: { source.choosingAgent }, set: { source.choosingAgent = $0 })) {
                 AgentChooser(load: { [source] in try await source.agentCatalog() },
-                             start: { [source] start in source.startAgentChat(start) },
-                             macID: source.workspace?.macID ?? "")
+                             start: { [source] start in source.startAgentChat(start) })
                     .presentationDetents([.medium, .large])
             }
             // + › Screen Sharing: the account's Macs; this workspace's Mac connects at once.
@@ -190,7 +184,8 @@ public struct WorkspaceScreen: View {
                 set: { shown in if !shown { source.renamingTab = nil } }
             )) {
                 TextField(renamePlaceholder, text: $renameText)
-                    // Names and prompts are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                    // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
+                    .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 Button("Cancel", role: .cancel) {}
                 Button("Rename") {
@@ -386,52 +381,38 @@ struct WorkspaceGridHeader: View {
     private let metrics = TabsKitTheme.mobile.metrics
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                source.exit()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: metrics.toolbarGlyph, weight: .medium))
-                    .foregroundStyle(theme.colors.label.color)
-                    .frame(width: metrics.overviewTopControl, height: metrics.overviewTopControl)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.cmuxPressGlass)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Workspaces")
-            // The title takes the room between Back and the filter: centered over the grid it ran
-            // under the filter ("2 of 3 t…" in the simulator's grid shot).
+        ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
-                // The Mac's name gives way first: the tab count says when panes are hidden.
-                HStack(spacing: 0) {
-                    Text(macName).truncationMode(.tail)
-                    Text(macName.isEmpty ? tabCount : " · \(tabCount)").layoutPriority(1)
-                }
-                .font(.footnote).foregroundStyle(theme.colors.label2.color)
+                Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            // The pane filter, beside TabsKit's More (drawn by the grid at the trailing edge).
-            PaneFilterControl(setting: source.paneFilter, result: source.paneFilterResult)
-            Color.clear.frame(width: metrics.overviewTopControl, height: 1)
+            .frame(maxWidth: 220)
+            HStack {
+                Button {
+                    source.exit()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: metrics.toolbarGlyph, weight: .medium))
+                        .foregroundStyle(theme.colors.label.color)
+                        .frame(width: metrics.overviewTopControl, height: metrics.overviewTopControl)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Workspaces")
+                Spacer()
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)
     }
 
-    private var macName: String {
+    private var macLine: String {
         guard let workspace = source.workspace else { return "" }
-        return source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
-    }
-
-    private var tabCount: String {
-        guard let workspace = source.workspace else { return "" }
+        let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
         let count = workspace.tabs.count
-        // Filtered: "3 of 7 tabs", so the hidden ones are never a surprise.
-        let shown = source.tabs.count
-        if shown < count { return "\(shown) of \(count) tabs" }
-        return count == 1 ? "1 tab" : "\(count) tabs"
+        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
 

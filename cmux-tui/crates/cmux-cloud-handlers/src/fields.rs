@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use cmux_cloud_disk::{self as disk, DiskReport, DiskState, DiskView, SegmentKind};
 
 use crate::Fields;
-use crate::args::{BootstrapKind, NewMachine, create_size};
+use crate::args::{BootstrapKind, NewMachine, create_size, size_note};
 use crate::time;
 
 fn object(value: Value) -> Fields {
@@ -121,6 +121,11 @@ pub fn new_machine(request: &NewMachine, machine: Option<&Machine>) -> Fields {
     }
     if let Some(memory) = machine.and_then(|m| m.memory_mb).or(asked.map(|(.., memory)| memory)) {
         fields.insert("memory_mb".into(), json!(memory));
+    }
+    // From the size itself, so a request the app read back (no `size_note`) still says it.
+    let note = request.size_note.clone().or_else(|| request.size.as_deref().and_then(size_note));
+    if let Some(note) = note {
+        fields.insert("size_note".into(), json!(note));
     }
     if let Some(machine) = machine {
         fields.insert("persistent".into(), json!(machine.idle_pause_minutes == Some(0)));
@@ -533,6 +538,9 @@ pub struct Listed {
     pub machine_id: String,
     pub title: String,
     pub status: String,
+    /// Whether the app's link to the machine's daemon holds now (CloudMachineSession `linkHeld`): a running machine
+    /// that is linked is coming up, one that is not may be the 11-17 hang (running, never on the relay).
+    pub linked: Option<bool>,
     pub created_by: Option<String>,
     /// Unix seconds.
     pub created_at: Option<f64>,
@@ -540,7 +548,13 @@ pub struct Listed {
     pub last_api_activity_at: Option<f64>,
     /// When it last started running, unix seconds; none while paused.
     pub running_since: Option<f64>,
+    /// When the provider reported it running (its record's `running_since`), unix seconds: the row's
+    /// `running_since_ms`, and nothing else's input.
+    pub provider_running_since: Option<f64>,
     pub failure: Option<Failure>,
+    /// A create the server is still retrying: its last provider error (`message` is the shown
+    /// text, naming the failed tries); none once it binds or fails.
+    pub pending_error: Option<Failure>,
     /// The machine's disk size (its record's `size.disk_mb`) and the guest's
     /// last report of it, MiB: the row's `disk` bar. All optional: a row
     /// without them has no `disk`, one with the size alone the size alone.
@@ -611,8 +625,23 @@ pub fn machine_list(list: &MachineList) -> Fields {
                     "last_active_at": m.last_active_at().map(time::iso8601),
                     "error": m.failure.as_ref().map(|f| json!({"code": f.code, "message": f.message})),
                 });
-                if let Some(disk) = m.disk().and_then(|view| serde_json::to_value(view).ok()) {
-                    row["disk"] = disk;
+                if let Some(obj) = row.as_object_mut() {
+                    if let Some(linked) = m.linked {
+                        obj.insert("linked".into(), json!(linked));
+                    }
+                    // When the provider said it runs, epoch ms: a record that exists is not yet a machine that
+                    // runs, and a start's stages tell the two apart (`cmux chat --timings`, start_stages.rs).
+                    if let Some(since) =
+                        m.provider_running_since.filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                    {
+                        obj.insert("running_since_ms".into(), json!((since * 1000.0).round() as u64));
+                    }
+                    if let Some(f) = &m.pending_error {
+                        obj.insert("pending_error".into(), json!({"code": f.code, "message": f.message}));
+                    }
+                    if let Some(disk) = m.disk().and_then(|view| serde_json::to_value(view).ok()) {
+                        obj.insert("disk".into(), disk);
+                    }
                 }
                 row
             })

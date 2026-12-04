@@ -132,3 +132,29 @@ test("a nested child waiting for a question remains discoverable before its indi
     "waiting",
   ]);
 });
+
+// The home's inbox lists a chat by acpmux's `indicator` (cx-zlox), as the Mac tab strip and sidebar
+// read it: a question on a running agent (`input`) is listed, one on a peer that went unreachable
+// (`lost`: nobody can answer it now) is not, though it still counts a pending permission. This was
+// the browser test agent-pane-status-marks.test.ts until #50569 took the home lists off the plain
+// new chat (the builder screen went to the opt-in send-parity look); the rule is the model's.
+test("the inbox lists a chat waiting on input, never one whose machine is lost", () => {
+  const open = session({ sessionId: "open", title: "New chat", status: "idle", turnCount: 0 });
+  const asking = session({
+    sessionId: "asking",
+    title: "Asks a question",
+    status: "waiting",
+    pendingPermissions: 1,
+    indicator: "input",
+  });
+  const stranded = session({
+    sessionId: "stranded",
+    title: "Stranded on a peer",
+    status: "unreachable",
+    peer: "build-box",
+    pendingPermissions: 1,
+    indicator: "lost",
+  });
+  const { waiting } = homeLists([open, asking, stranded], open.sessionId);
+  expect(waiting.map(({ sessionId }) => sessionId)).toEqual(["asking"]);
+});

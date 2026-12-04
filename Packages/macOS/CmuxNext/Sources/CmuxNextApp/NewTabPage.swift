@@ -36,6 +36,8 @@ struct NewTabPageHandler {
     var action: (String, String) -> Void = { _, _ in }
     /// `(page tab)`: asked at the make of the page's view, after its tab's key: it asks for the palette's actions (a page with no view takes no kept list) and gives the bar's lists of now; nil keeps the page's own.
     var listsAtViewMake: (String) -> NewTabPlaces.Lists? = { _ in nil }
+    /// `(page tab)`: supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
+    var toolbarMenu: (String) -> AgentPaneNewTabToolbarMenuContext? = { _ in nil }
 }
 
 enum NewTabPage {
@@ -56,8 +58,8 @@ enum NewTabPage {
     /// and recent pages, newest first.
     static func omnibar(_ services: AppServices, excluding selectedID: String?, paletteActions: Bool = true) -> AgentPaneOmnibar {
         let (tabs, workspaces, folders) = places(services, excluding: selectedID)
-        let history = services.cache.history(for: .default).entries.prefix(AgentPaneOmnibar.maximumEntries).map { AgentPaneOmnibar.Page(url: $0.url.absoluteString, title: $0.title, icon: AppServices.dataURL(services.siteFavicon($0.url, profile: .default))) }
-        let bookmarks = services.bookmarks.tree(BrowserProfileRecord.defaultID).bookmarks.prefix(AgentPaneOmnibar.maximumEntries).compactMap { b in b.url.map { AgentPaneOmnibar.Page(url: $0.absoluteString, title: b.displayTitle, icon: AppServices.dataURL(services.bookmarks.favicon(of: b, profile: BrowserProfileRecord.defaultID, fetching: true))) } }
+        let history = services.cache.history(for: .default).entries.prefix(AgentPaneOmnibar.maximumEntries).map { AgentPaneOmnibar.Page(url: $0.url.absoluteString, title: $0.title, icon: services.faviconURL(services.siteFavicon($0.url, profile: .default))) }
+        let bookmarks = services.bookmarks.tree(BrowserProfileRecord.defaultID).bookmarks.prefix(AgentPaneOmnibar.maximumEntries).compactMap { b in b.url.map { AgentPaneOmnibar.Page(url: $0.absoluteString, title: b.displayTitle, icon: services.faviconURL(services.bookmarks.favicon(of: b, profile: BrowserProfileRecord.defaultID, fetching: true))) } }
         let commands = services.history.commands.entries().prefix(AgentPaneOmnibar.maximumEntries).compactMap(\.title)
         // Every Commands palette (Cmd-Shift-P) action, from the palette's own rows (one source).
         let actions = paletteActions ? Self.paletteActions(services) : []
@@ -89,7 +91,7 @@ enum NewTabPage {
         return services.newTabPlaces.places(current: current, excluding: selectedID, limit: limit, icon: { machine, id in
             // The row's own machine, also while its feature is off: the walk gave each listed row its own tab's icon.
             let tab = machine.flatMap { services.machines.anyDaemon(machine: $0) }?.store.tab(idOrResource: id)
-            return tab.flatMap { services.tabFavicon($0) }.flatMap { image in services.newTabPlaces.icon(image) { AppServices.dataURL(image) } }
+            return tab.flatMap { services.tabFavicon($0) }.flatMap { image in services.newTabPlaces.icon(image) { services.faviconURL(image) } }
         }, walk: { services.machines.allWorkspaces.map { workspace, daemon in services.newTabPlaces.mapped(workspace, machine: daemon.machineID) } })
     }
 
@@ -157,7 +159,7 @@ enum NewTabPage {
         NewTabPageHandler(
             open: open,
             typeAhead: { [weak services] key, text in services?.newTabTypeAhead.update(key, text: text) },
-            remember: { [weak services] pick in services?.newTabChoices.remember(pick) },
+            remember: { [weak services] pick in services?.newTabChoices.remember(pick); services?.newTabSpares.choicesDidChange() },
             edit: { [weak services] edit in if let services { self.edit(edit, services: services) } },
             jump: { [weak services] target, id in if let services { jump(target, id: id, services: services) } },
             editShortcut: { [weak services] kind in if let services { editShortcut(kind, services: services) } },
@@ -182,6 +184,14 @@ enum NewTabPage {
                 fillPaletteActions(services)
                 guard services.newTabPlaces.rows != nil else { return nil }
                 return NewTabPage.places(services, excluding: key, current: services.workspaceID(ofTab: key))
+            },
+            toolbarMenu: { [weak services] key in
+                services.map { s in
+                    AgentPaneNewTabToolbarMenuContext(tabKey: key, registry: s.registry,
+                        profileMenu: { BrowserToolbarHandlers.profileMenu(forTab: key, services: s, profileSwitchAction: "browserProfile.newTab") },
+                        extensions: { s.cache.cef.extensionStore(for: s.cache.tabModel(key).map { s.browserProfiles.engineProfile(for: $0, incognito: false) } ?? .default)?.extensions.filter(\.isEnabled).map { ($0.id, $0.name) } ?? [] },
+                        showInToolbar: { let pin = BrowserToolbarButtonsSetting.menuToggle(s.settings); return BrowserToolbarButtonsView.showInToolbarItem(pinned: s.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback, enabled: pin.enabled) { [weak r = s.registry] in BrowserToolbarHandlers.runToolbarPin($0.rawValue, registry: r, fallback: pin.toggle) } })
+                }
             }
         )
     }
@@ -195,12 +205,11 @@ enum NewTabPage {
         switch target {
         case .tab: services.palette.model.recordUse("tab:\(id)")
         case .workspace: services.palette.model.recordUse("workspace:\(id)")
-        case .here, .closed: break
+        case .closed: break
         }
         switch target {
         case .tab: PaletteSourcesBridge.TabSource(services: services).selectTab(id: id)
         case .workspace: PaletteSourcesBridge.WorkspaceSource(services: services).selectWorkspace(id: id)
-        case .here: break // only a split's page lists tabs to move (NewTabPage.split)
         case .closed: NewTabClosed.reopen(id, services: services)
         }
     }
@@ -231,9 +240,9 @@ extension PaneController {
         NewTabPage.open(in: self, seed: seed, reusingShown: reusingShown, then: then)
     }
 
-    /// Focus Location Bar: a browser tab's address bar; on a New Tab page its own (React) field; in a
-    /// chat dock beside a browser that browser's address bar; in an agent chat its composer; anywhere else a new New Tab page, whose field takes the keyboard
-    /// (cx-e2aa; Lawrence 2026-10-10: the New Tab page is React only, no native omnibar row). ⌃L
+    /// Focus Location Bar: a browser tab's address bar; on a New Tab page the browser's omnibar row over it
+    /// (`NewTabOmnibarRow`); in a chat dock beside a browser that browser's address bar; in an agent chat its composer;
+    /// anywhere else a new New Tab page, whose field takes the keyboard (cx-e2aa). ⌃L
     /// stays the terminal's (clear screen).
     func focusLocation(_ invocation: ActionInvocation) {
         if case .browser = currentContent {

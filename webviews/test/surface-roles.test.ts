@@ -9,7 +9,11 @@ const surface = read("../src/ui/surface/surface.css");
 const FIELDS = ["material", "fill", "stroke", "radius", "elevation", "pad", "gap", "title-font", "body-font", "enter"];
 
 test("every role defines every --surface-<role>-* variable, as a reference", () => {
-  expect(roles.roles.length).toBe(10);
+  // The schema is the one list of roles: a role added there (11 since #53765, Floating prompts) is checked here
+  // without a count to keep in step. A non-empty, duplicate-free list still guards an emptied or doubled schema.
+  const names = roles.roles.map((role) => role.name);
+  expect(names.length).toBeGreaterThan(0);
+  expect(new Set(names).size).toBe(names.length);
   for (const role of roles.roles) {
     for (const field of FIELDS) {
       const match = glass.match(new RegExp(`--surface-${role.name}-${field}:\\s*([^;]+);`));

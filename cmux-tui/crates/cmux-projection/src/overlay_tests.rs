@@ -1,15 +1,53 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+use super::bulk::tests::bulk_options;
 use super::errno::ENOSPC;
 use super::*;
 use crate::lower::ExtendError;
 use crate::manifest::Item;
+use crate::whiteouts::{WHITEOUTS_COMPACT_SLACK, append_entry, whiteouts_due};
 
 fn me() -> Who {
     // SAFETY: getuid and getgid have no preconditions.
     unsafe { Who { uid: libc::getuid(), gid: libc::getgid() } }
+}
+
+#[test]
+fn a_directory_replacement_excludes_a_second_attempt_until_it_finishes() {
+    let gate = MutationGate::new();
+    let replacing = gate.replace_pristine().unwrap();
+    assert_eq!(gate.replace_pristine().err(), Some(libc::EBUSY));
+    drop(replacing);
+    let retry = gate.replace_pristine().unwrap();
+    retry.replacement_committed();
+    drop(retry);
+    assert_eq!(gate.replace_pristine().err(), Some(libc::EBUSY));
+}
+
+#[test]
+fn sealing_during_a_directory_replacement_has_a_bounded_wait() {
+    let gate = Arc::new(MutationGate::new());
+    let replacing = gate.replace_pristine().unwrap();
+    let (answered, answer) = std::sync::mpsc::channel();
+    let sealing = gate.clone();
+    let sealer = std::thread::spawn(move || {
+        let started = Instant::now();
+        let drained = sealing.seal(Duration::from_millis(20));
+        answered.send((drained, started.elapsed())).unwrap();
+    });
+    let late_gate = gate.clone();
+    let late = std::thread::spawn(move || late_gate.enter().map(|_| ()));
+    let result = answer.recv_timeout(Duration::from_secs(1));
+    // Release even on a failed assertion so the regression cannot strand test threads.
+    drop(replacing);
+    sealer.join().unwrap();
+    let (drained, elapsed) = result.unwrap();
+    assert!(!drained);
+    assert!(elapsed < Duration::from_secs(1), "seal took {elapsed:?}");
+    assert_eq!(late.join().unwrap(), Err(libc::EROFS));
+    assert!(gate.seal(Duration::ZERO));
 }
 
 /// Serves bytes by entry from memory and counts every call.
@@ -18,7 +56,7 @@ pub(crate) struct Fake {
     pub bytes: HashMap<u32, Vec<u8>>,
     pub calls: AtomicUsize,
     pub batches: Mutex<Vec<Vec<u32>>>,
-    pub away: bool,
+    pub away: AtomicBool,
     /// Reads at or past this offset fail (a link that drops in the middle of a big file).
     pub fail_from: Option<u64>,
 }
@@ -26,7 +64,7 @@ pub(crate) struct Fake {
 impl Fetch for Fake {
     fn read(&self, entry: u32, offset: u64, len: u32) -> Result<Vec<u8>, FetchError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        if self.away {
+        if self.away.load(Ordering::Relaxed) {
             return Err(FetchError::Away);
         }
         if self.fail_from.is_some_and(|from| offset >= from) {
@@ -44,7 +82,7 @@ impl Fetch for Fake {
         entries
             .iter()
             .map(|entry| {
-                if self.away {
+                if self.away.load(Ordering::Relaxed) {
                     Err(FetchError::Away)
                 } else {
                     self.bytes.get(entry).cloned().ok_or(FetchError::Failed)
@@ -54,6 +92,8 @@ impl Fetch for Fake {
     }
 }
 
+/// The most files one readahead batch asks for, by default.
+const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 const BIG: u64 = 9 * 1024 * 1024;
 
 fn big_bytes() -> Vec<u8> {
@@ -90,7 +130,7 @@ fn setup(away: bool) -> (tempfile::TempDir, Arc<Manifest>, Arc<Fake>) {
         link: Some("README.md".into()),
     });
     let manifest = Arc::new(Manifest::build(1, items).unwrap());
-    let mut fake = Fake { away, ..Fake::default() };
+    let mut fake = Fake { away: AtomicBool::new(away), ..Fake::default() };
     for (path, bytes) in files {
         fake.bytes.insert(manifest.resolve(path).unwrap(), bytes);
     }
@@ -252,6 +292,18 @@ fn reads_while_the_mac_is_away_make_one_report_naming_them() {
 }
 
 #[test]
+fn a_cached_read_survives_the_mac_going_away() {
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake);
+    let readme = path_ino(&overlay, "README.md");
+    assert_eq!(overlay.read(readme, 0, 10).unwrap(), b"readme");
+    fake.away.store(true, Ordering::Relaxed);
+    assert_eq!(overlay.read(readme, 0, 10).unwrap(), b"readme");
+    assert!(overlay.stats().cache_hits >= 1);
+    assert_eq!(overlay.read(path_ino(&overlay, "big.bin"), 0, 10), Err(112));
+}
+
+#[test]
 fn a_file_made_read_only_is_still_written_through_its_create() {
     // git makes each loose object 0444 and writes it through the descriptor create returned.
     let (state, manifest, fake) = setup(false);
@@ -382,9 +434,9 @@ fn whiteouts_are_appended_and_a_torn_last_line_is_ignored() {
     overlay.unlink(src, "b.rs").unwrap();
     let file = state.path().join("whiteouts");
     assert_eq!(fs::read_to_string(&file).unwrap(), "src/a.rs\0src/b.rs\0");
-    // Making one again takes it out: the file is rewritten from what is left.
+    // Making one again takes it out: one tombstone appended, not the file written again.
     overlay.create(src, "a.rs", 0o644, me()).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), "src/b.rs\0");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "src/a.rs\0src/b.rs\0/src/a.rs\0");
     drop(overlay);
     // A crash inside an append left half an entry: it is not a whiteout (it would hide `src`).
     fs::write(&file, "src/b.rs\0sr").unwrap();
@@ -405,6 +457,124 @@ fn whiteouts_are_appended_and_a_torn_last_line_is_ignored() {
     let overlay = open(state.path(), &manifest, &fake);
     assert_eq!(overlay.whiteouts(), ["src/b.rs", "src/c.rs"]);
     assert_eq!(fs::read_to_string(&file).unwrap(), "src/b.rs\0src/c.rs\0");
+}
+
+/// Bytes written to the whiteouts file across `ops`: an append counts its growth, a rewrite (a
+/// new inode, the temp file renamed over it) counts the whole new file.
+fn whiteouts_bytes_written(file: &Path, mut ops: impl FnMut()) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    let seen = |file: &Path| fs::metadata(file).map(|meta| (meta.ino(), meta.len())).ok();
+    let before = seen(file);
+    ops();
+    let after = seen(file);
+    match (before, after) {
+        (Some((ino, len)), Some((now, grown))) if ino == now => grown.saturating_sub(len),
+        (_, Some((_, len))) => len,
+        _ => 0,
+    }
+}
+
+#[test]
+fn deleting_and_remaking_many_lower_files_writes_bytes_linear_in_them() {
+    // A checkout over a projection deletes every file it changes, then makes each again: before,
+    // each remake wrote every whiteout so far again (2,000 files: 26 MB for 52 KB of names).
+    const FILES: usize = 2_000;
+    let paths: Vec<String> = (0..FILES).map(|n| format!("src/f{n:04}.rs")).collect();
+    let items = paths
+        .iter()
+        .map(|path| Item {
+            path: path.clone(),
+            kind: Kind::File,
+            mode: 0o644,
+            size: 1,
+            mtime_ns: 1,
+            link: None,
+        })
+        .collect();
+    let manifest = Arc::new(Manifest::build(1, items).unwrap());
+    let fake = Arc::new(Fake::default());
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("whiteouts");
+    let overlay = open(state.path(), &manifest, &fake);
+    let src = path_ino(&overlay, "src");
+    let names_bytes: u64 = paths.iter().map(|path| path.len() as u64 + 1).sum();
+    let mut written = 0;
+    for path in &paths {
+        let name = path.rsplit('/').next().unwrap();
+        written += whiteouts_bytes_written(&file, || overlay.unlink(src, name).unwrap());
+    }
+    assert_eq!(written, names_bytes, "each delete is its one entry");
+    for path in &paths {
+        let name = path.rsplit('/').next().unwrap();
+        written += whiteouts_bytes_written(&file, || {
+            overlay.create(src, name, 0o644, me()).unwrap();
+        });
+    }
+    eprintln!("whiteouts bytes written: {written} for {names_bytes} bytes of names");
+    // Deletes, tombstones (a byte longer each) and the compactions the log's growth asks for.
+    assert!(written <= 4 * names_bytes + 2 * FILES as u64, "{written} bytes for {names_bytes}");
+    assert!(overlay.whiteouts().is_empty());
+    assert!(fs::metadata(&file).unwrap().len() < names_bytes, "the log was compacted");
+    drop(overlay);
+    let overlay = open(state.path(), &manifest, &fake);
+    assert!(overlay.whiteouts().is_empty());
+    assert_eq!(names(&overlay, path_ino(&overlay, "src")).len(), FILES);
+}
+
+#[test]
+fn a_tombstone_reads_back_and_a_torn_one_leaves_the_path_deleted() {
+    let (state, manifest, fake) = setup(false);
+    let file = state.path().join("whiteouts");
+    let overlay = open(state.path(), &manifest, &fake);
+    let src = path_ino(&overlay, "src");
+    overlay.unlink(src, "a.rs").unwrap();
+    overlay.unlink(src, "b.rs").unwrap();
+    overlay.create(src, "a.rs", 0o644, me()).unwrap();
+    overlay.unlink(src, "a.rs").unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "src/a.rs\0src/b.rs\0/src/a.rs\0src/a.rs\0");
+    drop(overlay);
+    let overlay = open(state.path(), &manifest, &fake);
+    assert_eq!(overlay.whiteouts(), ["src/a.rs", "src/b.rs"]);
+    // A folder made again: its lower names stay hidden, then the tombstone, in one append.
+    let deep = path_ino(&overlay, "src/deep");
+    overlay.unlink(deep, "d.rs").unwrap();
+    let src = path_ino(&overlay, "src");
+    overlay.rmdir(src, "deep").unwrap();
+    overlay.mkdir(src, "deep", 0o755, me()).unwrap();
+    assert!(fs::read_to_string(&file).unwrap().ends_with("src/deep/d.rs\0src/deep\0/src/deep\0"));
+    drop(overlay);
+    let overlay = open(state.path(), &manifest, &fake);
+    assert!(names(&overlay, path_ino(&overlay, "src/deep")).is_empty());
+    assert_eq!(overlay.whiteouts(), ["src/a.rs", "src/b.rs", "src/deep/d.rs"]);
+    drop(overlay);
+    // A crash inside a tombstone's append: no tombstone, the path stays deleted.
+    let mut bytes = fs::read(&file).unwrap();
+    bytes.extend_from_slice(b"/src/b");
+    fs::write(&file, &bytes).unwrap();
+    let overlay = open(state.path(), &manifest, &fake);
+    assert_eq!(overlay.whiteouts(), ["src/a.rs", "src/b.rs", "src/deep/d.rs"]);
+    assert!(fs::read(&file).unwrap().ends_with(b"\0"), "the torn tail is cut at the open");
+}
+
+#[test]
+fn a_log_grown_past_its_live_paths_is_compacted_at_the_open() {
+    let (state, manifest, fake) = setup(false);
+    let file = state.path().join("whiteouts");
+    let mut log = b"src/b.rs\0".to_vec();
+    for _ in 0..WHITEOUTS_COMPACT_SLACK {
+        log.extend_from_slice(b"src/a.rs\0/src/a.rs\0");
+    }
+    fs::write(&file, &log).unwrap();
+    let (live, logged, rewrite) = parse_whiteouts(&log);
+    assert_eq!((live.len(), logged, rewrite), (1, 2 * WHITEOUTS_COMPACT_SLACK + 1, false));
+    assert!(whiteouts_due(logged, live.len()));
+    let overlay = open(state.path(), &manifest, &fake);
+    assert_eq!(overlay.whiteouts(), ["src/b.rs"]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "src/b.rs\0");
+    drop(overlay);
+    let overlay = open(state.path(), &manifest, &fake);
+    assert_eq!(overlay.whiteouts(), ["src/b.rs"]);
+    assert!(overlay.lookup(path_ino(&overlay, "src"), "a.rs").is_ok());
 }
 
 #[test]
@@ -1011,7 +1181,11 @@ fn a_pinned_folder_reads_with_the_mac_away_and_survives_the_cap() {
     drop(overlay);
 
     // A new daemon with the Mac away reads every pinned file from disk, and the pin is on record.
-    let away = Arc::new(Fake { away: true, bytes: fake.bytes.clone(), ..Fake::default() });
+    let away = Arc::new(Fake {
+        away: AtomicBool::new(true),
+        bytes: fake.bytes.clone(),
+        ..Fake::default()
+    });
     let overlay = open(state.path(), &manifest, &away).with_cache_max(4);
     assert_eq!(overlay.pins(), vec!["src".to_owned()]);
     assert_eq!(overlay.read(path_ino(&overlay, "src/deep/d.rs"), 0, 64).unwrap(), b"fn d() {}");
@@ -1558,8 +1732,9 @@ fn warm_with_the_mac_away_stops_at_the_first_absence_and_pins_nothing() {
 #[test]
 fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_nothing() {
     let (state, manifest, fake) = setup(false);
-    let overlay = open(state.path(), &manifest, &fake);
-    let options = bulk::BulkOptions { pause: Duration::ZERO, ..Default::default() };
+    let overlay = open(state.path(), &manifest, &fake).with_content_floor(0);
+    // One ask in flight: the asks go in the walk's order.
+    let options = bulk_options(1);
     let stop = AtomicBool::new(false);
     let report = overlay.bulk_copy(&options, &stop);
     assert!(report.complete && !report.full && !report.away, "{report:?}");
@@ -1571,6 +1746,9 @@ fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_not
     let flat: Vec<u32> = batches.concat();
     assert!(flat.windows(2).all(|pair| pair[0] < pair[1]));
     let asked = fake.calls.load(Ordering::Relaxed);
+    // The bytes went to the content store, not the cache: the agent's cached reads keep their room.
+    assert_eq!(overlay.cache_bytes(), 0);
+    assert!(overlay.content_bytes() > BIG, "{}", overlay.content_bytes());
     // Every read now comes off the disk.
     let big = path_ino(&overlay, "big.bin");
     assert_eq!(overlay.read(big, 0, 64).unwrap(), big_bytes()[..64]);
@@ -1584,10 +1762,50 @@ fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_not
 }
 
 #[test]
-fn bulk_copy_stops_short_of_the_cache_cap_and_evicts_nothing() {
+fn bulk_copy_with_asks_in_flight_fetches_every_file_once() {
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake).with_content_floor(0);
+    let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
+    assert!(report.complete && !report.full && !report.away, "{report:?}");
+    assert_eq!(report.files, 6);
+    let mut flat: Vec<u32> = fake.batches.lock().unwrap().concat();
+    flat.sort_unstable();
+    flat.dedup();
+    assert_eq!(flat.len(), 5, "no small file asked twice");
+    assert_eq!(report.bytes, overlay.content_bytes());
+}
+
+#[test]
+fn bulk_copy_stops_at_the_disk_floor_and_evicts_nothing() {
+    let (state, manifest, fake) = setup(false);
+    // A floor no disk has: no room at all.
+    let overlay = open(state.path(), &manifest, &fake).with_content_floor(u64::MAX);
+    let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
+    assert!(report.full && !report.complete && !report.capped, "{report:?}");
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 0, "nothing past the budget is asked");
+    assert_eq!((overlay.cache_evicted(), overlay.cache_bytes()), (0, 0));
+}
+
+/// The copy's ceiling holds it whatever room the disk has: it stops there, says so, and asks
+/// nothing past it.
+#[test]
+fn bulk_copy_stops_at_its_share_of_the_disk_and_says_so() {
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake).with_content_floor(0);
+    let options = bulk::BulkOptions { disk_ceiling: 0, ..bulk_options(4) };
+    let report = overlay.bulk_copy(&options, &AtomicBool::new(false));
+    assert!(report.full && report.capped && !report.complete, "{report:?}");
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 0, "nothing past the cap is asked");
+    // The disk's own room is no cap: the same copy without the ceiling completes.
+    let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
+    assert!(report.complete && !report.capped, "{report:?}");
+}
+
+#[test]
+fn bulk_copy_without_the_disk_stops_short_of_the_cache_cap_and_evicts_nothing() {
     let (state, manifest, fake) = setup(false);
     let overlay = open(state.path(), &manifest, &fake).with_cache_max(64);
-    let options = bulk::BulkOptions { pause: Duration::ZERO, ..Default::default() };
+    let options = bulk::BulkOptions { to_disk: false, ..bulk_options(4) };
     let report = overlay.bulk_copy(&options, &AtomicBool::new(false));
     assert!(report.full && !report.complete, "{report:?}");
     assert_eq!(overlay.cache_evicted(), 0);
@@ -1598,7 +1816,7 @@ fn bulk_copy_stops_short_of_the_cache_cap_and_evicts_nothing() {
 fn bulk_copy_stops_when_the_mac_is_away_and_when_told_to() {
     let (state, manifest, fake) = setup(true);
     let overlay = open(state.path(), &manifest, &fake);
-    let options = bulk::BulkOptions { pause: Duration::ZERO, ..Default::default() };
+    let options = bulk_options(4);
     let report = overlay.bulk_copy(&options, &AtomicBool::new(false));
     assert!(report.away && !report.complete, "{report:?}");
     let (state, manifest, fake) = setup(false);
@@ -1606,4 +1824,110 @@ fn bulk_copy_stops_when_the_mac_is_away_and_when_told_to() {
     let report = overlay.bulk_copy(&options, &AtomicBool::new(true));
     assert_eq!(report, bulk::BulkReport::default());
     assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
+}
+
+/// The sync status reads a `.gitignore` this machine holds and counts what it ignores apart:
+/// not in the full sync, in `ignored_bytes`, unless the chat names it. One not held yet is never
+/// fetched for the status, so its folder counts in full until it arrives.
+#[test]
+fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
+    let files: [(&str, &[u8]); 6] = [
+        (".gitignore", b"dist/\n*.log\n!keep.log\n"),
+        ("src/a.rs", b"fn a() {}"),
+        ("dist/app.js", b"0123456789"),
+        ("x.log", b"logloglog"),
+        ("keep.log", b"kept"),
+        ("sub/.gitignore", b"out.txt\n"),
+    ];
+    let mut items: Vec<Item> = files
+        .iter()
+        .map(|(path, bytes)| Item {
+            path: (*path).into(),
+            kind: Kind::File,
+            mode: 0o644,
+            size: bytes.len() as u64,
+            mtime_ns: 1,
+            link: None,
+        })
+        .collect();
+    items.push(Item {
+        path: "sub/out.txt".into(),
+        kind: Kind::File,
+        mode: 0o644,
+        size: 7,
+        mtime_ns: 1,
+        link: None,
+    });
+    let manifest = Arc::new(Manifest::build(1, items).unwrap());
+    let mut fake = Fake::default();
+    for (path, bytes) in files {
+        fake.bytes.insert(manifest.resolve(path).unwrap(), bytes.to_vec());
+    }
+    fake.bytes.insert(manifest.resolve("sub/out.txt").unwrap(), b"outout!".to_vec());
+    let fake = Arc::new(fake);
+    let state = tempfile::tempdir().unwrap();
+    let overlay = open(state.path(), &manifest, &fake);
+
+    // Nothing held: no .gitignore is read, every file counts, and the status fetched nothing.
+    let calls = fake.calls.load(Ordering::Relaxed);
+    let status = overlay.sync_status(&[]);
+    assert_eq!(fake.calls.load(Ordering::Relaxed), calls);
+    assert_eq!(status.ignored_bytes, 0);
+    assert_eq!(status.full.files, 7);
+
+    // Both .gitignores here: dist/, x.log and sub/out.txt are ignored; keep.log is let back in.
+    for path in [".gitignore", "sub/.gitignore"] {
+        overlay.read(path_ino(&overlay, path), 0, 4096).unwrap();
+    }
+    let status = overlay.sync_status(&[]);
+    assert_eq!(status.ignored_bytes, 10 + 9 + 7);
+    assert_eq!(status.full.files, 4); // the two .gitignores, src/a.rs, keep.log
+
+    // A path the chat names is waited for, ignored or not.
+    let status = overlay.sync_status(&["x.log".into()]);
+    assert_eq!((status.working_set.files, status.working_set.bytes), (1, 9));
+    assert_eq!(status.ignored_bytes, 26);
+}
+
+#[test]
+fn a_folder_made_over_a_deleted_lower_file_moves_like_any_new_folder() {
+    // Found by tests/overlay_stress.rs: mkdir of a name the Mac has as a file clears its
+    // whiteout, so the manifest's file showed through `lower()` and the move answered EXDEV.
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake);
+    let root = overlay.root();
+    overlay.unlink(root, "README.md").unwrap();
+    overlay.mkdir(root, "README.md", 0o755, me()).unwrap();
+    overlay.rename(root, "README.md", root, "docs", 0).unwrap();
+    assert_eq!(overlay.lookup(root, "README.md"), Err(ENOENT));
+    assert_eq!(overlay.lookup(root, "docs").unwrap().kind, Type::Dir);
+    // And back over a deleted lower file, then an exchange with another new folder.
+    overlay.unlink(root, "big.bin").unwrap();
+    overlay.rename(root, "docs", root, "big.bin", 0).unwrap();
+    overlay.mkdir(root, "other", 0o755, me()).unwrap();
+    overlay.rename(root, "big.bin", root, "other", RENAME_EXCHANGE).unwrap();
+}
+
+#[test]
+fn a_new_file_never_inherits_the_number_of_a_deleted_one_whose_disk_number_it_reuses() {
+    // Found by tests/overlay_stress.rs: the disk hands a freed file's inode number to the next
+    // new file, and a stale number-by-disk-inode entry then gave the new file the deleted
+    // file's number, whose name was gone: every read of it answered ENOENT. Churn until reuse.
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake);
+    let root = overlay.root();
+    for round in 0..400 {
+        let name = format!("f{round}");
+        let (made, handle) = overlay.create(root, &name, 0o644, me()).unwrap();
+        overlay.write_handle(handle, made.ino, 0, name.as_bytes()).unwrap();
+        overlay.release(handle);
+        // Number it by a listing, as a `ls` does, then delete and make the next.
+        overlay.readdir_plus(root).unwrap();
+        let again = overlay.lookup(root, &name).unwrap();
+        assert_eq!(overlay.read(again.ino, 0, 64).unwrap(), name.as_bytes(), "round {round}");
+        overlay.unlink(root, &name).unwrap();
+        // The stale case: the number of the deleted name asked for after it went.
+        let ghost = overlay.getattr(again.ino);
+        assert!(ghost.is_err(), "round {round}: a deleted file still answers");
+    }
 }

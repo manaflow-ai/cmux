@@ -1,5 +1,109 @@
 use super::*;
 
+/// A mixed-version direct peer's unknown session method is invalid_params, not
+/// method_not_found. Only that precise response (and the hub's unsupported response)
+/// permits paging: authorization, bad parameters and transport failures still fail.
+#[cfg(unix)]
+#[tokio::test]
+async fn last_falls_back_only_when_the_peer_does_not_serve_it() {
+    use crate::rpc::{Message, RpcError};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let cases = [
+        (RpcError::method_not_found(method::MUX_LAST), true),
+        (
+            RpcError::invalid_params(
+                "_acpmux/last is passed to the harness only from the local unix socket",
+            ),
+            true,
+        ),
+        (
+            RpcError::invalid_params("unsupported read")
+                .with_data(json!({"reason": "mesh.read_unsupported"})),
+            true,
+        ),
+        (RpcError::invalid_params("mesh.read_unsupported: _acpmux/last"), true),
+        (RpcError::invalid_params("sessionId is required"), false),
+        (
+            RpcError::invalid_params(
+                "_acpmux/other is passed to the harness only from the local unix socket",
+            ),
+            false,
+        ),
+        (RpcError::new(-32001, "access denied").with_data(json!({"reason": "forbidden"})), false),
+        (RpcError::new(-32001, "not allowed: mesh.read_unsupported"), false),
+    ];
+    // No advertised feature models the old local daemon's harness-forwarding path.
+    let cases = cases.into_iter().map(|(error, fallback)| (error, fallback, true)).chain([(
+        RpcError::new(-32001, "person_required"),
+        true,
+        false,
+    )]);
+    for (error, fallback, advertised) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("d.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let expected_error = error.clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (rd, mut wr) = stream.into_split();
+            let mut lines = BufReader::new(rd).lines();
+            let mut asks = Vec::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(Message::Request { id, method: name, params }) = Message::parse(&line)
+                else {
+                    continue;
+                };
+                let response = match name.as_str() {
+                    method::INITIALIZE => Message::ok(
+                        id,
+                        json!({"_meta": {"acpmux": {
+                            "features": if advertised { vec![LAST_REPLY_FEATURE] } else { vec![] }
+                        }}}),
+                    ),
+                    method::MUX_LAST => {
+                        assert_eq!(params.unwrap()["sessionId"], "peer/session");
+                        asks.push(name);
+                        Message::err(id, error.clone())
+                    }
+                    method::MUX_EVENTS => {
+                        asks.push(name);
+                        Message::ok(
+                            id,
+                            json!({"events": [
+                                update(1, text("user_message_chunk", "prompt")),
+                                update(2, text("agent_message_chunk", "older peer reply")),
+                            ]}),
+                        )
+                    }
+                    _ => Message::ok(id, json!({})),
+                };
+                wr.write_all(response.to_line().as_bytes()).await.unwrap();
+            }
+            asks
+        });
+        let client = Client::connect_without_caller(&socket).await.unwrap();
+        let result = last_replies(&client, "peer/session", 1).await;
+        drop(client);
+        let asks = server.await.unwrap();
+        if fallback {
+            assert_eq!(result.unwrap(), vec!["older peer reply"]);
+            if advertised {
+                assert_eq!(asks, [method::MUX_LAST, method::MUX_EVENTS]);
+            } else {
+                assert_eq!(asks, [method::MUX_EVENTS], "never probe an old local daemon");
+            }
+        } else {
+            assert_eq!(
+                result.unwrap_err().downcast_ref::<crate::client::DaemonError>().unwrap().0,
+                expected_error
+            );
+            assert_eq!(asks, [method::MUX_LAST]);
+        }
+    }
+    assert!(served(&anyhow::anyhow!("transport closed")));
+}
+
 /// The replies as `last` read them before it stopped early: the transcript of every record
 /// read, its last `count` replies.
 fn replies_reference(events: &[Value], count: usize) -> Vec<String> {
@@ -154,4 +258,23 @@ fn a_reply_that_an_older_tool_call_may_join_is_not_whole() {
         update(5, text("agent_message_chunk", "reply")),
     ];
     assert_eq!(replies(&events, 1), (vec!["the reply".to_owned()], true));
+}
+
+/// A steer the turn ended before reading is re-run as a prompt that keeps the steer's row and
+/// adds none (#65800); the re-run's reply is a reply of its own in the whole log too (#66381).
+/// Without the steer among the records read the re-run adds a row, so the reply after it is
+/// not proven whole.
+#[test]
+fn a_reply_across_a_rerun_steer_older_than_the_records_read_is_not_whole() {
+    let events = vec![
+        update(1, text("user_message_chunk", "the prompt")),
+        mux(2, "user_message", json!({"text": "also this", "steer": true, "promptId": "p"})),
+        update(3, text("agent_message_chunk", "the ")),
+        mux(4, "user_message", json!({"text": "also this", "steer": false, "promptId": "p"})),
+        update(5, text("agent_message_chunk", "reply")),
+    ];
+    assert_eq!(replies_reference(&events, 1), vec!["reply".to_owned()]);
+    assert_eq!(replies(&events, 1), (vec!["reply".to_owned()], true));
+    assert_eq!(replies(&events[2..], 1), (vec!["reply".to_owned()], false));
+    assert_eq!(replies(&events[3..], 1), (vec!["reply".to_owned()], false));
 }

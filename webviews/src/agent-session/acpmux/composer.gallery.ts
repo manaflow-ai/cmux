@@ -26,6 +26,7 @@ import { SCREEN_RECORDING_POSTER_JPEG } from "../../gallery/fixtures/videoPoster
 import { LOGIN_TESTS_MP4 } from "../../gallery/fixtures/toolImages";
 import { parseProbes, pickFrameTimes } from "./composer/videoFramePick";
 import { COMPOSER_MD, MODEL_PICKER, PLUS_PICKER } from "./composerSelectors";
+import { MODEL_PICKER_STYLE_KEY } from "./chatDisplay";
 
 /// A screen recording on the Desktop, as the host's `video.info` reads it (AgentPaneVideoInfo.swift).
 const VIDEO_PATH = "/Users/dev/Desktop/Screen Recording 2026-10-25 at 10.42.13.mov";
@@ -163,6 +164,12 @@ async function pasteComparison(ctx: PlayContext) {
   });
   ctx.find({ selector: ".acpmux-md" }).dispatchEvent(paste);
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-md-inline img"));
+  // Inline view puts the pasted image in the text only, never also in the row over it (Leo,
+  // 2026-11-27: "did we fix that inline + top isn't the thing that gets displayed when you select
+  // inline?"). Two frames after it drew, so a late placeholder-to-chip swap is counted too.
+  await new Promise((done) => view.requestAnimationFrame(() => view.requestAnimationFrame(done)));
+  const inStrip = ctx.document.querySelectorAll(".acpmux-attachments .acpmux-attachment").length;
+  if (inStrip !== 0) throw new Error(`inline view: the pasted image also drew in the strip (${inStrip})`);
 }
 
 // Claude desktop's box (Leo 2026-10-20): no Send until there is a draft, then Send comes in after the
@@ -179,6 +186,20 @@ const SEND_ARRIVES = {
 /// opens the one menu, whose Effort row opens the levels beside it.
 const MODEL_BUTTON = { selector: MODEL_PICKER };
 const MODEL_DETAIL = ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)";
+
+/** A right-click on a queued row's text: the row's menu (Steer, Edit message, side chat, queueing, moves, Delete). */
+async function openQueuedRowMenu(ctx: PlayContext, id: string) {
+  const text = ctx.find({ selector: `.acpmux-queued[data-prompt-id="${id}"] .acpmux-queued-text` });
+  const box = text.getBoundingClientRect();
+  text.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left + 40, clientY: box.top + 10 }),
+  );
+  await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
+}
+
+/// Settings > Model Picker Style set to Menu (#58140): the scenes that read the compact model menu.
+/// The default, List, opens the one shared columns picker every composer opens (#55848).
+const MENU_PICKER = { [MODEL_PICKER_STYLE_KEY]: "menu" };
 
 async function openModelMenu(ctx: PlayContext) {
   await ctx.click(MODEL_BUTTON);
@@ -742,9 +763,11 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it.
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
+/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
+  view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
   const data = new view.DataTransfer();
   const log = Array.from({ length: 600 }, (_, index) => `[build] step ${index + 1}: compiling module ${index + 1}`);
   data.setData("text/plain", ["Ran a command, read a file", ...log].join("\n"));
@@ -820,7 +843,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/icons.tsx#Clock",
     "agent-session/acpmux/ComposerPickers.tsx#ComposerPickers",
     "agent-session/acpmux/ComposerPickers.tsx#Picker",
-    "agent-session/acpmux/FastToggle.tsx",
     // The `/` menu's Fast row (slash-menu-fast-on, slash-menu-fast-off).
     "agent-session/acpmux/BoltIcon.tsx#BoltIcon",
     "agent-session/acpmux/ComposerContext.tsx#ComposerContext",
@@ -1193,10 +1215,10 @@ export default agentPaneEntry({
       },
     },
     // Leo (2026-11-01): "bro this is a TERRIBLE text preview we need to do better for these text
-    // type attachments' previews". In the default inline view the paste is a small page of its first
-    // lines in the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
+    // type attachments' previews". In the inline view the paste is a small page of its first lines in
+    // the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
     "text-pasted-inline": {
-      note: "A 601-line paste in the default inline view: a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
+      note: "A 601-line paste in the inline view (Attachments Inline): a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
       ready: { draft: "Why does the build fail? " },
       snapshot: chat(finished),
       play: async (ctx) => {
@@ -1627,7 +1649,11 @@ export default agentPaneEntry({
       nativeDelayMs: { "video.info": 3_600_000 },
       play: async (ctx) => {
         dropScreenshotAndVideo(ctx);
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-video.acpmux-attachment-video-unread"));
+        // One loading look from the drop to the poster: the loading glass, never the neutral square
+        // between (Leo, 2026-11-08: "it is bad that there are 2+ loading states").
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-video.acpmux-paste-loading"));
+        if (ctx.document.querySelector(".acpmux-attachment-video-unread"))
+          throw new Error("a video whose poster is on its way shows the neutral square");
       },
     },
     "attachment-loading": {
@@ -2117,25 +2143,23 @@ export default agentPaneEntry({
         ],
       }),
     },
-    // Leo, 2026-10-21 ("this is what ChatGPT has"): each queued row shows Steer, the trash can and ⋯.
+    // Each queued row shows Steer, the pencil and the trash can; no ⋯ menu (2026-11-28).
     "queued-actions": {
-      note: "Play: the pointer over a queued prompt shows its actions as ChatGPT and Codex do: Steer (its ↪ glyph and its word), a trash can that deletes it, and ⋯; plain glyphs, a soft pill on hover only. Focus in the row shows them too.",
+      note: "Play: the pointer over a queued prompt shows its actions: Steer (its ↪ glyph and its word), a pencil that takes it back into the composer to edit, and a trash can that deletes it; plain glyphs, a soft pill on hover only. Focus in the row shows them too.",
       snapshot: { ...steering(true), queue: waiting.slice(0, 2) },
       play: async (ctx) => {
         await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q1"] .acpmux-queued-text' });
       },
     },
     "queued-actions-menu": {
-      note: "Play: ⋯ on a queued prompt opens the composer menus' glass menu: Edit message, Open in side chat (where the chat opens side chats) and Turn off queueing.",
+      note: "Play: a right-click on a queued prompt opens its menu: Steer, Edit message, Open in side chat (where the chat opens side chats), Turn off queueing, the moves and Delete.",
       snapshot: { ...steering(true), queue: waiting.slice(0, 2) },
       play: async (ctx) => {
-        await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q1"] .acpmux-queued-text' });
-        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-menu="queued-more"]' });
-        await ctx.waitFor(() => ctx.document.querySelector('.acpmux-queued-more [role="menuitem"]'));
+        await openQueuedRowMenu(ctx, "q1");
       },
     },
     "queued-cancel-edit": {
-      note: "Play: the x on an unread queued prompt withdraws it from the queue and restores its text in the composer; it is a real cancel-and-edit, so the queued row disappears.",
+      note: "Play: the pencil on an unread queued prompt withdraws it from the queue and restores its text in the composer; it is a real cancel-and-edit, so the queued row disappears.",
       snapshot: chat(working, {
         isWorking: true,
         queue: [
@@ -2164,11 +2188,11 @@ export default agentPaneEntry({
       snapshot: chat(working, { isWorking: true, queue: [withVideos, { id: "q2", prompt: "And update the README" }] }),
     },
     "queued-images-edit": {
-      note: "Play: Edit message (the ⋯ menu) on a queued prompt with images: each thumbnail shows its remove control; removing one and saving keeps the other.",
+      note: "Play: Edit message (the right-click menu) on a queued prompt with images: each thumbnail shows its remove control; removing one and saving keeps the other.",
       snapshot: chat(working, { isWorking: true, queue: [pictured, { id: "q2", prompt: "And update the README" }] }),
       native: { "chat.queue.edit": { ok: true } },
       play: async (ctx) => {
-        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-menu="queued-more"]' });
+        await openQueuedRowMenu(ctx, "q1");
         await ctx.click({ role: "menuitem", name: /^Edit message/ });
         await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued-image-remove").length === 2);
       },
@@ -2192,6 +2216,18 @@ export default agentPaneEntry({
             },
           ],
           summary: { ...failed.summary!, status: "ready", queuePaused: true },
+          queue: waiting,
+        };
+      })(),
+    },
+    "queued-rate-held": {
+      note: "Messages sent while the account's rate limit holds the chat wait in the queue as ordinary rows, under one note that says when they go in (the reset's clock time, local). Nothing reads Steering: they were not steered.",
+      snapshot: (() => {
+        const held = steering(true);
+        return {
+          ...held,
+          isWorking: false,
+          summary: { ...held.summary!, status: "ready", rateLimitedUntil: Date.now() + 29 * 60_000 },
           queue: waiting,
         };
       })(),
@@ -2266,7 +2302,7 @@ export default agentPaneEntry({
       },
     },
     "queued-steering": {
-      note: "A prompt sent now (its Steer button) to an agent that cannot steer waits first under Steering and runs next; the turn runs on. The queued prompts follow it, one muted line each.",
+      note: "A prompt sent now (its Steer button) to an agent that cannot steer waits first in the queue as an ordinary row (no Steering label, no Steer button) and runs next; the turn runs on. The queued prompts follow it, one muted line each.",
       snapshot: chat(working, {
         isWorking: true,
         queue: [{ id: "q0", prompt: "Stop and fix the space thing first", next: true }, ...waiting],
@@ -3183,8 +3219,24 @@ export default agentPaneEntry({
         );
       },
     },
+    "slash-fork-side-always-listed": {
+      note: 'Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read "No matching commands"); sending one says why.',
+      snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        for (const name of ["fork", "side"]) {
+          await ctx.type(`/${name}`);
+          await ctx.waitFor(() =>
+            Array.from(ctx.document.querySelectorAll(".acpmux-slash-name")).some(
+              (node) => node.textContent === `/${name}`,
+            ),
+          );
+          for (let index = 0; index <= name.length; index += 1) await ctx.press("Backspace");
+        }
+      },
+    },
     "slash-menu-cmux-descriptions": {
-      note: "Play: type /; import starts a new chat with the transcript as its first prompt, fork opens a new chat, and side reads as fork does (a side chat, no argument hint).",
+      note: "Play: type /; import starts a new chat with the transcript as its first prompt, and fork and side both fork into a side chat (one command, the same words, no argument hint).",
       snapshot: chat([...finished.slice(0, -1), summary(9, { status: "completed", seq: 12 })], { commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
@@ -3200,12 +3252,11 @@ export default agentPaneEntry({
           row(name)?.getAttribute("aria-description");
         if (said("import") !== "Start a new chat with this transcript as its first prompt")
           throw new Error("/import description does not explain the transcript's first prompt");
-        if (said("fork") !== "Fork this turn into a new chat tab")
-          throw new Error("/fork description does not describe its new chat");
-        // /side reads as /fork does (#43977): the same wording, and no dim argument hint between
-        // its name and its description.
-        if (said("side") !== "Fork this turn into a side chat")
-          throw new Error("/side description does not match /fork's wording");
+        // /fork is /side by another name (cmux#65863), and /side reads as /fork does (#43977): the
+        // same wording, and no dim argument hint between its name and its description.
+        for (const name of ["fork", "side"])
+          if (said(name) !== "Fork this turn into a side chat")
+            throw new Error(`/${name} does not say it forks into a side chat`);
         for (const name of ["fork", "side"])
           if (row(name)?.querySelector(".acpmux-slash-hint"))
             throw new Error(`/${name} shows an argument hint the other row does not`);
@@ -3213,6 +3264,7 @@ export default agentPaneEntry({
     },
     "reasoning-claude": {
       note: "Play: the model button reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
+      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude reasoning" }), {
         configOptions: [
           {
@@ -3265,6 +3317,7 @@ export default agentPaneEntry({
     },
     "reasoning-claude-default": {
       note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the model button names the level it resolves to, Medium; the Effort submenu checks Medium and lists no Ultrathink.",
+      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude default reasoning" }), {
         model: "claude-opus-5-5[1m]",
         configOptions: [
@@ -3290,6 +3343,7 @@ export default agentPaneEntry({
     },
     "reasoning-codex": {
       note: "Play: Codex keeps Fast mode in the model button's menu as one toggle row; the composer has no separate lightning control.",
+      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { harness: "codex", model: "gpt-6-astra", title: "Codex reasoning" }), {
         configOptions: [
           {
@@ -3379,6 +3433,7 @@ export default agentPaneEntry({
     },
     "reasoning-menu": {
       note: "Play: open the model button's effort levels (inline in the current row, or its Effort submenu); they list only the model's levels and check the current one.",
+      display: MENU_PICKER,
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-reasoning",
@@ -3468,6 +3523,23 @@ export default agentPaneEntry({
         switching: { harness: "codex", name: "Codex", phase: "starting" },
       }),
     },
+    "model-switching-menu": {
+      note: "Play: the same switch to Codex, its menu opened: the rail's Codex tab is selected and lists Codex's models, none of them checked, the harness the chip names (cmux#66540: the chip read Codex over Claude Code's tab with Opus 5.5 checked).",
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Switching harness",
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+      play: async (ctx) => {
+        await ctx.click(MODEL_BUTTON);
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector('.acpmux-cols-tab[aria-label="Codex"][aria-selected="true"]') !== null &&
+            ctx.document.querySelector(".acpmux-cols [role=listbox] [role=option]") !== null,
+        );
+      },
+    },
     "access-menu": {
       note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest. Manual is hovered with a neutral wash; Bypass keeps only its check.",
       snapshot: chat(finished, {
@@ -3550,6 +3622,7 @@ export default agentPaneEntry({
     },
     "popup-surface": {
       note: "Every composer popup uses the shared glass surface: anchored above its chip, keyboard focus only, and the highlight remains visible while moving through rows.",
+      display: MENU_PICKER,
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-popup-surface",

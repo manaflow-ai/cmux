@@ -23,8 +23,14 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(35);
 /// A token is asked for again this long before it expires.
 const REFRESH_EARLY: Duration = Duration::from_secs(60);
 
-/// How long a refusal is kept before the app is asked again.
+/// How long a refusal is kept before the app is asked again: an app that did not answer.
 const REFUSED_FOR: Duration = Duration::from_secs(20);
+
+/// How long a quick "not signed in" is kept. The app answers it at once, and right after it
+/// starts it is often still trading its stored sign-in for a token: 20 s held a refusal past
+/// the sign-in (chat-move readback passes 4 and 5, runs 46320921323 and 46331554035, whose
+/// first move came within a second of the copy's token).
+const SIGNED_OUT_FOR: Duration = Duration::from_secs(2);
 
 /// The most the CLI's answer may be.
 const MAX_ANSWER: usize = 64 << 10;
@@ -36,7 +42,9 @@ struct Held {
     until: Instant,
 }
 
-/// The person's sign-in, asked of the cmux app through the `cmux` CLI.
+/// The person's sign-in, asked of the cmux app through the `cmux` CLI. A clone shares what
+/// the app last said.
+#[derive(Clone)]
 pub(super) struct AppSignIn {
     cmux: OsString,
     /// Whether this daemon is a DEV build's own (it runs from inside that app's bundle).
@@ -47,12 +55,10 @@ pub(super) struct AppSignIn {
 }
 
 impl AppSignIn {
-    /// The CLI from this process's environment (`CMUX_BIN`, else `cmux` on the PATH). `scope`
+    /// The CLI from this process's environment (`CMUX_BIN`, else the app's bundled CLI, else `cmux` on the PATH). `scope`
     /// owns the tasks that ask it.
     pub fn from_env(scope: cmux_scope::Scope) -> AppSignIn {
-        let cmux = std::env::var_os(crate::hosted_mcp::CMUX_BIN_ENV)
-            .filter(|path| !path.is_empty())
-            .unwrap_or_else(|| OsString::from("cmux"));
+        let cmux: OsString = crate::login_env::cmux_cli();
         let dev_build = std::env::current_exe().is_ok_and(|exe| crate::daemon::in_dev_bundle(&exe));
         AppSignIn { cmux, dev_build, held: Arc::new(Mutex::new(None)), scope: Arc::new(scope) }
     }
@@ -120,23 +126,46 @@ fn parse(stdout: &[u8], now: Instant, dev_build: bool) -> Held {
     }
 }
 
-/// Runs `cmux --json auth token` and reads its answer.
+/// What the CLI is asked: a token for the team the app makes and lists this Mac's Cloud machines
+/// in (`--machine-routes`), never the app's active team. Auto's store finds the person's Cloud
+/// machine in the token's team: with the active team, an account whose active team is not its
+/// personal one had none, and every move to Cloud was refused `auto.no_machine` (chat-move
+/// readback, run 46827880157: the active team had 0 machines, the personal team 18).
+pub(super) const MINT_ARGS: [&str; 4] = ["--json", "auth", "token", "--machine-routes"];
+
+/// The ask of a CLI before `--machine-routes`, which refuses that flag as a usage error.
+pub(super) const MINT_ARGS_PLAIN: [&str; 3] = ["--json", "auth", "token"];
+
+/// The exit code of a CLI usage error (an older CLI that does not know `--machine-routes`).
+const USAGE_EXIT: i32 = 2;
+
+/// Runs `cmux --json auth token --machine-routes` (an older CLI: without the flag) and reads its answer.
 async fn mint(cmux: &OsString, dev_build: bool) -> Held {
     let refused =
         |why: &str| Held { answer: Err(why.to_owned()), until: Instant::now() + REFUSED_FOR };
-    let run = tokio::process::Command::new(cmux)
-        .args(["--json", "auth", "token"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
+    let ask = |args: &'static [&'static str]| {
+        tokio::process::Command::new(cmux)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+    };
+    let run = async {
+        let first = ask(&MINT_ARGS).await?;
+        if first.status.code() == Some(USAGE_EXIT) {
+            return ask(&MINT_ARGS_PLAIN).await;
+        }
+        Ok(first)
+    };
     match tokio::time::timeout(MINT_TIMEOUT, run).await {
         Err(_) => refused("the cmux app did not answer the sign-in request"),
         Ok(Err(_)) => refused("the cmux app is not reachable to sign the request"),
-        Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => {
-            refused("cmux is not signed in")
-        }
+        Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => Held {
+            answer: Err("cmux is not signed in".to_owned()),
+            until: Instant::now() + SIGNED_OUT_FOR,
+        },
         Ok(Ok(output)) => parse(&output.stdout, Instant::now(), dev_build),
     }
 }
@@ -174,46 +203,6 @@ impl OwnerSignIn for AppSignIn {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_token_goes_only_to_the_api_that_issued_it() {
-        let now = Instant::now();
-        let issuer = Backend::Production.owner_api();
-        let good = format!(
-            r#"{{"access_token":"tok","expires_in":600,"api_origin":"{issuer}/","team":"t1"}}"#
-        );
-        let held = parse(good.as_bytes(), now, false);
-        let signed_in = held.answer.unwrap();
-        assert_eq!(signed_in.api, issuer);
-        assert_eq!(signed_in.team.as_deref(), Some("t1"));
-        assert_eq!(held.until, now + Duration::from_secs(540));
-
-        let elsewhere = r#"{"access_token":"tok","api_origin":"https://example.com"}"#;
-        assert!(parse(elsewhere.as_bytes(), now, true).answer.is_err());
-        // A pull request's preview of the API is cmux's own; a look-alike host is not.
-        let preview = "https://cmux-api-preview-42.debussy.workers.dev";
-        let at_preview = format!(r#"{{"access_token":"tok","api_origin":"{preview}/"}}"#);
-        assert_eq!(parse(at_preview.as_bytes(), now, false).answer.unwrap().api, preview);
-        for other in [
-            "https://cmux-api-preview-42.debussy.workers.dev.example.com",
-            "https://cmux-api-preview-x.debussy.workers.dev",
-            "http://127.0.0.1:8787",
-            "preview-42",
-            "dev",
-        ] {
-            let json = format!(r#"{{"access_token":"tok","api_origin":"{other}"}}"#);
-            assert!(parse(json.as_bytes(), now, true).answer.is_err(), "{other}");
-        }
-        // A tag's own stack on the dev VM: a DEV build's daemon only.
-        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:4321";
-        let at_stack = format!(r#"{{"access_token":"tok","api_origin":"{stack}/"}}"#);
-        assert_eq!(parse(at_stack.as_bytes(), now, true).answer.unwrap().api, stack);
-        assert!(parse(at_stack.as_bytes(), now, false).answer.is_err());
-        let none = r#"{"access_token":"","api_origin":"x"}"#;
-        assert!(parse(none.as_bytes(), now, false).answer.is_err());
-        assert!(parse(b"not json", now, false).answer.is_err());
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "sign_in_tests.rs"]
+mod tests;

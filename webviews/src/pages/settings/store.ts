@@ -1,10 +1,8 @@
-// The page's settings session. Settings data lives in one place, the TanStack Query cache
-// (queries.ts): the user scope's rows, the host lists, the Accounts part and the theme colors.
-// Reads and writes of setting values go through the SettingsTransport (transport.ts), the one
-// boundary to the owner (the native host today, a Rust config service later); the host's other
-// ops (lists, accounts, theme levels, actions) go through the page client. This class drives the
-// fetches (start, change events, lazy parts) and owns only the page's UI state: the link to the
-// owner and the per-row refusals. Components read both through useSettingsState (context.ts).
+// The page's settings session. Setting data lives in the TanStack Query cache (queries.ts); values
+// are read and written through the SettingsTransport (transport.ts), the one boundary to the owner
+// (native host today, a Rust config service later). Other host ops go through the page client.
+// This class drives the fetches and owns only UI state: the owner link and per-row refusals,
+// which components read via useSettingsState (context.ts).
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -20,7 +18,20 @@ import {
   tracksAppearance,
   withLinked,
   type AppearanceArea,
+  UNTRACKED_KEYS,
+  durableLabel,
 } from "./appearanceUndo";
+import {
+  areaResetGroup,
+  type DurableEntry,
+  isPersonOrigin,
+  isBookkeeping,
+  newestLookRevision,
+  newestRevision,
+  nextDurableUndo,
+  parseDurableHistory,
+  planUndo,
+} from "./durableHistory";
 import type { PageCommand } from "./keyboard";
 import {
   createSettingsQueryClient,
@@ -52,6 +63,7 @@ import {
   type AccountsRun,
   type AllotmentSet,
   type AllotmentView,
+  type BillingSummary,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -88,11 +100,15 @@ import {
   type JoinConsentSurface,
   type KeysState,
   type ModelsRun,
+  type ModelsAccessRun,
+  type ModelsAccessResult,
   type ModelsState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
   type McpServersRun,
   type McpServersState,
+  type HubRun,
+  type HubState,
   type RowNoteData,
   type AgentSkillsRun,
   type AgentSkillsState,
@@ -102,8 +118,6 @@ import {
   type AgentHooksState,
   type AgentConfigAnswer,
   type AgentConfigRun,
-  type HubRun,
-  type HubState,
   type AccountsRunReply,
   type DoctorReport,
   type DoctorRun,
@@ -123,12 +137,13 @@ import {
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type CloudPlanLimits,
 } from "./ops";
 
-/** One project of Settings > Agents > Worktree Setup: its folder, name and saved recipe. */
+/** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
 export type WorktreeProject = { path: string; name: string; saved?: WorktreeRecipe };
 
-/** `project.list`'s projects that are still on disk, as the card lists them. */
+/** `project.list`'s projects still on disk. */
 export function readWorktreeProjects(value: unknown): WorktreeProject[] {
   const list = (value as { projects?: unknown } | null)?.projects;
   if (!Array.isArray(list)) return [];
@@ -141,48 +156,55 @@ export function readWorktreeProjects(value: unknown): WorktreeProject[] {
   });
 }
 
-/** A refusal that means this build has no route for the op (not a failure of the op itself). */
+/** A refusal meaning this build has no route for the op, not that the op failed. */
 export function isUnsupported(error: WireError): boolean {
   return /(^|\.)(unknown_op|unsupported|operation\.unsupported)$/.test(error.code);
 }
 
-/** A refused write: `message` is a page string; `detail` is the owner's own (English) text. */
+/** A refused write: `message` is a page string; `detail` is the owner's English text. */
 export type RowError = { code: string; message: string; detail?: string };
 
 export type SettingsState = {
   /** The first read finished (successfully or not). */
   loaded: boolean;
-  /** Rows came from the owner; until then editors are read-only (defaults are not live values). */
+  /** Rows came from the owner; until then editors are read-only. */
   readable: boolean;
   connected: boolean;
   revision: number;
   rows: ReadonlyMap<string, ListRow>;
   diagnostics: ReadonlyMap<string, string[]>;
-  /** Row notes by schema row: where a value comes from, and why it does not draw (#44894). */
+  /** Row notes by schema row: where a value comes from, why it does not draw (#44894). */
   notes: ReadonlyMap<string, RowNoteData[]>;
-  /** Every problem of the last load, in file order (Advanced lists them). */
+  /** Every problem of the last load, in file order. */
   problems: ReadonlyArray<{ path: string; message: string }>;
   managed: ReadonlyMap<string, ManagedInfo>;
   errors: ReadonlyMap<string, RowError>;
   domains: Domains;
-  /** Spaces, machines and browser profiles; null until read, or when the host has none. */
+  /** Spaces, machines and browser profiles; null until read or when the host has none. */
   host: HostLists | null;
-  /** The host lists' first read finished, with data or with an error (then `host` stays null). */
+  /** The host lists' first read finished, with data or an error (`host` stays null). */
   hostSettled: boolean;
-  /** The Accounts part; null until read, or when the host has none. */
+  /** The Accounts part; null until read or when the host has none. */
   accounts: AccountsState | null;
-  /** The Harnesses part (Settings > Agents); null until read, or when the host has none. */
+  /** The Harnesses part (Settings > Agents); null until read or when absent. */
   harnesses: HarnessesState | null;
-  /** The Devices part (Settings > Devices); null until read, or when the host has none. */
+  /** The Devices part (Settings > Devices); null until read or when absent. */
   devices: DevicesState | null;
-  /** Settings > Models; null until read, or when the host has none. */
+  /** Settings > Models; null until read or when absent. */
   models: ModelsState | null;
-  /** Theme colors by name (cmux.settings.theme.colors); null until read or when the host has none. */
+  modelsSettled: boolean;
+  /** Theme colors by name (cmux.settings.theme.colors); null until read or when absent. */
   themeColors: ReadonlyMap<string, GhosttyTheme> | null;
 };
 
-/** The page's own state: nothing here is a setting value. */
-export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError> };
+/** The page's own state; no setting values. `settling`: the link dropped less than
+ * `DISCONNECT_GRACE_MS` ago, so rows still draw as live (a daemon reconnect is one blip; Leo,
+ * 2026-11-29: "every now andthen the settings page refreshes"). Writes still check `connected`. */
+export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError>; settling?: boolean };
+
+/** How long a dropped link may stay down before the page shows it. A reconnect inside it
+ * changes nothing on screen. */
+export const DISCONNECT_GRACE_MS = 5000;
 
 /** What the query cache holds, as the page composes it. */
 export type CacheView = {
@@ -196,6 +218,7 @@ export type CacheView = {
   harnesses?: HarnessesData | undefined;
   devices?: DevicesData | undefined;
   models?: ModelsData | undefined;
+  modelsSettled?: boolean;
   themeColors: ThemeColorsData | undefined;
 };
 
@@ -204,12 +227,12 @@ export type WriteResult = { ok: true } | { ok: false; error: WireError };
 /** Where the page opens things it does not edit itself (catalog actions). */
 export type NativeTarget = "cmuxJSON";
 
-/** `appearance.background`, which the picker's host ops set. */
+/** `appearance.background`, set by the picker's host ops. */
 const BACKGROUND = "appearance.background";
 
 const emptyDomains: Domains = { themes: [], font_families: [], ui_font_families: [], sounds: [], recent_fonts: [] };
 
-/** The page's state from the cache and the UI state (one function for hooks and getSnapshot). */
+/** The page state from cache and UI state (shared by hooks and getSnapshot). */
 export function composeState(ui: UiState, cache: CacheView): SettingsState {
   const scope = cache.scope;
   let rows = scope?.rows ?? new Map<string, ListRow>();
@@ -218,7 +241,7 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
     const legacy = cache.host?.harness_placement;
     const managed = placement.managed ?? scope?.managed.get(HARNESS_PLACEMENT_KEY);
     const value = resolveHarnessPlacement(placement.stored, legacy, managed ? placement.value : undefined);
-    // A saved override is resettable even when it currently matches the inherited choice.
+    // A saved override is resettable even if it matches the inherited choice.
     const customized = harnessPlacement(placement.stored) !== null;
     if (value !== placement.value || customized !== placement.customized) {
       rows = new Map(rows).set(HARNESS_PLACEMENT_KEY, { ...placement, value, customized });
@@ -227,7 +250,7 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
   return {
     loaded: cache.scopeSettled,
     readable: (scope?.rows.size ?? 0) > 0,
-    connected: ui.connected,
+    connected: ui.connected || ui.settling === true,
     revision: scope?.revision ?? 0,
     rows,
     diagnostics: scope?.diagnostics ?? new Map(),
@@ -242,6 +265,7 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
     harnesses: cache.harnesses ?? null,
     devices: cache.devices ?? null,
     models: cache.models ?? null,
+    modelsSettled: cache.modelsSettled ?? false,
     themeColors: cache.themeColors ?? null,
   };
 }
@@ -255,29 +279,44 @@ export class SettingsStore {
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribers: Array<() => void> = [];
   private readonly commandListeners = new Set<(command: PageCommand) => void>();
-  /** Settings > Extensions cards waiting for `cmux.settings.extensions.changed`. */
+  /** Settings > Extensions cards awaiting `cmux.settings.extensions.changed`. */
   private readonly extensionListeners = new Set<() => void>();
   private disposed = false;
+  /** Ends a disconnect's grace (``DISCONNECT_GRACE_MS``). */
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly disconnectGraceMs: number;
   private openingThemeFile = false;
   private themeColorsRequested = false;
-  /** The last composed state and what it was composed from (getSnapshot answers it while equal). */
+  /** The last composed state and its inputs (getSnapshot returns it while they are equal). */
   private composed: { ui: UiState; cache: CacheView; state: SettingsState } | null = null;
-  /** The newest revision a finished or running read of the scope is sure to show. */
+  /** The cache changed since `composed` was made: getSnapshot reads the cache again only then
+   * (every row's useSyncExternalStore calls it on every render, so the read stays O(1)). */
+  private cacheChanged = true;
+  /** The newest revision a finished or running scope read is sure to show. */
   private covered = 0;
   /** Settings > Appearance's undo stack (appearanceHistory.ts): page state, never written. */
   readonly appearance = new AppearanceHistory();
-  /** Every appearance target as it was when Appearance first showed in this visit. */
+  /** Appearance targets as they were when Appearance first showed this visit. */
   private appearanceOpened: TargetState[] | null = null;
-  /** How many appearance steps are running (`trackAppearance`); inner ones record nothing. */
+  /** Running appearance steps (`trackAppearance`); inner ones record nothing. */
   private tracking = 0;
+  /** The daemon's durable settings history (durableHistory.ts), newest first; null until read
+   * or when unsupported (`durableUnsupported`), where undo stays the page's own. */
+  private durable: DurableEntry[] | null = null;
+  private durableUnsupported = false;
+  /** Whether an appearance page showed: only then does a change re-read the history. */
+  private durableWanted = false;
+  /** The newest read started; an older read finishing later is dropped. */
+  private durableReads = 0;
 
   constructor(
     private readonly client: SettingsClient,
-    options: { transport?: SettingsTransport; queryClient?: QueryClient } = {},
+    options: { transport?: SettingsTransport; queryClient?: QueryClient; disconnectGraceMs?: number } = {},
   ) {
+    this.disconnectGraceMs = options.disconnectGraceMs ?? DISCONNECT_GRACE_MS;
     this.transport = options.transport ?? pageTransport(client);
     this.queryClient = options.queryClient ?? createSettingsQueryClient();
-    // Each key's read, so a cache observer (useSettingsState) and a refetch know how to read it.
+    // Per-key reads, for cache observers and refetches.
     this.queryClient.setQueryDefaults(settingsKeys.scope("user"), {
       queryFn: this.scopeQuery().queryFn,
     });
@@ -295,21 +334,25 @@ export class SettingsStore {
     });
     this.queryClient.setQueryDefaults(settingsKeys.models, {
       queryFn: () => this.native("cmux.settings.models.state"),
-      // A page that opened before this Mac's agent service was up reads again until it answers.
       refetchInterval: (query) => modelsRetryMs(query.state.data as ModelsState | undefined),
+      retry: false,
     });
     this.queryClient.setQueryDefaults(settingsKeys.themeColors, {
       queryFn: async (): Promise<ThemeColorsData> =>
         new Map((await this.native("cmux.settings.theme.colors")).themes.map((theme) => [theme.name, theme])),
     });
-    // Any cache change (a read, an optimistic write, a rollback) is a new page state.
-    this.unsubscribers.push(this.queryClient.getQueryCache().subscribe(() => this.emit()));
+    // Any cache change is a new page state.
+    this.unsubscribers.push(
+      this.queryClient.getQueryCache().subscribe(() => {
+        this.cacheChanged = true;
+        this.emit();
+      }),
+    );
   }
 
   /** Subscribes to changes and the connection, then reads everything once. */
   async start(): Promise<void> {
-    // Every subscription at once (one round trip, not two), then the reads, so no change can land
-    // between a read and its subscription.
+    // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
       this.listen("cmux.settings.accounts.changed", (accounts) =>
@@ -324,24 +367,24 @@ export class SettingsStore {
       this.listen("cmux.settings.models.changed", (models) =>
         this.queryClient.setQueryData(settingsKeys.models, models),
       ),
-      // An extension was installed, removed or saved (hot reload): Settings > Extensions reads again.
+      // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
       }),
-      // A key request arrived or ended: Settings > Keys reads its list again (the event has no values).
+      // Key request arrived or ended: Keys re-reads its list (the event has no values).
       this.listen("cmux.settings.keys.changed", () =>
         this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "keys"] }),
       ),
-      // A machine's update failing while Updates shows (its toast's Details shows the reason in the toast) shows in
-      // the Channels card's row at once, in every channel's read.
+      // A machine's failed update (its toast's Details shows why) shows at once in the Channels
+      // card's row, in every channel's read.
       this.listen("cmux.settings.channels.machines.changed", (machines) =>
         this.queryClient.setQueriesData<ChannelsState | null>(
           { queryKey: [...settingsKeys.all, "channels"] },
           (state) => (state ? { ...state, machines } : state),
         ),
       ),
-      // A Switch or Go Back's stages (downloading, checking, restarting) move every channel's read,
-      // so the card shows where it is however it was started.
+      // Switch or Go Back stages move every channel's read, so the card shows progress however
+      // it started.
       this.listen("cmux.settings.channels.switch.changed", (progress) =>
         this.queryClient.setQueriesData<ChannelsState | null>(
           { queryKey: [...settingsKeys.all, "channels"] },
@@ -355,19 +398,22 @@ export class SettingsStore {
     const stopTransport = await this.transport.subscribe({
       changed: (event) => {
         if (this.disposed) return;
-        // Another writer changed these keys: an older refusal no longer applies.
+        // Another writer changed these keys: older refusals no longer apply.
         if (event.keys.some((key) => this.ui.errors.has(key))) {
           const errors = new Map(this.ui.errors);
           for (const key of event.keys) errors.delete(key);
           this.updateUi({ errors });
         }
-        // A read that already shows this revision (this page's own write re-reads it) is enough.
+        // A read already showing this revision (this page's own write) is enough.
         void this.refresh(typeof event.revision === "number" ? event.revision : undefined);
+        // Any writer's change is a new entry the bar's Undo may name.
+        if (this.durableWanted) void this.refreshDurableHistory();
       },
       connection: (connected) => {
         if (this.disposed) return;
-        this.updateUi(connected ? { connected: true, errors: new Map() } : { connected: false });
-        if (connected) void this.refresh();
+        if (!connected) return this.linkDown();
+        this.linkUp(true);
+        void this.refresh();
       },
     });
     if (this.disposed) stopTransport();
@@ -376,34 +422,33 @@ export class SettingsStore {
     await Promise.all([this.refresh(), this.refreshHost()]);
   }
 
-  /** The user scope's query (one key per scope); its function reads through the transport. */
+  /** The user scope's query (one key per scope), read through the transport. */
   scopeQuery() {
     return {
       queryKey: settingsKeys.scope("user"),
-      // A re-read keeps every unchanged row's object, so a change renders only its own rows.
+      // A re-read keeps unchanged rows' objects, so a change renders only its own rows.
       structuralSharing: (previous: unknown, next: unknown) =>
         shareScope(previous as ScopeData | undefined, next as ScopeData),
       queryFn: async (): Promise<ScopeData> => {
         try {
           const read = scopeData(await this.transport.get("user"));
-          if (!this.ui.connected) this.updateUi({ connected: true });
+          if (!this.ui.connected) this.linkUp(false);
           return read;
         } catch (error) {
-          if (error instanceof TransportError && error.code === "unavailable") this.updateUi({ connected: false });
+          if (error instanceof TransportError && error.code === "unavailable") this.linkDown();
           throw error;
         }
       },
     };
   }
 
-  /** Re-reads the scope. The newest read wins: a read still in flight is cancelled first, so an
-   * older answer never replaces a newer one. With `revision` (a change the owner announced, or
-   * this page's own write) nothing is read when a finished or running read already shows it: each
-   * read builds every row on the owner. */
+  /** Re-reads the scope; the newest read wins (an in-flight one is cancelled first). With
+   * `revision`, nothing is read if a finished or running read already shows it: each read builds
+   * every row on the owner. */
   async refresh(revision?: number): Promise<void> {
     if (this.disposed) return;
     if (revision !== undefined && revision <= this.covered) return;
-    // Any read that starts now shows at least `revision`: the owner applied it before saying so.
+    // Any read starting now shows at least `revision`: the owner applied it before announcing.
     if (revision !== undefined) this.covered = revision;
     const { queryKey } = this.scopeQuery();
     await this.queryClient.cancelQueries({ queryKey, exact: true });
@@ -423,12 +468,12 @@ export class SettingsStore {
     await this.fetchNative(settingsKeys.accounts);
   }
 
-  /** Reads the Devices part (a host without a device hub rejects, and the part stays null). */
+  /** Reads the Devices part (a host without a device hub rejects; the part stays null). */
   async refreshDevices(): Promise<void> {
     await this.fetchNative(settingsKeys.devices);
   }
 
-  /** Reads the theme colors once (the Theme section asks when it first draws). */
+  /** Reads the theme colors once (the Theme section asks on first draw). */
   async loadThemeColors(): Promise<void> {
     // An observer creates the query before any read, so the cache cannot say "already asked".
     if (this.themeColorsRequested) return;
@@ -436,7 +481,7 @@ export class SettingsStore {
     await this.queryClient.fetchQuery({ queryKey: settingsKeys.themeColors }).catch(() => undefined);
   }
 
-  /** Sets one theme level of the active window, then re-reads the lists (the current theme). */
+  /** Sets one theme level of the active window, then re-reads the lists. */
   async setTheme(level: string, spec: string | null): Promise<void> {
     await this.trackAppearance(
       [],
@@ -448,22 +493,22 @@ export class SettingsStore {
     );
   }
 
-  /** Save as Ghostty Theme (cx-wqn5.1): the host writes `base` with its edits as the user theme `name`. */
+  /** Save as Ghostty Theme (cx-wqn5.1): the host writes `base` plus edits as user theme `name`. */
   async saveThemeFile(name: string, base: string, replace: boolean): Promise<Reply<{ name?: string }>> {
     return this.themeFileSaved(await this.request("cmux.settings.theme.save", { name, base, replace }));
   }
 
   /**
-   * Import Theme File: the host asks for the file in the cmux picker (`{}` when the person left it).
-   * A name in use answers `cmux.settings.theme.exists` with a `token`; `token` and `replace` retry it.
+   * Import Theme File: the host asks for the file in the cmux picker (`{}` if cancelled). A name
+   * in use answers `cmux.settings.theme.exists` with a `token`; retry with `token` and `replace`.
    */
   async importThemeFile(retry?: { token: string; replace: boolean }): Promise<Reply<{ name?: string }>> {
     return this.themeFileSaved(await this.request("cmux.settings.theme.import", retry ?? {}));
   }
 
   /**
-   * Let Themes Set Colors: the host turns the Ghostty config's own color lines into comments and
-   * reloads it, so the theme sets those colors; the host lists then drop the notice.
+   * Let Themes Set Colors: the host comments out the Ghostty config's own color lines and reloads;
+   * the host lists then drop the notice.
    */
   async releaseThemeOverrides(): Promise<Reply<{ files: number }>> {
     const reply = await this.request("cmux.settings.theme.overrides.release", {});
@@ -475,12 +520,12 @@ export class SettingsStore {
     void this.request("cmux.settings.theme.overrides.open", {});
   }
 
-  /** Open Theme File: the host opens the active theme file, making one from the current look first;
-   * a failure shows on the Theme File row as "Could not open the theme file." ("could not be changed"
-   * would be wrong for an open), the CLI's reason as its detail. */
+  /** Open Theme File: the host opens the active theme file, first making one from the current
+   * look. A failure shows on the Theme File row as "Could not open the theme file." ("could not be
+   * changed" would be wrong), with the CLI's reason as detail. */
   async openThemeFile(): Promise<void> {
-    // One at a time: a second click before the first answers would race it for the same new name
-    // (`my-look`) and report "exists" for a file the first one made and opened.
+    // One at a time: a second click would race for the same new name (`my-look`) and report
+    // "exists" for the first click's file.
     if (this.openingThemeFile) return;
     this.openingThemeFile = true;
     try {
@@ -494,7 +539,7 @@ export class SettingsStore {
     }
   }
 
-  /** After a theme file lands, the theme names and colors are read again so every picker lists it. */
+  /** After a theme file lands, re-read theme names and colors so every picker lists it. */
   private async themeFileSaved(reply: Reply<{ name?: string }>): Promise<Reply<{ name?: string }>> {
     if (reply.ok && reply.value.name) await Promise.all([this.refresh(), this.fetchNative(settingsKeys.themeColors)]);
     return reply;
@@ -506,7 +551,7 @@ export class SettingsStore {
     return reply.ok && reply.value.accepts;
   }
 
-  /** The section's action buttons; empty when the host has none. `hint` says what one does. */
+  /** The section's action buttons (empty if none); `hint` says what one does. */
   async sectionActions(
     section: string,
   ): Promise<Array<{ id: string; title: string; enabled: boolean; hint?: string | null }>> {
@@ -519,19 +564,19 @@ export class SettingsStore {
     void this.request("cmux.app.action.run", { action: id });
   }
 
-  /** Opens the cmux picker for the folder list `key`; the host writes the chosen folders. */
+  /** Opens the cmux picker for folder list `key`; the host writes the chosen folders. */
   async addFolders(key: string): Promise<void> {
     const reply = await this.request("cmux.settings.folders.add", { key });
     if (!reply.ok) this.setError(key, rowError(reply.error));
     else await this.refresh();
   }
 
-  /** Opens the cmux picker for an image of the person's own; the host copies it into the
-   * backgrounds folder and sets it as the background. */
+  /** Opens the cmux picker for the person's own image; the host copies it to the backgrounds
+   * folder and sets it. */
   async chooseBackdropImage(): Promise<void> {
     await this.trackAppearance([BACKGROUND], async () => {
       const reply = await this.request("cmux.settings.backdrop.choose_image", {});
-      // A file that is no picture or movie says so, as a link does, not "Invalid value".
+      // A file that is no picture or movie says so, like a link, not "Invalid value".
       if (!reply.ok)
         this.setError(
           BACKGROUND,
@@ -552,8 +597,8 @@ export class SettingsStore {
     });
   }
 
-  /** Downloads the image or movie at `url` and sets it (backgrounds plan phase 3). Resolves to the
-   * refusal code the picker words, or null once it is the background. */
+  /** Downloads the image or movie at `url` and sets it (backgrounds plan phase 3). Resolves to
+   * the picker's refusal code, or null on success. */
   async addBackdropLink(url: string): Promise<string | null> {
     return this.trackAppearance([BACKGROUND], async () => {
       const reply = await this.request("cmux.settings.backdrop.image.link", { url });
@@ -563,7 +608,7 @@ export class SettingsStore {
     });
   }
 
-  /** Deletes one of the person's own images; resolves to the bytes the rest take, or null. */
+  /** Deletes one of the person's images; resolves to the bytes the rest take, or null. */
   async removeBackdropImage(id: string): Promise<number | null> {
     const reply = await this.request("cmux.settings.backdrop.image.remove", { id });
     if (!reply.ok) return null;
@@ -576,35 +621,34 @@ export class SettingsStore {
     void this.request("cmux.settings.backdrop.image.reveal", id ? { id } : {});
   }
 
-  /** The bytes the person's own images take and their folder; null when the host cannot say. */
+  /** Bytes the person's images take, and their folder; null when the host cannot say. */
   async backdropUsage(): Promise<{ bytes: number; folder: string | null } | null> {
     const reply = await this.request("cmux.settings.backdrop.image.usage", {});
     return reply.ok ? { bytes: reply.value.bytes, folder: reply.value.folder ?? null } : null;
   }
 
-  /** Use My Screen Saver: the background id of the macOS screen saver's aerial, or null when it is
-   * not one (a classic screen saver) or the host cannot say. */
+  /** Use My Screen Saver: the macOS aerial's background id, or null (classic saver or host
+   * cannot say). */
   async screenSaverBackdrop(): Promise<{ id: string; pending: boolean } | null> {
     const reply = await this.request("cmux.settings.backdrop.image.screen_saver", {});
     return reply.ok && reply.value.id ? { id: reply.value.id, pending: reply.value.pending } : null;
   }
 
-  /** Opens the Wallpaper pane of System Settings, where macOS downloads a wallpaper the picker
-   * lists as not downloaded. macOS says nothing when it finishes, so the lists are read again
-   * once the person is back in this window. */
+  /** Opens System Settings' Wallpaper pane, where macOS downloads wallpapers the picker lists
+   * as not downloaded. macOS signals nothing when done, so lists re-read on window focus. */
   async openWallpaperSettings(): Promise<void> {
     window.addEventListener("focus", () => void this.refreshHost(), { once: true });
     await this.request("cmux.settings.backdrop.wallpaper_settings", {});
   }
 
-  /** The workspace `id`'s own background, or null when the host has none or the workspace is gone. */
+  /** The workspace `id`'s own background; null if the host has none or the workspace is gone. */
   async workspaceBackground(id: string): Promise<WorkspaceBackground | null> {
     const reply = await this.request("cmux.settings.backdrop.workspace", { workspace: id });
     return reply.ok ? reply.value : null;
   }
 
-  /** Saves the workspace `id`'s own background; null follows appearance.background again. One
-   * appearance undo step. */
+  /** Saves workspace `id`'s own background; null follows appearance.background. One appearance
+   * undo step. */
   async setWorkspaceBackground(id: string, value: string | null): Promise<boolean> {
     return this.trackWorkspace(id, "value", value, async () => {
       const reply = await this.request("cmux.settings.backdrop.workspace.set", {
@@ -616,7 +660,7 @@ export class SettingsStore {
     });
   }
 
-  /** Saves the workspace `id`'s own glass tint over art; null follows All Workspaces' opacity. One
+  /** Saves workspace `id`'s own glass tint over art; null follows All Workspaces' opacity. One
    * appearance undo step. */
   async setWorkspaceOpacity(id: string, opacity: number | null): Promise<boolean> {
     return this.trackWorkspace(id, "opacity", opacity, async () => {
@@ -629,8 +673,8 @@ export class SettingsStore {
     });
   }
 
-  /** Runs a workspace write (`work`, true when the host took it) as one appearance step: the
-   * workspace's value before it is read from the host, as the page holds no copy. */
+  /** Runs a workspace write (`work`, true if the host took it) as one appearance step; the prior
+   * value is read from the host, as the page holds no copy. */
   private async trackWorkspace(
     id: string,
     field: WorkspaceState["field"],
@@ -650,38 +694,42 @@ export class SettingsStore {
     });
     const changes = diff([state(field === "value" ? was.value : (was.opacity ?? null))], [state(value)]);
     if (changes.length > 0)
-      this.appearance.record({ label: changeLabel(this.getSnapshot(), changes[0]!.after), changes });
+      this.appearance.record({
+        label: changeLabel(this.getSnapshot(), changes[0]!.after),
+        changes,
+        revisions: [],
+        head: newestRevision(this.durable),
+      });
     return ok;
   }
 
   private workspaceListeners = new Set<(workspace: string) => void>();
 
-  /** Tells `listener` the id of a workspace whose own background an undo or redo wrote, so a
-   * picker showing it reads it again. */
+  /** Tells `listener` which workspace's background an undo or redo wrote, so a picker re-reads it. */
   onWorkspaceBackground(listener: (workspace: string) => void): () => void {
     this.workspaceListeners.add(listener);
     return () => this.workspaceListeners.delete(listener);
   }
 
-  /** Shows a tint over the workspace `id`'s art without saving it (the slider moving). */
+  /** Previews a tint over workspace `id`'s art without saving (slider moving). */
   previewWorkspaceOpacity(id: string, opacity: number): void {
     if (this.ui.connected) void this.request("cmux.settings.backdrop.workspace.preview", { workspace: id, opacity });
   }
 
-  /** Shows `value` in the workspace `id` without saving it; `undefined` ends every preview. */
+  /** Previews `value` in workspace `id` without saving; `undefined` ends every preview. */
   previewWorkspaceBackground(id: string, value: string | null | undefined): void {
     if (value === undefined)
       void this.request("cmux.settings.backdrop.workspace.preview", { workspace: id, end: true });
     else if (this.ui.connected) void this.request("cmux.settings.backdrop.workspace.preview", { workspace: id, value });
   }
 
-  /** Browse More Art: the works matching `query`, or null when the host could not search. */
+  /** Browse More Art: works matching `query`, or null if the host could not search. */
   async searchMuseumArt(query: string): Promise<MuseumArtResult[] | null> {
     const reply = await this.request("cmux.settings.art.search", { query });
     return reply.ok ? reply.value.results : null;
   }
 
-  /** Downloads the work `key` and sets it as the background; false when that failed. */
+  /** Downloads work `key` and sets it as the background; false on failure. */
   async useMuseumArt(key: string): Promise<boolean> {
     return this.trackAppearance([BACKGROUND], async () => {
       const reply = await this.request("cmux.settings.art.use", { key });
@@ -690,7 +738,7 @@ export class SettingsStore {
     });
   }
 
-  /** Writes `text` to the pasteboard (a row's Copy Setting Key) through the host. */
+  /** Writes `text` to the pasteboard (a row's Copy Setting Key) via the host. */
   async copy(text: string): Promise<void> {
     await this.request("cmux.app.clipboard.write", { text });
   }
@@ -705,22 +753,21 @@ export class SettingsStore {
     await this.refreshHost();
   }
 
-  /** Settings > Devices: remove a device from every store that lets it in, then re-read the host lists. */
+  /** Settings > Devices: removes a device from every store admitting it, then re-reads the lists. */
   async removeDevice(id: string): Promise<void> {
     await this.request("cmux.settings.devices.remove", { id });
     await this.refreshHost();
   }
 
-  /** Settings > Devices: a paired client machine's Full access on or off, then re-read the host lists. */
+  /** Settings > Devices: toggles a paired client's Full access, then re-reads the lists. */
   async setDeviceFullAccess(id: string, on: boolean): Promise<void> {
     await this.request("cmux.settings.devices.full_access", { id, on });
     await this.refreshHost();
   }
 
-  /** Settings > Devices: one of this joined Mac's consent switches on or off, then re-read the host lists.
-   * Answers the host's refusal of the call itself (an on without the person's own click), or the reason a
-   * reply that ran carries (`error`: busy with another write), else null; a write that failed later says
-   * why in the host lists' `devices_join.error`. */
+  /** Settings > Devices: toggles one of this joined Mac's consent switches, then re-reads the lists.
+   * Returns the host's refusal (an on without the person's own click) or a ran reply's `error`
+   * (busy), else null; a later failure shows in `devices_join.error`. */
   async setJoinConsent(surface: JoinConsentSurface, on: boolean): Promise<string | null> {
     const reply = await this.request("cmux.settings.devices.join_consent", { surface, on });
     await this.refreshHost();
@@ -728,19 +775,19 @@ export class SettingsStore {
     return reply.value.error || null;
   }
 
-  /** Settings > Machines: a Cloud machine's "Dedicated agent machine" on or off, then re-read the host lists. */
+  /** Settings > Machines: toggles a Cloud machine's "Dedicated agent machine", then re-reads the lists. */
   async setMachineVmHost(id: string, on: boolean): Promise<void> {
     await this.request("cmux.settings.machines.vm_host", { id, on });
     await this.refreshHost();
   }
 
-  /** Settings > Mobile: answer a phone's pairing request, then re-read the host lists. */
+  /** Settings > Mobile: answers a phone's pairing request, then re-reads the lists. */
   async answerPair(id: string, allow: boolean): Promise<void> {
     await this.request("cmux.settings.mobile.answer_pair", { id, allow });
     await this.refreshHost();
   }
 
-  /** Settings > Server: Restart… opens the host's confirm for one server; nothing restarts without it. */
+  /** Settings > Server: Restart… opens the host's confirm; nothing restarts without it. */
   async restartServer(kind: string, host: string | null): Promise<void> {
     await this.request("cmux.settings.server.restart", { kind, host });
   }
@@ -750,20 +797,20 @@ export class SettingsStore {
     await this.request("cmux.settings.server.pair", {});
   }
 
-  /** Settings > Mobile: this Mac was removed; allow iPhone connections again, then re-read the host lists. */
+  /** Settings > Mobile: this Mac was removed; allows iPhone connections again, then re-reads the lists. */
   async allowPhonesAgain(): Promise<void> {
     await this.request("cmux.settings.mobile.allow_again", {});
     await this.refreshHost();
   }
 
-  /** Updates > App Update: one of its buttons, then re-read the host lists; false when the host refused. */
+  /** Updates > App Update: runs a button, then re-reads the lists; false if the host refused. */
   async runAppUpdate(action: AppUpdateAction): Promise<boolean> {
     const reply = await this.request("cmux.settings.app_update.run", { action });
     await this.refreshHost();
     return reply.ok;
   }
 
-  /** Updates > App Update's Go Back to Previous Build row; null when nothing is kept or the host has no updater. */
+  /** Updates > App Update's Go Back row; null if no build is kept or no updater. */
   async previousBuild(): Promise<PreviousBuild | null> {
     const reply = await this.request("cmux.settings.app_update.previous", {});
     return reply.ok ? reply.value : null;
@@ -775,41 +822,41 @@ export class SettingsStore {
     return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
   }
 
-  /** Updates > Web UI: Check Now or Roll Back, then re-read the host lists; false when the host refused. */
+  /** Updates > Web UI: Check Now or Roll Back, then re-reads the lists; false if refused. */
   async runWebUpdates(action: "check" | "rollback"): Promise<boolean> {
     const reply = await this.request(`cmux.settings.web_updates.${action}` as const, {});
     await this.refreshHost();
     return reply.ok;
   }
 
-  /** General > Language: Relaunch, so the native menus take the Language setting; false when the host refused. */
+  /** General > Language: Relaunch so native menus take the Language; false if the host refused. */
   async runLanguageRelaunch(): Promise<boolean> {
     const reply = await this.request("cmux.settings.language.relaunch", {});
     return reply.ok;
   }
 
-  /** Settings > Menus: save `menu`'s arrangement (null resets it), then re-read the host lists.
-   * Throws the host's refusal (a managed key, an unreadable cmux.json). */
+  /** Settings > Menus: saves `menu`'s arrangement (null resets), then re-reads the lists.
+   * Throws the host's refusal (managed key, unreadable cmux.json). */
   async setContextMenuLayout(menu: string, layout: MenuLayout | null): Promise<void> {
     const reply = await this.request("cmux.settings.context_menus.set", { menu, layout });
     await this.refreshHost();
     if (!reply.ok) throw new TransportError(reply.error);
   }
 
-  /** Settings > Menus: whether every right-click menu ends with Customize Menu…; throws a refusal. */
+  /** Settings > Menus: whether right-click menus end with Customize Menu…; throws a refusal. */
   async setShowCustomizeMenuItem(show: boolean): Promise<void> {
     const reply = await this.request("cmux.settings.context_menus.show_item", { show });
     await this.refreshHost();
     if (!reply.ok) throw new TransportError(reply.error);
   }
 
-  /** Settings > Chief > Voice input: turn the message box's mic on or off, then re-read the host lists. */
+  /** Settings > Chief > Voice input: toggles the message box's mic, then re-reads the lists. */
   async setVoiceInput(on: boolean): Promise<void> {
     await this.request("cmux.settings.voice_input.set", { on });
     await this.refreshHost();
   }
 
-  /** One Accounts gesture; answers the failure text of a Keychain save, else null. */
+  /** One Accounts gesture; returns a Keychain save's failure text, else null. */
   async runAccounts(run: AccountsRun): Promise<string | null> {
     const reply = await this.request("cmux.settings.accounts.run", run);
     await this.refreshAccounts();
@@ -817,17 +864,17 @@ export class SettingsStore {
     return reply.value.error ?? null;
   }
 
-  /** One in-place sign-in gesture (shared/signIn ACCOUNT_ACTIONS) with the host's whole answer, so
-   * the card reads the login it started. Nothing of the answer is kept here: the one-time code stays
-   * in the card. The list refreshes after a gesture that changes it (a finish, use or remove). */
+  /** One in-place sign-in gesture (shared/signIn ACCOUNT_ACTIONS), returning the host's whole
+   * answer; nothing is kept here (the one-time code stays in the card). The list refreshes after
+   * a gesture that changes it. */
   async runAccountSignIn(run: AccountsRun): Promise<Reply<AccountsRunReply>> {
     const reply = await this.request("cmux.settings.accounts.run", run);
     if (run.action !== ACCOUNT_ACTIONS.start) await this.refreshAccounts();
     return reply;
   }
 
-  /** The host's calls for Agents > Chiefs (`cmux.chief.profile.*`, `cmux.chief.backend.*`): the
-   * Chief editor reaches the Chief owner through the host's page relay, as Home does. */
+  /** Host calls for Agents > Chiefs (`cmux.chief.profile.*`, `cmux.chief.backend.*`): the Chief
+   * editor reaches the owner through the host's page relay, as Home does. */
   readonly chiefCalls = {
     call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
   };
@@ -1043,22 +1090,38 @@ export class SettingsStore {
   }
 
   /** Reads Settings > Models (a host without it rejects, and the part stays null). */
-  async refreshModels(): Promise<void> {
-    await this.fetchNative(settingsKeys.models);
+  async refreshModels(): Promise<boolean> {
+    return this.fetchNative(settingsKeys.models);
   }
 
-  /** One Settings > Models gesture, then a fresh read of the part; answers the host's refusal in plain
-   * words (userMessage), null when it took the gesture. */
-  async runModels(run: ModelsRun): Promise<string | null> {
+  /** One Settings > Models gesture, then a fresh read of the part and the host's result. */
+  async runModels(run: ModelsRun): Promise<{ failure: string | null; verificationFailed?: boolean }> {
     const reply = await this.request("cmux.settings.models.run", run);
-    await this.refreshModels();
-    return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
+    if (run.action !== "checkClaudeLogin" && run.action !== "checkGoogleLogin" && run.action !== "closeKeyPage")
+      await this.refreshModels();
+    return reply.ok
+      ? { failure: reply.value.failure ?? null, verificationFailed: reply.value.verificationFailed }
+      : {
+          failure:
+            run.action === "signOutClaude" && reply.error.code === "cmux.models.failed"
+              ? t("settingsWindow.models.claude.signOutFailed")
+              : userMessage(reply.error, SETTINGS_SENTENCES),
+        };
+  }
+
+  /** Reads the provider's model list without refreshing or changing saved connections. */
+  async checkModelsAccess(run: ModelsAccessRun): Promise<ModelsAccessResult> {
+    const reply = await this.request("cmux.settings.models.run", run);
+    if (!reply.ok) return { failure: userMessage(reply.error, SETTINGS_SENTENCES) };
+    if (Array.isArray(reply.value.models)) return { models: reply.value.models };
+    return { failure: reply.value.failure ?? t("settingsWindow.models.access.unavailable") };
   }
 
   /** One Harnesses gesture (Settings > Agents), then a fresh read of the part. */
-  async runHarnesses(run: HarnessesRun): Promise<void> {
-    await this.request("cmux.settings.harnesses.run", run);
+  async runHarnesses(run: HarnessesRun): Promise<Reply<unknown>> {
+    const reply = await this.request("cmux.settings.harnesses.run", run);
     await this.fetchNative(settingsKeys.harnesses);
+    return reply;
   }
 
   /** Settings > Accounts > Cloud Environments: the host's state (null when the host has none). */
@@ -1125,7 +1188,7 @@ export class SettingsStore {
       idempotency_key: newIdempotencyKey(),
     });
     if (!reply.ok) {
-      // The daemon's reason names the key and the limit in English, for the log; the row shows ours.
+      // The daemon's reason is English, for the log; the row shows ours.
       const sentences = { ...SETTINGS_SENTENCES, "cmux.apps.settings.invalid": t("settingsPage.extensions.invalid") };
       return { values: null, error: userMessage(reply.error, sentences) };
     }
@@ -1137,11 +1200,20 @@ export class SettingsStore {
   /** One Cloud Environments gesture, then the fresh state; the host's failure text, else null. */
   async runEnvironments(
     run: CloudEnvironmentsRun,
-  ): Promise<{ state: CloudEnvironmentsState | null; error: string | null }> {
+  ): Promise<{ state: CloudEnvironmentsState | null; failed: boolean; unsupported: boolean }> {
     const reply = await this.request("cmux.settings.environments.run", run);
     const state = await this.environments();
-    if (!reply.ok) return { state, error: userMessage(reply.error, SETTINGS_SENTENCES) };
-    return { state, error: reply.value?.error ?? null };
+    const error = reply.ok ? reply.value?.error : reply.error.message;
+    const listUnavailable = "cloud.environment.list is not available yet";
+    const unsupported =
+      state?.unsupported === true ||
+      (run.action === "refresh" &&
+        (error === listUnavailable || state?.error === listUnavailable || (!reply.ok && isUnsupported(reply.error))));
+    return {
+      state,
+      unsupported,
+      failed: !unsupported && (!reply.ok || Boolean(error || state?.error) || state === null),
+    };
   }
 
   /** The customization being tried on, after running `verb` (Keep, Revert Now); null when none is,
@@ -1150,6 +1222,18 @@ export class SettingsStore {
     if (verb !== "status") await this.request("cmux.settings.customize.run", { verb });
     const reply = await this.request("cmux.settings.customize.run", { verb: "status" });
     return reply.ok ? (reply.value?.try_on ?? null) : null;
+  }
+
+  /** Settings > Accounts > Billing: the plan and this period's meters; the refusal when the host
+   * has no Billing part, the switch is off or the read failed. */
+  async billingSummary(): Promise<Reply<BillingSummary>> {
+    return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
+  async cloudPlan(): Promise<CloudPlanLimits | null> {
+    const reply = await this.request("cmux.settings.cloud.plan.get", {});
+    return reply.ok ? reply.value : null;
   }
 
   /** Settings > Team > Compute: the team's Cloud allotment and the scheduler's proposal; null when
@@ -1201,6 +1285,13 @@ export class SettingsStore {
       ? null
       : (answer.message ?? (answer.code ? t("settingsPage.customizeLibrary.notChanged") : null));
     return { library: answer.library ?? null, refusal };
+  }
+
+  /** Settings > Accounts > Delete Account: the app's dialog, then the deletion and sign-out. The reply's
+   * `message` is the refusal in the person's words (`cmux.page.cancelled` when they said no on the dialog). */
+  async deleteAccount(confirmation: string): Promise<Reply<{ deleted: boolean }> & { message: string }> {
+    const reply = await this.request("cmux.settings.account.delete", { confirmation });
+    return { ...reply, message: reply.ok ? "" : userMessage(reply.error, SETTINGS_SENTENCES) };
   }
 
   /** Settings > Appearance > Looks: one `cmux setup` verb. Answers its JSON, the consent card an
@@ -1290,6 +1381,18 @@ export class SettingsStore {
     return reply.ok ? reply.value : { ok: false, error: userMessage(reply.error, SETTINGS_SENTENCES) };
   }
 
+  /** Connects the person's one stable node through one Cloud machine (RFD 0169). The key is sent once. */
+  async connectTailnetVM(params: SettingsOps["cmux.settings.tailnet.connectVM"][0]): Promise<TailnetVMReply> {
+    const reply = await this.request("cmux.settings.tailnet.connectVM", params);
+    return reply.ok ? reply.value : { ok: false, error: userMessage(reply.error, SETTINGS_SENTENCES) };
+  }
+
+  /** The policy lines the Connect sheet shows; null when the CLI did not answer them. */
+  async tailnetACL(tag?: string): Promise<string | null> {
+    const reply = await this.request("cmux.settings.tailnet.acl", tag ? { tag } : {});
+    return reply.ok && reply.value.ok && reply.value.acl ? reply.value.acl : null;
+  }
+
   /** Removes one Cloud machine from the person's tailnet. */
   async leaveTailnetVM(vm: string): Promise<TailnetVMReply> {
     const reply = await this.request("cmux.settings.tailnet.leaveVM", { vm });
@@ -1337,6 +1440,7 @@ export class SettingsStore {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.graceTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.listeners.clear();
     this.commandListeners.clear();
@@ -1356,6 +1460,7 @@ export class SettingsStore {
   cacheView(): CacheView {
     const scopeState = this.queryClient.getQueryState(settingsKeys.scope("user"));
     const hostState = this.queryClient.getQueryState(settingsKeys.host);
+    const modelsState = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
     return {
       scope: this.queryClient.getQueryData<ScopeData>(settingsKeys.scope("user")),
       scopeSettled: scopeState !== undefined && scopeState.status !== "pending",
@@ -1365,6 +1470,8 @@ export class SettingsStore {
       harnesses: this.queryClient.getQueryData<HarnessesData>(settingsKeys.harnesses),
       devices: this.queryClient.getQueryData<DevicesData>(settingsKeys.devices),
       models: this.queryClient.getQueryData<ModelsData>(settingsKeys.models),
+      modelsSettled:
+        modelsState !== undefined && modelsState.status !== "pending" && modelsState.fetchStatus !== "fetching",
       themeColors: this.queryClient.getQueryData<ThemeColorsData>(settingsKeys.themeColors),
     };
   }
@@ -1372,8 +1479,10 @@ export class SettingsStore {
   /** The page's state; the same object until the UI state or a cached part changes, so
    * useSyncExternalStore subscribers render only on a real change. */
   getSnapshot = (): SettingsState => {
-    const cache = this.cacheView();
     const last = this.composed;
+    if (last && last.ui === this.ui && !this.cacheChanged) return last.state;
+    this.cacheChanged = false;
+    const cache = this.cacheView();
     if (
       last &&
       last.ui === this.ui &&
@@ -1385,6 +1494,7 @@ export class SettingsStore {
       last.cache.harnesses === cache.harnesses &&
       last.cache.devices === cache.devices &&
       last.cache.models === cache.models &&
+      last.cache.modelsSettled === cache.modelsSettled &&
       last.cache.themeColors === cache.themeColors
     )
       return last.state;
@@ -1421,7 +1531,7 @@ export class SettingsStore {
     work: () => Promise<T>,
     options: { label?: string; themes?: boolean } = {},
   ): Promise<T> {
-    // A step inside a step (a preset's writes, the Theme pane's rotation) is part of the outer one.
+    // A nested step (preset writes, Theme pane rotation) joins the outer one.
     if (this.tracking > 0) return work();
     const linked = withLinked(keys);
     const read = () => [
@@ -1429,6 +1539,7 @@ export class SettingsStore {
       ...(options.themes ? captureThemes(this.getSnapshot()) : []),
     ];
     const before = read();
+    const head = await this.durableHead();
     this.tracking += 1;
     let result: T;
     try {
@@ -1438,8 +1549,82 @@ export class SettingsStore {
     }
     const changes = diff(before, read());
     if (changes.length > 0)
-      this.appearance.record({ label: options.label ?? changeLabel(this.getSnapshot(), changes[0]!.after), changes });
+      this.appearance.record({
+        label: options.label ?? changeLabel(this.getSnapshot(), changes[0]!.after),
+        changes,
+        ...(await this.durableSince(head)),
+      });
     return result;
+  }
+
+  /** The durable history's newest revision before a step, read once when the page has none yet;
+   * null for a host without the history. */
+  private async durableHead(): Promise<number | null> {
+    if (this.durableUnsupported) return null;
+    const entries = this.durable ?? (await this.refreshDurableHistory());
+    return entries === null ? null : newestRevision(entries);
+  }
+
+  /** The person's changes the durable history recorded after `head` (a step's own writes), and its
+   * newest revision now. Nothing for a host without the history. */
+  private async durableSince(head: number | null): Promise<{ revisions?: number[]; head?: number }> {
+    if (head === null) return {};
+    const entries = await this.refreshDurableHistory();
+    if (entries === null) return {};
+    const revisions = entries
+      .filter((entry) => entry.revision > head && entry.undoes === null && isPersonOrigin(entry.origin))
+      .map((entry) => entry.revision);
+    return { revisions, head: newestRevision(entries) };
+  }
+
+  /** Reads the daemon's durable settings history through the host (`cmux.settings.history`), for
+   * the bar's Undo and Redo. A host without it answers null from then on: the page's own stack
+   * stays. A Redo whose undo a newer change came after is dropped. */
+  async refreshDurableHistory(): Promise<DurableEntry[] | null> {
+    this.durableWanted = true;
+    if (this.durableUnsupported) return null;
+    const read = ++this.durableReads;
+    const reply = await this.request("cmux.settings.history", {});
+    if (read !== this.durableReads) return this.durable;
+    if (!reply.ok) {
+      // Older host (pre settings-history-v1) lacks the op.
+      if (errorCode(reply.error) === "unknown_op") {
+        this.durableUnsupported = true;
+        this.durable = null;
+      }
+      this.appearance.changed();
+      return this.durable;
+    }
+    this.durable = parseDurableHistory(reply.value);
+    const redo = this.appearance.nextRedo;
+    if (redo?.redoFrom !== undefined && newestLookRevision(this.durable) > (redo.head ?? 0))
+      this.appearance.clearRedo();
+    this.appearance.changed();
+    return this.durable;
+  }
+
+  /** What the bar's Undo takes back, as its button names it; null when nothing. */
+  appearanceUndoLabel(): string | null {
+    const top = this.appearance.nextUndo;
+    const plan = planUndo(top, this.durableUnsupported ? null : this.durable);
+    if (!plan) return null;
+    return plan.kind === "foreign" ? durableLabel(plan.pick) : (top?.label ?? null);
+  }
+
+  /** One write of the durable history through the host, as the person; the scope is read again. */
+  private async historyWrite<
+    K extends "cmux.settings.undo" | "cmux.settings.restore" | "cmux.settings.reset_group" | "cmux.settings.reset_keys",
+  >(
+    op: K,
+    params: Omit<SettingsOps[K][0], "idempotency_key">,
+  ): Promise<{ ok: true; revision: number | null } | { ok: false; error: WireError }> {
+    if (!this.ui.connected)
+      return { ok: false, error: { code: "cmux.page.unavailable", message: "cmux is not connected" } };
+    const reply = await this.request(op, { ...params, idempotency_key: newIdempotencyKey() } as SettingsOps[K][0]);
+    await this.refresh();
+    if (!reply.ok) return reply;
+    const revision = Number(reply.value.history_revision ?? reply.value.revision);
+    return { ok: true, revision: Number.isSafeInteger(revision) && revision > 0 ? revision : null };
   }
 
   /** Records an appearance step its caller applied itself (states it read before and after). */
@@ -1447,9 +1632,109 @@ export class SettingsStore {
     return this.appearance.record(entry);
   }
 
-  /** Undo: puts the last appearance step's earlier states back. False when there was none or the
-   * owner refused (the step stays where it was). */
+  /** Undo: takes the last change back. It runs on the daemon's durable settings history
+   * (settings.undo through the host) whenever that change is in the settings file: the page's own
+   * step, or a newer change by an agent, the CLI or a hand edit (that one first). What the file does
+   * not hold (a theme level, a workspace's own background) goes back from the page's own stack.
+   * False when there was nothing or the owner refused (the step stays where it was). */
   async undoAppearance(): Promise<boolean> {
+    const entries = this.durableUnsupported ? null : await this.refreshDurableHistory();
+    const plan = planUndo(this.appearance.nextUndo, entries);
+    if (!plan) return false;
+    if (plan.kind === "memory") return this.undoFromStack();
+    if (plan.kind === "foreign") {
+      const undone = await this.undoThrough(new Set([plan.pick.revision]), entries!);
+      if (undone.first === null) return false;
+      this.appearance.pushUndone({
+        label: durableLabel(plan.pick),
+        changes: [],
+        redoFrom: undone.first,
+        head: newestRevision(undone.current),
+      });
+      return true;
+    }
+    const step = this.appearance.takeUndo()!;
+    const { first, ok: undoneOk, current } = await this.undoThrough(new Set(step.entry.revisions), entries!);
+    let ok = undoneOk;
+    if (first === null) {
+      this.appearance.restore("undo", step.entry);
+      return false;
+    }
+    step.entry.redoFrom = first;
+    step.entry.head = newestRevision(current);
+    const rest = step.apply.filter((state) => state.kind !== "setting");
+    if (rest.length > 0) ok = (await this.applyAppearance(rest)) && ok;
+    this.appearance.changed();
+    return ok;
+  }
+
+  /** Takes `targets` back through settings.undo, one per entry: while the next undo is one of them
+   * or bookkeeping (a background mode's memory, written beside a pick and again when an undo leaves
+   * the mode), so one click takes a whole step, or an agent's change, back. `first`: the first
+   * undo's revision, which a Redo restores; null when nothing was undone. */
+  private async undoThrough(
+    targets: ReadonlySet<number>,
+    entries: DurableEntry[],
+  ): Promise<{ first: number | null; ok: boolean; current: DurableEntry[] | null }> {
+    // Bookkeeping isn't a look: undo takes these entries back (settings.undo restores the whole file),
+    // so write them back as they were, as the page's own stack leaves them.
+    const kept = [...UNTRACKED_KEYS].map((key) => {
+      const row = this.getSnapshot().rows.get(key);
+      return { key, customized: row?.customized ?? false, value: row?.value };
+    });
+    let first: number | null = null;
+    let current: DurableEntry[] | null = entries;
+    const left = () => {
+      const undone = new Set(current?.flatMap((entry) => (entry.undoes === null ? [] : [entry.undoes])) ?? []);
+      return [...targets].some((revision) => !undone.has(revision));
+    };
+    for (let tries = entries.length + 1; tries > 0 && current && left(); tries -= 1) {
+      const next = nextDurableUndo(current);
+      if (!next || !(targets.has(next.revision) || isBookkeeping(next))) break;
+      const reply = await this.historyWrite("cmux.settings.undo", {});
+      if (!reply.ok) return { first, ok: false, current };
+      first ??= reply.revision;
+      current = await this.refreshDurableHistory();
+    }
+    if (first !== null) {
+      for (const was of kept) {
+        const row = this.getSnapshot().rows.get(was.key);
+        if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
+          continue;
+        await (was.customized ? this.set(was.key, was.value) : this.reset(was.key));
+      }
+      current = await this.refreshDurableHistory();
+    }
+    return { first, ok: true, current };
+  }
+
+  /** Redo: puts the last undone step back. A step undone through the durable history comes back
+   * with settings.restore of its undo's revision (the file just before that undo); a change made
+   * after the undo dropped it. */
+  async redoAppearance(): Promise<boolean> {
+    const top = this.appearance.nextRedo;
+    if (!top) return false;
+    if (top.redoFrom === undefined) return this.redoFromStack();
+    const entries = await this.refreshDurableHistory();
+    if (this.appearance.nextRedo !== top) return false;
+    const step = this.appearance.takeRedo()!;
+    const reply = await this.historyWrite("cmux.settings.restore", { revision: String(top.redoFrom) });
+    if (!reply.ok) {
+      this.appearance.restore("redo", step.entry);
+      return false;
+    }
+    const after = await this.refreshDurableHistory();
+    step.entry.redoFrom = undefined;
+    step.entry.revisions = reply.revision === null ? [] : [reply.revision];
+    step.entry.head = newestRevision(after ?? entries);
+    const rest = step.apply.filter((state) => state.kind !== "setting");
+    const ok = rest.length === 0 || (await this.applyAppearance(rest));
+    this.appearance.changed();
+    return ok;
+  }
+
+  /** Undo from the page's own stack: puts the step's earlier states back with writes of their own. */
+  private async undoFromStack(): Promise<boolean> {
     const step = this.appearance.takeUndo();
     if (!step) return false;
     const ok = await this.applyAppearance(step.apply);
@@ -1457,8 +1742,7 @@ export class SettingsStore {
     return ok;
   }
 
-  /** Redo: puts the last undone step's states back. */
-  async redoAppearance(): Promise<boolean> {
+  private async redoFromStack(): Promise<boolean> {
     const step = this.appearance.takeRedo();
     if (!step) return false;
     const ok = await this.applyAppearance(step.apply);
@@ -1469,6 +1753,8 @@ export class SettingsStore {
   /** Remembers every appearance target the first time Appearance shows in this visit, for
    * Restore How It Was. Later calls keep the first snapshot. */
   noteAppearanceOpened(): void {
+    // The bar's Undo names the durable history's next change, whoever made it.
+    if (!this.durableWanted) void this.refreshDurableHistory();
     const state = this.getSnapshot();
     if (this.appearanceOpened || !state.readable) return;
     this.appearanceOpened = captureAppearance(state);
@@ -1524,9 +1810,19 @@ export class SettingsStore {
   async resetAppearanceArea(area: AppearanceArea): Promise<boolean> {
     const keys = this.areaCustomizedKeys(area);
     if (keys.length === 0) return true;
+    // One write, so one history entry and one Undo: settings.reset_group where the card is exactly
+    // one schema group, else one edit of the card's keys. A host without the durable history resets
+    // key by key, as before.
+    const group = areaResetGroup(area);
     return this.trackAppearance(
       area.keys,
       async () => {
+        if (!this.durableUnsupported) {
+          const reply = group
+            ? await this.historyWrite("cmux.settings.reset_group", { group })
+            : await this.historyWrite("cmux.settings.reset_keys", { keys });
+          if (reply.ok || errorCode(reply.error) !== "unknown_op") return reply.ok;
+        }
         let ok = true;
         for (const key of keys) ok = (await this.reset(key)).ok && ok;
         return ok;
@@ -1548,8 +1844,9 @@ export class SettingsStore {
     const current = [...captureAppearance(state)];
     const changes = diff(current, [...targets]);
     if (changes.length === 0) return true;
+    const head = await this.durableHead();
     const ok = await this.applyAppearance(changes.map((change) => change.after));
-    this.appearance.record({ label, changes });
+    this.appearance.record({ label, changes, ...(await this.durableSince(head)) });
     return ok;
   }
 
@@ -1681,7 +1978,7 @@ export class SettingsStore {
     } catch (error) {
       const wire = error instanceof TransportError ? error.wire : wireError(error);
       const code = errorCode(wire);
-      if (code === "unavailable") this.updateUi({ connected: false });
+      if (code === "unavailable") this.linkDown();
       else if (code !== "revision_conflict" && write.kind !== "resetAll") this.setError(write.key, rowError(wire));
       return { ok: false, error: wire };
     } finally {
@@ -1691,9 +1988,12 @@ export class SettingsStore {
     return { ok: true };
   }
 
-  private async fetchNative(queryKey: readonly string[]): Promise<void> {
-    if (this.disposed) return;
-    await this.queryClient.fetchQuery({ queryKey, staleTime: 0 }).catch(() => undefined);
+  private async fetchNative(queryKey: readonly string[]): Promise<boolean> {
+    if (this.disposed) return false;
+    return this.queryClient.fetchQuery({ queryKey, staleTime: 0 }).then(
+      () => true,
+      () => false,
+    );
   }
 
   /** One of the host's own reads, for its query; rejects with the host's error. */
@@ -1734,6 +2034,29 @@ export class SettingsStore {
     this.updateUi({ errors });
   }
 
+  /** The link dropped: writes stop at once, but the rows keep drawing as live for
+   * ``DISCONNECT_GRACE_MS``; only a link still down then greys them out. */
+  private linkDown(): void {
+    if (!this.ui.connected) return;
+    clearTimeout(this.graceTimer);
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = undefined;
+      if (!this.disposed && !this.ui.connected && this.ui.settling) this.updateUi({ settling: false });
+    }, this.disconnectGraceMs);
+    this.updateUi({ connected: false, settling: true });
+  }
+
+  /** The link is back (`reconnected`: the transport said so, so refusals from before it no longer
+   * apply). Nothing is emitted when nothing the page draws changes, so a blip inside the grace
+   * re-renders no row. */
+  private linkUp(reconnected: boolean): void {
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+    const clearErrors = reconnected && this.ui.errors.size > 0;
+    if (this.ui.connected && !this.ui.settling && !clearErrors) return;
+    this.updateUi({ connected: true, settling: false, ...(clearErrors ? { errors: new Map() } : {}) });
+  }
+
   private updateUi(patch: Partial<UiState>): void {
     this.ui = { ...this.ui, ...patch };
     this.emit();
@@ -1771,7 +2094,7 @@ export function valueOf(state: SettingsState, key: string): unknown {
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 
-/** How soon the Models state is read again: only while this Mac's connections could not be listed. */
+/** Refresh while this Mac's model connections are unavailable. */
 export function modelsRetryMs(state: ModelsState | undefined): number | false {
   return state && !state.personal.available ? 2000 : false;
 }

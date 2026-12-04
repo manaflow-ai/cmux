@@ -18,6 +18,7 @@ use crate::SurfaceId;
 use crate::WorkspaceId;
 use crate::mux::clamp_terminal_size;
 use crate::mux::host_policy::HostSizeMode;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::sizing_policy::TerminalSizingPolicy;
 use serde_json::Value;
 use serde_json::json;
@@ -115,7 +116,7 @@ pub(super) fn set_size_counts(
         crate::mux::sub_view_participant_id(client, &view)
     } else {
         if let Some(lease) = &lease {
-            match mux.control_clients.view_lease_status(client, surface, lease)? {
+            match mux.control_clients().view_lease_status(client, surface, lease)? {
                 ViewLeaseStatus::Current { .. } => {}
                 ViewLeaseStatus::Superseded => return Ok(json!({"outcome": "superseded"})),
             }
@@ -136,7 +137,7 @@ pub(super) fn note_size_activity(
     view: Option<String>,
 ) -> anyhow::Result<Value> {
     anyhow::ensure!(
-        mux.control_clients.supports_capability(client, SHARED_SIZING_CAPABILITY),
+        mux.control_clients().supports_capability(client, SHARED_SIZING_CAPABILITY),
         "note-size-activity requires client capability {SHARED_SIZING_CAPABILITY}"
     );
     get_surface(mux, surface)?;
@@ -266,9 +267,9 @@ pub(super) fn resize_surface(
     rows: u16,
 ) -> anyhow::Result<Value> {
     let (cols, rows) = clamp_terminal_size(cols, rows);
-    if mux.control_clients.surface_attachment_is_retired_without_current(client, surface)
+    if mux.control_clients().surface_attachment_is_retired_without_current(client, surface)
         || (!accepts_view_sizing(mux, surface)
-            && mux.control_clients.surface_attachment_is_current_or_retired(client, surface))
+            && mux.control_clients().surface_attachment_is_current_or_retired(client, surface))
     {
         return Ok(json!({
             "accepted": false,
@@ -289,11 +290,11 @@ pub(super) fn resize_surface(
             Ok(resize) => resize,
             Err(_)
                 if mux
-                    .control_clients
+                    .control_clients()
                     .surface_attachment_is_retired_without_current(client, surface)
                     || (!accepts_view_sizing(mux, surface)
                         && mux
-                            .control_clients
+                            .control_clients()
                             .surface_attachment_is_current_or_retired(client, surface)) =>
             {
                 return Ok(json!({
@@ -355,7 +356,7 @@ pub(super) fn resize_attached_view(
         _ => anyhow::bail!("bad request: resize-attached-view needs exactly one of lease or view"),
     };
     let _lifecycle = mux.lock_client_sizing_lifecycle();
-    match mux.control_clients.view_lease_status(client, surface, &lease)? {
+    match mux.control_clients().view_lease_status(client, surface, &lease)? {
         ViewLeaseStatus::Superseded => {
             return Ok(json!({
                 "accepted": false,
@@ -372,7 +373,7 @@ pub(super) fn resize_attached_view(
         }
         ViewLeaseStatus::Current { .. } => {}
     }
-    match mux.control_clients.prepare_view_resize(client, surface, &lease, (cols, rows))? {
+    match mux.control_clients().prepare_view_resize(client, surface, &lease, (cols, rows))? {
         ViewResizePreparation::Superseded => Ok(json!({
             "accepted": false,
             "reservation_id": null,
@@ -393,7 +394,7 @@ pub(super) fn resize_attached_view(
             ) {
                 Ok(resize) => resize,
                 Err(error) => {
-                    mux.control_clients.restore_view_size(
+                    mux.control_clients().restore_view_size(
                         client,
                         surface,
                         &lease,
@@ -428,7 +429,7 @@ pub(super) fn release_surface_size(
 ) -> anyhow::Result<Value> {
     let _lifecycle = mux.lock_client_sizing_lifecycle();
     // Released on purpose: no lease is left to end it again.
-    mux.control_clients.size_leases.end(client, surface);
+    mux.control_clients().size_leases.end(client, surface);
     release_surface_size_locked(mux, client, surface)
 }
 
@@ -439,13 +440,13 @@ pub(super) fn release_surface_size_locked(
     client: u64,
     surface: SurfaceId,
 ) -> anyhow::Result<Value> {
-    if mux.control_clients.surface_attachment_is_retired_without_current(client, surface)
+    if mux.control_clients().surface_attachment_is_retired_without_current(client, surface)
         || (!accepts_view_sizing(mux, surface)
-            && mux.control_clients.surface_attachment_is_current_or_retired(client, surface))
+            && mux.control_clients().surface_attachment_is_current_or_retired(client, surface))
     {
         return Ok(json!({"outcome": "superseded"}));
     }
-    let attached = mux.control_clients.clear_size(client, surface);
+    let attached = mux.control_clients().clear_size(client, surface);
     let had_report = mux.client_surface_size(surface, client).is_some();
     if had_report {
         mux.remove_surface_size_client(surface, client);
@@ -454,7 +455,7 @@ pub(super) fn release_surface_size_locked(
     if attached_changed || (attached.is_none() && had_report) {
         let (name, kind) = attached
             .map(|(_, name, kind)| (name, kind))
-            .or_else(|| mux.control_clients.client_info(client))
+            .or_else(|| mux.control_clients().client_info(client))
             .unwrap_or((None, None));
         mux.emit(MuxEvent::ClientChanged { client, name, kind });
     }
@@ -481,7 +482,7 @@ pub(super) fn release_attached_view_size(
         ),
     };
     let _lifecycle = mux.lock_client_sizing_lifecycle();
-    match mux.control_clients.view_lease_status(client, surface, &lease)? {
+    match mux.control_clients().view_lease_status(client, surface, &lease)? {
         ViewLeaseStatus::Superseded => {
             return Ok(json!({"outcome": "superseded"}));
         }
@@ -490,7 +491,7 @@ pub(super) fn release_attached_view_size(
         }
         ViewLeaseStatus::Current { .. } => {}
     }
-    match mux.control_clients.release_view_size(client, surface, &lease)? {
+    match mux.control_clients().release_view_size(client, surface, &lease)? {
         ViewReleasePreparation::Superseded => Ok(json!({"outcome": "superseded"})),
         ViewReleasePreparation::Passive => Ok(json!({"outcome": "passive"})),
         ViewReleasePreparation::GeometryOwner { changed, name, kind } => {
@@ -530,7 +531,8 @@ pub(super) fn paired_surface_size(
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxCmdSizingExt {
     /// Whether `client`'s views are this Mac's own for the host sizing
     /// policy (`mac` token, Prefer This Mac), decided only from what the
     /// daemon verified about the connection (fail closed): the in-process
@@ -540,30 +542,36 @@ impl Mux {
     /// entry stream, a link peer or an unregistered id is never this Mac.
     /// Whether `client` is a phone's lane: spliced by this build's
     /// cmux-mobile-host, or marked `remote` by a phone splice.
-    pub(crate) fn is_phone_lane(&self, client: u64) -> bool {
+    fn is_phone_lane(&self, client: u64) -> bool;
+    fn is_this_mac_connection(&self, client: u64) -> bool;
+    /// Whether `client` may write the Mac's host sizing policy: the
+    /// verified cmux app (origin `user`) or a phone's lane spliced by this
+    /// build's cmux-mobile-host. Any other connection (an agent or a script
+    /// on this Mac, another machine) may read it but not change it.
+    fn may_set_host_size_policy(&self, client: u64) -> bool;
+}
+
+impl MuxCmdSizingExt for Mux {
+    fn is_phone_lane(&self, client: u64) -> bool {
         client != 0
             && (super::origin_gate::is_mobile_host_lane(self, client)
                 || self.client_sizing_identity(client).remote)
     }
 
-    pub(crate) fn is_this_mac_connection(&self, client: u64) -> bool {
+    fn is_this_mac_connection(&self, client: u64) -> bool {
         if client == 0 {
             return true;
         }
-        if !self.control_clients.is_unix(client) || self.is_remote_client(client) {
+        if !self.control_clients().is_unix(client) || self.is_remote_client(client) {
             return false;
         }
         !super::origin_gate::is_mobile_host_lane(self, client)
             && !self.client_sizing_identity(client).remote
     }
 
-    /// Whether `client` may write the Mac's host sizing policy: the
-    /// verified cmux app (origin `user`) or a phone's lane spliced by this
-    /// build's cmux-mobile-host. Any other connection (an agent or a script
-    /// on this Mac, another machine) may read it but not change it.
-    pub(crate) fn may_set_host_size_policy(&self, client: u64) -> bool {
+    fn may_set_host_size_policy(&self, client: u64) -> bool {
         super::origin_gate::is_user(self, client)
-            || (self.control_clients.is_unix(client)
+            || (self.control_clients().is_unix(client)
                 && !self.is_remote_client(client)
                 && super::origin_gate::is_mobile_host_lane(self, client))
     }

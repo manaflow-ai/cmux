@@ -122,6 +122,11 @@ on:
       qcow2: { type: boolean, required: false, default: false }
       roll: { type: boolean, required: false, default: false }
       cmux_tui_commit: { type: string, required: false, default: "" }
+      # The pre-merge canary (cloud-vm-image-canary.yml, on a PR into feat-cmux-next): this trusted checkout of the base
+      # takes only the PR's guest payload at canary_head_sha (files the bake writes into the builder VM, plus the
+      # input lock), commits it locally so the layer keys see it, and bakes + smokes it. No PR code runs on the runner.
+      canary_pr: { type: string, required: false, default: "" }
+      canary_head_sha: { type: string, required: false, default: "" }
     # The Freestyle key and the UI test login are repository secrets, which a called workflow gets only when its
     # caller passes them (the image roll passes exactly these three). Optional, so a direct dispatch is unchanged.
     # A secret of the bake job's environment still takes precedence over a passed one. prod-copy never runs this
@@ -130,6 +135,10 @@ on:
       FREESTYLE_API_KEY: { required: false }
       CMUX_UITEST_STACK_EMAIL: { required: false }
       CMUX_UITEST_STACK_PASSWORD: { required: false }
+      # The private R2 copy of a kept image (Upload the image to R2); a caller passes them or inherits.
+      CF_R2_ACCESS_KEY_ID: { required: false }
+      CF_R2_SECRET_ACCESS_KEY: { required: false }
+      CF_R2_ACCOUNT_ID: { required: false }
     outputs:
       candidate:
         description: The kept image's record (channel-dev.json, one line of JSON); empty unless every gate passed
@@ -147,12 +156,12 @@ permissions:
 # A first-session probe bakes nothing and boots only its own machines, so it queues apart from the bakes: one
 # pending slot per group, and a bake dispatched behind a pending probe would otherwise cancel it (and the reverse).
 concurrency:
-  group: cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}
+  group: cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}${{ inputs.canary_pr && format('-canary-{0}', inputs.canary_pr) || '' }}
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # prod-copy only, before any job names the production environment (a job that names a missing
@@ -245,11 +254,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -262,6 +271,55 @@ jobs:
         with:
           persist-credentials: false
 
+      # The pre-merge canary only. The checkout above is the trusted base (pull_request_target runs the base's
+      # workflow at the base's commit). From the PR it takes data and guest payload, never runner code: the input
+      # lock (read by the base's lock.ts and lock test) and the files bake.ts writes into the builder VM, which
+      # holds no key. Only regular files: a symlink would make the runner read its own files into the guest.
+      # The local commit lets layers.ts (git ls-tree HEAD) key the layers on the PR's payload.
+      - name: Take the PR's guest payload (pre-merge canary)
+        if: inputs.canary_head_sha != ''
+        working-directory: .
+        env:
+          PR: ${{ inputs.canary_pr }}
+          HEAD_SHA: ${{ inputs.canary_head_sha }}
+          ROLL: ${{ inputs.roll && 'true' || '' }}
+          KEEP: ${{ inputs.keep_snapshot && 'true' || '' }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error title=Image canary::$1"; exit 1; }
+          [ "$MODE" = bake ] && [ -z "$ROLL" ] && [ -z "$KEEP" ] || refuse "a canary is mode bake, never a roll, never kept"
+          [[ "$PR" =~ ^[0-9]+$ ]] || refuse "canary_pr must be a PR number"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "canary_head_sha must be a full commit sha"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/canary/head"
+          [ "$(git rev-parse refs/canary/head)" = "$HEAD_SHA" ] || refuse "PR #$PR moved past $HEAD_SHA; the run for its new head tests that"
+          payload=(
+            images/cmux-vm/inputs.lock.json
+            images/cmux-vm/guest
+            images/cmux-vm/chief
+            images/cmux-vm/machine-health
+            images/cmux-vm/net-baseline
+            web/services/vms/images/shell
+            web/services/vms/hygiene/cmux-machine-hygiene
+          )
+          bad="$(git ls-tree -r "$HEAD_SHA" -- "${payload[@]}" | awk '$1 != "100644" && $1 != "100755"')"
+          [ -z "$bad" ] || refuse "the PR's payload has entries that are not regular files: $bad"
+          # The PR's payload replaces the base's whole: a file or a path the PR deleted is gone here too.
+          git rm -r -q --ignore-unmatch -- "${payload[@]}"
+          present=()
+          for p in "${payload[@]}"; do git cat-file -e "$HEAD_SHA:$p" 2>/dev/null && present+=("$p"); done
+          [ "${#present[@]}" -eq 0 ] || git checkout "$HEAD_SHA" -- ${present[@]+"${present[@]}"}
+          git -c user.name=cmux-image-canary -c user.email=image-canary@invalid commit -q --allow-empty \
+            -m "image canary: PR #$PR payload at $HEAD_SHA"
+          {
+            echo "### Image canary: PR #$PR at \`$HEAD_SHA\`"
+            echo "Runner code is the base's (\`$GITHUB_SHA\`); the PR's payload files that differ from it:"
+            echo '```'
+            git diff --stat HEAD~1 HEAD || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          git diff --stat HEAD~1 HEAD
+
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -272,6 +330,20 @@ jobs:
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+
+      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
+      - name: Is this runner's own Bun package cache warm
+        id: bun-warm
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
+          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+            echo "warm=true" >> "$GITHUB_OUTPUT"
+            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
+          fi
+        env:
+          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
 
       # web/'s install was 3.4 of the run's 14 min with a cold package cache (run 41857345925). The cache holds
       # package tarballs only, no secret; this job runs on feat-cmux-next only, so only that branch writes it.
@@ -285,7 +357,7 @@ jobs:
             bun-vm-image-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache Bun package cache (restore only off base branches)
-        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (!(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) && steps.bun-warm.outputs.warm != 'true' }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.bun/install/cache
@@ -315,6 +387,14 @@ jobs:
       - name: Validate the input lock
         run: |
           bun test tests/vm-image-cmux-vm-lock.test.ts
+
+      # Storage first: VMs killed or cancelled runs left (cmuxnp-dev-vmimg-*, over 6 h old) hold their disk on the
+      # account's hosts. On 2026-11-30 a smoke was refused placement by Freestyle's storage admission (run 46389753506).
+      - name: Delete image VMs earlier runs left
+        if: inputs.mode == 'bake'
+        env:
+          FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
+        run: bun ../images/cmux-vm/gc-stale-vms.ts --older-hours 6 || echo "::warning title=Stale VM GC::some leftover image VMs were not deleted"
 
       - name: Bake
         if: inputs.mode == 'bake'
@@ -757,11 +837,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -815,7 +895,7 @@ jobs:
           name: cmux-vm-image-first-build-before-${{ github.run_id }}
           path: ${{ github.workspace }}/cmux-vm-image-out
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The before/after table in the run summary (first-build.ts --report; no Freestyle access).
   first-build-report:
@@ -837,11 +917,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0

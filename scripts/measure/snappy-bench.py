@@ -24,6 +24,7 @@ Duress (Leo's rule: test under duress):
   long-session  a 1000-turn chat (the mock's loadSeed)
   many-tabs     a 4-turn chat with --tabs other chats open in their own workspaces
   offline       a 4-turn chat with the page's network off (DevTools Network.emulateNetworkConditions)
+Each leg closes its workspaces once measured, so a leg runs under its own duress alone.
 The CPU-loaded twin is the fleet entry's --cpu-load (a `yes` on every core, as host-line-shift-duress.sh).
 Out: <out>/snappy.json, schema snappy-bench/v1 (one report per duress, each its rows and every send), its last line
 on stdout too. The passive twin, the same rows from the app's own perf watch in a real NIGHTLY (local or cloud):
@@ -94,6 +95,10 @@ def rows_of(sends, switches, transitions=()):
         **transition_rows(ok, transitions),
         "chat_switch_paint_p50_ms": pct(switch, 0.5),
         "chat_switch_paint_p95_ms": pct(switch, 0.95),
+        # The switch's parts (snappy-probe.js switchResult): the page's own show work against the engine's
+        # wait for its first frame after it (the native view un-hiding, the compositor's first BeginFrame).
+        **{f"chat_switch_{part}_p95_ms": pct([s.get(f"{part}Ms") for s in switches if not s.get("error")], 0.95)
+           for part in ("queued", "showWork", "frameWait")},
         "chat_switches": len(switch),
     }
 
@@ -211,7 +216,9 @@ class Page:
         self.app, self.browser = app, browser
 
     def devtools(self, method, params, timeout=40):
-        reply = self.app.rpc("debug.cef_page_devtools", {"browser": self.browser, "method": method, "params": params}, timeout)
+        # timeout_ms: the app's own wait (default 5 s) under this call's, so a 90 s seed gets 90 s, not 5.
+        wait_ms = max(1000, int((min(timeout, 120) - 2) * 1000))
+        reply = self.app.rpc("debug.cef_page_devtools", {"browser": self.browser, "method": method, "params": params, "timeout_ms": wait_ms}, timeout)
         if not isinstance(reply, dict) or reply.get("error"):
             raise RuntimeError(f"{method}: {str(reply)[:300]}")
         return json.loads(reply.get("result") or "{}")
@@ -279,6 +286,15 @@ def agent_page(app, pane):
     if found:
         return found
     raise RuntimeError(f"no agent page with the pane's mark: {seen}")
+
+
+def close_leg(st, workspaces):
+    """Closes a measured leg's workspaces (confirmed: a script caller confirms, as app-perf.py); a refusal is
+    said, not fatal: the next leg still runs, under the chats that stayed."""
+    for workspace in workspaces:
+        reply = st.action("closeWorkspace", {"confirm": True}, target=f"workspace:{workspace}", focus=False)
+        if isinstance(reply, dict) and reply.get("error"):
+            say("close", workspace, str(reply["error"])[:160])
 
 
 def chat(app, st):
@@ -407,11 +423,14 @@ try:
         workspace, pane, page = chat(app, st)
         seed(page, 1000 if duress == "long-session" else 4)
         extra = {"cpuLoad": opts.cpu_load}
+        # This leg's workspaces, closed once it is measured: a later leg measures its own duress only, not the
+        # long-session's 1000-turn chat and the many-tabs' chats left open under it (the offline leg runs last).
+        leg_workspaces = [workspace]
         if duress == "many-tabs":
             opened = 0
             for _ in range(opts.tabs):
                 try:
-                    chat(app, st)
+                    leg_workspaces.append(chat(app, st)[0])
                     opened += 1
                 except RuntimeError as error:
                     say("extra chat:", str(error)[:160])
@@ -476,6 +495,7 @@ try:
         report = report_of(duress, "local", "active", sends, switches, transitions, app=os.path.basename(opts.app), **extra)
         reports.append(report)
         say(duress, json.dumps(report["rows"]))
+        close_leg(st, leg_workspaces)
 finally:
     summary = {"schema": SCHEMA, "reports": reports}
     with open(os.path.join(opts.out, "snappy.json"), "w") as out:

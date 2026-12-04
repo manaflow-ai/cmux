@@ -27,6 +27,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -212,8 +213,12 @@ exit 1
 # The plan comes from FAKE_PLAN (";" between packages), and one package's
 # submodule setup fails when it is FAKE_BROKEN_SETUP.
 FAKE_PLAN = r"""import os, sys
+from pathlib import Path
+
+changed = Path(sys.argv[sys.argv.index("--changed-files") + 1])
 with open(os.environ["FAKE_SEEN"], "a") as seen:
     seen.write("plan " + " ".join(sys.argv[1:]) + "\n")
+    seen.write(changed.read_text())
 for line in os.environ.get("FAKE_PLAN", "").split(";"):
     if line.strip():
         print(line.strip())
@@ -266,13 +271,13 @@ class CompileTestsPhaseTests(unittest.TestCase):
         self.seen = self.tmp / "seen"
 
     def lane(self, plan: str, bad: str = "", refused: str = "", broken: str = "",
-             extra: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+             extra: tuple[str, ...] = (), base: str | None = None) -> subprocess.CompletedProcess:
         self.seen.write_text("")
         env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
         env.update(PATH=f"{self.bin}:{env['PATH']}", DEVELOPER_DIR=str(self.dev), RUNNER_TEMP=str(self.tmp),
                    FAKE_SEEN=str(self.seen), FAKE_PLAN=plan, FAKE_BAD=bad, FAKE_REFUSED=refused,
                    FAKE_BROKEN_SETUP=broken)
-        return subprocess.run(["bash", "scripts/ci/package-test-lane.sh", "compile-tests", self.base, *extra],
+        return subprocess.run(["bash", "scripts/ci/package-test-lane.sh", "compile-tests", base or self.base, *extra],
                               cwd=self.repo, env=env, capture_output=True, text=True, timeout=120)
 
     def builds(self) -> list[str]:
@@ -305,6 +310,48 @@ class CompileTestsPhaseTests(unittest.TestCase):
         self.assertIn("nothing to compile", done.stdout)
         self.assertEqual(self.builds(), [])
 
+    def test_full_compile_plans_from_all_tracked_package_paths(self) -> None:
+        done = self.lane("Packages/macOS/Alpha;Packages/macOS/Beta", base="--all")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Packages/macOS/Beta/Package.swift", self.seen.read_text().splitlines())
+        self.assertEqual(len(self.builds()), 2, self.builds())
+
+    def test_batch_compile_plan_uses_the_callers_range_without_github(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "cmux-next-tip-test-compile.yml").read_text()
+        plan_step = workflow.split("        id: plan\n", 1)[1].split("\n  compile-fleet:", 1)[0]
+        script = dedent(plan_step.split("        run: |\n", 1)[1])
+        git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(self.repo)]
+        subprocess.run([*git, "commit", "--allow-empty", "-qm", "tip with no Swift changes"], check=True)
+        subprocess.run([*git, "remote", "add", "origin", "."], check=True)
+        head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        output = self.tmp / "outputs"
+        env = {**os.environ, "HEAD_SHA": head, "BATCH_SHA": head, "RUNNER_TEMP": str(self.tmp),
+               "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(self.tmp / "summary"),
+               "FAKE_SEEN": str(self.seen)}
+        cases = (
+            (self.base, self.base, "Packages/macOS/Alpha/A.swift"),
+            ("--all", "--all", "Packages/macOS/Beta/Package.swift"),
+            ("", subprocess.check_output([*git, "rev-parse", "HEAD^1"], text=True).strip(), None),
+        )
+        for base, expected_base, expected_path in cases:
+            with self.subTest(base=base):
+                self.seen.write_text("")
+                output.write_text("")
+                env["FAKE_PLAN"] = "Packages/macOS/Alpha AlphaTests" if expected_path else ""
+                done = subprocess.run(
+                    ["bash", "-c", "gh() { echo unexpected GitHub read >&2; return 1; };\n" + script],
+                    cwd=self.repo, env={**env, "FORCED_BASE": base}, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertNotIn("unexpected GitHub read", done.stderr)
+                changed = (self.tmp / "changed.txt").read_text().splitlines()
+                if expected_path:
+                    self.assertIn(expected_path, changed)
+                else:
+                    self.assertEqual(changed, [])
+                needed = "true" if expected_path else "false"
+                self.assertEqual(output.read_text().splitlines(), [f"base={expected_base}", f"needed={needed}"])
+
     def test_a_target_that_does_not_compile_is_red(self) -> None:
         done = self.lane("Packages/macOS/Alpha AlphaTests BadTests;Packages/macOS/Beta", bad="BadTests")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
@@ -335,11 +382,10 @@ class CompileTestsPhaseTests(unittest.TestCase):
 
 
 WORKFLOW = ROOT / ".github" / "workflows" / "fleet-test-compile.yml"
-STEP = "Compile the planned test targets through the gateway client"
 READ_STEP = "Read the Linux pool's test-target compile"
 
 
-def step_script(name: str = STEP) -> str:
+def step_script(name: str = READ_STEP) -> str:
     lines = WORKFLOW.read_text().splitlines()
     start = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {name}")
     run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
@@ -371,7 +417,7 @@ class PullRequestCompilesCmuxNextTests(unittest.TestCase):
         self.assertNotIn("github.event.pull_request.head.repo.full_name == github.repository", condition)
         # #49046: a pull request into another base is not a cmux-next PR. #57353: one into feat-cmux-next
         # runs swift test after merge only, with or without full-ci (0 real catches in 30 days).
-        self.assertIn("&& (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next'))",
+        self.assertIn("&& (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))",
                       condition)
         self.assertNotIn("'full-ci')", condition.replace("fromJSON('[\"full-ci\",\"ready-to-land\"]')", ""))
 
@@ -381,18 +427,43 @@ class PullRequestCompilesCmuxNextTests(unittest.TestCase):
         self.assertNotIn("--skip-package", (ROOT / "scripts" / "ci" / "tip-test-compile.sh").read_text())
 
 
-class PullRequestRunsOnlyWithFullCiTests(unittest.TestCase):
-    """2026-11-21: the advisory check runs on a pull request only with full-ci; the tip compile catches the rest
-    after the merge. Its gateway job held a Mac runner while it waited on the Linux pool."""
+class PullRequestRunsOnTheLandTierTests(unittest.TestCase):
+    """2026-11-21: cut to full-ci (its gateway job held a Mac runner). 2026-11-28: #63900 and #64065 merged test
+    targets that did not compile, so it runs again on every pull request labeled ready-to-land, read on Linux."""
 
-    def test_the_plan_needs_full_ci(self) -> None:
+    def test_the_plan_needs_ready_to_land(self) -> None:
         plan = WORKFLOW.read_text().split("\n  plan:\n", 1)[1].split("\n  compile:\n", 1)[0]
         condition = re.search(r"^    if: (.*)$", plan, re.M).group(1)
-        self.assertIn("contains(github.event.pull_request.labels.*.name, 'full-ci')", condition)
-        # The compile job needs the plan, so a skipped plan skips it: no gateway runner is taken.
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land')", condition)
+        self.assertIn("(github.event.action != 'labeled' || github.event.label.name == 'ready-to-land')", condition)
+        self.assertIn("github.event.pull_request.draft != true", condition)
+        # 2026-11-29: once, at the land handoff. A later push of a labeled head still plans, and its carry step
+        # (test_compile_carry.py) compiles only when the previous head's verdict was red or open (cmux#57047).
+        self.assertNotIn("CI_HEAVY_AT_LAND", condition)
+        carry = plan.split("      - name: Carry the previous head's verdict unless it was red\n", 1)[1].split("\n      - name: ", 1)[0]
+        self.assertIn("if: ${{ github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0' }}", carry)
+        self.assertIn("scripts/ci/test_compile_carry.py", carry)
+        self.assertIn("|| word=compile", carry)
+        self.assertIn("BEFORE: ${{ github.event.before }}", carry)
+        self.assertLess(plan.index("id: carry"), plan.index("id: plan"))
+        self.assertIn('if [[ "${CARRIED:-}" == true ]]; then', plan)
+        self.assertIn("      checks: read", plan)
+        self.assertIn("      statuses: read", plan)
+        group = re.search(r"(?m)^  group: (.*)$", WORKFLOW.read_text()).group(1)
+        self.assertIn("github.event.action == 'labeled' && format('-label-{0}', github.run_id)", group)
+        # The compile job needs the plan, so a skipped plan skips it.
         job = WORKFLOW.read_text().split("\n  compile:\n", 1)[1]
         self.assertRegex(job, r"(?m)^    needs: plan$")
         self.assertNotIn("always()", job)
+        self.assertIn("'cmux-linux'", job)
+        self.assertNotIn("mac-gateway", WORKFLOW.read_text())
+
+    def test_the_check_is_not_advisory(self) -> None:
+        # Readers that skip advisory suites (land-judge, next-autoland) must count a red here.
+        names = [line for line in WORKFLOW.read_text().splitlines() if re.match(r"^\s*name: ", line)]
+        self.assertTrue(names)
+        self.assertEqual([line for line in names if "advisory" in line], [])
+        self.assertNotIn("::error title=fleet test-compile (advisory)", WORKFLOW.read_text())
 
     def test_the_tip_compile_still_runs_after_every_merge(self) -> None:
         # 2026-11-21: in the post-merge batch (suite tip-test-compile), not on each push.
@@ -402,6 +473,9 @@ class PullRequestRunsOnlyWithFullCiTests(unittest.TestCase):
         suite = json.loads((ROOT / ".github" / "post-merge-batch.json").read_text())["suites"]["tip-test-compile"]
         self.assertEqual(suite["workflow"], "cmux-next-tip-test-compile.yml")
         self.assertIn("Packages/**", suite["paths"])
+        batch = (ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml").read_text()
+        job = batch.split("\n  tip-test-compile:\n", 1)[1].split("\n  fast-tier:", 1)[0]
+        self.assertIn("base: ${{ needs.plan.outputs.tip_compile_base || needs.plan.outputs.base }}", job)
 
 
 def job(name: str) -> str:
@@ -415,7 +489,8 @@ class ControllerReadTests(unittest.TestCase):
     warning and a verdict of none that lets the gateway fallback run (2026-11-25)."""
 
     def read(self, word: str, needed: str = "true", packages: str = "CmuxNext CmuxUpdater",
-             reader: bool = True, phase_aware: bool = True) -> tuple[subprocess.CompletedProcess, list[str], str]:
+             reader: bool = True, phase_aware: bool = True,
+             handoff_aware: bool = True) -> tuple[subprocess.CompletedProcess, list[str], str]:
         with tempfile.TemporaryDirectory() as scratch:
             work = Path(scratch)
             argv = work / "argv"
@@ -423,6 +498,8 @@ class ControllerReadTests(unittest.TestCase):
             if reader:
                 (work / "scripts" / "ci").mkdir(parents=True)
                 marker = '"test-compile"' if phase_aware else '"app-debug"'
+                if handoff_aware:
+                    marker += " --handoff"
                 (work / "scripts" / "ci" / "fleet_compile_result.py").write_text(
                     f"# {marker}\nimport sys\nopen({str(argv)!r}, 'w').write('\\n'.join(sys.argv[1:]))\n"
                     f"print('fleet compile result for {'a' * 40}: {word} (because)', file=sys.stderr)\n"
@@ -463,6 +540,21 @@ class ControllerReadTests(unittest.TestCase):
                 self.assertNotIn("::error", done.stdout)
                 self.assertEqual(out, "verdict=none\n")
 
+    def test_handed_off_is_green_at_once(self) -> None:
+        # 2026-11-29: the controller posts cmux-next/test-compile itself, so the runner does not wait the compile.
+        done, argv, out = self.read("handed_off")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("--handoff", argv)
+        self.assertIn("::notice", done.stdout)
+        self.assertIn("cmux-next/test-compile", done.stdout)
+        self.assertEqual(out, "verdict=handed_off\n")
+
+    def test_a_base_reader_without_handoff_is_read_as_before(self) -> None:
+        done, argv, out = self.read("pass", handoff_aware=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("--handoff", argv)
+        self.assertEqual(out, "verdict=pass\n")
+
     def test_no_plan_reads_nothing(self) -> None:
         done, argv, out = self.read("fail", needed="false")
         self.assertEqual(done.returncode, 0)
@@ -482,57 +574,10 @@ class ControllerReadTests(unittest.TestCase):
         self.assertGreaterEqual(minutes * 60, wait + 600, (minutes, wait))
 
 
-class AdvisoryVerdictTests(unittest.TestCase):
-    """fleet-test-compile.yml's gateway fallback: red only for a test target that does not compile (the pool's
-    exit 1); anything else is no verdict. It compiles on the Linux pool, never as a Mac step (2026-11-15: 5 to 9
-    Mac compile-tests steps at once held the owned minis' side-std listeners offline on CPU load)."""
-
-    def verdict(self, status: int, output: str = "", needed: str = "true", client: bool = True,
-                packages: str = "CmuxNext CmuxUpdater") -> tuple[subprocess.CompletedProcess, list[str]]:
-        with tempfile.TemporaryDirectory() as scratch:
-            fake = Path(scratch) / "cmux-ci"
-            argv = Path(scratch) / "argv"
-            if client:
-                fake.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > {argv}\n"
-                                f"cat <<'OUT'\n{output}\nOUT\nexit {status}\n")
-                fake.chmod(0o755)
-            env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
-            env.update(NEEDED=needed, REF="a" * 40, PACKAGES=packages, RUNNER_TEMP=scratch, RUNNER_NAME="gateway",
-                       CMUX_CI_CLIENT=str(fake))
-            done = subprocess.run(["bash", "-c", step_script()], env=env, capture_output=True, text=True, timeout=60)
-            return done, (argv.read_text().splitlines() if argv.exists() else [])
-
-    def assert_green(self, done, warned: bool) -> None:
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertNotIn("::error", done.stdout)
-        self.assertEqual("::warning" in done.stdout, warned, done.stdout)
-
-    def test_it_compiles_each_planned_package_on_the_pool(self) -> None:
-        done, argv = self.verdict(0, "compile check CmuxNext: passed (490 s)")
-        self.assert_green(done, warned=False)
-        self.assertEqual(argv[:3], ["compile-check", "--ref", "a" * 40])
-        self.assertEqual([argv[i + 1] for i, word in enumerate(argv) if word == "--package"], ["CmuxNext", "CmuxUpdater"])
-        self.assertNotIn("run", argv)
-        self.assertNotIn("package-test-lane.sh", WORKFLOW.read_text().split("\n  compile:\n", 1)[1])
-
-    def test_exit_codes_map_to_red_warning_or_green(self) -> None:
-        red, _ = self.verdict(1, "compile check CmuxNext: failed (120 s)")
-        self.assertEqual(red.returncode, 1, red.stdout)
-        self.assertIn("::error", red.stdout)
-        # No pool VM (69), a queue or setup failure (75), a timeout (124) or the client itself: a warning, never red.
-        for status in (2, 69, 75, 124, 137):
-            with self.subTest(status=status):
-                self.assert_green(self.verdict(status, "compile check CmuxNext: no verdict")[0], warned=True)
-
-    def test_no_client_is_green(self) -> None:
-        self.assert_green(self.verdict(0, client=False)[0], warned=True)
-
-    def test_a_package_name_that_is_not_a_directory_name_is_no_verdict(self) -> None:
-        for packages in ("", "../x", "Alpha;rm"):
-            with self.subTest(packages=packages):
-                done, argv = self.verdict(1, packages=packages)
-                self.assert_green(done, warned=True)
-                self.assertEqual(argv, [])
+class PlanAndFallbackTests(unittest.TestCase):
+    """fleet-test-compile.yml compiles on the Linux pool, never as a Mac step (2026-11-15: 5 to 9 Mac compile-tests
+    steps at once held the owned minis' side-std listeners offline on CPU load). The 2026-11-28 restore keeps no
+    gateway fallback."""
 
     def test_the_plan_output_names_package_directories(self) -> None:
         plan = WORKFLOW.read_text().split("\n  plan:\n", 1)[1].split("\n  compile:\n", 1)[0]
@@ -546,29 +591,59 @@ class AdvisoryVerdictTests(unittest.TestCase):
                            check=True, timeout=30)
             self.assertEqual(out.read_text(), "packages=CmuxNext CmuxUpdater\n")
 
-    def test_it_never_takes_the_required_compiles_gateway(self) -> None:
-        # Each gateway job holds a fleet runner while its client waits on the controller, so the advisory
-        # check has its own label; on the required compile's it starved cmux-next app compile (2026-10-22).
-        # Only the fallback takes it, and only when the Linux read gave no verdict.
+    def test_no_job_holds_a_mac_while_the_pool_compiles(self) -> None:
+        # 2026-11-28: restored without the old gateway fallback; a read with no verdict is only a warning.
         text = WORKFLOW.read_text()
+        self.assertNotIn("\n  mac-fallback:\n", text)
+        self.assertNotIn("CI_TEST_COMPILE_GATEWAY !=", text)
         self.assertNotIn("CI_COMPILE_CHECK_GATEWAY", text.split("\njobs:\n", 1)[1])
-        fallback = job("mac-fallback")
-        runs_on = re.search(r"^    runs-on: (.*)$", fallback, re.M).group(1)
-        condition = re.search(r"^    if: (.*)$", fallback, re.M).group(1)
-        self.assertEqual(runs_on, "${{ vars.CI_TEST_COMPILE_GATEWAY }}")
-        self.assertIn("needs.compile.outputs.verdict == 'none'", condition)
-        self.assertIn("vars.CI_TEST_COMPILE_GATEWAY != ''", condition)
-        self.assertIn("::warning title=mac fallback::", fallback)
-
-    def test_the_job_outlasts_the_client_so_a_slow_fleet_never_reads_red(self) -> None:
-        # A GitHub job timeout concludes as a failure: the client's queue and run
-        # timeouts must end first, with room for the client to report.
-        fallback = job("mac-fallback")
-        minutes = int(re.search(r"^    timeout-minutes: (\d+)$", fallback, re.M).group(1))
-        queue = int(re.search(r"--queue-timeout (\d+)", fallback).group(1))
-        run = int(re.search(r"--timeout (\d+)", fallback).group(1))
-        self.assertGreaterEqual(minutes * 60, queue + run + 300, (minutes, queue, run))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReaderHandoffTests(unittest.TestCase):
+    """fleet_compile_result.read with handoff: a running record the controller posts is handed_off; without it,
+    or with no "status_poster", the read waits as before."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import fleet_compile_result
+        self.fcr = fleet_compile_result
+        self.sha = "a" * 40
+
+    def records(self, *bodies):
+        seen = []
+        clock = [0.0]
+
+        def fetch(url, timeout):
+            seen.append(url)
+            body = bodies[min(len(seen) - 1, len(bodies) - 1)]
+            return 200, body, None
+
+        def sleep(s):
+            clock[0] += s
+        return seen, fetch, (lambda: clock[0]), sleep
+
+    def record(self, state, poster=None):
+        r = {"sha": self.sha, "repo": "manaflow-ai/cmux", "recipe_version": 2, "configuration": "test-compile",
+             "state": state}
+        if poster:
+            r["status_poster"] = poster
+        return r
+
+    def test_handoff_ends_on_the_controllers_claim(self) -> None:
+        seen, fetch, now, sleep = self.records(self.record("queued"), self.record("running", "controller"))
+        word, _ = self.fcr.read(self.sha, "manaflow-ai/cmux", pr="12", wait=600, phase="test-compile",
+                                packages="CmuxA", fetch=fetch, now=now, sleep=sleep, handoff=True)
+        self.assertEqual(word, "handed_off")
+        self.assertEqual(len(seen), 2)
+        self.assertIn("handoff=status", seen[0])
+
+    def test_no_handoff_waits_for_the_verdict(self) -> None:
+        seen, fetch, now, sleep = self.records(self.record("running", "controller"), self.record("pass"))
+        word, _ = self.fcr.read(self.sha, "manaflow-ai/cmux", pr="12", wait=600, phase="test-compile",
+                                packages="CmuxA", fetch=fetch, now=now, sleep=sleep)
+        self.assertEqual(word, "pass")
+        self.assertNotIn("handoff", seen[0])

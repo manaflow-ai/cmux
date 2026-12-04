@@ -119,11 +119,70 @@ pub const INDEXED_KINDS: &[&str] = &[
     "rate_limit_parked",
     "rate_limit_lifted",
     "rate_limit_unparked",
+    // What an adoption fold (`hub/hosts/journal.rs` `Folds`) steps before the adopted host's
+    // start: its `mux` kinds, a harness's task ends and starts and the subagents it names
+    // ([`ADOPTION_KINDS`]). Lifecycle records, a few per subagent. Without them a chat with no
+    // checkpoint yet read its whole log once more after each start's load: 1.08 GB of a 1 GB
+    // god chat (`stress::god_chat`, nightly 46249700897).
+    "remote_sandbox",
+    "permission_request",
+    "permission_decision",
+    "permission_withdrawn",
+    "permission_auto",
+    "turn_control",
+    "remote_floor_cancel",
+    "claude.system.task_notification",
+    "claude.system.task_started",
+    "subagent_spawned",
+    "subagent_state_update",
+    "subagent_progress",
+    "subagent_spawned.replay",
+    "subagent_state_update.replay",
+    "subagent_progress.replay",
 ];
+
+/// The kinds an adoption fold steps while the host it adopts has not started yet and the log's
+/// last turn is not open (`hub/hosts/journal.rs` `open_work_reads`, `seed_step`): every other
+/// record it passes as it is, so the copies hold all it reads there ([`Store::scan_adoption_heads`]),
+/// beside the tool calls that name a subagent ([`names_subagent`]).
+pub const ADOPTION_KINDS: &[&str] = &[
+    "host_started",
+    "stopped",
+    "exited",
+    "turn_started",
+    "turn_result",
+    "remote_sandbox",
+    "permission_request",
+    "permission_decision",
+    "permission_withdrawn",
+    "permission_auto",
+    "turn_control",
+    "remote_floor_cancel",
+    "claude.system.task_notification",
+    "claude.system.task_started",
+    "subagent_spawned",
+    "subagent_state_update",
+    "subagent_progress",
+    "subagent_spawned.replay",
+    "subagent_state_update.replay",
+    "subagent_progress.replay",
+];
+
+/// A tool call line that names a subagent (`hub/work_below.rs` `names_subagents`, by the same
+/// bytes): a copy holds it, though the copy holds no other tool call.
+pub(crate) fn names_subagent(line: &[u8]) -> bool {
+    record_kind(line).is_some_and(|kind| {
+        matches!(
+            kind,
+            b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
+        )
+    }) && (memchr::memmem::find(line, b"\"spawnAgent\"").is_some()
+        || memchr::memmem::find(line, b"\"subagent\":{").is_some())
+}
 
 /// The folder of a chat's copies, beside its `events`.
 pub const DIR: &str = "events-index";
-const SCHEMA: &str = "acpmux.kind-index.v5";
+const SCHEMA: &str = "acpmux.kind-index.v6";
 
 /// A copy's first line, its header, padded with spaces to this many bytes and a newline, so an
 /// addition writes it again in place ([`LocalStore::append_kind_index`]).
@@ -133,7 +192,8 @@ pub(super) const HEADER_WIDTH: usize = 512;
 pub(super) const COPY_AFTER: u64 = 1 << 20;
 
 /// The longest tail past a copy a page reads whole: past it the page seeks for its `before`
-/// (`offset_of_seq`, whose probes read 64 KiB each), as the read back from the end does.
+/// (`offset_of_seq`, whose probes read 8 KiB each down to a 64 KiB window), as the read back from
+/// the end does.
 const TAIL_SEEK_BYTES: u64 = 256 * 1024;
 
 /// What a copy was read from: the segment file, and the bytes of it the copy covers.
@@ -201,7 +261,8 @@ pub fn carry_copy(copy: &Path, segment: &Path, to: &Path) -> Result<bool> {
     let mut bytes = Vec::new();
     crate::config::private_state_file(copy)?.read_to_end(&mut bytes)?;
     let Some(end) = bytes.iter().position(|b| *b == b'\n') else { return Ok(false) };
-    let Ok(header) = serde_json::from_slice::<Header>(&bytes[..end]) else { return Ok(false) };
+    let Some(head) = bytes.get(..end) else { return Ok(false) };
+    let Ok(header) = serde_json::from_slice::<Header>(head) else { return Ok(false) };
     let mut lines = bytes.split_off(end.saturating_add(1));
     lines.truncate(usize::try_from(header.lines_len)?);
     let file = (header.dev, header.ino, header.born_ns);
@@ -326,6 +387,13 @@ impl Checked {
         matched
     }
 
+    /// Whether copy `index` of chat `id` last checked as exactly `now`: the same file, length and
+    /// modify time, its header's lines as long and hashing the same. Its lines are then the ones
+    /// that checked, unread ([`LocalStore::kind_index_window`]).
+    fn carried_exact(&self, id: &str, index: u32, now: Check) -> bool {
+        now.file.2 != 0 && self.lock().get(&(id.to_owned(), index)).is_some_and(|c| *c == now)
+    }
+
     /// Forgets chat `id`'s copies (its folder is gone).
     pub(super) fn forget(&self, id: &str) {
         self.lock().retain(|(chat, _), _| chat != id);
@@ -339,6 +407,40 @@ pub(super) struct Copied {
     pub(super) len: u64,
     pub(super) parsed: bool,
     pub(super) hash: u64,
+}
+
+/// A copy whose lines checked as they are now ([`LocalStore::kind_index_window`]): its file, open,
+/// and where its lines are in it, `start..start + lines_len`; `len`: the bytes of the segment they
+/// cover.
+pub(super) struct Window {
+    file: std::fs::File,
+    start: u64,
+    lines_len: u64,
+    len: u64,
+    /// Whether every line of the bytes it covers read ([`Copied::parsed`]).
+    parsed: bool,
+}
+
+impl std::io::Read for Window {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        #[cfg(test)]
+        COPY_BYTES.with(|c| c.set(c.get() + n as u64));
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for Window {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+/// A segment's copy as an indexed read back takes it ([`LocalStore::copy_for_read_back`]): read
+/// whole and checked, or a window on lines that checked already.
+enum ReadBack {
+    Lines(Vec<u8>),
+    Window(Window),
 }
 
 /// One addition to a copy at a time in this process: two scans of a chat that added at once
@@ -355,6 +457,7 @@ pub(super) fn fnv(bytes: impl Iterator<Item = u8>) -> u64 {
 }
 
 /// What a copy is of: the segment file (its device, inode and birth time) and its length now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Stamp {
     pub(super) id: (u64, u64, u64),
     pub(super) len: u64,
@@ -366,7 +469,32 @@ impl Stamp {
         let meta = file.metadata()?;
         Ok(Self { id: file_id(file, &meta), len: meta.len() })
     }
+
+    /// An open segment's, local or cold ([`Self::cold`]).
+    pub(super) fn of_segment(file: &super::cold_segments::SegmentFile) -> std::io::Result<Self> {
+        match file {
+            super::cold_segments::SegmentFile::Local(local) => Self::of(local),
+            super::cold_segments::SegmentFile::Cold(cold) => Ok(Self::cold(cold.index())),
+        }
+    }
+
+    /// A cold segment's, named by its bytes: the SHA-256 and raw length its index holds, which no
+    /// file's device, inode and birth time can be ([`COLD_DEV`]). A cold segment is never written
+    /// again (`store/cold_segments.rs`), so a copy of it stays good as long as the archive does.
+    /// A cold segment had no copy: each read back over a chat's history (a log load's catch-up,
+    /// rate hold and resume, back to a completed turn) decoded and read its every cold segment,
+    /// about 1 GB of allocations on the first start after a 1 GB chat went cold, and its
+    /// `restartPeakRss` 1.41x the 1 MB chat's (goal infinite-chats, 2026-11-26).
+    pub(super) fn cold(index: &super::cold_segments::Index) -> Self {
+        let word = |at: usize| {
+            index.sha256.get(at..at + 16).and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or(0)
+        };
+        Self { id: (COLD_DEV, word(0), word(16) | 1), len: index.raw_len }
+    }
 }
+
+/// The device a cold segment's [`Stamp`] names: no file system's.
+const COLD_DEV: u64 = u64::MAX;
 
 /// The file's device, inode and birth time (ns since the epoch; 0 where the system does not say).
 fn file_id(file: &std::fs::File, meta: &std::fs::Metadata) -> (u64, u64, u64) {
@@ -398,9 +526,10 @@ pub(super) fn birth_ns(file: &std::fs::File) -> Option<u64> {
 }
 
 /// Whether a line belongs in a copy: its kind is indexed, or its head does not say (it is parsed
-/// where it is read, as the segment's would be).
+/// where it is read, as the segment's would be), or it is a tool call that names a subagent.
 pub(super) fn indexed(line: &[u8]) -> bool {
     record_kind(line).is_none_or(|kind| INDEXED_KINDS.iter().any(|k| k.as_bytes() == kind))
+        || names_subagent(line)
 }
 
 /// Debug builds only: `ACPMUX_TEST_SCAN_DELAY_MS` holds each log scan, as a slow disk or a long
@@ -422,6 +551,27 @@ pub(super) struct Scan<'a> {
     /// A copy made by line heads alone, no line parsed ([`LocalStore::copy_for_read_back`]): it
     /// says its lines were not all read (`parsed` false), so a strict scan makes it again.
     pub(super) heads: bool,
+    /// Take only a copy whose lines all read, as a strict scan does, without failing on a line
+    /// that does not: a checked read back makes the copy a strict scan takes ([`ReadBackMode`]).
+    pub(super) whole: bool,
+    /// Visit the tool calls that name a subagent too ([`names_subagent`], an adoption fold's).
+    pub(super) calls: bool,
+}
+
+/// How `scan_back_in` reads a segment back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadBackMode {
+    /// From the segment's end (`scan_back`).
+    Raw,
+    /// From its copy, made by line heads where it has none ([`LocalStore::copy_for_read_back`]).
+    Indexed,
+    /// From its copy, made by reading every line where it has none or its copy is by heads: a
+    /// log load's first read back (`Hub::catch_up_locked`) is followed by its strict scans
+    /// (`restore_ownership_epoch_after`, `restore_transfer_authority_after`), which take no copy
+    /// by heads. A heads copy at the load made each of them read the open segment whole again: a
+    /// restart of a 20 MB chat read 2.7x a 2 MB one's bytes, past the 1.2x bound
+    /// (`stress::god_chat`, CI run 46117643851).
+    Checked,
 }
 
 impl Scan<'_> {
@@ -433,9 +583,11 @@ impl Scan<'_> {
         line: &[u8],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<bool> {
+        let call = self.calls && names_subagent(line);
         if line.iter().all(u8::is_ascii_whitespace)
-            || record_kind(line)
-                .is_some_and(|kind| !self.kinds.iter().any(|k| k.as_bytes() == kind))
+            || (!call
+                && record_kind(line)
+                    .is_some_and(|kind| !self.kinds.iter().any(|k| k.as_bytes() == kind)))
         {
             return Ok(true);
         }
@@ -446,7 +598,7 @@ impl Scan<'_> {
             }
             Err(_) => return Ok(true),
         };
-        Ok(!self.kinds.contains(&rec.kind.as_str()) || visit(rec))
+        Ok(!(call || self.kinds.contains(&rec.kind.as_str())) || visit(rec))
     }
 }
 
@@ -464,12 +616,18 @@ impl LocalStore {
         after: u64,
         before: u64,
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        may_match: Option<&dyn Fn(&[u8], &[u8], &[u8]) -> bool>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
-        indexed: bool,
+        mode: ReadBackMode,
     ) -> Result<()> {
         let done = std::cell::Cell::new(false);
+        // The kinds of a segment read whole, noted for the next read back (`store/segment_kinds.rs`).
+        let noting = std::cell::RefCell::new(None::<super::segment_kinds::Noting>);
         // One line, newest first: false once the read is over (`visit` stopped, or `after`).
         let mut line = |line: &[u8]| {
+            if let Some(noting) = noting.borrow_mut().as_mut() {
+                noting.line(record_dir(line), record_kind(line));
+            }
             match record_seq(line) {
                 Some(seq) if seq >= before => return true,
                 Some(seq) if seq <= after => {
@@ -479,11 +637,11 @@ impl LocalStore {
                 _ => {}
             }
             if let (Some(dir), Some(kind)) = (record_dir(line), record_kind(line))
-                && skip(dir, kind)
+                && (skip(dir, kind) || may_match.is_some_and(|may| !may(line, dir, kind)))
             {
                 return true;
             }
-            let Ok(rec) = serde_json::from_slice::<EventRecord>(line) else { return true };
+            let Ok(rec) = parse_record(line) else { return true };
             if rec.seq >= before {
                 return true;
             }
@@ -502,9 +660,25 @@ impl LocalStore {
                 continue;
             }
             let mut file = super::cold_segments::open_segment(path)?;
-            let copy = match file.local() {
-                Some(local) if indexed => self.copy_for_read_back(id, index, path, local)?,
-                _ => None,
+            let stamp = Stamp::of_segment(&file).ok();
+            // A segment that holds none of the page's kinds is passed unread; the one that
+            // reaches back to `after` ends the read as its lines would have.
+            if let Some(stamp) = &stamp
+                && self.segment_kinds.all_skipped(id, index, stamp, skip)
+            {
+                if self
+                    .segment_starts
+                    .first_seq(id, index, path)?
+                    .is_some_and(|first| first <= after)
+                {
+                    return Ok(());
+                }
+                continue;
+            }
+            let copy = match mode {
+                ReadBackMode::Raw => None,
+                ReadBackMode::Indexed => self.copy_for_read_back(id, index, path, &file, false)?,
+                ReadBackMode::Checked => self.copy_for_read_back(id, index, path, &file, true)?,
             };
             match copy {
                 // A copy covers the segment's first `from` bytes, whole lines: what was written
@@ -512,7 +686,7 @@ impl LocalStore {
                 // in the one being written) is read from the segment, then the copy. A long tail
                 // is first cut at `before`, as `scan_back` cuts the segment; a short one is read
                 // whole, which costs less than the seek's probes.
-                Some((lines, from, _)) => {
+                Some((copied, from)) => {
                     let len = std::io::Seek::seek(&mut file, std::io::SeekFrom::End(0))?;
                     let end = if before != u64::MAX && len.saturating_sub(from) > TAIL_SEEK_BYTES {
                         offset_of_seq(&mut file, before)?.max(from)
@@ -521,9 +695,18 @@ impl LocalStore {
                     };
                     for_each_line_rev_between(&mut file, from, end, &mut line)?;
                     if !done.get() {
-                        for copied in lines.split(|b| *b == b'\n').rev() {
-                            if !copied.is_empty() && !line(copied) {
-                                break;
+                        match copied {
+                            ReadBack::Lines(lines) => {
+                                for copied in lines.split(|b| *b == b'\n').rev() {
+                                    if !copied.is_empty() && !line(copied) {
+                                        break;
+                                    }
+                                }
+                            }
+                            ReadBack::Window(mut window) => {
+                                let (start, end) =
+                                    (window.start, window.start.saturating_add(window.lines_len));
+                                for_each_line_rev_between(&mut window, start, end, &mut line)?;
                             }
                         }
                     }
@@ -535,7 +718,14 @@ impl LocalStore {
                         }
                         local => offset_of_seq(local, before)?,
                     };
+                    // Read from its end: every line is seen, unless the page ends first.
+                    let whole = stamp.filter(|stamp| end >= stamp.len);
+                    *noting.borrow_mut() = whole.map(|_| super::segment_kinds::Noting::default());
                     for_each_line_rev_from(&mut file, end, &mut line)?;
+                    let seen = noting.borrow_mut().take();
+                    if let (Some(stamp), Some(seen), false) = (whole, seen, done.get()) {
+                        self.segment_kinds.put(id, index, stamp, seen);
+                    }
                 }
             }
             if done.get() {
@@ -555,29 +745,53 @@ impl LocalStore {
     /// way and parses only what it folds, `hosts_tests.rs`), once per sealed segment and once per
     /// [`COPY_AFTER`] bytes of the one being written. None on a system with no birth time, or when
     /// the copy is of another file than `file` (a compaction renamed it meanwhile).
+    ///
+    /// A copy whose lines checked as they are now is read back by window, from its end, as far as
+    /// the page goes ([`Self::kind_index_window`]): each page read its segment's whole copy and
+    /// split it, under 1 MiB at 1 MB of chat and several MiB for a full segment, so
+    /// `promptPageUs` rose 1.37x from 1 MB to both 100 MB and 1 GB, a constant step past one
+    /// segment (`chat_size_sweep`; found by goal-infinite-chats-a-2). Leo, 2026-11-19: "we need to
+    /// be able to have infinite chats, infinitely long chats, that sort of thing on, you know,
+    /// current day hardware".
     fn copy_for_read_back(
         &self,
         id: &str,
         index: u32,
         path: &Path,
-        file: &std::fs::File,
-    ) -> Result<Option<(Vec<u8>, u64, bool)>> {
+        file: &super::cold_segments::SegmentFile,
+        checked: bool,
+    ) -> Result<Option<(ReadBack, u64)>> {
+        let stamp = Stamp::of_segment(file)?;
+        if let Some(window) = self.kind_index_window(id, index, &stamp)
+            && (stamp.id.2 == 0 || stamp.len.saturating_sub(window.len) < COPY_AFTER)
+            && (window.parsed || !checked)
+        {
+            let from = window.len;
+            return Ok(Some((ReadBack::Window(window), from)));
+        }
         let read = |stamp: &Stamp| {
-            self.read_kind_index(id, index, stamp).map(|c| (c.lines, c.len, c.parsed))
+            self.read_kind_index(id, index, stamp)
+                .filter(|c| c.parsed || !checked)
+                .map(|c| (ReadBack::Lines(c.lines), c.len))
         };
-        let stamp = Stamp::of(file)?;
         let copy = read(&stamp);
-        let behind =
-            copy.as_ref().map_or(stamp.len, |(_, from, _)| stamp.len.saturating_sub(*from));
+        let behind = copy.as_ref().map_or(stamp.len, |(_, from)| stamp.len.saturating_sub(*from));
         if stamp.id.2 == 0 || behind < COPY_AFTER {
             return Ok(copy);
         }
-        let scan = Scan { kinds: &[], copied: true, strict: false, heads: true };
+        let scan = Scan {
+            kinds: &[],
+            copied: true,
+            strict: false,
+            heads: !checked,
+            whole: checked,
+            calls: false,
+        };
         if let Err(e) = self.scan_segment(id, index, path, &scan, &mut |_| true) {
             tracing::debug!(session = %id, segment = index, "copying a segment for a read back failed: {e}");
             return Ok(copy);
         }
-        Ok(read(&Stamp::of(file)?).or(copy))
+        Ok(read(&Stamp::of_segment(file)?).or(copy))
     }
 
     pub(super) fn kind_index_path(&self, id: &str, index: u32) -> PathBuf {
@@ -629,7 +843,7 @@ impl LocalStore {
             std::fs::read_dir(self.dir(id).join("events"))?;
         }
         let copied = kinds.iter().all(|k| INDEXED_KINDS.contains(k));
-        let scan = Scan { kinds, copied, strict, heads: false };
+        let scan = Scan { kinds, copied, strict, heads: false, whole: false, calls: false };
         let segments = self.segments(id)?;
         let start = self.segment_starts.start(id, &segments, after)?;
         for (index, path) in segments.into_iter().skip(start) {
@@ -638,6 +852,60 @@ impl LocalStore {
             }
         }
         Ok(())
+    }
+
+    /// [`Store::scan_adoption_heads`]: the closed segments' copies of [`ADOPTION_KINDS`] and the
+    /// tool calls that name a subagent, up to the open segment or `raw_from`, whichever is first,
+    /// then every line's head from there on (`scan_heads_from`, with each line's place).
+    pub(super) fn scan_adoption_heads_in(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        test_scan_delay();
+        let segments = self.segments(id)?;
+        let open_first = match segments.last() {
+            Some((index, path)) if segments.len() > 1 => {
+                self.segment_starts.first_seq(id, *index, path)?
+            }
+            _ => None,
+        };
+        // One segment, or a last one with no readable line yet: every line is read, as before.
+        let raw_from = raw_from.min(open_first.unwrap_or(0));
+        let scan = Scan {
+            kinds: ADOPTION_KINDS,
+            copied: true,
+            strict: false,
+            heads: false,
+            whole: false,
+            calls: true,
+        };
+        let mut stopped = false;
+        for (index, path) in &segments {
+            // Seqs only grow from segment to segment: this one and the rest are read raw.
+            if self
+                .segment_starts
+                .first_seq(id, *index, path)?
+                .is_some_and(|first| first >= raw_from)
+            {
+                break;
+            }
+            let going = self.scan_segment(id, *index, path, &scan, &mut |rec| {
+                if rec.seq >= raw_from {
+                    return false;
+                }
+                stopped = !visit(&RecordHead::parsed(&rec), None);
+                !stopped
+            })?;
+            if !going {
+                break;
+            }
+        }
+        if stopped {
+            return Ok(());
+        }
+        Store::scan_heads_from(self, id, raw_from, None, visit)
     }
 
     /// One segment of [`Self::scan_kinds_in`]; false when `visit` stopped the scan.
@@ -651,13 +919,12 @@ impl LocalStore {
     ) -> Result<bool> {
         let mut file = super::cold_segments::open_segment(path)?;
         // What a copy is of: the file this reads, however its path changes meanwhile.
-        let stamp = match file.local() {
-            Some(local) if scan.copied => Some(Stamp::of(local)?),
-            _ => None,
-        };
+        let stamp = if scan.copied { Some(Stamp::of_segment(&file)?) } else { None };
         let (mut copy, from, mut parsed, copy_hash) =
             match stamp.as_ref().and_then(|s| self.read_kind_index(id, index, s)) {
-                Some(c) if c.parsed || !scan.strict => (Some(c.lines), c.len, c.parsed, c.hash),
+                Some(c) if c.parsed || !(scan.strict || scan.whole) => {
+                    (Some(c.lines), c.len, c.parsed, c.hash)
+                }
                 _ => (None, 0, true, 0),
             };
         for line in copy.iter().flat_map(|lines| lines.split(|b| *b == b'\n')) {
@@ -692,7 +959,7 @@ impl LocalStore {
                 parsed = false;
             } else if !blank
                 && (scan.strict || stamp.is_some())
-                && let Err(e) = parse_record(&line)
+                && let Err(e) = record_reads(&line)
             {
                 if scan.strict {
                     anyhow::bail!("{}: a record could not be read: {e}", path.display());
@@ -737,8 +1004,65 @@ impl LocalStore {
     /// [`INDEXED_KINDS`], no longer than it, and whole. A system that names no birth time keeps no
     /// copy: an inode a later file reuses would pass for the same. Of a copy read before, only the
     /// lines added since are hashed ([`Checked`]).
+    ///
+    /// The header is read first and the lines only for a copy of this segment, into one buffer of
+    /// their length: a whole-file `read_to_end` grew its buffer by doubling and the header's split
+    /// copied the lines again, 2.3 GB of transient blocks over a 1 GB chat's restart (dhat,
+    /// `chat_size_sweep`), churn the allocator kept resident as restart RSS.
+    /// [`Self::read_kind_index`] of a copy whose lines need no read to check: the copy file is the
+    /// very one, as long and as last modified, that the last read checked ([`Checked`]), so its
+    /// header and seal are read and its lines left on disk for the caller to read as far as it
+    /// needs. None for any other copy (the caller reads it whole).
+    pub(super) fn kind_index_window(
+        &self,
+        id: &str,
+        index: u32,
+        segment: &Stamp,
+    ) -> Option<Window> {
+        use std::io::Read as _;
+        let mut file = crate::config::private_state_file(&self.kind_index_path(id, index)).ok()?;
+        let meta = file.metadata().ok()?;
+        let mut head = Vec::with_capacity(HEADER_WIDTH);
+        (&mut file).take(HEADER_WIDTH as u64).read_to_end(&mut head).ok()?;
+        #[cfg(test)]
+        COPY_BYTES.with(|n| n.set(n.get() + head.len() as u64));
+        let end = head.iter().position(|b| *b == b'\n')?;
+        let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
+        let file_of = (header.dev, header.ino, header.born_ns);
+        let start = end as u64 + 1;
+        let now = Check {
+            file: file_id(&file, &meta),
+            len: meta.len(),
+            mtime: meta.modified().ok(),
+            lines_len: header.lines_len,
+            lines_hash: header.lines_hash,
+        };
+        let same = header.schema == SCHEMA
+            && header.kinds == kinds()
+            && segment.id.2 != 0
+            && file_of == segment.id
+            && segment.len >= header.len
+            && now.len >= start.saturating_add(header.lines_len)
+            && seal(
+                file_of,
+                header.len,
+                header.kinds,
+                header.parsed,
+                header.lines_len,
+                header.lines_hash,
+            ) == header.seal
+            && self.kind_index_checks.carried_exact(id, index, now);
+        same.then_some(Window {
+            file,
+            start,
+            lines_len: header.lines_len,
+            len: header.len,
+            parsed: header.parsed,
+        })
+    }
+
     pub(super) fn read_kind_index(&self, id: &str, index: u32, segment: &Stamp) -> Option<Copied> {
-        let mut bytes = Vec::new();
+        use std::io::Read as _;
         let mut file = crate::config::private_state_file(&self.kind_index_path(id, index)).ok()?;
         // The copy file as it was before its bytes were read: an addition meanwhile only grows it.
         let meta = file.metadata().ok()?;
@@ -749,24 +1073,34 @@ impl LocalStore {
             lines_len: 0,
             lines_hash: 0,
         };
-        file.read_to_end(&mut bytes).ok()?;
-        #[cfg(test)]
-        COPY_BYTES.with(|n| n.set(n.get() + bytes.len() as u64));
-        let end = bytes.iter().position(|b| *b == b'\n')?;
-        let header: Header = serde_json::from_slice(&bytes[..end]).ok()?;
-        let file = (header.dev, header.ino, header.born_ns);
+        let mut head = Vec::with_capacity(HEADER_WIDTH);
+        (&mut file).take(HEADER_WIDTH as u64).read_to_end(&mut head).ok()?;
+        let end = head.iter().position(|b| *b == b'\n')?;
+        let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
+        let file_of = (header.dev, header.ino, header.born_ns);
         let same = header.schema == SCHEMA
             && header.kinds == kinds()
             && segment.id.2 != 0
-            && file == segment.id
+            && file_of == segment.id
             && segment.len >= header.len;
-        let mut lines = bytes.split_off(end.saturating_add(1));
+        if !same {
+            #[cfg(test)]
+            COPY_BYTES.with(|n| n.set(n.get() + head.len() as u64));
+            return None;
+        }
         // Bytes past the lines the header covers are an addition a crash cut before its header.
-        lines.truncate(usize::try_from(header.lines_len).ok()?);
+        let want = header.lines_len.min(now.len.saturating_sub(end as u64 + 1));
+        let mut lines = Vec::with_capacity(usize::try_from(want).ok()?);
+        lines.extend_from_slice(head.get(end.saturating_add(1)..).unwrap_or_default());
+        lines.truncate(usize::try_from(want).ok()?);
+        let rest = want.saturating_sub(lines.len() as u64);
+        (&mut file).take(rest).read_to_end(&mut lines).ok()?;
+        #[cfg(test)]
+        COPY_BYTES.with(|n| n.set(n.get() + (end + 1 + lines.len()) as u64));
         let whole = same
             && lines.len() as u64 == header.lines_len
             && seal(
-                file,
+                file_of,
                 header.len,
                 header.kinds,
                 header.parsed,
@@ -882,6 +1216,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "kind_index_tests.rs"]
 mod tests;

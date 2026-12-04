@@ -15,6 +15,8 @@ source "$SCRIPT_DIR/lib/cmux-dev-shim-install"
 source "$SCRIPT_DIR/lib/swiftpm-seed.sh"
 # shellcheck source=scripts/lib/dev-sign-identity.sh
 source "$SCRIPT_DIR/lib/dev-sign-identity.sh"
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$SCRIPT_DIR/lib/reload-log-path.sh"
 
 APP_NAME="cmux DEV"
 BUNDLE_ID="com.cmuxterm.app.debug"
@@ -542,7 +544,7 @@ select_cmux_shim_target() {
   local path_entry=""
   local candidate=""
 
-  IFS=':' read -r -a path_entries <<< "${PATH:-}"
+  IFS=':' read -r -a path_entries < <(printf '%s\n' "${PATH:-}")
   for path_entry in "${path_entries[@]}"; do
     [[ -z "$path_entry" ]] && continue
     # PATH may contain a literal ~/ prefix; expand that spelling deliberately.
@@ -784,7 +786,7 @@ Options:
                          ONLY_ACTIVE_ARCH=YES), the app and its bundled helpers,
                          instead of Release's universal arm64 + x86_64. For an app
                          that only runs here: benches and local Release dogfood.
-                         The default in a fleet measurement step; CMUX_RELOAD_NATIVE_ARCH=1
+                         The default in any fleet step (CMUX_CI_STEP_CLASS set); CMUX_RELOAD_NATIVE_ARCH=1
                          turns it on, CMUX_RELOAD_NATIVE_ARCH=0 off. Shipped builds
                          never use reload.sh, so they stay universal.
   --no-global-cli-links  Do not update /tmp/cmux-cli, /tmp/cmux-last-cli-path,
@@ -908,6 +910,14 @@ tagged_derived_data_path() {
 # in it past 30 min (step 24ab613d).
 reload_is_measurement_step() {
   [[ "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]
+}
+
+# Any fleet step (cmux-ci run, either class) builds an app only to run it on this Mac, so it builds this Mac's
+# architecture alone. A light step built universal: launch-tti at b2db2d59 (step 8775fd97, --class light) failed
+# its Release link of CmuxNextApp for x86_64 after 2074 s, on the CCmuxAppFFI xcframework that has no x86_64 slice.
+# CMUX_RELOAD_NATIVE_ARCH=0 still asks one for universal.
+reload_is_fleet_step() {
+  [[ -n "${CMUX_CI_STEP_CLASS:-}" ]]
 }
 
 # A measurement step's DerivedData sits in the checkout's .build, which the build worker keeps between
@@ -1035,6 +1045,19 @@ validate_app_bundle() {
     "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" \
       || echo "warning: the built app's version surfaces disagree (see above)" >&2
   fi
+}
+
+# Points the old `/tmp/cmux-<tag>` path at this build's DerivedData (a convenience for scripts that still read it).
+# Best effort: on a Mac shared by several accounts (fleet minis: cmux and cmuxci-gui-0N), /tmp is sticky and the
+# link may be another account's, so it can be neither removed nor replaced. That must not fail a reload whose build
+# already succeeded (scale-fixture step 3bfccc5e on cmux27, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
+# denied` after BUILD SUCCEEDED); the warning says why the link is stale.
+link_tmp_compat_derived_data() {
+  local target="$1" link="$2"
+  if ! rm -rf "$link" 2>/dev/null || ! ln -s "$target" "$link" 2>/dev/null; then
+    echo "==> warning: could not point $link at $target (another account's?); left as is" >&2
+  fi
+  return 0
 }
 
 # Prints the rm -rf targets that hold a tag's build, each escaped for a shell. A DerivedData
@@ -1300,7 +1323,7 @@ if [[ -z "$NATIVE_ARCH" ]]; then
   case "${CMUX_RELOAD_NATIVE_ARCH:-}" in
     1) NATIVE_ARCH=1 ;;
     0) NATIVE_ARCH=0 ;;
-    *) if reload_is_measurement_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
+    *) if reload_is_fleet_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
   esac
 fi
 
@@ -1478,6 +1501,15 @@ if [[ "${CMUX_ALLOW_LOW_SPACE_BUILD:-}" != "1" ]]; then
   echo "==> cmux-next: lifting the local build guard's floor for this build"
   export CMUX_ALLOW_LOW_SPACE_BUILD=1
 fi
+# pin-cmux-tui.sh (fetch, fetch-acpmux, the Bundle cmux-tui phase's key and path) memoizes its tree
+# keys here, addressed by commit, key script and inputs list: one reload computed the same keys
+# about ten times. An explicit CMUX_TUI_TREE_KEY_CACHE wins; set empty, every key is computed.
+if [[ -z "${CMUX_TUI_TREE_KEY_CACHE+x}" ]] &&
+  cmux_tui_key_cache="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [[ -d "$cmux_tui_key_cache" ]]; then
+  export CMUX_TUI_TREE_KEY_CACHE="$cmux_tui_key_cache/cmux-tui-tree-keys"
+  # Entries are 41 bytes, a few per commit reloaded; ones older than 30 days go (recomputed on use).
+  find "$CMUX_TUI_TREE_KEY_CACHE" -type f -mtime +30 -delete 2>/dev/null || true
+fi
 if [[ -n "${CMUX_NEXT_TUI_BIN:-}" ]]; then
   echo "==> cmux-next: bundling cmux-tui from CMUX_NEXT_TUI_BIN=$CMUX_NEXT_TUI_BIN"
 else
@@ -1616,10 +1648,11 @@ fi
 
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
-# summary plus the App/CLI paths. On failure we dump the log.
-RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# summary plus the App/CLI paths. On failure we dump the log. The log is in a folder of this account's own
+# (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
+# the reload here, before it built.
+RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
@@ -1865,6 +1898,23 @@ if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
   SWIFT_OTHER_FLAGS+=" $(live_code_swift_flags)"
   echo "==> live code build: $(live_code_targets | wc -l | tr -d ' ') CmuxNext targets at -Onone, testable and a file at a time${CMUX_LIVE_CODE_INTERPOSABLE_LIST:+, interposable as listed in $CMUX_LIVE_CODE_INTERPOSABLE_LIST}"
 fi
+if [[ "${CMUX_LINK_ORDER_PROBE:-0}" == "1" ]]; then
+  # The link order probe build (scripts/measure/link-order.sh): every Swift, C and Objective-C function calls a
+  # coverage guard on its first run (Packages/macOS/CmuxNext/Sources/CmuxNextLinkOrder). Swift takes coverage only
+  # beside a sanitizer: undefined adds no checks to Swift code. The framework defines and exports the guards
+  # (Package.swift reads CMUX_LINK_ORDER_PROBE too); every other image links them as dynamic lookups. Symbols stay
+  # in the binary so link-order.py can name each address. Never a build anyone runs as their app.
+  [[ "$BUILD_CONFIGURATION" == "Release" ]] || { echo "error: CMUX_LINK_ORDER_PROBE=1 needs a Release build (--release or --config bench)" >&2; exit 2; }
+  SWIFT_OTHER_FLAGS+=" -sanitize=undefined -sanitize-coverage=func,trace-pc-guard"
+  # shellcheck disable=SC2016 # Xcode expands $(inherited)
+  XCODEBUILD_ARGS+=(
+    'OTHER_CFLAGS=$(inherited) -DCMUX_LINK_ORDER_PROBE=1 -fsanitize-coverage=func,trace-pc-guard'
+    # -Xlinker, not -Wl,: SwiftPM product frameworks (CmuxNextApp) link through swiftc, which rejects -Wl,.
+    'OTHER_LDFLAGS=$(inherited) -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard_init'
+    STRIP_INSTALLED_PRODUCT=NO COPY_PHASE_STRIP=NO DEPLOYMENT_POSTPROCESSING=NO
+  )
+  echo "==> link order probe build: coverage guards on every function's first call"
+fi
 if [[ "$SWIFT_FRONTEND_WORKAROUND" -eq 1 || "${CMUX_SWIFT_FRONTEND_WORKAROUND:-}" == "1" || "${CMUX_SWIFT_DISABLE_GLOBAL_ISEL:-}" == "1" ]]; then
   SWIFT_FRONTEND_WORKAROUND_EFFECTIVE=1
   echo "==> Swift frontend workaround enabled for this reload"
@@ -1896,16 +1946,28 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # rebuild ~13 s faster on a 12-core runner. lldb's po/expr in app frames need
   # the module: set CMUX_RELOAD_APP_EMIT_MODULE=1 to emit it again. Xcode 26.2
   # and 26.3 emit it without being asked; see reload_skips_app_module_emission.
+  # The cmux target is now a stub (App/main.swift); the app's code is the
+  # CmuxNextApp package target (Packages/macOS/CmuxNext), which only
+  # CmuxNextAppTests imports and which the stub calls through @_silgen_name, not
+  # an import. Its separate emit-module job type-checked all of its 150k lines on
+  # every edit: a one-line AppDelegate.swift edit cost 74-78 s of compile in
+  # scripts/measure/dev-loop-ceiling.sh against a 1.85 s floor. It gets the same
+  # three settings.
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
   XCODEBUILD_ARGS+=(
     'SWIFT_USE_INTEGRATED_DRIVER=$(CMUX_RELOAD_INTEGRATED_DRIVER_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INTEGRATED_DRIVER_cmux=NO
+    CMUX_RELOAD_INTEGRATED_DRIVER_CmuxNextApp=NO
     'SWIFT_INSTALL_MODULE=$(CMUX_RELOAD_INSTALL_MODULE_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INSTALL_MODULE_cmux=NO
+    CMUX_RELOAD_INSTALL_MODULE_CmuxNextApp=NO
   )
   # shellcheck disable=SC2016
   SWIFT_OTHER_FLAGS+=' $(CMUX_RELOAD_SWIFT_FLAGS_$(TARGET_NAME))'
-  XCODEBUILD_ARGS+=(CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately)
+  XCODEBUILD_ARGS+=(
+    CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately
+    CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
+  )
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
@@ -2218,8 +2280,7 @@ if [[ "$BUILD_ONLY" -ne 1 && -n "${TAG_SLUG:-}" ]]; then
   TMP_COMPAT_DERIVED_LINK="/tmp/cmux-${TAG_SLUG}"
   if [[ "$DERIVED_DATA" != "$TMP_COMPAT_DERIVED_LINK" ]]; then
     ABS_DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
-    rm -rf "$TMP_COMPAT_DERIVED_LINK"
-    ln -s "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
+    link_tmp_compat_derived_data "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
   fi
 fi
 
@@ -2485,6 +2546,14 @@ if [[ "$LAUNCH" -eq 1 ]]; then
   # that chat is closed (issue 55842).
   if [[ -n "${TAG_SLUG:-}" && -n "${ACPMUX_SESSION_ID:-}" ]]; then
     python3 "$SCRIPT_DIR/dev-build.py" claim --tag "$TAG_SLUG" --quiet || true
+  fi
+  # Every launch also ends the other tags nobody uses any more: an app whose chat closed or has
+  # been idle for CMUX_DEV_BUILD_IDLE_HOURS, or helpers whose app is gone (issue 63351: nothing
+  # ran the sweep, and a Mac kept a 42-hour-idle chat's build and its 83 processes). --detach runs
+  # it in its own session and returns at once (log: ~/.local/state/cmux/dev-builds/sweep.log), so
+  # the launch never waits on it. CMUX_DEV_BUILD_SWEEP=0 skips it.
+  if [[ -n "${TAG_SLUG:-}" && "${CMUX_DEV_BUILD_SWEEP:-1}" != 0 ]]; then
+    python3 "$SCRIPT_DIR/dev-build.py" stop --all-idle --except "$TAG_SLUG" --detach </dev/null || true
   fi
   if [[ -z "$TAG" ]]; then
     # Non-tag mode: kill any running instance (across any DerivedData path) to avoid socket conflicts.

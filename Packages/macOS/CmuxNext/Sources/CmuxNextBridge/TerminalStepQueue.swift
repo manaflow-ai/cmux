@@ -121,8 +121,11 @@ public nonisolated final class TerminalStepQueue: Sendable {
             if supersede {
                 // Grids and link status stay: ordered with the replay and
                 // cheap. Output, older replays and READYs and their history
-                // are replaced by it.
-                state.items = state.items[state.head...].filter { Self.outputSize($0) == 0 && !Self.supersedes($0) }
+                // are replaced by it, and so are screen digests: they
+                // describe the screen it replaces.
+                state.items = state.items[state.head...].filter {
+                    Self.outputSize($0) == 0 && !Self.supersedes($0) && !Self.isDigest($0)
+                }
                 state.head = 0
                 state.outputBytes = 0
             }
@@ -144,6 +147,10 @@ public nonisolated final class TerminalStepQueue: Sendable {
         case .snapshot(let frame) where frame.phase != .ready: frame.data.count
         default: 0
         }
+    }
+
+    private static func isDigest(_ step: TerminalStreamPlan.Step) -> Bool {
+        if case .digest = step { true } else { false }
     }
 
     /// A replay or READY snapshot holds the whole screen: it never waits and

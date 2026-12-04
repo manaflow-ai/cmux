@@ -191,6 +191,27 @@ pub fn names_picture(avatar: &str) -> bool {
         && PICTURE_EXTENSIONS.contains(&path_extension(avatar).to_lowercase().as_str())
 }
 
+/// What a profile's `avatar` shows (`HomeChiefFiles.headerAvatar`, `tileAvatar`): nothing when it
+/// sets none (missing, not a string, or empty), the picture file beside profile.json when it names
+/// one ([`names_picture`]), else the text. Reading the picture stays in Swift: one it cannot read
+/// shows nothing, never its file name as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AvatarShown {
+    None,
+    Text { text: String },
+    Picture { file: String },
+}
+
+/// [`AvatarShown`] for profile.json as it is (any JSON; a non-object sets no avatar).
+pub fn avatar_shown(profile: &Value) -> AvatarShown {
+    match profile.get("avatar").and_then(Value::as_str) {
+        None | Some("") => AvatarShown::None,
+        Some(avatar) if names_picture(avatar) => AvatarShown::Picture { file: avatar.to_owned() },
+        Some(avatar) => AvatarShown::Text { text: avatar.to_owned() },
+    }
+}
+
 /// A stable short key of `path` (FNV-1a 32, as `ChiefHome.host` keys a mux home).
 pub fn path_key(path: &str) -> String {
     let mut hash: u32 = 0x811c_9dc5;
@@ -244,35 +265,40 @@ struct RenderRequest {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct BytesRequest {
-    head: Vec<u8>,
-    length: Option<u64>,
+/// `registryMediaType`'s request: a file's first bytes and its size (none: the bytes' count).
+pub struct BytesRequest {
+    pub head: Vec<u8>,
+    pub length: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-struct MediaRequest {
-    media_type: String,
+/// `pictureExtension` and `pictureFileName`'s request: a picture's media type.
+pub struct MediaRequest {
+    pub media_type: String,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct AvatarRequest {
-    avatar: String,
+/// `namesPicture`'s request: profile.json's `avatar`.
+pub struct AvatarRequest {
+    pub avatar: String,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct PathRequest {
-    path: String,
-    stamp: i64,
+/// `pathKey` and `squaredCacheName`'s request: a picture's path and its modification time (seconds).
+pub struct PathRequest {
+    pub path: String,
+    pub stamp: i64,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct SizeRequest {
-    width: i64,
-    height: i64,
+/// `squareCrop`'s request: a picture's size in pixels.
+pub struct SizeRequest {
+    pub width: i64,
+    pub height: i64,
 }
 
 #[derive(Serialize)]
@@ -286,6 +312,12 @@ struct CropReply {
 
 fn object(request: &Value) -> Value {
     if request.is_null() { Value::Object(Map::new()) } else { request.clone() }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ProfileRequest {
+    profile: Value,
 }
 
 pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
@@ -316,6 +348,10 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             ops::reply(&picture_file_name(&ops::parse::<MediaRequest>(request)?.media_type))
         }
         "namesPicture" => ops::reply(&names_picture(&ops::parse::<AvatarRequest>(request)?.avatar)),
+        "avatarShown" => {
+            let request: ProfileRequest = ops::parse(request)?;
+            ops::reply(&avatar_shown(&request.profile))
+        }
         "pathKey" => ops::reply(&path_key(&ops::parse::<PathRequest>(request)?.path)),
         "squareCrop" => {
             let request: SizeRequest = ops::parse(request)?;

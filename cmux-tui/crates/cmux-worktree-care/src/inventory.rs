@@ -85,8 +85,8 @@ pub struct Worktree {
 }
 
 /// What a worktree holds and when it was last used.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Facts {
     /// Its private git folder (`<common>/worktrees/<name>`).
     pub git_dir: PathBuf,
@@ -210,7 +210,7 @@ fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
 }
 
 /// The common git folder of the repository `folder` is in.
-fn common_dir(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn common_dir(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
     }
@@ -264,7 +264,7 @@ pub fn scan_guarded(
         {
             continue;
         }
-        worktrees.push(worktree(entry, common_dir, &overrides, &bases, &finished));
+        worktrees.push(worktree(entry, common_dir, &overrides, &bases, &finished, true));
     }
     Ok(Repo {
         common_dir: common_dir.to_path_buf(),
@@ -277,15 +277,73 @@ pub fn scan_guarded(
 }
 
 /// One worktree of `repo` read again now, for a decision about to act.
+///
+/// Its entry comes from its own files ([`entry_of`]), so the cost is the
+/// same with 10 linked worktrees or 1,300: listing them all (`git worktree
+/// list`) for each one acted on made a pass quadratic in their count, and
+/// a pass acts on each worktree it reclaims twice (the act, the archive's
+/// check). The listing is the fallback when its files say anything unusual.
 pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
-    let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
-    let listing = git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
-    let entry = parse_worktree_list(&listing)
-        .into_iter()
-        .skip(1)
-        .find(|entry| same_path(&entry.path, path))
-        .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?;
-    Ok(worktree(entry, &repo.common_dir, &repo.overrides, &repo.bases, &repo.finished))
+    let entry = match entry_of(&repo.common_dir, &repo.overrides, path) {
+        Some(entry) => entry,
+        None => {
+            let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
+            let listing =
+                git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
+            parse_worktree_list(&listing)
+                .into_iter()
+                .skip(1)
+                .find(|entry| same_path(&entry.path, path))
+                .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?
+        }
+    };
+    // Afresh: what a pass acts on is never what a memo remembers.
+    Ok(worktree(entry, &repo.common_dir, &repo.overrides, &repo.bases, &repo.finished, false))
+}
+
+/// A linked worktree's listing entry as `git worktree list` gives it, read
+/// from the worktree's own files: its `.git` file, the folder that names
+/// under `<common>/worktrees/`, that folder's pointer back, its HEAD and its
+/// lock. One git run (the commit a branch names), whatever the count of
+/// worktrees. `None` when anything differs from an ordinary, present linked
+/// worktree of `common_dir` (gone, moved, another repository's, a HEAD that
+/// is no branch and no commit, a branch with no commit yet): the caller
+/// lists them all and reads git's own answer.
+fn entry_of(common_dir: &Path, overrides: &[Override], path: &Path) -> Option<ListEntry> {
+    let admin = std::fs::canonicalize(linked_git_dir(path)?).ok()?;
+    let worktrees = std::fs::canonicalize(common_dir).ok()?.join("worktrees");
+    if admin.parent()? != worktrees {
+        return None;
+    }
+    let read = |name: &str| -> Option<String> {
+        use std::io::Read as _;
+        let mut text = String::new();
+        std::fs::File::open(admin.join(name)).ok()?.take(4096).read_to_string(&mut text).ok()?;
+        Some(text.trim_end_matches(['\n', '\r']).to_string())
+    };
+    // The listing names the folder its pointer back names, `.git` taken off.
+    let back = PathBuf::from(read("gitdir")?);
+    let back = if back.is_absolute() { back } else { admin.join(back) };
+    if back.file_name()? != ".git" || !same_path(&back, &path.join(".git")) {
+        return None;
+    }
+    let listed = back.parent()?.to_path_buf();
+    let head = read("HEAD")?;
+    let mut entry =
+        ListEntry { path: listed, locked: admin.join("locked").exists(), ..ListEntry::default() };
+    if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
+        let commit = git::try_line(path, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        if !is_object_id(&commit) {
+            return None;
+        }
+        entry.branch = Some(branch.to_string());
+        entry.head = Some(commit);
+    } else if is_object_id(&head) {
+        entry.head = Some(head);
+    } else {
+        return None;
+    }
+    Some(entry)
 }
 
 fn worktree(
@@ -294,9 +352,30 @@ fn worktree(
     overrides: &[Override],
     bases: &[String],
     finished_memo: &FinishedMemo,
+    memo: bool,
 ) -> Worktree {
     let facts = if entry.prunable || !entry.path.is_dir() {
         Err("its folder is gone".to_string())
+    } else if memo && crate::walk_memo::is_open() {
+        let now = now_ms();
+        match crate::walk_memo::facts(&entry.path, now, |f| {
+            signature(&entry, common_dir, &f.git_dir)
+        }) {
+            // Whether its owner still runs, and what a fetch moved, are asked every time.
+            Some(facts) => {
+                let mut facts = Facts { owner: owner(&facts.git_dir), ..facts };
+                remote_facts(&entry, common_dir, overrides, bases, finished_memo, &mut facts)
+                    .map(|()| facts)
+            }
+            None => {
+                let facts = facts(&entry, common_dir, overrides, bases, finished_memo);
+                if let Ok(read) = &facts {
+                    let sig = signature(&entry, common_dir, &read.git_dir);
+                    crate::walk_memo::keep_facts(&entry.path, now, sig, read);
+                }
+                facts
+            }
+        }
     } else {
         facts(&entry, common_dir, overrides, bases, finished_memo)
     };
@@ -310,7 +389,53 @@ fn worktree(
     }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+/// What a worktree's facts were read under, from stats alone: HEAD and the
+/// branch the listing names, and the times of its folder, its `.git` file,
+/// its private git folder's HEAD, index and reflog, and the branch's local
+/// ref and reflog. A commit, checkout, stage or new top-level file moves one.
+/// A fetch or push does not: the common folder is shared by every lane's
+/// worktree and fetched all day, so naming it here kept any facts from being
+/// reused; what a fetch moves is read afresh ([`remote_facts`]).
+fn signature(entry: &ListEntry, common_dir: &Path, git_dir: &Path) -> crate::walk_memo::Signature {
+    let mut paths = vec![
+        entry.path.clone(),
+        entry.path.join(".git"),
+        git_dir.to_path_buf(),
+        git_dir.join("HEAD"),
+        git_dir.join("index"),
+        git_dir.join("logs/HEAD"),
+    ];
+    if let Some(branch) = entry.branch.as_deref().filter(|b| !b.split('/').any(|p| p == "..")) {
+        paths.push(common_dir.join("refs/heads").join(branch));
+        paths.push(common_dir.join("logs/refs/heads").join(branch));
+    }
+    crate::walk_memo::Signature {
+        head: entry.head.clone(),
+        branch: entry.branch.clone(),
+        times: paths.iter().map(|p| change_time_ns(p)).collect(),
+    }
+}
+
+/// A path's last change (the later of its modification and status change),
+/// in nanoseconds; 0 when it is not there.
+fn change_time_ns(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ns = |s: i64, n: i64| (s.max(0) as u64).saturating_mul(1_000_000_000) + n.max(0) as u64;
+        ns(meta.mtime(), meta.mtime_nsec()).max(ns(meta.ctime(), meta.ctime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64)
+    }
+}
+
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a == b,
@@ -427,16 +552,7 @@ fn facts(
         }
     }
 
-    // Commits only here, and whether the work is on a base already.
-    let remotes = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])?;
-    facts.has_remotes = !remotes.is_empty();
-    if let Some(head) = &entry.head {
-        let count =
-            git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
-        facts.unpushed = count.parse().unwrap_or(u32::MAX);
-        facts.finished =
-            finished(root, head, &common_dir.join("objects"), overrides, bases, finished_memo);
-    }
+    remote_facts(entry, common_dir, overrides, bases, finished_memo, &mut facts)?;
 
     facts.sparse = sparse(root, overrides, &git_dir);
     facts.submodules = match populated_submodules(root, overrides) {
@@ -473,6 +589,33 @@ fn facts(
             .max(branch_activity(common_dir, entry.branch.as_deref()));
     facts.owner = owner(&git_dir);
     Ok(facts)
+}
+
+/// Commits only here, and whether the work is on a base already: the facts
+/// that move with a fetch into the shared common folder. They are read on
+/// every pass, memo or not, so the memo's signature need not name the
+/// common folder's remote refs (which any lane's fetch touches).
+fn remote_facts(
+    entry: &ListEntry,
+    common_dir: &Path,
+    overrides: &[Override],
+    bases: &[String],
+    finished_memo: &FinishedMemo,
+    facts: &mut Facts,
+) -> Result<(), String> {
+    let root = &entry.path;
+    let remotes = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])?;
+    facts.has_remotes = !remotes.is_empty();
+    facts.unpushed = 0;
+    facts.finished = Default::default();
+    if let Some(head) = &entry.head {
+        let count =
+            git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
+        facts.unpushed = count.parse().unwrap_or(u32::MAX);
+        facts.finished =
+            finished(root, head, &common_dir.join("objects"), overrides, bases, finished_memo);
+    }
+    Ok(())
 }
 
 /// Whether an ignored path (relative to `root`) is build output: it, or a

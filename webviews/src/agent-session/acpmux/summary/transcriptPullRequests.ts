@@ -347,16 +347,80 @@ function replyFindings(text: string): Finding[] {
 /// the options (a reply is only read when `replies` asks), so readers with and without `replies`
 /// share them.
 const cache = new WeakMap<AcpmuxRow, Finding[]>();
+/// A tool call's findings, by call object. A running turn's activity row is a new object each time a
+/// call is added or settles, but the calls it kept are the same objects: each row write (``OrderedRows.set``)
+/// parsed every call of the row again, O(calls) per event and O(calls²) per turn. Calls are not
+/// changed in place, so a kept call's findings are the same.
+const toolCache = new WeakMap<Tool, Finding[]>();
+function cachedToolFindings(tool: Tool): Finding[] {
+  let kept = toolCache.get(tool);
+  if (kept === undefined) {
+    kept = toolFindings(tool);
+    toolCache.set(tool, kept);
+  }
+  return kept;
+}
 
-function rowFindings(row: AcpmuxRow, replies: boolean): Finding[] {
-  if (row.kind !== "activity" && !(replies && row.kind === "assistant")) return [];
-  if (row.kind === "assistant" && row.streaming) return [];
+// Shared by every row with none; frozen, since no reader may grow a row's list.
+const NO_FINDINGS = Object.freeze([]) as unknown as Finding[];
+/// Where an activity row's last call's findings start in its list, by row object (`activityFindings`).
+const lastCallAt = new WeakMap<AcpmuxRow, number>();
+
+/// An activity row's findings, from the same row's previous object when the new one kept its calls
+/// in order: a running turn's row gains a call, or settles its last, on each event, and walking every
+/// kept call through `toolCache` again was O(calls) WeakMap reads and a new array per event. Only the
+/// calls past what was kept are read; the result is the list a walk of every call gives.
+function activityFindings(row: AcpmuxRow, previous: AcpmuxRow | undefined): Finding[] {
+  const items = row.items ?? [];
+  let from = 0;
+  let findings: Finding[] = NO_FINDINGS;
+  const before = previous && previous !== row && previous.kind === "activity" ? previous.items : undefined;
+  const kept = before ? cache.get(previous!) : undefined;
+  if (before && kept && before.length > 0 && before.length <= items.length) {
+    const last = before.length - 1;
+    let same = true;
+    for (let at = 0; at < last; at += 1)
+      if (before[at]!.tool !== items[at]!.tool) {
+        same = false;
+        break;
+      }
+    if (same) {
+      if (before[last]!.tool === items[last]!.tool) {
+        from = before.length;
+        findings = kept;
+      } else {
+        // The previous last call changed (it settled): its findings are read again, the rest kept.
+        from = last;
+        const cut = lastCallAt.get(previous!) ?? kept.length;
+        findings = cut === kept.length ? kept : kept.slice(0, cut);
+      }
+    }
+  }
+  let own = false;
+  let lastAt = findings.length;
+  for (let at = from; at < items.length; at += 1) {
+    lastAt = findings.length;
+    const tool = items[at]!.tool;
+    if (!tool) continue;
+    const found = cachedToolFindings(tool);
+    if (found.length === 0) continue;
+    // A kept list is the previous row's own: copied once, never written.
+    if (own) findings.push(...found);
+    else {
+      findings = [...findings, ...found];
+      own = true;
+    }
+  }
+  lastCallAt.set(row, items.length > from ? lastAt : (lastCallAt.get(previous!) ?? findings.length));
+  return findings;
+}
+
+function rowFindings(row: AcpmuxRow, replies: boolean, previous?: AcpmuxRow): Finding[] {
+  if (row.kind !== "activity" && !(replies && row.kind === "assistant")) return NO_FINDINGS;
+  if (row.kind === "assistant" && row.streaming) return NO_FINDINGS;
   const kept = cache.get(row);
   if (kept) return kept;
-  const findings =
-    row.kind === "activity"
-      ? (row.items ?? []).flatMap((item) => (item.tool ? toolFindings(item.tool) : []))
-      : replyFindings(row.text ?? "");
+  const findings = row.kind === "activity" ? activityFindings(row, previous) : replyFindings(row.text ?? "");
   cache.set(row, findings);
   return findings;
 }
@@ -380,11 +444,12 @@ const fingerprints = new WeakMap<AcpmuxRow, string>();
 
 // The producer asks only about the row it changed. A reply chunk with the same PR references
 // leaves the revision alone; a new mention updates it without scanning historical replies.
-export function pullRequestRowKey(row: AcpmuxRow | undefined, replies = true): string {
+/// PREVIOUS, the same row's object before this one, lets an activity row read only its new calls.
+export function pullRequestRowKey(row: AcpmuxRow | undefined, replies = true, previous?: AcpmuxRow): string {
   if (!row) return "";
   // Streaming references may change the dock key, but settling identical text must change it too.
   const findings =
-    row.kind === "assistant" ? (replies ? replyFindings(row.text ?? "") : []) : rowFindings(row, replies);
+    row.kind === "assistant" ? (replies ? replyFindings(row.text ?? "") : []) : rowFindings(row, replies, previous);
   if (findings.length === 0) return "";
   let fingerprint = fingerprints.get(row);
   if (fingerprint === undefined) {

@@ -199,8 +199,8 @@ FORK_PR_LABELS = {
     ("cmux-vm-clients.yml", "sdk", "runs-on"): SMALL,
     ("remote-daemon.yml", "remote-daemon-tests", "runs-on"): SMALL,
 }
-# Jobs whose fork pull request branch still names a Blacksmith literal rather than
-# 'ubuntu-24.04' (they are not on cmux-linux).
+# Jobs whose fork pull request branch names a literal (since #68244, 'ubuntu-24.04') rather than
+# the fork runner variable.
 FORK_LITERAL = {
     ("ci-web.yml", "webviews-typecheck", "runs-on"),
     ("cloudflare-relay.yml", "cloudflare-relay", "runs-on"),
@@ -251,7 +251,8 @@ OWNER_ONLY = {
 def fork_branch(workflow: str, job_id: str, where: str) -> str:
     """The fork pull request branch: the fork runner variable, or the literal label a job kept."""
     if (workflow, job_id, where) in FORK_LITERAL:
-        fork_label = FORK_PR_LABELS.get((workflow, job_id, where), "blacksmith-4vcpu-ubuntu-2404")
+        # #68244 retired the blacksmith-* labels: a kept fork literal is the hosted one-job Ubuntu.
+        fork_label = "ubuntu-24.04"
         return FORK_PULL_REQUEST.format(label=fork_label)
     return FORK_RUNNER_PULL_REQUEST
 
@@ -302,6 +303,15 @@ CMUX_LINUX |= {
     if selector(load(workflow)["jobs"][job_id], where).endswith(CMUX_LINUX_TAIL)
 }
 
+# A route frozen to one literal label (cmux#54437) reads no variable; it keeps its fork branch and names its label.
+FROZEN_LITERAL = {
+    (workflow, job_id, where)
+    for workflow, job_id, where, _label in EXPECTED
+    if "vars." not in selector(load(workflow)["jobs"][job_id], where)
+    # A literal label set (fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]'), an owned-pool-unfit pin) is frozen too.
+    and re.search(r"\|\| ('[a-z0-9-]+'|fromJSON\('\[[^]]*\]'\)) \}\}$", selector(load(workflow)["jobs"][job_id], where))
+} - CMUX_LINUX
+
 
 class LinuxCompileRunners(unittest.TestCase):
     def test_each_compile_job_runs_on_its_measured_size(self) -> None:
@@ -312,6 +322,8 @@ class LinuxCompileRunners(unittest.TestCase):
                 job = doc["jobs"].get(job_id)
                 self.assertIsNotNone(job, f"{workflow} has no job {job_id!r}")
                 value = selector(job, where)
+                if (workflow, job_id, where) in FROZEN_LITERAL:
+                    continue
                 if (workflow, job_id, where) in CMUX_LINUX:
                     self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
                     self.assertEqual(SHARED_VARIABLE.findall(value), [], value)
@@ -334,6 +346,8 @@ class LinuxCompileRunners(unittest.TestCase):
             # A fork keeps its label (test_fork_pull_requests_use_the_selected_blacksmith_size); this is every other run.
             value = unwrap_fork_pool_reads(selector(load(workflow)["jobs"][job_id], where))
             with self.subTest(workflow=workflow, job=job_id, where=where):
+                if (workflow, job_id, where) in FROZEN_LITERAL:
+                    continue
                 if (workflow, job_id, where) in CMUX_LINUX:
                     self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
                     self.assertNotIn("RUNNER_POOLS", value)
@@ -350,6 +364,8 @@ class LinuxCompileRunners(unittest.TestCase):
         for workflow, job_id, where, label in EXPECTED:
             value = selector(load(workflow)["jobs"][job_id], where)
             with self.subTest(workflow=workflow, job=job_id, where=where):
+                if (workflow, job_id, where) in FROZEN_LITERAL:
+                    continue
                 if (workflow, job_id, where) in CMUX_LINUX:
                     self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
                     prefix = PREFIX.get((workflow, job_id, where), (None, ""))[0]

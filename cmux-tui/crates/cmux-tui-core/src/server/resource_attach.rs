@@ -56,6 +56,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+#[path = "app_terminal_attach.rs"]
+pub(crate) mod app_terminal_attach;
+
 pub(super) struct ResourceSurfaceAttachStart {
     pub(super) stream_id: StreamPublicId,
     pub(super) outbound: OutboundStream,
@@ -155,7 +158,7 @@ pub(super) fn register_resource_outbound(
     outbound: &OutboundStream,
     operation: &'static str,
 ) -> Result<(Arc<AtomicBool>, ResourceWorkerPermit), ResourceError> {
-    match mux.control_clients.install_resource_stream(client, stream_id, outbound.clone()) {
+    match mux.control_clients().install_resource_stream(client, stream_id, outbound.clone()) {
         Ok(installed) => Ok(installed),
         Err(error) => {
             outbound.close();
@@ -220,7 +223,7 @@ fn prepare_resource_surface_attach(
 }
 
 pub(super) fn cleanup_resource_stream(mux: &Mux, client: u64, stream_id: &StreamPublicId) {
-    let _ = mux.control_clients.take_resource_stream(client, stream_id);
+    let _ = mux.control_clients().take_resource_stream(client, stream_id);
 }
 
 pub(super) fn cleanup_resource_attach(mux: &Mux, client: u64, start: &ResourceSurfaceAttachStart) {
@@ -254,7 +257,7 @@ pub(super) fn prepare_terminal_resource_attach(
     if read_only {
         let marked_read_only = match marked.lease.as_deref() {
             Some(lease) => mux
-                .control_clients
+                .control_clients()
                 .mark_view_lease_read_only(client, surface.id, lease)
                 .map_err(|error| error.to_string()),
             None => Err("resource attach minted no lease".to_owned()),
@@ -287,7 +290,7 @@ pub(super) fn prepare_terminal_resource_attach(
     ))
 }
 
-fn terminal_resource_snapshot(
+pub(super) fn terminal_resource_snapshot(
     render_service: &RenderService,
     terminal_id: &TerminalPublicId,
     frame: &SurfaceRenderFrame,
@@ -305,7 +308,7 @@ fn terminal_resource_snapshot(
     })
 }
 
-fn terminal_resource_patch(
+pub(super) fn terminal_resource_patch(
     terminal_id: &TerminalPublicId,
     state: &mut RenderClientState,
     frame: &SurfaceRenderFrame,
@@ -324,7 +327,11 @@ fn terminal_resource_patch(
     })
 }
 
-fn terminal_resource_scroll(terminal_id: &TerminalPublicId, offset: u64, at_bottom: bool) -> Value {
+pub(super) fn terminal_resource_scroll(
+    terminal_id: &TerminalPublicId,
+    offset: u64,
+    at_bottom: bool,
+) -> Value {
     json!({
         "kind":"scroll",
         "terminal_id":terminal_id,
@@ -380,7 +387,7 @@ fn finish_resource_surface_attach(
         let end = resource_stream_end(&start.stream_id, reason, None, None, None);
         let _ = writer.send_terminal(&end, &start.outbound);
     }
-    mux.control_clients.finish_resource_stream(client, &start.stream_id, start.outbound.id);
+    mux.control_clients().finish_resource_stream(client, &start.stream_id, start.outbound.id);
     detach_committed_attach(mux, client, start.surface, start.outbound.id);
 }
 
@@ -827,7 +834,7 @@ pub(super) fn start_sidebar_resource_attach(
                 sequence,
                 sidebar_attach_snapshot(&start.attachment),
             ) {
-                worker_mux.control_clients.finish_resource_stream(
+                worker_mux.control_clients().finish_resource_stream(
                     client,
                     &start.stream_id,
                     start.outbound.id,
@@ -877,7 +884,7 @@ pub(super) fn start_sidebar_resource_attach(
                 let end = resource_stream_end(&start.stream_id, "closed", None, None, None);
                 let _ = worker_writer.send_terminal(&end, &start.outbound);
             }
-            worker_mux.control_clients.finish_resource_stream(
+            worker_mux.control_clients().finish_resource_stream(
                 client,
                 &start.stream_id,
                 start.outbound.id,

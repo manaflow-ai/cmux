@@ -33,6 +33,29 @@ DRILL_RED = ".github/post-merge-drill-red"
 DRILL_KEEP = ".github/post-merge-drill/keep"
 
 
+
+class LockfileTest(unittest.TestCase):
+    """cmux#68573 swapped out only cmux-tui/Cargo.lock of #67967 and kept its Cargo.toml bump, so the lockfile
+    named cmux-rd-host 0.2.10 beside a 0.2.11 manifest and the swap-out went red itself."""
+
+    def test_a_commit_with_a_lockfile_keeps_the_whole_revert(self):
+        pieces = [piece_swap.Piece("cmux-tui/Cargo.lock", "rust-core", "live", ["cmux-tui/Cargo.lock"]),
+                  piece_swap.Piece("cmux-tui/crates/cmux-rd-host", "rust-core", "live",
+                                   ["cmux-tui/crates/cmux-rd-host/Cargo.toml"])]
+        ok, why = piece_swap.decide(pieces, {"classes": ["rust-core"]}, {})
+        self.assertFalse(ok)
+        self.assertIn("cmux-tui/Cargo.lock", why)
+
+    def test_no_lockfile_still_swaps(self):
+        pieces = [piece_swap.Piece("cmux-tui/crates/a", "rust-core", "live", ["cmux-tui/crates/a/src/lib.rs"])]
+        self.assertTrue(piece_swap.decide(pieces, {"classes": ["rust-core"]}, {})[0])
+
+    def test_lockfile_names(self):
+        for path in ("Cargo.lock", "acpmux/Cargo.lock", "webviews/bun.lock", "x/package-lock.json"):
+            self.assertTrue(piece_swap.is_lockfile(path), path)
+        for path in ("Cargo.toml", "docs/Cargo.lock.md", "src/lock.rs"):
+            self.assertFalse(piece_swap.is_lockfile(path), path)
+
 class ClassifierTest(unittest.TestCase):
     def setUp(self):
         self.c = piece_swap.load_classifier()

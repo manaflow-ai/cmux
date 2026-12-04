@@ -44,6 +44,8 @@ ALLOWED_LISTENERS = {
     "chips' retry loops (autoRetry.ts) as the page shows; no failing chip, no read",
     (f"{ACPMUX}/subagents/retryState.ts", "visibilitychange"): "wakes a subagent retry that was "
     "answered busy (`retry.busy`, untilNotBusy) as the page shows; it lives only while that ask waits",
+    (f"{ACPMUX}/hiddenRebuild.ts", "visibilitychange"): "starts or stops the hidden-rebuild timer as the "
+    "page hides or shows; a page shown again reads nothing (goal chats-flat-at-any-length)",
     (f"{ACPMUX}/launchSettle.ts", "visibilitychange"): "ends the launch settle watch when the page hides "
     "(no report: a hidden page draws no frames); it reads nothing",
     (f"{ACPMUX}/session-list/receiver.ts", "visibilitychange"): "one document-level signal paces the shared session-list driver; it posts shown state without rereading a view",
@@ -80,6 +82,9 @@ ALLOWED_LISTENERS = {
     "the page hides, so they don't replay on return; reads no data",
     (f"{ACPMUX}/conversation/sendTuck.ts", "visibilitychange"): "ends a send's tuck animation and "
     "removes its copies as the page hides; reads no data",
+    (f"{ACPMUX}/conversation/turnEndFold.ts", "visibilitychange"): "settles a turn-end fold in flight as "
+    "the page hides, so its copies never stay frozen over the final reply (#71704); only while a fold "
+    "runs (removed when it ends); reads no data",
     (f"{ACPMUX}/conversation/shimmerCadence.ts", "visibilitychange"): "pauses and restarts decorative "
     "shimmer timers as the page hides or shows; reads no data",
     (f"{ACPMUX}/chatPerfCapture.ts", "visibilitychange"): "`cmux app chat perf` notes when the "

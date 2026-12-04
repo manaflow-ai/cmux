@@ -224,11 +224,8 @@ all three apps). Settings row icons 17 pt in a 22 pt frame.
 ### 2.6 Haptics (`CmuxMobileHaptics`)
 
 SwiftUI `.sensoryFeedback`, or `UIFeedbackGenerator` from UIKit code. All gated by Settings >
-Haptic feedback, **default off** (Leo, 2026-11-23: "ive turned off all haptics already, so dont inject
-haptic noise when i havent asked for it. ever."). Also respect the system haptics switch (automatic) and
-skip all haptics in Low Power Mode (ChatGPT does). Every call goes through the gate; no raw
-`UIFeedbackGenerator`, `.sensoryFeedback`, `AudioServicesPlaySystemSound` or `playInputClick` outside
-the gate files (`design/haptics-audit.md` lists every site).
+Haptic feedback (Claude has this toggle, `claude-08-settings-bottom`; ChatGPT FAQ documents its own).
+Also respect the system haptics switch (automatic) and skip all haptics in Low Power Mode (ChatGPT does).
 
 | Event | Feedback |
 | --- | --- |
@@ -242,8 +239,8 @@ the gate files (`design/haptics-audit.md` lists every site).
 | Team switch, chip/segment change, picker change | `.selection` |
 | Sidebar crosses the open threshold during a pan | `.impact(weight: .light, intensity: 0.5)` once per crossing |
 | Copy | `.impact(weight: .light, intensity: 0.7)` + icon swap |
-| Joystick step | none (a key press follows the keyboard's own Keyboard Feedback setting, which no app can read) |
-| Key bar key | none. Setting "Key clicks" (default off) plays the system key click sound only when turned on |
+| Joystick step | `.selection`, throttled to 30 Hz |
+| Key bar key | `.impact(weight: .light, intensity: 0.5)` (setting "Key clicks", default on) |
 | Pull to refresh trigger | system |
 | Long press menus, toggles | system |
 
@@ -640,14 +637,14 @@ custom popover. Alerts follow `claude-04-new-session-alert`: title, body, two bu
 
 No carousel and no feature copy. The structure follows Claude's welcome
 (`verify/login-claude-reference.md`): a small brand lockup at the top, one illustration and one
-serif line in the middle, the sign-in stack at the bottom. Layout on `bg`:
+SF Pro headline in the middle, the sign-in stack at the bottom. Layout on `bg`:
 
 - Lockup, centered under the status bar (6 pt): the cmux chevron (the launch mark's image,
   the app icon's chevron layer), 22 pt tall, 7 pt gap, "cmux" in `welcomeWordmark` (`title2` semibold) `label`.
 - Hero, centered in the space between the lockup and the buttons: the illustration (a Mac and an
   iPhone drawn as one 3.3 pt round-capped `label` line, 291 x 233 pt), a gradient `>_` prompt on
   the Mac's screen and the gradient chevron (30 pt, soft `#2AA0F9` glow) on the phone's screen.
-  26 pt below it, centered `welcomeTitle` (`title`, serif, regular) `label`: "Your Macs, in your
+  26 pt below it, centered `welcomeTitle` (`title`, SF Pro semibold; never a serif, Aziz 2026-11-18) `label`: "Your Macs, in your
   pocket."
 - Bottom stack, 20 pt margins, 10 pt spacing, all 52 h capsules (ChatGPT's order, Apple first and
   no smaller than the others, as the HIG requires):
@@ -713,17 +710,49 @@ and code boxes would vanish:
 Each step is a full-screen page in a `NavigationStack` with a back circle; progress is implicit
 (no dots). Skippable steps have a "Not now" `TextCTA` under the primary.
 
-1. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
+1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
+   and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
+   phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
+   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
+   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
+   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
+   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
+   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
+   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
+   hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
+   (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
+   accessibility sizes the page scrolls and the screenshots keep a readable height.
+2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
-2. Pair a Mac (only if the team has no Macs owned by the user): the Codex setup screen
-   (`chatgpt-10-codex-setup-onboarding`): 48 pt `desktopcomputer` glyph, title "Set up cmux on
-   your Mac", two explanatory rows (icon 22 + `body`): "Install cmux on your Mac and sign in with
-   this account." / "Your Mac appears here when it's online." Primary "I'm signed in on my Mac"
-   (goes to 5.6), secondary glass "Email me a download link".
-3. Notifications priming: glyph `bell.badge` 48, title "Know when an agent needs you", rows:
-   "Questions and permission requests", "Finished tasks", "Live Activities for running
-   agents". Primary "Turn on notifications" (system prompt), "Not now".
-4. Done → Shell, Home tab, with a one-time crossfade (`gentle`).
+3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
+   art waiting, three numbered steps (sign in to cmux on the Mac with this account; turn on
+   Settings → Mobile → Allow iPhone Connections; click Allow when the Mac asks), then one status
+   row per online Mac in the space that the phone dials (at most `MacLinkPolicy.maxLinks`), each
+   asked at once: "Connecting to <Mac>…", "Allow this iPhone on <Mac>" / "Look for cmux on your
+   Mac", "<Mac> didn't allow this iPhone" with "Ask Again", "Can't reach <Mac>" / "Make sure cmux
+   is open on your Mac" with "Try Again" (a dial failed since the link last connected; it stays
+   through the redials), "Sign in again to reach <Mac>" when the account's session ended (no
+   button: the page's Sign out), "Couldn't connect to <Mac>" with the refusal said as a sentence
+   and "Try Again" unless asking again can't help (a changed Mac key), or "<Mac> is ready". The one button is "Not now"
+   (text) until a Mac allows the phone, then "Continue" (primary), so the app is ready to use when
+   setup ends; Continue focuses a Mac that allowed the phone (the focused one when it did), and
+   VoiceOver hears "<Mac> is ready" when the first one does.
+4. Notifications priming (while the system has not asked; on a build with pushes, and on every
+   DEBUG build so dev builds walk the shipping setup, Aziz 2026-12-01): a real screenshot of
+   three cmux notifications in Notification Center (`OnboardingPushes`, from
+   `OnboardingPushShotUITests` on a simulator; never a drawing), radius 28 continuous, clipped,
+   hairline `separator` stroke. Title "See what needs you, as it happens",
+   one line under it. Primary "Turn on notifications" (system prompt), "Not now".
+5. Plans (only on a build that sells plans, for an account on Free that can buy in the app):
+   title "Keep agents running with your Mac closed" and one line, then a segmented Pro / Max
+   switcher (Pro picked; Go is retired and never offered), Yearly and Monthly cards side by side
+   (yearly first, with a "Save N%" badge from the StoreKit prices when N >= 5), the plan's
+   allowances on one line, then Restore, Terms and Privacy in one row over the renewal
+   disclosure. One primary "Subscribe to <plan>" with the charge under it; "Not now" in the
+   navigation bar. No trial toggle (App Review 3.1.2). At accessibility sizes the primary scrolls
+   with the page.
+After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle`). There is no
+"first agent" page (Aziz 2026-11-28: redundant).
 
 ### 5.6 Pairing a Mac (Codex flow, `chatgpt-05` to `chatgpt-11`)
 
@@ -769,11 +798,6 @@ pill (Chief model is configured on the Mac). Everything below applies to both un
   bottom content inset = composer height + 16.
 - Empty (new session): centered glyph (agent avatar 48) + `title3` "What should <agent> do?"
   + `rowSubtitle` "<workspace> on <Mac>". Composer focused only if the user tapped "new".
-  The first time a new chat shows, the mark, title, subtitle and composer rise in
-  (`NewChatEntrance.rise`: 10-14 pt + fade, mark from 90%, 50 ms apart, spring response 0.5 /
-  damping 0.84, settled by ~450 ms). Render only: the composer takes typing from frame 0; the
-  start pose holds through the first drawn frame; Reduce Motion draws it at rest. At launch the
-  shell arrives from 104% on a 0.55 / 0.86 spring as the launch mark leaves.
   (`claude-05-composer-focused`, Grok "Ask Anything" home `grok-01`.)
 - History loads newest-first in pages of 50 turns; older pages prepend while keeping the scroll
   offset (anchor on the first visible turn id). Top-of-history: `meta` "Session started
@@ -949,16 +973,13 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
 
 ### 7.4 Offline and reconnecting
 
-- Connection chip (`ConnectionChip`, a global overlay under the toolbar, centered, 8 pt below
-  the toolbar line): glass capsule 26 h, padding 10, `meta` semibold, one or two words, never a
-  sentence; the sentence is its VoiceOver label. It floats over the content and takes no room:
-  showing or hiding it moves nothing (Leo, 2026-11-21: "stop layout shifting"). Shown only after
-  the 10 s quiet gate (`QuietStatusGate`; most blips heal silently).
-  - Reconnecting: spinner + "Reconnecting".
-  - Offline (no network): `wifi.slash` + "Offline"; the chip is a Retry button.
-  - Mac offline: `moon.zzz` + "Mac offline"; the chip is a Retry button.
-- A state with a sentence to read or an action (signed out, pairing, a failed refresh) is the
-  wider banner (glass, 36 h, `footnote` semibold), also an overlay that moves nothing.
+- Connection banner (global overlay under the toolbar, centered, 8 pt below the toolbar line):
+  glass capsule 36 h, padding 14, `footnote` semibold:
+  - Reconnecting: small `ProgressView` + "Reconnecting to <Mac>…". Shown only after 1.5 s of
+    disconnection (most blips heal silently).
+  - Offline (no network): `wifi.slash` + "You're offline".
+  - Mac offline: `moon.zzz` + "<Mac> is offline". Tap → sheet with last seen time and "Wake
+    with Wake-on-LAN" (when supported, future) / "Retry".
   - Recovered: `checkmark` + "Connected" for 1.5 s then hides.
   Enter/exit: move from y - 12 + opacity, `snappy`. Never more than one banner.
 - Stale data: lists keep the last snapshot visible with rows at full opacity; a `meta` "Updated
@@ -985,9 +1006,11 @@ permission requests, errors, PR events.
   Errors (4.1 `Chip`). Chips mirror the filter menu.
 - `List(.plain)` with 0.5 pt separators from the text column (4.2.1), `bg`. New events above the
   viewport: glass capsule "↑ 3 new" centered under the toolbar; tap scrolls to top with `smooth`.
-- Needs you pinned: open questions and permission requests (and terminal agents waiting for input)
-  lead the list, newest first among them, then every other event newest first, as the Mac's Feed
-  pins its open requests. An ask that closes drops to its place in time, and its push leaves
+- Time order, no pins: every filter lists its events newest first, open questions and permission
+  requests (and terminal agents waiting for input) included, each at its own time (Aziz,
+  2026-11-29: an open ask pinned above newer events read as out of order, with nothing saying
+  why). The Needs you chip lists only the open asks. An ask that closes keeps its place in time
+  (no longer keeping its own row, it can fold into its chat's stack), and its push leaves
   Notification Center (`NeedsYouNotices`). The open count is the Feed tab's badge; no app icon
   badge (HIG Notifications: a badge counts unread notifications, and a badge set to zero clears
   the app's notifications from Notification Center).
@@ -1068,7 +1091,7 @@ Tab root, `NavigationStack`, toolbar: leading drawer circle, principal "Settings
 | (Account card, no header) | Avatar 40 (initials) + name (`body` semibold) + email (`footnote` `label2`) + chevron → Account page (name, email, linked sign-in methods with badges Apple / Google / GitHub / Email, "Delete account" red at the bottom). Pattern `claude-07-settings`, `grok-12-settings`. |
 | Team | "<Team name>" row with team avatar (28) → Team page: Color and icon (3.4), Members (read-only list from Stack, owner badge), Invite to team, Leave team (red). Footer: "Color and icon are yours only; teammates choose their own." (prefs are per user per team, PROTOCOL.md) |
 | Connection | Transport: inline `Picker` menu "WebRTC" / "WireGuard" (value trailing with `chevron.up.chevron.down`, like Codex "Follow-up behavior: Queue"). Footer: "Switching reconnects to your Macs." / Paired Macs → page: rows with `StatusDot` + name + `footnote` "Online · WebRTC direct" / "Last seen 3h ago", swipe to Unpair; "Pair a Mac" row with `plus` in `label` (not blue; Codex uses blue "Add connection", `chatgpt-14`); "Disconnect all" trailing in the section header as `label2` text button. / Show connection details (toggle: shows path type, RTT, relay in the terminal title menu). |
-| Terminal | Font size (stepper 9–24, live preview row in the terminal theme), Theme (picker of Ghostty themes with swatches; default follows the Mac's theme), Key bar (page: reorder and toggle keys, 10.4), Composer: "Dismiss keyboard after sending" (toggle, on), "Follow-up while running" (Queue / Steer), "Wrap code and diff lines" (toggle, off), "Key clicks" (toggle, off; plays the system key click sound, never a haptic). |
+| Terminal | Font size (stepper 9–24, live preview row in the terminal theme), Theme (picker of Ghostty themes with swatches; default follows the Mac's theme), Key bar (page: reorder and toggle keys, 10.4), Composer: "Dismiss keyboard after sending" (toggle, on), "Follow-up while running" (Queue / Steer), "Wrap code and diff lines" (toggle, off), "Key clicks" (toggle, on). |
 | Appearance | Three tiles Light / Dark / System (`claude-08-settings-bottom`): 96 x 64 rounded previews radius 14, selected 2 pt `label` stroke and the label in `label` semibold (Claude uses blue; we use label). Haptic feedback toggle. |
 | Notifications | Allow notifications (system status row → opens iOS Settings if denied), Questions and permissions (toggle), Finished tasks (toggle), Errors (toggle), Live Activities ("One per agent" / "Only when waiting" / "Off", menu picker; Codex "Live Activities: One per remote"). |
 | Security | Require Face ID (toggle; footer "Require Face ID or passcode to open mobile on this device.", `chatgpt-15-codex-settings-bottom`). |
@@ -1110,16 +1133,14 @@ dictation). Codex and our own REFERENCES.md: "Terminal screen = chat screen".
 
 From bottom to top, inside one `GlassEffectContainer(spacing: 8)`, side margin 8:
 
-1. Key bar (only while the soft keyboard is up; hidden when it is down or a hardware keyboard is
-   attached, like Blink and Termius; Leo, 2026-11-23: "why are those things always showing?"). It is
-   never counted in the terminal's resting height, so the PTY keeps its rows as the keyboard comes and
-   goes. 44 h row, style per `KeyBarStyle` (caps, strip, inset; see `design/terminal-key-row.md`), horizontally scrollable middle with fixed ends:
+1. Key bar (only while the keyboard is up; hidden when a hardware keyboard is attached, like
+   Blink and Termius): 44 h glass capsule, horizontally scrollable middle with fixed ends:
    - Leading fixed: `esc` (Esc), `ctrl` (sticky modifier: tap = one-shot, highlighted
      `fillSelected`; double tap = lock, `accent` fill), `alt`.
    - Middle (scrolls): `tab`, `⇧tab` (Termius added Shift-Tab for Claude Code modes), `|`, `~`,
      `/`, `-`, `` ` ``, `{`, `}`, `[`, `]`, `^C`, `^D`, `^Z`, `^L`, `^R`, tmux prefix (`^B`).
-     Each key target at least 44 x 44 (Leo: "the buttons are really small"), glyph 17 pt, label
-     16 pt mono; press: `fillPressed` + scale 0.92 (`snap`), no haptic.
+     Each key cap 40 x 34, radius 10, `fill`, label `subheadline` mono; press: `fillPressed` +
+     scale 0.92 (`snap`), key-click haptic.
    - Trailing fixed: joystick (10.3), then `keyboard.chevron.compact.down` (hide keyboard).
 2. Composer row (always visible): a one-line glass capsule 48 h (`CmuxMobileComposer` collapsed metrics)
    with `+` (Photos, Camera, Files → uploads to the Mac and inserts the path; Paste image),
@@ -1138,12 +1159,12 @@ bottom safe area and the key bar is hidden.
 
 ### 10.3 Joystick
 
-- 44 pt glass circle in the key bar with a 14 pt `label2` dot (thumb). Touch and drag: the
-  thumb follows the finger within a 22 pt radius; direction quantized to 4 ways (8 with a
+- 36 pt glass circle in the key bar with a 14 pt `label2` dot (thumb). Touch and drag: the
+  thumb follows the finger within a 28 pt radius; direction quantized to 4 ways (8 with a
   setting); sends arrow keys while held.
 - Gears (Termius): distance from center 8–16 pt = gear 1 (repeat every 160 ms), 16–24 pt =
   gear 2 (80 ms), > 24 pt = gear 3 (30 ms). First key fires immediately on crossing 8 pt.
-  No haptic (2.6).
+  `.selection` haptic per key at gears 1–2, every 4th key at gear 3.
 - Release: thumb returns with `springBack`.
 - Alternative (Termius): long-press-and-slide on the space bar is a system gesture we cannot
   intercept; long press on the terminal surface in direct mode with no selection intent
@@ -1172,13 +1193,13 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
 (view) and `WorkspaceInbox.swift` (sections, status, search, folding; unit tested).
 
 - Toolbar: leading drawer, inline title "Workspaces" with a `navigationSubtitle`: the
-  filtered Mac's name; else "N need you"; else nothing. No presence, link or "2 of 3 Macs
-  online" words (Leo, 2026-11-24: "red dot green dot when you switch between your computers'
-  stuff"). Never that a refresh runs. Trailing glass capsule: the Mac filter (only with 2+
-  Macs) and New Workspace.
+  filtered Mac and its presence; else "Updating…" when a refresh takes over 1.5 s; else
+  "N need you"; else with 2+ Macs "2 of 3 Macs online". Trailing glass capsule: the Mac
+  filter (only with 2+ Macs) and New Workspace.
 - Mac filter: a toolbar `Menu` of `Toggle`s (a checkmark on the chosen one): All Macs, then
-  each Mac (online first) titled with its name and a green (online) or red (offline) dot; its
-  presence words are the VoiceOver value only. Not an inline `Picker`: it drops the dots. Filtered fills the symbol
+  each Mac (online first, `desktopcomputer`; the model has no Mac kind) titled with its name
+  and subtitled with its presence ("Online" / "Last seen 2h ago", plus the link line in live
+  mode). Not an inline `Picker`: it drops the subtitles. Filtered fills the symbol
   (`line.3.horizontal.decrease.circle.fill`). Remembered per team
   (`cmuxMobile.workspaces.macFilter.<team>`). In live mode, picking an online Mac the phone is not
   linked to links it.
@@ -1246,10 +1267,7 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
 - States (live mode reads each Mac's `MacDataMachine` phase): team loading with no cache, or
   the linked Mac dialing with nothing known → `SkeletonList`. Last-known (snapshot) rows show
   at 55 % opacity with no agent state (never "is waiting" from a cache) until the Mac
-  answers; while the link connects nothing says it updates (Leo, 2026-11-24: "they dont need
-  to know that it's updating before they KNOW it's updating"): no subtitle, chip or hairline
-  over rows the phone has, on Workspaces, Agent Chats, Home or an agent chat; only a fact the
-  person can act on speaks (the Offline or Mac offline chip, `ConnectionChip.Kind.paints`). An online Mac
+  answers; while the link connects the subtitle reads "Updating…" after 1.5 s. An online Mac
   whose dial failed with nothing known is a "<Mac> · Can't connect" line (Retry); filtered to
   it, "Can't connect to <Mac>" + Retry. Team failed → "Couldn't load workspaces" + Retry. Filtered online Mac with none → "No workspaces on <Mac>" + New Workspace; filtered
   offline Mac → "<Mac> is offline"; live, filtered to an online Mac the phone is not linked to

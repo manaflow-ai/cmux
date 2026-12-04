@@ -21,15 +21,7 @@ impl Hub {
         // The turn's end, which its cost is ready after (`turn_cost.rs`).
         let ended = std::time::Instant::now();
         // This turn's number, before taking it lets the next one start (`lane_reports.rs`).
-        let turn = session.meta().turn_count;
-        // A turn its agent ended well clears the chat's rate-limit strikes (`rate_hold.rs`):
-        // every turn's end comes here, a recovered or carried one's too.
-        if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
-        {
-            self.rate_turn_ok(session);
-            // Nothing its process said before this end explains a later exit (`exit_reason.rs`).
-            session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).turn_ended_well();
-        }
+        let turn = session.read_meta(|m| m.turn_count);
         // A model switch (`detach_child`) ended this turn already: its failure is not the queue's.
         let in_place = next.map(|n| n.next.clone());
         // Taken under the shutdown's lock: its sweep finds the turn running or here, never in
@@ -38,7 +30,7 @@ impl Hub {
         // `take_turn`: that read took `turn` ahead of `auto_resume`, against Stop's order
         // (`auto_resume/turn_completion_tests.rs`).
         let (detached, started_at) = {
-            let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+            let _ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
             let taken = self.take_turn(session, turn_id, in_place);
             let started_at = taken.as_ref().map(|t| t.started_at);
             let took = taken.as_ref().is_some_and(|t| t.turn_id == turn_id);
@@ -50,6 +42,12 @@ impl Hub {
         let ending = EndUnderWay { hub: self, session, turn_id };
         // Named in this turn's `turn_result`, so a restart before it starts still runs it.
         let carried_next = next.filter(|_| !detached);
+        // A question steered into this turn that its agent reads only in the turn taking its
+        // place is answered there: its reply goes at that turn's end (`question_replies.rs`).
+        // Moved now, before anything here waits, so the carried turn cannot end first.
+        if let Some(n) = carried_next {
+            self.question_replies_carried(session, turn_id, &n.carried.prompt_ids, &n.next.turn_id);
+        }
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -96,7 +94,7 @@ impl Hub {
                 self.save_meta(session);
             }
         } else if let Err(e) = &result
-            && session.meta().claude_unstored
+            && session.read_meta(|m| m.claude_unstored)
             && self.unstored_turn_worked(session, &e.message)
         {
             // A failed turn whose agent did work keeps the unstored conversation awake
@@ -115,7 +113,7 @@ impl Hub {
         // Quit Everything already recorded this turn as cancelled. It ends the lane's parent too and
         // no agent starts after it, so the lane reports nothing (`lane_reports.rs`). A restart
         // handed it to the next daemon, which continues it: its end is that daemon's to write.
-        if self.settled_by_shutdown.lock().unwrap().contains(turn_id) {
+        if self.settled_by_shutdown.read().unwrap().contains(turn_id) {
             if self.hands_off(session) {
                 super::digest::forget_joined(joined);
             }
@@ -138,7 +136,15 @@ impl Hub {
         if let Some(e) = refused {
             result = Err(e);
         }
+        // acpmux ended a turn whose model route never answered (`turn_retry.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::route_unanswered_error) {
+            result = Err(e);
+        }
         if let Some(e) = result.as_ref().ok().and_then(Self::capacity_retry_error) {
+            result = Err(e);
+        }
+        // acpmux stopped a sandboxed agent that never wrote a line (`remote_start_bound.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::remote_start_bound_error) {
             result = Err(e);
         }
         // Apply queued stderr before classifying a dead process (a limit never resumes).
@@ -151,14 +157,20 @@ impl Hub {
             let tail: Vec<String> = session.stderr_tail.lock().unwrap().iter().cloned().collect();
             // The last stderr line that says why: not a stack frame, a wrapper tag or a wrapper exit line.
             if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned() {
-                let agent = session.meta().harness;
+                let agent = session.read_meta(|m| m.harness.clone());
                 e.message = format!("{} ({agent}): {last}", e.message);
             }
         }
         // A harness that reported a terminal error in-band (Codex
-        // `_meta.codex.error` without willRetry) and then ended the turn
-        // normally still failed it: answer the prompt with that error.
-        let harness_error = session.stream.lock().unwrap().harness_error.clone();
+        // `_meta.codex.error` without willRetry, or Antigravity's trailing
+        // `"\n⚠ <error>\n"` chunk) and then ended the turn normally still
+        // failed it: answer the prompt with that error.
+        if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
+        {
+            self.promote_antigravity_stream_error(session);
+        }
+        let harness_error =
+            session.stream.lock().unwrap_or_else(|e| e.into_inner()).harness_error.clone();
         let harness_failure = match (&result, &harness_error) {
             (Ok(v), Some(h))
                 if v.get("stopReason").and_then(Value::as_str) != Some("cancelled") =>
@@ -174,6 +186,14 @@ impl Hub {
         let harness_failed = harness_failure.is_some();
         if let Some(e) = harness_failure {
             result = Err(e);
+        }
+        // A turn its agent genuinely ended well clears the chat's rate-limit strikes
+        // (`rate_hold.rs`) and prior exit line (`exit_reason.rs`). Evaluated after in-band
+        // harness failure promotion so an Antigravity or Codex in-band 429 never resets strikes.
+        if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
+        {
+            self.rate_turn_ok(session);
+            session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).turn_ended_well();
         }
         // The agent messages that went in with it go back before anything here waits, so one sent
         // from now on goes behind them (`digest.rs`).
@@ -196,9 +216,45 @@ impl Hub {
         // person's terminal signs in, and the fix (`claude_auth.rs`).
         let mut signed_out = false;
         let cloud_host = result.is_err() && self.config.read().await.cloud_host;
+        let claude_cloud_token_rejected = cloud_host
+            && result.as_ref().err().is_some_and(|error| {
+                let rejected = error.code == 401
+                    || crate::turn_errors::has_status(&error.message, "401")
+                    || crate::claude_auth::is_revoked_token(&error.message)
+                    || crate::claude_auth::is_expired_credential(&error.message);
+                rejected
+                    && !crate::turn_errors::says_unreachable(&error.message)
+                    && session
+                        .credential
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .as_ref()
+                        .is_some_and(crate::agent_credentials::AgentCredential::uses_claude_subscription_token)
+            });
         // On a Cloud machine, the card's third way in: cmux's gateway, when the image says the
         // machine's team has an account for Claude there (`agent_login::Machine::gateway_access`).
         // Asked only for a sign-in failure it explains.
+        // A joined machine's route refused its credential (`turn_retry.rs` module docs): typed as
+        // the route's, continued once the route answers, never a sign-in to fix.
+        let route_refused = match &mut result {
+            Err(e) if super::super::turn_retry::route_refusal(&session.id, &e.message) => {
+                tracing::warn!(session = %session.id, "route_refused: the hub refused this machine's credential; the turn continues once the route answers");
+                e.message = crate::turn_errors::route_refused_text();
+                crate::recovery::object_data(e);
+                if let Some(Value::Object(data)) = &mut e.data {
+                    data.insert("errorKind".into(), json!(crate::recovery::kind::ROUTE_REFUSED));
+                    data.insert(
+                        "recovery".into(),
+                        json!(
+                            "acpmux continues the turn when the team's model route answers \
+                               again. `acpmux machine status` checks this machine's join."
+                        ),
+                    );
+                }
+                true
+            }
+            _ => false,
+        };
         let gateway = match &result {
             Err(e) if cloud_host && crate::claude_auth::would_explain(&session.id, &e.message) => {
                 let machine = crate::agent_login::Machine {
@@ -209,7 +265,43 @@ impl Hub {
             }
             _ => false,
         };
+        // A Cloud machine's Claude that started before the machine's model route resolved (the
+        // provider's edge rule for a machine made a moment ago; production cloud-chat-replies,
+        // 2026-11-26: every "has no model route" failure read `edge_routed` false): the route is
+        // asked again, fresh, waiting while the machine is young (`cloud_model_plane::route_arrives`).
+        // Once it resolves, the agent restarts on it after this turn and the first send goes again
+        // there (`auto_resume/first_send.rs`), so Sign in shows only where no route is coming.
+        let route_arrived = match &result {
+            Err(e)
+                if cloud_host
+                    && crate::claude_auth::would_explain(&session.id, &e.message)
+                    && crate::claude_auth::spawned(&session.id)
+                        .is_some_and(|s| crate::claude_auth::find(&s.env).endpoint.is_none()) =>
+            {
+                tokio::task::spawn_blocking(crate::cloud_model_plane::route_arrives)
+                    .await
+                    .unwrap_or(false)
+            }
+            _ => false,
+        };
+        // A remote-origin Claude on a joined machine that has no sign-in of its own: resuming it
+        // never signs it in, so the turn says why and the way out (`joined_model_plane.rs`).
         if let Err(e) = &mut result
+            && !cloud_host
+            && !cfg!(target_os = "macos")
+            && session.meta().remote_origin
+            && crate::joined_model_plane::type_remote_signed_out(
+                e,
+                &session.meta().harness,
+                true,
+                crate::joined_model_plane::now().is_some(),
+            )
+        {
+            tracing::warn!(session = %session.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine is not signed in");
+            signed_out = true;
+        }
+        if let Err(e) = &mut result
+            && !route_refused
             && let Some(text) =
                 crate::claude_auth::explain(&session.id, &e.message, cloud_host, gateway)
         {
@@ -218,12 +310,24 @@ impl Hub {
             // with no credential on a team the gateway serves uses it without asking. The agent
             // restarts on it once this turn ends, and the first send goes again there
             // (`auto_resume/first_send.rs`).
-            let fell_back = gateway
+            let fell_back = !route_arrived
+                && gateway
                 && crate::agent_login::gateway_fallback_on()
                 && crate::claude_auth::spawned(&session.id)
                     .is_some_and(|s| !crate::claude_auth::find(&s.env).signed_in())
-                && self.use_gateway_now(session);
-            e.message = if fell_back {
+                && self.use_gateway_now(session).await;
+            let lost = !route_arrived
+                && cloud_host
+                && session.read_meta(|m| m.owner_credential)
+                && session.credential.lock().unwrap_or_else(|e| e.into_inner()).is_none();
+            e.message = if route_arrived {
+                tracing::info!(session = %session.id, "Claude started before this machine's model route resolved: the agent restarts on it");
+                self.restart_agent_after_turn(session);
+                crate::claude_auth::route_arrived_text(&e.message)
+            } else if lost {
+                tracing::warn!(session = %session.id, "the chat's launch credential was lost to a daemon restart");
+                crate::claude_auth::lost_credential_text(&e.message)
+            } else if fell_back {
                 tracing::info!(session = %session.id, "Claude has no credential: the chat uses cmux's gateway");
                 crate::claude_auth::gateway_fallback_text(&e.message)
             } else {
@@ -235,7 +339,7 @@ impl Hub {
         // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`). Only a Codex
         // session's text names Codex; another harness's stays as it said it (still typed).
         if let Err(e) = &mut result
-            && session.meta().harness.to_ascii_lowercase().contains("codex")
+            && session.read_meta(|m| m.harness.clone()).to_ascii_lowercase().contains("codex")
             && let Some(text) = crate::codex_cloud_auth::explain_missing_key(&e.message)
         {
             tracing::warn!(session = %session.id, "Codex agent is not signed in");
@@ -252,20 +356,37 @@ impl Hub {
         // A failure acpmux knows the remedy for says it (`recovery.rs`): a full disk, an agent
         // that exited, a harness that cannot start. A sign-in failure already says its fix.
         if let Err(e) = &mut result {
-            crate::recovery::annotate_as(e, Some(&session.meta().cwd), dead && !signed_out);
+            crate::recovery::annotate_as(
+                e,
+                Some(&session.read_meta(|m| m.cwd.clone())),
+                dead && !signed_out,
+            );
+            // Drop any prewarmed processes for this harness so a retry after re-signing in
+            // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
+            // never picks up a process warmed under the expired session.
+            if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
+                let harness = session.read_meta(|m| m.harness.clone());
+                self.pool_evict_harness(&harness);
+            }
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
         }
-        let git = super::turn_git::turn_git(session).await;
+        let mut git = super::turn_git::turn_git(session).await;
+        // The folder as this turn left it, for a rewind or a fork (`turn_checkpoint.rs`; off by
+        // default).
+        git.extend(super::turn_checkpoint::turn_checkpoint(session, turn_id).await);
         // The folder's work leaves this machine at each turn end (`wip_ref.rs`; off by default).
         self.save_wip_in_background(session);
+        // Its read side: ends run side by side, and the shutdown (its only writer) waits for each.
+        // As one mutex every turn end on a host queued here, each blocking a runtime worker, and
+        // a host's new requests waited for a free one (fan-in off-CPU profile at n=2000, cut 7).
         // The end is written from here with no wait, under the shutdown's lock: a shutdown that
         // settled the turn meanwhile wrote its end (Quit Everything) or handed it on, and its
         // sweep finds this one either written or still to settle (`shutdown.rs` `settle_ends`).
         // In a block of its own: a guard only dropped would still count as held at the awaits
         // below, and the prompt futures that end here are spawned (`Send`).
         let stopped_early = {
-            let ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+            let ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
             if ends.contains(turn_id) {
                 drop(ends);
                 if self.hands_off(session) {
@@ -327,6 +448,8 @@ impl Hub {
                         o.extend(super::surgery::turn_fields(&session.id));
                         // What the task cost, model and compute, and the chat's total so far.
                         super::turn_cost::add_turn_cost(session, o, started_at, ended);
+                        // What of it rebuilt a prompt cache it could have read, and why.
+                        super::cache_rebuild::add_cache_rebuild(session, o);
                         // Its spend checks during the turn, and their warnings (`spend_burn.rs`).
                         o.extend(super::spend_burn::turn_fields(&session.id, turn_id));
                         // Harness magic's counts for the turn (`claude_stdio/dedupe.rs`).
@@ -353,7 +476,12 @@ impl Hub {
                     // A goal set with goal_set goes on, or stops at its budget (`goal_tools.rs`).
                     if status == "completed" {
                         self.continue_goal(session, spent);
+                        // A task's diff, read once by a reviewer with none of this context
+                        // (`fresh_review.rs`, off by default).
+                        self.fresh_review_turn_end(session, turn_id);
                     }
+                    // A Codex chat's open goal left idle is nudged, then told (`goal_watch.rs`).
+                    self.goal_turn_ended(session, prompt_id, status == "completed");
                     // The chat works again: agent messages a failed turn held go in (`digest.rs`).
                     // Not while a person's Stop that came after this turn began holds them
                     // (`cancel.rs`): only a turn begun under that hold, or a resume, ends it.
@@ -371,7 +499,13 @@ impl Hub {
                     }
                     self.append(session, "mux", "turn_error", record);
                     self.note_model_refusal(session, &e.message);
-                    if !detached {
+                    self.goal_turn_ended(session, prompt_id, false);
+                    // A turn acpmux ended as stalled holds nothing for the person's Resume: its
+                    // hung agent restarts and the turn goes on by itself (`stalled_turn.rs`), and
+                    // a prompt waiting behind it goes in now (Leo, 2026-11-30, on "Paused after an
+                    // error: the agent showed no sign of work for 10m": "we don't need to show
+                    // this message").
+                    if !detached && !Self::is_stalled_error(&e.message) {
                         self.pause_queue(session, turn_id);
                     }
                     let mut msg = json!({"status": "failed", "error": e.message, "code": e.code, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
@@ -383,6 +517,26 @@ impl Hub {
                             o.extend(info.clone());
                         }
                         o.extend(crate::recovery::fields(e));
+                        if claude_cloud_token_rejected {
+                            o.insert("errorCode".into(), json!("claude_cloud_token_rejected"));
+                        } else if crate::turn_errors::model_not_available(&e.message) {
+                            o.insert("errorCode".into(), json!("model_not_found"));
+                        } else if turn == 1
+                            && crate::turn_errors::has_status(
+                                &e.message.to_ascii_lowercase(),
+                                "403",
+                            )
+                            && session
+                                .launch_env
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .as_ref()
+                                .is_some_and(|env| {
+                                    env.contains_key(crate::subscriptions::grok_hook::COMMAND)
+                                })
+                        {
+                            o.insert("errorCode".into(), json!("subscription.no_supergrok_access"));
+                        }
                         if let Some(to) = carried_to() {
                             o.insert("carriedTo".into(), to);
                         }
@@ -437,6 +591,8 @@ impl Hub {
         self.save_meta(session);
         // The chat's settled view, for the shape its pane opens with (`settled_view.rs`).
         self.settle_view_at_turn_end(session);
+        // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
+        self.checkpoint_at_turn_end(session, child);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, turn_id, turn, true);
@@ -454,8 +610,9 @@ impl Hub {
         turn_id: &str,
         e: &RpcError,
         joined: &super::digest::DigestTurn,
+        rules: &super::auto_resume::RefusedRules<'_>,
     ) {
-        self.fail_unstarted_turn(session, prompt_id, turn_id, e, joined);
+        self.fail_unstarted_turn(session, prompt_id, turn_id, e, joined, Some(rules));
         // Its before picture has no after coming (`turn_shots.rs`).
         super::turn_shots::turn_refused(session, turn_id);
         super::turn_frames::turn_refused(session, turn_id);
@@ -496,11 +653,14 @@ impl Hub {
         turn_id: &str,
         e: &RpcError,
         joined: &super::digest::DigestTurn,
+        rules: Option<&super::auto_resume::RefusedRules<'_>>,
     ) {
-        let turn = session.meta().turn_count;
+        let turn = session.read_meta(|m| m.turn_count);
         let trigger = session.turn().is_some_and(|t| t.trigger && t.turn_id == turn_id);
+        // Who drives the turn now (a Web steer while its agent started made it a Web turn).
+        let control = session.turn().filter(|t| t.turn_id == turn_id).map(|t| t.control);
         self.end_trigger_background(session, turn_id);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -518,7 +678,8 @@ impl Hub {
                 "turn_end",
                 json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0}),
             );
-            let msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            let mut msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            Self::stamp_turn_harness(session, &mut msg);
             self.record_last_turn(session, &msg);
             self.append(session, "mux", "turn_result", msg);
             self.reset_stream(session);
@@ -536,7 +697,7 @@ impl Hub {
             return;
         }
         let mut e = e.clone();
-        crate::recovery::annotate(&mut e, Some(&session.meta().cwd));
+        crate::recovery::annotate(&mut e, Some(&session.read_meta(|m| m.cwd.clone())));
         let typed = crate::recovery::fields(&e);
         let mut record =
             json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": 0});
@@ -545,14 +706,18 @@ impl Hub {
         }
         self.append(session, "mux", "turn_error", record);
         // `errorText` as a started turn's failure has it: its `lastTurn` and its parent's
-        // `turn_ended` say why.
-        let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+        // `turn_ended` say why. `agentStarted: false`: the prompt never reached an agent, so
+        // it made no model call (`HarnessFailures::agent_never_ran`), whatever refused it (a
+        // remote start's refusal, a host that did not answer) and whether or not it is typed.
+        let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger, "agentStarted": false});
         if let Some(o) = msg.as_object_mut() {
             o.extend(typed);
         }
         // A store that refused the turn (a full disk) says nothing of its agent: the chat
         // waits for the next prompt rather than reading disconnected.
-        let refused = msg["errorKind"] == crate::recovery::kind::DISK_FULL;
+        let refused =
+            msg.get("errorKind").and_then(Value::as_str) == Some(crate::recovery::kind::DISK_FULL);
+        Self::stamp_turn_harness(session, &mut msg);
         self.record_last_turn(session, &msg);
         self.append(session, "mux", "turn_result", msg);
         self.reset_stream(session);
@@ -566,15 +731,27 @@ impl Hub {
         // (`lane_reports.rs`).
         self.lane_turn_ended(session, false, turn);
         self.inbox_turn_ended(session, turn_id, turn, false);
+        // A full disk clears by itself: the refused turn goes on once it has room, as a turn a
+        // full disk cut does (`auto_resume/disk_wait.rs`), instead of leaving the chat stranded.
+        if refused
+            && !trigger
+            && let Some(rules) = rules
+        {
+            let rules = super::auto_resume::RefusedRules {
+                control: control.unwrap_or(rules.control),
+                ..*rules
+            };
+            self.resume_refused_turn(session, prompt_id, turn_id, &e.message, &rules);
+        }
     }
 
     /// Waits until the inbound loop handled every agent message queued before
     /// now. Bounded: a loop that is gone (closed channel) or stuck never holds
     /// a turn's settlement past the bound.
-    pub(in crate::hub) async fn drain_inbound(session: &Session) {
+    pub(in crate::hub) async fn drain_inbound(session: &Session) -> bool {
         // No channel yet: nothing was ever sent to the chat, so nothing is left to handle.
         let Some(channel) = session.inbound.get() else {
-            return;
+            return true;
         };
         let (done, handled) = tokio::sync::oneshot::channel();
         let queued = tokio::time::timeout(
@@ -582,19 +759,44 @@ impl Hub {
             channel.tx.send(crate::agent::Inbound::Barrier(done)),
         )
         .await;
-        if matches!(queued, Ok(Ok(()))) {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), handled).await;
-        }
+        matches!(queued, Ok(Ok(())))
+            && matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(5), handled).await,
+                Ok(Ok(()))
+            )
     }
 
     /// Keep the outcome of the last turn on the session (`lastTurn` in the
     /// summary), so `wait` can report a failed turn after it resolves.
     pub(in crate::hub) fn record_last_turn(&self, session: &Session, turn_result: &Value) {
         let last = last_turn_of(turn_result, now_ms());
+        // Its next gap starts (`residency.rs`).
+        self.rhythm_turn_ended(session);
         self.lane_report_record_result(&session.id, turn_result);
-        if turn_result.get("trigger") != Some(&Value::Bool(true)) {
-            session.meta.lock().unwrap().last_turn = Some(last);
+        // A trigger turn leaves the person's last turn alone, except a failed one: a turn that
+        // ran to its end since is newer than that failure, so the chat no longer reads as failed.
+        let trigger = turn_result.get("trigger") == Some(&Value::Bool(true));
+        let status = |t: &Value| t.get("status").and_then(Value::as_str).map(str::to_owned);
+        let completed = status(&last).as_deref() == Some("completed");
+        let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        let failed = meta.last_turn.as_ref().and_then(status).as_deref() == Some("failed");
+        if !trigger
+            && last.get("errorCode").and_then(Value::as_str) == Some("claude_cloud_token_rejected")
+            && meta.claude_token_recovery.is_none()
+        {
+            meta.claude_token_recovery = Some(crate::store::ClaudeTokenRecovery::LegacyRejected);
         }
+        if !trigger || (failed && completed) {
+            meta.last_turn = Some(last);
+        } else if completed {
+            // A trigger turn that completed proves the chat works (`background_turn.rs`): any
+            // other unfinished last turn (`lost`) is marked recovered, its details kept.
+            super::super::background_turn::recover_last_turn(
+                &mut meta.last_turn,
+                last.get("endedAt").and_then(Value::as_u64).unwrap_or_else(now_ms),
+            );
+        }
+        drop(meta);
         // Every turn's end passes here once: its parent hears it (`subsession_results.rs`).
         self.subsession_turn_ended(session, turn_result);
         // Opt-in team usage sharing (`usage_share.rs`): nothing while it is off.

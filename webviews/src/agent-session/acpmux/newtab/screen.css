@@ -1,5 +1,5 @@
 /* The new tab screen, variant B (plans/cmux-next/new-tab.md). Quiet: the theme's text tones over the shared page background, the composer's fill and edge (none under appearance.borders = none), the theme's red for a dropped chat; the theme accent only marks focus and the selected row. */
-.nt-screen{flex:1;min-height:0;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-x:none;display:flex;flex-direction:column;align-items:center;gap:var(--ds-space-3);--nt-screen-top:clamp(40px,14vh,140px);--nt-screen-inset:max(var(--cv-edge,16px),calc((100% - var(--cmux-composer-column,calc(var(--cv-column,720px) * var(--cmux-composer-zoom,1))))/2));padding:var(--nt-screen-top) var(--nt-screen-inset) 24px;box-sizing:border-box;font-family:var(--font-ui);-webkit-font-smoothing:antialiased;container-type:inline-size}
+.nt-screen{flex:1;min-height:0;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-x:none;display:flex;flex-direction:column;align-items:center;gap:var(--ds-space-3);--nt-screen-top:clamp(40px,14vh,140px);--nt-screen-inset:max(var(--cv-edge,16px),calc((100% - var(--cmux-composer-column,calc(var(--cv-column,720px) * var(--cmux-composer-zoom,1))))/2));padding:var(--nt-screen-top) var(--nt-screen-inset) var(--ds-space-fixed-5);box-sizing:border-box;font-family:var(--font-ui);-webkit-font-smoothing:antialiased;container-type:inline-size}
 /* A short pane gives the location strip over the card (26px) back from the space above the card, so the
    All chats list keeps its room and stays the page's only scroller (new-tab-scroll): 12px at 360px tall
    and under, rising with the height to the 14vh above 480px. One continuous curve, so a window resized
@@ -54,6 +54,13 @@
 .nt-row-icon{color:var(--acpmux-composer-dim)}
 .nt-row.is-selected .nt-row-icon,.nt-row:not(:disabled,.nt-rows > *):hover .nt-row-icon{color:var(--agent-text)}
 .nt-row-favicon{display:block;border-radius:25%;box-shadow:none;object-fit:contain}
+/* A one-colour favicon (faviconInk.ts) where its own ink would vanish: a dark one on the dark theme, a light one on the
+   light theme. A mark (GitHub) draws in the label colour, as the sidebar's `adaptive` favicon style does; a tile with
+   a knockout (Vercel's black disc, white triangle) draws inverted, so the knockout stays. On the other theme, and any
+   other favicon: as fetched (Lucas 2026-11-26). */
+.nt-row-favicon:is([data-ink="dark"],[data-ink="light"]){background:var(--nt-favicon) center/contain no-repeat}
+:root:not([data-theme="light"]) .nt-row-favicon[data-ink="dark"],:root[data-theme="light"] .nt-row-favicon[data-ink="light"]{background:currentColor;mask:var(--nt-favicon) center/contain no-repeat}
+:root:not([data-theme="light"]) .nt-row-favicon[data-ink="dark-tile"],:root[data-theme="light"] .nt-row-favicon[data-ink="light-tile"]{filter:invert(1)}
 /* The title takes the row's room first and is cut only at the action (or the row's trailing padding); the
    detail takes what is left (flex-basis 0) and goes before the title does (user 34731: a long "Search the
    web for …" stopped at 60% of the row, a third of it empty). */
@@ -87,7 +94,7 @@
 .nt-chats-retry:not(:disabled):hover{background-image:var(--ds-surface-hover-layer)}
 .nt-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ds-space-3);margin-top:var(--ds-space-2)}
 @container (max-width:520px){.nt-cards{grid-template-columns:minmax(0,1fr)}.nt-hint{display:none}}
-.nt-card{display:flex;flex-direction:column;align-items:stretch;gap:var(--ds-space-1);min-width:0;min-height:84px;padding:var(--ds-space-3) var(--ds-space-4);box-sizing:border-box;border:0;border-radius:16px;background:color-mix(in srgb,var(--acpmux-composer-bg) 70%,transparent);box-shadow:inset 0 0 0 var(--cmux-hairline, .5px) var(--acpmux-composer-edge);color:var(--agent-soft);font:inherit;text-align:left}
+.nt-card{display:flex;flex-direction:column;align-items:stretch;gap:var(--ds-space-1);min-width:0;min-height:84px;padding:var(--ds-space-3) var(--ds-space-4);box-sizing:border-box;border:0;border-radius:16px;background:color-mix(in srgb,var(--acpmux-composer-bg) 70%,transparent);box-shadow:inset 0 0 0 var(--cmux-hairline, .5px) var(--acpmux-composer-edge);color:var(--agent-soft);font:inherit;text-align:left} /* chat-surface-allow: New Tab's card takes the composer's own fill (one card with the composer, #57406) */
 .nt-card:hover{background:var(--acpmux-composer-bg);color:var(--agent-text)}
 .nt-card-meta{display:flex;align-items:center;gap:var(--ds-space-1);color:var(--acpmux-composer-dim);font-size:var(--text-caption)}
 .nt-card-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-text);font-size:var(--text-body);font-weight:var(--weight-emphasis)}
@@ -384,8 +391,8 @@
 .nt-all-item{box-sizing:border-box;padding:1px 0}
 .nt-all-row{display:flex;align-items:center;gap:var(--ds-space-2);width:100%;height:100%;padding:0 var(--ui-row-padding-inline);box-sizing:border-box;border:0;border-radius:var(--ds-radius-control);background:none;color:var(--agent-soft);font:inherit;font-size:var(--text-body);text-align:left;white-space:nowrap;letter-spacing:var(--text-body--letter-spacing)}
 .nt-all-row:hover,.nt-all-row:focus-visible{outline:0;background:var(--ds-color-hover);color:var(--agent-text)}
-.nt-all-glyph{flex:none;display:flex;width:16px;height:16px;filter:grayscale(1);opacity:.5}
-.nt-all-row:hover .nt-all-glyph,.nt-all-row:focus-visible .nt-all-glyph,.nt-all-row[data-state] .nt-all-glyph{filter:none;opacity:1}
+/* A chat's harness mark keeps its brand colors at rest, as in the sidebar and picker (Leo, 2026-11-30: "dont white out the antigravity symbol"). */
+.nt-all-glyph{flex:none;display:flex;width:16px;height:16px}
 .nt-all-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .nt-all-row[data-state] .nt-all-title{color:var(--agent-text)}
 .nt-all-row[data-untitled] .nt-all-title{color:var(--acpmux-composer-dim)}
@@ -394,7 +401,7 @@
 .nt-all-row[data-state=input] .nt-all-state{color:var(--agent-warning,var(--agent-text))}
 .nt-all-row[data-state=error] .nt-all-state,.nt-all-row[data-state=failed] .nt-all-state{color:var(--agent-danger)}
 /* Status Pills in All Chats (agentPane.display.chatListStatusPills, Taste Board #19): a live chat's state as a small tinted pill at the row's end, in the status palette. */
-.nt-all-pill{--nt-pill:var(--agent-muted);flex:none;margin-left:auto;padding:0 var(--ds-space-2);border-radius:999px;background:color-mix(in srgb,var(--nt-pill) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nt-pill) 28%,transparent);color:var(--nt-pill);font-size:var(--text-detail);font-weight:500;line-height:18px;letter-spacing:var(--text-detail--letter-spacing);white-space:nowrap}
+.nt-all-pill{--nt-pill:var(--agent-muted);flex:none;margin-left:auto;padding:0 var(--ds-space-2);border-radius:var(--ds-radius-full, 999px);background:var(--ds-surface-inset);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nt-pill) 28%,transparent);color:var(--nt-pill);font-size:var(--text-detail);font-weight:500;line-height:18px;letter-spacing:var(--text-detail--letter-spacing);white-space:nowrap}
 .nt-all-state+.nt-all-pill{margin-left:var(--ds-space-2)}
 .nt-all-pill[data-tone=running]{--nt-pill:var(--agent-accent)}
 .nt-all-pill[data-tone=input]{--nt-pill:var(--agent-status-warning)}
@@ -693,8 +700,8 @@
 .nt-style{position:absolute;bottom:2px;left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);margin:0;padding:0;border:0;min-width:0;font-family:var(--font-ui);-webkit-font-smoothing:antialiased}
 .nt-style-options{position:relative;display:flex}
 .nt-style-option{position:relative;display:flex;align-items:center;justify-content:center;width:24px;height:24px}
-.nt-style-option::after{content:"";width:6px;height:6px;border-radius:50%;background:color-mix(in srgb,var(--agent-text) 26%,transparent);transition:background-color var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out)}
-@media (hover: hover) and (pointer: fine){.nt-style-option:hover::after{background:color-mix(in srgb,var(--agent-text) 50%,transparent)}}
+.nt-style-option::after{content:"";width:6px;height:6px;border-radius:50%;background:color-mix(in srgb,var(--agent-text) 26%,transparent);transition:background-color var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out)} /* chat-surface-allow: a style option dot is a mark in the ink, not a surface */
+@media (hover: hover) and (pointer: fine){.nt-style-option:hover::after{background:color-mix(in srgb,var(--agent-text) 50%,transparent)}} /* chat-surface-allow: a style option dot is a mark in the ink, not a surface */
 .nt-style-option:has(:focus-visible)::before{content:"";position:absolute;width:14px;height:14px;border-radius:50%;outline:var(--cmux-focus-ring-width,1.5px) solid var(--cmux-focus-ring-color,color-mix(in srgb,var(--agent-text) 40%,transparent))}
 .nt-style-input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;appearance:none;font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing)}
 .nt-style-mark{position:absolute;top:0;left:0;display:flex;align-items:center;justify-content:center;width:24px;height:24px;pointer-events:none}
@@ -785,7 +792,7 @@
    card's fill. Nothing plays, or the setting is off: no card and no space. */
 .nt-player-host{display:contents}
 .nt-player{display:flex;align-items:center;gap:var(--ds-space-3);margin:var(--ds-space-4) var(--ds-space-1) 0;padding:var(--ds-space-3);width:calc(100% - 8px);max-width:440px;box-sizing:border-box;min-width:0;
-  border-radius:20px;background:color-mix(in srgb,var(--acpmux-composer-bg) 70%,transparent);
+  border-radius:20px;background:color-mix(in srgb,var(--acpmux-composer-bg) 70%,transparent); /* chat-surface-allow: the player card takes the composer's own fill, as New Tab's cards do */
   box-shadow:inset 0 0 0 var(--cmux-hairline,.5px) var(--acpmux-composer-edge),var(--elevation-1,none)}
 .nt-player-art{position:relative;flex:none;width:72px;height:72px;border-radius:var(--ds-radius-popup);overflow:hidden;
   background:var(--ds-surface-inset)}
@@ -821,8 +828,8 @@
 .nt-player-button:disabled{color:var(--acpmux-composer-dim);opacity:.5}
 .nt-player-button:focus-visible{outline:var(--cmux-focus-ring-width,2px) solid var(--cmux-focus-ring-color,currentColor);outline-offset:2px}
 .nt-player-play{width:32px;height:32px;padding:var(--ds-space-2);background:var(--agent-text);color:var(--cmux-surface-solid,var(--acpmux-base))}
-.nt-player-play:hover:not(:disabled){background:color-mix(in srgb,var(--agent-text) 88%,transparent)}
-.nt-player-play:active:not(:disabled){background:color-mix(in srgb,var(--agent-text) 76%,transparent)}
+.nt-player-play:hover:not(:disabled){background:color-mix(in srgb,var(--agent-text) 88%,transparent)} /* chat-surface-allow: the play disc is an inverted ink control, a mark not a level */
+.nt-player-play:active:not(:disabled){background:color-mix(in srgb,var(--agent-text) 76%,transparent)} /* chat-surface-allow: the play disc is an inverted ink control, a mark not a level */
 /* After Hide Now Playing: one quiet line with Undo where the card was, until the page goes. */
 .nt-player-note{display:flex;align-items:center;gap:var(--ds-space-2);margin:var(--ds-space-4) var(--ds-space-1) 0;width:calc(100% - 8px);max-width:440px;box-sizing:border-box;min-width:0;color:var(--acpmux-composer-dim);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing)}
 .nt-player-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1007,8 +1014,11 @@
    dots (a widget, off by default, App.tsx) sit absolutely at the page's foot, 2 px up and 24 px
    tall: with them on, the page keeps their room under the row (less the row's 4 px margin). */
 .nt-screen[data-layout="stage"]:has(.nt-composer > .nt-foot) { --nt-stage-foot: 0px; }
-/* The optional template switch keeps room under the stage footer. */
-.acpmux-main:has(> .nt-style) .nt-screen[data-layout="stage"]:has(.nt-composer > .nt-foot) {
+/* The optional template switch (StyleSwitch.tsx) keeps room under the stage footer. The page follows the
+   switch in the pane (pane/PaneBody.tsx), so a sibling combinator finds it, not a `:has()` over the pane: a
+   pane-level `:has()` restyles every row on screen at each composer edit (paneAncestorHas.test.ts). */
+.acpmux-main > .nt-style ~ .nt-screen[data-layout="stage"]:has(.nt-composer > .nt-foot),
+.acpmux-main > .nt-style ~ * .nt-screen[data-layout="stage"]:has(.nt-composer > .nt-foot) {
   --nt-stage-foot: 22px;
 }
 .nt-screen[data-layout="stage"] .nt-stage {
@@ -1133,7 +1143,7 @@
 }
 .nt-stage-divider {
   height: 0;
-  margin: 4px calc(-1 * var(--nt-card-inset));
+  margin: var(--ds-space-fixed-1) calc(-1 * var(--nt-card-inset));
   border: 0;
   border-top: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
 }
@@ -1202,7 +1212,7 @@
   padding-top: clamp(24px, 8vh, 96px);
 }
 .nt-screen[data-template="cards"][data-pill] .nt-box {
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   --acpmux-attach-inset: 22px;
 }
 /* With attachments in the box the pill is taller than a line: its ends would cut into the
@@ -1253,7 +1263,7 @@
 }
 .nt-screen[data-template="cards"] .nt-chats-tab.is-selected {
   padding: var(--ds-space-1) var(--ds-space-4);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--acpmux-composer-surface, var(--cmux-surface-solid, var(--acpmux-base)));
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--agent-text) 7%, transparent),
@@ -1385,6 +1395,7 @@
 .nt-screen .nt-create .nt-tool-icon > svg{width:100%;height:100%}
 
 .nt-row:has(.nt-row-shortcut) .nt-row-title{flex-shrink:1}
+
 /* The home-card-glow experiment (homeCardGlow.experiment.ts; ChatCards sets `data-glow` and each
    card's `--nt-card-tint`, the chat's own color). One card shell for every chat: a radial glow in
    its tint from the top corner and a tinted hairline under the meta row; hover or focus brightens
@@ -1461,11 +1472,11 @@
    the Home lists under a new chat's composer (.acpmux-home-list). Fills, edges and shadows only: no card moves. */
 /* flat: a tonal fill, no edge, no shadow. */
 :root[data-home-cards="flat"] :is(.nt-cards:not([data-variant="list"]) .nt-card, .nt-stage-card, .acpmux-home-list) {
-  background: color-mix(in srgb, var(--agent-text) 7%, transparent);
+  background: var(--ds-surface-card);
   box-shadow: none;
 }
 :root[data-home-cards="flat"] .nt-cards:not([data-variant="list"]) .nt-card:hover {
-  background: color-mix(in srgb, var(--agent-text) 11%, transparent);
+  background: var(--ds-surface-hover-layer), var(--ds-surface-card);
 }
 /* raised: an elevated card, the composer's solid surface with a hairline and a soft shadow. */
 :root[data-home-cards="raised"] :is(.nt-cards:not([data-variant="list"]) .nt-card, .nt-stage-card, .acpmux-home-list) {
@@ -1478,18 +1489,18 @@
   box-shadow: var(--elevation-2, 0 2px 6px color-mix(in srgb, black 11%, transparent));
 }
 :root[data-home-cards="raised"] .nt-cards:not([data-variant="list"]) .nt-card:hover {
-  background: color-mix(in srgb, var(--agent-text) 4%, var(--acpmux-composer-surface, var(--acpmux-base, Canvas)));
+  background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--acpmux-composer-surface, var(--acpmux-base, Canvas));
 }
 /* glass: see-through cards over the window's picture, the glass material's rim and depth. No backdrop blur: these
    cards scroll with the content (design/glass-system.md rules 2 and 7; check-one-material: only .ui-glass paints a
    blur). Reduce Transparency keeps the rim on an opaque fill. */
 :root[data-home-cards="glass"] :is(.nt-cards:not([data-variant="list"]) .nt-card, .nt-stage-card, .acpmux-home-list) {
-  background: color-mix(in srgb, var(--acpmux-base, Canvas) 42%, transparent);
+  background: color-mix(in srgb, var(--acpmux-base, Canvas) 42%, transparent); /* chat-surface-allow: the default-off glass home-cards look is a veil of the page, floating glass not a level */
   box-shadow: var(--glass-material-rim, inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, white 30%, transparent)),
     var(--glass-material-depth-composer, var(--elevation-2, none));
 }
 :root[data-home-cards="glass"] .nt-cards:not([data-variant="list"]) .nt-card:hover {
-  background: color-mix(in srgb, var(--acpmux-base, Canvas) 58%, transparent);
+  background: color-mix(in srgb, var(--acpmux-base, Canvas) 58%, transparent); /* chat-surface-allow: the default-off glass home-cards look is a veil of the page, floating glass not a level */
 }
 @media (prefers-reduced-transparency: reduce) {
   :root[data-home-cards="glass"] :is(.nt-cards:not([data-variant="list"]) .nt-card, .nt-stage-card, .acpmux-home-list) {
@@ -1515,7 +1526,10 @@
   /* The lab's inks, from the theme's text and surface. */
   --uc-ink: var(--cmux-text, var(--agent-text));
   --uc-base: var(--cmux-surface-solid, var(--acpmux-base));
-  --uc-soft: color-mix(in srgb, var(--uc-ink) 74%, var(--uc-base));
+  /* The model's name: the lab's 74 %, never under the theme's fitted secondary share (--cmux-glass-ink-secondary, the
+     least share of the text that reads 4.5:1 on its surface; 68 % on the default themes, so they keep 74 %). Rose Pine
+     Dawn's soft text read 3.84:1 at 74 %; it takes 86 %. */
+  --uc-soft: color-mix(in srgb, var(--uc-ink) max(74%, var(--cmux-glass-ink-secondary, 0%)), var(--uc-base));
   --uc-muted: color-mix(in srgb, var(--uc-ink) 52%, var(--uc-base));
   --uc-dim: color-mix(in srgb, var(--uc-ink) 40%, var(--uc-base));
   --uc-hover: color-mix(in srgb, var(--uc-ink) 6%, transparent);
@@ -1613,10 +1627,14 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
 }
 :root .nt-screen .nt-input[data-split] .nt-field {
   padding-top: calc(var(--uc-field-top) * var(--nt-density));
-  padding-bottom: calc(8px * var(--nt-density));
+  padding-bottom: calc(var(--ds-space-fixed-2) * var(--nt-density));
   min-height: 0;
   font-size: var(--uc-field-text);
   line-height: var(--uc-field-line);
+  /* The editor's and its stand-in's one-line floors (markdownField.css, .nt-field .acpmux-md above)
+     read this token: on the line drawn here, not the chat's taller one, so a one-line draft is one
+     line tall and the first wrap grows the card a whole line. */
+  --text-content--line-height: var(--uc-field-line);
   letter-spacing: -0.006em;
 }
 :root .nt-screen .nt-field.acpmux-md-field .acpmux-md-placeholder {
@@ -1725,14 +1743,24 @@ html:root .nt-screen .nt-composer .nt-above .acpmux-location-button > svg.acpmux
   stroke-width: 1.2525;
 }
 html:root .nt-screen .nt-composer .nt-above .acpmux-location-label { translate: 0 -0.17px; }
-html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > svg:first-child,
-html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button :is(svg, .acpmux-icon) {
+html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > svg:first-child {
   --uc-glyph: 16.3px;
   width: var(--uc-glyph);
   height: var(--uc-glyph);
   stroke-width: 1.25;
 }
-html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline-start: 0; }
+/* + is an action glyph, not a chip's: the mic's and Send's size and 1.5 line beside it (the composer's trailing
+   glyph tokens). It drew the shield's 16.3 px at 1.25, bigger and lighter-lined than the mic (cmux#68791;
+   test/composer-action-glyph-parity.test.ts). */
+html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button :is(svg, .acpmux-icon) {
+  width: var(--acpmux-composer-trail-glyph);
+  height: var(--acpmux-composer-trail-glyph);
+  stroke-width: var(--acpmux-composer-trail-stroke);
+}
+/* The shield sits flush in its chip, as the folder's glyph does: the chip's gap alone spaces it from its label (an
+   older column rule left it a -1 px end margin, so the mode's gap read 4 px against the folder's and This Mac's 5;
+   cmux#68791). */
+html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline: 0; }
 /* The agent mark: its ray tips are thinner than a pixel, so it draws at 16.6 px to read 13.5. */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :has(> .agent-mark)):first-child,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :first-child > .agent-mark {
@@ -1755,7 +1783,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] {
 }
 html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] [stroke-width] { stroke-width: 2; }
 
-/* +: a 28 px round control in the chips' ink, the 6 % wash and the text ink on hover and while its menu is open. */
+/* +: a 28 px round control in the mic's ink, the 6 % wash and the text ink on hover and while its menu is open. */
 :root .nt-screen .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button {
   width: var(--acpmux-composer-control);
   height: var(--acpmux-composer-control);
@@ -1763,7 +1791,9 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] [str
   background: transparent;
   transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out), color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
-html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button { color: var(--uc-chip-ink); }
+/* At rest + is in the mic's ink (the composer's action ink), not the chips': the two differ in a light theme and
+   over art (cmux#68791). */
+html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button { color: var(--acpmux-composer-action-ink); }
 html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   background: var(--uc-hover);
   color: var(--uc-ink);
@@ -1773,7 +1803,7 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
 :root .nt-screen .nt-foot .acpmux-composer-foot .acpmux-model .acpmux-picker-button {
   height: var(--uc-chip-h);
   min-height: var(--uc-chip-h);
-  padding: 0 8px;
+  padding: 0 var(--ds-space-fixed-2);
   gap: var(--uc-model-gap);
   border-radius: var(--ds-radius-control);
   background: transparent;
@@ -1796,6 +1826,14 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
 :root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) :is(.acpmux-model-name, .acpmux-model-short) {
   color: var(--uc-ink);
 }
+/* Keyboard focus on the card's controls draws their hover: the wash and the text ink (#23745: the wash alone marks
+   focus, no outline). Without it a Tab onto a chip, + or the model drew nothing. */
+html:root .nt-screen .nt-composer :is(.nt-above .acpmux-location-button, .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger, .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button):focus-visible {
+  background: var(--uc-hover);
+  color: var(--uc-ink);
+}
+html:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:focus-visible { background: var(--uc-hover-strong); }
+html:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:focus-visible :is(.acpmux-model-name, .acpmux-model-short) { color: var(--uc-ink); }
 
 /* Suggestions: 8 px under the card (suggestionsAnchor.ts), the card's corner, 6 px padding; 30 px rows at 14 px radius,
    10 px padding, 9 px gap, 13 px soft ink; the selected row on the 10 % wash in the text ink; 12 px detail in the shared dim ink. Only the
@@ -1811,6 +1849,9 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   --nt-row-detail: var(--text-detail);
   --acpmux-composer-glyph: 16px;
 }
+/* The rows' list owns the padding (.nt-rows), so the popup has none. Two classes, so a shared `.ui-popup` padding
+   (ui/ui.css, when a chunk brings it in) never adds a second 6 px by load order. */
+.ui-popup.nt-popover { padding: 0; }
 :root .ui-popup.nt-popover .nt-rows > .nt-row {
   gap: var(--uc-row-gap);
   padding-inline: var(--ui-row-padding-inline);
@@ -1845,7 +1886,7 @@ html:root .ui-popup.acpmux-menu.nt-split-plus .acpmux-menu-item {
   height: 28px;
   min-height: 28px;
   padding: 0 var(--uc-menu-row-pad);
-  gap: 8px; /* menu-gutter-allow: the lab's 8 px from icon to label (Lucas 2026-11-25) */
+  gap: var(--ds-space-fixed-2); /* menu-gutter-allow: the lab's 8 px from icon to label (Lucas 2026-11-25) */
   border-radius: var(--uc-menu-row-radius);
   color: var(--cmux-text-secondary, color-mix(in srgb, var(--uc-ink) 58%, transparent));
   font-size: var(--text-body);
@@ -1891,7 +1932,7 @@ html:root:has(.nt-screen) .ui-popup.acpmux-folder-popover .ui-combobox-pinned[da
   padding-top: 0;
 }
 html:root:has(.nt-screen) .ui-popup.acpmux-folder-popover .ui-combobox-pinned[data-placement="bottom"]::before {
-  margin-bottom: 4px;
+  margin-bottom: var(--ds-space-fixed-1);
 }
 
 /* Dictation: no pill. While a session runs, the waveform draws inside the mic in its glyph's place: the 5 newest bars

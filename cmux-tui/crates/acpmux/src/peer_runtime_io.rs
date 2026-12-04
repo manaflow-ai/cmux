@@ -1,6 +1,10 @@
 //! Peer link-loop operations; requests and notifications are in `peer_runtime_requests.rs`.
 
 use super::*;
+use acpmux_list_types::resume::ResumeErrorClass;
+
+#[path = "peer_runtime_connect.rs"]
+mod connect;
 
 tokio::task_local! {
     /// Set while a link that heard nothing for this long dials its replacement
@@ -10,171 +14,11 @@ tokio::task_local! {
     pub(super) static REPLACING_SILENT: Duration;
 }
 
+/// Stamped pings a link remembers until their pongs come: a pong for an older one than these
+/// times nothing. Four is 8 s at the 2 s ping, past the silence budget's floor.
+const PINGS_TIMED: usize = 4;
+
 impl Peer {
-    /// Run the connect loop until `stop`.
-    pub async fn run(self: Arc<Self>) {
-        let mut backoff = Backoff::default();
-        // Refused ssh logins in a row (`Backoff::login_refused`).
-        let mut login_refusals = 0u32;
-        let Some(mut out_rx) = self.out_rx.lock().await.take() else {
-            // A second run: the first owns the outbound queue and the link.
-            tracing::warn!(peer = %self.name, "peer link already running");
-            return;
-        };
-        // The wait goes out as `nextRetryAt` (`park_at_start`), never as a countdown in the
-        // error text, which is read long after it was written (a frozen "retry in 2519s").
-        if !self.retry_immediately.load(Ordering::SeqCst)
-            && !self.idle_parked()
-            && let Some(wait) = self.with_link(|l| l.park_at_start(crate::store::now_ms()))
-        {
-            let reason = "peer unreachable for over a day; retried hourly".to_owned();
-            *self.last_error.lock_or_recover() = Some(reason.clone());
-            // Settle startup watchers now; no SSH is spawned just because this daemon updated.
-            let _ = self
-                .notices
-                .send((self.name.clone(), self.generation, PeerNotice::Disconnected(reason)))
-                .await;
-            // Sleep-aware, like the reconnect backoff: a wake past the saved deadline tries now.
-            if matches!(self.wait_backoff(wait).await, BackoffWait::Stopped) {
-                return;
-            }
-        }
-        self.watch_tailnet();
-        let mut immediate_redial = false;
-        // A peer nothing uses waits here instead of dialing (`peer_demand.rs`).
-        while !self.stop.load(Ordering::SeqCst) && self.await_demand().await {
-            crate::gauges::bump(&crate::gauges::links().link_dials);
-            if immediate_redial {
-                crate::gauges::bump(&crate::gauges::links().link_redials);
-            }
-            let outcome = self.connect_once(&mut out_rx).await;
-            let restarting =
-                matches!(&outcome, Ok(LinkEnd::Restarting | LinkEnd::Switching | LinkEnd::Idle));
-            let was_ready = self.link().is_ready();
-            let notice = self.finish_link(outcome, &mut backoff);
-            // A ready link that just died (a dropped network, a wake from sleep) redials at once:
-            // chats are open on it. Only with no failure counted since its backoff last started
-            // over, so a link that drops after each handshake waits its backoff from the second.
-            let redial_now = was_ready && backoff.failures() == 0;
-            // The remote refused this computer's ssh login: the next attempt waits minutes, not
-            // the doubling seconds, and no open chat or ask cuts that wait (`wait_backoff`).
-            login_refusals = if self.login_refused.load(Ordering::SeqCst) {
-                login_refusals.saturating_add(1)
-            } else {
-                0
-            };
-            // A peer down for a day or more is parked on an hourly retry (`PeerLink::retry_delay`).
-            // Scheduled before the notice goes out: the hub saves `next_retry_at` to the peer
-            // cache while handling it, so a daemon restart mid-wait keeps the parked deadline.
-            let delay = (!restarting).then(|| {
-                self.with_link(|l| {
-                    let now = crate::store::now_ms();
-                    let mut delay = l.schedule_retry(&mut backoff, now, crate::peer_link::jitter());
-                    if login_refusals > 0 {
-                        let least =
-                            Backoff::login_refused(login_refusals, crate::peer_link::jitter());
-                        delay = delay.max(least);
-                    }
-                    // Reported only (`nextRetryAt`): the wait below keeps its own delay.
-                    let waits = if redial_now { Duration::ZERO } else { delay };
-                    l.retry_at = Some(now.saturating_add(waits.as_millis() as u64));
-                    delay
-                })
-            });
-            if let Some(notice) = notice {
-                let _ = self.notices.send((self.name.clone(), self.generation, notice)).await;
-            }
-            self.fail_link_requests(&mut out_rx).await;
-            if self.stop.load(Ordering::SeqCst) {
-                break;
-            }
-            // One immediate attempt for this Close 1012. If that attempt fails, it follows
-            // the unchanged real-failure backoff; restarting is not a persistent retry mode.
-            immediate_redial = redial_now || (was_ready && restarting);
-            let Some(delay) = delay else {
-                continue;
-            };
-            let delay = if redial_now { Duration::ZERO } else { delay };
-            match self.wait_backoff(delay).await {
-                BackoffWait::Done => {}
-                // The network that failed before the sleep may take a moment to come back: the
-                // next attempts are quick ones again.
-                BackoffWait::Woke => backoff.reset(),
-                BackoffWait::Stopped => break,
-            }
-        }
-        // Stopping during backoff (or before the loop starts) also retires
-        // accepted callers retained by the previous link. No reconnect owns them now.
-        self.fail_link_requests(&mut out_rx).await;
-    }
-
-    /// Publish the link ending before settling requests. Restart neither increments failed
-    /// attempts nor draws from backoff; it starts backoff over when the previous link was stable.
-    pub(super) fn finish_link(
-        &self,
-        outcome: Result<LinkEnd, String>,
-        backoff: &mut Backoff,
-    ) -> Option<PeerNotice> {
-        *self.last_error.lock_or_recover() = outcome.as_ref().err().cloned();
-        if matches!(&outcome, Ok(LinkEnd::Idle)) {
-            return self.idle_ended();
-        }
-        if matches!(&outcome, Ok(LinkEnd::Switching)) {
-            // Another path of this peer answers: like a restart, its rows stay usable and the
-            // next connect runs at once, but the remote's tokens are still good, and the backoff
-            // stays as it is.
-            self.switched.store(true, Ordering::SeqCst);
-            self.link_ending(true);
-            self.link_ended();
-            self.open.store(false, Ordering::SeqCst);
-            self.connected.store(false, Ordering::SeqCst);
-            self.with_link(|l| l.restarting(crate::store::now_ms()));
-            return Some(PeerNotice::Restarting);
-        }
-        self.link_ending(matches!(&outcome, Ok(LinkEnd::Restarting)));
-        // The epoch moves first: a finishing handshake cannot leave a dead link ready.
-        self.link_ended();
-        self.open.store(false, Ordering::SeqCst);
-        self.connected.store(false, Ordering::SeqCst);
-        if matches!(&outcome, Ok(LinkEnd::Restarting)) {
-            // The peer's daemon restarts (an update): a stable link's backoff starts over, as at
-            // its drop, or each restart's failures add up and the next waits out a minute.
-            let now = crate::store::now_ms();
-            if self.link().ready_for(now).is_some_and(|up| up >= self.timings.stable_after) {
-                backoff.reset();
-            }
-            self.with_link(|l| l.restarting(now));
-            // Its next launch writes a new peer token.
-            self.read_tokens.forget();
-            return Some(PeerNotice::Restarting);
-        }
-        // An outage marks the rows stale: the next link reads its list (from its cursor) first.
-        self.whole_list.store(false, Ordering::SeqCst);
-        // A genuinely stable link starts failure backoff over; a flapping one does not.
-        if self.with_link(|l| l.down(crate::store::now_ms(), self.timings.stable_after)) {
-            backoff.reset();
-        }
-        outcome.err().map(PeerNotice::Disconnected)
-    }
-
-    /// The `initialize` this peer link opens with.
-    pub(super) fn initialize_hello(&self) -> Value {
-        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": CLIENT_NAME, "version": crate::hub::VERSION},
-            // Large replies (the session list) may come compressed (`frame_compress.rs`).
-            "_meta": {"acpmux": {"compression": crate::frame_compress::offer(),
-                // Each chat's row change after the first as a patch, which the read loop makes
-                // whole again (`peer_row_patch.rs`); a peer before version 2 sends whole rows.
-                "sessionChangedDelta": crate::peer_row_patch::VERSION,
-                // What this build reads (`server/client_features.rs`): the peer sends a gated
-                // notification only once it is listed.
-                crate::server::client_features::FIELD: crate::server::client_features::own()}}});
-        // This Mac lends the peer its GitHub login (`hub/github_owner.rs` on the peer).
-        if self.github_broker() {
-            hello.set_path(&["_meta", "acpmux", "githubBroker"], json!(true));
-        }
-        hello
-    }
-
     /// Asks the peer for `id`'s row whole (`_acpmux/session_resync`): a patch of it did not apply
     /// to what this link holds. Its answer is not waited for here: the row comes as a
     /// `session_changed` on this link, which the read loop holds.
@@ -209,111 +53,6 @@ impl Peer {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(Value::from(id).to_string(), tx);
         *self.early_init.lock_or_recover() = Some((id, rx));
-    }
-
-    /// One link: dial this peer's paths (`peer_carriers.rs`), the one that carried it last
-    /// first and each other one `STAGGER` later, and serve the first that opens until it ends.
-    pub(super) async fn connect_once(
-        self: &Arc<Self>,
-        out_rx: &mut mpsc::Receiver<Outbound>,
-    ) -> Result<LinkEnd, String> {
-        use crate::peer_paths::Via;
-        self.facts.lock_or_recover().refused = false;
-        self.login_refused.store(false, Ordering::SeqCst);
-        #[cfg(test)]
-        if test_dial::refused() {
-            if test_dial::login_refused() {
-                let reason =
-                    ssh_errors::reason(b"leo@box: Permission denied (publickey,password).");
-                self.note_ssh_failure(reason);
-                return Err(ssh_errors::describe("ssh to box failed (test)".into(), reason));
-            }
-            return Err("refused (test)".into());
-        }
-        // One host-wide gate for every peer's dial (`peer_dial_gate.rs`): a link dropping on its
-        // own dials at once; 40 dropping together go a few at a time, wanted peers first.
-        // A replacement the last link dialed while it sat silent opened first: no dial.
-        let replaced = self.replacement.lock_or_recover().take();
-        let first = if let Some(replaced) = replaced {
-            Ok(replaced)
-        } else {
-            let mut stopped = self.stop_changed.subscribe();
-            let gate = crate::peer_dial_gate::global();
-            let dial = gate.pass(self.is_wanted(), crate::peer_link::jitter(), self.open_first());
-            tokio::select! {
-                biased;
-                _ = stopped.wait_for(|stopped| *stopped) => return Err("peer stopped".to_owned()),
-                first = dial => first,
-            }
-        };
-        let (via, opened) = match first {
-            Ok(opened) => opened,
-            Err(error) => {
-                // No path opened: the network, not a slow peer (`SilenceBudget::dial_struggled`).
-                self.with_silence(SilenceBudget::dial_struggled);
-                return Err(error);
-            }
-        };
-        // A losing ssh attempt's process ends now.
-        if via != Via::Ssh {
-            self.end_tunnel().await;
-        }
-        *self.presented.lock().unwrap_or_else(|e| e.into_inner()) = opened.presented;
-        *self.early_init.lock_or_recover() = None;
-        if let Some(id) = opened.early_id {
-            self.adopt_early_initialize(id).await;
-        }
-        self.carried_by(via.carrier().wire());
-        // Held while this link's connection is: `gauges.links.linksOpen`.
-        let _open = crate::gauges::Held::on(&crate::gauges::links().links_open);
-        self.set_serving(Some(via));
-        self.start_probes();
-        // The transport's reads, also after the link ends: how long it heard nothing.
-        #[cfg(feature = "hub-carrier")]
-        let link_heard = opened.heard.clone();
-        *self.link_read.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            opened.heard.read().clone();
-        let heard = Some(opened.heard);
-        let end = match opened.ws {
-            carriers::OpenedWs::Boxed(ws) => self.serve_heard(*ws, out_rx, heard).await,
-            carriers::OpenedWs::Url(ws) => self.serve_heard(*ws, out_rx, heard).await,
-        };
-        self.set_serving(None);
-        self.dual_link_ended();
-        let end = match (end, opened.ssh_errors) {
-            (Err(error), Some(errors)) => {
-                // End the owned SSH process now, including when its next attempt is an hour away.
-                self.end_tunnel().await;
-                let reason = errors.finish().await;
-                self.note_ssh_failure(reason);
-                Err(ssh_errors::describe(error, reason))
-            }
-            (end, errors) => {
-                if errors.is_some() {
-                    self.end_tunnel().await;
-                }
-                end
-            }
-        };
-        match end {
-            // The path died while another answers: the link moves there without an outage.
-            Err(error) if !self.stop.load(Ordering::SeqCst) => {
-                // A hub link that went silent leaves no dead kept circuit for its redial to
-                // wait `ANSWER_SUSPECT` on (`HubCarrier::close_kept_silent_for`).
-                #[cfg(feature = "hub-carrier")]
-                if via == Via::Hub {
-                    self.hub_link_ended_silent(link_heard.silent()).await;
-                }
-                self.path_failed(via);
-                if self.another_path_alive(via) && self.link().is_ready() {
-                    self.went_down(Some(crate::protocol::peer_state::DialFail::PathChanged));
-                    tracing::info!(peer = %self.name, via = via.as_str(), "the link's path failed ({error}); moving to another path");
-                    return Ok(LinkEnd::Switching);
-                }
-                Err(error)
-            }
-            end => end,
-        }
     }
 
     /// A link silent past its budget dials a replacement before it drops (`serve_heard`): one with
@@ -422,6 +161,9 @@ impl Peer {
                 init
             })
             .await?;
+            // A far daemon from before the range check answers any hello: this side refuses one
+            // it shares no ABI with, typed, so the link's error names which side to update.
+            crate::protocol::range::check_reply(&init, "the peer daemon")?;
             let v = init
                 .pointer("/_meta/acpmux/version")
                 .and_then(Value::as_str)
@@ -639,7 +381,7 @@ impl Peer {
         if silence > was {
             tracing::info!(peer = %self.name, "silence budget {}s (was {}s; a link dropped for silence opened again: the peer is slow, not gone)", silence.as_secs(), was.as_secs());
         } else if silence < was {
-            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
+            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first and no other link heard a frame: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
         }
         // The first read's gap is the connect, not an answer.
         if let Some(heard) = &heard {
@@ -653,6 +395,13 @@ impl Peer {
             timings.ping_every,
         );
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // What a quiet link rests past `ping_every` (`Peer::quiet_rest`): off every silence below.
+        let mut resting = Duration::ZERO;
+        let mut rested_in_gap = Duration::ZERO;
+        // A frame went out since the last timed ping: a pong to that ping (or to an older one)
+        // answers from before the frame, so it starts no rest and keeps back no ping the frame
+        // asked for (`quiet_rest`).
+        let mut sent_since_ping = false;
         let mut last_frame = tokio::time::Instant::now();
         // When the silence budget runs out if nothing comes before then, set by a ping tick that
         // finds less than a ping interval of it left. Checked then, not on the next tick: a dead
@@ -689,14 +438,24 @@ impl Peer {
                 >,
             >,
         > = None;
-        // Dial a replacement for a link silent `$silent` while it still reads. The hub dial in it
-        // skips a kept circuit as silent (`REPLACING_SILENT`): that circuit is the stalled one.
+        // Dial a replacement for a link silent `$silent` of its `$silence` budget while it still
+        // reads. The hub dial in it skips a kept circuit as silent (`REPLACING_SILENT`): that
+        // circuit is the stalled one. Past the budget it gets a probe's wait (`probe_wait`: 2 s,
+        // or this peer's measured round trip): a peer that answers opens one by then (#56587's
+        // blackout is over), and a dead or stopped host never does, so its link drops at 8 s,
+        // not twice the budget (12 s, fleet-recovery-bench N=100 detect 10.4 s, p50 12.4 s).
         macro_rules! dial_replacement {
-            ($silent:expr, $why:expr) => {{
-                let silent: Duration = $silent;
+            ($silent:expr, $silence:expr, $why:expr) => {{
+                let (silent, silence): (Duration, Duration) = ($silent, $silence);
                 tracing::info!(peer = %self.name, "silent {}ms, {}; dialing a replacement while this link still reads", silent.as_millis(), $why);
                 let gate = crate::peer_dial_gate::global();
-                replacing = Some(Box::pin(gate.pass(self.is_wanted(), crate::peer_link::jitter(), REPLACING_SILENT.scope(silent, self.open_first()))));
+                let within = silence.saturating_sub(silent) + self.probe_wait();
+                let dial = gate.pass(self.is_wanted(), crate::peer_link::jitter(), REPLACING_SILENT.scope(silent, self.open_first()));
+                replacing = Some(Box::pin(async move {
+                    tokio::time::timeout(within, dial).await.unwrap_or_else(|_| {
+                        Err(format!("the peer did not answer it within {}ms", within.as_millis()))
+                    })
+                }));
                 replacing_since = Some(std::time::Instant::now());
                 heard_while_replacing = false;
             }};
@@ -710,6 +469,7 @@ impl Peer {
                 if replacing.is_none() && self.may_replace() {
                     dial_replacement!(
                         silent,
+                        silence,
                         format!(
                             "past its {}ms replace setting",
                             timings.replace_at(silence).as_millis()
@@ -727,12 +487,17 @@ impl Peer {
                     ($silent, $silence, $now);
                 let cap = silence.saturating_mul(2);
                 if replacing.is_none() && silent < cap && self.may_replace() {
-                    dial_replacement!(silent, format!("past its {}s budget", silence.as_secs()));
+                    dial_replacement!(
+                        silent,
+                        silence,
+                        format!("past its {}s budget", silence.as_secs())
+                    );
                 }
                 if replacing.is_some() && silent < cap {
                     silence_due = Some(now + (cap - silent));
                 } else {
-                    self.with_silence(|b| b.dropped(now));
+                    self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
+                    self.silence_ended.store(true, Ordering::SeqCst);
                     break Err(self.deadline_passed(format!(
                         "peer stopped answering ({}s without a frame)",
                         silent.as_secs()
@@ -742,6 +507,12 @@ impl Peer {
         }
         // Time this daemon kept the loop from reading is not the peer's silence (`ReaderHeld`).
         let mut reader = crate::peer_link::ReaderHeld::default();
+        // The starvation meter runs while this loop does (`peer_starved.rs`).
+        let _starved = crate::peer_starved::watch();
+        // The stamped pings still out and when each left, on the runtime's clock, so their pongs
+        // time the link's round trip (`peer_link_quality.rs`). Bounded: the oldest goes first.
+        let mut pinged: std::collections::VecDeque<(Vec<u8>, tokio::time::Instant)> =
+            Default::default();
         let mut stale_settled = false;
         let mut handshake_ended = false;
         let mut health_asked: Option<tokio::time::Instant> = None;
@@ -812,6 +583,12 @@ impl Peer {
         // Each chat's last row this link heard, which the peer's patches apply to
         // (`peer_row_patch.rs`): the peer forgets what it sent at each `initialize`, so this does too.
         let mut held_rows = crate::peer_row_patch::HeldRows::default();
+        // Attach baselines and live presence are ordered on this reader, not on the tasks
+        // awaiting replies. A late attach cannot replace a live snapshot already read.
+        let _ = self
+            .notices
+            .send((self.name.clone(), self.generation, PeerNotice::PresenceReset { link }))
+            .await;
         // A reply to this daemon's request: a watch list's (`watch_key`) is published here, before
         // the next frame is read.
         macro_rules! watch_reply {
@@ -903,7 +680,7 @@ impl Peer {
                 let (id, params): (Value, Option<Value>) = ($id, $params);
                 // Refused here, before anything is spawned, unless this Mac lends the peer
                 // GitHub, the handshake on this link finished, and a slot is free.
-                let admitted = crate::github_broker::admit_owner(&self.name, self.github_ready(link), &self.github_slots);
+                let admitted = crate::github_broker::admit_owner(&self.name, self.github_ready(link), &self.github_slots, params.as_ref().unwrap_or(&Value::Null));
                 match admitted {
                     Ok(slot) => self.serve_github_action(id, params.unwrap_or(Value::Null), slot, link),
                     Err(e) => {
@@ -933,7 +710,7 @@ impl Peer {
                 _ = wake_check.tick() => check_wake!(),
                 _ = tokio::time::sleep_until(wake_probe.unwrap_or_else(tokio::time::Instant::now)), if wake_probe.is_some() => {
                     let now = tokio::time::Instant::now();
-                    let wait = self.with_silence(|b| b.probe_wait(network::NETWORK_PROBE));
+                    let wait = self.probe_wait();
                     // A request's probe on a link still reading bytes (a large frame on its way, the
                     // pong queued behind it) is moving: wait another probe, not drop it.
                     if request_probe && heard.as_ref().is_some_and(|h| h.silent() < wait) {
@@ -950,12 +727,12 @@ impl Peer {
                     }
                     // This daemon did not read for part of the probe's wait: the answer may be
                     // in, unread. The probe waits its whole time from when reading resumed.
-                    if reader.reading() < network::NETWORK_PROBE {
-                        wake_probe = Some(tokio::time::Instant::now() + network::NETWORK_PROBE - reader.reading());
+                    if reader.reading() < wait {
+                        wake_probe = Some(tokio::time::Instant::now() + wait - reader.reading());
                         continue;
                     }
                     if request_probe {
-                        self.with_silence(SilenceBudget::probe_dropped);
+                        self.with_silence(|b| b.probe_dropped(crate::peer_link::frames_heard()));
                     }
                     break Err(self.deadline_passed(match probe_cause {
                         Some(why) => why,
@@ -964,9 +741,11 @@ impl Peer {
                 }
                 // This computer's network changed (`peer_network.rs`): the link may ride a route that
                 // is gone. A ping goes out at once and the link is dropped and redialed when nothing
-                // answers within `NETWORK_PROBE`, not after the whole silence budget.
+                // answers within `NETWORK_PROBE` (longer on a slow link: `Peer::probe_wait`), not after
+                // the whole silence budget.
                 () = self.network_changed() => {
-                    let deadline = tokio::time::Instant::now() + network::NETWORK_PROBE;
+                    let probe = self.probe_wait();
+                    let deadline = tokio::time::Instant::now() + probe;
                     if wake_probe.is_none_or(|probe| probe > deadline) {
                         tracing::info!(peer = %self.name, "this computer's network changed; checking the link");
                         match tokio::time::timeout_at(deadline, sink.send(Frame::Ping(Vec::new().into()))).await {
@@ -975,11 +754,11 @@ impl Peer {
                                 request_probe = false;
                                 probe_cause = Some(format!(
                                     "no answer {}s after this computer's network changed",
-                                    network::NETWORK_PROBE.as_secs()
+                                    probe.as_secs()
                                 ));
                             }
                             Ok(Err(e)) => break Err(e.to_string()),
-                            Err(_) => break Err(self.deadline_passed(stopped_reading(network::NETWORK_PROBE))),
+                            Err(_) => break Err(self.deadline_passed(stopped_reading(probe))),
                         }
                     }
                 }
@@ -1010,7 +789,10 @@ impl Peer {
                 ended = &mut handshake, if !handshake_ended => {
                     handshake_ended = true;
                     match ended {
-                        Ok(Err(e)) => break Err(format!("handshake failed: {}", e.message)),
+                        Ok(Err(e)) => break Err(format!(
+                            "handshake failed: {}",
+                            crate::protocol::range::describe(&e)
+                        )),
                         Err(e) => break Err(format!("handshake failed: {e}")),
                         Ok(Ok(())) if !self.link().is_ready() => {
                             // The stale-token path sends its reason before it returns.
@@ -1023,6 +805,7 @@ impl Peer {
                     }
                 }
                 _ = &mut handshake_deadline, if !self.link().is_ready() || !listed => {
+                    self.link_timed_out.store(true, Ordering::SeqCst);
                     break Err(self.deadline_passed(timed_out(handshake_started)));
                 }
                 // The silence budget ran out between two ping ticks (`silence_due`). The same rule
@@ -1032,6 +815,7 @@ impl Peer {
                     let late = now.saturating_duration_since(silence_due.take().unwrap_or(now));
                     let silence = self.with_silence(|b| b.current());
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
+                    let silent = silent.saturating_sub(resting);
                     if silent.saturating_sub(late) >= silence {
                         out_of_silence!(silent, silence, now);
                     } else if silent.saturating_sub(late) >= timings.replace_at(silence) {
@@ -1054,7 +838,7 @@ impl Peer {
                         }
                         Err(e) => {
                             let now = tokio::time::Instant::now();
-                            self.with_silence(|b| b.dropped(now));
+                            self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
                             break Err(self.deadline_passed(format!("peer stopped answering, and a replacement did not open ({e})")));
                         }
                     }
@@ -1074,6 +858,11 @@ impl Peer {
                     let now = tokio::time::Instant::now();
                     // A gap this daemon made by not reading teaches the budget nothing.
                     let gap = heard.as_ref().map_or_else(|| std::mem::take(&mut frame_gap), Heard::take_gap).min(reader.reading());
+                    // Nor a gap this process was starved through (`peer_starved.rs`).
+                    let starved_now = std::time::Instant::now();
+                    let gap = gap.saturating_sub(crate::peer_starved::global().within(starved_now, gap));
+                    // Nor a quiet link's rest.
+                    let gap = gap.saturating_sub(std::mem::replace(&mut rested_in_gap, resting));
                     let (was, silence) = self.with_silence(|b| {
                         let was = b.current();
                         b.answered_after(gap, now);
@@ -1084,14 +873,20 @@ impl Peer {
                         tracing::info!(peer = %self.name, "silence budget {}s (was {}s; longest wait for an answer {}ms)", silence.as_secs(), was.as_secs(), gap.as_millis());
                     }
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
+                    let silent = silent.saturating_sub(resting);
+                    // Not under what the link's round trip asks for (`peer_link_quality.rs`).
+                    let silence = self.silence_for(silence);
                     // The time this tick came late, this loop stuck (a loaded Mac, a write or a
                     // full notice queue), was no read of the peer: not its silence. Bytes it sent
                     // meanwhile wait unread. cosmic-gray at load 100 dropped 493 links in 3 h for
                     // 6 to 19 s of such "silence".
                     let late = now.saturating_duration_since(due);
-                    if silent.saturating_sub(late) >= silence {
+                    // Nor the time this process was starved over the silence, tick by tick: each
+                    // tick a little late sums past a 2 s floor (`peer_starved.rs`).
+                    let starved = crate::peer_starved::global().within(starved_now, silent);
+                    if crate::peer_starved::past_budget(silent, late, starved, silence) {
                         out_of_silence!(silent, silence, now);
-                    } else if replacing.is_none() && silent.saturating_sub(late) >= timings.replace_at(silence) {
+                    } else if replacing.is_none() && crate::peer_starved::past_budget(silent, late, starved, timings.replace_at(silence)) {
                         replace_early!(silent, silence, now);
                     } else {
                         // The next deadline: the replace setting's while no replacement dials,
@@ -1100,14 +895,29 @@ impl Peer {
                         let left = due_at.saturating_sub(silent.saturating_sub(late));
                         silence_due = (left < timings.ping_every).then(|| now + left);
                     }
-                    if silent >= timings.ping_every {
+                    let overdue = silent >= timings.ping_every;
+                    let tier_moved = self.with_quality(|q| {
+                        let before = q.tier();
+                        q.tick(overdue);
+                        q.tier() != before
+                    });
+                    if overdue {
                         self.with_link(Link::overdue);
+                    } else if tier_moved {
+                        // `with_link` sends the note: a new tier is news (`quality`).
+                        self.with_link(|_| ());
                     }
                     check_wake!();
                     // Stamped, so its pong measures this path's round trip (`peer_paths.rs`).
-                    match write_within(sink.send(Frame::Ping(carriers::ping_stamp().into())), budget, wake_probe, wrote).await.ok_or(()) {
+                    let stamp = carriers::ping_stamp();
+                    if pinged.len() >= PINGS_TIMED {
+                        pinged.pop_front();
+                    }
+                    pinged.push_back((stamp.clone(), tokio::time::Instant::now()));
+                    match write_within(sink.send(Frame::Ping(stamp.into())), budget, wake_probe, wrote).await.ok_or(()) {
                         Ok(Ok(())) => {
                             ping_out.get_or_insert_with(tokio::time::Instant::now);
+                            sent_since_ping = false;
                         }
                         Ok(Err(e)) => break Err(e.to_string()),
                         Err(_) => break Err(self.deadline_passed(write_late(budget, wake_probe))),
@@ -1124,14 +934,20 @@ impl Peer {
                     // `select!` is unbiased: a frame read as the deadline passes may not finish
                     // the handshake (or move the deadline on past its cap).
                     if (!self.link().is_ready() || !listed) && handshake_deadline.is_elapsed() {
+                        self.link_timed_out.store(true, Ordering::SeqCst);
                         break Err(self.deadline_passed(timed_out(handshake_started)));
                     }
                     frame_gap = frame_gap.max(last_frame.elapsed());
                     last_frame = tokio::time::Instant::now();
+                    // A frame ends a rest.
+                    if !std::mem::take(&mut resting).is_zero() {
+                        ping.reset_after(timings.ping_every);
+                    }
                     heard_while_replacing |= replacing.is_some();
                     wake_probe = None;
                     request_probe = false;
                     self.with_link(|l| l.heard(crate::store::now_ms()));
+                    crate::peer_link::heard_frame();
                     let (text, compressed) = match frame {
                         tokio_tungstenite::tungstenite::Message::Text(t) => {
                             self.received.add(t.len(), t.len());
@@ -1151,6 +967,12 @@ impl Peer {
                         }
                         Frame::Close(_) => break Err("peer closed the connection".to_owned()),
                         Frame::Pong(payload) => {
+                            if let Some(at) = pinged.iter().position(|(stamp, _)| *stamp == *payload) {
+                                let sent = pinged.drain(..=at).next_back().map(|(_, sent)| sent);
+                                if let Some(sent) = sent {
+                                    self.with_quality(|q| q.pong(sent.elapsed()));
+                                }
+                            }
                             let rtt = carriers::pong_rtt(&payload);
                             if let (Some(rtt), Some(via)) = (rtt, self.serving()) {
                                 self.path_pong(via, rtt);
@@ -1168,6 +990,15 @@ impl Peer {
                                 tracing::info!(peer = %self.name, "the silent link answered a ping sent after its replacement dial began; the dial is dropped");
                                 replacing_since = None;
                                 silence_due = None;
+                            }
+                            // A pong in flight as a frame went out (a quiet ping's, the frame sent
+                            // as it came back) starts no rest: the rest would hold the frame's ping
+                            // back a whole quiet interval, and a link that died then was dropped
+                            // 3.5 s after the frame, not 2 s.
+                            let settled = pinged.is_empty() && !sent_since_ping && replacing.is_none() && wake_probe.is_none();
+                            if let Some(rest) = self.quiet_rest(rtt, settled) {
+                                ping.reset_after(timings.ping_every + rest);
+                                (resting, rested_in_gap) = (rest, rested_in_gap.max(rest));
                             }
                             continue;
                         }
@@ -1211,6 +1042,20 @@ impl Peer {
                                 continue;
                             };
                             let reply = match error { Some(e) => Err(e), None => Ok(result.unwrap_or(Value::Null)) };
+                            if let Ok(page) = &reply
+                                && let Some(params) = attach_presence_baseline(page)
+                            {
+                                let mut params = params;
+                                params.as_object_mut().map(|object| object.insert(
+                                    crate::hub::presence::BASELINE_MARKER.into(), Value::Bool(true),
+                                ));
+                                let notice = PeerNotice::Notification {
+                                    method: method::MUX_PRESENCE.to_owned(), params, link,
+                                };
+                                if self.notices.send((self.name.clone(), self.generation, notice)).await.is_err() {
+                                    break Ok(LinkEnd::Stopped);
+                                }
+                            }
                             // A watch sent with `initialize` waits for the handshake to read that
                             // reply, and the changes after it wait with it (`paged`).
                             if self.pipelined_key.lock_or_recover().as_deref() == Some(key.as_str()) {
@@ -1380,8 +1225,16 @@ impl Peer {
                     }
                     // Before the frame is marked: a link a wake check drops never had it.
                     check_wake!();
+                    // A request on a resting link: its ping goes out now, and the link is
+                    // silent from here, never from before the rest (the request's 2 s bound).
+                    if !resting.is_zero() {
+                        ping.reset_immediately();
+                        resting = resting.min(last_frame.elapsed());
+                    }
+                    sent_since_ping = true;
                     // Read before the write: a large frame's write is not the peer's silence.
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
+                    let silent = silent.saturating_sub(resting);
                     // Marked before the write: a frame that is partly written may still run.
                     let prompt_key = key.as_ref();
                     if let Some(key) = prompt_key {
@@ -1394,14 +1247,13 @@ impl Peer {
                     // (`write_within`): only `budget` with no byte taken drops the link.
                     match write_within(sink.send(Frame::Text(text.into())), budget, wake_probe, wrote).await.ok_or(()) {
                         Ok(Ok(())) => {
-                            // Once the prompt frame reaches the socket, the remote may have
-                            // accepted it even if its acceptance notification is still queued
-                            // behind the frame that caused this link to drop. Retain it for the
-                            // durable outcome lookup across reconnects.
-                            if let Some(key) = prompt_key
-                                && let Some(prompt) = self.prompts.lock_or_recover().get_mut(key)
-                            {
-                                prompt.accepted = true;
+                            // Written, the remote may have accepted it with the ack queued behind the
+                            // frame that dropped this link: keep it for the outcome lookup on reconnect.
+                            if let Some(key) = prompt_key {
+                                crate::gauges::prompt_legs().written(&self.name, key);
+                                if let Some(prompt) = self.prompts.lock_or_recover().get_mut(key) {
+                                    prompt.accepted = true;
+                                }
                             }
                         }
                         Ok(Err(e)) => break Err(e.to_string()),
@@ -1414,7 +1266,7 @@ impl Peer {
                     // that proved slow (`SilenceBudget::may_probe`).
                     // It waits what this peer's measured round trip needs (`SilenceBudget::probe_wait`):
                     // 2 s at first and for a fast peer, longer for one that answers late.
-                    let wait = self.with_silence(|b| b.probe_wait(network::NETWORK_PROBE));
+                    let wait = self.probe_wait();
                     if wake_probe.is_none() && silent >= timings.ping_every.max(wait) && self.with_silence(|b| b.may_probe()) {
                         let deadline = tokio::time::Instant::now() + wait;
                         match tokio::time::timeout_at(deadline, sink.send(Frame::Ping(Vec::new().into()))).await {
@@ -1429,7 +1281,7 @@ impl Peer {
                             }
                             Ok(Err(e)) => break Err(e.to_string()),
                             Err(_) => {
-                                self.with_silence(SilenceBudget::probe_dropped);
+                                self.with_silence(|b| b.probe_dropped(crate::peer_link::frames_heard()));
                                 break Err(self.deadline_passed(stopped_reading(wait)));
                             }
                         }
@@ -1516,6 +1368,25 @@ pub(crate) fn refuses_attach(e: &RpcError) -> bool {
     matches!(e.code, -32002 | -32601 | -32602)
 }
 
+/// What a failed attach of a peer's chat means to its resume (`acpmux_list_types::resume`), by
+/// code and `data.reason`, never by message text. A refusal ([`refuses_attach`]) is never tried
+/// again: `-32002` is `not_found` (no session matches on the peer: the chat is gone there, so
+/// its cursor names nothing), and `-32601` / `-32602` say the peer takes no such attach. A wait
+/// past its deadline is `deadline_exceeded`; a link that dropped or took no new request is
+/// `peer_unreachable` / `peer_disconnected`. Both of those are tried again on the same link
+/// ([`ATTACH_RETRY_AFTER`]), as is anything else the link failed with.
+pub(crate) fn attach_failure_class(e: &RpcError) -> ResumeErrorClass {
+    match e.code {
+        -32002 => ResumeErrorClass::GapTooOld,
+        -32601 | -32602 => ResumeErrorClass::Unknown,
+        _ => match e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str) {
+            Some("deadline_exceeded") => ResumeErrorClass::DeadlineExceeded,
+            Some("peer_unreachable" | "peer_disconnected") => ResumeErrorClass::Transient,
+            _ => ResumeErrorClass::Unknown,
+        },
+    }
+}
+
 /// The list position an `_acpmux/watch` reply is current to (`hub/row_log.rs`): its
 /// `listEpoch` and `listSeq`; None from a peer that keeps no row log.
 pub(crate) fn list_position(reply: &Value) -> Option<(String, u64)> {
@@ -1550,4 +1421,13 @@ async fn pending_or<F: std::future::Future + Unpin>(fut: &mut Option<F>) -> F::O
         Some(fut) => fut.await,
         None => std::future::pending().await,
     }
+}
+
+/// Only the first snapshot on a link supplies an attach baseline. Later live frames win,
+/// including a withdrawal read before an older attach reply reaches its waiting task.
+fn attach_presence_baseline(page: &Value) -> Option<Value> {
+    let note = page.get("presence")?;
+    note.get("sessionId")?.as_str()?;
+    note.get("participants")?.as_array()?;
+    Some(note.clone())
 }

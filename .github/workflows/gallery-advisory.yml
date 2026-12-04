@@ -21,7 +21,16 @@ name: gallery visual evidence (advisory)
 # verdict, "justified: <why>" or "unjustified", under one summary line ("N of M
 # differing states have no Visual-change line: is each wanted?"), so a review sees
 # which differences nobody explained (Leo, ask-6d611b71a0: "be warning against
-# things that differ from expectation without justification"). It warns only.
+# things that differ from expectation without justification"). The receipt itself warns only.
+#
+# The `cmux/visual-baseline` commit status is the check that gates (scripts/ci/visual_baseline.py; a commit
+# status, so this workflow's "(advisory)" name does not hide it from autoland). The measure job runs
+# cmux-shotdiff, with the base branch's code, on every changed base/head pair; the comment job fails the status
+# when a pair fails cmux-shotdiff's defaults (or, on a state the PR did not set out to change, its worst 32x32
+# tile is below SSIM 0.9) and no Visual-change line covers that state. No receipt, no pair, or a broken run is
+# success "not judged": a missing screenshot never blocks a UI PR (Leo, 2026-10-31). Leo, 2026-11-27: "i think
+# even y'all didnt even look at sceenshots for those do we have that kinda loop?". The seeded regression that
+# must fail it is in shotdiff.yml.
 #
 # A direct push to feat-cmux-next skips every pull request check, so it gets the
 # same receipt right after it lands: before is the tip the push replaced
@@ -52,6 +61,16 @@ on:
       - ".github/workflows/gallery-advisory.yml"
       # No render reads Markdown (as on pull requests below).
       - "!**/*.md"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/playwright-apt-cache/action.yml"
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
+      - "scripts/ci/ci_pool_tokens.py"
+      - "scripts/ci/ensure-system-chrome.sh"
+      - "scripts/ci/gh_budget_wait.sh"
+      - "scripts/ci/pin-browser-test-font.sh"
+      - "scripts/ci/pr_status.py"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/ci/visual_baseline.py"
   pull_request:
     branches: [feat-cmux-next]
     types: [opened, synchronize, reopened, edited, ready_for_review]
@@ -74,12 +93,12 @@ permissions:
 # A body edit that does not touch a `Gallery:` or `Visual-change:` line gets its own group, so it
 # never cancels a capture in flight; every job then skips.
 concurrency:
-  group: gallery-advisory-${{ github.event.pull_request.number || github.sha }}${{ github.event.action == 'edited' && !(github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) && format('-noop-{0}', github.run_id) || '' }}
+  group: gallery-advisory-${{ github.event.pull_request.number || github.sha }}${{ github.event.action == 'edited' && !(github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) && format('-noop-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # Drafts skip until they are marked ready, and CI_QUOTA_HOLD=1 pauses the
@@ -92,12 +111,13 @@ jobs:
     # concurrency group and can cancel a synchronize run, so it must mark stale
     # too. stale() writes nothing when the section already shows this head.
     if: ${{ vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
+      statuses: write
     steps:
       - name: Checkout the status scripts from the base branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -107,8 +127,22 @@ jobs:
           sparse-checkout: |
             scripts/ci/pr_status.py
             scripts/ci/gallery_select.py
+            scripts/ci/visual_baseline.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      # Pending until the comment job judges this head, so nothing lands it mid-capture.
+      - name: Hold the baseline check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -f scripts/ci/visual_baseline.py || exit 0  # a base before the baseline check
+          hold=(); grep -q -- '"--hold"' scripts/ci/visual_baseline.py && hold=(--hold)  # a base before --hold
+          python3 scripts/ci/visual_baseline.py post --repo "$REPOSITORY" --sha "$HEAD_SHA" --state pending ${hold[@]+"${hold[@]}"} \
+            --description "Rendering the gallery before/after for this head" --target-url "$RUN_URL"
       - name: Mark the gallery section stale
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,6 +197,7 @@ jobs:
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
+            /examples/setups/
             /scripts/
             /.github/
             /config/vite-plus/
@@ -177,6 +212,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             scripts/ci/toolchain-r2.sh
             scripts/ci/toolchain-archives.sha256
@@ -200,15 +236,28 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # This job checks out the pull request head, which has no copy of the action until it
       # merges a base that does; a missing cache must not cost the receipt.
@@ -243,11 +292,11 @@ jobs:
           else
             origin_url=$(git remote get-url origin)
             git init -q --bare "$RUNNER_TEMP/history"
-            git -C "$RUNNER_TEMP/history" fetch -q --no-tags --filter=tree:0 "$origin_url" \
+            git -C "$RUNNER_TEMP/history" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 "$origin_url" \
               "$HEAD_SHA" "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
             base_sha=$(git -C "$RUNNER_TEMP/history" merge-base "origin/$BASE_REF" "$HEAD_SHA")
           fi
-          git fetch -q --no-tags --depth=1 --filter=blob:none origin "$base_sha"
+          git fetch --no-recurse-submodules -q --no-tags --depth=1 --filter=blob:none origin "$base_sha"
           git diff --name-only "$base_sha" HEAD > "$RUNNER_TEMP/changed.txt"
 
           cd webviews
@@ -466,21 +515,103 @@ jobs:
           name: gallery-advisory-${{ github.event.pull_request.number || 0 }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/gallery-advisory
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
+
+  # The baseline check's numbers: cmux-shotdiff on each changed base/head pair of the receipt. Base-branch code
+  # only; the images are data. Read-only token; the comment job judges and posts.
+  measure:
+    needs: capture
+    if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    continue-on-error: true
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout cmux-shotdiff and the judge from the base branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          # cargo loads every package of the cmux-tui workspace, and cmux-tui links workers/cmux-vm/cli by path
+          # (tests/test_ci_sparse_cargo_path_deps.py).
+          sparse-checkout: |
+            /.gitmodules
+            /scripts/ci/
+            /cmux-tui/
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /.github/actions/
+            .gitmodules
+      - name: Download the receipt
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: gallery-advisory-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/receipt
+      - name: Count changed pairs
+        id: pairs
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          review="$RUNNER_TEMP/receipt/gallery-review.json"
+          n=0
+          if [ -f scripts/ci/visual_baseline.py ] && [ -f "$review" ] \
+            && jq -e --arg sha "$HEAD_SHA" '.head_sha == $sha' "$review" >/dev/null; then
+            n=$(jq '[.images[] | select(.status == "changed")] | length' "$review")
+          fi
+          echo "changed=$n" >> "$GITHUB_OUTPUT"
+          echo "Changed base/head pairs to measure: $n"
+      - name: Set up pinned Rust
+        if: ${{ steps.pairs.outputs.changed != '0' }}
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Measure each pair against its baseline
+        if: ${{ steps.pairs.outputs.changed != '0' }}
+        working-directory: cmux-tui
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
+          mkdir -p "$RUNNER_TEMP/baseline"
+          python3 ../scripts/ci/visual_baseline.py measure --review "$RUNNER_TEMP/receipt/gallery-review.json" \
+            --root "$RUNNER_TEMP/receipt" --shotdiff "$PWD/target/release/cmux-shotdiff" \
+            --out "$RUNNER_TEMP/baseline/visual-baseline.json"
+          jq -r '.images[] | "\(.state) (\(.theme)): \(if .error then .error elif .passed then "pass" else (.reasons | join("; ")) end), tile \(.tile_ssim)"' \
+            "$RUNNER_TEMP/baseline/visual-baseline.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the measurements
+        if: ${{ steps.pairs.outputs.changed != '0' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: visual-baseline-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/baseline
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
 
   # The PR status comment's `gallery` section, from the artifact's data only:
   # base-branch scripts, no pull request code, plain ids (gallery_select.py).
+  # Then the `cmux/visual-baseline` status from the measure job's numbers and the PR body.
   comment:
-    needs: capture
+    needs: [capture, measure]
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
-    timeout-minutes: 5
+    # 10: the baseline post waits out a rate limit (scripts/ci/visual_baseline.py POST_ROUNDS).
+    timeout-minutes: 10
+    # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
+    # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
+    env:
+      GH_HTTP_DEADLINE_S: "540"  # gh_http gives up loudly before timeout-minutes
+      GH_BUDGET_WAIT_MAX_SECONDS: '300'
     permissions:
       contents: read
       pull-requests: write
+      statuses: write
     steps:
       - name: Checkout the status scripts from the base branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -490,6 +621,11 @@ jobs:
           sparse-checkout: |
             scripts/ci/pr_status.py
             scripts/ci/gallery_select.py
+            scripts/ci/visual_baseline.py
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/gh_http.py
+            scripts/ci/deadline_http.py
+            scripts/ci/gh_budget_wait.sh
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Download the receipt
@@ -498,9 +634,40 @@ jobs:
         with:
           name: gallery-advisory-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/receipt
+      - name: Download the measurements
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: visual-baseline-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/baseline
+      # The gallery section reads the pull request's head over the API when git could not; pr_status.py's write keeps github.token.
+      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
+      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
+      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
+      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
+      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
+      # gets no secrets and keeps github.token alone, waiting within the job.
+      - name: Mint the CI pool's tokens
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: |
+          if [[ -f "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" ]]; then bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 10
+          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       - name: Update the PR's gallery section
         env:
           GH_TOKEN: ${{ github.token }}
+          # The head read only: a pool App token reads, and pr_status.py keeps GH_TOKEN.
+          READ_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: '300'
           REPOSITORY: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -514,7 +681,7 @@ jobs:
           # read with git (no API call); the REST pull request read is the fallback.
           live=$(git ls-remote origin "refs/pull/$PR/head" 2>/dev/null | cut -f1 || true)
           if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            live=$(gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha)
+            live=$(GH_TOKEN="${READ_TOKEN:-$GH_TOKEN}" gh api "repos/$REPOSITORY/pulls/$PR" --jq .head.sha)
           fi
           if [ "$live" != "$HEAD_SHA" ]; then
             echo "#$PR moved to ${live:0:7}; its own run writes the gallery section"
@@ -540,3 +707,39 @@ jobs:
             } > "$RUNNER_TEMP/gallery.md"
             python3 scripts/ci/pr_status.py set --repo "$REPOSITORY" --pr "$PR" --section gallery --body-file "$RUNNER_TEMP/gallery.md"
           fi
+      # The cmux-bot App's own REST budget for the verdict post, as cmux-next-fast-gates.yml's status post. The
+      # job's github.token draws on the repository's hour, which every workflow drains: run 46312542286 judged
+      # cmux#68436 success twice (21:37Z, 22:13Z), each post was refused for that hour through every round, and
+      # the head kept a stale failure, so land-judge refused a green PR (2026-11-29).
+      - name: Mint the status token
+        id: status-token
+        if: ${{ !cancelled() && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+      # Fails only on a measured difference no Visual-change line explains; anything not judged is success.
+      - name: Post the baseline check
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # gh_budget_wait.sh moves the first rate-limited call to the spare at once, with no wait; empty when the
+          # mint was skipped or failed, and the post then waits as before.
+          GH_TOKEN_SPARE: ${{ steps.status-token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -f scripts/ci/visual_baseline.py || exit 0  # a base before the baseline check
+          python3 scripts/ci/visual_baseline.py judge --review "$RUNNER_TEMP/receipt/gallery-review.json" \
+            --metrics "$RUNNER_TEMP/baseline/visual-baseline.json" --head-sha "$HEAD_SHA" \
+            --out "$RUNNER_TEMP/visual-baseline-verdict.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/visual_baseline.py post --repo "$REPOSITORY" --sha "$HEAD_SHA" \
+            --verdict "$RUNNER_TEMP/visual-baseline-verdict.json" --target-url "$RUN_URL"

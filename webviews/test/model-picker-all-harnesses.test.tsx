@@ -89,7 +89,7 @@ const settle = () => act(async () => await new Promise((resolve) => setTimeout(r
 const claude = { id: "claude", name: "Claude Code", models: [{ id: "opus", name: "Opus 5.5" }], pickable: true };
 const gemini = {
   id: "gemini",
-  name: "Gemini CLI",
+  name: "Antigravity",
   models: [{ id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro" }],
   pickable: false,
   notInstalled: true as const,
@@ -103,7 +103,7 @@ describe("harnesses this machine does not have", () => {
     expect(pickerFaceHarness([gemini, pi])).toBeUndefined();
   });
 
-  test("the composer's entries flag a catalog harness that is not installed", async () => {
+  test("the composer keeps the harness login and flags a catalog harness that is not installed", async () => {
     const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
     const harness = (id: string, installed: boolean) => ({
       id,
@@ -114,14 +114,37 @@ describe("harnesses this machine does not have", () => {
       pickable: true,
       models: [],
     });
-    const entries = composerPickerEntries({ catalog: [], summary: undefined } as never, {
+    const installed = {
+      id: "claude",
+      name: "Claude Code",
+      kind: "claude-stdio",
+      models: [],
+      auth: { login: "claude login" },
+    };
+    const entries = composerPickerEntries({ catalog: [installed], summary: undefined } as never, {
       harnesses: [harness("claude", true), harness("pi", false)],
       provisional: false,
     });
+    expect(entries[0]?.kind).toBe("claude-stdio");
     expect(entries.map((entry) => [entry.id, entry.pickable, entry.notInstalled])).toEqual([
       ["claude", true, undefined],
       ["pi", false, true],
     ]);
+    expect(entries[0]?.auth?.login).toBe("claude login");
+  });
+
+  test("switchTargets keeps probe-failed launch profiles so Agent Chat matches New Tab", async () => {
+    const { switchTargets } = await import("../src/agent-session/acpmux/cmuxCommands");
+    const targets = switchTargets(
+      [
+        { id: "claude-sr2", name: "Claude Code (sr2 internal)" },
+        { id: "claude-sr", name: "Claude Code (sr)", unavailable: "probe timed out", probeFailed: true },
+        { id: "claude", name: "Claude Code" },
+        { id: "broken", name: "Broken", unavailable: "missing binary" },
+      ],
+      "claude-sr2",
+    );
+    expect(targets.map((target) => target.id)).toEqual(["claude-sr", "claude"]);
   });
 
   test("a composer combo lands on the mounted picker without first opening its menu", async () => {
@@ -180,7 +203,7 @@ describe("harnesses this machine does not have", () => {
     await settle();
     const doc = dom.window.document;
     const geminiTab = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-harness")].find(
-      (tab) => tab.textContent?.trim() === "Gemini CLI",
+      (tab) => tab.textContent?.trim() === "Antigravity",
     )!;
     expect(geminiTab).not.toBeUndefined();
     await act(async () => geminiTab.click());
@@ -188,7 +211,7 @@ describe("harnesses this machine does not have", () => {
     // Lucas 2026-11-25: "never show models unless the user has it installed"; the note names it.
     const models = doc.querySelector(".acpmux-mp-models")!;
     expect(models.querySelectorAll('[role="option"]').length).toBe(0);
-    expect(models.textContent).toContain("Gemini CLI not installed");
+    expect(models.textContent).toContain("Antigravity not installed");
     expect(picked).toEqual([]);
     const install = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-models button")].find(
       (item) => item.textContent?.trim() === "Install…",
@@ -230,18 +253,18 @@ describe("harnesses this machine does not have", () => {
     expect(tabs).toEqual([
       "Starred",
       "Claude Code",
-      "Gemini CLI · Not installed",
+      "Antigravity · Not installed",
       "Pi · Not installed",
       "Add harness…",
     ]);
-    const geminiTab = doc.querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Gemini CLI"]')!;
+    const geminiTab = doc.querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Antigravity"]')!;
     await act(async () => geminiTab.click());
     await settle();
     expect(geminiTab.getAttribute("aria-selected")).toBe("true");
     const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
     // No model of a harness this Mac does not have: only its named note and Install….
     expect(menu.querySelectorAll('[role="option"]').length).toBe(0);
-    expect(menu.querySelector(".acpmux-cols-note")?.textContent).toBe("Gemini CLI not installed");
+    expect(menu.querySelector(".acpmux-cols-note")?.textContent).toBe("Antigravity not installed");
     expect(picked).toEqual([]);
     const install = [...menu.querySelectorAll<HTMLElement>('[role="button"]')].find(
       (item) => item.textContent === "Install…",
@@ -260,7 +283,7 @@ describe("harnesses that cannot list models", () => {
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
     const geminiCli = {
       id: "gemini",
-      name: "Gemini CLI",
+      name: "Antigravity",
       models: [{ id: "gemini-3.8-flash", name: "3.8 Flash" }],
       pickable: true,
       unavailable: "Gemini API key is missing or not configured.",
@@ -288,7 +311,7 @@ describe("harnesses that cannot list models", () => {
     const titles = [...dom.window.document.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')].map(
       (tab) => tab.title,
     );
-    expect(titles).toContain("Gemini CLI · Unavailable");
+    expect(titles).toContain("Antigravity · Unavailable");
   });
 
   // Lucas 2026-11-25: "we should also remove chief as a harness".
@@ -319,22 +342,33 @@ describe("harnesses that cannot list models", () => {
   });
 });
 
-// Lucas 2026-11-25: "inside of Gemini, I can see there's Claude opus 5.5 and Claude Sonnet 5.5".
-// Antigravity is a route of the Gemini tab and lists only Gemini models there; and a chat on the
-// Chief keeps the columns menu ("it takes you back to the other design").
-describe("every tab lists only its own models", () => {
-  test("the Gemini tab's Antigravity route lists no Claude or GPT-OSS model, also in search", async () => {
+// Antigravity (`agy`) is a route of the Antigravity/Gemini tab and lists every model it reports
+// (including Claude and GPT-OSS models offered by `agy`), also in search; a chat on the Chief
+// keeps the columns menu ("it takes you back to the other design").
+describe("every tab lists its harness's models", () => {
+  test("the Antigravity route lists all reported models including Claude and GPT-OSS, also in search", async () => {
     const { createRoot } = await import("react-dom/client");
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const landed: { model: string; effort?: string }[] = [];
     const antigravity = {
       id: "antigravity",
       name: "Antigravity",
       mark: "antigravity",
       pickable: true,
+      top: [
+        "gemini-4-neon",
+        "gemini-3.8-flash",
+        "gemini-pro-orchestrator-neon",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "gpt-oss-120b-medium",
+      ],
       models: [
-        { id: "gemini-4-neon", name: "Gemini 4 Neon" },
-        { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-        { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+        { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", efforts: ["low", "medium", "high"] },
+        { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+        { id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
+        { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"] },
         { id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
       ],
     };
@@ -348,7 +382,9 @@ describe("every tab lists only its own models", () => {
           label="Gemini 4 Neon"
           efforts={[]}
           recents={[]}
-          onLand={() => {}}
+          onLand={(model, effort) => {
+            landed.push({ model, effort });
+          }}
           onCombo={() => {}}
           onHarness={() => {}}
           onEffort={() => {}}
@@ -361,10 +397,25 @@ describe("every tab lists only its own models", () => {
     const doc = dom.window.document;
     const options = () =>
       [...doc.querySelectorAll<HTMLElement>('.acpmux-cols [role="option"]')].map((row) => row.textContent?.trim());
-    const gemini = doc.querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Gemini"]')!;
+    const gemini = doc.querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Antigravity"]')!;
     await act(async () => gemini.click());
     await settle();
-    expect(options()).toEqual(["Gemini 4 Neon", "Gemini 3.8 Flash"]);
+    expect(options()).toEqual([
+      "Gemini 4 Neon",
+      "Gemini 3.8 Flash",
+      "Orchestrator (Neon)",
+      "Claude Opus 5.5",
+      "Claude Sonnet 5.5",
+      "GPT-OSS 120B (Medium)",
+    ]);
+    // Selecting Claude Opus 5.5 on Antigravity lands it on the antigravity harness.
+    const agyOpus = [...doc.querySelectorAll<HTMLElement>('.acpmux-cols [role="option"]')].find(
+      (row) => row.textContent?.trim() === "Claude Opus 5.5",
+    )!;
+    await act(async () => agyOpus.click());
+    await settle();
+    expect(landed.at(-1)).toMatchObject({ model: "claude-opus-5-5" });
+    // Search finds Opus under both Claude Code and Antigravity.
     const input = doc.querySelector<HTMLInputElement>(".acpmux-cols input")!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
@@ -373,7 +424,7 @@ describe("every tab lists only its own models", () => {
     });
     await settle();
     const groups = [...doc.querySelectorAll<HTMLElement>(".acpmux-cols-group")].map((row) => row.textContent?.trim());
-    expect(groups.some((name) => name?.startsWith("Gemini"))).toBe(false);
+    expect(groups).toEqual(["Claude Code", "Antigravity"]);
   });
 
   test("a chat on the Chief keeps the columns menu, and its tab says it picks its own model", async () => {
@@ -458,7 +509,7 @@ test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity r
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const geminiCli = {
     id: "gemini",
-    name: "Gemini CLI",
+    name: "Antigravity",
     mark: "gemini",
     models: [{ id: "gemini-3.8-flash", name: "3.8 Flash" }],
     pickable: true,

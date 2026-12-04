@@ -22,6 +22,14 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/request-nightly-next.sh"
@@ -77,10 +85,13 @@ class Fleet(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def git_env() -> dict[str, str]:
+    return {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 def git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True,
+    return subprocess.run(["git", *args], cwd=cwd, env=git_env(), check=True, capture_output=True,
                           text=True).stdout.strip()
 
 
@@ -91,7 +102,16 @@ def commit(work: Path, source: str, message: str) -> str:
     return git(work, "rev-parse", "HEAD")
 
 
-def scenario(green_sources: list[str], store_status: int | None = None) -> tuple[str, dict[str, str]]:
+# A page strings generator that, like the real one with strings.json untracked, writes into the
+# checkout it runs in, here into a file the web bundle key hashes.
+REWRITING_GENERATOR = (
+    "import { appendFileSync } from 'node:fs'\n"
+    "appendFileSync(new URL('../../src/app.ts', import.meta.url), '// regenerated\\n')\n"
+)
+
+
+def scenario(green_sources: list[str], store_status: int | None = None,
+             rewriting_generator: bool = False) -> tuple[str, dict[str, str]]:
     """Origin: nightly-next at A; feat-cmux-next A -> B (good web) -> C (broken web). Runs the script at C."""
     tmp = Path(tempfile.mkdtemp(prefix="nightly-web-gate-"))
     try:
@@ -105,13 +125,17 @@ def scenario(green_sources: list[str], store_status: int | None = None) -> tuple
             path.chmod(0o755)
         shutil.copy(SCRIPT, work / "scripts/cmux-next/request-nightly-next.sh")
         (work / "webviews/src").mkdir(parents=True)
+        if rewriting_generator:
+            gen = work / "webviews/scripts/pages/gen-strings.mjs"
+            gen.parent.mkdir(parents=True)
+            gen.write_text(REWRITING_GENERATOR)
         shas = {
             "A": commit(work, "export const v = 1\n", "A"),
             "B": commit(work, "export const v = 2\n", "B"),
             "C": commit(work, "import { v } from './v'\nimport { v } from './v'\n", "C"),
         }
         origin = tmp / "origin.git"
-        git(tmp, "init", "-q", "--bare", str(origin))
+        git_fixture_env.init_repo(origin, "--bare", cwd=tmp, env=git_env())
         git(work, "remote", "add", "origin", str(origin))
         git(work, "push", "-q", "origin", f"{shas['C']}:refs/heads/feat-cmux-next",
             f"{shas['A']}:refs/heads/nightly-next")
@@ -178,6 +202,19 @@ def test_a_store_that_does_not_answer_promotes_the_tip_with_a_warning() -> None:
     out, shas = scenario(green_sources=[], store_status=500)
     assert "the web bundle store did not answer" in out, out
     assert f"promotable {shas['C'][:12]}" in out, out
+
+
+def test_the_key_is_read_before_the_strings_generator_writes_to_the_checkout() -> None:
+    # Tick 46284641143 (2026-11-29): gen-strings.mjs rewrote a tracked file in each candidate's
+    # checkout before its key was read, so 24 commits whose bundles cmux-next.yml had published were
+    # refused under a key nothing built (756fd810: 06945ff9 read, 2c4752ad published).
+    if shutil.which("node") is None:
+        print("skip: no node")
+        return
+    out, shas = scenario(green_sources=["import { v } from './v'\nimport { v } from './v'\n"],
+                         rewriting_generator=True)
+    assert f"promotable {shas['C'][:12]}" in out, out
+    assert "no web bundles are published" not in out, out
 
 
 def main() -> None:

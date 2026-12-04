@@ -471,6 +471,11 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("subscriptions", self.run_lint("internal-submission").checked)
 
     def test_the_internal_notes_in_the_repository_pass_the_inverted_rule(self) -> None:
+        gate_file = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+        if gate_file.is_file() and gate.billing_enabled({gate_file: gate_file.read_text()}) is False:
+            # Billing off hides Settings > Plan in every build: the notes name no Plan row
+            # (test_the_repository_notes_pass_while_billing_is_off judges them).
+            self.skipTest("billing is off (BillingGate)")
         self.write_no_sale((ROOT / self.INTERNAL_NOTES).read_text())
         self.assertEqual(self.iap_findings("internal-submission"), {})
 
@@ -500,6 +505,66 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift",
               'import StoreKit\nText("Plans")\n')
         self.assertTrue({"iap.restore", "iap.disclosure", "iap.manage"} <= set(self.iap_findings("appstore")))
+
+    BILLING_GATE = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
+
+    def write_billing_off(self, notes: str, enabled: str = "false") -> None:
+        """A selling tree (write_billing) whose BillingGate turns billing off (v1)."""
+        self.write_billing(notes=notes)
+        write(self.root, self.BILLING_GATE, f"public enum BillingGate {{\n    public static let billingEnabled = {enabled}\n}}\n")
+
+    def test_billing_off_notes_that_promise_a_purchase_block(self) -> None:
+        selling = ('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n'
+                   '"Restore Purchases" is there; "Manage Subscription" opens Apple\'s settings.\n')
+        self.write_billing_off(selling)
+        write(self.root, self.INTERNAL_NOTES, selling)
+        for lane in ("appstore", "internal-submission", "internal"):
+            with self.subTest(lane=lane):
+                found = self.iap_findings(lane)
+                self.assertEqual(set(found), {"iap.review-notes"}, found)
+                message = found["iap.review-notes"][0]
+                self.assertTrue(message.startswith("blocker: "), message)
+                for word in ('"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "BillingGate"):
+                    self.assertIn(word, message)
+
+    def test_billing_off_with_truthful_notes_owes_no_selling_rule(self) -> None:
+        # StoreKit still linked, no restore, terms or listing Terms link: billing off owes none of them.
+        self.write_billing_off("This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc-internal.txt",
+              "This version offers no purchase, no subscription and no external purchase link.\n")
+        write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift", 'import StoreKit\nText("Plans")\n')
+        write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
+              json.dumps({"description": "cmux for iPhone", "supportUrl": "https://cmux.com/support"}))
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_on_keeps_every_selling_rule(self) -> None:
+        self.write_billing_off("This version offers no purchase.\n", enabled="true")
+        self.assertIn("iap.review-notes", self.iap_findings("appstore"))
+
+    def test_the_repository_notes_pass_while_billing_is_off(self) -> None:
+        if gate.billing_enabled({ROOT / self.BILLING_GATE: (ROOT / self.BILLING_GATE).read_text()}) is not False:
+            self.skipTest("billing is on in this tree")
+        self.write_billing_off((ROOT / "cmux-next-ios/AppStoreReview/review-notes-asc.txt").read_text())
+        write(self.root, self.INTERNAL_NOTES, (ROOT / self.INTERNAL_NOTES).read_text())
+        for lane in ("appstore", "internal-submission"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.iap_findings(lane), {})
+
+    def test_billing_off_blocks_a_listing_that_sells(self) -> None:
+        self.privacy_link()
+        self.write_billing_off("Sign in with the demo account {{DEMO_ACCOUNT_EMAIL}}.\n")
+        rel = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json"
+        write(self.root, rel, json.dumps({"description": "cmux Go and cmux Pro are optional monthly subscriptions."}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        claims = [f for f in lint.findings if f.rule == "metadata.iap-claim"]
+        self.assertEqual([f.severity for f in claims], ["blocker"], claims)
+        write(self.root, rel, json.dumps({"description": "cmux for iPhone. Terms of Use: https://cmux.com/terms-of-service"}))
+        lint = gate.Lint(self.root, "appstore")
+        lint.check_common_rejection_rules({})
+        self.assertEqual([f for f in lint.findings if f.rule == "metadata.iap-claim"], [])
 
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.
@@ -1002,6 +1067,31 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(severities["asc.version.state.editable"], "blocker")
         self.assertEqual(severities["asc.subscriptions.images.recommended"], "warning")
 
+    def test_a_ready_to_submit_subscription_waits_for_the_next_version(self) -> None:
+        # Readiness runs 46112655921 .. 46118358980 (2026-11-27/28) on 1.0.0
+        # WAITING_FOR_REVIEW: the only blockers were 4 subscriptions
+        # READY_TO_SUBMIT, which submit only with an app version and so cannot
+        # move while one is in review. MISSING_METADATA can be fixed today.
+        def body(state: str) -> dict:
+            return {"checks": [
+                {"id": "version.state.editable", "severity": "error",
+                 "message": f'version is in non-editable state "{state}"'},
+                {"id": "subscriptions.review_readiness.needs_attention", "severity": "warning",
+                 "resourceId": "6838160761", "message": 'Subscription "cmux Max monthly" is READY_TO_SUBMIT'},
+                {"id": "subscriptions.review_readiness.needs_attention", "severity": "warning",
+                 "resourceId": "6838160813", "message": 'Subscription "cmux Plus monthly" is MISSING_METADATA'},
+            ]}
+
+        asc = self.root / "asc-validate.json"
+        asc.write_text(json.dumps(body("WAITING_FOR_REVIEW")))
+        findings = gate.asc_findings(asc)
+        self.assertEqual([(f["where"], f["severity"]) for f in findings[1:]],
+                         [("6838160761", "warning"), ("6838160813", "blocker")])
+        self.assertIn("submits with the next version", findings[1]["message"])
+        # An editable version can take the subscription with it: it blocks.
+        asc.write_text(json.dumps(body("PREPARE_FOR_SUBMISSION")))
+        self.assertEqual([f["severity"] for f in gate.asc_findings(asc)[1:]], ["blocker", "blocker"])
+
     def test_the_asc_job_saves_the_app_store_version_history(self) -> None:
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         self.assertIn('asc versions list --app "$ASC_APP_ID" --platform IOS --paginate --output json > app-store-versions.json',
@@ -1356,6 +1446,7 @@ class GateWorkflowTests(unittest.TestCase):
 
         doc = yaml.safe_load((ROOT / ".github/workflows/ios-review-gate.yml").read_text())
         on = doc.get("on", doc.get(True))
+        self.assertEqual(on["push"]["paths"], on["pull_request"]["paths"])
         for event in ("push", "pull_request"):
             patterns = on[event]["paths"]
             with self.subTest(event=event):
@@ -1396,16 +1487,19 @@ class GateWorkflowTests(unittest.TestCase):
 
         doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text())
         on = doc.get("on", doc.get(True))
-        # A push runs the workflow; a feat-cmux-next pull request runs its tests as the ios-kit table step.
+        # A feat-cmux-next pull request and the post-merge batch (suite pr-pipeline-ios, `ci/run route` over the
+        # window's paths) both run the kit's tests as the ios-kit table step; the workflow's push names only itself.
+        self.assertEqual(on["push"]["paths"], [".github/workflows/cmux-next-ios-kit.yml"])
         kit = ci_steps.load().steps["ios-kit"]
-        matchers = {"push": lambda path: github_paths_match(on["push"]["paths"], path),
-                    "pull_request": lambda path: ci_steps.routed(kit, [path])}
+        matchers = {"table step": lambda path: ci_steps.routed(kit, [path])}
         for event, matches in matchers.items():
             with self.subTest(event=event):
                 for path in ("cmux-next-ios/SECURITY.md", "cmux-next-ios/verify/parity-mac.md",
                              "cmux-next-ios/verify/parity-mac/2026-11-25-find-in-terminal.md",
                              "cmux-next-ios/verify/alignment/alignscan.swift",
-                             "cmux-next-ios/CmuxMobileKit/README.md", "Packages/Shared/CmuxSpinner/README.md"):
+                             "cmux-next-ios/CmuxMobileKit/README.md", "Packages/Shared/CmuxSpinner/README.md",
+                             "Packages/Shared/CmuxTerminalStream/Sources/Resources/fixture.json",
+                             "Packages/iOS/CmuxMobileShellModel/Sources/Resources/help.md"):
                     self.assertFalse(matches(path), path)
                 for path in ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/X.swift",
                              "cmux-next-ios/CmuxMobileKit/Package.swift", "cmux-next-ios/rust/Cargo.toml",
@@ -1413,7 +1507,6 @@ class GateWorkflowTests(unittest.TestCase):
                              "Packages/Shared/CmuxSpinner/Sources/CmuxSpinner/Resources/x.md",
                              "Packages/iOS/CmuxConversation/Sources/X.swift"):
                     self.assertTrue(matches(path), path)
-        self.assertTrue(matchers["push"](".github/workflows/cmux-next-ios-kit.yml"))
 
 
 def github_paths_match(patterns: list[str], path: str) -> bool:
@@ -1695,9 +1788,15 @@ class InternalSubmissionTests(unittest.TestCase):
         self.assertIn("inputs.submittable", gate_job["if"])
         # Run 45038240860: a called workflow gets no secret its caller does not pass, so asc validate had no key.
         asc_keys = {"ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "ASC_API_KEY_P8_BASE64"}
-        self.assertEqual(gate_job["secrets"], {k: f"${{{{ secrets.{k} }}}}" for k in asc_keys})
+        # Run 46151995589 (2026-11-28): without the routing App key the plan's picker read the queue with the
+        # spent job token, got HTTP 403 and kept Blacksmith; the key is read-only on runners, not a signing secret.
+        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY"}
+        self.assertEqual(gate_job["secrets"], {k: f"${{{{ secrets.{k} }}}}" for k in passed})
         declared = self.triggers(self.workflow("ios-review-gate.yml"))["workflow_call"]["secrets"]
-        self.assertEqual(set(declared), asc_keys)
+        # The R2 cache keys are declared for the gate's own push/PR runs and stay empty when called.
+        unpassed = {"CI_CACHE_R2_ACCESS_KEY_ID", "CI_CACHE_R2_SECRET_ACCESS_KEY", "CI_CACHE_R2_ACCOUNT_ID"}
+        self.assertEqual(set(declared), passed | unpassed)
+        self.assertFalse(set(gate_job["secrets"]) & unpassed)
         receipt_if = jobs["submission-receipt"]["if"]
         for need in ("needs.review-gate.result == 'success'", "needs.review-gate.outputs.blocking == '0'",
                      "needs.review-gate.outputs.sha == inputs.sha"):
@@ -1721,6 +1820,21 @@ class InternalSubmissionTests(unittest.TestCase):
         submit = doc["jobs"]["submit"]["steps"][-1]["run"]
         self.assertIn('[ "$CONFIRM" != SUBMIT ] || mode=--confirm-submit', submit)
         self.assertIn("mode=--dry-run", submit)
+
+    def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
+        job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+        self.assertEqual(job["environment"], "release")
+        self.assertEqual(job["needs"], "check")
+        steps = job["steps"]
+        installer = next(s["run"] for s in steps if s.get("name") == "Install pinned Linux asc")
+        self.assertIn("sha256sum --check --status", installer)
+        self.assertLess(installer.index("sha256sum"), installer.index('"$bin/asc" --version'))
+        self.assertIn("linux_$arch", installer)
+        all_runs = "\n".join(s.get("run", "") for s in steps)
+        self.assertNotIn("brew", all_runs)
+        self.assertNotIn("select-ci-xcode", all_runs)
+        self.assertIn('chmod 600 "$key_dir/AuthKey.p8"', all_runs)
 
     def test_the_submission_writes_cmux_internals_own_review_notes(self) -> None:
         # The INTERNAL record sells nothing: its submit writes review-notes-asc-internal.txt

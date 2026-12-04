@@ -11,6 +11,10 @@ import os
 /// keeps them for when the page has no focus. Native beside the page: the
 /// Computer Use helper drag panel (``ComputerUseHelperPanels``).
 public final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
+    /// The page takes the first click (``PageEngineOptions/acceptsFirstMouse``), so it shows in WebKit
+    /// (``PageWebKitReason/firstClick``): the window comes up beside the person's app without the key,
+    /// and in Chromium the first click on Continue only made it key while Return moved on.
+    static let engineOptions = PageEngineOptions(acceptsFirstMouse: true)
     public let model: OnboardingModel
     private let page: PageWebView?
     private var helperPanels: ComputerUseHelperPanels?
@@ -54,7 +58,8 @@ public final class OnboardingWindowController: NSWindowController, NSWindowDeleg
         window.contentMaxSize = size
         window.identifier = NSUserInterfaceItemIdentifier("cmux.onboarding")
         let provider = OnboardingPageProvider(model: model, signIn: signIn ?? model.services.agentSignIns?.onboardingSignIn)
-        page = PageWebView(descriptor: .onboarding, routes: [PageRoute(prefix: "cmux.onboarding.", provider: provider)])
+        page = PageWebView(descriptor: .onboarding, routes: [PageRoute(prefix: "cmux.onboarding.", provider: provider)],
+                           options: Self.engineOptions)
         super.init(window: window)
         window.delegate = self
         // Kind `.onboarding`: a clear window with only a close button over the window's one

@@ -34,6 +34,7 @@ use super::super::customize::pr::Http;
 use super::super::{GlobalArgs, OutputMode, wire};
 
 /// How long one preview request may take.
+// timeout: one preview HTTP request; past it the preview says it failed and the verb can be retried.
 const PREVIEW_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub(super) const VERBS: &[&str] = &[
@@ -658,6 +659,9 @@ impl Apps for CliApps<'_> {
     }
 
     fn install(&self, reference: &str) -> Result<Value, String> {
+        // The App Store's consent card (its scopes) commits only on the person's click; say so,
+        // or the setup sits silent while the card waits (ask-b6bc62ad66).
+        eprintln!("{}", extension_wait_notice(reference));
         self.cmux(&["apps", "install", reference])
     }
 
@@ -669,6 +673,14 @@ impl Apps for CliApps<'_> {
         // No cmux running is fine: it reads the layers when it starts.
         let _ = self.cmux(&["ext", "reload"]);
     }
+}
+
+/// What `cmux setup install` prints before an extension's install, which waits
+/// for the person on the App Store's consent card in cmux.
+pub(super) fn extension_wait_notice(reference: &str) -> String {
+    format!(
+        "Installing extension {reference}: confirm it on the App Store card in cmux (it waits for you)."
+    )
 }
 
 /// A repo checked out at one commit, in a folder of its own that goes away
@@ -684,13 +696,33 @@ impl Drop for Checkout {
     }
 }
 
-/// `git` with no prompt, no hooks and no system config: the repo is data.
-/// `config` (`-c` pairs) comes after cmux's own.
-fn git(dir: &Path, config: &[&str], args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+/// How long one setup's whole fetch (init through checkout) may take.
+// timeout: a look's fetch takes 2-3 s; a git stuck on a host's keychain dialog or a dead link answers
+// setup.fetch past it, and the install can be retried.
+const FETCH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `git` with no prompt, no hooks and none of the computer's own git config
+/// (system or the person's global file, so no credential helper, keychain or
+/// URL rewrite): the repo is data, as `cmux themes install` fetches it.
+/// `config` (`-c` pairs) comes after cmux's own. Past `deadline` git and
+/// what it started end, and the call fails.
+fn git(
+    dir: &Path,
+    config: &[&str],
+    args: &[&str],
+    deadline: std::time::Instant,
+) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        // Config and prompts handed down through the environment, as the files above.
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -698,15 +730,59 @@ fn git(dir: &Path, config: &[&str], args: &[&str]) -> Result<String, String> {
             "protocol.allow=never",
             "-c",
             "protocol.https.allow=always",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "core.askPass=",
+            "-c",
+            "http.lowSpeedLimit=1000",
+            "-c",
+            "http.lowSpeedTime=30",
         ])
         .args(config)
-        .args(args)
-        .output()
-        .map_err(|error| format!("git: {error}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .args(args);
+    bounded_output(&mut command, deadline.saturating_duration_since(std::time::Instant::now()))
+        .map_err(|why| format!("git {}: {why}", args.first().copied().unwrap_or_default()))
+}
+
+/// `command`'s stdout (trimmed) when it ends with success within `limit`; its
+/// stderr when it fails. Past `limit` it and its process group end (git's
+/// `git-remote-https` too) and the answer says so.
+fn bounded_output(command: &mut Command, limit: std::time::Duration) -> Result<String, String> {
+    use std::io::Read;
+    command.stdin(cmux_process::Stdio::null());
+    command.stdout(cmux_process::Stdio::piped()).stderr(cmux_process::Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let read_all = |pipe: Option<&mut dyn Read>| {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        String::from_utf8_lossy(&bytes).trim().to_owned()
+    };
+    // The readers are joined here: the pipes close when the group ends,
+    // on its own or when `child` is dropped past the bound (that ends the
+    // group and reaps it).
+    std::thread::scope(|scope| {
+        let mut stdout = stdout;
+        let mut stderr = stderr;
+        let out = scope.spawn(move || read_all(stdout.as_mut().map(|pipe| pipe as &mut dyn Read)));
+        let err = scope.spawn(move || read_all(stderr.as_mut().map(|pipe| pipe as &mut dyn Read)));
+        let status = child.wait_timeout(limit);
+        drop(child);
+        let out = out.join().unwrap_or_default();
+        let err = err.join().unwrap_or_default();
+        match status {
+            Ok(Some(status)) if status.success() => Ok(out),
+            Ok(Some(_)) => Err(err),
+            Ok(None) => Err(format!("did not finish within {} s", limit.as_secs())),
+            Err(error) => Err(error.to_string()),
+        }
+    })
 }
 
 /// Fetches `reference` at its ref (the default branch when none) and checks
@@ -726,7 +802,8 @@ fn fetch_from(reference: &Reference, url: &str, config: &[&str]) -> Result<Check
     std::fs::create_dir_all(&dir).map_err(|error| refused("setup.fetch", error.to_string()))?;
     let mut checkout = Checkout { dir, commit: String::new() };
     let wanted = reference.git_ref.as_deref().unwrap_or("HEAD");
-    let run = |args: &[&str]| git(&checkout.dir, config, args);
+    let deadline = std::time::Instant::now() + FETCH_DEADLINE;
+    let run = |args: &[&str]| git(&checkout.dir, config, args, deadline);
     // A setup in a folder (a look in a monorepo) fetches the commit's trees
     // with no file contents, then checks out only its folder: the checkout
     // fetches that folder's files from `origin` in one batch. A host with no
@@ -1151,8 +1228,28 @@ pub(super) fn install_as(
         receipt.source.key() == source.key() && as_id.is_none_or(|id| id == receipt.id)
     });
     if let Some(receipt) = same_source {
-        // Installed already: this is an update to the named ref (or folder).
-        return apply_update(customize, apps, output, receipt.clone(), Some(source), yes);
+        // Installed already: this is an update to the named ref (or folder),
+        // and an install still means what it says: the setup on, on top of
+        // the others. An update alone keeps its place and its off, so a look
+        // installed again from the gallery under looks put on since would
+        // leave theirs showing (hq feature flow `looks`: Linen after Basalt).
+        let id = receipt.id.clone();
+        let mut answer = apply_update(customize, apps, output, receipt.clone(), Some(source), yes)?;
+        let mut current = customize.setup(&id)?;
+        if current.as_ref().is_some_and(|receipt| !receipt.on) {
+            current = Some(customize.set_setup_on(&id, true, "cli", now_ms())?);
+        }
+        let on_top = customize.setups()?.first().map(|receipt| receipt.id.as_str()) == Some(&id);
+        if !on_top {
+            customize.order_setups(std::slice::from_ref(&id), "cli", now_ms())?;
+        }
+        apps.reload_layers();
+        if let (Some(answer), Some(current)) = (answer.as_object_mut(), current) {
+            let key = if answer.contains_key("installed") { "installed" } else { "current" };
+            answer.insert(key.to_owned(), json!(current));
+            answer.insert("on_top".to_owned(), json!(true));
+        }
+        return Ok(answer);
     }
     let opened = open(apps, &source, as_id)?;
     let read = &opened.read;

@@ -44,12 +44,12 @@ struct CloudBringBack {
     typealias Failure = CloudMove.Failure
     let services: AppServices
 
-    /// The tab and chat menus' rows to hide: Bring Back Local unless the chat runs on a machine
-    /// that a move from this Mac put it on.
+    /// The tab and chat menus' rows to hide: Bring Back Local unless a move from this Mac put the chat on its machine
+    /// and its folder here takes changes back (RFD 0211: ``CloudMovedChats/syncBackOff(_:)``; Move to Another Machine stays).
     static func hiddenMenuItems(_ record: AgentSessionRef?, movedChats: CloudMovedChats?) -> Set<ActionID> {
         guard let record, record.host.hasPrefix(MachineRegistry.registryHostPrefix), let session = record.session,
-              movedChats?.entry(host: record.host, session: session) != nil else { return [action, toMachine] }
-        return []
+              let movedChats, let entry = movedChats.entry(host: record.host, session: session) else { return [action, toMachine] }
+        return movedChats.syncBackOff(entry.localRoot) ? [action] : []
     }
 
     /// Starts bringing back the invocation's machine chat tab. Throws, before anything moves,
@@ -185,8 +185,8 @@ struct CloudBringBack {
         let place = services.cloud.place, flow = toMachine ? nil : entry.session
         place.begin(session: flow, toCloud: false, trigger: invocation["trigger"]?.stringValue, from: services.machines.machineName(entry.machineID) ?? "",
                     to: CloudPlaceFlows.thisMac, cargo: CloudPlaceFlows.Cargo.read(tab: tab, session: entry.session, services: services, invocation: invocation))
-        guard let machine = services.machines.session(entry.machineID) else {
-            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
+        guard let machine = try await services.cloud.confirm.session(entry.machineID, unread: { Failure(message: $0, retry: again) }) else {
+            // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted, retry: pinned.map { _ in again }) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(entry.machineID), retry: again)
         }
@@ -204,7 +204,7 @@ struct CloudBringBack {
         _ = try await connected(machine)
         let pending: CloudMachineSession?
         if let id = pinned {
-            guard let session = services.machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
+            guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: again) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
             progress.reaching(session.machine)
             pending = try await connected(session)
         } else {
@@ -241,7 +241,7 @@ struct CloudBringBack {
         var target = pending
         // A stop while a new target connects names this run's Retry, never that machine: nothing was copied there yet.
         if toMachine, target == nil {
-            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, progress: progress) { nil } } catch let failure as Failure {
+            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, folder: entry.localChat, progress: progress) { nil } } catch let failure as Failure {
                 throw Failure(message: failure.message, retry: again)
             }
         }
@@ -260,7 +260,7 @@ struct CloudBringBack {
             services.cloud.bringBackRetries[tab.id] = again
             services.cloud.chatMoves.reach(tab: tab.id, machine: target.machineID) // its sidebar row goes there now
         }
-        try place.advance(flow, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
+        try place.advance(flow, "freeze", kept: ("sync", pulled.phases)) // the pull's phases stay with sync; freeze before the move
         // To another machine the move's relay fills its folder, then hands the agent over, in one call.
         if let target { progress.enter(.copy, name: target.machine.title) } else { progress.enter(.agent, name: name) }
         // The agent move call (below) freezes the chat, carries it with its frozen sync, then commits; it streams no phases,
@@ -288,7 +288,7 @@ struct CloudBringBack {
             if target != nil, failure.retry == nil { failure.retry = again }
             throw failure
         }
-        place.step(flow, "commit")
+        place.step(flow, "commit", kept: ("carry", moved.phases))
         if let target, let landing {
             progress.enter(.tab, name: target.machine.title)
             return try await landed(on: target, landing, session: session, entry: entry, key: moved.transferID, tab: tab)

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { AcpmuxPerf } from "./perf";
 import {
   ChatPerfCapture,
   type CaptureEnv,
@@ -6,11 +7,12 @@ import {
   captureKind,
   frameSummary,
   layoutShiftSummary,
-  keydownSummary,
   longTaskSummary,
   scriptSource,
   unmeasuredReason,
   visibilitySummary,
+  keydownSummary,
+  keyPhases,
 } from "./chatPerfCapture";
 import { startFrameOwners } from "./frameOwners";
 
@@ -86,11 +88,11 @@ describe("chat perf capture: pure parts", () => {
 
   test("script time sums every script in long animation frames, not only the top list", () => {
     const scripts = Array.from({ length: 8 }, () => ({ invoker: "i", sourceURL: "u", duration: 10 }));
-    const report = longTaskSummary([{ duration: 120, scripts }], "long-animation-frame");
+    const report = longTaskSummary([{ duration: 120, scripts }], "long-animation-frame"); // motion-allow: a long-task entry's length, not motion
     expect(report.script_ms).toBe(80);
     expect(report.top_scripts).toHaveLength(1);
     // A longtask entry carries no script attribution: no number, not zero.
-    expect(longTaskSummary([{ duration: 120 }], "longtask").script_ms).toBeNull();
+    expect(longTaskSummary([{ duration: 120 }], "longtask").script_ms).toBeNull(); // motion-allow: a long-task entry's length, not motion
   });
 
   test("keydown-to-frame is the p95 of keydown entries, null when nobody typed", () => {
@@ -108,6 +110,48 @@ describe("chat perf capture: pure parts", () => {
       p95_ms: null,
       max_ms: null,
     });
+  });
+
+  test("key phases split each keydown and name what held a stalled key", () => {
+    const keys = [
+      // Fast key: 2 ms queued, 3 ms handler, 11 ms to paint, no long frame.
+      { name: "keydown", startTime: 1000, processingStart: 1002, processingEnd: 1005, duration: 16 },
+      // Stalled behind a 70 ms task: queued 60, handler 4, painted 16 later.
+      { name: "keydown", startTime: 2000, processingStart: 2060, processingEnd: 2064, duration: 80 }, // motion-allow: a key event's length, not motion
+      // Stalled after its frame: handler and render fast, 70 ms past the frame's end (compositor/GPU/present).
+      { name: "keydown", startTime: 3000, processingStart: 3001, processingEnd: 3003, duration: 90 },
+      { name: "keyup", startTime: 3000, processingStart: 3001, processingEnd: 3003, duration: 90 },
+    ];
+    const frames = [
+      {
+        startTime: 1990,
+        duration: 70,
+        blockingDuration: 20,
+        renderStart: 2055,
+        scripts: [{ invoker: "FrameRequestCallback", sourceFunctionName: "tick", sourceURL: "app.js", duration: 60 }],
+      },
+      { startTime: 3003, duration: 60, renderStart: 3010, styleAndLayoutStart: 3040, scripts: [] },
+    ];
+    const report = keyPhases(keys, frames, 0);
+    expect(report.count).toBe(3);
+    expect(report.stalled_count).toBe(2);
+    expect(report.explains.queued).toBe(1);
+    expect(report.explains.render).toBe(1);
+    const [worst, next] = report.stalled as Record<string, any>[];
+    expect(worst.ms).toBe(90);
+    expect(worst.render_ms).toBe(53);
+    expect(worst.after_frame_ms).toBe(27);
+    expect(worst.painted_in.style_layout_ms).toBe(23);
+    expect(next.worst).toBe("queued");
+    expect(next.queued_ms).toBe(60);
+    expect(next.behind.scripts[0]).toMatchObject({ invoker: "FrameRequestCallback", function: "tick", ms: 60 });
+    expect(next.painted_in).toBeNull();
+    expect(next.after_frame_ms).toBe(16);
+    expect(report.phases.handler.p50_ms).toBe(3);
+  });
+
+  test("key phases without Event Timing processing times count nothing", () => {
+    expect(keyPhases([{ name: "keydown", duration: 90 }], []).count).toBe(0);
   });
 
   test("layout shift sums only shifts without recent input", () => {
@@ -248,6 +292,32 @@ describe("chat perf capture: a record's own paint", () => {
   });
 });
 
+describe("chat perf capture: typing", () => {
+  test("keys typed in the window are reported, the recorder is on only for the window, keys before it are left out", async () => {
+    const page = fakeEnv();
+    const perf = new AcpmuxPerf();
+    page.env.perf = perf;
+    const key = (paint: number) => ({ key: "a", frame: paint - 1, paint, chars: 5_000, next_frame_ms: 16.7 });
+    perf.typing.push(key(99));
+    perf.typingPushed += 1;
+    const running = new ChatPerfCapture().capture({ seconds: 1 }, page.env);
+    expect(perf.enabled).toBe(true);
+    perf.typing.push(key(10), key(30));
+    perf.typingPushed += 2;
+    page.advance(16);
+    page.frame();
+    page.paint();
+    page.finish();
+    const report = (await running) as Record<string, any>;
+    expect(perf.enabled).toBe(false);
+    expect(report.typing.keys).toBe(2);
+    expect(report.typing.to_paint.max_ms).toBe(30);
+    expect(report.typing.dropped_frames).toBe(1);
+    expect(report.typing.max_chars).toBe(5_000);
+    expect(report.typing.samples).toBeUndefined();
+  });
+});
+
 describe("chat perf capture: the window", () => {
   test("times each arriving record to the first painted frame and removes everything after", async () => {
     const page = fakeEnv();
@@ -281,7 +351,7 @@ describe("chat perf capture: the window", () => {
     expect(report.frames.first_ms).toBe(16);
     expect(report.long_tasks.count).toBe(1);
     expect(report.long_tasks.source).toBe("long-animation-frame");
-    expect(report.layout_shift).toEqual({ count: 1, sum: 0.2 });
+    expect(report.layout_shift).toEqual({ source: "observer", count: 1, sum: 0.2 });
     expect(report.visibility.changes).toBe(0);
     expect(report.measured).toBe(true);
     // After the window, records cost one check and are not kept.

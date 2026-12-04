@@ -135,7 +135,10 @@ struct PaneBrowserTabOpener {
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
                                                    activate: !background && !beside, after: after)
                     }
-                    if let child { pageRequests.adopt(child, surface: surface) }
+                    // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
+                    // opened in the background only until it lands) shows where it lands, as any shown tab.
+                    let daemon = services.daemon(for: model), staysBehind = background && !beside && !placementOwner
+                    if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if staysBehind { pageRequests.mountPage(on: surface, daemon: daemon) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
                                               outbound: outbound)
@@ -210,7 +213,7 @@ extension PaneBrowserTabOpener {
 
     /// The split and the tab's stand-in show now, with the chain's even sizing (as PaneHandlers.split),
     /// and one `new-frontend-browser-tab {pane, split}` makes the tab in the daemon's new pane, which
-    /// takes the focus once it is there (Leo 2026-11-03).
+    /// takes the focus with its stand-in in the click's turn, and again on the daemon's tab once it is there (Leo 2026-11-03).
     private func openInSplit(_ split: BrowserTabSplitRequest, choice: BrowserEngineChoice, address: String, focusesAddressBar: Bool, // perf-hot: 10ms new-tab (the split shows in the click's turn)
                              profile: String?, notice: String?) {
         let controller = controller, cache = controller.services.cache, browserTabs = cache.browserTabs, model = controller.pane, machine = controller.daemon.machineID
@@ -218,7 +221,7 @@ extension PaneBrowserTabOpener {
         let layout = controller.isPinnedDockPane ? nil : controller.workspace?.layoutModel // beside Home's dock it is a column: no even sizing
         let send = BenchSpans.measure("split.intend") { // an agent's split marks its new pane's pages agent-driven until the reply names its tab
             command.intendNow(on: controller.daemon, layout: layout, shown: controller.layoutPaneID, handOver: { standIn, made in if !(made.flatMap { controller.daemon.store.tab(surface: $0) }.map { cache.moveBrowser(standIn, to: $0) || cache.existingBrowser($0.id) != nil } ?? false) { cache.release(standIn) } }, minted: split.agentDriven ? { @MainActor in cache.markAgentDriven(pane: $0, machine: machine) } : nil,
-                              settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil)
+                              settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil, shownStandIn: split.keepsFocus ? nil : { @MainActor in controller.workspace?.expectFocus(on: $0, target: focusesAddressBar ? .addressBar : .content, generation: intent) }) // focus in the click's turn, as openStandIn's
         }
         BenchSpans.measure("split.layout") { controller.workspace?.applyCurrent() } // the split draws in the click's frame
         controller.services.registry.trackOrRefuse(Task { // a key press nobody awaits still shows a refused open

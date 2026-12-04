@@ -9,8 +9,8 @@
 use super::*;
 
 /// The effort-like option ids, in the order the Thinking picker looks for them.
-pub(crate) const EFFORT_IDS: [&str; 5] =
-    ["reasoning_effort", "effort", "thought_level", "thinking", "reasoning"];
+pub(crate) const EFFORT_IDS: [&str; 6] =
+    ["reasoning_effort", "effort", "thought_level", "thinking_level", "thinking", "reasoning"];
 
 /// The session detail's effort-like option and its current value, when one is set.
 pub(crate) fn held_level(detail: &Value) -> Option<(String, String)> {
@@ -30,7 +30,7 @@ impl App {
         let client = self.client.clone();
         let tx = self.tx.clone();
         let (id, model) = (id.to_owned(), model.to_owned());
-        tokio::spawn(async move {
+        self.scope.spawn_until_cancelled("set model keeping level", async move {
             let params = json!({"sessionId": id, "modelId": model});
             if !Self::run_request(
                 &client,
@@ -53,20 +53,5 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::held_level;
-    use serde_json::json;
-
-    #[test]
-    fn reads_the_level_the_thinking_picker_reads() {
-        let codex = json!({"configOptions": [
-            {"id": "model", "currentValue": "gpt-5"},
-            {"id": "reasoning_effort", "currentValue": "high"},
-        ]});
-        assert_eq!(held_level(&codex), Some(("reasoning_effort".into(), "high".into())));
-        let pi = json!({"configOptions": [{"id": "thought_level", "currentValue": "off"}]});
-        assert_eq!(held_level(&pi), Some(("thought_level".into(), "off".into())));
-        assert_eq!(held_level(&json!({"configOptions": [{"id": "model"}]})), None);
-        assert_eq!(held_level(&json!({})), None);
-    }
-}
+#[path = "picks_hold_tests.rs"]
+mod tests;

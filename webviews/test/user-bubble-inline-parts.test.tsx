@@ -92,6 +92,8 @@ const render = async (
 try {
   test("an inline image is the sent thumbnail: the whole image in its own shape", async () => {
     clearImageEntries();
+    // Strip is the default view since #55723; the inline view draws the image in the text.
+    await act(async () => setComposerSettings({ attachmentView: "inline" }));
     await render(
       prompt("inline-image", "look at this", [
         { kind: "text", text: "look " },
@@ -381,7 +383,10 @@ try {
     expect(host.querySelector(".cv-user__bubble")?.textContent).toBe("what is this");
   });
 
-  test("inline: a placed prompt keeps its unplaced strip image in the band, not in the text", async () => {
+  // The inline view bands nothing (Leo, 2026-11-27: "pure inline isn't giving pure inline"): an
+  // attachment left unplaced beside placed ones draws at the bubble's end (bubbleParts.ts
+  // `inlineOrder`), not in a band over it.
+  test("inline: a placed prompt draws its unplaced image at the bubble's end, with no band", async () => {
     clearImageEntries();
     resetTranscriptDisclosure();
     await act(async () => setComposerSettings({ attachmentView: "inline" }));
@@ -397,10 +402,8 @@ try {
         { id: "strip-shot", mimeType: "image/png", name: "strip-shot.png" },
       ],
     });
-    expect(inlineShape()).toEqual(["look", "image:placed-shot.png", "here"]);
-    expect(
-      [...host.querySelectorAll("[data-inline-attachment-strip] img")].map((img) => img.getAttribute("alt")),
-    ).toEqual(["strip-shot.png"]);
+    expect(inlineShape()).toEqual(["look", "image:placed-shot.png", "here", "image:strip-shot.png"]);
+    expect(host.querySelector("[data-inline-attachment-strip]")).toBeNull();
   });
 
   test("inline: a placed image draws from its own bytes before acpmux knows it", async () => {
@@ -634,7 +637,9 @@ try {
     ).match(/\n\.acpmux-file-chip \{([^}]*)\}/)![1]!;
     expect(chip).toContain(`--acpmux-file-chip-gap: ${INLINE_FILE_CHIP.gap}px;`);
     expect(chip).toContain(`height: ${INLINE_FILE_CHIP.height}px;`);
-    expect(chip).toContain(`padding: 0 ${INLINE_FILE_CHIP.side}px;`);
+    // #66225 moved the side padding onto the fixed-spacing token; the estimate still adds its px.
+    expect(INLINE_FILE_CHIP.side).toBe(8);
+    expect(chip).toContain("padding: 0 var(--ds-space-fixed-2);");
     expect(chip).toContain(`max-width: min(${INLINE_FILE_CHIP.maxWidth}px, 72vw);`);
   });
 } finally {

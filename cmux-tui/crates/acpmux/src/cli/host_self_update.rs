@@ -33,7 +33,8 @@
 //! After acpmux's step, the cmux-tui beside it (the one the `chief` harness
 //! runs) is brought to the same R2 tree (`host_self_update_tui.rs`).
 
-use super::super::host_auto_update::NO_AUTO_UPDATE;
+use super::super::SYSTEMD_LINGERING;
+use super::super::host_auto_update::{NO_AUTO_UPDATE, install_script, take_auto_update_off};
 use super::super::host_lock::Lease;
 use super::super::{REMOTE_HOME, Remote, RemoteOut};
 use super::{
@@ -58,8 +59,19 @@ pub(super) mod rd;
 pub(crate) mod fast_patch;
 use rd::{RdOutcome, RdPaths};
 
+#[path = "host_self_update_controller.rs"]
+mod controller;
+pub(super) use controller::Controller;
+use controller::marker_skip;
+
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
+
+#[path = "host_self_update_ring.rs"]
+pub(crate) mod ring_tick;
+
+#[path = "host_self_update_bundle.rs"]
+pub(crate) mod bundle_tick;
 
 #[path = "host_update_watch.rs"]
 pub(super) mod watch;
@@ -85,6 +97,23 @@ pub(crate) struct Channel {
     pub(super) commit: String,
     /// Each binary's sha256, by its published name (`cmux-tui-acpmux-<target>`).
     pub(super) binaries: BTreeMap<String, String>,
+    /// Builds pulled from the channel (hq RFD "One update system for every place cmux runs"):
+    /// each a 40-hex commit or a 64-hex binary sha256. A host running one goes back to the
+    /// channel's build at once, as `--allow-downgrade --now` would, and no marker naming one is
+    /// installed. Missing in channel files from before the field.
+    #[serde(default)]
+    pub(super) revoked: Vec<String>,
+    /// The staged rollout (hq RFD 0224): the share of hosts that take this channel build
+    /// ([`cmux_rollout::Rollout::takes`], bucketed by host and commit). A host left out keeps
+    /// what it runs until a later file raises `pct`; a revoked installed build still goes back
+    /// at once. Missing in channel files from before the field: every host.
+    #[serde(default)]
+    pub(super) rollout: cmux_rollout::Rollout,
+    /// The commit's committer time (RFC 3339). With the controller marker's own, the
+    /// later one decides acpmux's build ([`controller::newer_than_marker`]). Missing in channel files
+    /// from before the field: the marker decides, as before.
+    #[serde(default)]
+    pub(super) committed_at: Option<String>,
 }
 
 impl Channel {
@@ -98,6 +127,15 @@ impl Channel {
         if !lower_hex(&channel.commit, 40) {
             bail!("the channel file names no commit");
         }
+        if let Some(bad) = channel.revoked.iter().find(|r| !lower_hex(r, 40) && !lower_hex(r, 64)) {
+            bail!("the channel file revokes {bad:?}, not a commit or a sha256");
+        }
+        if channel.revoked.contains(&channel.commit)
+            || channel.binaries.values().any(|sha| channel.revoked.contains(sha))
+        {
+            bail!("the channel file names a build it also revokes");
+        }
+        channel.rollout.checked().map_err(|e| anyhow!("the channel file's {e}"))?;
         Ok(channel)
     }
 
@@ -112,6 +150,21 @@ impl Channel {
             bail!("the channel's sha256 for {name} is not a sha256");
         }
         Ok(sha)
+    }
+
+    /// Why the build `sha256` (of commit `commit`, when known) is revoked by this channel.
+    pub(super) fn revokes(&self, sha256: &str, commit: Option<&str>) -> Option<String> {
+        let hit = self.revoked.iter().find(|r| {
+            r.as_str() == sha256
+                || commit.is_some_and(|c| c.len() >= 7 && r.len() == 40 && r.starts_with(c))
+        })?;
+        Some(format!("the channel revokes {hit}"))
+    }
+
+    /// [`Channel::revokes`] for a binary's bytes.
+    pub(super) fn revokes_binary(&self, bytes: &[u8]) -> Option<String> {
+        let build = embedded_build(bytes);
+        self.revokes(&crate::sha256::sha256_hex(bytes), build.as_deref().and_then(build_commit))
     }
 
     pub(crate) fn binary_url(&self, target: &str) -> String {
@@ -205,130 +258,6 @@ impl Fetch for WebFetch {
     }
 }
 
-/// The build controller a self-update asks first: its base URL (no trailing
-/// `/`) and how it is read.
-pub(super) struct Controller<'a> {
-    pub(super) url: String,
-    pub(super) fetch: &'a dyn Fetch,
-}
-
-impl Controller<'_> {
-    /// The base URL: `CMUX_CI_CONTROLLER`, else `controller` in the fleet
-    /// client's `~/.local/share/cmux-fleet-client/client.json`. None when
-    /// neither names an http(s) URL.
-    fn configured() -> Option<String> {
-        let from_env = std::env::var("CMUX_CI_CONTROLLER").ok().filter(|v| !v.trim().is_empty());
-        let url = from_env.or_else(|| {
-            let file = dirs::home_dir()?.join(".local/share/cmux-fleet-client/client.json");
-            let text = std::fs::read(file).ok()?;
-            let client: serde_json::Value = serde_json::from_slice(&text).ok()?;
-            client.get("controller")?.as_str().map(str::to_owned)
-        })?;
-        let url = url.trim().trim_end_matches('/').to_owned();
-        (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
-    }
-
-    fn marker_url(&self, channel: &str) -> String {
-        format!("{}/v1/channels/{channel}", self.url)
-    }
-
-    fn artifact_url(&self, sha: &str) -> String {
-        format!("{}/v1/artifacts/sha256:{sha}/url", self.url)
-    }
-
-    /// The channel's marker, when it is on and has an acpmux build for
-    /// `target`; else why it is not used.
-    async fn marker(&self, channel: &str, target: &str) -> Result<Marker, String> {
-        let url = self.marker_url(channel);
-        let body = self
-            .fetch
-            .get(&url, CHANNEL_MAX_BYTES)
-            .await
-            .map_err(|e| format!("reading the controller's marker ({url}): {e}"))?;
-        let marker = Marker::parse(&body, channel, target)
-            .map_err(|e| format!("the controller's marker ({url}): {e}"))?;
-        Ok(marker)
-    }
-
-    /// The presigned URL of the binary whose sha256 is `sha`.
-    async fn binary_url(&self, sha: &str) -> Result<String, String> {
-        let url = self.artifact_url(sha);
-        let body = self
-            .fetch
-            .get(&url, CHANNEL_MAX_BYTES)
-            .await
-            .map_err(|e| format!("asking the controller for the binary ({url}): {e}"))?;
-        let answer: ArtifactUrl = serde_json::from_slice(&body)
-            .map_err(|e| format!("the controller's answer ({url}) is not an artifact URL: {e}"))?;
-        if answer.sha256 != format!("sha256:{sha}") {
-            return Err(format!("the controller ({url}) answered for {}", answer.sha256));
-        }
-        if !answer.url.starts_with("https://") {
-            return Err(format!("the controller ({url}) gave a URL that is not https"));
-        }
-        Ok(answer.url)
-    }
-}
-
-/// `{controller}/v1/artifacts/sha256:<hex>/url`'s answer.
-#[derive(Deserialize)]
-struct ArtifactUrl {
-    url: String,
-    sha256: String,
-}
-
-/// The build controller's channel marker (schema `ci-channel/v1`), the
-/// fields a self-update reads.
-#[derive(Debug, Deserialize)]
-struct MarkerFile {
-    schema: String,
-    channel: String,
-    commit: String,
-    /// `on` is installed from; `report` (the controller tests and builds but
-    /// GitHub Actions' channel still decides) and anything else is not.
-    #[serde(default)]
-    mode: String,
-    /// sha256s by binary, then by target: `"sha256:<hex>"`.
-    #[serde(default)]
-    binaries: BTreeMap<String, BTreeMap<String, String>>,
-}
-
-/// A marker a self-update installs from.
-#[derive(Debug)]
-pub(super) struct Marker {
-    commit: String,
-    sha256: String,
-}
-
-impl Marker {
-    fn parse(body: &[u8], channel: &str, target: &str) -> Result<Marker, String> {
-        let file: MarkerFile =
-            serde_json::from_slice(body).map_err(|e| format!("not a marker: {e}"))?;
-        if file.schema != "ci-channel/v1" {
-            return Err(format!("schema {:?}, not ci-channel/v1", file.schema));
-        }
-        if file.channel != channel {
-            return Err(format!("it is for channel {:?}, not {channel}", file.channel));
-        }
-        if file.mode != "on" {
-            return Err(format!("its mode is {:?}, not \"on\"", file.mode));
-        }
-        if !lower_hex(&file.commit, 40) {
-            return Err("it names no commit".to_owned());
-        }
-        let sha = file
-            .binaries
-            .get("acpmux")
-            .and_then(|targets| targets.get(target))
-            .ok_or_else(|| format!("it has no acpmux build for {target}"))?;
-        let sha = sha
-            .strip_prefix("sha256:")
-            .filter(|hex| lower_hex(hex, 64))
-            .ok_or_else(|| format!("its sha256 for {target} is not a sha256"))?;
-        Ok(Marker { commit: file.commit, sha256: sha.to_owned() })
-    }
-}
-
 /// Where the plan's acpmux build comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Source {
@@ -346,6 +275,7 @@ impl Source {
 }
 
 /// Which build a self-update follows and why the marker was not used.
+#[derive(Debug)]
 pub(super) struct Picked {
     pub(super) source: Source,
     /// Why the controller's marker was skipped, when the R2 channel decided.
@@ -394,6 +324,9 @@ pub(super) struct Paths {
     /// a newer commit (`--allow-downgrade`: pulling a bad channel build back).
     /// Off, the host keeps a newer build ([`apply`]).
     pub(super) allow_downgrade: bool,
+    /// This host's id for the channel's staged rollout ([`Channel::rollout`]): the machine
+    /// credential's host fingerprint. None (no machine id) waits for 100%.
+    pub(super) host_id: Option<String>,
 }
 
 impl Paths {
@@ -413,11 +346,14 @@ impl Paths {
             cloud_vm: PathBuf::from(CLOUD_VM_MARK),
             unit: user.join(OWN_UNIT),
             target,
+            host_id: crate::host_fingerprint::current(),
         })
     }
 }
 
 /// What [`prepare`] found, before anything on the host changed.
+// One value per update pass, moved once: its size costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Prepared {
     /// Automatic updates are off ([`Paths::off`]).
     Off,
@@ -439,8 +375,11 @@ pub(super) struct Plan {
     pub(super) rd: RdOutcome,
     /// The controller's marker or the R2 channel.
     pub(super) picked: Picked,
-    /// [`Paths::allow_downgrade`].
+    /// [`Paths::allow_downgrade`], or the installed build is revoked.
     allow_downgrade: bool,
+    /// Why the installed build is revoked by the channel ([`Channel::revoked`]): the update
+    /// goes back to the channel's build now, past the restart window.
+    pub(super) revoked_installed: Option<String>,
     /// The R2 channel's tree for cmux-tui ([`tui::refresh`] after acpmux's step), or why the
     /// channel could not be read.
     pub(super) tui_source: Result<TuiSource, String>,
@@ -508,34 +447,51 @@ pub(super) async fn prepare(
     };
     let downloads = paths.home.join("update");
     let installed = std::fs::read(&paths.installed).ok();
+    // A revoked installed build is pulled back to the channel's, newer or not.
+    let revoked_installed = match (&feed, installed.as_deref()) {
+        (Ok(feed), Some(bytes)) => feed.revokes_binary(bytes),
+        _ => None,
+    };
+    let allow_downgrade = paths.allow_downgrade || revoked_installed.is_some();
     let marker_skipped = match controller {
         None => NO_CONTROLLER.to_owned(),
         Some(ctl) => match ctl.marker(channel, paths.target).await {
             Err(why) => why,
+            // A match arm's `if let` guard needs Rust 1.95; the workspace MSRV is 1.91.
             Ok(marker) => {
-                let picked = Picked {
-                    source: Source::Controller,
-                    marker_skipped: None,
-                    kept_installed: None,
-                };
-                let sha = marker.sha256.clone();
-                let from = Origin::Controller(ctl);
-                match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from).await? {
-                    Ok(Some(step)) => {
-                        return Ok(Prepared::Ready(Plan {
-                            commit: marker.commit,
-                            sha256: sha,
-                            step,
-                            rd,
-                            picked,
-                            allow_downgrade: paths.allow_downgrade,
-                            tui_source,
-                            dir: downloads.join(&marker.sha256),
-                            lease,
-                        }));
+                match marker_skip(feed.as_ref().ok(), &marker, paths.target, installed.as_deref()) {
+                    Some(why) => why,
+                    None => {
+                        let picked = Picked {
+                            source: Source::Controller,
+                            marker_skipped: None,
+                            kept_installed: None,
+                        };
+                        let sha = marker.sha256.clone();
+                        let from = Origin::Controller(ctl);
+                        match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from)
+                            .await?
+                        {
+                            Ok(Some(step)) => {
+                                return Ok(Prepared::Ready(Plan {
+                                    commit: marker.commit,
+                                    sha256: sha,
+                                    step,
+                                    rd,
+                                    picked,
+                                    allow_downgrade,
+                                    revoked_installed,
+                                    tui_source,
+                                    dir: downloads.join(&marker.sha256),
+                                    lease,
+                                }));
+                            }
+                            Ok(None) => {
+                                return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked));
+                            }
+                            Err(why) => why,
+                        }
                     }
-                    Ok(None) => return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked)),
-                    Err(why) => why,
                 }
             }
         },
@@ -545,12 +501,25 @@ pub(super) async fn prepare(
     let mut picked =
         Picked { source: Source::R2, marker_skipped: Some(marker_skipped), kept_installed: None };
     let sha = feed.sha256_for(paths.target)?.to_owned();
+    // The staged rollout holds a host that has a build back from the channel's new one; a
+    // revoked installed build (`allow_downgrade`) and a host with nothing installed go ahead.
+    if let Some(bytes) = installed.as_deref().filter(|_| !allow_downgrade)
+        && crate::sha256::sha256_hex(bytes) != sha
+        && let Some(why) = feed.rollout.held_back(paths.host_id.as_deref(), &feed.commit)
+    {
+        picked.kept_installed = Some(why);
+        let commit = embedded_build(bytes)
+            .as_deref()
+            .and_then(build_commit)
+            .map_or_else(|| feed.commit.clone(), str::to_owned);
+        return kept(paths, &downloads, bytes, commit, rd, picked, tui_source, lease);
+    }
     // The controller's build of a commit has another sha256 than R2's build
     // of it (another profile): an installed build of the channel's commit,
     // most likely the marker's, is kept, not swapped for R2's every run the
     // controller is down. One of a newer commit is kept by `apply`
     // (`newerInstalled`). `--allow-downgrade` installs R2's build anyway.
-    let ours = installed.as_deref().filter(|_| !paths.allow_downgrade);
+    let ours = installed.as_deref().filter(|_| !allow_downgrade);
     if let Some(bytes) = ours
         && let Some(why) = same_commit(bytes, &feed.commit, None)
     {
@@ -582,7 +551,8 @@ pub(super) async fn prepare(
         step,
         rd,
         picked,
-        allow_downgrade: paths.allow_downgrade,
+        allow_downgrade,
+        revoked_installed,
         tui_source,
         lease,
     }))
@@ -629,6 +599,7 @@ fn kept(
         rd,
         picked,
         allow_downgrade: paths.allow_downgrade,
+        revoked_installed: None,
         tui_source,
         dir,
         lease,
@@ -675,7 +646,14 @@ async fn choose(
         return Ok(Ok(Some(Step::Install(dir))));
     }
     let (url, whose) = match from {
-        Origin::R2(feed) => (feed.binary_url(paths.target), "the channel's"),
+        Origin::R2(feed) => {
+            let url = feed.binary_url(paths.target);
+            if let Some(bytes) = smaller(fetch, &url, installed, sha).await {
+                keep(&dir, paths.target, &bytes)?;
+                return Ok(Ok(Some(Step::Install(dir))));
+            }
+            (url, "the channel's")
+        }
         Origin::Controller(ctl) => match ctl.binary_url(sha).await {
             Ok(url) => (url, "the controller's marker's"),
             Err(why) => return Ok(Err(why)),
@@ -746,6 +724,53 @@ async fn download(
     Ok(dir)
 }
 
+/// The largest window a published patch or `.zst` may use (`zstd --long=31`).
+const ZSTD_WINDOW_LOG_MAX: u32 = 31;
+
+/// The channel's binary rebuilt from one of the smaller files published
+/// beside `url` (RFD 0166, "Cloud machine and acpmux binary updates"): a
+/// patch against the installed build (`<url>.from-<installed sha256>.zst`,
+/// `zstd --patch-from`, about a tenth of the binary) when there is one, else
+/// the whole binary compressed (`<url>.zst`, about a third). None when
+/// neither is there, decodes, or rebuilds a binary of sha256 `sha`: the
+/// caller then downloads the binary itself, so a missing or bad file costs a
+/// request, never the update.
+async fn smaller(
+    fetch: &dyn Fetch,
+    url: &str,
+    installed: Option<&[u8]>,
+    sha: &str,
+) -> Option<Vec<u8>> {
+    let mut tries: Vec<(String, &[u8])> = Vec::new();
+    if let Some(old) = installed {
+        tries.push((format!("{url}.from-{}.zst", crate::sha256::sha256_hex(old)), old));
+    }
+    tries.push((format!("{url}.zst"), &[]));
+    for (url, old) in tries {
+        let Ok(packed) = fetch.get(&url, BINARY_MAX_BYTES).await else { continue };
+        match unpack(&packed, old) {
+            Ok(bytes) if crate::sha256::sha256_hex(&bytes) == sha => return Some(bytes),
+            _ => continue,
+        }
+    }
+    None
+}
+
+/// `packed` decoded, against `old` (a raw-content dictionary: what
+/// `--patch-from` encoded against) when it is not empty; at most
+/// [`BINARY_MAX_BYTES`].
+pub(super) fn unpack(packed: &[u8], old: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut decoder = zstd::stream::read::Decoder::with_dictionary(packed, old)?;
+    decoder.window_log_max(ZSTD_WINDOW_LOG_MAX)?;
+    let mut bytes = Vec::new();
+    decoder.take(BINARY_MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > BINARY_MAX_BYTES {
+        return Err(std::io::Error::other("above the binary limit"));
+    }
+    Ok(bytes)
+}
+
 /// `dir/acpmux-<target>` holds `bytes` (already checked), written beside and
 /// renamed; a copy with these bytes already there is kept.
 fn keep(dir: &Path, target: &str, bytes: &[u8]) -> Result<()> {
@@ -799,6 +824,9 @@ pub(super) fn apply(
         allow_downgrade: plan.allow_downgrade,
         caller: None,
         now,
+        // The installed binary is the chosen build: a silent daemon is its
+        // unit's to restart, not this timer's (cmuxterm-hq#36581).
+        same_build_installed: matches!(plan.step, Step::Current(_)),
     };
     let fenced = plan.lease.fence(remote);
     let mut up = update_peer(&fenced, &opts);
@@ -921,6 +949,7 @@ fn idle_restart(remote: &dyn Remote, opts: &UpdateOptions, held: PeerUpdate) -> 
         allow_downgrade: opts.allow_downgrade,
         caller: None,
         now: true,
+        same_build_installed: opts.same_build_installed,
     };
     let up = update_peer(remote, &early);
     if let Some((_, _, after)) = idle_state(remote)
@@ -1042,6 +1071,47 @@ pub(crate) async fn self_update(
             eprintln!("acpmux: fast-patch refused: {why}");
         }
     };
+    // The signed config ring first: flags move even when the build does not (RFD 0224 hot
+    // patches). Fetching it never fails the update; only its signed hold flag holds it.
+    let ring_now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let ring_keys = cmux_signed_envelope::config_ring::trusted_keys();
+    let ring = ring_tick::tick(&paths.home, &R2_FETCH, &ring_keys, channel, ring_now).await;
+    if !json_out && let Some(line) = ring.line(channel) {
+        eprintln!("acpmux: {line}");
+    }
+    // The ring's kill switch holds the timer's run; a run asked for by hand still updates.
+    if !now && let Some(why) = ring_tick::hold(&paths.home, channel, ring_now) {
+        refuse(run, &why);
+        return skipped(channel, "held", &why, None, json_out);
+    }
+    // The channel's signed patch bundle for this build, kept only while the daemon answers
+    // (RFD 0224 phase 5); held by the same kill switch. It never fails the update; `--json`
+    // carries it as `patchBundle`.
+    let base = installed_build(&paths.installed);
+    let bundle_state = bundle_tick::state(&paths.home, paths.target);
+    let installed = paths.installed.clone();
+    let bundle = bundle_tick::tick(
+        &paths.home,
+        &R2_FETCH,
+        &ring_keys,
+        channel,
+        paths.target,
+        base.as_deref().and_then(build_commit),
+        ring_now,
+        &mut || {
+            bundle_tick::daemon_probe(
+                &installed,
+                &bundle_state,
+                cmux_signed_envelope::patch_bundle::HEALTH_BOUND,
+            )
+        },
+    )
+    .await;
+    if !json_out && let Some(line) = bundle.line() {
+        eprintln!("acpmux: {line}");
+    }
     let controller =
         Controller::configured().map(|url| Controller { url, fetch: &CONTROLLER_FETCH });
     let prepared = match prepare(&paths, &R2_FETCH, controller.as_ref(), channel).await {
@@ -1075,6 +1145,14 @@ pub(crate) async fn self_update(
             }
             refuse(run, &why);
             print_rd(&rd, json_out);
+            crate::update_inventory::record_in(
+                &paths.home,
+                json!({
+                    "channel": channel, "commit": commit, "source": picked.source.name(),
+                    "skipped": "rolledBack", "message": why, "build": installed_build(&paths.installed),
+                    "prevBuild": installed_build(&prev_of(&paths.installed)),
+                }),
+            );
             return skipped(channel, "rolledBack", &why, Some(&picked), json_out);
         }
         Prepared::Ready(plan) => plan,
@@ -1086,7 +1164,17 @@ pub(crate) async fn self_update(
         refuse(run, &why);
         bail!("fast-patch refused: {why}");
     }
-    let up = apply(&LocalRemote, &plan, paths.target, now);
+    let mut up = apply(&LocalRemote, &plan, paths.target, now || plan.revoked_installed.is_some());
+    crate::update_inventory::record_in(
+        &paths.home,
+        inventory_run(channel, &plan, &up, &paths.installed),
+    );
+    // An update that restarted the daemon installed the timer with the
+    // restart (`linux_restart`); one that did not (`current`, `busy`) checks
+    // for it here, still under the plan's lease.
+    if !up.outcome.failed() && up.outcome != Outcome::Updated {
+        up.auto_update_off = ensure_timer(&plan.lease.fence(&LocalRemote));
+    }
     let tui = refresh_tui(&paths, &R2_FETCH, &plan, &up).await;
     let name = crate::hand::pair::hostname();
     let fast_patch_line = run.map(|run| {
@@ -1112,12 +1200,19 @@ pub(crate) async fn self_update(
             "updated": [up.to_json(&name, LocalRemote.host())],
             "cmuxRd": plan.rd.json(),
             "cmuxTui": tui.json(),
+            "configRing": ring.json(channel),
+            "patchBundle": bundle.json(),
         }));
     } else {
         if up.outcome.failed() {
             eprintln!("{name} (local): {}", up.line());
         } else {
             println!("{name} (local): {}", up.line());
+        }
+        if up.outcome != Outcome::Updated
+            && let Some(why) = &up.auto_update_off
+        {
+            eprintln!("{name} (local): auto-update off: {why}");
         }
         print_rd(&plan.rd, false);
         if let Some(line) = tui.line() {
@@ -1129,6 +1224,64 @@ pub(crate) async fn self_update(
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The build a binary on disk carries, when it can be read.
+fn installed_build(path: &Path) -> Option<String> {
+    std::fs::read(path).ok().as_deref().and_then(embedded_build)
+}
+
+/// `acpmux.prev` beside `installed`: the build an update replaced, kept for its rollback.
+fn prev_of(installed: &Path) -> PathBuf {
+    let mut name = installed.file_name().unwrap_or_default().to_os_string();
+    name.push(".prev");
+    installed.with_file_name(name)
+}
+
+/// One run's row in the host's version inventory ([`crate::update_inventory`]).
+pub(super) fn inventory_run(
+    channel: &str,
+    plan: &Plan,
+    up: &PeerUpdate,
+    installed: &Path,
+) -> serde_json::Value {
+    json!({
+        "channel": channel,
+        "commit": plan.commit,
+        "sha256": plan.sha256,
+        "source": plan.picked.source.name(),
+        "outcome": up.outcome.as_str(),
+        "reason": up.reason,
+        "error": up.error,
+        "build": up.build,
+        "prevBuild": installed_build(&prev_of(installed)),
+        "revokedInstalled": plan.revoked_installed,
+    })
+}
+
+/// Installs `acpmux-update.timer` ([`install_script`]) on this host when it
+/// is not running and the daemon runs under `acpmux.service` in a user
+/// manager that lingers: what an update's restart does (`linux_restart`), for
+/// a host whose binary is already the channel's. fs-agent-lane-44 to 47
+/// (2026-11-27) got acpmux and `acpmux.service` from their image, never from
+/// an acpmux restart, so they had no timer; every `host self-update` found
+/// the binary current and installed nothing, and the hosts never followed
+/// the channel by themselves. A running timer costs one `is-active`. Why the
+/// host is left without it, when it is (a unit acpmux did not write, a
+/// failed write); nothing for the opt-out ([`NO_AUTO_UPDATE`]).
+pub(super) fn ensure_timer(remote: &dyn Remote) -> Option<String> {
+    match remote.exec(&timer_script(), None) {
+        Ok(out) => take_auto_update_off(&out.stdout).1,
+        Err(e) => Some(format!("checking acpmux-update.timer failed: {e:#}")),
+    }
+}
+
+/// [`ensure_timer`]'s script.
+fn timer_script() -> String {
+    format!(
+        "if systemctl --user is-active --quiet acpmux-update.timer; then :\nelif systemctl --user show-environment >/dev/null 2>&1 && systemctl --user is-active --quiet acpmux.service && {SYSTEMD_LINGERING}; then\n{}fi\n",
+        install_script()
+    )
 }
 
 /// cmux-rd's line, when there is one to print (`--json` carries it as `cmuxRd`).

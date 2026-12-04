@@ -63,12 +63,6 @@ build-nightly-app, Mark the kept Release DerivedData built (dedicated nightly-ne
 
 cmux-next ships THIRD_PARTY_LICENSES.md for exactly what this nightly bundles: the daemon, app host and Cloud server come from this tree (pin-cmux-tui.sh tree mode), so the notices do too, with exact closures from `cargo tree`. build-nightly-inputs generates them on Linux beside this job; they are taken when generated at this commit, else generated here as before. The Release build copied the committed file; bundle-notices replaces that copy with this tree's. The sign job verifies the bundle against scripts/cmux-next/notices/bundle-map.json. The dedicated builder's next build may build on this DerivedData only after this one finished (nightly_build_state.py); a build that failed or was cancelled leaves it unmarked, so the next one starts clean.
 
-## note-11
-
-pick-nightly-sign-runner, owned:
-
-An owned label (glaeda-...) or empty: the verify jobs then take the nightly build runner. They read it only while `attempt` is the run's own attempt (a re-run of failed jobs that keeps this job takes `alternate`). Outside attempt 1 of a push (the rescue's workflow_run watch) it stands only once the owned-pool-watch marker is uploaded, as pick-nightly-build-runner's does. The all-nightly reservation is the first owned choice for the secret-free verify and DMG-image jobs. It is deliberately an exact capability check: an unset, stale or foreign value falls through to the normal owned picker. Release-pool signing jobs consume sign_owned instead and keep their existing keychain and claim contract.
-
 ## note-12
 
 sign-release-notes (the job):
@@ -182,7 +176,7 @@ The nightly-next loop's retry (Leo, 2026-11-06: one nightly at a time, the newes
 
 keep-published-dsyms:
 
-A published nightly-next build's dSYMs, kept on R2. Nothing needs it and it continues on error, so it never delays a publication. The dSYMs come from the run that compiled the published binary (its build number is that run's id and attempt). A rerun repairs a missing object; an existing one (exit 75 from --write-once) counts as kept. A loop run keeps it in the run that published, as the GitHub release. It takes the trusted signing runner (the whole Mac, after the signing is done), never GitHub-hosted Ubuntu, whose queue (39 min for the oldest job on 2026-11-08) held the next push run for as long.
+A published nightly-next build's dSYMs, kept on R2. Nothing needs it and it continues on error, so it never delays a publication. The dSYMs come from the run that compiled the published binary (its build number is that run's id and attempt). A rerun repairs a missing object; an existing one (exit 75 from --write-once) counts as kept. A loop run keeps it in the run that published, as the GitHub release. It runs on the dedicated one-job nightly JIT VM, so artifact download and R2 upload do not claim or occupy the signing Mac.
 
 ## note-26
 
@@ -330,17 +324,6 @@ before transfer does not hide anything from it, and it covers what
 build-nightly-app adds after the compile (cmux-symbols.bin). The password-reader proof reads symbols with nm, which the
 strip removes, so it stays right after the compile in build-nightly-app.
 
-## note-41
-
-Above `- name: Pick a drained owned Mac for the signing jobs` in `.github/workflows/nightly.yml`.
-
-Leo, 2026-10-28: the release signing jobs may run on owned Macs ("we can just read the code"). A mini
-that runs no job now is offered, pinned by its runner label, else an idle nightly slot on the least busy
-mini, which glaeda drains for the job (no new job starts there while it waits, 3600 s at most, then the
-Blacksmith twin signs); glaeda gives a signing job the whole mini (the exclusive class) and the job's
-first step checks that claim (scripts/ci/signing-runner-claim.sh).
-Off unless vars.CI_SIGN_OWNED is 1; any failure leaves it empty and the signing jobs take Blacksmith.
-
 ## note-42
 
 Above `runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_N` in `.github/workflows/nightly.yml`.
@@ -482,7 +465,24 @@ paths, and nothing read it before a publish: a tree whose shelf was red could st
 A red shelf no longer holds a publish (Leo, 2026-11-25: "we need to make sure we can just have stuff be ok"): a
 NIGHTLY blocks on four things (compiles, signed and notarized, launch smoke, update from the previous NIGHTLY).
 `report-nightly-shelf-red` opens or updates "NIGHTLY App Store shelf is red". Webview checks: stale part unless
-`NIGHTLY_COMPONENT_GATES=block`. Route: resolve-nightly-cmux-tui-client's `cmux-linux` (no secret, no Mac).
+`NIGHTLY_COMPONENT_GATES=block`.
+
+Route: the nightly's reserved Linux label `cmux-gcp-nightly-x64` on every attempt (no secret, no Mac; a fork takes
+GitHub-hosted Ubuntu). It was `cmux-linux`, which the owned elastic hosts (ovh-N-el-wK, hetzner-N-el-wK) also serve,
+each slot under a cgroup `memory.max` of 8 GiB. The shelf's cold build has one rustc bigger than that: measured with
+a RUSTC_WRAPPER in cmux run 47004098296 (rustc 1.95, `CARGO_BUILD_JOBS=1`), the acpmux lib peaks at 12.9 GiB with
+debug 0 and 14.0 GiB with line tables, and the same rebuild under `MemoryMax=8G` was killed in acpmux. So no job
+count saves it there: the nightly-next shelf on ovh-2-el-w11 (job 143853692974, 2026-12-02) died with rustc
+"signal: 9, SIGKILL" in cmux-tui-core and acpmux, while every green nightly shelf that day ran on a 25 GiB pool slot.
+`cmux-gcp-nightly-x64` is served by the GCE pool (25 GiB slots), the one-job 16 vCPU `cmux-gha-runner-ng-` VMs,
+gcp-agent-lane-1 and the 24 GiB ovh-2-N/hetzner-2-N runners, never an elastic slot. This departs from RFD 0021,
+which keeps that label for the essential jobs' first attempts (the test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS
+route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` can land on an elastic slot and die
+(test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS). app-store-shelf.yml keeps `cmux-linux`. Undo it once elastic
+slots get about 24 GiB, as every green shelf had: the pool's job-start hook gives a slot one cargo job per 3 GiB
+(cmuxterm-hq linux-runner-pool pool.sh, `cmux-cargo-jobs:`), so a 16 GiB slot runs 5 rustcs at once, and in job
+143853692974 acpmux (12.9 GiB) and cmux-tui-core (7.9 GiB) were compiling together. 16 GiB holds only with
+`CARGO_BUILD_JOBS=1`.
 
 ## note-54
 

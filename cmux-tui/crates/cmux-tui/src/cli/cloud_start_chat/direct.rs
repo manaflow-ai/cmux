@@ -36,6 +36,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use cmux_cloud_start_core::create_flow;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{GUEST_PRELUDE, GlobalArgs, Ran, Runner, link_wait};
@@ -110,7 +112,7 @@ impl Row {
 pub(super) trait Cloud {
     fn list(&mut self) -> Result<Vec<Row>, Value>;
     fn get(&mut self, machine: &str) -> Result<Row, Value>;
-    fn create(&mut self, name: &str, key: &str) -> Result<Row, Value>;
+    fn create(&mut self, name: &str, key: &str, provider: Option<&str>) -> Result<Row, Value>;
     fn start(&mut self, machine: &str, key: &str) -> Result<Row, Value>;
     fn pause(&mut self, machine: &str, key: &str) -> Result<Row, Value>;
     /// Deleted, or already gone.
@@ -141,6 +143,10 @@ pub(super) trait Cloud {
 
 /// How long a start waits for its machine to run with a host.
 const RUNNING_BUDGET: Duration = Duration::from_secs(300);
+/// The first read of a starting machine comes this soon, then each pause doubles up to [`RUNNING_POLL`]. A resume
+/// can answer in about a second and a create in about 4 s, so a flat 2 s poll left most of a fast start waiting on
+/// the poll, not the machine.
+const RUNNING_POLL_FIRST: Duration = Duration::from_millis(250);
 const RUNNING_POLL: Duration = Duration::from_secs(2);
 /// `cloud exec`'s own bound on the machine when the step names none.
 const EXEC_TIMEOUT_MS: u64 = 120_000;
@@ -194,6 +200,35 @@ fn flag<'w>(args: &'w [String], name: &str) -> Option<&'w str> {
 }
 
 impl DirectRunner<'_> {
+    fn new_machine(&mut self, args: &[String]) -> Ran {
+        let Some(name) = flag(args, "--name").filter(|name| !name.trim().is_empty()) else {
+            return refused(error("usage.invalid", "cloud new-machine needs --name"));
+        };
+        if flag(args, "--environment").is_some() {
+            return refused(error(
+                "cloud.provider.unsupported",
+                "the direct create route does not support a Cloud environment",
+            ));
+        }
+        let provider = flag(args, "--provider");
+        if provider.is_some_and(|provider| !matches!(provider, "gcp" | "freestyle" | "own-host")) {
+            return refused(error(
+                "usage.invalid",
+                "the provider must be gcp, freestyle or own-host",
+            ));
+        }
+        let key = self.cloud.new_key();
+        match self.cloud.create(name, &key, provider) {
+            Ok(row) => answered(json!({
+                "machine_id": row.id,
+                "machine_name": row.name,
+                "status": row.status,
+                "route": "direct",
+            })),
+            Err(error) => refused(error),
+        }
+    }
+
     fn list_machines(&mut self) -> Ran {
         match self.cloud.list() {
             Ok(rows) => answered(json!({
@@ -286,6 +321,7 @@ impl DirectRunner<'_> {
                 .or_else(|| target.strip_prefix("vm:"))
                 .unwrap_or(target);
             let row = self.cloud.get(id)?;
+            verify_existing_provider(&row, flag(args, "--provider"))?;
             let origin = row.reused(now);
             (row, origin)
         } else if let Some(name) = flag(args, "--name") {
@@ -293,12 +329,13 @@ impl DirectRunner<'_> {
                 self.cloud.list()?.into_iter().find(|row| row.name.as_deref() == Some(name));
             match found {
                 Some(row) => {
+                    verify_existing_provider(&row, flag(args, "--provider"))?;
                     let origin = row.reused(now);
                     (row, origin)
                 }
                 None => {
                     let key = self.cloud.new_key();
-                    let row = self.cloud.create(name, &key)?;
+                    let row = self.cloud.create(name, &key, flag(args, "--provider"))?;
                     let origin =
                         self.cloud.last_create().unwrap_or_else(|| json!({"from": "unknown"}));
                     (row, origin)
@@ -313,6 +350,7 @@ impl DirectRunner<'_> {
     fn running(&mut self, mut row: Row) -> Result<Row, Value> {
         let began = self.inner.now();
         let start_key = self.cloud.new_key();
+        let mut poll = RUNNING_POLL_FIRST;
         loop {
             match row.status.as_str() {
                 "running" if row.host.is_some() => return Ok(row),
@@ -345,7 +383,8 @@ impl DirectRunner<'_> {
                     "details": {"machine_id": row.id},
                 }));
             }
-            self.inner.pause(RUNNING_POLL);
+            self.inner.pause(poll);
+            poll = (poll * 2).min(RUNNING_POLL);
             row = self.cloud.get(&row.id)?;
         }
     }
@@ -403,6 +442,22 @@ impl DirectRunner<'_> {
     }
 }
 
+/// The current machine catalog has no provider identity. An explicit choice may make a new
+/// machine, but must not silently reuse a named/targeted machine whose provider is unknown.
+/// A retry pinned to a machine it created omits the create-only provider choice.
+fn verify_existing_provider(row: &Row, provider: Option<&str>) -> Result<(), Value> {
+    let Some(provider) = provider else { return Ok(()) };
+    Err(json!({
+        "code": "cloud.provider.unverified",
+        "message": format!(
+            "cannot verify that existing machine {} uses {provider}; use a new machine name for an explicit provider",
+            row.id,
+        ),
+        "retryable": false,
+        "details": {"machine_id": row.id, "provider": provider},
+    }))
+}
+
 fn at<'v>(value: &'v Value, key: &str) -> &'v str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
@@ -442,6 +497,7 @@ impl Runner for DirectRunner<'_> {
     fn cmux(&mut self, args: &[String]) -> Ran {
         match (args.first().map(String::as_str), args.get(1).map(String::as_str)) {
             (Some("cloud"), Some("list-machines")) => self.list_machines(),
+            (Some("cloud"), Some("new-machine")) => self.new_machine(args),
             (Some("cloud"), Some("start-session")) => self.start_session(args),
             (Some("cloud"), Some("exec")) => self.cloud_exec(args),
             (Some("cloud"), Some("pause-machine")) => self.pause_machine(args),
@@ -455,8 +511,8 @@ impl Runner for DirectRunner<'_> {
             (
                 Some("cloud"),
                 Some(
-                    "list-machines" | "start-session" | "exec" | "pause-machine" | "resume-machine"
-                    | "kill-machine",
+                    "list-machines" | "new-machine" | "start-session" | "exec" | "pause-machine"
+                    | "resume-machine" | "kill-machine",
                 ),
             ) => self.cmux(args),
             _ => self.inner.cmux_by(args, until),
@@ -476,6 +532,9 @@ impl Runner for DirectRunner<'_> {
     }
     fn stage(&mut self, name: &str) {
         self.inner.stage(name);
+    }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.inner.step_begins(step, at_ms);
     }
     /// No app answers on this route.
     fn app(&mut self, _: &str, _: Value, _: Duration) -> Option<Result<Value, Value>> {
@@ -497,8 +556,8 @@ impl Runner for DirectRunner<'_> {
         &mut self,
         _socket: &str,
         _surface: u64,
-        _prompt_id: &str,
-        _text: &str,
+        _settings: &[link_wait::Setting],
+        _prompt: Option<(&str, &str)>,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
         Err(link_wait::SendFailure::NotSent("no app link on the direct route".into()))
@@ -582,9 +641,38 @@ impl cmux_cloud_wire::Op for CreateWhole {
     const RISK: &'static str = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::RISK;
     const PRINCIPALS: &'static [cmux_cloud_wire::WirePrincipal] =
         <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::PRINCIPALS;
-    type Params = cmux_cloud_wire::CloudMachineCreateParams;
+    type Params = DirectCreateParams;
     type Result = Value;
     type Error = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::Error;
+}
+
+/// cloud.machine.place read whole: create's params and answer, with the server choosing the machine
+/// (cmux-platform ChatPlacement.ts). [`CreateWhole`] is its fallback on an API without it.
+struct PlaceWhole;
+
+impl cmux_cloud_wire::Op for PlaceWhole {
+    const NAME: &'static str = cmux_cloud_start_core::create_flow::PLACE_OP;
+    const CLASS: cmux_cloud_wire::WireClass = <CreateWhole as cmux_cloud_wire::Op>::CLASS;
+    const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency =
+        <CreateWhole as cmux_cloud_wire::Op>::IDEMPOTENCY;
+    const OWNER: &'static str = <CreateWhole as cmux_cloud_wire::Op>::OWNER;
+    const RISK: &'static str = <CreateWhole as cmux_cloud_wire::Op>::RISK;
+    const PRINCIPALS: &'static [cmux_cloud_wire::WirePrincipal] =
+        <CreateWhole as cmux_cloud_wire::Op>::PRINCIPALS;
+    type Params = DirectCreateParams;
+    type Result = Value;
+    type Error = <CreateWhole as cmux_cloud_wire::Op>::Error;
+}
+
+/// The generated catalog predates the provider extension. Keep the wire shape local until the
+/// catalog is regenerated; serde preserves the backend's optional field without changing the
+/// shared generated protocol types.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct DirectCreateParams {
+    #[serde(flatten)]
+    pub(super) machine: cmux_cloud_wire::CloudMachineCreateParams,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) provider: Option<String>,
 }
 
 fn row_of(machine: cmux_cloud_wire::CloudMachine) -> Row {
@@ -705,22 +793,37 @@ impl Cloud for Api {
             .map(row_of)
     }
 
-    fn create(&mut self, name: &str, key: &str) -> Result<Row, Value> {
+    fn create(&mut self, name: &str, key: &str, provider: Option<&str>) -> Result<Row, Value> {
         use cmux_cloud_wire::{CloudMachineCreateParams, CloudMachineSize};
         let (cpu, memory_mb, disk_mb) = super::super::cloud_journey::start_size_from_env();
-        let params = CloudMachineCreateParams {
-            name: Some(name.to_owned()),
-            size: CloudMachineSize {
-                cpu: Some(cpu),
-                memory_mb: Some(memory_mb),
-                disk_mb: Some(disk_mb),
+        let params = DirectCreateParams {
+            machine: CloudMachineCreateParams {
+                name: Some(name.to_owned()),
+                size: CloudMachineSize {
+                    cpu: Some(cpu),
+                    memory_mb: Some(memory_mb),
+                    disk_mb: Some(disk_mb),
+                },
+                image: None,
+                from_snapshot: None,
+                origin: None,
+                ttl_seconds: None,
             },
-            image: None,
-            from_snapshot: None,
-            origin: None,
-            ttl_seconds: None,
+            provider: provider.map(str::to_owned),
         };
-        let whole = self.call::<CreateWhole>(params, Some(key))?;
+        let whole = match self.call::<PlaceWhole>(params.clone(), Some(key)) {
+            Err(refused)
+                if create_flow::fallback_op(
+                    create_flow::PLACE_OP,
+                    refused.get("code").and_then(Value::as_str).unwrap_or_default(),
+                    refused.get("message").and_then(Value::as_str).unwrap_or_default(),
+                )
+                .is_some() =>
+            {
+                self.call::<CreateWhole>(params, Some(&create_flow::fallback_key(key)))?
+            }
+            answer => answer?,
+        };
         self.last_create = Some(spare_origin(&whole));
         let machine = whole.get("machine").cloned().unwrap_or(Value::Null);
         serde_json::from_value::<cmux_cloud_wire::CloudMachine>(machine).map(row_of).map_err(|e| {
@@ -796,14 +899,17 @@ impl Cloud for Api {
                 command,
                 timeout_ms,
             )),
-            _ => self.runtime.block_on(super::super::cloud_client_session::exec_route(
-                &self.exec_client,
-                &self.scope,
-                &self.credential,
-                &handle,
-                command,
-                timeout_ms,
-            )),
+            _ => self
+                .runtime
+                .block_on(super::super::cloud_client_session::exec_route(
+                    &self.exec_client,
+                    &self.scope,
+                    &self.credential,
+                    &handle,
+                    command,
+                    timeout_ms,
+                ))
+                .map_err(String::from),
         }
         .map_err(fail)?;
         let token = session.map(|s| s.token.as_str()).unwrap_or("");
@@ -823,15 +929,17 @@ impl Cloud for Api {
     }
 
     fn launch_credential(&self, agent: &str) -> Option<(String, String)> {
-        let name = match agent {
-            "claude" => "CLAUDE_CODE_OAUTH_TOKEN",
+        let names: &[&str] = match agent {
+            "claude" => &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
             _ => return None,
         };
-        std::env::var(name)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .map(|v| (name.to_owned(), v))
+        names.iter().find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .map(|v| ((*name).to_owned(), v))
+        })
     }
 }
 
@@ -883,5 +991,37 @@ pub(super) fn on_route(
             Ok(mut api) => body(&mut DirectRunner { inner: runner, cloud: &mut api }),
             Err(error) => super::Outcome::Failed { error, exit: 2 },
         },
+    }
+}
+
+/// What a no-app Cloud chat's sign-in failure adds to the agent's own words: a `--cloud-token-file`
+/// (`CMUX_CLOUD_ACCESS_TOKEN`) start has no Mac to send the person's model connection, so the
+/// chat's Claude runs on the Cloud model route alone, which an account with no Claude gateway
+/// does not have. `None` when the failure is not a sign-in one or a login was passed.
+pub(super) fn no_login_hint(message: &str) -> Option<String> {
+    let m = message.to_lowercase();
+    if !(m.contains("not logged in") || m.contains("/login") || m.contains("signed_out")) {
+        return None;
+    }
+    let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
+    if !set("CMUX_CLOUD_ACCESS_TOKEN") || set("CLAUDE_CODE_OAUTH_TOKEN") || set("ANTHROPIC_API_KEY")
+    {
+        return None;
+    }
+    Some(
+        "This chat started with a Cloud token and no cmux app, so no Claude login went with it: \
+         the machine's Claude uses the Cloud model route, and this account has none. Export \
+         CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) or ANTHROPIC_API_KEY in this command's \
+         environment (it goes to the chat's agent only, never to disk), or set up the team's model \
+         gateway with `cmux inference setup`."
+            .to_owned(),
+    )
+}
+
+/// `message` with [`no_login_hint`] after it when it applies.
+pub(super) fn with_login_hint(message: String) -> String {
+    match no_login_hint(&message) {
+        Some(hint) => format!("{message} {hint}"),
+        None => message,
     }
 }

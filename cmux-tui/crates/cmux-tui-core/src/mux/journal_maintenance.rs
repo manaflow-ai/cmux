@@ -371,7 +371,7 @@ impl Mux {
     pub(super) fn journal_maintenance_paused(&self) -> bool {
         self.shutting_down.load(Ordering::Acquire)
             || self.journal_retention.teardown_active()
-            || self.control_clients.daemon_handoff_in_progress()
+            || self.clients.daemon_handoff_in_progress()
     }
 
     /// One tick; [`TickOutcome::Settled`] only when nothing is left: the

@@ -21,18 +21,7 @@ private final class LiveStub: TerminalSession {
         let live = LiveStub()
         for mock in [false, true] {
             let chosen = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, macName: "Studio", programName: "zsh")
-            // The live session itself, or (projection, the default on iOS)
-            // the phone's projection of it: never the mock.
-            #expect(chosen.underlyingSession === live)
-            #if os(iOS)
-            if TerminalProjectingSession.isEnabled(for: live.programName) {
-                #expect(chosen is TerminalProjectingSession)
-            } else {
-                #expect(chosen === live)
-            }
-            #else
             #expect(chosen === live)
-            #endif
         }
     }
 
@@ -41,7 +30,7 @@ private final class LiveStub: TerminalSession {
         #expect(chosen is PendingTerminalSession)
         #expect(!(chosen is MockTerminalSession))
         #expect(chosen.connectionState == .connecting(mac: "Aziz's Mac Studio"))
-        #expect(chosen.connectionState.quietLine == "Connecting to Aziz's Mac Studio…")
+        #expect(chosen.connectionState.label == "Connecting to Aziz's Mac Studio…")
         #expect(chosen.programName == "zsh")
     }
 
@@ -112,7 +101,7 @@ private final class LiveStub: TerminalSession {
         session.send(Data("ls\r".utf8))
         session.resize(columns: 80, rows: 24)
         #expect(events == [.connection(.connecting(mac: nil))])
-        #expect(session.connectionState.quietLine == "Connecting to your Mac…")
+        #expect(session.connectionState.label == "Connecting…")
     }
 }
 
@@ -125,7 +114,7 @@ private final class LiveStub: TerminalSession {
         // Bytes from the Mac mean attached, even without a `.connection` event.
         #expect(connecting.applying(.output(Data("$ ".utf8))) == .attached)
         #expect(TerminalConnectionState.attached.applying(.connection(.reattaching(mac: "mini"))) == .reattaching(mac: "mini"))
-        #expect(TerminalConnectionState.reattaching(mac: "mini").quietLine == "Reconnecting to mini…")
-        #expect(TerminalConnectionState.attached.quietLine == nil)
+        #expect(TerminalConnectionState.reattaching(mac: "mini").label == "Reattaching…")
+        #expect(TerminalConnectionState.attached.label == nil)
     }
 }

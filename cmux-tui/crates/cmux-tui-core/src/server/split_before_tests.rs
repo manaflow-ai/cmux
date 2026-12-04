@@ -6,6 +6,7 @@
 //! swap. A keyed retry replays it.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const PANE_ID: &str = "pane_0123456789abcdef0123456789abcdef";
 const TAB_ID: &str = "tab_0123456789abcdef0123456789abcdef";

@@ -270,7 +270,7 @@ pub(crate) fn kitty_graphics_limits_within(
 }
 
 pub(crate) fn input_request_is_supported(selected_version: u16, request_id: u64) -> bool {
-    request_id == 0 || selected_version >= PROTOCOL_VERSION
+    request_id == 0 || selected_version >= INPUT_ACK_PROTOCOL_VERSION
 }
 
 pub(crate) fn persist_and_claim_host_exit_after_drain(
@@ -909,10 +909,11 @@ pub(crate) fn snapshot_cwd(
     // belongs to this host. Use only the authenticated spawn fallback.
     let _ = term;
     let path = spawn_cwd.and_then(crate::platform::spawn_cwd_to_local_path)?;
-    // Only the negotiated current protocol understands authenticated
-    // provenance markers. Treat legacy and unknown values as legacy wire
-    // format so peers never receive a marker they cannot decode.
-    if protocol_version != PROTOCOL_VERSION {
+    // Authenticated provenance markers arrived with
+    // SPAWN_CWD_MARKER_PROTOCOL_VERSION and every version this build knows
+    // keeps them. Older and unknown versions get the legacy wire format, so
+    // a peer never receives a marker it cannot decode.
+    if !(SPAWN_CWD_MARKER_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol_version) {
         return Some(path.to_string_lossy().into_owned());
     }
     Some(format!(

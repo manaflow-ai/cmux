@@ -300,7 +300,12 @@ fn stress_bench_chat_index_scale() {
         eprintln!("skipped: set CMUX_STRESS=1 or name stress_bench in the filter");
         return;
     }
-    for chats in [100, 5_000, 20_000, 100_000] {
+    // CMUX_STRESS_CHATS=20000,100000 runs those sizes only (an A/B of two builds, back to back).
+    let sizes: Vec<usize> = std::env::var("CMUX_STRESS_CHATS")
+        .ok()
+        .map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect())
+        .unwrap_or_else(|| vec![100, 5_000, 20_000, 100_000]);
+    for chats in sizes {
         let home = tempfile::tempdir().unwrap();
         let build = Instant::now();
         let corpus = Corpus::build(home.path(), chats);
@@ -564,4 +569,161 @@ fn kept_reads_follow_a_sidecar_title_a_session_index_name_and_an_old_cache() {
     assert_eq!(title(&loaded, &claude_id(1)).as_deref(), Some("Renamed ✓"));
     #[cfg(target_os = "linux")]
     assert!(bytes_read(|| assert!(loaded.rescan_all().is_empty())) < 16 * 1024);
+}
+
+/// Nanoseconds this thread has run on a CPU (`/proc/thread-self/schedstat`'s first field): time
+/// another process or a slow disk takes does not count, so a budget on it holds on any runner.
+#[cfg(target_os = "linux")]
+fn thread_cpu_ns() -> u64 {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+    stat.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+/// The fewest CPU milliseconds `work` took on this thread over `runs` runs.
+#[cfg(target_os = "linux")]
+fn best_cpu_ms(runs: usize, mut work: impl FnMut()) -> f64 {
+    (0..runs)
+        .map(|_| {
+            let before = thread_cpu_ns();
+            work();
+            (thread_cpu_ns() - before) as f64 / 1e6
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The scale this index meets (RFD 0225 gap 4; cmux docs/benches/coverage-map.md row 5): the
+/// largest real user's 10,789 chats, one of them a 100,000-row, 1 GB transcript. Every budget is
+/// counted (bytes read, bytes held, rows) or the best of a few runs of thread CPU time against the
+/// same work at a tenth of the chats, so it fails a regression on any Linux runner and never on a
+/// slow one. `cmux-chat-index-bench.yml` runs it on each pull request that touches this crate, in
+/// about 20 s; a debug build skips it (its 1 GB scan is minutes there):
+/// `cargo test --release -p cmux-chat-index --test scale_stress -- --exact at_scale_budgets`.
+#[cfg(target_os = "linux")]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release only: cargo test --release -p cmux-chat-index --test scale_stress (cmux-chat-index-bench.yml)"
+)]
+#[test]
+fn at_scale_budgets() {
+    const CHATS: usize = 10_789;
+    const BIG_ROWS: usize = 100_000;
+    // One row of the big chat: about 10.7 KB, so 100,000 rows are a little over 1 GB.
+    const BIG_ROW_TEXT: usize = 10_500;
+    let started = Instant::now();
+
+    // A rescan with nothing changed: a stat per chat and no read, so its CPU per chat at 10,789
+    // chats stays within 5x of that at 1,078. Both corpora stay built and are timed in turns, best
+    // of 5 each, so a cache or a neighbour warms both alike. Kernel time is in it (a stat is mostly
+    // kernel): runs on one machine put the ratio at 1.1-3.3x; a rescan that reads each transcript
+    // again, or does per-chat work for every chat (n squared), is 10x or more.
+    let build = |chats: usize| {
+        let home = tempfile::tempdir().unwrap();
+        let corpus = Corpus::build(home.path(), chats);
+        let mut index = ChatIndex::new(corpus.roots());
+        index.rescan_all();
+        assert_eq!(index.len(), chats);
+        (home, corpus, index)
+    };
+    let (_small_home, _, mut small) = build(CHATS / 10);
+    let (home, corpus, mut index) = build(CHATS);
+    eprintln!(
+        "{CHATS} and {} chats built and scanned: {:.1} s",
+        CHATS / 10,
+        started.elapsed().as_secs_f64()
+    );
+    let warm_bytes = bytes_read(|| assert!(index.rescan_all().is_empty()));
+    let (mut small_ms, mut big_ms) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..5 {
+        small_ms = small_ms.min(best_cpu_ms(1, || assert!(small.rescan_all().is_empty())));
+        big_ms = big_ms.min(best_cpu_ms(1, || assert!(index.rescan_all().is_empty())));
+    }
+    let (small_ms, big_ms) = (small_ms / (CHATS / 10) as f64, big_ms / CHATS as f64);
+    eprintln!(
+        "warm rescan: {:.1} us/chat at {} chats, {:.1} us/chat at {CHATS}, {warm_bytes} bytes read",
+        small_ms * 1e3,
+        CHATS / 10,
+        big_ms * 1e3
+    );
+    assert!(
+        warm_bytes <= 16 * 1024,
+        "a rescan with nothing changed read {warm_bytes} bytes at {CHATS} chats: it must stat \
+         unchanged transcripts, not read them"
+    );
+    assert!(
+        big_ms <= small_ms * 5.0 + 0.002,
+        "a rescan with nothing changed took {:.1} us CPU per chat at {CHATS} chats, {:.1} at {}: \
+         its cost per chat grows with the corpus",
+        big_ms * 1e3,
+        small_ms * 1e3,
+        CHATS / 10
+    );
+    drop(small);
+
+    // The first page All chats reads: the page, not the corpus.
+    let page_ms = best_cpu_ms(20, || assert_eq!(first_page(&index).len(), PAGE));
+    eprintln!("first page: {page_ms:.3} ms CPU at {CHATS} chats");
+    assert!(page_ms <= 2.0, "the first page of {PAGE} took {page_ms:.3} ms CPU at {CHATS} chats");
+
+    // The big chat: 100,000 rows, a little over 1 GB, written as Claude Code writes one.
+    let big = 9_999_999;
+    let big_file = claude_file(&corpus.projects, big);
+    {
+        let mut out =
+            std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&big_file).unwrap());
+        let prompt = claude_line(big, "user", "the one big chat ✓");
+        let answer = claude_line(big, "assistant", &"z".repeat(BIG_ROW_TEXT));
+        writeln!(out, "{prompt}").unwrap();
+        for row in 1..BIG_ROWS {
+            // A prompt every 1,000 rows, as a long agent turn runs: the rest are answers.
+            writeln!(out, "{}", if row % 1_000 == 0 { &prompt } else { &answer }).unwrap();
+        }
+        out.flush().unwrap();
+    }
+    let big_len = std::fs::metadata(&big_file).unwrap().len();
+    eprintln!("corpus and 1 GB chat written: {:.1} s", started.elapsed().as_secs_f64());
+    assert!(big_len > 1_000_000_000, "the big chat is {big_len} bytes");
+
+    // Its first read counts every row but holds a bounded window, never the file.
+    let (first_read, first_heap) = thread_peak_bytes(|| {
+        bytes_read(|| assert_eq!(index.paths_changed(std::slice::from_ref(&big_file)).len(), 1))
+    });
+    let row = |index: &ChatIndex| {
+        index.newest_first().find(|row| row.entry.session_id == claude_id(big)).unwrap().clone()
+    };
+    assert_eq!(row(&index).entry.message_count, Some(BIG_ROWS as u64));
+    assert_eq!(row(&index).entry.title.as_deref(), Some("the one big chat ✓"));
+    eprintln!("first read done: {:.1} s", started.elapsed().as_secs_f64());
+    eprintln!("1 GB chat, first read: {first_read} bytes read, {first_heap} bytes held at most");
+    assert!(
+        first_heap <= 32 << 20,
+        "the first read of a {big_len}-byte chat held {first_heap} bytes: it must stream the file"
+    );
+
+    // One row appended to it: the new bytes and the fixed head and tail windows, not the file.
+    let mut f = std::fs::OpenOptions::new().append(true).open(&big_file).unwrap();
+    writeln!(f, "{}", claude_line(big, "user", "one more")).unwrap();
+    drop(f);
+    let append_read = bytes_read(|| {
+        assert_eq!(index.paths_changed(std::slice::from_ref(&big_file)).len(), 1);
+    });
+    assert_eq!(row(&index).entry.message_count, Some(BIG_ROWS as u64 + 1));
+    eprintln!("1 GB chat, one row appended: {append_read} bytes read");
+    assert!(
+        append_read <= 1 << 20,
+        "one row appended to a {big_len}-byte chat read {append_read} bytes: an append must read \
+         the new bytes and fixed windows, not the transcript"
+    );
+
+    // The daemon's start: its saved cache, then a rescan that reads nothing, the big chat too.
+    let cache = home.path().join("chat-index.json");
+    index.save(&cache).unwrap();
+    let mut loaded = ChatIndex::load(&cache, corpus.roots());
+    assert_eq!(loaded.len(), CHATS + 1);
+    let start_read = bytes_read(|| assert!(loaded.rescan_all().is_empty()));
+    eprintln!("start from the cache: {start_read} bytes read");
+    assert!(
+        start_read <= 16 * 1024,
+        "the rescan after loading the cache read {start_read} bytes with nothing changed"
+    );
+    eprintln!("at_scale_budgets: {:.1} s", started.elapsed().as_secs_f64());
 }

@@ -7,6 +7,7 @@ fn caller(client: &str, pid: u32) -> Caller {
         pid: Some(pid),
         session: Some("s-1".to_owned()),
         proven: true,
+        host: None,
     }
 }
 
@@ -99,4 +100,139 @@ fn params_pick_the_window_and_top() {
     assert_eq!(report["windowSecs"], 120);
     assert_eq!(report["callers"][0]["requests"], 1);
     assert_eq!(stats.report(&json!({}))["windowSecs"], 60);
+}
+
+/// `cargo test -p acpmux --release caller_stats_hasher_bench -- --ignored --nocapture`: the entry
+/// map's lookup cost per request, std `RandomState` (SipHash) against `FxHasher`, same keys.
+#[test]
+#[ignore = "bench"]
+fn caller_stats_hasher_bench() {
+    use std::hash::BuildHasher;
+    use std::time::Instant;
+
+    fn run<S: BuildHasher + Default>(callers: &[Caller], methods: &[String], n: usize) -> f64 {
+        let mut map: HashMap<(Caller, String), u64, S> = HashMap::default();
+        for c in callers {
+            for m in methods {
+                map.insert((c.clone(), m.clone()), 0);
+            }
+        }
+        let start = Instant::now();
+        let mut hit = 0u64;
+        for i in 0..n {
+            let key = (callers[i % callers.len()].clone(), methods[i % methods.len()].clone());
+            if let Some(v) = map.get_mut(&key) {
+                *v += 1;
+                hit += 1;
+            }
+        }
+        std::hint::black_box(hit);
+        start.elapsed().as_nanos() as f64 / n as f64
+    }
+    let scale: usize = std::env::var("BENCH_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let callers: Vec<Caller> = (0..16).map(|i| caller(&format!("client-{i}"), i)).collect();
+    let methods: Vec<String> = (0..16).map(|i| format!("_acpmux/method{i}")).collect();
+    let n = 2_000_000 * scale;
+    for (name, f) in [
+        (
+            "before_siphash",
+            run::<std::collections::hash_map::RandomState>
+                as fn(&[Caller], &[String], usize) -> f64,
+        ),
+        ("after_fxhash", run::<BuildHasherDefault<FxHasher>>),
+    ] {
+        let mut runs: Vec<f64> = (0..5).map(|_| f(&callers, &methods, n)).collect();
+        runs.sort_by(f64::total_cmp);
+        println!("{name}: p50 {:.1} ns/lookup min {:.1} max {:.1}", runs[2], runs[0], runs[4]);
+    }
+}
+
+#[test]
+fn handler_time_is_summed_per_method_with_its_longest_and_sorts_by_busy() {
+    let stats = CallerStats::new();
+    let c = caller("x", 1);
+    for _ in 0..10 {
+        stats.observe_request_at(&c, "cheap", 10, 50);
+        stats.observe_handler_at(
+            &c,
+            "cheap",
+            Duration::from_millis(1),
+            Duration::from_millis(2),
+            50,
+        );
+    }
+    stats.observe_request_at(&c, "slow", 10, 50);
+    stats.observe_handler_at(&c, "slow", Duration::from_millis(40), Duration::from_millis(90), 50);
+    stats.observe_handler_at(&c, "slow", Duration::from_millis(5), Duration::from_millis(7), 50);
+    let by_requests = stats.report_at(59, 60, 10);
+    assert_eq!(by_requests["methods"][0]["method"], "cheap");
+    assert_eq!(by_requests["methods"][0]["busyMs"], 10.0);
+    let by_busy = stats.report_sorted_at(59, 60, 10, true);
+    let slow = &by_busy["methods"][0];
+    assert_eq!(slow["method"], "slow");
+    assert_eq!(slow["busyMs"], 45.0);
+    assert_eq!(slow["wallMs"], 97.0);
+    assert_eq!(slow["maxMs"], 90.0);
+}
+
+#[tokio::test]
+async fn polled_counts_time_inside_polls_not_waits() {
+    let busy = std::sync::atomic::AtomicU64::new(0);
+    polled(
+        async {
+            std::thread::sleep(Duration::from_millis(20));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        },
+        &busy,
+    )
+    .await;
+    let us = busy.load(std::sync::atomic::Ordering::Relaxed);
+    assert!((20_000..45_000).contains(&us), "{us}");
+}
+
+#[tokio::test]
+async fn report_carries_runtime_metrics() {
+    let v = CallerStats::new().report(&json!({}));
+    assert!(v["runtime"]["workers"].as_u64().unwrap() >= 1);
+    assert!(v["runtime"]["aliveTasks"].is_u64());
+    assert!(v["runtime"]["globalQueueDepth"].is_u64());
+}
+
+/// Every peer link names itself `acpmux-peer`; its declared machine keeps each peer on its own
+/// row, so the busiest one is named (fs-agent-lane-28, 11-29: one row for every peer).
+#[test]
+fn each_peer_machine_is_its_own_caller() {
+    let stats = CallerStats::new();
+    let peer = |host: &str| Caller {
+        client: crate::peer::CLIENT_NAME.to_owned(),
+        origin: "peer",
+        pid: None,
+        session: None,
+        proven: false,
+        host: Some(host.to_owned()),
+    };
+    for _ in 0..40 {
+        stats.observe_request_at(&peer("coord-a"), "_acpmux/info", 60, 50);
+        stats.observe_reply_at(&peer("coord-a"), "_acpmux/info", 50_000, 50);
+    }
+    stats.observe_request_at(&peer("lane-b"), "_acpmux/info", 60, 51);
+    let report = stats.report_at(59, 60, 10);
+    let callers = report["callers"].as_array().unwrap();
+    assert_eq!(callers.len(), 2, "{report}");
+    assert_eq!(callers[0]["host"], "coord-a");
+    assert_eq!(callers[0]["requests"], 40);
+    assert_eq!(callers[0]["replyBytes"], 2_000_000);
+    assert_eq!(callers[1]["host"], "lane-b");
+    assert_eq!(callers[1]["requests"], 1);
+}
+
+#[test]
+fn a_declared_peer_machine_is_kept_only_when_plain() {
+    let hello = |name: Value| json!({"_meta": {"acpmux": {PEER_MACHINE_FIELD: name}}});
+    assert_eq!(peer_machine(&hello(json!("fs-agent-lane-4"))).as_deref(), Some("fs-agent-lane-4"));
+    assert_eq!(peer_machine(&hello(json!(""))), None);
+    assert_eq!(peer_machine(&hello(json!("a b\n"))), None);
+    assert_eq!(peer_machine(&hello(json!("x".repeat(65)))), None);
+    assert_eq!(peer_machine(&hello(json!(7))), None);
+    assert_eq!(peer_machine(&json!({})), None);
 }

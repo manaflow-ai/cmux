@@ -331,6 +331,8 @@ struct ComputerUseSetupWindowTests {
         var state: SettingsWindowState = .gone
         var holdReads = false
         var holdFinds = false
+        var running = true
+        func isRunning() -> Bool { running }
         private var waiting: [CheckedContinuation<Void, Never>] = []
 
         func find() async -> SettingsWindowMatch? {
@@ -387,13 +389,14 @@ struct ComputerUseSetupWindowTests {
         await follower.reading?.value
     }
 
-    /// A panel docked to window 7 at ``settingsBounds`` (never shown, so the dock lands at once).
+    /// A panel docked to window 7 at ``settingsBounds`` (on screen once docked, with no other app activated since).
     private func dockedPanel(_ pane: ComputerUsePermissionPane = .screenRecording, list: FakeListReader? = nil,
-                             time: TestTime = TestTime()) async -> (HelperDragPanel, FakeSettingsReader, FakeFollowPace, NSScreen?) {
+                             time: TestTime = TestTime(), onLost: @escaping () -> Void = {})
+        async -> (HelperDragPanel, FakeSettingsReader, FakeFollowPace, NSScreen?) {
         let reader = FakeSettingsReader(), pace = FakeFollowPace()
         let follower = SystemSettingsFollower(reader: reader, pace: pace, list: list, now: { time.now })
         let panel = HelperDragPanel(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"),
-                                    pane: pane, onBack: {}, onDrop: {}, follower: follower)
+                                    pane: pane, onBack: {}, onDrop: {}, onLost: onLost, follower: follower)
         reader.match = SettingsWindowMatch(id: 7, bounds: settingsBounds, pid: 42)
         reader.state = .onScreen(settingsBounds)
         let screen = NSScreen.screens.first
@@ -521,28 +524,130 @@ struct ComputerUseSetupWindowTests {
         #expect(pace.rate == .display)
     }
 
-    @Test func aClosedWindowSendsThePanelToItsFallbackAndTheLookupResumes() async {
-        let (panel, reader, pace, screen) = await dockedPanel()
+    /// cmux#65901: System Settings closed. The panel used to wait at the bottom center of the screen for
+    /// another window, floating over whatever the person went back to; now its help is over.
+    @Test func aClosedWindowEndsThePanel() async {
+        let lost = Log()
+        let (panel, reader, pace, _) = await dockedPanel(onLost: { lost.count += 1 })
         defer { panel.orderOut(nil) }
+        #expect(panel.isVisible, "docked to an on-screen window with System Settings in front: the panel shows")
         reader.state = .gone
         reader.match = nil
-        reader.holdFinds = true
         await tick(panel.follower, pace)
         #expect(panel.follower.windowID == nil)
         #expect(pace.rate == nil, "no reads of a closed window")
-        if let visible = screen?.visibleFrame {
-            #expect(panel.frame == SystemSettingsWindow.fallbackFrame(panel: panel.frame.size, visible: visible))
-        }
-        let lookup = panel.locating
-        #expect(lookup != nil, "the panel looks for a new System Settings window")
+        #expect(!panel.isVisible, "no panel without a System Settings window")
+        #expect(panel.locating == nil, "no lookup for another window")
+        #expect(lost.count == 1, "the step hears the panel's help is over")
+    }
 
-        let next = CGRect(x: 200, y: 120, width: 723, height: 625)
-        reader.match = SettingsWindowMatch(id: 9, bounds: next)
+    /// cmux#65901: the panel floats over every app, so it shows over System Settings only. The person
+    /// going back to a terminal (or to cmux) puts it aside like a window off screen; System Settings in
+    /// front brings it back.
+    @Test func aWindowBehindAnotherAppCountsAsOffScreen() async {
+        let bounds = settingsBounds
+        #expect(SystemSettingsWindow.seen(.onScreen(bounds), frontmost: SystemSettingsWindow.bundleID) == .onScreen(bounds))
+        #expect(SystemSettingsWindow.seen(.onScreen(bounds), frontmost: "com.mitchellh.ghostty") == .offScreen)
+        #expect(SystemSettingsWindow.seen(.onScreen(bounds), frontmost: nil) == .offScreen)
+        #expect(SystemSettingsWindow.seen(.gone, frontmost: "com.mitchellh.ghostty") == .gone, "a closed window stays closed")
+        #expect(!SystemSettingsWindow.inFront(Bundle.main.bundleIdentifier), "nor over cmux's own windows")
+
+        let (panel, reader, pace, _) = await dockedPanel()
+        defer { panel.orderOut(nil) }
+        #expect(panel.isVisible)
+        reader.state = SystemSettingsWindow.seen(.onScreen(bounds), frontmost: "com.mitchellh.ghostty")
+        await tick(panel.follower, pace)
+        #expect(!panel.isVisible, "never over the person's other work")
+        reader.state = SystemSettingsWindow.seen(.onScreen(bounds), frontmost: SystemSettingsWindow.bundleID)
+        await tick(panel.follower, pace)
+        #expect(panel.isVisible, "back with System Settings")
+    }
+
+    /// cmux#65901: the panel never shows before (or without) a System Settings window to dock to.
+    @Test func thePanelWaitsUnseenUntilItDocks() async {
+        let reader = FakeSettingsReader(), pace = FakeFollowPace()
+        let follower = SystemSettingsFollower(reader: reader, pace: pace)
+        let panel = HelperDragPanel(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"),
+                                    pane: .accessibility, onBack: {}, onDrop: {}, follower: follower)
+        defer { panel.orderOut(nil) }
+        reader.holdFinds = true
+        panel.show(on: NSScreen.screens.first)
+        #expect(!panel.isVisible, "no System Settings window yet: nothing on screen")
+        reader.match = SettingsWindowMatch(id: 4, bounds: settingsBounds, pid: 42)
+        reader.state = .onScreen(settingsBounds)
+        let lookup = panel.locating
         reader.release()
         await lookup?.value
-        #expect(panel.follower.windowID == 9)
-        #expect(panel.frame == panel.dockedFrame(for: next))
-        #expect(pace.rate == .display)
+        #expect(panel.isDocked)
+        #expect(panel.isVisible)
+        #expect(panel.frame == panel.dockedFrame(for: settingsBounds))
+    }
+
+    /// cmux#65901: an agent's no-activate launch (a dev build's screenshot or test run) never puts the
+    /// panel over the person's screen.
+    @Test func aNoActivateLaunchShowsNoPanel() {
+        #expect(!ComputerUseHelperPanels.showsPanel(noActivate: true))
+        #expect(ComputerUseHelperPanels.showsPanel(noActivate: false))
+    }
+
+    /// cmux#65901: Allow and Return run only on the person's own click or key. A click a computer-use
+    /// agent or a script posts (or a page call with nothing behind it) opens no System Settings and docks
+    /// no panel.
+    @Test func onlyThePersonsOwnInputAllows() async {
+        let services = MockOnboardingServices()
+        let source = MockComputerUsePermissionSource()
+        services.computerUseSource = source
+        let window = OnboardingModel(services: services, step: .computerUse)
+        window.stepDidAppear()
+        defer { window.leave() }
+        await settle(window.computerUse) { true }
+
+        source.current.isOff = true
+        await settle(window.computerUse) { window.computerUse.permissions.isOff }
+        source.personGestureNow = false
+        window.computerUse.personAllows(.accessibility)
+        window.next()
+        #expect(source.opened.isEmpty, "a posted click or key opens nothing")
+        #expect(window.computerUse.helping == nil, "and docks no panel")
+        #expect(source.enabledCount == 0, "nor turns Computer Use on")
+
+        source.personGestureNow = true
+        window.computerUse.personAllows(.accessibility)
+        #expect(source.opened == [.accessibility])
+        #expect(source.enabledCount == 1, "the person's Allow turns Computer Use on")
+        #expect(window.computerUse.helping == .accessibility)
+    }
+
+    /// cmux#65901: the panel ending by itself (System Settings closed) frees the row without pulling the
+    /// window to the front over what the person went back to.
+    @Test func aLostPanelFreesTheRowWithoutAComeback() async {
+        let (_, model) = make()
+        defer { model.stop() }
+        await settle(model) { true }
+        model.allow(.accessibility)
+        model.helperLost(.screenRecording)
+        #expect(model.helping == .accessibility, "another grant's panel ending leaves this one")
+        model.helperLost(.accessibility)
+        #expect(model.helping == nil)
+        #expect(model.comebacks == 0, "the window stays where it is")
+        #expect(model.isPrimary(.accessibility), "Allow is the primary action again")
+    }
+
+    /// cmux#65903: a press whose drag never started (its session never began) gives the row its icon and
+    /// name back, so the next press can drag again instead of finding a blank box.
+    @Test func aDragThatNeverStartedLeavesNoBlankRow() throws {
+        let tile = HelperAppTile(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"))
+        tile.content.alphaValue = 0
+        let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        tile.mouseDown(with: down)
+        #expect(tile.content.alphaValue == 1, "the next press shows the row's content again")
+        #expect(!tile.dragging)
+        tile.content.alphaValue = 0
+        let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        tile.mouseUp(with: up)
+        #expect(tile.content.alphaValue == 1, "a release with no drag running shows it too")
     }
 
     @Test func onlyOneReadIsInFlight() async {

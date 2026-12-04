@@ -7,13 +7,13 @@ import type { ClaudeAccountDescription } from "@/services/coderouter/claudeUpstr
 import type { CoderouterTeamMetrics } from "@/services/coderouter/teamMetrics";
 import type { CodeRouterAccountSummary } from "@/services/coderouter/types";
 import type { TeamMachineUsage } from "@/services/coderouter/vmUsageContract";
-import type { SubrouterAccount } from "@/services/subrouter/types";
+import type { ModelPoolAccount } from "@/services/modelPool/types";
 
 /**
  * Every account the team routes through: the Claude upstream accounts stored
  * by the web app (Anthropic API key, Claude Code OAuth token, Bedrock), the
  * accounts `cr add` stores, and the shared accounts held by the hosted
- * subrouter (Codex and the CLI-added Claude accounts).
+ * model pool gateway (Codex and the CLI-added Claude accounts).
  */
 export type ClaudeAccountsState =
   | { readonly kind: "ok"; readonly accounts: readonly ClaudeAccountDescription[] }
@@ -25,7 +25,7 @@ export type NativeAccountsState =
   | { readonly kind: "error" };
 
 export type SharedAccountsState =
-  | { readonly kind: "ok"; readonly accounts: readonly SubrouterAccount[] }
+  | { readonly kind: "ok"; readonly accounts: readonly ModelPoolAccount[] }
   | { readonly kind: "migrationPending" }
   | { readonly kind: "notConfigured" }
   /** The hosted account service cannot be reached; other providers still work. */

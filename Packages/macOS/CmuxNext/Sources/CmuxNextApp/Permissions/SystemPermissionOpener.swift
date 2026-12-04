@@ -34,7 +34,7 @@ final class SystemPermissionOpener: PermissionSettingsOpening {
         switch kind {
         case .camera, .microphone:
             // task-owner: one macOS prompt; the probe's next read sees the answer.
-            Task { _ = await AVCaptureDevice.requestAccess(for: kind == .camera ? .video : .audio) }
+            Task { _ = await requestCaptureAccess(kind == .camera ? .video : .audio) }
         case .automation:
             guard let target else { return }
             // task-owner: one macOS prompt, off the main actor (the call blocks until the person answers).

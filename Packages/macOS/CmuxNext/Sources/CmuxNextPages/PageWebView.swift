@@ -1,7 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextSettings
-import CmuxNextCompat
 import Observation
 import os
 import CmuxNextErrorJournal
@@ -22,8 +22,7 @@ public protocol PageSurface: AnyObject {
 /// engine-neutral bridge (``PageHostBridge`` + ``PageRouter``).
 ///
 /// Absorbs the Settings lead's `SettingsWebPageView` (branch feat-cmux-next-settings-react):
-/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and
-/// snapshot.
+/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and snapshot.
 @MainActor
 public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var descriptor: PageDescriptor
@@ -99,6 +98,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     var shouldFocusOnAttach = false
     /// The page's popup past the window's edge (PageWebView+Popup.swift), made on first use.
     var popupHost: WebPopupHost?
+    /// The App's glass under the page's marked surfaces (PageWebView+HostGlass.swift), made on first report.
+    var hostGlassLayer: PageHostGlassLayer?
     /// The last theme payload sent, so a redraw that changes nothing sends nothing.
     private var appliedTheme: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
@@ -178,6 +179,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// can keep a picture of the last frame on screen until the new document paints (Leo 2026-11-22: a reload
     /// of every chat "compLETELY blanked out this agent chat").
     public var onDocumentWillChange: (@MainActor (PageDocumentChange) -> Void)?
+    /// Who asked for the reload about to start (``PageReloadCause``), for the host's ring line at its
+    /// ``onDocumentWillChange`` `.reload`; the host takes it (``takeReloadCause()``).
+    public internal(set) var reloadCause: PageReloadCause?
     /// Why the last crash reported to ``onCrash`` ended the page's process (WebKit's reason and
     /// pid); nil before any crash.
     public internal(set) var lastTermination: PageTermination?
@@ -193,6 +197,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var holdsUnsavedEdits: () -> Bool = { false }
     /// The daemon tab the page shows (the agent chat's), nil for a page in no tab.
     public var healthTabKey: @MainActor () -> String? = { nil }
+    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (AgentPanePageHost; chatLaunchMark)
     /// The page's own last word on unsaved edits (its heartbeat's `edits`: an editor that marked
     /// itself `[data-cmux-unsaved-edits]`, the Cloud page's file editor), kept until the next beat.
     public internal(set) var reportsUnsavedEdits = false
@@ -205,7 +210,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var liveDocumentAttributes: [String: String] = [:]
 
     public var themeSurface: SurfaceKind? {
-        didSet { if themeSurface != oldValue { applyTheme() } }
+        didSet { if themeSurface != oldValue { refreshDocumentStartTheme(); applyTheme() } }
     }
     /// File drops the host opens itself (``PageFileDrop``); nil gives every drop to the page.
     public var fileDrop: PageFileDrop? {
@@ -290,6 +295,16 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The crash clock (tests set it).
     var now: () -> Date = { Date() }
     var crashReloads = PageCrashReloads()
+    /// The clock of a held page's timed retry (``PageWebView/scheduleHeldCrashRetry()``; tests set it).
+    var crashRetryClock: any Clock<Duration> = ContinuousClock()
+    /// Whether a held page may load again now; nil reads ``isShownForHealth`` (tests set it).
+    var isShownForCrashRetry: (@MainActor () -> Bool)?
+    /// The held page's next timed retry; nil when none is pending.
+    var heldCrashTimer: DemandTimer?
+    /// Tries of the held page since its crashes last fell inside ``PageCrashReloads/limit``.
+    var heldCrashRetries = 0
+    /// The held page's backoff ended while it was hidden: it loads again when it shows.
+    var heldCrashRetryWhenShown = false
     /// The page's process ended and its host holds it for the host's own answer: the crash notice and
     /// its Reload, or the host's automatic retry (the agent chat's ``reloadsAfterCrash`` false), or the
     /// notice after ``PageCrashReloads`` ran out. App health's repairs leave such a page alone: they
@@ -464,7 +479,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         webView.navigationDelegate = self
         fileChooser = Self.openPanel.map { PageOpenPanel(openPanel: $0) }
         webView.uiDelegate = fileChooser
-        webView.onUserEvent = { [weak self] in self?.noteTouch() }
+        webView.onUserEvent = { [weak self] press in self?.noteTouch(press: press) }
         webView.pageAcceptsFirstMouse = { [weak self] in
             guard let self else { return false }
             return descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse
@@ -481,18 +496,16 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         router.didClose = { [weak self] in
             scripts.reset()
             self?.popupHost?.hide()
+            // The page that marked them is gone (closed or bound again): so is its glass.
+            self?.applyHostGlass([])
         }
         router.titleBarDoubleClick = { [weak self] in self?.performTitleBarDoubleClick() }
         router.popup = { [weak self] op, params in self?.popup(op, params: params) ?? .object(["shown": .bool(false)]) }
+        router.hostGlass = { [weak self] surfaces in self?.applyHostGlass(surfaces) }
         router.contextMenu = { [weak self] params in await self?.contextMenu(params) ?? .object(["picked": .null]) }
         router.userGestureEvent = { [weak self] in self?.recentUserGestureEvent() }
         healthFeed = chromium?.healthFeed
-        router.heartbeat = { [weak self] handled, edits, rest in
-            guard let self else { return true }
-            reportsUnsavedEdits = edits
-            healthFeed?.pageBeat(self, handled: handled, resting: rest)
-            return healthFeed?.takesRestBeats ?? true
-        }
+        wireHealthOps()
         #if DEBUG || CMUX_BENCH_HOOKS
         // Automation launches (no activation, a GUI host whose windows macOS reports occluded):
         // WebKit stops drawing an occluded window, so captures saw an empty page. DEBUG only;
@@ -599,10 +612,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         onZoomChange?()
     }
 
-    /// Marks a claimed pooled host as used by real input.
-    func noteTouch() {
+    /// Marks a claimed pooled host as used by real input; health times only a `press` (#66860, ``PageChromiumEvent/userInput(_:press:)``).
+    func noteTouch(press: Bool = false) {
         if countsTouches { touched = true }
-        healthFeed?.pageInput(self)
+        if press { healthFeed?.pageInput(self) }
     }
 
     /// The window's title bar double-click action (System Settings > Desktop & Dock: zoom by
@@ -612,11 +625,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     /// Makes `webView` transparent: WebKit's opaque backing would hide the window's backdrop.
-    /// macOS has no public switch, so this uses `_setDrawsBackground:` through KVC, checked first.
+    /// macOS has no public switch, so this uses `_setDrawsBackground:` through checked KVC.
     static func clearBackground(of webView: WKWebView) {
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
         webView.underPageBackgroundColor = .clear
     }
 
@@ -777,6 +788,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             shouldFocusOnAttach = false
             focusPage()
         }
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -800,6 +812,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         setChromiumVisibility(true)
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -809,7 +822,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind()
+        themeFollower.rebind(); if superview != nil { applyTheme() }
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
@@ -817,7 +830,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     func applyTheme(force: Bool = false) {
-        themeFollower.rebind()
+        themeFollower.rebind(); refreshDocumentStartTheme()
         guard loaded else { return }
         let theme = currentTheme()
         if force || theme.payloadJSON != appliedTheme {
@@ -826,6 +839,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         }
         // After the theme, which sets `data-glass`; a forced push is a new document, which has no still yet.
         glassFeed.refresh(newDocument: force)
+        hostGlassLayer?.applyTheme()
     }
 
     /// The page theme from this view's scope and ``themeSurface``: the surface's override (from

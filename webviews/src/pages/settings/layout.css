@@ -277,7 +277,11 @@
   border-radius: 0;
 }
 
-.rows > .row:last-child {
+/* Shared Links' and Library's rows sit in a `.card-busy` fieldset (cardWindow.ts cardBusy), which
+   has no box but is still their parent: the list's first and last rows are the fieldset's first and
+   last when it is the list's first or last child. `:where()` keeps each rule's weight. */
+.rows > .row:last-child,
+.rows > :where(.card-busy:last-child) > .row:last-child {
   box-shadow: none;
 }
 
@@ -321,25 +325,28 @@
   justify-content: flex-start;
 }
 
-.rows > .row:first-child {
+.rows > .row:first-child,
+.rows > :where(.card-busy:first-child) > .row:first-child {
   border-top-left-radius: var(--card-radius);
   border-top-right-radius: var(--card-radius);
 }
 
-.rows > .row:last-child {
+.rows > .row:last-child,
+.rows > :where(.card-busy:last-child) > .row:last-child {
   border-bottom-left-radius: var(--card-radius);
   border-bottom-right-radius: var(--card-radius);
 }
 
-/* Search wraps each row in `.collapse > .collapse-body` (SearchResults), so the first and last
-   shown rows take the card's edges here. The last one's divider drew a second line under the
-   card's rounded edge. */
-.rows > .collapse[data-open]:not(.collapse[data-open] ~ .collapse) .row {
+/* Search wraps each row in a `.search-slot` (GroupList), which names the card's first and last
+   shown rows (`data-edge`), so they take the card's edges here. The last one's divider drew a
+   second line under the card's rounded edge. Named, not found with sibling selectors: those
+   restyled every slot of a card on each keystroke. */
+.rows > .search-slot[data-edge~="first"] .row {
   border-top-left-radius: var(--card-radius);
   border-top-right-radius: var(--card-radius);
 }
 
-.rows > .collapse[data-open]:not(:has(~ .collapse[data-open])) .row {
+.rows > .search-slot[data-edge~="last"] .row {
   box-shadow: none;
   border-bottom-left-radius: var(--card-radius);
   border-bottom-right-radius: var(--card-radius);
@@ -359,6 +366,61 @@
 .row-key {
   font-size: var(--text-detail);
   line-height: 1.35;
+}
+
+/* A search result not drawn yet (GroupList's SearchSlot `data-sketch`: its detail lines, the key
+   and the summary's): an empty slot about the row's height, with no element or text to lay out.
+   One line's row, then each further line: the sum a group's box (below) takes for its rows, so a
+   box that draws its rows' sketches keeps its height. */
+.search-slot[data-sketch] {
+  height: calc(
+    max(var(--look-row-min-h, var(--row-min)), calc(2 * var(--row-pad-y) + 1.3em + var(--text-detail) * 1.35)) +
+      (var(--sketch-lines, 1) - 1) * var(--text-detail) * 1.35
+  );
+}
+.search-slot[data-sketch="2"] {
+  --sketch-lines: 2;
+}
+.search-slot[data-sketch="3"] {
+  --sketch-lines: 3;
+}
+.search-slot[data-sketch="4"] {
+  --sketch-lines: 4;
+}
+
+/* A search category not drawn yet (GroupList's SearchCategory): one box under its title, about as
+   tall as its matching groups would be (each a box as below, its card's border and spacing, and a
+   title line for the titled ones). */
+.search-results {
+  /* A group's spacing below its card, and a titled group's title line and its spacing, as the look
+     draws them (look.css sets the refined look's). */
+  --sketch-group-gap: var(--ds-space-5);
+  --sketch-title: calc(var(--text-detail) * 1.35 + var(--ds-space-2));
+}
+.category-sketch {
+  height: calc(
+    var(--sketch-groups, 1) * (2px + var(--sketch-group-gap)) +
+      var(--sketch-titled, 0) * var(--sketch-title) +
+      var(--sketch-rows, 1) *
+      max(
+        var(--look-row-min-h, var(--row-min)),
+        calc(2 * var(--row-pad-y) + 1.3em + var(--text-detail) * 1.35)
+      ) +
+      var(--sketch-more-lines, 0) * var(--text-detail) * 1.35
+  );
+}
+
+/* A search group not drawn yet (GroupList's SearchGroup): one box inside its card, about as tall as
+   its rows' sketches together (`--sketch-rows`, and `--sketch-more-lines` past each one's first). */
+.group-sketch {
+  height: calc(
+    var(--sketch-rows, 1) *
+      max(
+        var(--look-row-min-h, var(--row-min)),
+        calc(2 * var(--row-pad-y) + 1.3em + var(--text-detail) * 1.35)
+      ) +
+      var(--sketch-more-lines, 0) * var(--text-detail) * 1.35
+  );
 }
 
 
@@ -982,8 +1044,25 @@
   animation: settings-pop var(--motion-in) var(--motion-ease) both;
 }
 
-/* Search and Show Only Changed: rows outside the filter collapse in place (their own height and
-   opacity), so the list never jumps between keystrokes. */
+/* The category a search hid shows again still (SettingsApp `data-searched-over`): its box comes back,
+   which would start each entrance again, and the key that ends a search moves nothing. */
+.search-swap[data-searched-over] :is(.section, .host-form, .domain-panel, .row-note, .row-managed, .badge) {
+  animation: none;
+}
+
+/* Search results show and hide at once (SearchResults): a keystroke's results take no motion. A
+   hidden part takes no room and no layout, whatever display its look gives it. */
+.search-results [hidden] {
+  display: none !important;
+}
+
+/* The category page stays mounted while a search shows (SettingsApp); hidden, it is a hidden
+   Activity, which takes no box. The wrapper adds none either. */
+.search-swap {
+  display: contents;
+}
+
+/* More Options: the rows behind the toggle open and close in place (their own height and opacity). */
 .collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -1003,16 +1082,6 @@
 .collapse-body {
   min-height: 0;
   overflow: hidden;
-}
-
-.group.collapse:not([data-open]),
-.result-section.collapse:not([data-open]),
-.empty.collapse:not([data-open]) {
-  margin-bottom: 0;
-}
-
-.empty.collapse {
-  margin-top: 0;
 }
 
 /* The popup surfaces keep their fades (pages/shared/desktop.css). */
@@ -1143,10 +1212,6 @@
   border-radius: var(--card-radius);
 }
 
-.chief-pet-preview[data-enabled="false"] .chief-pet-art {
-  opacity: 0.45;
-}
-
 .chief-pet-art,
 .chief-pet-choice-art img {
   image-rendering: pixelated;
@@ -1165,7 +1230,7 @@
   height: var(--ds-space-6);
   padding: 0 var(--page-size-14);
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   color: var(--text);
 }
 
@@ -1272,27 +1337,6 @@
   box-shadow: inset var(--cmux-row-focus-bar, 0px) 0 0 var(--cmux-accent, currentColor);
 }
 
-/* Six pages (one settings area, findings G6): the pages sit at the list's own rhythm, and the shown
-   page's other categories open under its link, indented past its icon. */
-.sidebar-section.sidebar-page + .sidebar-section.sidebar-page {
-  margin-top: 0;
-}
-
-.sidebar-page-children .section-link {
-  padding-inline-start: var(--ds-space-5);
-}
-
-.sidebar-page-link[data-open] .section-name {
-  font-weight: var(--weight-emphasis);
-}
-
-@media (max-width: 600px) {
-  /* In the narrow pane's strip the shown page's categories follow its chip in the row. */
-  .sidebar-page-children .section-link {
-    padding-inline-start: 0;
-  }
-}
-
 /* A result's crumb: its page, muted, then its category (findings G6). */
 .result-section-page,
 .result-section-crumb {
@@ -1307,9 +1351,9 @@
   align-items: center;
   margin-inline-start: var(--page-size-6);
   padding: 0 var(--page-size-6);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--accent-soft);
-  color: var(--ds-color-accent);
+  color: var(--ds-color-accent-text);
   font-size: var(--text-caption);
   font-weight: var(--weight-emphasis);
   line-height: var(--page-size-18);
@@ -1359,10 +1403,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The head's trailing end: Turn All Off (while any opt-in switch is on), then the count. */
+.checklist-head-trailing {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+}
+
+.link-button.checklist-turn-off {
+  min-height: 0;
+  font-size: var(--text-caption);
+}
+
 .checklist-toggle-all {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   padding: 0;
   border: 0;
   background: none;
@@ -1430,7 +1486,7 @@
   align-items: center;
   gap: var(--ds-space-2);
   min-height: 32px;
-  padding: 4px var(--row-pad-x);
+  padding: var(--ds-space-fixed-1) var(--row-pad-x);
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
@@ -1448,7 +1504,7 @@
 .checklist-text .row-title {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 
 .checklist-text .row-title svg {
@@ -1465,7 +1521,7 @@
 }
 
 .checklist-install {
-  padding: var(--grid-half-step) 8px;
+  padding: var(--grid-half-step) var(--ds-space-fixed-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--ds-radius-control);
   background: var(--input-bg);
@@ -1484,14 +1540,14 @@
 .checklist-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 
 .checklist-chip,
 .checklist-menu-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   border: 1px solid var(--border);
   background: none;
   color: var(--text);
@@ -1499,8 +1555,8 @@
 }
 
 .checklist-chip {
-  padding: 4px 8px 4px 4px;
-  border-radius: 999px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) var(--ds-space-fixed-1) var(--ds-space-fixed-1);
+  border-radius: var(--ds-radius-full, 999px);
 }
 
 .checklist-chip[aria-pressed="true"] {
@@ -1531,12 +1587,12 @@
 
 /* The menu layout (gallery): menu-like rows, a check mark for on, no help line. */
 [data-checklist-layout="menu"] .checklist-items {
-  padding: 4px;
+  padding: var(--ds-space-fixed-1);
 }
 
 .checklist-menu-item {
   width: 100%;
-  padding: 4px 8px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
   border: 0;
   border-radius: var(--ds-radius-control);
   text-align: start;

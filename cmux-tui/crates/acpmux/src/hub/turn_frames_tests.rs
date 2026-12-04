@@ -21,6 +21,14 @@ fn a_picture_round_trips_through_png() {
 }
 
 #[test]
+fn a_look_picture_encodes_as_jpeg() {
+    let picture = split(40, 20, 10);
+    let bytes = encode_jpeg(&picture).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xd8]), "not a JPEG: {bytes:02x?}");
+    assert!(bytes.ends_with(&[0xff, 0xd9]), "missing JPEG end marker");
+}
+
+#[test]
 fn an_rgba_png_decodes_to_rgb() {
     let mut bytes = Vec::new();
     {
@@ -99,10 +107,51 @@ fn a_frame_index_round_trips() {
         moved: 0.5,
         hash: u64::MAX,
         url: None,
+        shape: Some(7),
+        change: Some("+1 -1 +h1 Saved -h1 Save".into()),
     };
     let bytes = serde_json::to_vec(&vec![frame.clone()]).unwrap();
     let back: Vec<Frame> = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(back, vec![frame]);
+}
+
+/// The same picture is dropped unless the page's outline changed under it; with no outline on
+/// either side it is pixel-only, as before.
+#[test]
+fn the_same_picture_is_kept_only_when_its_outline_changed() {
+    let session = "ses_turn_frames_outline";
+    let dir = tempfile::tempdir().unwrap();
+    let picture = split(64, 32, 16);
+    let outline = |lines: &[&str]| shape::of_lines(lines.iter().map(|l| (*l).to_owned()).collect());
+    let first = Frame {
+        index: 0,
+        seq: 1,
+        trigger: "turn-start".into(),
+        at: 1,
+        width: 64,
+        height: 32,
+        distance: 0.0,
+        moved: 0.0,
+        hash: dhash(&picture),
+        url: None,
+        shape: None,
+        change: None,
+    };
+    let turn = Turn { id: "t1".into(), live: true, frames: vec![first], ..Default::default() };
+    turns().insert(session.to_owned(), turn);
+    shape::kept(session, "t1", Some(outline(&["h1 Draft", "button Save"])));
+    let same = Some(outline(&["h1 Draft", "button Save"]));
+    assert_eq!(keep(session, "t1", dir.path(), &picture, "edit", None, same), None);
+    assert_eq!(keep(session, "t1", dir.path(), &picture, "edit", None, None), None);
+    let saved = Some(outline(&["h1 Draft", "button Saved"]));
+    let frame = keep(session, "t1", dir.path(), &picture, "edit", None, saved.clone()).unwrap();
+    assert_eq!(frame.index, 1);
+    assert_eq!(frame.change.as_deref(), Some("+1 -1 +button Saved -button Save"));
+    assert_eq!(frame.shape, saved.as_ref().map(|s| s.hash));
+    assert_eq!(read_index(dir.path())[1].change, frame.change);
+    // The kept frame is the new last: the same outline again is dropped.
+    assert_eq!(keep(session, "t1", dir.path(), &picture, "turn-end", None, saved), None);
+    remove_session(session);
 }
 
 #[test]
@@ -121,6 +170,111 @@ fn customizing_the_app_is_told_from_paths_and_commands() {
     assert!(customizes_app(&run));
     let other = json!({"rawInput": {"command": "cargo test"}, "locations": [{"path": "/w/a.rs"}]});
     assert!(!customizes_app(&other));
+}
+
+fn live_turn(id: &str) -> Turn {
+    Turn {
+        id: id.to_owned(),
+        workspace: "w".to_owned(),
+        frames: Vec::new(),
+        live: true,
+        capturing: false,
+        again: None,
+        debounce: 0,
+        kinds: HashMap::new(),
+        chrome: false,
+        simulator: false,
+        cwd: PathBuf::from("/elsewhere"),
+        touched: Vec::new(),
+        mac_app: None,
+    }
+}
+
+#[test]
+fn a_live_build_asks_for_a_build_frame_of_the_running_turn() {
+    let session = "rfd0152-built-running";
+    turns().insert(session.to_owned(), live_turn("t1"));
+    let reply = built(Some(session), "rust", None);
+    assert_eq!(reply["asked"], true, "{reply}");
+    assert_eq!(reply["turnId"], "t1");
+    let all = turns();
+    let turn = &all[session];
+    // A live build changes the app itself: its window is the fallback page.
+    assert!(turn.chrome);
+    // A pending edit frame of the same burst is this one.
+    assert_eq!(turn.debounce, 1);
+}
+
+#[test]
+fn a_live_build_with_no_running_turn_takes_nothing() {
+    assert_eq!(built(Some("rfd0152-built-none"), "swift", None)["asked"], false);
+    let session = "rfd0152-built-ended";
+    let mut ended = live_turn("t2");
+    ended.live = false;
+    turns().insert(session.to_owned(), ended);
+    let reply = built(Some(session), "chromium", None);
+    assert_eq!(reply["asked"], false);
+    assert!(!turns()[session].chrome, "an ended turn is left as it was");
+}
+
+#[test]
+fn a_live_build_from_an_unknown_source_is_refused() {
+    let session = "rfd0152-built-unknown";
+    turns().insert(session.to_owned(), live_turn("t3"));
+    let reply = built(Some(session), "gradle", None);
+    assert_eq!(reply["asked"], false);
+    assert!(reply["reason"].as_str().unwrap().contains("rust"), "{reply}");
+    assert!(!turns()[session].chrome);
+}
+
+#[test]
+fn a_turn_worked_in_a_tree_by_its_folder_or_a_path_it_named() {
+    let tree = Path::new("/w/cmux");
+    assert!(worked_in(tree, Path::new("/w/cmux/webviews"), &[]));
+    assert!(worked_in(tree, Path::new("/home/me"), &["/w/cmux/a.rs".to_owned()]));
+    assert!(worked_in(tree, Path::new("/w"), &["cmux/b.swift".to_owned()]));
+    assert!(!worked_in(tree, Path::new("/w/cmux-other"), &["/w/cmux2/a.rs".to_owned()]));
+    assert!(!worked_in(Path::new("/"), Path::new("/w/cmux"), &[]), "/ is no tree");
+    assert!(!worked_in(Path::new("cmux"), Path::new("/w/cmux"), &[]), "nor a relative one");
+}
+
+#[test]
+fn a_live_build_reaches_every_chat_that_worked_in_its_tree() {
+    let (own, other, away) = ("rfd0152-tree-own", "rfd0152-tree-other", "rfd0152-tree-away");
+    let tree = Path::new("/rfd0152/tree");
+    turns().insert(own.to_owned(), live_turn("o1"));
+    let mut editing = live_turn("e1");
+    editing.touched.push("/rfd0152/tree/webviews/a.tsx".to_owned());
+    turns().insert(other.to_owned(), editing);
+    turns().insert(away.to_owned(), live_turn("a1"));
+    let reply = built(Some(own), "rust", Some(tree));
+    assert_eq!(reply["asked"], true, "{reply}");
+    assert_eq!(reply["turnId"], "o1", "the loop's own chat is named first");
+    let asked: Vec<&str> = reply["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["sessionId"].as_str().unwrap())
+        .collect();
+    assert!(asked.contains(&own) && asked.contains(&other), "{reply}");
+    assert!(!asked.contains(&away), "a chat that never touched the tree gets none: {reply}");
+    assert!(turns()[other].chrome);
+    assert!(!turns()[away].chrome);
+}
+
+#[test]
+fn a_loop_from_a_plain_terminal_reaches_the_chats_in_its_tree() {
+    let session = "rfd0152-tree-terminal";
+    let mut turn = live_turn("p1");
+    turn.cwd = PathBuf::from("/rfd0152/plain/cmux-tui");
+    turns().insert(session.to_owned(), turn);
+    let reply = built(None, "swift", Some(Path::new("/rfd0152/plain")));
+    assert_eq!(reply["asked"], true, "{reply}");
+    assert_eq!(reply["turnId"], Value::Null);
+    assert_eq!(reply["chats"][0]["turnId"], "p1");
+    let none = built(None, "swift", Some(Path::new("/rfd0152/nobody")));
+    assert_eq!(none["asked"], false);
+    assert!(none["reason"].as_str().unwrap().contains("tree"), "{none}");
 }
 
 #[test]

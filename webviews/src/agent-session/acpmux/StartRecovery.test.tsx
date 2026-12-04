@@ -241,6 +241,16 @@ test("signed out on this Mac, Labs on: Sign in runs the card's own sign-in once,
   expect(doc.querySelector(".acpmux-host-error-message")).toBeTruthy();
 });
 
+// Leo (ask-1c15dcb23d): the sign-in dialog drew native bezel buttons. Base button styles key on
+// `.ui-button.ui-btn` (ui/controls.css), so a dialog button with only `ui-btn` draws a bare bezel.
+test("recovery dialog buttons carry the base button class, not a bare bezel", async () => {
+  const doc = render(signedOut([]));
+  await enable();
+  const buttons = [...doc.querySelectorAll<HTMLButtonElement>('[role="dialog"] button.ui-btn')];
+  expect(buttons.length).toBe(2);
+  for (const button of buttons) expect(button.classList.contains("ui-button")).toBe(true);
+});
+
 test("signed out: dismissal signs nothing in; Retry stays on the card", async () => {
   const ran: string[] = [];
   const doc = render(signedOut(ran));

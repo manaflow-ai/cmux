@@ -38,9 +38,8 @@ extension AppServices {
         DebugTimings.markLaunch("launch.post_frame_feeds")
     }
 
-    /// The free-tier attest, SSH, server reach, the updater (Sparkle), the marked-tab watch and the link places.
+    /// SSH, server reach, the updater (Sparkle), the marked-tab watch and the link places.
     func startNonPaintServices() {
-        FreeTierAttestStarter(build: environment.build, bundle: .main, apiBaseURL: feed.apiBaseURL, settings: settings, loginKeychain: loginKeychain, signedIn: { [weak self] in self.map { $0.cloud.isSignedIn || $0.cloud.auth.isRestoring } ?? true }).start()
         LastAppCLIPointer.publishAtLaunch()
         // A design card made since this process started may still be entering the composer.
         work.post(.bestEffort, mayBlock: .files) {
@@ -48,6 +47,7 @@ extension AppServices {
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
         CloudMachineUpdates.start(self)
+        cloud.agentCredentials.resendOnNewLinks { [machines = self.machines] in machines.cloud.map { .init(machine: $0.machineID, handshake: CloudMachineUpdates.handshake($0, machines: machines)) } }
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()
@@ -55,14 +55,10 @@ extension AppServices {
         updater.start()
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)
         memoryPressureReporter = memoryReporter
-        memoryPressureReportingObservation = memoryPressure.observe { [weak self] level in
-            guard let reporter = self?.memoryPressureReporter else { return }
-            Task.detached(priority: .utility) {
-                reporter.note(level: level, snapshot: MemoryPressureSnapshot.current())
-            }
-        }
-        memoryPressure.refresh()
-        if let previous = crashRecovery.recovery.previous, previous.wasLikelyOOM {
+        // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
+        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure)
+        memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
+        if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
             Task.detached(priority: .utility) {
                 let current = MemoryPressureSnapshot.current()
                 let priorFootprint = previous.context?.footprintMegabytes ?? current.footprintMegabytes

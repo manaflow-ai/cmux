@@ -12,7 +12,7 @@ name: Inference gateway E2E (development)
 # Leo, 2026-11-07: "what we are willing to do for now is a tiny vm per subscription (user)/per team. that's it."
 #
 # Secrets: the repo-level dev stack account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD, as in
-# machine-join-e2e.yml) reaches the one journey step through env only; cloud-journey.ts keeps the session
+# machine-vault-e2e suite=machine-join) reaches the one journey step through env only; cloud-journey.ts keeps the session
 # and tokens in memory and hands `cmux inference setup` the install token in a 0600 temporary file.
 # Runs on feat-cmux-next only: a push there that changes .github/gateway-e2e/request (land a PR that edits it), or a
 # manual dispatch once this file is on the default branch. A pull request run would not get the environment, whose
@@ -29,6 +29,13 @@ on:
     branches: [feat-cmux-next]
     paths:
       - .github/gateway-e2e/request
+      - .github/workflows/gateway-e2e.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - .github/actions/zig-global-cache/action.yml
+      - scripts/ci/toolchain-r2.sh
+      - scripts/cmux-next/cloud-journey.ts
+      - scripts/cmux-next/cloud-key-probe.py
 
 permissions:
   contents: read
@@ -39,13 +46,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   e2e:
     if: github.ref == 'refs/heads/feat-cmux-next'
-    # The environment machine-join-e2e.yml uses: limited to feat-cmux-next by GitHub's branch policy.
+    # The environment machine-vault-e2e suite=machine-join uses: limited to feat-cmux-next by GitHub's branch policy.
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -115,6 +122,8 @@ jobs:
         run: |
           set -euo pipefail
           target_dir="${CARGO_TARGET_DIR:-target}"
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
           binary="$target_dir/debug/cmux-tui"
           [[ "$binary" = /* ]] || binary="$PWD/$binary"
@@ -194,8 +203,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -206,8 +215,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
       - name: Pick the macOS pool
@@ -260,7 +269,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Upload the owned-pool watch marker
         if: ${{ steps.marker.outputs.path != '' }}
@@ -269,7 +278,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   mac:
     needs: [e2e, runner]
@@ -297,17 +306,27 @@ jobs:
             exit 1
           fi
 
+      # An owned Mac keeps its workspace, and an earlier job on it left Go's module cache read-only in
+      # .build/go-path: the checkout's clean then fails on it ("EACCES: permission denied, unlink
+      # .build/go-path/pkg/mod/golang.org/toolchain@.../CONTRIBUTING.md", run 46357175759). Same fix as
+      # reload-build.yml and nightly.yml.
+      - name: Make a kept Go module cache removable
+        shell: bash
+        run: chmod -R u+w .build/go-path 2>/dev/null || true
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           submodules: false
+          # resolve-newest-published searches the last 50 commits when this push was superseded before publishing.
+          fetch-depth: 60
 
       - name: Reach sr over the tailnet
         env:
           RUNNER_LABEL: ${{ needs.runner.outputs.label }}
         run: |
-          if ! curl -fsS -m 15 -o /dev/null http://100.89.225.106:31415/v1/models; then
+          if ! curl -fsS -m 15 --retry 3 --retry-delay 5 --retry-all-errors -o /dev/null http://100.89.225.106:31415/v1/models; then
             echo "::error::sr is not reachable from this runner (${RUNNER_LABEL:-Blacksmith macOS}); only an owned Mac on the tailnet reaches it. Run it again (edit .github/gateway-e2e/request) when an owned Mac is free."
             exit 1
           fi
@@ -318,12 +337,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The client must be built from this commit's cmux-tui. cmux-tui artifacts publishes a client per source
-          # tree, under the commit whose run built it, so a commit whose tree an earlier commit already published has
-          # no manifest of its own (run 9: tree 70fc2edd, published by 77a50e53). resolve-exact names that commit for
-          # HEAD's tree key, as release builds do; an equal key means the same cmux-tui inputs. A tree still being
-          # built is waited for, up to 30 minutes, and the wait ends early when no artifacts run is building it.
-          resolved="$(CMUX_TUI_TREE_WAIT_SECONDS=1800 CMUX_TUI_TREE_PUBLISHER_SHA="$GITHUB_SHA" scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"
+          # Prefer the published client of this commit's cmux-tui tree (resolve-exact). Because mac starts after the
+          # Linux e2e job and feat-cmux-next pushes coalesce in cmux-tui artifacts, this commit is often superseded
+          # without publishing its own tree (run 46654388524); fall back to the newest published feat-cmux-next tree
+          # (same pattern as customize-prompts-cold-model.yml) so the gateway proof still runs.
+          if ! resolved="$(CMUX_TUI_TREE_WAIT_SECONDS=600 CMUX_TUI_TREE_PUBLISHER_SHA="$GITHUB_SHA" scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"; then
+            echo "tree of ${GITHUB_SHA:0:12} not published within 10 min; resolving the newest published feat-cmux-next tree"
+            resolved="$(CMUX_TUI_TREE_CHANNEL_LOOK=1 CMUX_TUI_TREE_MAX_AGE_HOURS=72 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)" || {
+              echo "::error::no published cmux-tui tree in feat-cmux-next's last 50 commits or its channel (72 h)"
+              exit 1
+            }
+          fi
           printf '%s\n' "$resolved"
           client_commit="$(sed -n 's/^commit=//p' <<<"$resolved")"
           [[ "$client_commit" =~ ^[0-9a-f]{40}$ ]]
@@ -340,6 +364,8 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun

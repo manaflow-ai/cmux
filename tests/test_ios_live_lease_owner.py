@@ -16,6 +16,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "scripts" / "ios-live"
 SESSION_VARS = ("IOS_LIVE_REPO_URL", "IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID",
@@ -42,9 +50,11 @@ class IosLiveLeaseOwner(unittest.TestCase):
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
         mirror = self.tmp / "fleet-git" / "cmux.git"
         for cmd in (["init", "-q", "-b", "feat-cmux-next", str(repo)], ["-C", str(repo), "add", "-A"],
-                    ["-C", str(repo), "commit", "-q", "-m", "ios-live"],
-                    ["clone", "-q", "--mirror", str(repo), str(mirror)],
-                    ["-C", str(repo), "remote", "add", "origin", str(mirror)], ["-C", str(repo), "fetch", "-q", "origin"]):
+                    ["-C", str(repo), "commit", "-q", "-m", "ios-live"]):
+            subprocess.run(["git", *cmd], check=True, capture_output=True, env=genv)
+        git_fixture_env.clone_repo(repo, mirror, "--mirror", env=genv)
+        for cmd in (["-C", str(repo), "remote", "add", "origin", str(mirror)],
+                    ["-C", str(repo), "fetch", "-q", "origin"]):
             subprocess.run(["git", *cmd], check=True, capture_output=True, env=genv)
         self.client = repo / "scripts" / "ios-live" / "ios-live"
         self.env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
@@ -91,6 +101,30 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertNotEqual(a, b)  # helpers of one session in two checkouts stay apart
         self.assertEqual(self.ok("a", "whoami", CODEX_THREAD_ID="t-9").split("/")[1], "t-9")
         self.assertEqual(self.ok("a", "whoami", IOS_LIVE_OWNER="me/x"), "me/x")
+
+    def test_slots_per_host_spec(self) -> None:
+        # HOST=N gives that host its own count; host.sh keeps it in host.conf for the launchd supervisor.
+        spec = dict(IOS_LIVE_SLOTS_PER_HOST="otherhost=5,fakehost=1")
+        self.assertEqual(self.ok("a", "lease", "take", **spec).splitlines()[-1], "fakehost/1")
+        r = self.call("b", "lease", "take", **spec)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("every slot is held", r.stderr)
+        conf = (self.host_home / "ios-live" / "host.conf").read_text()
+        self.assertEqual(conf.splitlines()[0], "slots=1")
+        # *=N is the fallback for an unnamed host.
+        self.assertEqual(self.ok("b", "lease", "take", IOS_LIVE_SLOTS_PER_HOST="*=2").splitlines()[-1], "fakehost/2")
+        bad = self.call("a", "slots", IOS_LIVE_SLOTS_PER_HOST="fakehost=x")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bad IOS_LIVE_SLOTS_PER_HOST", bad.stderr)
+
+    def test_preview_host_gets_warm_counts(self) -> None:
+        # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.
+        env = dict(IOS_LIVE_HOSTS="cmux10s-mac-mini", IOS_LIVE_SLOTS_PER_HOST="")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
+        conf = (self.host_home / "ios-live" / "host.conf").read_text().split()
+        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600"])
+        self.ok("b", "lease", "take", IOS_LIVE_PREVIEW_HOSTS="0", **env)
+        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3"])
 
 
 if __name__ == "__main__":

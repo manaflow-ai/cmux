@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! A log append that fails partway (a full disk writes part of a line, then `ENOSPC`) leaves no
 //! torn line behind: the next record starts on a line of its own, so nothing the store said it
 //! kept is lost and a strict read still opens the log. A torn tail a crash left is cut when the

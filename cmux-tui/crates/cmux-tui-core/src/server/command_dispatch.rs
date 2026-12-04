@@ -31,7 +31,7 @@ pub(super) fn handle_command_with_cancellation(
     // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the
     // public ids; a released SDK rejects the unknown fields.
     let public_ids = cmd.names_a_terminal_view()
-        && mux.control_clients.supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
+        && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {
@@ -66,6 +66,9 @@ fn dispatch_command(
         cmd @ (Command::UrlOpenSubscribe { .. }
         | Command::UrlOpenClaim { .. }
         | Command::UrlOpenResult { .. }) => url_open::handle(mux, client, cmd, writer),
+        Command::OfferLinkToPhone { terminal_id, url } => {
+            phone_link::offer(mux, client, &terminal_id, &url)
+        }
         cmd @ (Command::TerminalClipboardSubscribe { .. }
         | Command::TerminalClipboardReply { .. }) => {
             clipboard_read::handle(mux, client, cmd, writer)
@@ -113,8 +116,14 @@ fn dispatch_command(
         command @ (Command::SetTerminalCommandHistory(_)
         | Command::ListTerminalCommands(_)
         | Command::DeleteTerminalCommands(_)) => command_history::handle(mux, client, command),
-        Command::ServerStats { include } => cmd_server::server_stats(mux, client, include),
+        Command::ServerStats { include, .. } => cmd_server::server_stats(mux, client, include),
         Command::ProcessCensus => cmd_server::process_census(mux, client),
+        Command::LiveAuto(crate::live_auto::Params { op, worktree }) => {
+            if !mux.control_clients().is_unix(client) {
+                anyhow::bail!("live-auto requires a trusted local connection");
+            }
+            crate::live_auto::command(&op, worktree.as_deref())
+        }
         Command::BrowserHostProvider => cmd_browser::browser_host_provider(mux, client),
         Command::RemoteHostStatus => remote_host_command::status(mux, client),
         Command::RemoteHostCall { method, params } => {
@@ -137,8 +146,8 @@ fn dispatch_command(
         Command::DeviceSetup { device, verb, allow_agents, dry_run } => {
             device_setup_command::handle(mux, client, writer, device, &verb, allow_agents, dry_run)
         }
-        Command::Identify { machine_metadata, revisions } => {
-            cmd_server::identify(mux, machine_metadata, revisions)
+        Command::Identify { machine_metadata, revisions, .. } => {
+            identify_reply::identify(mux, machine_metadata, revisions)
         }
         Command::ShutdownDaemon {
             pid,
@@ -398,6 +407,9 @@ fn dispatch_command(
         }
         Command::TerminalCommandContext { surface, intent } => {
             cmd_terminals::terminal_command_context(mux, surface, intent)
+        }
+        Command::ProgramResumeRecords { terminal_id } => {
+            cmd_terminals::program_resume_records(mux, terminal_id)
         }
         Command::TerminalResumeCommand { surface, terminal_id, command } => {
             cmd_terminals::terminal_resume_command(mux, surface, terminal_id, command)
@@ -696,6 +708,9 @@ fn dispatch_command(
         Command::ListNotifications { limit, stats } => {
             cmd_frontend::list_notifications(mux, limit, stats)
         }
+        Command::RecordNotificationDelivery { notification, desktop, reason } => {
+            cmd_frontend::record_notification_delivery(mux, notification, desktop, reason)
+        }
         Command::SetTabPinned { surface, pinned } => {
             cmd_tabs::set_tab_pinned(mux, actor, surface, pinned)
         }
@@ -776,6 +791,7 @@ fn dispatch_command(
         Command::CloudRequestsList(_) => cloud_conversations::requests_list(mux, client),
         Command::CloudSelfhostInfo(_) => cloud_conversations::selfhost_info(mux, client),
         Command::CloudEnvironment(params) => cloud_conversations::environment(mux, client, params),
+        Command::VaultEnv(params) => cloud_conversations::vault_env(mux, client, params),
         Command::CloudConversationSnapshot(params) => {
             cloud_conversations::snapshot(mux, client, params)
         }

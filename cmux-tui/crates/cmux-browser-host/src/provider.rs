@@ -10,8 +10,38 @@ use serde_json::Value;
 use std::fmt;
 use std::io::{self, Read, Write};
 
-/// Provider protocol version sent in `hello`.
+/// The newest provider protocol this build speaks (`hello`'s `version`).
 pub const PROVIDER_VERSION: u32 = 1;
+/// The oldest provider protocol this build still speaks (`hello`'s `version_min`). A provider is
+/// served while its range overlaps `PROVIDER_VERSION_MIN..=PROVIDER_VERSION` (hq RFD 0246 rule 2:
+/// a range, never a version equality). It goes up only on purpose, in its own PR.
+pub const PROVIDER_VERSION_MIN: u32 = 1;
+
+/// The provider protocol a link with a provider naming `max` (and, from builds with ranges, `min`)
+/// runs at: the newest both speak. Outside the window it is the typed `version.incompatible`
+/// refusal, `data: {update: "provider" | "host", need, have}`. A floor above `max` is ignored.
+pub fn negotiate(max: u32, min: Option<u32>) -> Result<u32, DriverError> {
+    let min = min.filter(|min| *min <= max).unwrap_or(max);
+    let update = if max < PROVIDER_VERSION_MIN {
+        "provider"
+    } else if min > PROVIDER_VERSION {
+        "host"
+    } else {
+        return Ok(max.min(PROVIDER_VERSION));
+    };
+    let mut err = DriverError::new(
+        crate::protocol::ErrorCode::VersionIncompatible,
+        format!(
+            "provider speaks protocol {min}..={max}, this host {PROVIDER_VERSION_MIN}..={PROVIDER_VERSION}; update the {update}"
+        ),
+    );
+    err.data = Some(serde_json::json!({
+        "update": update,
+        "need": [PROVIDER_VERSION_MIN, PROVIDER_VERSION],
+        "have": [min, max],
+    }));
+    Err(err)
+}
 
 /// Largest frame either side accepts (screenshots and PDFs travel as base64).
 pub const MAX_FRAME_BYTES: usize = 64 << 20;
@@ -67,6 +97,10 @@ pub struct TabAnnounce {
     /// tab's driver sends pointer input as touch (`CdpDriver::set_touch_emulation`, cx-3ny35).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub touch: bool,
+    /// The tab is in an agent session's own in-memory store (`tabs.open
+    /// {incognito: true}`): it closes with its session and is never kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incognito: bool,
 }
 
 fn unit_scale() -> f64 {
@@ -117,6 +151,10 @@ pub enum Frame {
         engines: Vec<String>,
         #[serde(default)]
         tabs: Vec<TabAnnounce>,
+        /// The oldest protocol the provider speaks; absent from builds before ranges, which speak
+        /// only `version`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_min: Option<u32>,
     },
     /// The host accepted `hello`: the page agent bundle for the app to install.
     #[serde(rename = "hello.ack")]

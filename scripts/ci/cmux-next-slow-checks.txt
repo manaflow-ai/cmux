@@ -20,16 +20,30 @@ python3 scripts/cmux-next/tests/test_hot_apply.py --shard 3/4
 python3 scripts/cmux-next/tests/test_hot_apply.py --shard 4/4
 bash scripts/cmux-next/tests/pin-cmux-tui-run-check.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-probe.test.sh
+# Why: hosted#1860: test_base_red_excuse.py runs about 5 min (1218 tests); listed with its group at the
+# end it started a minute before the pool deadline and timed out, so it starts with the first
+# script-test group (they stay first: test_run_checks_concurrently.py; 2026-11-27-checks-timeout-20.md).
+[base-red-classifier]
+python3 tests/test_base_red_excuse.py
 [no-process-scan]
 python3 -I scripts/cmux-next/check-no-process-scan.py "$GITHUB_WORKSPACE"
 [state-roots]
-bash scripts/cmux-next/check-state-roots.sh "$GITHUB_WORKSPACE"
+bash scripts/cmux-next/check-state-roots.sh "$GITHUB_WORKSPACE" --strict-rows
 [concurrency]
 scripts/cmux-next/check-concurrency.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 # Why: note-506
 python3 -I scripts/cmux-next/check-main-actor-work.py --root "$GITHUB_WORKSPACE"
+# Why: cmux#59531 (a 2-6 s sidebar hang: fileRoot sent to Rust per Chief per row)
+python3 -I scripts/cmux-next/check-bridge-on-main.py --root "$GITHUB_WORKSPACE"
+# Why: reviewed-exemption markers (main-actor-ok, bridge-ok, ...) only go down (ci-rigor part 5)
+python3 -I scripts/cmux-next/check-exemption-ratchet.py --root "$GITHUB_WORKSPACE" --base-ref "${AFFECTED_BASE:-origin/feat-cmux-next}"
+python3 -I tests/test_cmux_next_exemption_ratchet.py
 [overlay-glass]
 python3 -I scripts/cmux-next/check-overlay-glass.py "$GITHUB_WORKSPACE"
+[flag-default-drift]
+# Why: a switch's code default and its written default drifted (CMUX_NEXT_CHAT_RENDERER_RECYCLE, cmux#64383)
+python3 -I scripts/cmux-next/check-flag-default-drift.py "$GITHUB_WORKSPACE"
+python3 -I scripts/cmux-next/tests/test_check_flag_default_drift.py
 [conn-notices]
 scripts/cmux-next/check-connection-notices.sh "$GITHUB_WORKSPACE"
 python3 -I scripts/cmux-next/tests/test_check_connection_notices.py
@@ -38,6 +52,7 @@ python3 -I scripts/cmux-next/check-retry-prompts.py --root "$GITHUB_WORKSPACE"
 python3 -I scripts/cmux-next/tests/test_check_retry_prompts.py
 [checks-structure]
 python3 tests/test_cmux_next_checks_workflow.py
+python3 tests/test_check_pool_whole_baseline.py
 [package-dependency-lists]
 python3 scripts/cmux-next/check-package-dependency-lists.py
 python3 scripts/cmux-next/tests/test_check_package_dependency_lists.py
@@ -123,6 +138,7 @@ bash scripts/cmux-next/tests/pin-cmux-tui-host-target.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-windows-fetch.test.sh
 python3 tests/test_cmux_next_tree_notify.py
 python3 tests/test_cmux_next_same_tree_status_never_silent.py
+python3 tests/test_ci_same_tree_status_pool_tokens.py
 python3 tests/test_cmux_tui_tree_takeover.py
 python3 tests/test_cmux_next_same_tree_failed.py
 python3 tests/test_idea_ledger.py
@@ -149,17 +165,21 @@ bash scripts/cmux-next/tests/base-autofix-land.test.sh
 bash scripts/cmux-next/tests/base-autofix-action-exports.test.sh
 bash scripts/cmux-next/tests/base-autofix-changed.test.sh
 bash scripts/cmux-next/tests/base-autofix-window.test.sh
+bash scripts/cmux-next/tests/base-autofix-push-preflight.test.sh
 bash scripts/cmux-next/tests/generated-autofixable.test.sh
 bash scripts/cmux-next/tests/base-autofix-settings-landed.test.sh
+bash scripts/cmux-next/tests/base-autofix-repair-pull.test.sh
 bash scripts/cmux-next/tests/judge-action-exports.test.sh
 bash scripts/cmux-next/tests/check-generated-linux.test.sh
 bash scripts/cmux-next/tests/regenerate-exports-linux.test.sh
 bash scripts/cmux-next/tests/export-settings-linux.test.sh
 bash scripts/cmux-next/tests/publish-bot-head-tree.test.sh
+bash scripts/cmux-next/tests/request-tree-publish.test.sh
 bash scripts/cmux-next/tests/check-app-ffi-pin.test.sh
 bash scripts/cmux-next/tests/app-ffi-release-paths.test.sh
 bash scripts/cmux-next/tests/stamp-app-ffi-mtimes.test.sh
 bash scripts/cmux-next/tests/cargo-test-selected.test.sh
+bash scripts/cmux-next/tests/cargo-test-wine.test.sh
 bash scripts/cmux-next/tests/daemon-capabilities-fresh.test.sh
 bash scripts/cmux-next/tests/app-capability-references.test.sh
 bash scripts/cmux-next/tests/tagged-launch-acpmux-env.test.sh
@@ -214,6 +234,7 @@ bash scripts/cmux-next/tests/bundle-ublock-locales.test.sh
 bash tests/test_strip_release_bundle_atom_info.sh
 bash scripts/cmux-next/tests/version-surfaces.test.sh
 bash scripts/cmux-next/tests/ratchet-tiers.test.sh
+bash scripts/cmux-next/tests/godfiles-grower.test.sh
 bash scripts/cmux-next/tests/base-autofix.test.sh
 bash scripts/cmux-next/tests/pr-autofix.test.sh
 bash tests/test_ci_generator_input_freshness.sh
@@ -239,6 +260,8 @@ bash scripts/cmux-next/tests/build-cmux-tui-client.test.sh
 bash scripts/cmux-next/tests/cef-manifest-r2.test.sh
 # Why: 2026-11-24-checks-23.md
 python3 -I tests/test_chromium_staleness.py
+# Why: #68842 pinned a CEF version whose sha256/r2_key named the old archive; nightly-next built without Chromium
+python3 -I tests/test_cef_manifest_consistency.py
 # Why: note-476
 python3 -I tests/test_payload_advisories.py
 # Why: 2026-11-24-checks-24.md
@@ -248,10 +271,13 @@ python3 -I scripts/cmux-next/tests/test_herdr_sync.py
 python3 -I scripts/cmux-next/tests/test_build_names.py
 # Why: note-507
 python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
+# Why: PR #73397: the look picks its flow from the PR's changed paths
+python3 -I scripts/cmux-next/tests/test_look_flow.py
 # Why: 2026-11-24-checks-26.md
 python3 -I scripts/cmux-next/tests/test_rj_rows.py
 # Why: 2026-11-24-checks-27.md
 python3 -I scripts/cmux-next/tests/test_rj_update.py
+python3 -I scripts/cmux-next/tests/test_rj_seed.py
 # Why: 2026-11-24-checks-28.md
 python3 -I scripts/cmux-next/tests/test_renderer_rest.py
 # Why: 2026-11-24-checks-29.md
@@ -281,9 +307,36 @@ python3 tests/test_car_guards.py
 python3 tests/test_ci_github_token_budget.py
 # Why: note-450
 python3 scripts/ci/github_token_budget_lint.py
+# Why: these tests read .github/workflows/ and no workflow ran them, so their invariants went unenforced
+# (tests/test_ci_workflow_guards_are_wired.py, base run 46244983850).
+python3 tests/test_ci_gh_wait_within_job_timeout.py
+python3 tests/test_ci_hot_verify_paths_cover_visual.py
+python3 tests/test_ci_hot_verify_record_post_token.py
+python3 tests/test_ci_ios_verify_auto_request.py
+python3 tests/test_ci_ios_verify_auto_resolve.py
+python3 tests/test_ci_ios_verify_auto_slot_route.py
+python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+python3 tests/test_ci_pr_dispatch_pool.py
+python3 tests/test_ci_pr_full_at_land.py
+python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+python3 tests/test_cloud_machine_journey_baseline.py
+python3 tests/test_cmux_linux_archive.py
+python3 tests/test_cmux_machine_channel_roll_request.py
+python3 tests/test_cmux_next_at_land.py
+python3 tests/test_cmux_next_fast_tier_seed_reserved.py
+python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+python3 tests/test_cmux_next_media_clip_clock_cap.py
+python3 tests/test_ios_fast_sparse_keeps_test_fixtures.py
+python3 tests/test_nightly_cargo_net_retry.py
+python3 tests/test_nightly_prebuild.py
+python3 tests/test_screen_share_budget_gate.py
+python3 tests/test_webviews_batch_half.py
+python3 tests/test_workflow_mac_nounset_empty_array.py
+python3 tests/test_python_tests_reading_changes.py
 [base-red-classifier]
 python3 tests/test_test_reds.py
-python3 tests/test_base_red_excuse.py
 python3 tests/test_web_coalesce.py
 [motion-tokens]
 python3 -I scripts/cmux-next/tests/test_motion_inventory.py

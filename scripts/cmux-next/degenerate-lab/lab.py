@@ -77,6 +77,13 @@ def log(msg: str) -> None:
 # --- loads -------------------------------------------------------------------------------------
 
 
+# The cpu load runs as a background build does, at the lowest priority: every CPU stays busy and the load
+# average reaches --cpu-load, but a waiting daemon thread runs first. At nice 0 the 100 workers took about
+# 11/12 of every CPU (the runner's systemd cgroup turns autogroup off), and the restart a person waits on
+# took 6.2 s against 0.27 s recovered: the lab measured the CPU share, not the daemon.
+LOAD_NICE = 19
+
+
 class Load:
     """A load this script starts and stops by its own process group, never by name."""
 
@@ -90,10 +97,10 @@ class Load:
     def start(self) -> None:
         if self.kind == "cpu":
             if shutil.which("stress-ng"):
-                cmd = ["stress-ng", "--cpu", str(self.cpu_load), "--cpu-load", "100", "--timeout", "0"]
+                cmd = ["nice", "-n", str(LOAD_NICE), "stress-ng", "--cpu", str(self.cpu_load), "--cpu-load", "100", "--timeout", "0"]
                 self.detail["tool"] = "stress-ng"
             else:
-                burner = "import os\nos.nice(0)\nwhile True: pass\n"
+                burner = f"import os\nos.nice({LOAD_NICE})\nwhile True: pass\n"
                 cmd = None
                 for _ in range(self.cpu_load):
                     self.procs.append(subprocess.Popen([sys.executable, "-I", "-c", burner], start_new_session=True))
@@ -104,16 +111,24 @@ class Load:
             avail = meminfo("MemAvailable")
             swap = meminfo("SwapTotal")
             hold = max(0, avail - self.mem_headroom_mb * 1024 * 1024)
-            # The hog touches every page it holds, then sleeps holding them.
+            # The hog touches every page it holds, then sleeps holding them. It asks to be the kernel's first
+            # OOM victim: a bench that outgrows the headroom (Chrome in the webview part) then loses the hog,
+            # not the CI runner's worker, whose kill ends the job as "the runner has received a shutdown signal"
+            # with no row and no panic.
             hog = (
-                "import sys,time\nn=int(sys.argv[1])\nchunks=[]\nstep=64<<20\n"
+                "import sys,time\ntry: open('/proc/self/oom_score_adj','w').write('1000')\nexcept OSError: pass\n"
+                "n=int(sys.argv[1])\nchunks=[]\nstep=64<<20\n"
                 "while n>0:\n b=bytearray(min(step,n))\n for i in range(0,len(b),4096): b[i]=1\n"
                 " chunks.append(b); n-=len(b)\nprint('held',flush=True)\nwhile True: time.sleep(60)\n"
             )
-            p = subprocess.Popen([sys.executable, "-I", "-c", hog, str(hold)], start_new_session=True, stdout=subprocess.PIPE, text=True)
+            scope = hog_scope()
+            p = subprocess.Popen(scope + [sys.executable, "-I", "-c", hog, str(hold)], start_new_session=True,
+                                 stdout=subprocess.PIPE, text=True)
             p.stdout.readline()
             self.procs.append(p)
-            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap})
+            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap, "ownScope": bool(scope)})
+        if self.kind == "cpu":
+            self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
             # The load reaches its level: the machine's CPUs are as busy as the load asks (the mem hog said
             # "held" above once it held its pages).
@@ -128,13 +143,36 @@ class Load:
         self.detail["loadavg1"] = os.getloadavg()[0]
 
     def stop(self) -> None:
+        if self.kind == "mem" and self.procs and self.procs[0].poll() is not None:
+            # The kernel took the hog (above): the bench outgrew the headroom and ran the rest unpressed.
+            self.detail["hogOomKilled"] = True
         for p in self.procs:
             try:
+                # In its own scope the hog's group also holds sudo (root): the kill reaches the hog, sudo then exits.
                 os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             p.wait()
         self.procs.clear()
+
+
+def hog_scope() -> list[str]:
+    """The command prefix that puts the mem hog in a systemd scope of its own, or [] where it cannot.
+
+    The kernel's OOM kill of the hog (oom_score_adj 1000, Load.start) counts against the cgroup it sits in. On a JIT
+    runner VM that is cmux-gha-runner.service, at systemd's default OOMPolicy=stop, so the hog's kill stopped the whole
+    runner: every `mem` cell that outgrew the headroom (daemon-x0.1-mem, daemon-x1-mem, webview-x0.1-mem in runs
+    46338597157 and 46536891430) ended "The runner has received a shutdown signal" with no row, and the plan job
+    carried that red to every nightly-next push of the day. In a scope of its own, at OOMPolicy=continue, the kill
+    takes the hog and nothing else. The hog keeps the runner's uid; the runner may sudo (runner-startup.sh)."""
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run") or not shutil.which("sudo"):
+        return []
+    if not Path("/run/systemd/system").is_dir():
+        return []
+    if subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        return []
+    return ["sudo", "-n", "systemd-run", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue",
+            f"--uid={os.getuid()}", f"--gid={os.getgid()}", "--"]
 
 
 def cpu_busy(window: float) -> float:
@@ -176,6 +214,7 @@ def run_logged(cmd: list[str], env: dict, cwd: Path, out: Path, timeout: int) ->
 # How much of a failed run's log its result carries: the panic and the lines before the exit.
 FAIL_TAIL = 30
 PANIC = re.compile(r"panicked at|^thread '|assertion|^failures:|^---- |FAILED|error(\[E\d+\])?:")
+DIED = re.compile(r"(process didn't exit successfully): `(\S+).*?`\s*(\((?:signal|exit status)[^)]*\))\s*$")
 
 
 def failure_lines(code: int, text: str) -> list[str]:
@@ -187,25 +226,120 @@ def failure_lines(code: int, text: str) -> list[str]:
     lines = text.splitlines()
     picked = [line for line in lines if PANIC.search(line)][:40]
     tail = [line for line in lines[-FAIL_TAIL:] if line not in picked]
-    return [f"exit {code}" + (" (timed out)" if code == 124 else ""), *picked, *tail]
+    # cargo's "process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)" is a
+    # several-KiB line whose cause sits at its end, past LOG_LINE (runs 46145570589, 46148652685).
+    died = [f"{m.group(1)}: {Path(m.group(2)).name} {m.group(3)}" for line in lines if (m := DIED.search(line))]
+    return [f"exit {code}" + (" (timed out)" if code == 124 else ""), *died, *picked, *tail]
 
 
 def cargo_env(args) -> dict:
     env = dict(os.environ)
     env.setdefault("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
+    # The shipping profile's thin LTO over one codegen unit makes the acpmux lib (and its test
+    # harness) one rustc whose peak outgrew a cmux-linux pool slot's MemoryMax: the kernel killed
+    # it 8 min in, no compiler error, both legs, two runs in a row (46145570589, 46148652685; the
+    # same build passed at 06:39Z, before the slots got a cap). The lab measures bytes, waits and
+    # memory at scale, not codegen, so its build skips LTO and splits the crate.
+    env.setdefault("CARGO_PROFILE_RELEASE_LTO", "off")
+    env.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
     if args.target_dir:
         env["CARGO_TARGET_DIR"] = args.target_dir
-    # The store refuses a state folder under a writable, non-sticky shared folder: a private TMPDIR.
-    tmp = Path(args.out) / "tmp"
+    env["TMPDIR"] = str(private_tmp(Path(args.out)))
+    return env
+
+
+def ancestor_refused(path: Path) -> str | None:
+    """Why acpmux's private store would refuse a state folder under `path`, by the rule of its
+    `validate_private_state_ancestors` (config.rs): every ancestor is this user's or root's, and a
+    writable one is sticky. None when it would take it."""
+    uid = os.getuid()
+    for p in [path, *path.parents, *path.resolve().parents]:
+        st = p.lstat()
+        if st.st_uid not in (uid, 0):
+            return f"{p} is owned by uid {st.st_uid}, not {uid} or root"
+        if p.is_dir() and st.st_mode & 0o022 and not st.st_mode & 0o1000:
+            return f"{p} is a non-sticky writable folder"
+    return None
+
+
+def private_tmp(out: Path) -> Path:
+    """A private TMPDIR the store takes. Under the run's out folder when its ancestors pass; a
+    shared self-hosted runner puts the workspace under another user's home (runner28 in
+    /home/runner/work), which the store refuses, so then a private folder in /tmp."""
+    tmp = out / "tmp"
     tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp.chmod(0o700)
-    env["TMPDIR"] = str(tmp)
-    return env
+    why = ancestor_refused(tmp)
+    if why is None:
+        return tmp
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir="/tmp"))
+    print(f"[lab] TMPDIR {tmp}: {why}", file=sys.stderr, flush=True)
+    return tmp
 
 
 def missing(path: Path, what: str) -> str | None:
     """Why a part cannot run on this tree: its harness is not in it yet (lane W0's, cmux#41882, #41833)."""
     return None if path.exists() else f"{what} is not in this tree ({path.relative_to(ROOT)})"
+
+
+# `cmux-tui/Cargo.toml` pins `codegen-units = 1` per package (`[profile.release.package.acpmux]`,
+# cmux-tui-core, cmux-tui), and a package override beats `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`:
+# with the environment's 16 set, rustc still built the acpmux test library as one unit and the
+# slot's MemoryMax killed it 8 min in (signal 9, chat-x0.02-idle, run 46174754908). A `--config`
+# on the command line beats the manifest's package overrides, so these split those crates too.
+SPLIT_PACKAGES = ("acpmux", "cmux-tui-core", "cmux-tui")
+
+
+def split_units() -> list[str]:
+    """`--config` arguments giving each of [`SPLIT_PACKAGES`] the lab build's 16 codegen units."""
+    out = []
+    for package in SPLIT_PACKAGES:
+        out += ["--config", f'profile.release.package."{package}".codegen-units=16']
+    return out
+
+
+def cargo_test(args, part: str) -> list[str]:
+    """The `cargo test` a cargo part runs, up to its harness arguments."""
+    cargo = ["cargo", *split_units(), "test", "-p", "acpmux", "--release"]
+    if part == "daemon":
+        features = ["--features", "dhat-heap"] if args.heap else []
+        return [*cargo, *features, "--test", "god_daemon"]
+    return [*cargo, "--lib", "stress::god_chat"]
+
+
+def prebuild(args, part: str, out_root: Path) -> dict | None:
+    """Builds `part`'s test binary before any load starts and outside its run's timeout. A cold
+    release build of acpmux on a loaded runner took most of the hour `--timeout` gives one run, so
+    the nightly's x1 jobs died at exit 124 still compiling, the god run never started. The run
+    after this finds the build fresh (same command, same env) and its timeout times the test."""
+    if part not in ("daemon", "chat"):
+        return None
+    out = out_root / f"{part}-build"
+    out.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    # Two jobs: rustc's codegen units and the lib/test crates take jobserver tokens, so this bounds
+    # the build's peak under a pool slot's MemoryMax; with all cores the base-merged acpmux lib was
+    # SIGKILLed mid-build on both legs (run 46180367461). Fingerprints ignore the job count, so the
+    # timed run still finds this build fresh.
+    env = cargo_env(args)
+    env.setdefault("CARGO_BUILD_JOBS", str(args.build_jobs))
+    code, text = run_logged([*cargo_test(args, part), "--no-run"], env, TUI, out / "build.log",
+                            args.build_timeout)
+    log(f"{part} build: exit {code} in {time.monotonic() - started:.0f}s")
+    if code == 0:
+        return None
+    return {"part": part, "scale": 0, "load": "build", "exit": code, "failure": failure_lines(code, text)}
+
+
+def daemon_command(args) -> list[str]:
+    """The daemon part's benches, one at a time. Cargo's harness runs a binary's tests side by side,
+    so the god restart gate (2 s) was timed beside chat_size_sweep writing 4 GB and two churn
+    benches: nightly-next run 46312553805 read 4290 ms there (socket ready 507 ms against 7 ms on
+    the same home's first start), while the sweep's own restart, the same path, read 220 ms. Each
+    bench measures its own run, not its neighbours'."""
+    return [*cargo_test(args, "daemon"), "--", "--ignored", "--nocapture", "--test-threads=1"]
 
 
 def part_daemon(args, scale: float, load: str, out: Path) -> dict:
@@ -216,12 +350,10 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     env.update({"ACPMUX_GOD_SHAPES": "small,god", "ACPMUX_GOD_SCALE": str(min(scale, 1.0)),
                 "ACPMUX_GOD_CHURN_SECS": str(args.churn), "ACPMUX_GOD_FLAP_SECS": str(args.flap),
                 "ACPMUX_GOD_STREAMS": str(args.streams)})
-    features = ["--features", "dhat-heap"] if args.heap else []
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
-    cmd = ["cargo", "test", "-p", "acpmux", "--release", *features, "--test", "god_daemon", "--", "--ignored", "--nocapture"]
     perf = start_perf_watch(args, out) if args.profile else None
-    code, text = run_logged(cmd, env, TUI, out / "daemon.log", args.timeout)
+    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", args.timeout)
     if perf:
         perf.stop()
     runs = [json.loads(m) for m in re.findall(r"^GOD-BASELINE (\{.*\})$", text, re.M)]
@@ -238,7 +370,7 @@ def part_chat(args, scale: float, load: str, out: Path) -> dict:
         return {"part": "chat", "scale": scale, "load": load, "exit": 0, "skipped": why}
     env = cargo_env(args)
     env["ACPMUX_STRESS_GOD_MB"] = str(max(8, int(1024 * scale)))
-    cmd = ["cargo", "test", "-p", "acpmux", "--release", "--lib", "stress::god_chat", "--", "--ignored", "--nocapture"]
+    cmd = [*cargo_test(args, "chat"), "--", "--ignored", "--nocapture"]
     code, text = run_logged(cmd, env, TUI, out / "chat.log", args.timeout)
     rows = [line for line in text.splitlines() if line.startswith("STRESS")]
     return {"part": "chat", "scale": scale, "load": load, "exit": code, "stress": rows,
@@ -367,8 +499,8 @@ def run_part(args, part: str, scale: float, load: str, out_root: Path) -> list[d
             r = fn(args, scale, phase, out)
         finally:
             if held and phase == load:
-                r_load = dict(held.detail)
                 held.stop()
+                r_load = dict(held.detail)
         if held and phase == load:
             r["loadDetail"] = r_load
         (out / "result.json").write_text(json.dumps(r, indent=1))
@@ -441,7 +573,7 @@ def write_outputs(results: list[dict], out_root: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge"])
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge", "build"])
     ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
     ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
@@ -458,6 +590,8 @@ def main() -> int:
     ap.add_argument("--fixtures", default=os.environ.get("DEGENERATE_LAB_FIXTURES", "/tmp/degenerate-lab-fixtures"))
     ap.add_argument("--target-dir", default=os.environ.get("CARGO_TARGET_DIR"))
     ap.add_argument("--timeout", type=int, default=3600, help="seconds any one run may take")
+    ap.add_argument("--build-timeout", type=int, default=3600, help="seconds a part's test build may take")
+    ap.add_argument("--build-jobs", type=int, default=2, help="cargo jobs a part's test build may use")
     args = ap.parse_intermixed_args()
     # acpmux refuses a state folder under a group- or world-writable one, and tempfile folders take the umask.
     os.umask(0o022)
@@ -481,6 +615,14 @@ def main() -> int:
                 if line.startswith("LAB-FAIL"):
                     print(line)
         return 0 if results and all(r.get("exit", 0) == 0 for r in results) else 1
+    if args.command == "build":
+        # The daemon and chat parts' test builds and nothing run: cmux-next-degenerate-lab-seed.yml saves what this
+        # builds to R2 (.github/actions/cargo-build-r2) and every lab run restores it, so its dependencies are not
+        # compiled cold again. The same command and environment as prebuild, so the lab finds those units fresh.
+        failed = [f for part in ("daemon", "chat") if (f := prebuild(args, part, out_root))]
+        for f in failed:
+            print_result(f)
+        return 1 if failed else 0
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
 
     parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
@@ -489,6 +631,10 @@ def main() -> int:
         for scale in scales:
             results.append(part_fixtures(args, scale, out_root))
     for part in (p for p in parts if p != "fixtures"):
+        if failed := prebuild(args, part, out_root):
+            print_result(failed)
+            results.append(failed)
+            continue
         for scale in (scales if part != "webview" else scales[:1]):
             for load in loads:
                 results.extend(run_part(args, part, scale, load, out_root))

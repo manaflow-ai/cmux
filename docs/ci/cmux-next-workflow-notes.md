@@ -1228,8 +1228,13 @@ autoland re-runs once as infrastructure. The fleet's app compile (app-compile-fl
 the same outage.
 
 `tests/test_ci_cmux_next_compile_status.py` serves 530 from a local HTTP server to the real step and real curl.
-Its `UnboundedRetryDetector` fails on any `curl --retry-all-errors` in this workflow without a fixed bound, and on
-one that reads our own service (a cmux.com host) with a bound over 5 minutes.
+Its `UnboundedRetryDetector` fails on any retrying curl (any `--retry` but a literal 0) in this workflow, or in a
+scripts/cmux-next script it names, without a total bound, and on one that reads our own service (a cmux.com host)
+with a bound over 5 minutes. A total bound is `--retry-max-time N` with `--max-time M` (curl sleeps for no retry that
+would pass N, Retry-After included, and each attempt stops at M: at most N + M), or an outer `timeout N` or perl's
+alarm. A retry count with `--retry-delay` is none: a Retry-After header overrides the delay (a 503 with
+`Retry-After: 8` kept `--retry 2 --retry-delay 1 --max-time 1` busy 16 s). `RetryAfterBound` checks each shape
+against real curl and a local 503.
 
 ## note-83
 
@@ -2126,6 +2131,16 @@ the 30 min job timeout (GitHub reports a timed-out job as cancelled: 7,854 min, 
 job's minutes) and 277 failed in setup (Set up job, checkout averaging 578 s against 69 s, apt, zig: 4,817
 min). On the GCP pool the same job passed 478 of 583 runs, median 15.5 min. 16 was already the overflow arm's size, so that
 arm is gone (linux_sizes: size 16, no failover).
+
+The `cmux-fleet-linux-x64` label alone did not keep it off Freestyle: hq's freestyle_runners.py registers every `fsr-*`
+runner with `cmux-fleet-linux-x64` too (runner_labels) and serves that label's queue as a peer, so a job on the bare label
+still started on Freestyle. On 2026-11-27 this job on `fsr-*` runners: 387 runs, 5 passed, 255 hit the 30 min timeout
+(GitHub reports them as cancelled) and 127 failed; on `cmux-runner-pool-*` its median was 14 min. So the job asks for
+`cmux-has-netem` beside the frozen label. Every pool VM registers that label (hq runner_pool.py NETEM_CAP, in
+POOL_LABELS), no Freestyle VM does (no sch_netem on its 6.1 kernel), and freestyle_runners.py's unserved_cap() leaves a
+job that asks for it out of Freestyle demand, so it is neither queue nor overflow there. hq's screenshare-bench Linux host
+asks for the same pair for the same reason. The "Stop on a Freestyle runner whose link cannot finish this job" step
+stays as a backstop. The timeout stays 30 min: Leo, "fix that today, not in a writeup".
 
 ## note-207
 
@@ -3219,7 +3234,7 @@ land-judge had no verdict to read: job 131984422217 (run 43454315926) and job 13
 (test_cmux_next_prepush_gate.py 693 and 720 s, 238 s on Blacksmith); job 132013731059 (run
 43462746656) waited 8 min 5 s in the hook for the canonical root token (the hook costs `checks`
 as a compile) and ran out in "UI font". A job the placement put on a mini gets 35 minutes; every
-other route keeps 15.
+other route keeps 20 (2026-11-27: `cmux-next-workflow-notes/2026-11-27-checks-timeout-20.md`).
 
 ## note-350
 
@@ -4437,7 +4452,7 @@ and private-bun.sh (scripts/cmux-next/cmux-tui-tree-inputs.txt).
 
 Above `BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.` in `.github/workflows/cmux-next.yml`.
 
-Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing). Every workflow sets the same value; tests/test_ci_api_call_log_bootstrap.py checks it.
 
 ## note-469
 
@@ -5364,3 +5379,65 @@ cheap job has said the head is not red.
 
 Rerunning the failed fast gates or cargo job (`gh run rerun ID --failed`) reruns the jobs it skipped.
 Tests: tests/test_ci_head_fail_fast.py CheapGateTests.
+
+## note-app-debug-tier
+
+Above the `awaiting_land` case in app-compile-fleet's `check` step in `.github/workflows/cmux-next.yml`.
+
+The job's read sends tier=1 (`fleet_compile_result.py --tier`). For a pull request head with no `ready-to-land` or
+`full-ci` label, the controller runs no app-debug check now and answers `awaiting_land` (cmuxterm-hq
+build-fleet/cmd/controller/cmux_next_tip_land_tier.go). The job ends neutral in seconds. Before, the read without tier=1
+made the controller submit the check, and the job held a cmux-linux runner through the whole compile: 12.7k
+runner-min a day over 11-23..11-27 (1,406 jobs a day, 9.0 min each). This is the same land tier the fleet Release
+compile's `phase=tip` probe took in #53465. That job now ends in about 4 s.
+A labeled head (and every later head of that pull request) still gets the check and waits for it. The verdict
+`awaiting_land` is no reason for the Mac Release compile (release-compile's `if`): the Release compile at land
+compiles the head. Undo: drop `--tier`, or set CMUX_CI_TIP_LAND_TIER=0 on the controller.
+
+## note-fixture-capabilities
+
+Above `checks: Test stand-in daemons advertise what their commands need` in `.github/workflows/cmux-next.yml`.
+
+A generated request carries its schema capability and the app refuses to send it to a daemon whose `identify`
+leaves it out. A test's stand-in daemon that answered `set-viewport-pane-width` without `viewport-column-resize-v1`
+kept the daemon tests red on feat-cmux-next (#56679 generated the request, #69977 fixed the stand-in);
+check-daemon-capabilities.sh checks only the real daemon, so this checks the stand-ins.
+
+## note-561
+
+Above the action exports (Mac) job's `Keep Swift package builds on this owned Mac` step in `.github/workflows/cmux-next-pr-autofix.yml`.
+
+The PR autofix's Mac job built CmuxNext cold on every run: the job's last step wipes the workspace's `.git`
+(disk, #23674, not security: it is kept), the checkout cleans the workspace, and a slot's own `.build` is tied
+to its path. 19 jobs on 2026-11-22 02:02-04:02Z took 463 runner-min, 9.9 per merged pull request, with
+cold builds of about 11 min. On an owned mini the job now takes a shared root (`owned_spm_scratch.py lease`,
+no seed: the seed root is the fast tier's and generated files'), as generated files does (note-410). The
+root sits in STORE/spm-scratch, inside glaeda's disk accounting (scratch_cap, LRU, `evict`, the glaeda-disk
+pressure pass); its fingerprint holds Xcode, Swift, the path and the bonsplit commit, and the mirror keeps
+only the time of a file whose content is unchanged, so SwiftPM rebuilds what differs and a stale root is
+rebuilt, never trusted. Bun, the web bundles and both regenerators run in the root (its mirror holds `.git`,
+which `git rev-parse --show-toplevel` and the base's scripts read). They build plain (`CMUX_NEXT_JOB_BUILT:
+plain`), the shared roots' build, only when a root was taken; off an owned mini nothing changes. Only this
+repository's pull requests reach an owned mini (a fork's take Blacksmith), the same writers note-410 trusts.
+Leo: "id rather we simply cut shit now and revisit later."
+
+## note-same-tree-refill
+
+Above `same-tree-refill:` in `.github/workflows/cmux-next.yml`.
+
+DEFERRED_TREE_HAS_A_FILLER (cmux#51086). A pull request's daemon and scheme tiers wait on the publisher of
+their cmux-tui tree (the wait marker). On 2026-11-22 cmux#50471 (0d0b49cc, tree ca63fe36) deferred to run
+45060021944 while the rate limit hid its state; that run hung in a download, was cancelled, and its failed
+notify was refused on the spent quota, so nothing filled the pull request's `(same-tree)` status, and every
+re-run of the pull request's run deferred to it again. When the probe could not read the publisher
+(rate-limited) or read that it ended without publishing, it writes `tree_refill=1`, and this job of the pull
+request's own run takes the tier: it waits out the rate limit (up to an hour, on Linux), then starts the
+tree jobs (published), leaves a live publisher to finish, re-runs a publisher that ended unpublished once
+(attempt 3 is its last), or reports the tiers red. `scripts/ci/cmux_next_tree_refill.py`.
+
+## note-pool-token-pick
+
+The pool tokens (quota-goblin-9008/9009, leo-workspace gh-app-roles.json push.actions_secrets) are each their own installation
+hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it unseen (2026-11-29 20:40Z:
+932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or expired, is passed over; none left mints the routing
+App as before (scripts/ci/pool-token-pick.sh).

@@ -29,6 +29,14 @@ from pathlib import Path
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 SCRIPTS = ("cmux_tui_branch_inputs.py", "cmux_tui_tree_key.py", "cmux_tui_superseded_push.py")
@@ -37,6 +45,8 @@ ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+# without_auto_maintenance: the test points GIT_CONFIG_GLOBAL at os.devnull itself.
+git_fixture_env.without_auto_maintenance(ENV)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -54,7 +64,7 @@ class BranchInputsScriptTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = Path(tempfile.mkdtemp())
         upstream, seed = cls.tmp / "upstream.git", cls.tmp / "seed"
-        git(cls.tmp, "init", "--quiet", "--bare", "-b", "feat-cmux-next", str(upstream))
+        git_fixture_env.init_repo(upstream, "--bare", "-b", "feat-cmux-next", cwd=cls.tmp, env=ENV)
         git(upstream, "config", "uploadpack.allowFilter", "true")
         git(upstream, "config", "uploadpack.allowAnySHA1InWant", "true")
         cls.url = upstream.resolve().as_uri()
@@ -78,6 +88,9 @@ class BranchInputsScriptTest(unittest.TestCase):
         branch("fix/code", "cmux-tui/src/lib.rs", "fn b() {}\n")
         branch("fix/script", "scripts/ci/cargo-groups.sh", "other groups\n")
         branch("fix/trailer", "docs/readme.md", "docs\n", "docs\n\nCmux-Daemon-Tests: run")
+        # feat-cmux-next-* heads: the superseded check keeps them as integration refs.
+        branch("feat-cmux-next-docs", "docs/readme.md", "integration docs\n")
+        branch("feat-cmux-next-code", "cmux-tui/src/lib.rs", "fn integration() {}\n")
         # feat-cmux-next moves its own tree on after the branches were cut.
         write(seed, "cmux-tui/src/lib.rs", "fn base_moved() {}\n")
         git(seed, "commit", "--quiet", "-am", "base moves")
@@ -138,8 +151,19 @@ class BranchInputsScriptTest(unittest.TestCase):
                 out, log = self.run_gate(f"refs/heads/{name}", self.heads[name])
                 self.assertEqual(out, "unchanged=false", log)
 
+    def test_a_feat_cmux_next_prefixed_head_that_changes_no_tree_input_is_unchanged(self) -> None:
+        out, log = self.run_gate("refs/heads/feat-cmux-next-docs", self.heads["feat-cmux-next-docs"])
+        self.assertEqual(out, "unchanged=true", log)
+
+    def test_a_feat_cmux_next_prefixed_head_that_changes_a_tree_input_builds_though_the_base_moved(self) -> None:
+        # Only the unchanged-key rule: BASE-MOVED never skips an integration-prefixed head.
+        out, log = self.run_gate("refs/heads/feat-cmux-next-code", self.heads["feat-cmux-next-code"])
+        self.assertEqual(out, "unchanged=false", log)
+        self.assertIn("differs", log)
+
     def test_trunk_refs_build(self) -> None:
-        for ref in ("refs/heads/feat-cmux-next", "refs/heads/main", "refs/heads/nightly-next"):
+        for ref in ("refs/heads/feat-cmux-next", "refs/heads/main", "refs/heads/nightly-next",
+                    "refs/heads/release-next", "refs/heads/cmux-tui-pin-abc"):
             with self.subTest(ref=ref):
                 out, _ = self.run_gate(ref, self.heads["fix/docs"])
                 self.assertEqual(out, "unchanged=false")
@@ -164,12 +188,23 @@ class BranchInputsWiringTest(unittest.TestCase):
         self.assertIn("steps.stale.outputs.stale != 'true'", step["if"])
         self.assertIn("vars.CMUX_TUI_BRANCH_INPUT_GATE", step["if"])
         self.assertEqual(step["env"]["CMUX_TUI_BRANCH_BASE_MOVED_GATE"], "${{ vars.CMUX_TUI_BRANCH_BASE_MOVED_GATE }}")
-        checkout = gate["steps"][0]["with"]
+        # The github.com checkout (a host-mirror serve may run first: .github/actions/mirror-checkout).
+        checkout = next(s for s in gate["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]
         self.assertEqual(checkout["filter"], "blob:none")
         for name in SCRIPTS:
             self.assertIn(f"scripts/ci/{name}", checkout["sparse-checkout"])
         self.assertEqual(gate["outputs"]["inputs_unchanged"], "${{ steps.inputs.outputs.unchanged }}")
         self.assertEqual(gate.get("continue-on-error"), True)
+        # Trunk refs and pins never take the gate. feat-cmux-next-* heads do (#62047's
+        # design, restored by #63937): their branch-inputs step is what lets a head that
+        # changes no tree-key input build nothing, and test_tui_publish_workflow_security's
+        # test_branch_push_build_cancels_only_its_own_branch_older_build runs the gate on
+        # refs/heads/feat-cmux-next-ios. #62923 exempted them and this test followed it;
+        # the two tests then undid each other's fixes, so both now name the one design.
+        self.assertNotIn("refs/heads/feat-cmux-next-", gate["if"])
+        for ref in ("refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/heads/release-next"):
+            self.assertIn(f"github.ref != '{ref}'", gate["if"])
+        self.assertIn("!startsWith(github.ref, 'refs/heads/cmux-tui-pin-')", gate["if"])
 
     def test_preflight_stops_only_on_unchanged_true(self) -> None:
         condition = self.jobs["tree-preflight"]["if"]

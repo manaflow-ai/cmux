@@ -59,7 +59,7 @@ pub fn socket_path_for(daemon_socket: &Path) -> PathBuf {
     let leaf = format!("bh-{}", &digest[..12]);
     let beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
     #[cfg(unix)]
-    if !crate::server::unix_socket_path_fits(&beside.join(PROVIDER_SOCKET_FILE)) {
+    if !crate::socket_path::unix_socket_path_fits(&beside.join(PROVIDER_SOCKET_FILE)) {
         return crate::platform::fallback_runtime_dir().join(leaf).join(SOCKET_FILE);
     }
     beside.join(SOCKET_FILE)
@@ -83,7 +83,7 @@ impl crate::mux::Mux {
     /// ([`terminal_env`]) now, and starts the host on the first agent connect
     /// or `browser-host-provider`.
     pub fn configure_browser_host(self: &Arc<Self>, daemon_socket: &Path) {
-        let supervisor = &self.control_clients.browser_host;
+        let supervisor = &self.browser_host;
         supervisor.set_history_link(Arc::downgrade(self));
         supervisor.configure(resolve_binary(), socket_path_for(daemon_socket));
     }

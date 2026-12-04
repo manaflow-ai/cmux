@@ -16,6 +16,13 @@ import re
 import unittest
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "cmux-next-media.yml")
@@ -54,7 +61,7 @@ class TourTimeoutTest(unittest.TestCase):
     def test_before_tree_network_steps_run_on_the_clock(self):
         _, clip = tour_and_clip()
         run = clip["run"]
-        for cmd in ("git fetch --no-tags", "\"$MEDIA_TOUR_CI/media_tree_submodules.sh\"",
+        for cmd in ("git fetch --no-recurse-submodules --no-tags", "\"$MEDIA_TOUR_CI/media_tree_submodules.sh\"",
                     "./scripts/download-prebuilt-ghosttykit.sh"):
             line = next(l for l in run.splitlines() if cmd in l)
             self.assertIn(f"bounded {cmd}", line, f"{cmd} is not under bounded")

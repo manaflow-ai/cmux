@@ -28,7 +28,19 @@ use optchat_host::{Appended, NewMessage};
 /// did not answer under load, a 5xx, an exhausted route) is a quiet wait,
 /// logged and retried by the host: no notice. It said "a request error"
 /// for such timeouts (https://github.com/manaflow-ai/cmux/issues/36026).
-pub fn stuck_notice(status: &optchat_host::Status) -> Option<String> {
+/// `turn_harness` is the harness the Chief's turns run on: a line stuck
+/// because that one is not installed is the Set Up card's to show.
+pub fn stuck_notice(status: &optchat_host::Status, turn_harness: &str) -> Option<String> {
+    stuck_notice_for(status, turn_harness, None)
+}
+
+/// [`stuck_notice`], with the compactor's actual harness (`None` for the direct API route):
+/// generic sign-in failures only stay quiet when the compactor shares `turn_harness`.
+pub fn stuck_notice_for(
+    status: &optchat_host::Status,
+    turn_harness: &str,
+    compactor_harness: Option<&str>,
+) -> Option<String> {
     let error = |node: &optchat_core::NodeId| {
         status
             .failures
@@ -36,9 +48,12 @@ pub fn stuck_notice(status: &optchat_host::Status) -> Option<String> {
             .find(|f| f.node == *node)
             .map(|f| f.error.as_str())
     };
+    // The turns' own agent missing or signed out is handled by the Set Up / sign-in card, not a memory notice.
     let lasting = |e: &str| {
-        e.starts_with(optchat_host::SETUP_ERROR)
-            || optchat_host::error_class(e).is_some_and(|c| c.permanent())
+        !crate::harness_gate::turn_agent_missing(e, turn_harness)
+            && !crate::harness_gate::turn_agent_signed_out(e, turn_harness, compactor_harness)
+            && (e.starts_with(optchat_host::SETUP_ERROR)
+                || optchat_host::error_class(e).is_some_and(|c| c.permanent()))
     };
     let node = status
         .stuck
@@ -112,10 +127,12 @@ impl Brain {
             self.interrupt.clone(),
             self.marker_refused.clone(),
         );
-        let (ttl_refused, ttl_stale, session_dir) = (
+        let (ttl_refused, ttl_stale, session_dir, turn_harness, compactor_harness) = (
             self.ttl_refused.clone(),
             self.ttl_stale.clone(),
             self.settings.session_dir.clone(),
+            self.turn_harness().to_owned(),
+            self.compactor_harness().map(str::to_owned),
         );
         let spawned = std::thread::Builder::new()
             .name("turn".into())
@@ -170,7 +187,8 @@ impl Brain {
                     // retracted once no such line is left, even while
                     // another line waits out timeouts (issue 36026).
                     let status = chat.status();
-                    let notice = stuck_notice(&status);
+                    let notice =
+                        stuck_notice_for(&status, &turn_harness, compactor_harness.as_deref());
                     let cleared = notice.is_none();
                     let _ = tx.send(Input::CompactorStuck(notice));
                     // Every stuck node built: the compactor works, which
@@ -1383,11 +1401,13 @@ impl Brain {
         // Who ended a cancelled turn: the Chief itself (`stop`, `sleep`, after
         // it replied by send), the owner, or neither (a lost session).
         let by_chief = self.tool_stopped || self.denial_stopped.is_some();
+        // An accepted tool stop owns the outcome even if the harness's
+        // normal completion wins the race with the cancellation request.
         let status = if superseded {
             "superseded"
         } else if outcome.refused && outcome.reply.is_none() {
             "refused"
-        } else if outcome.cancelled && by_chief {
+        } else if by_chief {
             "stopped"
         } else if outcome.cancelled && self.owner_stopped {
             "owner_stopped"
@@ -1577,6 +1597,16 @@ impl Brain {
         // more posts, no failure (memory.rs `end_wake_run` notes it).
         if outcome.budget_stopped.is_some() {
             self.tool_stopped = true;
+            outcome.error = None;
+        }
+        // The Chief ended its own turn (`stop`, `sleep`, `nothing`, `ask`):
+        // the cancel that ended it was its own, so it is no failure. Without
+        // this a wake run that ended with `sleep` was recorded as failed,
+        // "the turn stopped early (cancelled)" (2026-12-02, turn 57418).
+        // A turn stopped for asking again for what it was denied ends the
+        // same way (it says so in its own line).
+        let by_chief = self.tool_stopped || self.denial_stopped.is_some();
+        if by_chief && crate::fold::is_cancelled(outcome.error.as_deref()) {
             outcome.error = None;
         }
         let ran_before = std::mem::take(&mut self.cut_ran);

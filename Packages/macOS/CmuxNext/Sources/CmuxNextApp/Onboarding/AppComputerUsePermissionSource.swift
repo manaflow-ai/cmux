@@ -3,19 +3,21 @@ import CmuxNextCompat
 import CmuxNextOnboarding
 import Observation
 
-/// The onboarding step's view of Computer Use Setup (`ComputerUseSetup`):
-/// the same grants the Settings card and the palette action show, pushed
-/// on each change (no read of its own, no poll). The step shows while it
-/// is on screen; showing it reads the grants again.
+/// The onboarding step's view of Computer Use Setup (`ComputerUseSetup`): the same grants the Settings card and the
+/// palette action show, pushed on each change (no read of its own, no poll). Showing the step reads the grants again.
 @MainActor
 final class AppComputerUsePermissionSource: ComputerUsePermissionSource {
     private let setup: ComputerUseSetup
+    /// The person's own input backs the gesture now (`PersonInputLedger.backsNow`, cmux#65901); by default never.
+    private let personGesture: @MainActor () -> Bool
 
-    init(setup: ComputerUseSetup) {
+    init(setup: ComputerUseSetup, personGesture: @escaping @MainActor () -> Bool = { false }) {
         self.setup = setup
+        self.personGesture = personGesture
     }
 
     var helperAppURL: URL? { setup.helperAppURL }
+    var personGestureNow: Bool { personGesture() }
 
     func permissions() -> AsyncStream<ComputerUsePermissions> {
         let setup = setup
@@ -34,9 +36,7 @@ final class AppComputerUsePermissionSource: ComputerUsePermissionSource {
         return stream
     }
 
-    func openSettings(_ pane: ComputerUsePermissionPane) {
-        setup.open(pane)
-    }
+    func openSettings(_ pane: ComputerUsePermissionPane) { setup.open(pane) }
 
     func restart() {
         guard let restart = setup.prepareRestart() else { return }
@@ -44,15 +44,9 @@ final class AppComputerUsePermissionSource: ComputerUsePermissionSource {
         Task { await restart() }
     }
 
-    func enable() {
-        setup.enable()
-    }
+    func enable() { setup.enable() }
 
-    func recheck() {
-        setup.recheck()
-    }
+    func recheck() { setup.recheck() }
 
-    func recheckAfterGrant() {
-        setup.recheckAfterGrant()
-    }
+    func recheckAfterGrant() { setup.recheckAfterGrant() }
 }

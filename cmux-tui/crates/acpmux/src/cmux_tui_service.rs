@@ -14,7 +14,19 @@
 //!   owner named (`remoteDaemon`, `acpmux config --set remote_daemon=127.0.0.1:PORT`), only for
 //!   that port, and on a joined machine only while its "control" consent is granted
 //!   (`cli/machine_consent.rs`, the gate on anything that reaches a joined Mac from elsewhere).
-//!   Without both, no circuit reaches it.
+//!   Without both, no circuit reaches it. `remotePipe.ssh` (off by default, `acpmux config --set
+//!   remote_pipe.ssh=true`) also lets a circuit that asks for port 22 reach loopback sshd, beside
+//!   the remote daemon, under the same consent: ssh rides the carrier as a ProxyCommand
+//!   (leo-workspace `tools/carrier-pipe`) and sshd still checks every login.
+//!
+//! - Held here: a plain pipe to a port (no `resume`, no early bytes, what `carrier-pipe`, scp and
+//!   `ssh -R` send) is held by this daemon (RFD 0127 cut 4): it dials M's
+//!   [`CircuitService::CmuxTuiResume`], whose far end M's pipe host keeps past M's acpmux
+//!   restarting (`hub_carrier_pipe_host.rs`), and when M's daemon swaps to a new build the
+//!   circuit is dialed again and the pipe resumes where it stopped. The client sees one
+//!   connection that never broke. An M from before held pipes refuses them `service.unknown`,
+//!   and the pipe is a plain one, as before. `resume: false` asks for a plain pipe;
+//!   `resume: true` is a client that holds the pipe itself (`acpmux machine pipe`).
 //!
 //! What grants what: the carrier's Noise handshake proves the dialer is one of this person's
 //! live machines (the platform's `peers`), nothing more. Running commands still takes a device
@@ -25,6 +37,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
+use cmux_remote::resume_hold::{Held, RESUME_GRACE, hold};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
@@ -48,12 +61,15 @@ impl CmuxTuiGate for ConfiguredGate {
     async fn admit(&self, port: u16) -> Result<SocketAddr, ServiceRefusal> {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
-        let configured = hub.config.read().await.remote_daemon.clone();
+        let (configured, ssh) = {
+            let config = hub.config.read().await;
+            (config.remote_daemon.clone(), config.remote_pipe.ssh)
+        };
         let consent =
             tokio::task::spawn_blocking(|| crate::cli::cloud_join::consent_status_for(&json!({})))
                 .await
                 .unwrap_or_else(|_| json!({"consentRequired": true}));
-        let admitted = admit(configured.as_deref(), &consent, port);
+        let admitted = admit_with(configured.as_deref(), ssh, &consent, port);
         if admitted.as_ref().is_err_and(|r| r.reason == crate::cli::cloud_join::CONSENT_REQUIRED) {
             // The app's consent settings show that something asked (`lastRefusal`).
             let _ = tokio::task::spawn_blocking(|| {
@@ -65,6 +81,9 @@ impl CmuxTuiGate for ConfiguredGate {
     }
 }
 
+/// sshd's port, which `remotePipe.ssh` lets a circuit reach on loopback.
+pub const SSH_PORT: u16 = 22;
+
 /// Whether a circuit that asked for `port` reaches `configured` (`remoteDaemon`), given the
 /// machine's consent status (`_acpmux/machine_consent_get`'s answer for a use from elsewhere).
 pub fn admit(
@@ -72,6 +91,21 @@ pub fn admit(
     consent: &Value,
     port: u16,
 ) -> Result<SocketAddr, ServiceRefusal> {
+    admit_with(configured, false, consent, port)
+}
+
+/// [`admit`], and with `ssh` (`remotePipe.ssh`) also loopback sshd for a circuit that asked for
+/// port 22, under the same consent. The remote daemon's own port is unchanged by it.
+pub fn admit_with(
+    configured: Option<&str>,
+    ssh: bool,
+    consent: &Value,
+    port: u16,
+) -> Result<SocketAddr, ServiceRefusal> {
+    if ssh && port == SSH_PORT {
+        consented(consent)?;
+        return Ok(SocketAddr::from(([127, 0, 0, 1], SSH_PORT)));
+    }
     let Some(configured) = configured else {
         return Err(ServiceRefusal::new(
             "service.off",
@@ -81,6 +115,27 @@ pub fn admit(
     };
     let address = crate::config::loopback_daemon_address(configured)
         .map_err(|e| ServiceRefusal::new("service.misconfigured", format!("{e:#}")))?;
+    consented(consent)?;
+    if address.port() != port {
+        let more = if port == SSH_PORT && !ssh {
+            "; its sshd is reached only once its owner sets `acpmux config --set \
+             remote_pipe.ssh=true`"
+        } else {
+            ""
+        };
+        return Err(ServiceRefusal::new(
+            "service.port",
+            format!(
+                "this machine serves its cmux-tui remote daemon on port {}{more}",
+                address.port()
+            ),
+        ));
+    }
+    Ok(address)
+}
+
+/// Whether the machine's owner granted control from elsewhere, where it is required.
+fn consented(consent: &Value) -> Result<(), ServiceRefusal> {
     let required = consent.get("consentRequired").and_then(Value::as_bool) != Some(false);
     let granted = consent.pointer("/consent/control").and_then(Value::as_str) == Some("granted");
     if required && !granted {
@@ -89,13 +144,7 @@ pub fn admit(
             "this machine's owner has not granted control from elsewhere",
         ));
     }
-    if address.port() != port {
-        return Err(ServiceRefusal::new(
-            "service.port",
-            format!("this machine serves its cmux-tui remote daemon on port {}", address.port()),
-        ));
-    }
-    Ok(address)
+    Ok(())
 }
 
 /// The machine a pipe dials: its hub `daemonId` (its node key, standard base64), given as
@@ -137,6 +186,10 @@ async fn pipe_target(hub: &Hub, params: &Value) -> Result<(String, u16), RpcErro
                 // A hub-connected machine by the name `acpmux machine ls` shows: the address
                 // book's `(daemonId, host)` rows of this person's other machines.
                 .or_else(|| book_machine(&hub.mesh_book_machines(), machine))
+                // Any machine the carrier lends, by the name the platform gave its Connect
+                // ticket: one joined in another team of the person too, which this team's book
+                // never lists (cmux16 was `machine.unknown` to every lane VM, 2026-11-24).
+                .or_else(|| carrier.as_ref().and_then(|c| c.lent_machine(machine)))
         }
         (None, None) => {
             return Err(RpcError::invalid_params("machine is required"));
@@ -165,6 +218,66 @@ async fn pipe_target(hub: &Hub, params: &Value) -> Result<(String, u16), RpcErro
 fn is_broker_pipe(params: &Value) -> bool {
     params.get("service").and_then(Value::as_str)
         == Some(crate::hub_carrier::LANE_GH_BROKER_SERVICE)
+}
+
+/// The service a `remote.pipe` to `port` dials, and whether this daemon holds the pipe across
+/// the far daemon's restarts ([`carry_held`]). A broker pipe and a client that holds the pipe
+/// itself (`resume: true`) get what they named; `resume: false` gets a plain pipe. Any other
+/// pipe to a port is held here, unless it brought early bytes (a client that speaks first,
+/// whose bytes would have to go out before the hold's handshake).
+fn pipe_service(params: &Value, port: u16, early: &[u8]) -> (CircuitService, bool) {
+    if is_broker_pipe(params) {
+        return (CircuitService::LaneGhBroker, false);
+    }
+    match params.get("resume").and_then(Value::as_bool) {
+        Some(true) => (CircuitService::CmuxTuiResume { port }, false),
+        Some(false) => (CircuitService::CmuxTui { port }, false),
+        None if early.is_empty() => (CircuitService::CmuxTuiResume { port }, true),
+        None => (CircuitService::CmuxTui { port }, false),
+    }
+}
+
+/// The far reasons for which a pipe this daemon wanted to hold is opened plain instead: a far
+/// acpmux from before held pipes, or one that serves them only on a kept circuit it does not
+/// keep, refuses `service.unknown`; one that cannot name the dialer's key cannot own its pipe.
+fn opens_plain_instead(error: &str) -> bool {
+    let refusal = crate::machine_routes::refusal_of(error);
+    matches!(
+        refusal.get("reason").and_then(Value::as_str),
+        Some("service.unknown" | "service.unknown_machine")
+    )
+}
+
+/// Carry `local` (a plain `remote.pipe` client) over held pipes to the far machine: `first`,
+/// already past the far service's answer, then each one `redial` opens after a break, within
+/// `grace` of it. The far end (its pipe host) keeps the far connection open across a break, so
+/// the far daemon's restart costs the client a pause, never its connection, and no byte is lost
+/// or doubled (`cmux_remote::resume_hold`).
+pub(crate) async fn carry_held<L, T, D, Fut>(
+    local: L,
+    first: T,
+    mut redial: D,
+    grace: std::time::Duration,
+) -> Held
+where
+    L: AsyncRead + AsyncWrite + Send,
+    T: AsyncRead + AsyncWrite + Send + Unpin,
+    D: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut first = Some(first);
+    let connect = || {
+        let ready = first.take();
+        let next = if ready.is_none() { Some(redial()) } else { None };
+        async move {
+            match (ready, next) {
+                (Some(ready), _) => Ok(ready),
+                (None, Some(next)) => next.await,
+                (None, None) => Err("no pipe to resume on".to_owned()),
+            }
+        }
+    };
+    hold(local, connect, grace).await
 }
 
 /// The `daemonId` of the one machine the hub's address book lists as `name` (its host, any
@@ -201,6 +314,9 @@ fn is_key(text: &str) -> bool {
 /// service's reply comes one relay round trip after the dial instead of two. An acpmux from
 /// before `early` ignores the field and carries those bytes after its reply, as any others, so
 /// a client may send it to any daemon.
+///
+/// A plain pipe to a port is held here across the far daemon's restarts ([`pipe_service`],
+/// [`carry_held`]).
 pub(crate) async fn serve_pipe<R, W>(
     hub: Arc<Hub>,
     id: Value,
@@ -208,8 +324,8 @@ pub(crate) async fn serve_pipe<R, W>(
     mut reader: R,
     mut writer: W,
 ) where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
 {
     let dialed = async {
         let early = read_early(&mut reader, &params).await?;
@@ -226,23 +342,31 @@ pub(crate) async fn serve_pipe<R, W>(
         // ends on one no redial cures and redials the rest (`machine.unreachable`).
         // `service: "lane-gh-broker"`: the far machine's lane-gh broker (RFD 0127 cut 2).
         // `resume`: the far acpmux holds the pipe across this one's end (RFD 0127 cut 4,
-        // `hub_carrier_resume.rs`); the client resumes it on its next pipe.
-        let service = if is_broker_pipe(&params) {
-            CircuitService::LaneGhBroker
-        } else if params.get("resume").and_then(Value::as_bool) == Some(true) {
-            CircuitService::CmuxTuiResume { port }
-        } else {
-            CircuitService::CmuxTui { port }
-        };
-        carrier.dial_service_early(&daemon, service, &early).await.map_err(|e| {
+        // `hub_carrier_resume.rs`); the client resumes it on its next pipe. A plain pipe is
+        // held the same way by this daemon ([`carry_held`]).
+        let refused = |e: String| {
             let refusal = crate::machine_routes::refusal_of(&e);
             let message =
                 refusal.get("error").and_then(serde_json::Value::as_str).unwrap_or(&e).to_owned();
             RpcError::new(-32000, message).with_data(json!({"reason": refusal.get("reason")}))
-        })
+        };
+        let (service, held) = pipe_service(&params, port, &early);
+        let dialed = carrier.dial_service_early(&daemon, service, &early).await;
+        let (circuit, report, held) = match dialed {
+            Ok((circuit, report)) => (circuit, report, held),
+            Err(e) if held && opens_plain_instead(&e) => {
+                tracing::debug!(port, "remote.pipe: the far machine holds no pipes: {e}");
+                let plain = CircuitService::CmuxTui { port };
+                let (circuit, report) =
+                    carrier.dial_service_early(&daemon, plain, &early).await.map_err(refused)?;
+                (circuit, report, false)
+            }
+            Err(e) => return Err(refused(e)),
+        };
+        Ok((circuit, report, held.then(|| (carrier.clone(), daemon, port))))
     }
     .await;
-    let (mut circuit, report) = match dialed {
+    let (mut circuit, report, held) = match dialed {
         Ok(circuit) => circuit,
         Err(error) => {
             let _ = writer.write_all(Message::err(id, error).to_line().as_bytes()).await;
@@ -258,7 +382,18 @@ pub(crate) async fn serve_pipe<R, W>(
         return;
     }
     let mut local = tokio::io::join(reader, writer);
-    let _ = tokio::io::copy_bidirectional(&mut local, &mut circuit).await;
+    let Some((carrier, daemon, port)) = held else {
+        let _ = tokio::io::copy_bidirectional(&mut local, &mut circuit).await;
+        return;
+    };
+    let service = CircuitService::CmuxTuiResume { port };
+    let redial = || {
+        let (carrier, daemon) = (carrier.clone(), daemon.clone());
+        async move { carrier.dial_service(&daemon, service).await }
+    };
+    if let Held::Failed(why) = carry_held(local, circuit, redial, RESUME_GRACE).await {
+        tracing::info!(port, "remote.pipe: a held pipe ended: {why}");
+    }
 }
 
 /// How long a pipe's declared early bytes may take to arrive after its request line.
@@ -289,88 +424,6 @@ async fn read_early<R: AsyncRead + Unpin>(
     Ok(early)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_pipe_takes_exactly_its_declared_early_bytes() {
-        let mut reader: &[u8] = b"hello-world";
-        let early = read_early(&mut reader, &json!({"early": 5})).await.unwrap();
-        assert_eq!(early, b"hello");
-        assert_eq!(reader, b"-world", "the rest is carried after the reply");
-        let mut reader: &[u8] = b"untouched";
-        assert!(read_early(&mut reader, &json!({})).await.unwrap().is_empty());
-        assert_eq!(reader, b"untouched");
-        let mut short: &[u8] = b"abc";
-        let refused = read_early(&mut short, &json!({"early": 9})).await.unwrap_err();
-        assert_eq!(refused.data.as_ref().and_then(|d| d.get("reason")), Some(&json!("pipe.early")));
-    }
-
-    fn consent(required: bool, control: &str) -> Value {
-        json!({"consentRequired": required, "consent": {"screen": "none", "control": control}})
-    }
-
-    #[test]
-    fn a_machine_the_hub_lists_is_named_by_its_host() {
-        let machines = vec![
-            ("a".repeat(44), "gcp-lane-2".to_owned()),
-            ("b".repeat(44), "air".to_owned()),
-            ("c".repeat(44), "twice".to_owned()),
-            ("d".repeat(44), "Twice".to_owned()),
-        ];
-        assert_eq!(book_key(&machines, "gcp-lane-2"), Some("a".repeat(44)));
-        assert_eq!(book_key(&machines, "AIR"), Some("b".repeat(44)));
-        // Two machines listed under one name: neither is picked.
-        assert_eq!(book_key(&machines, "twice"), None);
-        assert_eq!(book_key(&machines, "nowhere"), None);
-    }
-
-    #[test]
-    fn no_configured_daemon_admits_nothing() {
-        let refused = admit(None, &consent(false, "none"), 7781).unwrap_err();
-        assert_eq!(refused.reason, "service.off");
-    }
-
-    #[test]
-    fn a_joined_machine_needs_control_consent() {
-        let refused = admit(Some("127.0.0.1:7781"), &consent(true, "none"), 7781).unwrap_err();
-        assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
-        // An unreadable consent status counts as required and not granted.
-        let refused = admit(Some("127.0.0.1:7781"), &json!({}), 7781).unwrap_err();
-        assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
-        let address = admit(Some("127.0.0.1:7781"), &consent(true, "granted"), 7781).unwrap();
-        assert_eq!(address, "127.0.0.1:7781".parse().unwrap());
-    }
-
-    #[test]
-    fn only_the_configured_loopback_port_is_reached() {
-        let refused = admit(Some("127.0.0.1:7781"), &consent(false, "none"), 22).unwrap_err();
-        assert_eq!(refused.reason, "service.port");
-        let refused = admit(Some("10.0.0.5:7781"), &consent(false, "none"), 7781).unwrap_err();
-        assert_eq!(refused.reason, "service.misconfigured");
-        assert!(admit(Some("[::1]:7781"), &consent(false, "none"), 7781).is_ok());
-    }
-
-    #[test]
-    fn config_set_takes_only_a_loopback_address() {
-        let mut config = crate::config::Config::default();
-        config.set("remote_daemon", "127.0.0.1:7781").unwrap();
-        assert_eq!(config.remote_daemon.as_deref(), Some("127.0.0.1:7781"));
-        assert!(config.set("remote-daemon", "0.0.0.0:7781").is_err());
-        assert!(config.set("remote_daemon", "example.com:7781").is_err());
-        config.set("remoteDaemon", "none").unwrap();
-        assert_eq!(config.remote_daemon, None);
-        // The hub carrier needs no transport: the transport's switch is refused without its
-        // static settings (`config/start_check.rs`), and set with them.
-        assert!(config.set("transport.wireguard", "true").is_err());
-        assert!(!config.transport.wireguard);
-        config.transport.wireguard_static = Some(crate::wireguard::StaticConfig {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            address: "10.77.0.1:4100".parse().unwrap(),
-        });
-        config.set("transport.wireguard", "true").unwrap();
-        assert!(config.transport.wireguard);
-        assert!(config.set("transport.wireguard", "maybe").is_err());
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "cmux_tui_service_tests.rs"]
+mod tests;

@@ -28,6 +28,7 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
@@ -41,6 +42,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 
 PACK_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-exports-pack.sh"
 AUTOFIX = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
@@ -731,7 +733,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
         self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
-        mint = next(s for s in job["steps"] if s.get("id") == "read-token")
+        # read-token joins a CI pool token and the routing App's mint (cmux#69728); the mint reads only.
+        mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertTrue(step["continue-on-error"])
         self.assertIn("--wait 2700", step["run"])
@@ -1020,8 +1023,10 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        self.assertIn("git archive HEAD^1 scripts/cmux-next", pack["run"])
-        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', pack["run"])
+        # cmux#67334 moved the block into a step script (cmux-next.yml's size budget): read what the step runs.
+        run = step_run(pack)
+        self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
+        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertLess(names.index(pack["name"]), names.index("Regenerate stale files"))
         upload = steps[names.index(pack["name"]) + 1]
@@ -1029,6 +1034,9 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "${{ steps.pr-exports.outputs.name }}")
 
     def test_the_mac_job_is_skipped_when_a_matching_pack_exists_and_runs_otherwise(self):
+        for name in ("action-exports-linux", "settings-exports-linux"):
+            self.assertEqual(PR_AUTOFIX["jobs"][name]["outputs"]["fallback"],
+                             "${{ steps.regenerate.outcome == 'failure' && 'true' || 'false' }}", name)
         mac = PR_AUTOFIX["jobs"]["action-exports"]
         self.assertIn("generated-exports", mac["needs"])
         condition = mac["if"].removeprefix("${{ ").removesuffix(" }}")

@@ -150,6 +150,15 @@ extension MacScreenPages {
             row["window_pid"] = .number(Double(ProcessInfo.processInfo.processIdentifier))
             row["window_id"] = .number(Double(window.windowNumber))
             row["window_frame_points"] = Self.points(window.frame)
+            // Why a window the app calls on-screen can still get no presented time from macOS
+            // (every drawable's handler reports 0): hidden, covered, on another Space, see-through.
+            row["window_visible"] = .bool(window.isVisible)
+            row["window_occluded"] = .bool(!window.occlusionState.contains(.visible))
+            row["window_on_active_space"] = .bool(window.isOnActiveSpace)
+            row["window_miniaturized"] = .bool(window.isMiniaturized)
+            row["window_alpha"] = .number(Double(window.alphaValue))
+            row["window_level"] = .number(Double(window.level.rawValue))
+            row["app_active"] = .bool(NSApp.isActive)
             row["content_rect_points"] = Self.points(window.convertToScreen(windowContent))
             row["screen_frame_points"] = Self.points(windowScreen?.frame)
             row["primary_screen_frame_points"] = Self.points(primaryScreen?.frame)

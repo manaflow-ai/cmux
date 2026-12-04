@@ -20,7 +20,10 @@ import CmuxNextWakeups
 /// of turning solid (Leo 2026-11-08: "it turns from glass when it's unhovered into
 /// opaque when it does get hovered. I feel like we should be able to keep it as
 /// glass though, right?"). It is the card's size and its open preview's, and runs
-/// the page's preview motion with it (``MotionGate/cardCurve``).
+/// the page's preview motion with it (``MotionGate/cardCurve``). It shows only while
+/// the card stands over rows (an open or closing preview, a held or settling card): at
+/// rest the page's material is the card's one glass (Leo 2026-11-27: "there's a glass
+/// back that shouldnt be there").
 ///
 /// Resting on the card opens its changes beside the sidebar, in the app's one hover card window
 /// (``SidebarUpdatedNotesPopover``; Lawrence 2026-11-07, on the list that grew up over the
@@ -103,7 +106,7 @@ final class SidebarUpdatedCardHost: NSView {
             island.view.frame = bounds
             island.view.autoresizingMask = [.width, .height]
             // Undrawn until the page reports its words (``drawn``).
-            island.view.alphaValue = drawn ? 1 : 0
+            island.view.alphaValue = drawn || showsPicture ? 1 : 0
             // Over the glass and under the x: the page never covers it.
             addSubview(island.view, positioned: .above, relativeTo: glass)
             island.onHeightChange = { [weak self] in self?.pageDidReportHeight() }
@@ -111,6 +114,19 @@ final class SidebarUpdatedCardHost: NSView {
             island.onDrag = { [weak self] in self?.pageDragged($0) }
         }
     }
+
+    /// The kept picture of the card's look, drawn under its page until the page reports (``SidebarUpdatedCardHost+Picture``).
+    let pictureLayer = CALayer()
+    /// Where the card's picture is kept between launches.
+    var pictures = SidebarUpdatedCardPicture()
+    /// The kept picture shows now.
+    var showsPicture = false
+    /// This showing of the card looked for a kept picture already.
+    var pictureTried = false
+    /// The look this run kept a picture of last; the next settle of the same look keeps none.
+    var keptPictureKey: SidebarUpdatedCardPicture.Key?
+    /// The pending picture of a settle (``keepPictureSoon()``) and the beat before it (one picture per burst of reports).
+    var pictureKeep: Task<Void, Never>?, pictureKeepDeadline = DemandTimer(owner: "SidebarUpdatedCardHost.picture")
 
     /// Where the card rests (``SidebarUpdatedCardHost+Drag``), kept across launches.
     var anchor = SidebarUpdatedCardHost.rememberedAnchor
@@ -269,7 +285,9 @@ final class SidebarUpdatedCardHost: NSView {
 
     /// Shows or hides the glass and the page for ``drawn``, together and without motion.
     private func showDrawn() {
-        Motion.withoutAnimation { island?.view.alphaValue = drawn ? 1 : 0 }
+        // The page took over from the kept picture: drawn already, so its view shows no change.
+        if drawn, showsPicture { clearPicture() }
+        Motion.withoutAnimation { island?.view.alphaValue = drawn || showsPicture ? 1 : 0 }
         needsLayout = true
         pointerHover?.refresh()
     }
@@ -287,6 +305,7 @@ final class SidebarUpdatedCardHost: NSView {
         // A preview that opens or closes changes no frame: the glass follows it in this view's layout.
         needsLayout = true
         onHeightChange?()
+        if island?.contentSettled == true { keepPictureSoon() }
     }
 
     /// The card's sizes at the sidebar's density (Lawrence 2026-11-01: "the card must reflect my
@@ -312,6 +331,10 @@ final class SidebarUpdatedCardHost: NSView {
         closeButton.isHidden = true
         closeButton.alphaValue = 0
         glass.isHidden = true
+        wantsLayer = true
+        pictureLayer.contentsGravity = .resize
+        pictureLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.insertSublayer(pictureLayer, at: 0)
         addSubview(glass)
         let hover = PointerHover(self) { [weak self] hovering in self?.setHovered(hovering) }
         hover.region = { [weak self] _ in
@@ -333,7 +356,7 @@ final class SidebarUpdatedCardHost: NSView {
         guard card != self.card else { return }
         // A card that shows (at launch, after the update) takes its room at once.
         if card != nil, self.card == nil { (landsAtOnce, pageReported, heldHeight, holdArmed, pendingRememberedHeight) = (true, false, 0, false, nil) }
-        if card != nil, self.card == nil { previewMode = UpdatedCardPreviewMode.tunable.value }
+        if card != nil, self.card == nil { previewMode = UpdatedCardPreviewMode.tunable.value; pictureTried = false }
         self.card = card
         closeButton.label = card?.dismissLabel ?? ""
         if card != nil, island == nil { island = surfaces?.island(.updated) }
@@ -346,11 +369,14 @@ final class SidebarUpdatedCardHost: NSView {
             }
             (heldHeight, holdArmed, pendingRememberedHeight) = (0, false, nil)
             (heldOffset, heldBase, droppedAt) = (nil, .zero, nil)
+            clearPicture()
+            pictureKeepDeadline.cancel(); pictureKeep?.cancel()
             // Its page went with it: no late drag message of the old page will come.
             dropsHiddenDrag = false
             // A card that comes back starts at its rest, not on the way from an old drop.
             settleX.reset()
             settleY.reset()
+            standsOffRest = false
             // A card that comes back starts without its x until the pointer moves onto it.
             isHovered = false
             setHoverShown(closeButton, false, fades: false)
@@ -457,6 +483,7 @@ final class SidebarUpdatedCardHost: NSView {
 
     override func layout() {
         super.layout()
+        showPictureIfKept()
         layoutGlass()
         // On the title line, at the corner's trailing inset (the glass laid out first: its corner follows the zoom).
         let corner = Metrics.cornerControl(outerRadius: glass.cornerRadius, side: Self.closeSide)
@@ -490,7 +517,10 @@ final class SidebarUpdatedCardHost: NSView {
         let preview = card == nil ? 0 : island?.previewHeight ?? 0
         let tall = min(bounds.height, (height > 0 ? height : bounds.height) + preview)
         let next = NSRect(x: 0, y: anchor == .top ? 0 : bounds.height - tall, width: bounds.width, height: tall)
-        glass.isHidden = card == nil || tall <= 0 || !drawn
+        // The frost only where the card stands over the sidebar's rows (an open preview, a held or settling
+        // card): at rest the card has its own room and the page's material is the card's one glass, so a
+        // second panel under it was a glass back the card should not have (Leo 2026-11-27, ask-d2dd4431bf).
+        defer { glass.isHidden = card == nil || tall <= 0 || !drawn || !frosts(preview: preview) }
         // The composer's corner at the page's zoom: the page's corner grows with the interface scale.
         glass.cornerRadius = LayoutGrid.composerRadius * (island?.zoom ?? 1) // concentric-allow: the composer's own corner under the page's card, which wears it too
         guard next != glassFrame else { return }
@@ -510,9 +540,20 @@ final class SidebarUpdatedCardHost: NSView {
             // An earlier motion's end leaves a later close's hold alone.
             guard let self, glassMotion == motion else { return }
             closingHeight = nil
+            // The close has ended: the card is at rest, without its frost.
+            if !frosts(preview: glassPreview) { glass.isHidden = true }
             pointerHover?.refresh()
         }
     }
+
+    /// The card stands off its rest (held, or springing back from a drop): over the rows, so it frosts them.
+    var standsOffRest = false {
+        didSet { if standsOffRest != oldValue { needsLayout = true } }
+    }
+
+    /// Whether the native frost shows under the page: only while the card or its open preview stands over the
+    /// rows, which the page's own blur cannot reach (Leo 2026-11-08: "we should be able to keep it as glass").
+    func frosts(preview: CGFloat) -> Bool { preview > 0 || closingHeight != nil || heldOffset != nil || standsOffRest }
 
     /// Whether the card's glass covers `windowPoint`: the rows under it light nothing and open no card
     /// (``SidebarListView/hoverOccluded``).

@@ -37,9 +37,12 @@ export type Presentation = "transcript" | "messages";
 export const PRESENTATIONS: readonly Presentation[] = ["transcript", "messages"];
 export const isPresentation = (value: unknown): value is Presentation => value === "transcript" || value === "messages";
 
-/// What a level shows: tool rows at all, thoughts opened, tool groups opened.
+/// What a level shows: tool rows at all, thoughts at all and opened, tool groups opened.
 export interface DetailParts {
   tools: boolean;
+  /// The model's thoughts draw at all: Thinking and Verbose only. Normal, the default, draws the
+  /// tool rows with no reasoning between them (https://github.com/manaflow-ai/cmux/issues/66574).
+  thoughts: boolean;
   thoughtsOpen: boolean;
   toolsOpen: boolean;
 }
@@ -47,6 +50,7 @@ export interface DetailParts {
 export function detailParts(detail: ChatDetail): DetailParts {
   return {
     tools: detail !== "messages",
+    thoughts: detail === "thinking" || detail === "verbose",
     thoughtsOpen: detail === "thinking" || detail === "verbose",
     toolsOpen: detail === "verbose",
   };
@@ -69,6 +73,9 @@ export function defaultDetailOf(raw: Readonly<Record<string, unknown>>): ChatDet
   if (isChatDetail(own)) return own;
   return detailFromLegacy(raw[PRESENTATION_KEY], raw[TRANSCRIPT_VIEW_KEY]) ?? "normal";
 }
+
+/// Whether a chat at this level draws the model's thoughts (`detailParts`).
+export const showsThoughts = (detail: ChatDetail): boolean => detailParts(detail).thoughts;
 
 /// The level as the old two knobs the rows still draw by (PresentationContext, the disclosure view).
 export const presentationOfDetail = (detail: ChatDetail): Presentation =>

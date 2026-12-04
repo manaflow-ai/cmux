@@ -63,6 +63,10 @@ enum WorkspaceMetadataHandlers {
             try context.require(DaemonCapability.notificationMarkUnread.rawValue)
             WorkspaceUnreadMark.set(true, on: [try context.workspace(invocation).model], machines: context.services.machines)
         })
+        // The row menu shows Mark as Read on a row with an unread dot, else Mark as Unread, after Pin (#44931, classic).
+        ActionTargetVisibility.showOne("palette.markWorkspaceRead", else: "palette.markWorkspaceUnread", in: registry) {
+            (try? context.workspace($0).model)?.showsUnreadDot ?? false
+        }
     }
 
     private static func setColor(_ color: GroupColor?, _ invocation: ActionInvocation, _ context: AppActionContext) throws {
@@ -94,8 +98,9 @@ enum WorkspaceMetadataHandlers {
         for group in sidebar.model.coloredGroups { sidebar.handle(.setGroupColor(group, GroupTint.none)) }
     }
 
-    /// Acknowledges every unread tab of `workspaces` (all tabs when the
-    /// daemon rollup reports unread but no tab carries a marker).
+    /// Acknowledges every unread tab of `workspaces` (all tabs when the daemon rollup reports unread
+    /// but no tab carries a marker) and drops tabs' own unread and agent marks, as a tab's Mark as Read
+    /// does, so no dot is left (`WorkspaceModel.showsUnreadDot`).
     static func acknowledge(_ workspaces: [WorkspaceModel], _ context: AppActionContext) throws {
         try context.require(DaemonCapability.notificationAck.rawValue)
         let machines = context.services.machines
@@ -109,6 +114,11 @@ enum WorkspaceMetadataHandlers {
                 // Read now (dots, badges, unread count) and kept while the daemon is down; the tree's echo settles it,
                 // only the daemon's refusal rolls it back.
                 daemon.readNotification(of: tab)
+            }
+            // A daemon too old to keep a mark has none to drop.
+            for tab in tabs {
+                if tab.markedUnread { try? TabUnreadMark.set(false, tab: tab, daemon: daemon) }
+                if tab.attention != nil { try? TabUnreadMark.clearAttention(tab: tab, daemon: daemon) }
             }
         }
     }

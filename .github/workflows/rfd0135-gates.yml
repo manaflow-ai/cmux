@@ -36,8 +36,12 @@ on:
     paths:
       - scripts/cmux-next/rfd0135_gates.py
       - tests/test_rfd0135_gates.py
+      - scripts/ci/job_deadline.py
       - cmux-tui/crates/cmux-tui/tests/lid_close_gate.rs
       - cmux-tui/crates/cmux-tui/tests/move_times.rs
+      - cmux-tui/crates/cmux-tui/tests/phone_direct_gate.rs
+      - cmux-tui/crates/cmux-cloud-phone-acp/**
+      - cmux-tui/crates/cmux-tui/src/link/phone_chat.rs
       - .github/workflows/rfd0135-gates.yml
 
 permissions:
@@ -47,6 +51,10 @@ concurrency:
   group: rfd0135-gates-${{ github.event.pull_request.number || github.run_id }}
   # Only a pull request's newer push cuts its older run; a nightly always finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   unit:
@@ -59,14 +67,16 @@ jobs:
           ref: ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows
             scripts/cmux-next
+            scripts/ci
             tests
       - name: Gate runner tests
         run: python3 tests/test_rfd0135_gates.py
 
   gates:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.RUNNER_POOLS && fromJSON(vars.RUNNER_POOLS).linux_8 || 'cmux-linux' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}  # frozen-label: RUNNER_POOLS.linux_8 (#54437)
     # A pull request runs one short lid (60 s) and no matrix; the nightly, 10 lids of 30 min at once and the matrix.
     timeout-minutes: 300
     strategy:
@@ -74,6 +84,10 @@ jobs:
       matrix:
         gate: [lid-close, move, phone]
     steps:
+      # JOB_END_EPOCH (scripts/ci/job_deadline.py): the job's timeout-minutes from its start, before a slow
+      # checkout, so the gate stops its tests and reports instead of being cancelled with no verdict.
+      - name: Record this job's deadline
+        run: echo "JOB_END_EPOCH=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # A schedule (and a dispatch from main) runs main's copy of this file; the gates are feat-cmux-next's code.
@@ -81,10 +95,8 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Initialize Ghostty protocol submodules
-        if: matrix.gate != 'phone'
         run: git submodule update --init --depth 1 ghostty ghostty-next
       - name: Install Linux cmux-tui build dependencies
-        if: matrix.gate != 'phone'
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
@@ -94,10 +106,8 @@ jobs:
             sudo apt-get install -y clang libclang-dev pkg-config
           fi
       - name: Set up cmux-tui Rust
-        if: matrix.gate != 'phone'
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
-        if: matrix.gate != 'phone'
         id: ghostty-zig-version
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -107,14 +117,22 @@ jobs:
           [[ -n "$version" ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Set up Zig for Ghostty
-        if: matrix.gate != 'phone'
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
-        if: matrix.gate != 'phone'
         uses: ./.github/actions/zig-global-cache
+      # The gates build cmux-tui with a bare cargo, which takes a job per visible core, more than the runner's memory
+      # holds: the kernel SIGKILLed the acpmux rustc (nightly 47076421035, gates (lid-close), 2026-12-03). One job per
+      # 6 GiB of the runner's memory (scripts/ci/cargo-mem-jobs.sh).
+      - name: Cap cargo jobs at this runner's memory
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
       - name: Gate ${{ matrix.gate }}
         if: matrix.gate != 'move' || github.event_name == 'schedule' || inputs.move_matrix
         env:
@@ -139,7 +157,7 @@ jobs:
           name: rfd0135-gate-${{ matrix.gate }}-${{ github.run_id }}
           path: ${{ runner.temp }}/rfd0135/${{ matrix.gate }}/*.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   summary:
     needs: gates
@@ -152,7 +170,9 @@ jobs:
           # A schedule (and a dispatch from main) runs main's copy of this file; the gates are feat-cmux-next's code.
           ref: ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}
           persist-credentials: false
-          sparse-checkout: scripts/cmux-next
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/ci
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: rfd0135-gate-*-${{ github.run_id }}
@@ -160,10 +180,12 @@ jobs:
       - name: RFD 0135 gates 2 to 4
         run: |
           set -euo pipefail
-          python3 scripts/cmux-next/rfd0135_gates.py summary "$RUNNER_TEMP"/gates/* --out "$RUNNER_TEMP/summary" || true
+          # A lone gate artifact (a PR skips move, and a gate with no JSON uploads nothing) lands flat in gates/;
+          # several land one folder each. Pass both: the root holds JSON only in the lone case, so nothing doubles.
+          python3 scripts/cmux-next/rfd0135_gates.py summary "$RUNNER_TEMP/gates" "$RUNNER_TEMP"/gates/*/ --out "$RUNNER_TEMP/summary" || true
           { echo "## RFD 0135 gates 2 to 4"; echo; cat "$RUNNER_TEMP/summary/summary.md" 2>/dev/null || echo "(no result)"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rfd0135-gates-${{ github.run_id }}
           path: ${{ runner.temp }}/summary
-          retention-days: 3
+          retention-days: 3  # retention-class: report

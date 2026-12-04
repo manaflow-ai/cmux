@@ -3,56 +3,49 @@
 // CALLS ... THAT SHIFTS POORLY. IF IT NEEDS TO SHIFT, IT SHIFTS GRACEFULLY. THAT'S THE GOAL. / AND I
 // SHOULDN'T HAVE TO KEEP IDENTIFYING THIS / MATHEMATICALLY, ALL OF THESE SHOULD BE FLAGGABLE".
 //
-// The page side (`defineTranscriptMotion`) reads every painted frame: the drawn box of every transcript
-// element in view (each row, the composer's card and the bottom dock, the turn-end fold's card), the
-// scroller's offset, the geometry animations running (with their easing and length), and which elements
-// something touched since the frame before. An element is touched when the DOM inside it changed (a node
-// added or removed, text, an attribute other than `style`: the records a step applies, a stream's reveal),
-// or it mounted. It is the popup recorder's attribution (popupStill.ts, cmux#49879) per element: input
-// excuses only what it was given to, and a step excuses only the elements it changed. A move made by
-// writing `style` from script is no touch: it is a move, and it is judged as one. An element whose inline
-// `translate` or `transform` script writes on three or more frames running is a script animation (the
-// follow chase, followChase.ts, draws the thread so): the elements it holds count as animated while it
-// runs, and the run itself is judged (`off-curve` when it turns back, a bounce). A one-frame write (a
-// placement jump) is no animation.
+// Page side (`defineTranscriptMotion`): every painted frame records the drawn box of each tracked element
+// in view (rows, composer card, bottom dock, fold card), the scroller offset, running geometry animations
+// (easing, length) and which elements were touched. Touched = DOM inside changed (node added/removed,
+// text, non-`style` attribute) or it mounted. Like the popup recorder's attribution (popupStill.ts,
+// cmux#49879) per element: input excuses only what it was given to, a step only the elements it changed.
+// A move made by writing `style` from script is no touch; it is judged as a move. Inline `translate` or
+// `transform` written by script on 3+ frames running is a script animation (the follow chase,
+// followChase.ts): held elements count as animated, and the run is judged (`off-curve` if it turns back).
+// A one-frame write (placement jump) is no animation.
 //
-// The node side (`transcriptMoves`, pure) names, frame by frame:
-// - `move`: an element no step touched (in this frame or the one before) and no animation moves, that is
-//   drawn more than 1 px from where it was drawn the frame before. The reader's own scroll (input) is
-//   taken out first: their wheel moves every row, and that is theirs.
-// - `resize`: the same element's box more than 1 px taller, shorter, wider or narrower.
-// - `off-curve`: a running animation that moves geometry (transform, translate, a height, a clip) on
-//   another easing than the house's (motion/scale.generated.ts: the settle, the send curve, the ease-out,
-//   the spring, the follow's arrival step) or longer than the scale's ceiling (MOTION_MS.large); or a
-//   script animation that turns back on itself.
-// - `offscreen-start`: an animation (any: a CSS transition, a CSS animation, WAAPI, a FLIP) started on a row
-//   whose path (where it is drawn to where it lands; a container's: its rows') does not meet the view. A motion no one can see plays for no one; seen later, it is a
-//   half-state (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1).
-// - `scroll-start`: an animation started on a row while the reader scrolled (input in the last
-//   SCROLL_START_MS and the view moved), with no press or key on that row and no new data for it: a row
-//   that mounts, re-measures or is placed again as it scrolls into view draws in place (rules 2-4).
+// Node side (`transcriptMoves`, pure) flags, per frame:
+// - `move`: an untouched element (this frame and the previous) with no animation drawn >1 px from its
+//   previous position, after taking out the reader's own scroll (input).
+// - `resize`: the same element's box changed >1 px in height or width.
+// - `off-curve`: a geometry animation (transform, translate, height, clip) off the house easings
+//   (motion/scale.generated.ts) or longer than MOTION_MS.large; or a script animation that turns back.
+// - `offscreen-start`: any animation (transition, CSS animation, WAAPI, FLIP) started on a row whose path
+//   (drawn to landing; a container's: its rows') misses the view. Seen later it is a half-state
+//   (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1).
+// - `scroll-start`: an animation started on a row while the reader scrolled (input within SCROLL_START_MS,
+//   view moved), with no press/key on it and no new data: rows that mount, re-measure or are placed as
+//   they scroll in draw in place (rules 2-4).
 //   Leo, 2026-11-22: "i scroll down, some bullshit ABOVE folds...? and plays an animation!?"
-// Each flag names what landed just before it (the step's marks) and what grew beside it in the same frame
-// (its cause), so a table can say which steps make the jumps.
+// Each flag names the steps just before it (marks) and what grew beside it (cause).
 //
-// The layout-motion contract (handbook undeclared-layout-move; cmux#48683) is the same idea for every
-// surface, with declared moves; its judge is unmerged. This detector needs no declaration: in a transcript
-// every move must either be the touched element's own, or ride an animation on the house curve.
+// The layout-motion contract (handbook undeclared-layout-move; cmux#48683) is the same idea with declared
+// moves; its judge is unmerged. Here no declaration is needed: every move is the touched element's own or
+// rides a house-curve animation.
 import { MAIN_DOCK } from "../../src/agent-session/acpmux/composerSelectors";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SPRING } from "../../src/motion/scale.generated";
 import { ARRIVAL_EASE } from "../../src/agent-session/acpmux/conversation/followChase";
 
-/** A move or resize under this (px) in one frame is layout rounding (the brief's "more than 1 px"). */
+/** A move or resize under this (px) in one frame is layout rounding. */
 export const STILL_PX = 1;
-/** A touch excuses the frame it landed in and the next: React commits, then the layout reads it. */
+/** A touch excuses its frame and the next (React commits, then layout reads it). */
 export const TOUCH_FRAMES = 2;
-/** The reader's input excuses their scroll for this long (ms): a wheel's momentum, a programmatic jump. */
+/** The reader's input excuses their scroll this long (ms): wheel momentum, programmatic jump. */
 export const INPUT_MS = 250;
-/** The house curves (normalized): every geometry animation runs on one of them. */
+/** The house curves (normalized): every geometry animation uses one. */
 export const HOUSE_EASINGS = [MOTION_SETTLE, MOTION_EASE_OUT, MOTION_SPRING, ARRIVAL_EASE];
-/** The ceiling of any house move (ms): "no house move outlasts the large step" (scale.generated.ts). */
+/** Ceiling of any house move (ms): "no house move outlasts the large step" (scale.generated.ts). */
 export const HOUSE_MAX_MS = MOTION_MS.large;
-/** Frames running on which script writes an element's translate before it counts as an animation. */
+/** Consecutive frames of script translate writes before it counts as an animation. */
 export const SCRIPT_RUN_FRAMES = 3;
 
 export type Box = [x: number, y: number, w: number, h: number];
@@ -64,23 +57,23 @@ export type MotionFrameRecord = {
   clientHeight: number;
   /** Each tracked element drawn in view: key -> [box, kind]. */
   els: Record<string, [box: Box, kind: string]>;
-  /** Keys something touched since the last frame (DOM inside it changed, or it mounted). */
+  /** Keys touched since the last frame (DOM changed or mounted). */
   touched: string[];
-  /** Keys a running geometry animation moves (on the element, or on an element holding it). */
+  /** Keys a running geometry animation moves (itself or a holder). */
   animated: string[];
   /** Marks (steps, input) since the last frame. */
   marks: string[];
-  /** Elements whose inline translate or transform script wrote since the last frame: id -> [its y
-   *  offset (px), the tracked keys it holds in view]. */
+  /** Elements whose inline translate/transform script wrote since the last frame: id -> [y offset (px),
+   * tracked keys it holds in view]. */
   driven?: Record<string, [y: number, keys: string[]]>;
 };
-/** Every animation that started inside the scroller, whatever it animates (the stray-motion judge). */
+/** Every animation that started inside the scroller, any property (the stray-motion judge). */
 export type AnimationStart = {
   /** The tracked element holding the target (`row:ID`, or a fold copy's key), or `tag.class`. */
   target: string;
   /** `waapi` (Element.animate, a FLIP), `transition` or `css-animation`. */
   type: "waapi" | "transition" | "css-animation";
-  /** The transition's property, the animation's name, or the keyframes' properties. */
+  /** Transition property, animation name, or keyframe properties. */
   what: string;
   /** The span the motion covers against the view's top (see `startSpan`), and the view's height (px). */
   top: number;
@@ -88,15 +81,15 @@ export type AnimationStart = {
   view: number;
   frame: number;
   t: number;
-  /** The holder mounted before in this recording, left, and is drawn again (a virtualized remount). */
+  /** The holder mounted earlier in this recording, left, and is drawn again (virtualized remount). */
   remount?: boolean;
-  /** The class of the animated element, when it is not the holder. */
+  /** Class of the animated element, when not the holder. */
   part?: string;
-  /** Where an `Element.animate` was called (first frames of the stack). */
+  /** Where `Element.animate` was called (first stack frames). */
   stack?: string;
 };
 export type AnimationSeen = {
-  /** The animated element: a tracked key, or `tag.class` for a container (the thread, the stack). */
+  /** The animated element: a tracked key, or `tag.class` for a container (thread, stack). */
   target: string;
   properties: string[];
   duration: number;
@@ -110,19 +103,19 @@ export type MotionRecord = {
   inputs: number[];
   /** Every animation start inside the scroller (older records have none). */
   starts?: AnimationStart[];
-  /** Presses and keys, each with the tracked element it went to: [t, key]. */
+  /** Presses and keys with the tracked element they hit: [t, key]. */
   aimed?: [t: number, key: string][];
-  /** When each row's data last came or changed, from the harness's steps (`rows(list)`): key -> t. */
+  /** When each row's data last came or changed, from the harness's `rows(list)`: key -> t. */
   arrived?: Record<string, number>;
 };
 
 export type TranscriptMotionOptions = {
   scroller: string;
-  /** Selectors of tracked elements; each match is keyed by its `data-row-id` or a stable id. */
+  /** Selectors of tracked elements; each match is keyed by `data-row-id` or a stable id. */
   tracked: { selector: string; kind: string; key?: string }[];
 };
 
-/** What the transcript's own pages track: every row, the composer's card and dock, the fold card. */
+/** What the transcript tracks: rows, composer card and dock, fold card. */
 export const TRANSCRIPT_MOTION: TranscriptMotionOptions = {
   scroller: ".acpmux-scroll",
   tracked: [
@@ -138,16 +131,16 @@ declare global {
     __transcriptMotion?: {
       start(): void;
       stop(): MotionRecord;
-      /** A step landed, or the reader's input (`input`, or `input:...`). */
+      /** A step landed, or reader input (`input`, `input:...`). */
       mark(label: string): void;
-      /** The rows the chat has after a step (their ids), so a row's data arrival is known. */
+      /** Row ids the chat has after a step, so a row's data arrival is known. */
       rows?(list: readonly (string | readonly [id: string, signature: string])[]): void;
       count(): number;
     };
   }
 }
 
-/** The page side; closes over nothing, so a test can inject it (`page.addInitScript`) and a harness can call it. */
+/** The page side; closes over nothing, so a test can inject it (`page.addInitScript`) or a harness call it. */
 export function defineTranscriptMotion(options: TranscriptMotionOptions) {
   if (window.__transcriptMotion) return;
   const GEOMETRY =
@@ -242,14 +235,13 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
   for (const kind of ["wheel", "keydown", "pointerdown", "touchstart"])
     addEventListener(kind, onInput, { capture: true, passive: true });
   /**
-   * The span a starting motion covers, in the page's coordinates, for the `offscreen-start` rule: where
-   * the moved boxes are drawn now and where they land, as one span (the rule tailGlide.ts `missesView`
-   * applies before it starts a glide). Two cases the element's own drawn box misjudged
-   * (transcript-fold-above-view-browser, run 45579324266):
-   * - a row gliding up from just below the view with the tail it moves with (drawn 794..838 of 772,
-   *   landing in it) is seen as it lands; only a path that misses the view plays for no one;
-   * - a container whose rows are placed absolutely under it (`.acpmux-thread`: its own box is its 32 px of
-   *   padding at the chat's top) moves its rows: its span is theirs, the mounted ones.
+   * The span a starting motion covers, in page coordinates, for `offscreen-start`: where the moved boxes
+   * are drawn and where they land (the rule tailGlide.ts `missesView` applies). Fixes two misjudgments from
+   * the element's own box (transcript-fold-above-view-browser, run 45579324266):
+   * - a row gliding up from just below the view (drawn 794..838 of 772) lands in it: only a path missing
+   *   the view plays for no one;
+   * - a container with absolutely placed rows (`.acpmux-thread`, own box only 32 px of padding) moves its
+   *   rows: its span is the mounted rows'.
    */
   function startSpan(element: Element, box: DOMRect, rows: ArrayLike<Element>): { top: number; bottom: number } {
     let top = box.top;
@@ -265,8 +257,8 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
       }
       if (top > bottom) return { top: box.top, bottom: box.bottom };
     }
-    // Where it lands: drawn less its own `translate` (the glide's offset, composite add; a transform is
-    // not read: no transcript motion moves rows by one).
+    // Landing: drawn less its own `translate` (the glide offset; a transform is not read, no transcript
+    // motion moves rows by one).
     const value = element.ownerDocument.defaultView?.getComputedStyle(element).translate ?? "";
     const y = value && value !== "none" ? Number.parseFloat(value.split(" ")[1] ?? "") : 0;
     if (Number.isFinite(y) && y !== 0) {
@@ -277,8 +269,28 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
   }
 
   const round = (value: number) => Math.round(value * 10) / 10;
-  /** Every animation that started since the last frame inside the scroller (any property, any kind). */
+  /**
+   * Starts seen this frame, judged at the next sample: a gate in the page (offscreenMotion.ts) may end a
+   * motion in this same frame's animation callbacks, after this loop's callback ran and before the frame
+   * is drawn, so the reader never sees it start (cmux#65331 moved that gate's judgment into the frame,
+   * and this recorder began counting what it ends: 2 -> 73 `offscreen-start` over seeds 2,7,8,10,14).
+   * A start that has finished or been cancelled well before its own end time by then was never drawn
+   * mid-motion and is no start; every other one counts, as before. `stop` keeps the ones left.
+   */
+  let pendingStarts: { animation: Animation; at: number; end: number; start: AnimationStart }[] = [];
+  const settleStarts = (keepAll: boolean) => {
+    if (pendingStarts.length === 0) return;
+    const now = performance.now();
+    for (const { animation, at, end, start } of pendingStarts) {
+      const ended = animation.playState === "finished" || animation.playState === "idle";
+      if (!keepAll && ended && Number.isFinite(end) && now - at < end - 1) continue;
+      starts.push(start);
+    }
+    pendingStarts = [];
+  };
+  /** Every animation started since the last frame inside the scroller (any property, any kind). */
   const sampleStarts = (scroller: HTMLElement | null, view: DOMRect | undefined) => {
+    settleStarts(false);
     if (!scroller || !view) return;
     for (const animation of document.getAnimations()) {
       if (startSeen.has(animation)) continue;
@@ -288,7 +300,7 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
       const target = effect.target;
       if (!scroller.contains(target)) continue;
       const timing = effect.getComputedTiming();
-      // An ambient loop (a spinner, a shimmer) and a zero-length step are no motion.
+      // Ambient loops (spinner, shimmer) and zero-length steps are no motion.
       if (timing.iterations === Infinity || !(Number(timing.activeDuration) > 0)) continue;
       // The running line's shimmer sweeps once per cadence (shimmerCadence.ts), only while seen: ambient.
       if (animation instanceof CSSAnimation && animation.animationName.startsWith("cmux-cadenced-shimmer")) continue;
@@ -324,19 +336,24 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
                 ),
               ].join("+");
       const stack = stacks.get(animation);
-      starts.push({
-        target: key,
-        type,
-        what,
-        top: round(span.top - view.top),
-        bottom: round(span.bottom - view.top),
-        view: round(view.height),
-        frame: frames.length,
-        t: round(performance.now() - origin),
-        ...(owner && drawnEver.has(key) && !drawnLast.has(key) && { remount: true }),
-        ...(owner &&
-          owner !== target && { part: [...target.classList].slice(0, 2).join(".") || target.tagName.toLowerCase() }),
-        ...(stack && { stack }),
+      pendingStarts.push({
+        animation,
+        at: performance.now(),
+        end: Number(timing.endTime),
+        start: {
+          target: key,
+          type,
+          what,
+          top: round(span.top - view.top),
+          bottom: round(span.bottom - view.top),
+          view: round(view.height),
+          frame: frames.length,
+          t: round(performance.now() - origin),
+          ...(owner && drawnEver.has(key) && !drawnLast.has(key) && { remount: true }),
+          ...(owner &&
+            owner !== target && { part: [...target.classList].slice(0, 2).join(".") || target.tagName.toLowerCase() }),
+          ...(stack && { stack }),
+        },
       });
     }
   };
@@ -391,14 +408,14 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
       const box = element.getBoundingClientRect();
       if (box.height === 0 && box.width === 0) continue;
       const entry = entryOf(element)!;
-      // Rows count while any part of them is in the scroller's view; the dock and composer always.
+      // Rows count while any part is in view; the dock and composer always.
       if (entry.kind === "row" && view && (box.bottom <= view.top || box.top >= view.bottom)) continue;
       const key = keyOf(element);
       inView.push([key, element]);
       els[key] = [[round(box.left), round(box.top), round(box.width), round(box.height)], entry.kind];
       if (movers.some((mover) => mover === element || mover.contains(element))) animated.push(key);
     }
-    // Script's own moves: an inline translate or transform written this frame, and what it holds.
+    // Script's own moves: inline translate/transform written this frame, and what it holds.
     const driven: NonNullable<MotionFrameRecord["driven"]> = {};
     for (const element of styled) {
       const style = (element as HTMLElement).style;
@@ -438,16 +455,17 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
       animations = [];
       inputs = [];
       starts = [];
+      pendingStarts = [];
       aimed = [];
       arrived = {};
       signatures.clear();
       touched = new Set();
       marks = [];
       origin = performance.now();
-      // What is drawn now was drawn before the recording: a row of it that leaves and comes back remounts.
+      // What is drawn now predates the recording: a row of it that leaves and returns remounts.
       drawnEver = new Set([...document.querySelectorAll(selectorAll)].map(keyOf));
       drawnLast = new Set(drawnEver);
-      // Animations already running started before the recording: they are not this recording's starts.
+      // Animations already running predate the recording: not its starts.
       for (const animation of document.getAnimations()) startSeen.add(animation);
       if (!recording) {
         recording = true;
@@ -462,6 +480,7 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
     },
     stop() {
       recording = false;
+      settleStarts(true);
       observer.disconnect();
       return { frames, animations, inputs, starts, aimed, arrived };
     },
@@ -476,7 +495,7 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
       for (const entry of list) {
         const [id, signature] = typeof entry === "string" ? [entry, ""] : entry;
         const key = `row:${id}`;
-        // New data is a new row or a row whose content changed (a Thinking line's words, a tool done).
+        // New data: a new row, or one whose content changed (Thinking words, tool done).
         if (key in arrived && signatures.get(key) === signature) continue;
         arrived[key] = at;
         signatures.set(key, signature);
@@ -489,17 +508,17 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
 export type MotionFlagKind = "move" | "resize" | "off-curve" | "offscreen-start" | "scroll-start";
 export type MotionFlag = {
   kind: MotionFlagKind;
-  /** The element (a key) or, for `off-curve`, the animated target. */
+  /** The element key, or for `off-curve` the animated target. */
   key: string;
   /** Its kind: row, composer, dock, fold-card. */
   of: string;
   frame: number;
   t: number;
-  /** The largest delta (px), or the animation's length (ms) for `off-curve`. */
+  /** Largest delta (px), or the animation's length (ms) for `off-curve`. */
   px: number;
   /** The marks (steps) of this frame and the two before. */
   after: string[];
-  /** Touched elements that changed size in the same frame: what pushed it (empty: nothing seen did). */
+  /** Touched elements that resized in the same frame: what pushed it (empty: nothing seen). */
   cause: string[];
   detail?: string;
 };
@@ -540,7 +559,7 @@ export function transcriptMoves(record: MotionRecord): MotionFlag[] {
     const now = frames[index]!;
     const touched = new Set([...was.touched, ...now.touched]);
     const animated = new Set([...was.animated, ...now.animated, ...(animatedAt.get(index) ?? [])]);
-    // The reader's scroll: the rows ride it, so it is taken out of their move.
+    // The reader's scroll carries the rows, so it is taken out of their move.
     const input = record.inputs.some((at) => at <= now.t && now.t - at <= INPUT_MS);
     const scrolled = input ? now.scrollTop - was.scrollTop : 0;
     const cause = Object.entries(now.els)
@@ -590,22 +609,22 @@ export function transcriptMoves(record: MotionRecord): MotionFlag[] {
   return flags.sort((a, b) => a.frame - b.frame);
 }
 
-/** The reader scrolled this recently (ms; input, and the view moved): a start then is the scroll's. */
+/** Scrolled this recently (ms; input and view moved): a start then is the scroll's. */
 export const SCROLL_START_MS = 200;
 /** A press or key on a row this recently makes its motion the reader's (ms). */
 export const AIMED_MS = 1_000;
-/** A row whose data came this recently is new: its entrance is a change the reader is looking at (ms). */
+/** A row whose data came this recently is new: its entrance is a change the reader watches (ms). */
 export const FRESH_MS = 600;
 /** A box this far past the view's edge (px) still counts as in it. */
 const EDGE_PX = 1;
 
-/** The starts that break docs/design/transcript-animation-rules.md: `offscreen-start` and `scroll-start`. */
+/** Starts that break docs/design/transcript-animation-rules.md: `offscreen-start`, `scroll-start`. */
 export function strayStarts(record: MotionRecord): MotionFlag[] {
   const { frames } = record;
   const flags: MotionFlag[] = [];
   const recentMarks = (index: number) =>
     frames.slice(Math.max(0, index - 2), index + 1).flatMap((frame) => frame.marks);
-  // When the view moved under the reader's input: a frame whose offset changed within INPUT_MS of input.
+  // The view moved under input: offset changed within INPUT_MS of input.
   const scrolledAt: number[] = [];
   for (let index = 1; index < frames.length; index += 1) {
     const now = frames[index]!;
@@ -640,8 +659,8 @@ export function strayStarts(record: MotionRecord): MotionFlag[] {
 }
 
 /** Script animations: each element script wrote a translate on for SCRIPT_RUN_FRAMES frames running (a
- *  gap of one frame does not end a run). What it holds counts as animated from the frame before the run to
- *  the frame after; a run whose held row's drawn top turns back by more than STILL_PX is a bounce. */
+ *  one-frame gap continues a run). Held elements count as animated from the frame before to the frame
+ *  after; a held row whose drawn top turns back by more than STILL_PX is a bounce. */
 export function scriptRuns(frames: readonly MotionFrameRecord[]) {
   const seen = new Map<string, number[]>();
   frames.forEach((frame, index) => {
@@ -666,7 +685,7 @@ export function scriptRuns(frames: readonly MotionFrameRecord[]) {
         for (const key of keys) set.add(key);
         animatedAt.set(index, set);
       }
-      // The drawn top of a row the run holds throughout, frame by frame: it must go one way.
+      // The drawn top of a row held throughout the run must go one way.
       const row = [...keys].find((key) => run.every((index) => frames[index]!.els[key]));
       if (!row) continue;
       let direction = 0;
@@ -695,7 +714,7 @@ export function scriptRuns(frames: readonly MotionFrameRecord[]) {
   return { animatedAt, bounces };
 }
 
-/** The step a flag came after, as a class for the table: turn end, stream, steer, send, notice, ... */
+/** The step a flag came after, as a table class: turn end, stream, steer, send, notice, ... */
 export function stepClass(flag: Pick<MotionFlag, "after">): string {
   const labels = flag.after.join(" ");
   if (/turn_end|turn_result|status ready/.test(labels)) return "turn-end";

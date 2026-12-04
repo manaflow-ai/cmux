@@ -269,7 +269,7 @@ pub(crate) fn enabled_by(env: Option<&str>, doc: Option<&Value>) -> bool {
         .unwrap_or(true)
 }
 
-fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     let env = std::env::var(ENV_OFF).ok();
     if env.as_deref() == Some("0") {
         return false;
@@ -577,7 +577,7 @@ impl Hub {
         if !enabled() {
             return;
         }
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let mut files: Vec<PathBuf> =
             paths.iter().filter_map(|p| canonical_path(p, Some(&cwd))).map(PathBuf::from).collect();
         let e = entry(&session.id);
@@ -786,6 +786,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "verify_tests.rs"]
 mod tests;

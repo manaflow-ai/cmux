@@ -62,7 +62,7 @@ main() {
   local shipped; shipped="$(copy_app "$out/app.dmg" "$out/mnt" "$out/masters")" || exit 3
   NAME="$(basename "$shipped")"
   gate app exec "$shipped"
-  local list; IFS=, read -r -a list <<<"$arms"
+  local list; IFS=, read -r -a list < <(printf '%s\n' "$arms")
   local needed=() a
   for a in "${list[@]}"; do
     case "$a" in
@@ -119,13 +119,14 @@ removable() {
   # another dylib loads is kept too: conservative, it may keep a dylib nothing loads).
   linked="$( { otool -L "$exe"; find "$app/Contents/Frameworks" -maxdepth 1 -name '*.framework' | while read -r f; do
     local b; b="$(basename "$f" .framework)"; [[ -f "$f/$b" ]] && otool -L "$f/$b"; done
-    # A dylib's first entry is its own install name: skipped, or every dylib would count as linked.
+    # The first entry otool prints for a dylib is its own install name: skipped, or every dylib would count as linked.
+    # (No apostrophe in a comment inside this $( ): macOS /bin/bash 3.2 reads it as an open quote.)
     find "$app/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' | while read -r f; do otool -L "$f" | tail -n +3; done; } 2>/dev/null \
     | awk '/^[[:space:]]/ { print $1 }' | sed 's#.*/##' | sort -u)"
   find "$app/Contents/Frameworks" -maxdepth 1 -name '*.app' -print
   find "$app/Contents/Resources" -type f 2>/dev/null | while read -r f; do is_macho "$f" && echo "$f"; done
   find "$app/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' | while read -r f; do
-    grep -qxF "$(basename "$f")" <<<"$linked" || echo "$f"
+    grep -qxF "$(basename "$f")" < <(printf '%s\n' "$linked") || echo "$f"
   done
 }
 

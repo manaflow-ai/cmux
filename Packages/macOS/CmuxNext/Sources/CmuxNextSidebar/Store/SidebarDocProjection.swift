@@ -91,7 +91,11 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// Each machine's nodes in order, by session id.
     public var machines: [String: [Node]]
     /// The item that places each workspace (any section).
-    public var items: [SidebarDocWorkspaceRef: String]
+    public var items: [SidebarDocWorkspaceRef: String] { didSet { placedBySession = Self.placedBySession(items) } }
+    /// The workspace ids `items` places, by session id: made with the projection (off the main thread where the
+    /// projection is), so a machine's sections read their own set instead of filtering every machine's items
+    /// (`SidebarDocSections.sections` ran once per machine, each over all items: 63-70 ms on Leo's NIGHTLY with 176 machines).
+    public private(set) var placedBySession: [String: Set<String>] = [:]
     /// The machine section of each session.
     public var machineSections: [String: String]
     /// The machine sections in the document's order (the workspace list's sections).
@@ -108,6 +112,12 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public var groupSorts: [String: SidebarGroupSort] = [:]
     /// The group members pinned inside their group: a sorted group keeps them first.
     public var pinnedInGroup: Set<String> = []
+
+    static func placedBySession(_ items: [SidebarDocWorkspaceRef: String]) -> [String: Set<String>] {
+        var placed: [String: Set<String>] = [:]
+        for ref in items.keys { placed[ref.sessionID, default: []].insert(ref.workspaceID) }
+        return placed
+    }
 
     /// The layout item kind of a group placed in Pinned or a custom section.
     public static let groupKind = "group"
@@ -139,6 +149,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         layout = SidebarLayoutDocument(revision: revision, sections: sections)
         machines = wire.machines.mapValues { $0.map(Self.node) }
         items = Dictionary(wire.items.map { ($0.ref, $0.item) }, uniquingKeysWith: { _, last in last })
+        placedBySession = Self.placedBySession(items)
         machineSections = wire.machineSections
         machineOrder = wire.machineOrder
         unplaced = wire.unplaced
@@ -238,13 +249,40 @@ extension SidebarDocStore {
         // The mirror's shown document holds the pending changes (a rename, a new group, a Chief dragged in before its echo).
         // Of its pending adds, only a workspace, the Chief (with the groups it puts back) and a new group draw before
         // their echo.
-        guard var wire = projected(SidebarViewRequest(live: live)) else { return nil }
-        let drawn = shownRecords
-        let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
-        wire.keep { drawn.items[$0] != nil || chief.contains($0) }
-        let projection = SidebarDocProjection(wire: wire, revision: records.revision)
+        guard isActive else { return nil }
+        mirror.count("project_main") // a projection the main thread made (a reshow, or a document that kept changing)
+        guard let projection = projectionJob(live: live)() else { return nil }
         projectionCache = SidebarDocProjectionCache(version: version, live: live, projection: projection)
         return projection
+    }
+
+    /// The projection over `live` of the document as it is now, as work that may run off the main actor: it holds
+    /// what it reads (the mirror, the records drawn, the Chief's pending adds), so its answer is the projection at
+    /// this `version`.
+    private func projectionJob(live: [SidebarDocWorkspaceRef]) -> @Sendable () -> SidebarDocProjection? {
+        mirror.count("project")
+        let (mirror, drawn, revision) = (mirror, shownRecords, records.revision)
+        let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
+        return {
+            guard var wire = mirror.projection(SidebarViewRequest(live: live)) else { return nil }
+            wire.keep { drawn.items[$0] != nil || chief.contains($0) }
+            return SidebarDocProjection(wire: wire, revision: revision)
+        }
+    }
+
+    /// `show(live:connectedRemotes:)`, with the reducer's projection (one Rust call, its JSON and the models: 100 ms
+    /// on a long sidebar) made off the main actor (RFD 0226); the main actor only installs it. A document that
+    /// changed meanwhile makes it again; past `attempts` the main actor makes it (the document keeps changing).
+    public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int = 3) async {
+        for _ in 0..<attempts {
+            guard isActive, projectionCache?.answers(version: version, live: live) != true else { break }
+            let (at, job) = (version, projectionJob(live: live))
+            let made = await Task.detached(priority: .userInitiated) { job() }.value
+            guard at == version, isActive else { continue }
+            if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
+            break
+        }
+        show(live: live, connectedRemotes: connectedRemotes)
     }
 
     /// Rebuilds `shown` over `live` (the App's observation of the
@@ -280,11 +318,13 @@ extension SidebarDocStore {
 
     /// The target that puts moved items where `index` (counted without
     /// them) falls among `siblings` (item ids in shown order): before the
-    /// sibling there, after the last one, or first.
-    public static func target(section: String, parent: String? = nil, index: Int, siblings: [String], moving: Set<String>) -> SidebarDocTarget {
-        let staying = siblings.filter { !moving.contains($0) }
-        if index < staying.count, index >= 0 { return SidebarDocTarget(section: section, parent: parent, before: staying[index]) }
-        if let last = staying.last { return SidebarDocTarget(section: section, parent: parent, after: last) }
-        return SidebarDocTarget(section: section, parent: parent, index: 0)
+    /// sibling there, after the last one, or first (`sidebar_doc_target` op `target`). With `nested` (a top-level
+    /// position), its anchor moves off a nested group. When the op does not answer, `index` itself.
+    public static func target(section: String, parent: String? = nil, index: Int, siblings: [String], moving: Set<String>,
+                              nested: Set<String>? = nil) -> SidebarDocTarget {
+        let request = RustSidebarDocTarget.TargetRequest(section: section, parent: parent, index: index, siblings: siblings,
+                                                         moving: moving.sorted(), nested: nested?.sorted())
+        return RustSidebarClient.call(RustSidebarDocTarget.op, request, as: RustSidebarDocTarget.TargetReply.self)?.target
+            ?? SidebarDocTarget(section: section, parent: parent, index: max(0, index))
     }
 }

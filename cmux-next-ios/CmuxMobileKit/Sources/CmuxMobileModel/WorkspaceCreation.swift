@@ -606,12 +606,6 @@ public final class WorkspaceCreator {
     @ObservationIgnored var taskOrigins: [String: TaskDraft] = [:]
     /// Why the Mac refused the task whose draft came back; New Task shows it until the next Start.
     public var taskRefusal: String?
-    /// The Cloud machines New Task can run on (``refreshCloudTaskTargets()``), beside the Macs.
-    public var cloudTaskTargets: [CloudTaskTarget] = []
-    /// Reads the Cloud machines the connected Macs list; nil when the read failed. Nil: no Cloud.
-    @ObservationIgnored public var loadCloudTaskTargets: (@MainActor () async -> [CloudTaskTarget]?)?
-    /// Opens a started Cloud task: its machine and the first message.
-    @ObservationIgnored public var openCloudTask: (@MainActor (CloudTaskTarget, String) -> Void)?
     /// Placeholders of refused tasks and where their task went (the failure toast says so).
     @ObservationIgnored var refusedTasks: [String: RefusedTaskPlace] = [:]
     /// The saved New Task drafts (the drafts list).
@@ -861,8 +855,6 @@ public final class WorkspaceCreator {
                 // there after a relaunch would start the task a second time.
                 await taskDrafts.flush()
                 if taskDrafts.lastWriteFailed {
-                    // retry-prompt-ok: starting the task is the person's action, refused before it
-                    // reached the Mac so it never runs twice; the person decides whether to send it again.
                     throw WorkspaceCreationError("Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again.",
                                                  isForPerson: true)
                 }
@@ -967,6 +959,8 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
     /// The refusal is the Mac's words for the person (a live chat refusal), shown as they are.
     public var failNextForPerson = false
+    /// The next tab create is refused with these words (a workspace create is not).
+    public var failNextTab: String?
     /// What Jump to Latest Unread and Jump to Last Prompt find (`TabAttentionBackend`).
     public var attention: (unread: TabAttentionPlace?, prompt: TabAttentionPlace?) = (nil, nil)
     /// Where Toggle Terminal and Chat's pairings and faces are kept (the shell's; none keeps nothing).
@@ -1058,7 +1052,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         switch catalogMode {
         case .normal: break
         case .empty: return AgentCatalog(harnesses: [])
-        case .failed: throw WorkspaceCreationError("Agents on this Mac aren't connected.", isForPerson: true)
+        case .failed: throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
         case .slow: try await clock.sleep(for: catalogDelay)
         case .many:
             // More agents than a task takes (agentLimit), and a model the account can't use.
@@ -1102,6 +1096,10 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// Mock mode only: the tab exists in the mock store alone.
     public func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if let message = failNextTab {
+            failNextTab = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
         let id = "t-\(UUID().uuidString.prefix(8).lowercased())"
         return switch kind {
         case .agent(let start):
@@ -1305,34 +1303,6 @@ extension MockWorkspaceCreationBackend: TerminalChatBackend {
     }
     public var keptTerminalChatsLoaded: Bool { keeping?.keptTerminalChatsLoaded ?? true }
     public func loadKeptTerminalChats() async { await keeping?.loadKeptTerminalChats() }
-}
-
-/// The Panes page on mock data (`CMUX_MOBILE_MOCK_PANES=1` lists a workspace laid out in two
-/// panes): moving a tab between panes is accepted after the mock latency; the layout actions
-/// that need the Mac's tree answer that mock mode has none.
-extension MockWorkspaceCreationBackend: WorkspacePaneBackend {
-    private static var noLayout: WorkspaceCreationError { WorkspaceCreationError("Mock mode has no Mac to lay out panes on.", isForPerson: true) }
-
-    public func canEditPanes(on macID: String) -> Bool { true }
-    public func split(_ pane: Int, _ direction: PaneSplit, in workspace: Workspace) async throws -> WorkspaceTab { throw Self.noLayout }
-    public func newPane(from pane: Int, column: Bool, in workspace: Workspace) async throws -> WorkspaceTab { throw Self.noLayout }
-    public func toggleZoom(_ pane: Int, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func swap(_ pane: Int, _ direction: PaneSwap, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func renamePane(_ pane: Int, to name: String, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func closePane(_ pane: Int, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func equalizeSplits(in workspace: Workspace) async throws -> Int { throw Self.noLayout }
-    public func undoLayout(in workspace: Workspace, confirming confirmation: LayoutUndoConfirmation?) async throws -> LayoutUndoOutcome {
-        throw Self.noLayout
-    }
-    public func moveTab(_ tab: WorkspaceTab, toNewSplit edge: TabSplitEdge, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func moveTabToNewColumn(_ tab: WorkspaceTab, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, in workspace: Workspace) async throws { try await settle() }
-    public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, before anchor: WorkspaceTab?, in workspace: Workspace) async throws {
-        try await settle()
-    }
-    public func forkAgentChat(_ tab: WorkspaceTab, to destination: ChatForkDestination, in workspace: Workspace) async throws -> WorkspaceTab {
-        throw Self.noLayout
-    }
 }
 #endif
 

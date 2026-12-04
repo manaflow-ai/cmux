@@ -432,7 +432,7 @@ impl Hub {
             self.remove_cached_closed_summary(&session.id);
             return Ok(());
         }
-        let meta = session.meta();
+        let meta = session.meta_shared();
         // Every other change of a ledgered field (a generated title, a workspace move, the
         // account, the branch) reaches the ledger with the save that carries it.
         self.ledger.note_session_info(&session.id, super::ledger::TurnContext::of(&meta).info);
@@ -505,10 +505,11 @@ fn hold_seam(session_id: &str) {
     let _ = std::fs::remove_file(release);
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "meta_save_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+// Times CPU with getrusage, which windows-gnu libc lacks.
+#[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "meta_save_bench.rs"]
 mod bench;

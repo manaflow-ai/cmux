@@ -47,8 +47,8 @@ SCHEMA = "tab-switch/v1"
 SCENARIOS = ("chat-long-return", "terminal-return", "chromium-return", "new-tab", "close-tab")
 # Beside the defaults (scenarios=all): a WebKit page's return, workspaces opened, switched and closed, and rapid
 # sequences whose animations retarget mid-flight (tab_switch_frames.py's docstring says what each drives).
-MORE_SCENARIOS = ("webkit-return", "new-workspace", "switch-workspace", "close-workspace", "rapid-open-5",
-                  "rapid-close-3", "open-while-close")
+MORE_SCENARIOS = ("webkit-return", "chat-chat-return", "new-workspace", "switch-workspace", "close-workspace",
+                  "rapid-open-5", "rapid-close-3", "open-while-close", "browser-split")
 ALL_SCENARIOS = SCENARIOS + MORE_SCENARIOS
 LOADS = ("idle", "cpu", "agents")
 
@@ -236,6 +236,38 @@ def judge_strip(frames, mark, w, strip, frame_ms, px_per_point=1.0, tolerance=TO
     return out
 
 
+def ghost_strip(frames, mark, w, strip, tolerance=TOLERANCE, min_px=4):
+    """A tab shown in the measured pane's own strip on its way somewhere else (browser-split: the new tab drawn in
+    the main pane's strip first, then in the new pane's; Leo, ask c-08552f8ea0). `strip` is the pane's strip before
+    the action. A ghost frame differs from both the strip before the action and its final picture in at least
+    `min_px` columns that are the same before and after: columns the action changes for good (the new pane's half,
+    the selection moving) never count, so the split's own layout motion is not a ghost. Returns
+    main_strip_changed_frames, main_strip_first_frame (after-mark index), main_strip_first_ms and
+    main_strip_first_cols."""
+    out = {"main_strip_changed_frames": 0, "main_strip_first_frame": None, "main_strip_first_ms": None}
+    width = strip[2] - strip[0] if strip else 0
+    before_frames = [f for f in frames if f[0] <= mark] or frames[:1]
+    after = [f for f in frames if f[0] > mark]
+    if not after or width <= 0:
+        out["main_strip_note"] = "no strip frames"
+        return out
+    sb = crop(before_frames[-1][1], w, strip)
+    sf = crop(after[-1][1], w, strip)
+    kept = set(range(width)) - changed_columns(sb, sf, width)
+    for index, (t, gray) in enumerate(after):
+        c = crop(gray, w, strip)
+        if diff_share(c, sb) <= tolerance or diff_share(c, sf) <= tolerance:
+            continue
+        cols = changed_columns(sb, c, width) & kept
+        if len(cols) < min_px:
+            continue
+        out["main_strip_changed_frames"] += 1
+        if out["main_strip_first_frame"] is None:
+            out.update(main_strip_first_frame=index, main_strip_first_ms=round((t - mark) * 1000, 1),
+                       main_strip_first_cols=[min(cols), max(cols)])
+    return out
+
+
 BUDGETS = {
     "to_content_ms": "the returning tab shows its last frame within one display frame",
     "blank_frames": "0 blank frames",
@@ -252,6 +284,22 @@ def budget_fails(switch, label):
     if switch.get("error"):
         fails.append(f"{label}: {switch['error']}")
         return fails
+    if switch.get("gate") == "blank-only":
+        # browser-split: the pane's layout moves by design, so only an empty frame in the new pane fails.
+        if (switch.get("blank_frames") or 0) > 0:
+            fails.append(f"{label}: {switch['blank_frames']} blank frames in the new pane")
+        if switch.get("to_content_ms") is None:
+            fails.append(f"{label}: the new pane never showed its page")
+        if (switch.get("main_strip_changed_frames") or 0) > 0:
+            fails.append(f"{label}: the new tab showed in the main pane's strip first ({switch['main_strip_changed_frames']} "
+                         f"frames from {switch.get('main_strip_first_ms')} ms)")
+        return fails
+    cold = switch.get("cold_evidence")
+    if cold is not None:
+        if cold["changed_frames"]:
+            fails.append(f"{label}: {cold['changed_frames']} changed frames in unchanged source regions")
+        if cold["source_blank_frames"]:
+            fails.append(f"{label}: {cold['source_blank_frames']} blank source-content frames")
     to, frame = switch.get("to_content_ms"), switch.get("display_frame_ms") or 0
     if to is None:
         fails.append(f"{label}: never showed the expected content")

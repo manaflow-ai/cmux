@@ -1,7 +1,7 @@
 use super::*;
 
 fn askers() -> Vec<Asker> {
-    let mut out = vec![Asker::Person];
+    let mut out = vec![Asker::Person, Asker::Unnamed];
     for own_chat in [true, false] {
         for auto_cloud in [true, false] {
             for enabled in [true, false] {
@@ -12,7 +12,7 @@ fn askers() -> Vec<Asker> {
     out
 }
 
-/// Every from × to × asker (person; agent × own chat × AutoCloud setting × kill switch).
+/// Every from × to × asker (person; a shell naming no chat; agent × own chat × AutoCloud setting × kill switch).
 #[test]
 fn chat_move_consent_matrix() {
     let mut cells = 0;
@@ -30,12 +30,20 @@ fn chat_move_consent_matrix() {
                     Asker::Agent { own_chat: false, .. } => {
                         assert!(matches!(c, Consent::Refused(_)), "{cell}");
                     }
+                    Asker::Unnamed => {
+                        // A shell that names no chat never moves one itself: the person is asked.
+                        let want = if from == to { Consent::Already } else { c.clone() };
+                        assert_eq!(c, want, "{cell}");
+                        if from != to {
+                            assert!(matches!(c, Consent::NeedsPerson(_)), "{cell}");
+                        }
+                    }
                     Asker::Agent { own_chat: true, auto_cloud, enabled } => {
                         if from == to {
                             assert_eq!(c, Consent::Already, "{cell}");
                         } else if to == Place::Local {
-                            // Cloud→Local (and Auto→Local) always asks the person.
-                            assert!(matches!(c, Consent::NeedsPerson(_)), "{cell}");
+                            // Cloud→Local and Auto→Local: home, unless the kill switch is on.
+                            assert_eq!(c == Consent::Go, enabled, "{cell}");
                         } else {
                             let go = auto_cloud && enabled;
                             assert_eq!(c == Consent::Go, go, "{cell}");
@@ -43,22 +51,29 @@ fn chat_move_consent_matrix() {
                                 assert!(matches!(c, Consent::NeedsPerson(_)), "{cell}");
                             }
                         }
-                        assert!(!(c == Consent::Go && to == Place::Local), "{cell}");
                     }
                 }
                 // A Go lands exactly where it was asked to.
                 if c == Consent::Go {
                     assert_eq!(Place::of_row(&to.set_params("s")), to, "{cell}");
                 }
-                let answer = not_moved("s", from, to, &c);
-                if let Consent::NeedsPerson(_) = c {
-                    assert_eq!(answer["status"], "needs_person", "{cell}");
+                // Every move only the person may make is asked of them, never refused bare.
+                if let Consent::NeedsPerson(why) = c {
+                    let mut asks = MoveAsks::default();
+                    let (ask, fresh) = asks.raise("s", from, to, why, "");
+                    assert!(fresh, "{cell}");
+                    let answer = asked(&ask);
+                    assert_eq!(answer["status"], "asked", "{cell}");
+                    assert_eq!(
+                        answer["message"],
+                        format!("asked; approve in cmux (ask {})", ask.id)
+                    );
                     assert_eq!(answer["command"], format!("cmux chat move s --on {}", to.as_str()));
                 }
             }
         }
     }
-    assert_eq!(cells, 3 * 3 * 9);
+    assert_eq!(cells, 3 * 3 * 10);
 }
 
 #[test]
@@ -82,4 +97,27 @@ fn kill_switch_words() {
     for off in ["off", "0", "false", "OFF", " no "] {
         assert!(!agent_moves_enabled_by(Some(off)), "{off}");
     }
+}
+
+/// One ask per chat: asking again for the same place answers the same ask (no stacked cards),
+/// another place replaces it, and an answered ask closes.
+#[test]
+fn move_asks_dedupe_replace_and_close() {
+    let mut asks = MoveAsks::default();
+    let (a, fresh) = asks.raise("s", Place::Local, Place::Cloud, "why", "build");
+    assert!(fresh);
+    let (again, fresh) = asks.raise("s", Place::Local, Place::Cloud, "why", "build");
+    assert!(!fresh);
+    assert_eq!(again.id, a.id);
+    let (b, fresh) = asks.raise("s", Place::Local, Place::Auto, "why", "");
+    assert!(fresh);
+    assert_ne!(b.id, a.id);
+    assert!(asks.get(&a.id).is_none(), "replaced");
+    let (c, _) = asks.raise("t", Place::Local, Place::Cloud, "why", "");
+    assert_eq!(asks.list().len(), 2);
+    assert_eq!(asks.answer(&b.id).map(|x| x.session), Some("s".to_owned()));
+    assert!(asks.answer(&b.id).is_none(), "answered once");
+    assert_eq!(asks.close_session("t").map(|x| x.id), Some(c.id));
+    assert!(asks.list().is_empty());
+    assert_eq!(asked_message("mv-9"), "asked; approve in cmux (ask mv-9)");
 }

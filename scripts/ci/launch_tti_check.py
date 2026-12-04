@@ -86,9 +86,13 @@ interaction is its launch marks `terminal_input_accepted` (accepted_ms) and `ter
 process start to the typed key taken. With no key window at that frame (a background runner's launch is never brought to the front) the
 probe takes the front itself, as a Dock launch does, and the round's `probe_focus` says so (`app_inactive`,
 `window_not_key`; `key` when a window was key). `terminal.probe_no_key_window` (no window could take keys) fails the
-round's input number (its paint number stands). The app types that one key wherever its key window takes it, before a
-chat page is up, so on the in_app path a chat round ends when the chat drew and fails nothing; the posted path's keys
-time the chat, and a build whose chat pages do not post the composer's input mark reads `no_mark` for its input.
+round. A chat round's launch has CMUX_NEXT_LAUNCH_TYPE_PROBE_CHAT=1 instead: the app types its key when the front chat
+first drew live (`agent_pane.page_painted`), into the composer, and marks `chat.probe_key_typed` (a key at the first frame lands
+before any chat page is up, so the composer's echo never came and no chat round read a number). A round whose app typed
+it and whose composer never echoed fails; a build without the chat probe (no `chat.probe_*` mark within
+CHAT_PROBE_GRACE_S of the paint) ends when the chat drew, `unmeasured`, its paint number standing, and fails nothing.
+The posted path's keys time the chat too, and a build whose chat pages do not post the composer's input mark reads
+`no_mark` for its input.
 
 Every measured launch runs without CMUX_NEXT_NO_ACTIVATE (fresh_home_launch_smoke.fresh_env sets it for its own
 launch): under it the app refuses every activation and no window ever takes key (WindowActivation orders them in
@@ -98,6 +102,7 @@ from __future__ import annotations
 
 import csv
 import ctypes
+import datetime
 import ctypes.util
 import json
 import math
@@ -106,11 +111,13 @@ import os
 import plistlib
 import select
 import shutil
+import statistics
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -132,11 +139,26 @@ PRERUN_S = 60.0
 # p50/p95, and a KIND_FRONT cell with fewer than MIN_QUIET_ROUNDS quiet rounds posts no number (`refused`).
 LOAD_BOUND_PER_CORE = 0.5
 LOAD_WAIT_S = 120.0
+# The whole plan's load waits share this budget: once it is spent, rounds launch at once (a round over the bound is kept
+# and left out of the p50/p95, as above). Without it, a busy Mac spent the plan's deadline waiting: on 2026-11-29
+# (cmuxterm-hq job 141303190061, cmux33 at 6.65 load as the run began) 10 of 15 rounds waited 95-120 s, 1031 of 1359 s
+# went to waits and the check stopped at 15 of 48 rounds with every row refused. 300 s is the idle run's 255 s of waits
+# (job 141274368830, cmux31, 48 rounds) with room.
+LOAD_WAIT_TOTAL_S = 300.0
 LOAD_POLL_S = 5.0
 MIN_QUIET_ROUNDS = 5
+# The plan stops starting rounds this many seconds after the check began, so its TTI lines print inside the workflow
+# step's 30-minute bound (next-dogfood.yml `Launch to first interaction`). A step killed at its bound printed no TTI line:
+# 4 legs of 2026-11-27 (jobs 140284181938, 140322193678, 140385791115, 140458119082) ran 30m13s each and
+# gave the nightly's 4 app_*_launch_to_interaction_ms rows nothing, once the plan grew 18 cold_install:terminal rounds.
+# 25 minutes leaves the round in flight, the quit and the summary 5.
+DEADLINE_S = 1500.0
 INPUT_MARK_MESSAGE = b"pane.inputEchoed"  # what a page posts when its composer drew a typed key (the mark's source)
 CHAT_MARK = "agent_pane.input_echoed"
 TYPE_PROBE_VARIABLE = "CMUX_NEXT_LAUNCH_TYPE_PROBE"  # LaunchTypeProbe: the app types one key at its first window frame
+CHAT_PROBE_VARIABLE = "CMUX_NEXT_LAUNCH_TYPE_PROBE_CHAT"  # LaunchTypeProbe's chat scope: one key at the chat's first paint
+CHAT_PROBE_TYPED, CHAT_PROBE_NO_KEY_WINDOW = "chat.probe_key_typed", "chat.probe_no_key_window"
+CHAT_PROBE_GRACE_S = 3.0  # after agent_pane.page_painted: a build with no chat.probe_* mark by then has no chat probe
 LAUNCH_DELAY_VARIABLE = "CMUX_NEXT_LAUNCH_TEST_DELAY_MS"  # LaunchTestDelay: the app waits this long before any window
 PROBE_TYPED, PROBE_NO_KEY_WINDOW = "terminal.probe_key_typed", "terminal.probe_no_key_window"
 BROWSER_PAINT, BROWSER_INPUT = "browser_pane.first_paint", "browser_pane.input_ready"  # CEFLaunchMarks.swift
@@ -148,12 +170,28 @@ PAINT_MARK = {"chat": "agent_pane.painted", "terminal": "first_terminal_frame", 
 # LaunchTypeProbe found no key window at the first frame and took the front itself, as a Dock launch would: the app
 # was not active (a background runner's launch), or it was and no window was key. The round's `probe_focus` names it.
 PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_key")
+# The chat's own path from the copy to the live page: `agent_pane.painted` is the saved copy's paint, and the chat
+# probe types only at `agent_pane.page_painted` (the live page's paint), so the copy-to-live wait is most of a chat
+# round's input_ms. These come late in launch order, so under KEPT_MARK_PREFIXES alone a round with many earlier
+# cef./home./after_open. marks hit KEPT_MARKS_MAX and dropped them, and the line could not say whether the wait was
+# the page load, the transport or the paint.
+CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.ready_received", "agent_pane.handshake_task_start",
+                   "agent_pane.handshake_start", "agent_pane.handshake_endpoint", "agent_pane.handshake_machine",
+                   "agent_pane.handshake_folders", "agent_pane.handshake_github", "agent_pane.handshake_wake",
+                   "agent_pane.ready.host", "agent_pane.ready.folders", "agent_pane.ready.repository",
+                   "agent_pane.ready.wake", "agent_pane.handshake_end", "agent_pane.transport_open_start",
+                   "agent_pane.transport_open", "agent_pane.page_loaded",
+                   "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted",
+                   "cef.ready", "chromium_page.make_start", "chromium_page.browser_created",
+                   "chat_page.setup_done", "chat_page.committed", "chat_page.painted")
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
-              BROWSER_INPUT,
+              BROWSER_INPUT, CHAT_PROBE_TYPED, CHAT_PROBE_NO_KEY_WINDOW, "chat.probe_app_inactive",
+              "chat.probe_window_not_key",
               "agent_pane.launch_images_read", "agent_pane.launch_image_shown", "agent_pane.launch_image_missed",
-              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end")
+              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end",
+              *CHAT_PATH_MARKS)
 LOADS = ("none", "busy")
 BROWSER_PAGE = (b"<!doctype html><html><head><meta charset=utf-8><title>tti page</title></head><body>"
                 b"<h1>launch tti</h1><input id=q autofocus placeholder=type></body></html>")
@@ -167,18 +205,33 @@ BROWSER_PAGE = (b"<!doctype html><html><head><meta charset=utf-8><title>tti page
 # launch kept the daemon that held the session or started a new one. hq run 45746889291's round 2 typed its key 1.2 s
 # before daemon_connected and the key never reached the pty; these say which of the two that launch was.
 FIRST_KEY_PREFIX = "terminal.first_key."
-KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "agent_pane.", "home.", "reveal.", "after_open.",
-                      "daemon.", FIRST_KEY_PREFIX)
-KEPT_MARKS_MAX = 120  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
+# The app's own steps before the first frame (main.*, dfl.*, window.*, services.*, launch.*, app.*, frame.*) and stage
+# 0's (launch_shell.*): the terminal round's input_ms is the first frame plus about 26 ms (hq run 45924325260: probe
+# typed 603.1, echo 628.8), so the gap from did_finish_launching (199) to the first frame (601) is the whole number,
+# and without these the line could not say which step of it was slow or whether stage 0 showed.
+KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "chat_page.", "page.", "agent_pane.", "home.", "reveal.", "after_open.",
+                      "daemon.", FIRST_KEY_PREFIX, "main.", "dfl.", "window.", "services.", "launch.", "app.",
+                      "frame.", "launch_shell.", "layout_cache.", "cloud_env.")
+KEPT_MARKS_MAX = 200  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def kept_marks(marks: dict) -> dict:
-    """The marks a round's line carries: KEPT_MARKS and every stage mark, then each mark under KEPT_MARK_PREFIXES in
-    launch order, at most KEPT_MARKS_MAX in all."""
+    """Keep named and stage marks first, then the page timeline, then other prefixed marks in launch order."""
     named = set(KEPT_MARKS) | set(launch_stages.MARKS)
     out = {k: marks[k] for k in marks if k in named}
     rest = sorted((k for k in marks if k not in named and k.startswith(KEPT_MARK_PREFIXES)),
-                  key=lambda k: (_num(marks[k]) is None, _num(marks[k]) or 0.0, k))
+                  key=lambda k: (not k.startswith("page."), _num(marks[k]) is None, _num(marks[k]) or 0.0, k))
     for k in rest[:max(0, KEPT_MARKS_MAX - len(out))]:
         out[k] = marks[k]
     return out
@@ -426,7 +479,7 @@ def put_front(inst: rr.Instance, which: str, made: dict) -> str | None:
         return "no browser tab recorded at seed"
     for step in (("workspace", ws, "focus"), ("tab", tab, "focus")):
         answer = inst.cmux(*step)
-        if isinstance(answer, dict) and answer.get("error"):
+        if isinstance(answer, dict) and answer.get("error") and not rr.still_running(answer["error"]):
             return f"putting browser in front failed: {answer['error']}"
     if not rr.wait(lambda: browser_fronted(rr.front(inst.topology())), 10, 0.1):
         return f"browser never showed in the front window: {json.dumps(rr.front(inst.topology()))[:300]}"
@@ -554,12 +607,28 @@ def input_path(post_access: bool, chosen: str = "auto") -> str:
     return "posted" if post_access else "in_app"
 
 
-def launch_env(env: dict, probe: Path, path: str, delay_ms: int = 0) -> dict:
-    """The measured launch's environment: the typing probe always, the app's own first-frame key on the in_app path,
-    and with `delay_ms` the positive control's known wait before the first window (LaunchTestDelay)."""
+KEEP_HELPERS_VARIABLE = "CMUX_DEV_KEEP_HELPERS"
+
+
+def keep_helpers(env: dict) -> dict:
+    """Keep the app's terminal owner and its shells across each measured quit (DevBuildReaper.swift). launch-tti.sh's
+    app is a tagged DEV build (`ttilaunch`), and a tagged DEV build starts `cmux-tui __dev-reaper` at launch: once the
+    app's process is gone it SIGTERMs, then SIGKILLs, the terminal owner, its holders and every shell. A warm round then
+    measured a daemon the reaper had ended, not a warm one, and the reaper racing the next launch lost the front
+    workspace: round 3 never painted its terminal and rounds 4-8 read `selector.not_found` for it (steps
+    f7ea450811ad312edc17a298 and b23935f8, 2026-11-30). restore-journey.py refuses such an app for the same reason.
+    launch-tti.sh's own teardown (tag_teardown.py) still ends the build's processes when the step ends."""
+    env[KEEP_HELPERS_VARIABLE] = "1"
+    return env
+
+
+def launch_env(env: dict, probe: Path, path: str, delay_ms: int = 0, which: str = "terminal") -> dict:
+    """The measured launch's environment: the typing probe always, on the in_app path the app's own key (a terminal
+    round's at the first frame, a chat round's at the live chat's first paint), and with `delay_ms` the positive control's
+    known wait before the first window (LaunchTestDelay)."""
     out = {**env, "CMUX_NEXT_TYPING_PROBE": str(probe)}
     if path == "in_app":
-        out[TYPE_PROBE_VARIABLE] = "1"
+        out[CHAT_PROBE_VARIABLE if which == "chat" else TYPE_PROBE_VARIABLE] = "1"
     if delay_ms > 0:
         out[LAUNCH_DELAY_VARIABLE] = str(delay_ms)
     return out
@@ -570,6 +639,29 @@ def in_app_terminal_reading(marks: dict) -> dict:
     the restored terminal's pty (terminal_input_accepted) and its echo came back (terminal_echo); ms since process
     start, as launch-ready.swift's type mode reads them."""
     return {"accepted_ms": marks.get("terminal_input_accepted"), "input_ms": marks.get("terminal_echo")}
+
+
+def chat_probe_state(marks: dict) -> str | None:
+    """On an in_app chat round: `typed` (the app typed into the drawn chat), `no_key_window`, or None (no mark yet, or
+    a build without the chat probe)."""
+    if CHAT_PROBE_NO_KEY_WINDOW in marks:
+        return "no_key_window"
+    return "typed" if CHAT_PROBE_TYPED in marks else None
+
+
+
+def chat_probe_finished(marks: dict, live_painted_at: float | None, now: float) -> tuple[bool, float | None]:
+    """Early end for an in-app chat probe: no key window, or no probe after the live page's grace.
+
+    A snapshot must not start the clock: under load it can precede the live page by seconds. Older builds without
+    a live-page mark keep the round's ordinary settle bound instead of guessing readiness from saved pixels.
+    """
+    if live_painted_at is None and "agent_pane.page_painted" in marks:
+        live_painted_at = now
+    state = chat_probe_state(marks)
+    finished = state == "no_key_window" or (
+        state is None and live_painted_at is not None and now - live_painted_at > CHAT_PROBE_GRACE_S)
+    return finished, live_painted_at
 
 
 def probe_focus(marks: dict) -> str | None:
@@ -586,13 +678,18 @@ def probe_focus(marks: dict) -> str | None:
 
 def round_failures(which: str, path: str, row: dict, marks: dict, settle: float) -> list[str]:
     """What a round that ran its launch failed on, from its reading (pure). The posted path without the grant has no
-    way to type; the in_app path with no window key at its first frame typed nowhere. The in_app path's one key is typed
-    before a chat page is up, so its chat round measures nothing and fails nothing."""
+    way to type; the in_app path with no window key at its first frame typed nowhere. An in_app chat round on a build
+    without the chat probe (`unmeasured`) measures nothing and fails nothing; one whose app typed into the drawn chat
+    fails when the composer never echoed."""
     out = []
     if path == "posted" and not row.get("post_access", True):
         out.append("this process may not post keys (CGPreflightPostEventAccess false)")
-    if row.get("input_ms") is None and not row.get("no_mark") and not (path == "in_app" and which == "chat"):
-        if which == "browser":
+    if row.get("input_ms") is None and not row.get("no_mark") and not row.get("unmeasured"):
+        if path == "in_app" and which == "chat" and CHAT_PROBE_NO_KEY_WINDOW in marks:
+            out.append("the app typed no key: no window could take keys when the chat drew (chat.probe_no_key_window)")
+        elif path == "in_app" and which == "chat" and CHAT_PROBE_TYPED in marks:
+            out.append(f"the chat composer drew no key within {settle:.0f} s of the app's own key (chat.probe_key_typed)")
+        elif which == "browser":
             out.append(f"the browser page took no keys within {settle:.0f} s ({BROWSER_INPUT})")
         elif path == "in_app" and which == "terminal" and PROBE_NO_KEY_WINDOW in marks:
             out.append("the app typed no key: no window could take keys at its first frame (terminal.probe_no_key_window)")
@@ -719,13 +816,41 @@ def staged_prewarm_plan(app: Path) -> list[tuple[Path, list[str]]]:
             runs.append((binary, ["--version"]))
     if main.is_file() and os.access(main, os.X_OK):
         runs.append((main, ["--cmux-prewarm-chromium"]))
+        # Chromium's code-sign clone hard-links the executable and its cleanup helper unlinks it about 1 s after
+        # quit; the next exec of that file waits ~1.4 s before dyld. The updater execs it once more after the link
+        # is gone, so that wait lands in the pre-warm, not the person's launch.
+        runs.append((main, ["--cmux-prewarm-launch"]))
     return runs
+
+
+def await_unlinked(executable: Path, links: int, timeout: float = 10.0) -> dict:
+    """Mirror of the updater's staged_prewarm.await_unlinked: wait until EXECUTABLE's link count is back to LINKS."""
+    started = time.monotonic()
+    count = links
+    while True:
+        try:
+            count = executable.stat().st_nlink
+        except OSError:
+            break
+        if count <= links or time.monotonic() - started >= timeout:
+            break
+        time.sleep(0.05)
+    return {"links": count, "unlinked": count <= links, "waited_ms": round((time.monotonic() - started) * 1000, 1)}
 
 
 def staged_update_prewarm(app: Path, env: dict) -> dict:
     """Mirror the updater's best-effort process and Frameworks-page pre-warm on a fresh copy."""
     result: dict = {"runs": []}
+    links: int | None = None
     for executable, arguments in staged_prewarm_plan(app):
+        if arguments == ["--cmux-prewarm-chromium"]:
+            try:
+                links = executable.stat().st_nlink
+            except OSError:
+                links = 1
+        elif links is not None:
+            result["clone_link"] = await_unlinked(executable, links)
+            links = None
         started = time.monotonic()
         status: int | str
         try:
@@ -884,16 +1009,17 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     # The old process's end to this launch (a cold round's copy and prewarm sit in it, a warm round's is ~0), and the
     # Mac's 1-minute load at the launch: a stage median mixes rounds, and both decide whether rounds compare.
     row["quit_to_launch_ms"] = round((time.monotonic() - quit_end) * 1000, 1)
-    row["load_per_core"], row["load_wait_s"] = wait_for_quiet(args.max_load_per_core, args.load_wait)
+    row["load_per_core"], row["load_wait_s"] = wait_for_quiet(args.max_load_per_core, getattr(args, "round_wait", args.load_wait))
     row["load_1m"], row["cpus"] = load_1m(), os.cpu_count()
     # --load busy starts after the quiet wait: started before it, the round would wait out --load-wait on its own load.
     args.load_runner.start()
     spawned = uptime_ns()
+    launched_wall = time.time()
     try:
         if args.launch == "open":
-            process, fd = ls_launch(app, launch_env(env, probe, path, args.launch_delay_ms), out / "app-tti.log")
+            process, fd = ls_launch(app, launch_env(env, probe, path, args.launch_delay_ms, which), out / "app-tti.log")
         else:
-            process, fd, _ = rr.launch(app, launch_env(env, probe, path, args.launch_delay_ms), out / "app-tti.log")
+            process, fd, _ = rr.launch(app, launch_env(env, probe, path, args.launch_delay_ms, which), out / "app-tti.log")
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         args.load_runner.stop()
         failures.append(f"the launch failed: {error}")
@@ -911,15 +1037,18 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     has_marks = round_has_marks(which, args)
     framed_at = None
     end = time.monotonic() + args.settle
+    painted_at = None
     while time.monotonic() < end and process.poll() is None:
         read_marks(fd, buf, marks)
         # The paint number: the front's PAINT_MARK, or (a build without it, `no_mark`) nothing to wait for.
         painted = PAINT_MARK[which] in marks or not has_marks["paint"]
         if which == "chat":
-            # A build whose pages never post the composer's input mark (bundle_has_input_mark, decided once per run),
-            # or the in_app path (its one key is typed before a chat page is up): the round ends when the chat drew
-            # and types nothing into its draft; `no_mark` or nothing measured, not a failure of the app.
-            took = CHAT_MARK in marks or ((not has_marks["input"] or path == "in_app") and "agent_pane.painted" in marks)
+            # A build whose pages never post the composer's input mark (bundle_has_input_mark, decided once per run):
+            # the round ends when the chat drew and types nothing into its draft; `no_mark`, not a failure of the app.
+            took = CHAT_MARK in marks or (not has_marks["input"] and "agent_pane.painted" in marks)
+            # in_app: wait for live-page readiness before the no-probe grace; a saved snapshot is not interactive.
+            if not took and path == "in_app":
+                took, painted_at = chat_probe_finished(marks, painted_at, time.monotonic())
         elif which == "browser":
             took = BROWSER_INPUT in marks or not has_marks["input"]
             # A build without the browser marks: the round ends 2 s after its first frame (nothing to read).
@@ -950,7 +1079,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     drain_end = time.monotonic() + 2.0
     while time.monotonic() < drain_end:
         try:
-            ready, _, _ = select.select([fd], [], [], 0.2)
+            ready, _, _ = (_readable([fd], 0.2), [], [])
         except (OSError, ValueError):
             break
         if not ready:
@@ -971,12 +1100,17 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     row["first_paint_ms"] = marks.get(PAINT_MARK[which]) if has_marks["paint"] else "no_mark"
     if which == "chat":
         row["input_ms"] = marks.get(CHAT_MARK)
+        # Once the live page drew or echoed the key, read its timeline on the same clock as the native marks.
+        # These reads happen after timing input and can be absent on older builds or a busy app.
+        if (row["input_ms"] is not None or "agent_pane.page_painted" in marks) and process.poll() is None:
+            marks.update(rr.page_marks(inst, timeout=1.0))
         if not has_marks["input"]:
             row["no_mark"] = True  # this build's pages never post the composer's input mark
-        elif path == "in_app" and row["input_ms"] is None and PAINT_MARK["chat"] in marks:
-            # The app typed its one key before this chat page was up: the round measured no chat key by design (the
-            # posted path times the chat). It drew, so it counts toward the verdict, named, never as a number.
-            row["unmeasured"] = "in_app: the app types its one key before a chat page is up"
+        elif path == "in_app" and row["input_ms"] is None and PAINT_MARK["chat"] in marks \
+                and chat_probe_state(marks) is None:
+            # A build whose app never types into the drawn chat (no chat.probe_* mark): the round measured no chat key.
+            # It drew, so it counts toward the verdict, named, never as a number.
+            row["unmeasured"] = "in_app: this build's app types no key into the drawn chat (no chat.probe_* mark)"
     elif which == "browser":
         row["input_ms"] = marks.get(BROWSER_INPUT)
         if not has_marks["input"]:
@@ -990,11 +1124,55 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
         row["probe_focus"] = probe_focus(marks)
     row["marks"] = kept_marks(marks)
     row["stages"] = launch_stages.spans(marks)
+    row["binders"] = launch_row_binders(env["HOME"], app, launched_wall)
     if process.poll() is not None:
         failures.append(f"the app exited (status {process.poll()})")
     failures += round_failures(which, path, row, marks, args.settle)
     rr.safe_print("TTI-ROUND " + json.dumps(row, default=str), flush=True)
     return row, process, app
+
+
+def launch_row_binders(home: str, app: Path, since: float, wait: float = 3.0) -> dict | None:
+    """This launch's ``binders`` from the app's launch-times.jsonl (cmux#57799: each `AppActions.bind` binder's
+    main-thread ms, the slowest LaunchTimesRecord.binderCount). The row has no pid: it is the newest one started at or
+    after SINCE (wall seconds, less 1 s for the row's whole-second started_at). None when no such row arrives in WAIT
+    seconds or the build writes no binders: the round reads nothing, never fails."""
+    import fresh_home_launch_smoke as smoke
+    try:
+        bundle_id, _ = smoke.bundle_info(app)
+    except (OSError, KeyError, ValueError):
+        return None
+    path = Path(home) / "Library" / "Application Support" / bundle_id / "launch-times.jsonl"
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        try:
+            lines = path.read_text(errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for line in reversed(lines):
+            try:
+                record = json.loads(line)
+                started = datetime.datetime.fromisoformat(str(record.get("started_at", "")).replace("Z", "+00:00"))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if started.timestamp() < since - 1.0:
+                break
+            binders = record.get("binders")
+            return binders if isinstance(binders, dict) else None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
+
+
+def binder_medians(rows: list) -> dict:
+    """Each binder's median ms over ROWS' ``binders``, slowest first (the pre-frame cut's list)."""
+    got: dict = {}
+    for row in rows:
+        for name, ms in (row.get("binders") or {}).items() if isinstance(row.get("binders"), dict) else ():
+            if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+                got.setdefault(name, []).append(ms)
+    medians = {name: round(statistics.median(v), 2) for name, v in got.items()}
+    return dict(sorted(medians.items(), key=lambda kv: -kv[1]))
 
 
 # ---- restart to first paint ----------------------------------------------------------------
@@ -1041,9 +1219,21 @@ def restart_first_paint(rounds: list[dict], load: str) -> tuple[list[dict], list
 
 # ---- the check ------------------------------------------------------------------------------
 
+def round_fits(began: float, now: float, slowest: float, deadline_s: float, wait_s: float = 0.0) -> bool:
+    """Whether one more round, as slow as the slowest so far (its own work, no load wait) plus the load wait it may
+    still take (WAIT_S), ends before DEADLINE_S seconds after BEGAN."""
+    return now - began + slowest + wait_s <= deadline_s
+
+
+def round_wait(per_round: float, total: float, spent: float) -> float:
+    """The next round's load-wait bound: --load-wait, but never past what is left of the plan's --load-wait-total."""
+    return round(max(0.0, min(per_round, total - spent)), 1)
+
+
 def check(args) -> int:
     import fresh_home_launch_smoke as smoke
     result: dict = {"rounds": [], "recoveries": []}
+    began = time.monotonic()
     keys = Keys()
 
     def journey(process, socket_path, env, app, out, report):
@@ -1075,8 +1265,22 @@ def check(args) -> int:
         pristine.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["ditto", str(app), str(pristine)], check=True, timeout=600)
         failures = []
+        slowest = 0.0
+        waited = 0.0
         for n, (kind, which) in enumerate(args.plan, 1):
+            args.round_wait = round_wait(args.load_wait, args.load_wait_total, waited)
+            if not round_fits(began, time.monotonic(), slowest, args.deadline_s, args.round_wait):
+                result["deadline"] = {"rounds_run": n - 1, "of": len(args.plan), "deadline_s": args.deadline_s,
+                                      "elapsed_s": round(time.monotonic() - began, 1), "slowest_round_s": round(slowest, 1),
+                                      "load_wait_s": round(waited, 1)}
+                rr.safe_print("TTI-DEADLINE " + json.dumps(result["deadline"]), flush=True)
+                failures.append(f"deadline: {n - 1} of {len(args.plan)} rounds in {args.deadline_s:.0f} s")
+                break
+            round_began = time.monotonic()
             row, process, app = round_once(n, kind, which, process, inst, app, pristine, env, made, keys, args, out)
+            row_wait = float(row.get("load_wait_s") or 0.0)
+            waited += row_wait
+            slowest = max(slowest, time.monotonic() - round_began - row_wait)
             result["rounds"].append(row)
             failures += [f"round {n}: {f}" for f in row["failures"]]
             if process.poll() is not None:
@@ -1107,6 +1311,7 @@ def check(args) -> int:
     smoke.AFTER_RENDER = journey
 
     def prepare(env):
+        keep_helpers(env)
         smoke.login_keychain(env)
         rr.write_harness(env["HOME"], args.fake_agent)
 
@@ -1127,11 +1332,14 @@ def check(args) -> int:
     # Each stage's median per front over the rounds (ms from process start; launch_stages.TABLE names the marks).
     result["stages"] = {which: launch_stages.medians([r.get("stages") for r in result["rounds"] if r.get("front") == which])
                         for which in fronts}
+    # Each launch binder's median per front (startup-under-100ms: which binders the pre-frame cut defers).
+    result["binders"] = {which: binder_medians([r for r in result["rounds"] if r.get("front") == which]) for which in fronts}
+    rr.safe_print("TTI-BINDERS " + json.dumps(result["binders"]), flush=True)
     # The percentile rows (startup-matrix): p50/p95 per KIND_FRONT over the rounds launched under the load bound.
     result["percentiles"] = percentiles(result["rounds"], args.max_load_per_core, args.min_quiet)
     rr.safe_print("TTI-PCT " + json.dumps(result["percentiles"]), flush=True)
     # A chat round on a build without the input mark measured nothing about the app and fails nothing (`no_mark`).
-    # So does an in_app chat round that drew (`unmeasured`): the app's one key went in before the page was up.
+    # So does an in_app chat round that drew on a build without the app's chat probe (`unmeasured`).
     measured = [r for r in result["rounds"] if isinstance(r.get("input_ms"), (int, float)) or r.get("no_mark")
                 or r.get("unmeasured")]
     passed = status == 0 and len(result["rounds"]) == len(args.plan) and len(measured) == len(args.plan)
@@ -1146,7 +1354,7 @@ def check(args) -> int:
         print("RESTART-FIRST-PAINT " + json.dumps(line), flush=True)
     for line in ratios:
         print("RESTART-FIRST-PAINT-RATIO " + json.dumps(line), flush=True)
-    shown = ("verdict", "post_access", "input", "launch_delay_ms", "seed", "seed_error", "stages", "percentiles",
+    shown = ("verdict", "post_access", "input", "launch_delay_ms", "seed", "seed_error", "deadline", "stages", "binders", "percentiles",
              "recoveries", *summary)
     print("TTI " + json.dumps({k: result.get(k) for k in shown}),
           flush=True)
@@ -1180,6 +1388,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", default=DEFAULT_PLAN, help="KIND:FRONT rounds in order; KIND cold_install, "
                                                              "cold_after_update, warm or warm60, FRONT chat, terminal "
                                                              "or browser")
+    parser.add_argument("--deadline-s", type=float, default=DEADLINE_S,
+                        help="start no round that would end past this many seconds after the check began")
     parser.add_argument("--settle", type=float, default=30.0, help="seconds a launch may take to take a key")
     parser.add_argument("--input", choices=("auto", "posted", "in_app"), default="auto",
                         help="who types: posted (CGEventPostToPid, needs the PostEvent grant), in_app (the app's "
@@ -1194,7 +1404,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-load-per-core", type=float, default=LOAD_BOUND_PER_CORE,
                         help="the load bound: a round waits (up to --load-wait s) for the 1-minute load per core to "
                              "fall to this, and a round launched over it is left out of the p50/p95")
-    parser.add_argument("--load-wait", type=float, default=LOAD_WAIT_S)
+    parser.add_argument("--load-wait", type=float, default=LOAD_WAIT_S, help="seconds one round may wait for the load bound")
+    parser.add_argument("--load-wait-total", type=float, default=LOAD_WAIT_TOTAL_S,
+                        help="seconds the whole plan's rounds may wait for the load bound; once spent, rounds launch at once")
     parser.add_argument("--min-quiet", type=int, default=MIN_QUIET_ROUNDS,
                         help="a KIND_FRONT cell with fewer quiet measured rounds posts no p50/p95 (refused)")
     parser.add_argument("--fake-agent", default=str(rr.DEFAULT_FAKE_AGENT))

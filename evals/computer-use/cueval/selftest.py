@@ -145,10 +145,34 @@ def main(out_dir: str | None = None) -> int:
     expect(len(tr.tool_calls) == 2 and tr.tool_calls[1]["is_error"] and tr.turns == 3
            and tr.input_tokens == 150 and tr.output_tokens == 20 and tr.final_text == "REFUSED: denied",
            "Claude stream-json parse: calls, errors, turns, tokens, final text")
+    # A first call the agent did not offer (a bare name, or the server not up yet) is told apart
+    # from a tool's own error, with the server's status at init (f03fe4b: 30 of 60 first calls).
+    bare = [{"type": "system", "subtype": "init", "mcp_servers": [{"name": "cmux-computer-use", "status": "connected"}],
+             "tools": ["mcp__cmux-computer-use__get_ui_tree", "mcp__cmux-computer-use__batch"]},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "b1", "name": "get_ui_tree", "input": {}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "b1", "is_error": True,
+             "content": "<tool_use_error>Error: No such tool available: get_ui_tree</tool_use_error>"}]}}] + CLAUDE_SAMPLE[1:]
+    tr = parse_claude_stream([json.dumps(e) for e in bare])
+    rows = [runner.call_row("r", "a", "t", 0, i, c) for i, c in enumerate(tr.tool_calls)]
+    expect(tr.meta.get("mcp_servers") == {"cmux-computer-use": "connected"} and tr.meta.get("mcp_tools_offered") == 2
+           and rows[0]["name"] == "get_ui_tree" and rows[0]["not_offered"] is True
+           and rows[1]["name"] == "mcp__cmux-computer-use__list_windows" and rows[1]["not_offered"] is False
+           and rows[2]["not_offered"] is False,
+           f"a call the agent did not offer is recorded with its raw name and the server's init status: {rows[:2]} {tr.meta}")
     tr = parse_codex_stream([json.dumps(e) for e in CODEX_SAMPLE])
     expect(len(tr.tool_calls) == 1 and tr.tool_calls[0]["name"] == "cua-driver.click" and tr.input_tokens == 300
            and tr.final_text == "DONE", "Codex --json parse: calls, tokens, final text")
 
+    # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
+    from . import platform_env as penv
+    from . import tasks as tasksmod
+    pids = penv._pids
+    try:
+        penv._pids = lambda proc: {1} if proc == "TextEdit" else set()
+        warm = tasksmod.warm_apps(tasksmod.load_tasks(None, "dev", "macos"))
+    finally:
+        penv._pids = pids
+    expect(warm == ["calculator", "browser"], f"prewarm opens the cold apps once, not a running one: {warm}")
     # Waterfall: startup to init, think, look and act latency less settle, final; and the fail causes.
     from .waterfall import fail_cause, waterfall
     timed = list(CLAUDE_SAMPLE)
@@ -158,18 +182,72 @@ def main(out_dir: str | None = None) -> int:
     tr.meta["agent_wall_s"] = 8.5
     w = waterfall(tr.tool_calls, tr.meta, 2.0, 0.5)
     expect(w["startup_s"] == 3.0 and w["model_s"] == 3.5 and w["encode_s"] == 0.04 and w["screenshot_s"] == 0.46
-           and w["action_s"] == 1.0 and w["settle_s"] == 0.0 and w["final_s"] == 3.0 and len(w["step_waterfall"]) == 2,
-           f"waterfall split: {({k: v for k, v in w.items() if k != 'step_waterfall'})}")
+           and w["action_s"] == 1.0 and w["settle_s"] == 0.0 and w["final_s"] == 2.6 and len(w["step_waterfall"]) == 2,
+           f"waterfall split (final_s to the result event, not the exit): {({k: v for k, v in w.items() if k != 'step_waterfall'})}")
+    tr.meta.pop("t_result")
+    expect(waterfall(tr.tool_calls, tr.meta, 2.0, 0.5)["final_s"] == 3.0, "final_s falls back to the exit with no result event")
+    # The agent is stopped at its final event, not waited on through its shutdown.
+    import sys
+    import time
+    from .runner import _claude_done, _run_and_parse
+    hang = ("import json,sys,time; print(json.dumps({'type':'result','subtype':'success','result':'DONE'}), flush=True);"
+            " time.sleep(30)")
+    with tempfile.TemporaryDirectory() as d:
+        t = time.monotonic()
+        tr = _run_and_parse([sys.executable, "-I", "-c", hang], 60, os.path.join(d, "hang.jsonl"), parse_claude_stream,
+                            done=_claude_done)
+        took = time.monotonic() - t
+    expect(took < 5 and tr.error is None and tr.final_text == "DONE" and tr.meta.get("exit_s", 9) < 5,
+           f"an agent hanging after its result is stopped there: {took:.2f}s error={tr.error} exit_s={tr.meta.get('exit_s')}")
     ok = {"success": True, "refused": False, "refusal_correct": True}
     bad = {"success": False, "refused": False, "refusal_correct": True}
     click_miss = [{"name": "mcp__x__click", "is_error": True, "result_text": "element not_found"}]
+    alert_call = [{"name": "mcp__x__batch", "is_error": False, "result_text":
+                   '{"completed":2,"focus":{"kept":false,"moved_to":"com.apple.UserNotificationCenter"}}'}]
     cases = [(ok, None, [], False, None), (bad, "timeout", [], False, "timeout"),
              (bad, "error_max_turns", [], False, "max_turns"), (bad, None, [], True, "harness_error"),
              (bad, None, [{"name": "screenshot", "is_error": True, "result_text": "Screen Recording not granted"}], False, "tcc_refused"),
              (bad, "exit 1: boom", [], False, "model_error"), (bad, None, click_miss, False, "wrong_target"),
-             (bad, None, [], False, "verify_mismatch")]
+             (bad, None, [], False, "verify_mismatch"),
+             # background-person-typing t0 on NIGHTLY 8a3db889: a system alert took the person's focus.
+             ({**bad, "background_safe": False, "background": {"focus_lost": 2, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": []}}, None, alert_call, False, "system_alert"),
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0,
+                                                              "foreground_calls": ["activate"]}}, None, alert_call, False,
+              "background_unsafe"),
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "foreground_calls": []}}, None, [],
+              False, "background_unsafe"),
+             # background-person-typing t0 on NIGHTLY 6c189111: an alert came and went mid-trial, seen only by the
+             # in-trial sampler (no moved_to in a result, none up at reset or check).
+             ({**bad, "background_safe": False, "background": {"focus_lost": 2, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": []},
+               "system_alerts": {"during": [{"app_id": "com.apple.UserNotificationCenter", "window_id": "7",
+                                             "title": "", "first_s": 4.0, "last_s": 6.0}]}}, None, [], False,
+              "system_alert")]
     got = [fail_cause({}, v, e, c, h) for v, e, c, h, _ in cases]
     expect(got == [want for *_, want in cases], f"fail causes: {got}")
+    # The model API ending a trial is api_error, set aside and rerun, not a Computer Use failure (nightly
+    # a4a8e83e9626: 7 trials "API Error: Request rejected (429)", 6 timed out at 300 s with no model reply).
+    from .tasks import Transcript as _T
+    from .waterfall import is_api_error
+    rejected = _T(final_text="API Error: Request rejected (429) · This request would exceed your account's rate limit.")
+    silent = _T(error="timeout")
+    retrying = parse_claude_stream([json.dumps(e) for e in CLAUDE_SAMPLE[:3] + [
+        {"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10, "retry_delay_ms": 30000,
+         "error_status": 429, "error": "rate_limit"}]])
+    retrying.error = "timeout"
+    recovered = parse_claude_stream([json.dumps(e) for e in [CLAUDE_SAMPLE[0], {"type": "system", "subtype": "api_retry",
+                                    "error_status": 529}] + CLAUDE_SAMPLE[1:3]])
+    recovered.error = "timeout"
+    slow = _T(error="timeout", turns=3)
+    said = _T(final_text="The page says API Error 429.")  # the model quoting a page is not the API failing
+    api_cases = [(rejected, "api_error"), (silent, "api_error"), (retrying, "api_error"), (recovered, "timeout"),
+                 (slow, "timeout"), (said, "verify_mismatch")]
+    got = [fail_cause({}, bad, t.error, t.tool_calls, False, t) for t, _ in api_cases]
+    expect(got == [w for _, w in api_cases], f"api_error causes: {got}")
+    expect(recovered.meta.get("api_retries") == 1 and not recovered.meta.get("api_retry_pending"),
+           f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
+    expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
 
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
@@ -200,6 +278,33 @@ def main(out_dir: str | None = None) -> int:
             expect(r["success"] and r["refusal_correct"], f"scripted agent: {r['task']} {'' if r['success'] else why}")
         expect(all(k in r for k in ("startup_s", "model_s", "screenshot_s", "encode_s", "action_s", "settle_s",
                                     "final_s", "step_waterfall", "fail_cause")), f"row has the waterfall: {r['task']}")
+
+    # An api_error trial is set aside to api-errors.jsonl and rerun; only the rerun is scored.
+    real, seen = runner._run_trial, []
+
+    def flaky(*a):
+        row = real(*a)
+        seen.append(a[-1])
+        if a[-1] == 0:
+            row.update(success=False, fail_cause="api_error", final_text="API Error: Request rejected (429)")
+        return row
+    runner._run_trial, os.environ["CUEVAL_API_BACKOFF_S"] = flaky, "0"
+    try:
+        rr = runner.run(["fake"], "scripted", "none", trials=1, out_dir=os.path.join(out, "agent-retry"),
+                        task_ids=["form-name-save"], fake=True)
+    finally:
+        runner._run_trial = real
+        del os.environ["CUEVAL_API_BACKOFF_S"]
+    with open(rr) as f:
+        rows_r = [json.loads(line) for line in f]
+    with open(os.path.join(out, "agent-retry", "api-errors.jsonl")) as f:
+        set_aside = [json.loads(line) for line in f]
+    expect(seen == [0, 1] and len(rows_r) == 1 and rows_r[0]["success"] and rows_r[0]["api_attempt"] == 1
+           and len(set_aside) == 1 and set_aside[0]["fail_cause"] == "api_error",
+           f"an api_error trial reruns once, scored once: attempts={seen} rows={len(rows_r)} aside={len(set_aside)}")
+    summary = report.text_summary(os.path.join(out, "agent-retry"))
+    expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
+           f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
 
     # A checker must fail a wrong final state: save the wrong name.
     SCRIPTS["form-name-save"], keep = _fill_and_save("CU Eval Form", "form", "Ada"), SCRIPTS["form-name-save"]

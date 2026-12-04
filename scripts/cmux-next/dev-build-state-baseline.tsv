@@ -4,7 +4,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPageFlickerLog.swift	1	pe
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneFinishSound.swift	1	reads macOS's own com.apple.systemsound domain (the system alert volume), an input
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneImageCopies.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPanePromptJournal.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserDownloadHistory.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserProfiles/BrowserProfileService.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChromiumRuntimeService.swift	1	per build: the Chromium runtime installer folder under the bundle id (ChromiumRuntimeService.make)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/ErrorJournal/ErrorJournalService.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
@@ -20,6 +19,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFKeychainItem.swift	1	per build: one service name, but the account is the bundle id (forApplication), so each channel and tagged DEV build keeps its own Chromium key item (base a9ef9e2774)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFProfileStorage.swift	1	per build: the bundle id's folder, the build key in a DEV build (BuildIdentity.stateFolderName), so two copies of one bundle id with their own tags never share it
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/ChromiumHost/ChromiumHostPrototype.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserDownloadHistory.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/SiteZoomLevels.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserAutomation/CookieBackups.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserDownloadTempFiles.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
@@ -86,6 +86,8 @@ cmux-tui/crates/cmux-config/src/schema/json_schema.rs	2	text only (help, a descr
 cmux-tui/crates/cmux-customize/src/paths.rs	3	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-host-budget/src/lib.rs	1	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-host/src/cloud/gateway_token.rs	1	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
+cmux-tui/crates/cmux-host/src/cloud/vault.rs	1	a Cloud machine's file (cmux host writes the session user's machine-secrets.env there; acpmux, the applier and cmux-remote read the same name), not this Mac's state
+cmux-tui/crates/cmux-host/src/cloud/vault_file.rs	1	a Cloud machine's file (cmux host writes the session user's machine-secrets.env there; acpmux, the applier and cmux-remote read the same name), not this Mac's state
 cmux-tui/crates/cmux-host/src/gitlab_cli.rs	1	the host's git-host tokens (cmux host on a Cloud machine or the Mac's one server), not a build's state
 cmux-tui/crates/cmux-remote/src/secrets/files.rs	1	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
 cmux-tui/crates/cmux-server-core/src/layout.rs	1	the user-mode server (cmux host run, ~/.config/cmux/server.json): one per Mac, a DEV build never registers it (ServerLaunchAgent)

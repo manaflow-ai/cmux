@@ -115,6 +115,8 @@ class KnownBadCommandTests(unittest.TestCase):
         (self.work / "list.json").write_text(json.dumps(
             {"pairs": [{"bad": self.commits["bad"], "fix": self.commits["fix"], "note": "test"}]}))
 
+    extra_env: dict = {}
+
     def tearDown(self):
         self.temp.cleanup()
 
@@ -122,7 +124,8 @@ class KnownBadCommandTests(unittest.TestCase):
         output = self.work / "output"
         output.write_text("")
         env = dict(os.environ, NIGHTLY_KNOWN_BAD_GIT_URL=f"file://{self.repo}", GITHUB_STEP_SUMMARY=str(self.work / "summary"),
-                   PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}")
+                   PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}", NIGHTLY_KNOWN_BAD_GIT_DIRS="")
+        env.update(self.extra_env)
         (self.work / "nogh").mkdir(exist_ok=True)
         fake = self.work / "nogh" / "gh"
         fake.write_text("#!/bin/sh\necho 'HTTP 503' >&2\nexit 1\n")
@@ -144,6 +147,25 @@ class KnownBadCommandTests(unittest.TestCase):
                 result, out = self.run_guard(self.commits[name])
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(out["skip"], "false", result.stdout)
+
+    def test_a_local_history_answers_without_a_fetch(self):
+        # No reachable URL: only the local repository can answer, as the host's mirror does.
+        self.extra_env = {"NIGHTLY_KNOWN_BAD_GIT_URL": "file:///nonexistent", "NIGHTLY_KNOWN_BAD_GIT_DIRS": f"/nonexistent:{self.repo}"}
+        for name, skip in (("between", "true"), ("fix", "false"), ("base", "false")):
+            with self.subTest(name=name):
+                result, out = self.run_guard(self.commits[name])
+                self.assertEqual(out["skip"], skip, result.stdout)
+                self.assertNotIn("::warning", result.stdout)
+        self.assertTrue((self.repo / ".git").is_dir())
+
+    def test_a_local_history_missing_a_commit_or_shallow_is_skipped(self):
+        shallow = self.work / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.repo}", str(shallow)], check=True)
+        other = self.work / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.extra_env = {"NIGHTLY_KNOWN_BAD_GIT_DIRS": f"{shallow}:{other}"}
+        result, out = self.run_guard(self.commits["between"])
+        self.assertEqual(out["skip"], "true", result.stdout)
 
     def test_an_unreadable_list_publishes_with_a_warning(self):
         result, out = self.run_guard(self.commits["between"], list_file=str(self.work / "missing.json"))
@@ -349,7 +371,7 @@ class WorkflowTests(unittest.TestCase):
         shelf_workflow = (ROOT / ".github/workflows/app-store-shelf.yml").read_text()
         self.assertIn("bash scripts/ci/app-store-shelf-check.sh", shelf_workflow)
         script = (ROOT / "scripts/ci/app-store-shelf-check.sh").read_text()
-        for test in ("every_shipped_store_listing_installs_and_has_something_to_open",
+        for test in ("every_shipped_store_listing_has_an_open_target_or_working_setting_switch",
                      "a_command_only_store_listing_has_nothing_to_open_after_install"):
             self.assertIn(test, script)
 
@@ -375,6 +397,39 @@ class WorkflowTests(unittest.TestCase):
             result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(output.read_text(), "skip=true\n")
+
+    def test_the_writer_read_retries_a_transient_error_but_not_a_refusal(self):
+        script = ROOT / "scripts/ci/nightly-steps/publish-final-gate.sh"
+
+        def run(fake_gh: str):
+            with tempfile.TemporaryDirectory() as temp:
+                bin_dir = Path(temp) / "bin"
+                bin_dir.mkdir()
+                gh = bin_dir / "gh"
+                gh.write_text("#!/usr/bin/env bash\n" + fake_gh.replace("@T", temp))
+                gh.chmod(0o755)
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", TRACK="nightly-next", WRITER_TOKEN="t",
+                           RUNNER_TEMP=temp, GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(Path(temp) / "out"),
+                           GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"), SOURCE="own", NIGHTLY_BUILD="1",
+                           BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0 0")
+                result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+                out = Path(temp) / "out"
+                calls = Path(temp) / "calls"
+                return result, out.read_text() if out.exists() else "", len(calls.read_text().split()) if calls.exists() else 0
+
+        # Two TLS timeouts, then the value "linux": the read recovers and the gate stands down for the writer.
+        result, out, calls = run('echo x >> @T/calls\nif [ "$(wc -w < @T/calls)" -le 2 ]; then echo "net/http: TLS handshake timeout" >&2; exit 1; fi\necho linux\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, 3)
+        self.assertNotIn("unreadable", out)
+        # Always timing out: refused as unreadable once the bound (three reads) is spent.
+        result, out, calls = run('echo x >> @T/calls; echo "net/http: TLS handshake timeout" >&2; exit 1\n')
+        self.assertIn("unreadable", out)
+        self.assertEqual(calls, 3)
+        # A 403 is an answer, not a flake: refused at once, with no second read.
+        result, out, calls = run('echo x >> @T/calls; echo "HTTP 403" >&2; exit 1\n')
+        self.assertIn("unreadable", out)
+        self.assertEqual(calls, 1)
 
 
 if __name__ == "__main__":

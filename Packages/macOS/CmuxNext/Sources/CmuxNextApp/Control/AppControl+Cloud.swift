@@ -33,7 +33,7 @@ extension AppControl {
                 let rows: [JSONValue] = services.machines.cloud.map { .object(Self.cloudMachineRow($0, services.machines)) }
                 return .value(.object(["machines": .array(rows), "loaded": .bool(services.cloud.hasLoadedCurrentMachines),
                                        "creations": .array(services.cloud.creations.controlRows),
-                                       "last_error": services.cloud.lastError.map(JSONValue.string) ?? .null]))
+                                       "last_error": services.cloud.lastError.map(JSONValue.string) ?? .null, "plan_id": services.machines.cloudLimits?.planId.map(JSONValue.string) ?? .null, "plan_read_error": services.cloud.planReadError.map(JSONValue.string) ?? .null]))
             },
             // `cmux automation --target cloud`, and `cmux app ls|versions` off a Cloud machine: as the signed-in person.
             .cloudRelay("cloud.automation", seconds: 30, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)),
@@ -48,7 +48,7 @@ extension AppControl {
             disabledFeatures: { services.registry.disabledFeatures }, isSignedIn: { services.cloud.isSignedIn },
             mint: { asked in
                 do {
-                    let token = try await auth.accessToken(requested: asked, identity: identity)
+                    let token = try await asked.machineRoutes ? auth.machineRoutesAccessToken(identity: identity) : auth.accessToken(requested: asked.team, identity: identity)
                     return AuthTokenGrant(accessToken: token.accessToken, team: token.team, user: token.user, expiresAt: token.expiresAt, apiOrigin: origin)
                 } catch let refused as CloudAccessToken.Refusal { throw AuthTokenRefusal(code: refused.failure.code, detail: refused.failure.detail, team: refused.team) }
             }),
@@ -91,8 +91,8 @@ extension AppControl {
     static func cloudMachineRow(_ session: CloudMachineSession, _ machines: MachineRegistry) -> [String: JSONValue] {
         let store = session.daemon.store
         let state: String = switch store.connectionState {
-        case .connected: "connected"
-        case .connecting: "connecting"
+        case .connected: session.effectiveStatus == .paused ? "paused" : "connected" // a frozen machine's link may still read up (cmux#57136)
+        case .connecting: session.daemon.connection == nil && session.effectiveStatus == .paused ? "paused" : "connecting" // a paused machine is never dialed (cmux#57136)
         case .disconnected: "disconnected"
         case .failed(let reason): "failed: \(reason)"
         }

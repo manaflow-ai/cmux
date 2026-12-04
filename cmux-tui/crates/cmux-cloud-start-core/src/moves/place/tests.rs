@@ -109,6 +109,47 @@ fn failure_after_commit_is_at_the_new_place() {
 }
 
 #[test]
+fn chip_state_follows_steps_and_outcome() {
+    let flow = begin(Cargo::default());
+    assert_eq!(view(&flow, 1_100).chip_state, Some(ChipState::SettingUp));
+    let (flow, _) = step(flow, Step::Machine, 1_200);
+    assert_eq!(view(&flow, 1_300).chip_state, Some(ChipState::SettingUp));
+    let (flow, _) = step(flow, Step::Sync, 1_400);
+    assert_eq!(view(&flow, 1_500).chip_state, Some(ChipState::Copying));
+    let (flow, _) = step(flow, Step::Freeze, 1_600);
+    assert_eq!(view(&flow, 1_700).chip_state, Some(ChipState::Switching));
+    let (failed_after_sync, _) =
+        reduce(Some(flow.clone()), Event::Failed { reason: "drop".into(), at_ms: 1_800 });
+    assert_eq!(view(&failed_after_sync.unwrap(), 1_900).chip_state, Some(ChipState::Partial));
+    let (live, _) = reduce(Some(flow), Event::Live { at_ms: 1_900 });
+    assert_eq!(view(&live.unwrap(), 2_000).chip_state, None);
+
+    // Failure before Sync is plain Failed, not Partial.
+    let (early_fail, _) =
+        reduce(Some(begin(Cargo::default())), Event::Failed { reason: "vm".into(), at_ms: 1_100 });
+    assert_eq!(view(&early_fail.unwrap(), 1_200).chip_state, Some(ChipState::Failed));
+
+    // Moving back to this Mac: Capturing until Commit, then Restoring.
+    let (back, _) = reduce(
+        None,
+        Event::Begin {
+            session: "s2".into(),
+            direction: Direction::ToLocal,
+            trigger: Trigger::Person,
+            from: "atlas".into(),
+            to: "Studio".into(),
+            cargo: Cargo::default(),
+            at_ms: 1_000,
+        },
+    );
+    let back = back.unwrap();
+    let (back, _) = step(back, Step::Carry, 1_200);
+    assert_eq!(view(&back, 1_300).chip_state, Some(ChipState::Capturing));
+    let (back, _) = step(back, Step::Commit, 1_400);
+    assert_eq!(view(&back, 1_500).chip_state, Some(ChipState::Restoring));
+}
+
+#[test]
 fn over_budget_is_flagged_while_moving() {
     let flow = begin(Cargo::default());
     assert!(!view(&flow, 1_000 + BUDGET_MS).over_budget);
@@ -387,4 +428,113 @@ fn autos_return_move_parses_and_has_a_flow() {
         serde_json::to_value(Trigger::Auto(AutoReason::Back)).expect("serializes"),
         serde_json::json!({ "auto": "back" })
     );
+}
+
+#[test]
+fn a_steps_phases_are_kept_with_it_and_shown_in_the_view() {
+    let split = |pairs: &[(&str, u64)]| {
+        pairs.iter().map(|(name, ms)| ((*name).to_owned(), *ms)).collect::<BTreeMap<_, _>>()
+    };
+    let (flow, _) = step(begin(Cargo::default()), Step::Sync, 1_100);
+    let (flow, next) = reduce(
+        Some(flow),
+        Event::Phases { step: Step::Sync, phases: split(&[("pull.read_here", 360)]) },
+    );
+    assert_eq!(next, Next::Go);
+    // A step not reached yet, and an empty split, change nothing.
+    let (flow, next) =
+        reduce(flow, Event::Phases { step: Step::Carry, phases: split(&[("frozen_sync", 9)]) });
+    assert_eq!(next, Next::Ignore);
+    let (flow, next) = reduce(flow, Event::Phases { step: Step::Sync, phases: BTreeMap::new() });
+    assert_eq!(next, Next::Ignore);
+    let (flow, _) = step(flow.unwrap(), Step::Freeze, 2_000);
+    let (flow, _) = step(flow, Step::Carry, 2_010);
+    let (flow, _) = step(flow, Step::Commit, 8_081);
+    // The carry's split arrives after its step ended (the agent move answered): it is still the carry's.
+    let carry = split(&[("begin", 40), ("frozen_sync", 900), ("pull.read_here", 350)]);
+    let (flow, next) =
+        reduce(Some(flow), Event::Phases { step: Step::Carry, phases: carry.clone() });
+    assert_eq!(next, Next::Go);
+    let view = view(&flow.unwrap(), 9_000);
+    let of = |name: Step| view.steps.iter().find(|time| time.step == name).unwrap();
+    assert_eq!(of(Step::Sync).phases, Some(split(&[("pull.read_here", 360)])));
+    assert_eq!(of(Step::Carry).phases, Some(carry));
+    assert_eq!(of(Step::Carry).ms, 6_071);
+    assert_eq!(of(Step::Freeze).phases, None);
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["steps"][1]["phases"]["pull.read_here"], 360);
+    assert!(
+        json["steps"][2].get("phases").is_none(),
+        "a step with no split carries no key: {json}"
+    );
+}
+
+#[test]
+fn a_flow_kept_before_phases_existed_still_reads() {
+    let mut kept = serde_json::to_value(begin(Cargo::default())).unwrap();
+    kept.as_object_mut().unwrap().remove("phases");
+    let flow: Flow = serde_json::from_value(kept).unwrap();
+    assert!(flow.phases.is_empty());
+}
+
+/// Leo's move to Cloud, 2026-12-03 02:31Z: the Cloud machine's acpmux refused the chat's agent
+/// profile at `carry`. Nothing moved, so the chip says Not moved (never Partly copied) and offers no
+/// Retry, which would be refused the same way.
+const HARNESS_REFUSAL: &str = "Couldn't move the chat. acpmux refused the request: transfer.harness: agent \"claude-sr2\" is not configured here: this machine needs a harness profile named \"claude-sr2\" (a `harnesses` entry in its acpmux config) before the chat can move to it";
+
+fn failed_at(stop: Step, reason: &str) -> serde_json::Value {
+    let mut flow = begin(Cargo::default());
+    for (at, next) in
+        [Step::Machine, Step::Sync, Step::Freeze, Step::Carry, Step::Commit].into_iter().enumerate()
+    {
+        if next > stop {
+            break;
+        }
+        flow = step(flow, next, 1_100 + at as u64 * 100).0;
+    }
+    let (flow, _) = reduce(Some(flow), Event::Failed { reason: reason.into(), at_ms: 2_000 });
+    serde_json::to_value(view(&flow.expect("flow"), 2_100)).expect("view serializes")
+}
+
+#[test]
+fn refused_agent_profile_is_not_moved_and_offers_no_retry() {
+    let shown = failed_at(Step::Carry, HARNESS_REFUSAL);
+    assert_eq!(shown["chipState"], "notMoved");
+    assert_eq!(shown["canRetry"], false);
+    assert_eq!(shown["failure"]["cause"], "agentNotOnTarget");
+    assert_eq!(shown["failure"]["agent"], "claude-sr2");
+    assert_eq!(shown["failure"]["code"], "transfer.harness");
+    assert!(
+        shown["failure"].get("said").is_none(),
+        "the menu words it; the daemon's text stays out"
+    );
+    assert_eq!(shown["runsAt"], "local");
+}
+
+#[test]
+fn other_refusals_are_not_moved_and_keep_retry() {
+    let shown = failed_at(
+        Step::Carry,
+        "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is mid-turn",
+    );
+    assert_eq!(shown["chipState"], "notMoved");
+    assert_eq!(shown["failure"]["cause"], "refused");
+    assert_eq!(shown["failure"]["code"], "transfer.busy");
+    assert_eq!(shown["failure"]["said"], "the chat is mid-turn");
+    assert_eq!(shown["canRetry"], true);
+}
+
+#[test]
+fn a_dropped_copy_stays_partly_copied_with_retry() {
+    let shown = failed_at(Step::Sync, "The connection to Cloud Machine 5 dropped");
+    assert_eq!(shown["chipState"], "partial");
+    assert_eq!(shown["failure"]["cause"], "other");
+    assert_eq!(shown["canRetry"], true);
+    let early = failed_at(
+        Step::Machine,
+        "exec on Cloud machine failed: /v1/cloud/machines/vm_1/exec timed out",
+    );
+    assert_eq!(early["chipState"], "failed");
+    assert_eq!(early["failure"]["cause"], "timedOut");
+    assert_eq!(early["canRetry"], true);
 }

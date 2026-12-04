@@ -53,7 +53,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     func linkMenu(_ session: TerminalSession, text: String? = nil, services: AppServices) -> (rows: [LinkMenuRow], items: [NSMenuItem]) {
         let target = target(of: session, in: services)
         let canOpenLocalFiles = allowsLocalFiles(session, services: services)
-        // main-actor-ok: a right-click resolves one path (a few stat calls), as the click does.
+        // main-actor-ok: UI: AppKit asks for the right-click NSMenu synchronously; one path's few stat calls, as the click does.
         switch (text ?? session.model.hoveredLink).flatMap({ TerminalLinkResolver().resolve($0, cwd: cwd(of: session), allowsLocalFiles: canOpenLocalFiles) }) {
         case .url(let link)?:
             let menu = LinkMenu { [weak services] url in
@@ -218,6 +218,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             services.linkOpener.openWeb(url, from: pane, background: background, reusesTab: fromChat)
         }
         router.openProgramLink = { [weak services] url, source in services?.linkOpener.source(tab: source).map { $0.services.linkOpener.openWeb(url, from: $0, background: true, revealing: true) } ?? false }
+        router.prepareCmuxPage = { [weak services] url, source, open in services.map { BrowserProfileLinkSession(services: $0).openSignedIn(url, source: source, open: open) } ?? open() }
     }
 
     /// The tab showing `session`, or nil (the focused pane) for a surface the

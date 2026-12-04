@@ -20,6 +20,10 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("rust-workspaces.py")
 FAKE_CARGO = """#!/usr/bin/env bash
+# The script's probes are not logged: `nextest --version` says nextest is installed only under FAKE_NEXTEST=1, and
+# `metadata` prints nothing, which the script reads as "may have a library" and so runs the doctests.
+[[ "$1 $2" == "nextest --version" ]] && { [[ -n "${FAKE_NEXTEST:-}" ]]; exit; }
+[[ "$1" == "metadata" ]] && exit 0
 printf '%s|%s\\n' "$PWD" "$*" >> "$CARGO_LOG"
 if [[ "$1" == "${FAIL_SUBCOMMAND:-none}" ]]; then
   [[ -n "${STALE_LOCK:-}" ]] && echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2
@@ -165,6 +169,17 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_workspace_listed_as_run_and_skip_fails_the_check(self) -> None:
+        path = ".github/rust-workspaces.toml"
+        original = (self.repo / path).read_text()
+        self.write(path, original + '\n[[workspace]]\nroot = "solo"\nskip = "separate benchmark gate"\n')
+        result = self.script("check")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("solo is listed more than once", result.stdout)
+        self.write(path, original)
+        result = self.script("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_new_workspace_without_an_entry_fails_the_check(self) -> None:
         self.change("tools/new/Cargo.toml", '[package]\nname = "new"\n')
         result = self.script("check")
@@ -190,6 +205,19 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("solo needs exactly one of", result.stdout)
+
+    def test_a_key_a_merge_left_twice_fails_check_and_plan_naming_file_and_line(self) -> None:
+        # cmux#58656: a merge left `url.workspace = true` twice in one Cargo.toml; cargo said
+        # "duplicate key" and these steps died in a traceback. Every bad manifest gets one line.
+        self.write("ws/crates/a/Cargo.toml", '[package]\nname = "a"\n\n[dependencies]\nurl.workspace = true\n'
+                   'serde.workspace = true\nurl.workspace = true\n')
+        self.change("ws/crates/c/Cargo.toml", '[package]\nname = "c"\nname = "c"\n')
+        for args in (("check",), ("plan", "--base", self.base)):
+            result = self.script(*args)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn("::error file=ws/crates/a/Cargo.toml,line=7,title=Cargo.toml does not parse::", result.stdout)
+            self.assertIn("::error file=ws/crates/c/Cargo.toml,line=3,", result.stdout)
 
     # plan
 
@@ -443,6 +471,29 @@ class RustWorkspacesTests(unittest.TestCase):
             ("solo", "test --workspace --features x"),
         ])
 
+    def test_with_nextest_the_tests_run_side_by_side_then_the_doctests(self) -> None:
+        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
+            ("own", "nextest run --locked --workspace --no-tests=pass"),
+            ("own", "test --locked --workspace --doc"),
+        ])
+
+    def test_with_nextest_a_test_jobs_entry_runs_nextest_as_is(self) -> None:
+        # cmux-next-ios/rust (test_jobs = 4) asked nextest for --no-run --message-format=json-render-diagnostics,
+        # which nextest refuses (post-merge batch run 46246862008, job 141296532519).
+        listed = self.repo / ".github/rust-workspaces.toml"
+        listed.write_text(listed.read_text().replace('root = "ws/crates/own"\nrun = true\n',
+                                                     'root = "ws/crates/own"\nrun = true\ntest_jobs = 4\n', 1))
+        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
+            ("own", "nextest run --locked --workspace --no-tests=pass"),
+            ("own", "test --locked --workspace --doc"),
+        ])
+
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:
         result = self.script("run", "ws/crates/own")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -477,6 +528,64 @@ class RustWorkspacesTests(unittest.TestCase):
         result = self.script("run", "ws")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls(), [])
+
+
+class ShortTmpdirTests(unittest.TestCase):
+    """/tmp on a shared pool VM vanished for a moment under a neighbour's cleanup: mkdtemp raised
+    FileNotFoundError and the run crashed with a Traceback (the 11-26/27 false reds)."""
+
+    def load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rust_workspaces_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_scratch_directory_that_cannot_be_made_at_first_is_retried(self) -> None:
+        from unittest import mock
+        module = self.load()
+        real, calls = tempfile.mkdtemp, []
+
+        def flaky(*args, **kwargs):
+            calls.append(kwargs.get("dir"))
+            if len(calls) <= 2:
+                raise FileNotFoundError(2, "No such file or directory", "/tmp/rw.x")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(module.tempfile, "mkdtemp", flaky), mock.patch.object(module.time, "sleep"):
+            with module.short_tmpdir() as path:
+                self.assertTrue(Path(path).is_dir())
+                self.assertEqual(calls[:2], ["/tmp", "/dev/shm"])
+        self.assertFalse(Path(path).exists())
+
+
+class LockCheckGateTests(unittest.TestCase):
+    """cmux#67155 bumped cmux-rd-host to 0.2.11 without cmux-tui/Cargo.lock and passed: the lock check was gated on
+    the tier, which the post-merge tier (RFD 0013) makes none on a pull request. feat-cmux-next and every base merge
+    (cmux#64369) went red under --locked. The check is gated on the diff (a manifest or lock changed) alone."""
+
+    WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "rust-workspaces.yml"
+
+    def steps(self) -> dict[str, str]:
+        found, name = {}, None
+        for line in self.WORKFLOW.read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- name:"):
+                name = stripped[len("- name:"):].strip()
+            elif name and stripped.startswith("if:"):
+                found[name] = stripped[len("if:"):].strip()
+                name = None
+        return found
+
+    def test_the_lock_check_runs_on_every_manifest_change_whatever_the_tier(self) -> None:
+        steps = self.steps()
+        for name in ("Set up pinned Rust (lock check)", "Every Cargo.lock matches its manifests"):
+            self.assertIn(name, steps, f"{name}: step or its if: is gone")
+            self.assertIn("steps.diff.outputs.locks", steps[name], name)
+            self.assertNotIn("steps.tier", steps[name], f"{name}: a tier of none must not skip the lock check")
+
+    def test_a_change_to_this_workflow_runs_these_tests(self) -> None:
+        self.assertIn(r"workflows/rust-workspaces\.yml", self.WORKFLOW.read_text())
 
 
 if __name__ == "__main__":

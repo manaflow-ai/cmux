@@ -538,7 +538,7 @@ impl Hub {
         // A stop_session close:true of an ancestor that ran while this start
         // was in flight did not see the child: close it now, not orphaned
         // (and its worktree, dropped unkept, is removed).
-        if parent.meta().status == SessionStatus::Closed {
+        if parent.read_meta(|m| m.status) == SessionStatus::Closed {
             let why =
                 crate::close_why::CloseWhy::by("daemon", "its parent closed while it started");
             let _ = self.kill_why(&child, false, why).await;
@@ -1012,7 +1012,10 @@ impl Hub {
         let target = self.resolve(key)?;
         let tm = target.meta();
         let own_parent = parent_ok
-            && caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id);
+            && caller
+                .read_meta(|m| m.subsession.clone())
+                .as_ref()
+                .is_some_and(|l| l.started_by == target.id);
         if own_parent || self.subsession_is_ancestor(&caller.id, &tm) {
             return Ok(target);
         }
@@ -1040,14 +1043,18 @@ impl Hub {
     ) -> Result<Arc<Session>, RpcError> {
         let target = self.subsession_target(caller, key, parent_ok)?;
         // A child writing to its own parent: the parent's own link is not this caller's business.
-        if caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id) {
+        if caller
+            .read_meta(|m| m.subsession.clone())
+            .as_ref()
+            .is_some_and(|l| l.started_by == target.id)
+        {
             return Ok(target);
         }
-        let mut link = target.meta().subsession.clone();
+        let mut link = target.read_meta(|m| m.subsession.clone());
         for _ in 0..=catalog().max_depth.max {
             let Some(l) = link else { break };
             if l.offered {
-                let name = target.meta().name.clone();
+                let name = target.read_meta(|m| m.name.clone());
                 return Err(refused(
                     "subsessions.person_started",
                     format!(
@@ -1114,7 +1121,7 @@ impl Hub {
         for s in order.iter().rev() {
             // A family prompt still queued would take a run slot later and open it again.
             self.withdraw_family_prompts(s, "closed");
-            if s.meta().status != SessionStatus::Closed {
+            if s.read_meta(|m| m.status) != SessionStatus::Closed {
                 let mut why = why.clone();
                 if s.id != target.id {
                     why.reason = Some(format!(
@@ -1204,7 +1211,7 @@ impl Hub {
     /// Secrets are masked (`secret_scan`) before the text is cut at
     /// `MAX_REPLY_CHARS`, so a cut never leaves a secret's head unmasked.
     pub fn last_reply(&self, s: &Session) -> Option<String> {
-        let last = s.meta().last_seq;
+        let last = s.read_meta(|m| m.last_seq);
         self.reply_between(s, last.saturating_sub(4000), last)
     }
 
@@ -1212,7 +1219,7 @@ impl Hub {
     /// reviewer response to the verdict parser, so it is masked but never
     /// truncated.
     pub(crate) fn last_reply_unbounded(&self, s: &Session) -> Option<String> {
-        let last = s.meta().last_seq;
+        let last = s.read_meta(|m| m.last_seq);
         // Read backwards in pages until this turn's start. A turn can emit more
         // than 4,000 update records, so the summary path's fixed tail is not
         // sufficient for a race verdict.
@@ -1269,7 +1276,7 @@ impl Hub {
 /// Extract and mask one turn's agent reply. `max_chars` is only applied to the
 /// normal session summary path; race callers pass `None` so a reviewer result
 /// remains valid JSON even when it is longer than the summary cap.
-fn masked_reply(
+pub(super) fn masked_reply(
     events: &[crate::store::EventRecord],
     upto: u64,
     max_chars: Option<usize>,
@@ -1323,78 +1330,6 @@ fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
 
-#[cfg(test)]
-mod reply_tests {
-    use super::*;
-    use crate::store::{MemoryStore, SessionMeta};
-
-    #[test]
-    fn unbounded_reply_keeps_long_reviewer_text() {
-        let text = format!(r#"{{"winnerId":"c1","reason":"{}"}}"#, "x".repeat(4_480));
-        let events = text
-            .chars()
-            .enumerate()
-            .map(|(index, chunk)| crate::store::EventRecord {
-                seq: u64::try_from(index + 1).unwrap(),
-                at: 0,
-                dir: "in".into(),
-                kind: "agent_message_chunk".into(),
-                msg: json!({
-                    "method": method::SESSION_UPDATE,
-                    "params": {"update": {"content": {"text": chunk.to_string()}}}
-                }),
-                host_seq: None,
-            })
-            .collect::<Vec<_>>();
-        let last = u64::try_from(events.len()).unwrap();
-        assert!(events.len() > MAX_REPLY_CHARS);
-        assert_eq!(masked_reply(&events, last, None).unwrap(), text);
-        assert!(masked_reply(&events, last, Some(MAX_REPLY_CHARS)).unwrap().ends_with('…'));
-    }
-
-    #[test]
-    fn unbounded_reply_pages_past_four_thousand_stored_chunks() {
-        let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
-        config.store.mode = crate::config::StoreMode::Memory;
-        let hub = Hub::new(config, Box::new(MemoryStore::default()));
-        let session: Arc<Session> = hub.insert_test_session(
-            serde_json::from_value::<SessionMeta>(json!({
-                "schema": crate::store::META_SCHEMA,
-                "id": "race-review",
-                "name": "race review",
-                "harness": "codex",
-                "cwd": "/tmp",
-                "status": "running",
-                "createdAt": 1,
-                "updatedAt": 2
-            }))
-            .unwrap(),
-        );
-        hub.save_meta(&session);
-        let mut chunk_id = 0u64;
-        let mut update = |text: &str| {
-            chunk_id += 1;
-            hub.append(
-                &session,
-                "in",
-                "agent_message_chunk",
-                json!({
-                    "method": method::SESSION_UPDATE,
-                    "params": {"update": {"content": {"text": text}, "chunkId": chunk_id}}
-                }),
-            );
-        };
-        hub.append(&session, "mux", "turn_started", json!({"turnId": "old"}));
-        update("old turn");
-        hub.append(&session, "mux", "turn_started", json!({"turnId": "review"}));
-        let expected = format!(r#"{{"winnerId":"c1","reason":"{}"}}"#, "x".repeat(4_480));
-        for chunk in expected.chars() {
-            update(&chunk.to_string());
-        }
-
-        let got = hub.last_reply_unbounded(&session).expect("review reply");
-        assert_eq!(got, expected);
-        assert!(got.len() > MAX_REPLY_CHARS);
-        assert!(serde_json::from_str::<Value>(&got).is_ok());
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "subsessions_reply_tests.rs"]
+mod reply_tests;

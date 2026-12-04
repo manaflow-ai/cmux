@@ -1,6 +1,42 @@
+#![cfg(acpmux_tests_hub)]
 //! The inbox's pure parts (`inbox.rs`): threads, what it takes, what wakes a chat, the notice.
 
 use super::*;
+use crate::hub::inbox::admit::notice_waited;
+
+impl Item {
+    /// Message `prompt_id` from agent `from`, that a notice carries now.
+    pub(in crate::hub) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
+        Self {
+            surge_held: false,
+            verdict: None,
+            prompt_id: prompt_id.to_owned(),
+            notice: None,
+            answered: None,
+            thread: format!("from:{from}"),
+            from: from.to_owned(),
+            from_session: None,
+            asker: None,
+            sender: crate::prompt_provenance::sender_record(None, None, None).into(),
+            class: PromptClass::Result,
+            report: false,
+            waited: false,
+            gather: false,
+            supersede: None,
+            watch_due: false,
+            at: now_ms(),
+            within: None,
+            text: text.to_owned(),
+            details: None,
+            tool_notice: None,
+            fire: false,
+            noticed: true,
+            read: false,
+            answer: None,
+            reader: None,
+        }
+    }
+}
 
 #[test]
 fn fyi_flush_is_a_fifteen_minute_austerity_window() {
@@ -35,10 +71,13 @@ fn item(
         from: from.to_owned(),
         from_session: None,
         asker: None,
-        sender: Value::Null,
+        sender: Value::Null.into(),
         class,
         report: false,
         waited: false,
+        gather: false,
+        supersede: None,
+        watch_due: false,
         at,
         within: None,
         text: text.to_owned(),
@@ -171,11 +210,12 @@ fn the_inbox_takes_another_agents_text_only() {
 
 #[test]
 fn only_a_plain_send_goes_to_the_inbox() {
-    assert!(plain_send(false, false, false, false), "from this host or a peer's forward");
-    assert!(!plain_send(true, false, false, false), "a team message");
-    assert!(!plain_send(false, true, false, false), "a correction under a supersede key");
-    assert!(!plain_send(false, false, true, false), "a steer-only send");
-    assert!(!plain_send(false, false, false, true), "a cmux agent message");
+    assert!(plain_send(false, false, false, false, false), "from this host or a peer's forward");
+    assert!(!plain_send(true, false, false, false, false), "a team message");
+    assert!(!plain_send(false, true, false, false, false), "a correction under a supersede key");
+    assert!(plain_send(false, true, false, false, true), "a tool's notice under a supersede key");
+    assert!(!plain_send(false, false, true, false, false), "a steer-only send");
+    assert!(!plain_send(false, false, false, true, false), "a cmux agent message");
     assert!(plain_kind(None));
     assert!(plain_kind(Some(&json!({"kind": "session_message"}))));
     assert!(plain_kind(Some(&json!({"kind": "agent_message"}))));
@@ -401,7 +441,7 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
         (i.noticed, i.read) = (true, true);
         // The first two are answered; the third went in with no answer yet (its notice runs).
         if n < 2 {
-            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
         }
         inbox.items.push(i);
     }
@@ -409,6 +449,26 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
     assert_eq!(inbox.items.len(), KEEP + 1, "only the answered ones go");
     assert!(inbox.trimmed.contains("m-0") && inbox.trimmed.contains("m-1"));
     assert!(inbox.items.iter().any(|i| i.prompt_id == "m-2"));
+}
+
+#[test]
+fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
+    let mut inbox = Inbox::default();
+    let big = "x".repeat(KEEP_BYTES / 4);
+    for n in 0..10 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, &big);
+        (i.noticed, i.read) = (true, true);
+        // The last two are not answered yet: they stay however many bytes the rest hold.
+        if n < 8 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    assert!(bytes <= KEEP_BYTES, "kept {bytes} bytes of text");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest answered one went first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-9"));
 }
 
 #[test]
@@ -527,6 +587,9 @@ async fn inbox_accepts_a_new_notice_while_configuration_is_being_written() {
     let blocks = [json!({"type": "text", "text": "command finished"})];
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut accept = |notice| tx.send(notice).unwrap();
+    // A caller that reads the reply and stays connected: its send waits past the acceptance
+    // (one that reads nothing ends once delivered, `inbox.rs`).
+    let (_connected, reader) = tokio::sync::watch::channel(false);
     let prompt = hub.inbox_accept(
         &session,
         &blocks,
@@ -534,22 +597,22 @@ async fn inbox_accepts_a_new_notice_while_configuration_is_being_written() {
         "after-restore",
         "acpmux",
         PromptClass::Result,
+        true,
+        None,
         None,
         None,
         false,
         false,
-        None,
+        Some(reader),
         &mut accept,
     );
     tokio::pin!(prompt);
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        tokio::select! {
-            result = &mut prompt => panic!("prompt finished before acceptance: {result:?}"),
-            ack = rx.recv() => ack.expect("acceptance"),
-        }
-    })
-    .await
-    .expect("an inbox delivery is accepted while configuration is being written");
+    let answer = tokio::select! {
+        result = &mut prompt => panic!("prompt finished before acceptance: {result:?}"),
+        ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => ack
+            .expect("an inbox delivery is accepted while configuration is being written")
+            .expect("acceptance"),
+    };
     assert_eq!(answer["promptId"], "after-restore");
     assert_eq!(answer["inbox"], true);
     assert_eq!(answer["queued"], true);
@@ -854,6 +917,32 @@ async fn results_to_a_running_turn_coalesce_into_one_steer_and_a_blocker_brings_
     }
 }
 
+/// No notice steers into a Codex turn whose model has not answered its prompt yet: codex-acp
+/// takes that steer as a new prompt and cancels the running one, so the chat's task was lost
+/// to an "expired undelivered" FYI three times in one chat (acp-chief-issues 2026-11-27). No
+/// timer polls it: the model's first sign looks again (`model_answered`), and the notice steers
+/// in as before. A Claude chat's turn takes it at once.
+#[tokio::test]
+async fn no_notice_steers_into_a_codex_turn_before_its_model_answers() {
+    let (hub, session) = hub_with_chat("codex-steer");
+    session.meta.lock().unwrap().family = Some("codex".to_owned());
+    running(&session);
+    session.inbox().items.push(item("b1", "t", "lane-b", PromptClass::Block, now_ms(), "stuck"));
+    hub.inbox_review(&session);
+    assert_eq!(carried(&session), None, "held while the model has not answered");
+    assert!(session.inbox().timer.is_none(), "no timer: the model's first sign looks again");
+
+    session.heard.fetch_add(1, Ordering::SeqCst);
+    hub.inbox_review(&session);
+    assert_eq!(carried(&session), Some(vec!["b1".to_owned()]), "steered in once it answered");
+
+    let (hub, claude) = hub_with_chat("claude-steer");
+    running(&claude);
+    claude.inbox().items.push(item("b1", "t", "lane-b", PromptClass::Block, now_ms(), "stuck"));
+    hub.inbox_review(&claude);
+    assert_eq!(carried(&claude), Some(vec!["b1".to_owned()]), "a Claude turn takes it at once");
+}
+
 /// What steers into a running turn at once: blockers, and a result from the chat's parent or
 /// delegator. Other results (reports included) and FYIs wait.
 #[test]
@@ -1082,7 +1171,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         1,
         &relayed_text("7f70dca3", name, &long),
     );
-    a.sender = verified;
+    a.sender = verified.into();
     let mut b = item(
         "p2",
         "declared:gcp-codex-swarm-05/cloud-start-matrix",
@@ -1091,7 +1180,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         2,
         &relayed_text("56d7d1c5", "gcp-codex-swarm-05/cloud-start-matrix", "matrix green"),
     );
-    b.sender = declared;
+    b.sender = declared.into();
     let (text, parts) = render(&[&a, &b]);
     // What the agent reads: the label in a message's text, and a declared sender said so.
     assert!(
@@ -1174,7 +1263,7 @@ mod agent_messaging {
         // Waiting on its send: this turn's reply goes back to it.
         let mut asked = item("p1", "from:claude-17", "claude-17", PromptClass::Question, 1, "2+2?");
         asked.from_session = Some("s-lead".into());
-        asked.sender = sender.clone();
+        asked.sender = sender.clone().into();
         let (tx, _rx) = tokio::sync::watch::channel(None);
         asked.answer = Some(tx);
         // Its caller reads the reply (`send --wait`) and is still connected.
@@ -1243,7 +1332,7 @@ async fn an_opened_thread_names_its_senders_plainly_for_the_transcript() {
     let session = hub.resolve("inbox-open").unwrap();
     let declared = crate::prompt_provenance::named_sender("dot", "inbox-open");
     let mut message = item("p1", "declared:dot", "dot", PromptClass::Result, 1, "hello");
-    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None);
+    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None).into();
     session.inbox().items.push(message);
     let thread = hub.inbox_thread(&session, "declared:dot", false);
     let m = &thread["messages"][0];
@@ -1272,7 +1361,7 @@ fn a_peers_forward_of_an_unclassified_relay_message_goes_to_the_inbox_and_wakes_
         json!({"type": "text", "text": "[message 29188b72f511 from gcp-agent-lane-9/civ2-bench-labels (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 29188b72f511]\"]\n\nno merge SHA yet\n\n[end of message 29188b72f511]"}),
     ];
     // `server/requests.rs` gives a peer's forward the inbox as it gives a local send.
-    assert!(plain_send(false, false, false, false));
+    assert!(plain_send(false, false, false, false, false));
     assert!(plain_kind(Some(&provenance)));
     assert_eq!(
         super::super::digest::agent_sender(Some(&provenance), None).as_deref(),
@@ -1322,7 +1411,7 @@ fn an_inbox_line_names_a_sender_by_its_given_name() {
     let from = "studio-mac/claude-sr2-coord-old";
     assert_eq!(display_sender(&sender, from), "Mango · studio-mac/claude-sr2-coord-old");
     let mut mango = item("p1", "from:coord-old-id", from, PromptClass::Fyi, 1, "PR is green");
-    mango.sender = sender;
+    mango.sender = sender.into();
     let (text, _) = render(&[&mango]);
     assert!(text.contains("from Mango · studio-mac/claude-sr2-coord-old"), "{text}");
     // No given name: the old line.
@@ -1488,7 +1577,7 @@ fn the_one_pass_trim_lets_go_of_what_the_removing_loop_did() {
                 match n % stride {
                     0 => {
                         (i.noticed, i.read) = (true, true);
-                        i.answered = Some(Ok(Value::Null));
+                        i.answered = Some(Ok(Value::Null).into());
                     }
                     1 => i.surge_held = n % 2 == 0,
                     _ => i.read = true,
@@ -1584,14 +1673,17 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     hub.inbox_review(&session);
     assert_eq!(carried(&session).map(|ids| ids.len()), Some(50), "one notice carries all 50");
 
-    // Warm: the burst window, as before.
+    // Warm: no cold batch; a report waits its warm hold (`WARM_HOLD_MS`), then wakes the chat.
     let (hub, session) = hub_with_chat("warm-1");
-    cold(&session, now + 60_000);
+    cold(&session, now + 60 * 60_000);
     let mut it = item("w1", "t", "lane", PromptClass::Result, at, "done");
     it.report = true;
     session.inbox().items.push(it);
     hub.inbox_review(&session);
-    assert!(tried(&session), "a warm chat wakes after the burst window");
+    assert!(!tried(&session), "a warm chat holds a report for company");
+    session.inbox().items[0].at = now_ms().saturating_sub(WARM_HOLD_MS + 1);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "a warm chat wakes once the hold is over");
     assert!(session.cold_batch.lock().unwrap().is_none());
 
     // A question to a cold chat: at once.
@@ -1600,6 +1692,21 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     session.inbox().items.push(item("q1", "t", "lane", PromptClass::Question, at, "which?"));
     hub.inbox_review(&session);
     assert!(tried(&session), "a question wakes a cold chat at once");
+
+    // A time watch's wake to a cold chat (`cold_wake.rs` `due_wake`): it was due when it came,
+    // so it waits no cold batch and opens none. Before, it waited the whole 5-minute window
+    // (lane VM, 2026-11-29: watch due 09:00:07Z, `cold wake batch opened window_ms=300000`,
+    // its turn at 09:05:11Z).
+    let (hub, session) = hub_with_chat("cold-due");
+    cold(&session, now - 40 * 60_000);
+    let mut it = item("d1", "t", "timer-watch", PromptClass::Result, at, "due");
+    it.report = true;
+    it.watch_due = true;
+    session.inbox().items.push(it);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "a due watch wake wakes a cold chat after the burst window");
+    assert!(session.cold_batch.lock().unwrap().is_none(), "and opens no cold batch");
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
@@ -1886,6 +1993,154 @@ async fn a_held_result_is_delivered_at_its_deadline_while_the_receivers_wait_han
     }
 }
 
+// ---- inbox_fold.rs: the fold, the archive, and a thread read at 10k threads ----
+
+fn notice_text(src: &str, level: &str, body: &str) -> String {
+    format!("[notice from {src} on cmux16 \u{b7} {level}] {body}")
+}
+
+/// One `ws-check-coverage` FIRE names eight PRs; it opened a thread per first PR it named.
+/// Same source and kind is one thread now, whichever PR leads its first line.
+#[test]
+fn a_notice_of_one_source_and_kind_is_one_thread_whatever_pull_request_it_names() {
+    let a =
+        notice_text("ws-check-coverage", "FIRE", "8 open PR head(s): #9423 7ace (62 min), #10349");
+    let b = notice_text("ws-check-coverage", "FIRE", "8 open PR head(s): #9898 ca09 (60 min)");
+    let warn = notice_text("ws-check-coverage", "WARN", "#9898 slow");
+    let key = |t: &str| thread_key(None, "cmux16/ws-check-coverage", t);
+    assert_eq!(key(&a), "from:cmux16/ws-check-coverage/fire");
+    assert_eq!(key(&a), key(&b));
+    assert_ne!(key(&a), key(&warn), "another kind is another thread");
+    // A message that is no notice keeps its pull request thread.
+    assert_eq!(key("merged #27133"), "from:cmux16/ws-check-coverage/pr:27133");
+    // A thread journaled before the fold reads as the new one.
+    assert_eq!(
+        fold::refolded("from:cmux16/ws-check-coverage/pr:9423".into(), &a),
+        "from:cmux16/ws-check-coverage/fire"
+    );
+    assert_eq!(fold::refolded("pr:7".into(), &a), "pr:7");
+    assert_eq!(fold::refolded("from:lane-a/pr:7".into(), "plain words #7"), "from:lane-a/pr:7");
+}
+
+#[test]
+fn a_new_notice_folds_the_older_ones_of_its_thread_and_the_thread_counts_them() {
+    let thread = "from:src/fire";
+    let mut inbox = Inbox::default();
+    for n in 0..6u64 {
+        inbox.items.push(item(
+            &format!("n-{n}"),
+            thread,
+            "src",
+            PromptClass::Fyi,
+            100 + n,
+            &notice_text("src", "FIRE", &format!("state {n}")),
+        ));
+    }
+    // A person's message, a carried notice and a waited-on notice in the same thread stay.
+    inbox.items.push(item("person", thread, "leo", PromptClass::Result, 50, "do this"));
+    inbox.items[1].asker = Some("someone".into());
+    inbox.in_flight = Some(("notice".into(), vec!["n-2".into()]));
+    inbox.items.push(item("other", "from:x", "x", PromptClass::Fyi, 1, "keep"));
+    let gone = fold::fold_thread(&mut inbox, thread);
+    let left: Vec<&str> = inbox.items.iter().map(|i| i.prompt_id.as_str()).collect();
+    assert_eq!(left, ["n-1", "n-2", "n-5", "person", "other"]);
+    assert_eq!(gone, 3);
+    assert_eq!(inbox.folded.get(thread), Some(&3));
+    assert!(inbox.trimmed.contains("n-0"), "a resend of a folded one answers from the log");
+    // The restore's pass folds the same.
+    let mut again = Inbox::default();
+    for n in 0..6u64 {
+        again.items.push(item(
+            &format!("n-{n}"),
+            thread,
+            "src",
+            PromptClass::Fyi,
+            100 + n,
+            &notice_text("src", "FIRE", "s"),
+        ));
+    }
+    assert_eq!(fold::fold_all(&mut again), 5);
+    assert_eq!(again.items.len(), 1);
+    assert_eq!(again.items[0].prompt_id, "n-5");
+}
+
+#[test]
+fn a_read_message_past_the_cutoff_goes_to_the_archive_and_a_thread_read_finds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = 24 * 60 * 60 * 1000u64;
+    let now = 100 * day;
+    let mut inbox = Inbox::default();
+    let mut old_read = item("old-read", "t-old", "a", PromptClass::Fyi, now - 10 * day, "old");
+    (old_read.read, old_read.noticed) = (true, true);
+    let mut old_unread =
+        item("old-unread", "t-old", "a", PromptClass::Fyi, now - 10 * day, "unread");
+    old_unread.noticed = true;
+    let mut old_person =
+        item("old-fire", "t-fire", "a", PromptClass::Block, now - 10 * day, "your call");
+    (old_person.read, old_person.noticed) = (true, true);
+    let mut young = item("young", "t-old", "a", PromptClass::Fyi, now - day, "young");
+    (young.read, young.noticed) = (true, true);
+    inbox.items = vec![old_read, old_unread, old_person, young];
+    let n = fold::age_out(&mut inbox, now, fold::ARCHIVE_AGE_MS);
+    let left: Vec<&str> = inbox.items.iter().map(|i| i.prompt_id.as_str()).collect();
+    assert_eq!(n, 1, "only the read, aged one with no person behind it");
+    assert!(left.contains(&"old-unread") && left.contains(&"young") && left.contains(&"old-fire"));
+    assert!(inbox.archived_threads.contains("t-old"));
+    let lines = std::mem::take(&mut inbox.archive_pending);
+    fold::append_archive(dir.path(), &lines).unwrap();
+    fold::append_archive(dir.path(), &lines).unwrap(); // idempotent by prompt id
+    let read = fold::archived_thread(dir.path(), "t-old");
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0]["promptId"], "old-read");
+    assert_eq!(read[0]["text"], "old");
+    assert!(fold::archived_thread(dir.path(), "t-none").is_empty());
+}
+
+/// A coordinator's inbox at 10k threads: the list and one thread read stay under 200 ms.
+#[tokio::test]
+async fn a_thread_read_at_ten_thousand_threads_takes_under_200_ms() {
+    let (hub, session) = hub_with_chat("ten-k");
+    {
+        let mut inbox = session.inbox();
+        for n in 0..10_000u64 {
+            for m in 0..2u64 {
+                let mut i = item(
+                    &format!("m-{n}-{m}"),
+                    &format!("from:src-{n}/pr:{n}"),
+                    "src",
+                    PromptClass::Fyi,
+                    1_000 + n * 2 + m,
+                    &format!("message {n} {m}"),
+                );
+                (i.noticed, i.read) = (true, m == 0);
+                inbox.items.push(i);
+            }
+        }
+    }
+    let t = std::time::Instant::now();
+    let thread = hub.inbox_thread_whole(&session, "from:src-777/pr:777", false).unwrap();
+    let read_ms = t.elapsed().as_millis();
+    assert_eq!(thread["messages"].as_array().unwrap().len(), 2);
+    let t = std::time::Instant::now();
+    let whole = hub.inbox_threads(&session);
+    let whole_ms = t.elapsed().as_millis();
+    assert_eq!(whole["threads"].as_array().unwrap().len(), 10_000);
+    let t = std::time::Instant::now();
+    let list = hub.inbox_threads_page(&session, Some(50), None);
+    let list_ms = t.elapsed().as_millis();
+    assert_eq!(list["threads"].as_array().unwrap().len(), 50);
+    assert_eq!(list["total"], 10_000);
+    let cursor = list["more"].as_u64().expect("a full page names the next");
+    let next = hub.inbox_threads_page(&session, Some(50), Some(cursor));
+    assert_eq!(next["threads"].as_array().unwrap().len(), 50);
+    assert!(next["threads"][0]["newestAt"].as_u64().unwrap() < cursor);
+    eprintln!(
+        "INBOX10K after: thread read {read_ms} ms, whole list {whole_ms} ms, list page {list_ms} ms"
+    );
+    assert!(read_ms < 200, "thread read {read_ms} ms");
+    assert!(list_ms < 200, "list page {list_ms} ms");
+}
+
 /// A notice relayed as text (the lane-gh broker, no notice provenance) is read in Rust
 /// (`notice_read.rs`): its thread part names the detector, its severity and its title, and
 /// counts the repeats of its condition, "×2, last …" (Leo, 2026-11-25: "how can we improve this?").
@@ -1959,8 +2214,364 @@ fn the_ls_row_counts_new_messages_past_their_deadline_and_names_the_soonest() {
     let items = vec![fyi, seen, result];
     // At 61 min: the fyi (60 min) is past due, the result sent at 50 min (15 min) is not, and
     // the noticed one counts for neither.
-    let (overdue, due_at) = deadline_counts(&items, 61 * min);
+    let (overdue, due_at) = deadline_counts(&items, 61 * min, |_| false);
     assert_eq!(overdue, 1);
     assert_eq!(due_at, Some(soonest));
-    assert_eq!(deadline_counts(&[], 61 * min), (0, None));
+    assert_eq!(deadline_counts(&[], 61 * min, |_| false), (0, None));
+}
+
+/// A warm idle chat holds a report for [`WARM_HOLD_MS`] so what else comes goes in with it as one
+/// turn; a blocker, a fire notice and a message from its delegator still wake after the 2 s
+/// burst window, and a held report wakes the chat once it is [`WARM_HOLD_MS`] old. Leo,
+/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+#[tokio::test]
+async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
+    let burst = now_ms().saturating_sub(WAKE_DEBOUNCE_MS + 1);
+    let (hub, session) = hub_with_chat("lane-warm-hold");
+    let mut report = item("r1", "pr:9", "lane-a", PromptClass::Result, burst, "PR #9 merged");
+    report.report = true;
+    report.from_session = Some("lane-a".into());
+    assert!(wakes(&session.meta(), &report) && holds_wake(&session.meta(), &report));
+    session.inbox().items.push(report);
+    hub.inbox_review(&session);
+    assert!(!tried(&session), "a report past the burst window waits for company");
+    assert!(session.inbox().timer.is_some(), "its hold is timed");
+    // A second report meanwhile joins it; once the oldest is WARM_HOLD_MS old one notice brings both.
+    let mut second = item("r2", "pr:10", "lane-b", PromptClass::Result, now_ms(), "PR #10 merged");
+    second.report = true;
+    session.inbox().items.push(second);
+    session.inbox().items[0].at = now_ms().saturating_sub(WARM_HOLD_MS + 1);
+    hub.inbox_review(&session);
+    assert_eq!(
+        carried(&session),
+        Some(vec!["r1".to_owned(), "r2".to_owned()]),
+        "one turn for both"
+    );
+
+    // A blocker beside a held report brings it after the burst window.
+    let (hub, session) = hub_with_chat("lane-warm-hold-blocker");
+    let mut report = item("r3", "pr:11", "lane-a", PromptClass::Result, burst, "PR #11 merged");
+    report.report = true;
+    session.inbox().items.push(report);
+    session.inbox().items.push(item("b1", "t", "lane-c", PromptClass::Block, burst, "blocked"));
+    hub.inbox_review(&session);
+    assert!(tried(&session), "a blocker wakes at once, the report with it");
+
+    // The hold ends by the prompt cache's expiry: a small chat whose cache already lapsed (no
+    // cold batch under `MIN_BATCH_TOKENS`) wakes after the burst window, as before.
+    let (hub, session) = hub_with_chat("lane-warm-hold-expired");
+    session.meta.lock().unwrap().usage = Some(
+        json!({"sessionUpdate": "usage_update", "used": 1_000,
+        "size": 1_000_000, "_meta": {"acpmux": {"cacheExpiresAt": now_ms().saturating_sub(1_000)}}}),
+    );
+    let mut report = item("r4", "pr:12", "lane-a", PromptClass::Result, burst, "PR #12 merged");
+    report.report = true;
+    session.inbox().items.push(report);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "no hold past the cache's expiry");
+
+    // The delegator's message is the chat's next step: no hold.
+    let (hub, session) = hub_with_chat("lane-warm-hold-delegator");
+    session.meta.lock().unwrap().delegator = Some("coord".into());
+    let mut next = item("d1", "t", "coord", PromptClass::Result, burst, "do this next");
+    next.from_session = Some("coord".into());
+    assert!(!holds_wake(&session.meta(), &next));
+    session.inbox().items.push(next);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "the delegator's message wakes after the burst window");
+}
+
+#[test]
+fn only_a_result_that_is_no_next_step_holds() {
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "s", "name": "lane", "harness": "fake",
+        "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
+    }))
+    .unwrap();
+    meta.turn_count = 3;
+    let report_item = || {
+        let mut r = item("p", "t", "x", PromptClass::Result, 0, "");
+        r.report = true;
+        r
+    };
+    let report = report_item();
+    assert!(holds_wake(&meta, &report), "a report");
+    let mut fire = report_item();
+    fire.fire = true;
+    assert!(!holds_wake(&meta, &fire), "a fire notice");
+    let mut waited = report_item();
+    waited.waited = true;
+    assert!(!holds_wake(&meta, &waited), "a message that waited for this machine");
+    let mut paged = report_item();
+    paged.verdict = Some(page_rule::Verdict::Page);
+    assert!(!holds_wake(&meta, &paged), "a coordinator's page");
+    for class in [PromptClass::Block, PromptClass::Question, PromptClass::Fyi] {
+        let mut other = report_item();
+        other.class = class;
+        assert!(!holds_wake(&meta, &other), "{class:?}");
+    }
+    meta.turn_count = 0;
+    assert!(!holds_wake(&meta, &report), "a chat's first work");
+}
+
+#[tokio::test]
+async fn explicit_gather_fyi_preserves_off_warm_ordinary_and_urgent_handling() {
+    let now = now_ms();
+    for (name, enabled, warm, gather) in [
+        ("gather-off", false, false, true),
+        ("gather-warm", true, true, true),
+        ("ordinary-fyi", true, false, false),
+        ("gather-urgent", true, false, true),
+    ] {
+        super::cold_wake::KNOBS_FOR_TEST.with(|k| {
+            k.set(Some(super::cold_wake::Knobs {
+                enabled,
+                compact: false,
+                compact_above: super::cold_wake::DEFAULT_COMPACT_ABOVE_TOKENS,
+            }))
+        });
+        let (hub, session) = hub_with_chat(name);
+        {
+            let mut meta = session.meta.lock().unwrap();
+            let expires = if warm { now + 60 * 60_000 } else { now - 40 * 60_000 };
+            meta.usage = Some(json!({"used": 200_000,
+                "_meta": {"acpmux": {"cacheExpiresAt": expires}}}));
+            meta.last_turn = Some(json!({"turnId": "previous", "endedAt": expires - 300_000}));
+        }
+        let mut fyi = item("fyi", "bridge", "slack-listen", PromptClass::Fyi, now, "update");
+        fyi.gather = gather;
+        session.inbox().items.push(fyi);
+        hub.inbox_review(&session);
+        assert!(!tried(&session));
+        if name == "gather-urgent" {
+            assert!(session.cold_batch.lock().unwrap().is_some());
+            session.inbox().items.push(item(
+                "urgent",
+                "bridge",
+                "agent-forum",
+                PromptClass::Question,
+                now.saturating_sub(WAKE_DEBOUNCE_MS + 1),
+                "which?",
+            ));
+            hub.inbox_review(&session);
+            assert_eq!(carried(&session), Some(vec!["fyi".into(), "urgent".into()]));
+        } else {
+            assert!(session.cold_batch.lock().unwrap().is_none(), "{name}");
+            assert!(session.inbox().timer.is_some(), "ordinary deadline remains armed: {name}");
+        }
+    }
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
+}
+
+#[tokio::test]
+async fn gathered_fyi_keeps_open_deadline_after_compaction_warms_metadata() {
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| {
+        k.set(Some(super::cold_wake::Knobs {
+            enabled: true,
+            compact: false,
+            compact_above: super::cold_wake::DEFAULT_COMPACT_ABOVE_TOKENS,
+        }))
+    });
+    let (hub, session) = hub_with_chat("gather-compacted");
+    let now = now_ms();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.usage = Some(json!({"used": 200_000,
+            "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}}));
+        meta.last_turn = Some(json!({"endedAt": now - 45 * 60_000}));
+    }
+    let mut fyi = item("gather", "bridge", "slack-listen", PromptClass::Fyi, now, "update");
+    fyi.gather = true;
+    session.inbox().items.push(fyi);
+    hub.inbox_review(&session);
+    let due = session.cold_batch.lock().unwrap().expect("open batch").due;
+    // Even at the deadline, no notice may steer into the batch's own compaction.
+    let compact_prompt = format!("{}test", super::cold_wake::COMPACT_ID_PREFIX);
+    *session.turn.lock().unwrap() = Some(TurnInfo::prompted(
+        "test",
+        "/compact",
+        "compact-turn",
+        &compact_prompt,
+        Control::Local,
+    ));
+    session.steering.store(true, Ordering::SeqCst);
+    hub.cold_batch_turn_started(&session);
+    session.cold_batch.lock().unwrap().as_mut().unwrap().due = now_ms().saturating_sub(1);
+    hub.inbox_review(&session);
+    assert!(!tried(&session), "the compaction must complete before gathered delivery");
+    assert!(session.cold_batch.lock().unwrap().is_some(), "compaction retains the batch");
+    *session.turn.lock().unwrap() = None;
+    session.cold_batch.lock().unwrap().as_mut().unwrap().due = due;
+    // Completing compaction updates last_turn and makes cache_expires_at warm.
+    session.meta.lock().unwrap().last_turn = Some(json!({"endedAt": now_ms()}));
+    assert!(super::cold_wake::coldness(&session.meta(), now_ms()).is_none());
+    hub.inbox_review(&session);
+    assert_eq!(session.cold_batch.lock().unwrap().unwrap().due, due);
+    assert!(!tried(&session), "compaction cannot flush the pending FYI early");
+    session.cold_batch.lock().unwrap().as_mut().unwrap().due = now_ms().saturating_sub(1);
+    hub.inbox_review(&session);
+    assert_eq!(
+        carried(&session),
+        Some(vec!["gather".into()]),
+        "newly warm metadata cannot strand an open batch at the ordinary FYI deadline"
+    );
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
+}
+
+#[tokio::test]
+async fn gathered_fyi_keeps_page_and_surge_holds() {
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| {
+        k.set(Some(super::cold_wake::Knobs {
+            enabled: true,
+            compact: false,
+            compact_above: super::cold_wake::DEFAULT_COMPACT_ABOVE_TOKENS,
+        }))
+    });
+    for (name, verdict, surge) in [
+        ("gather-page-hold", Some(page_rule::Verdict::Hold), false),
+        ("gather-page-fold", Some(page_rule::Verdict::Fold), false),
+        ("gather-surge-hold", None, true),
+    ] {
+        let (hub, session) = hub_with_chat(name);
+        let now = now_ms();
+        {
+            let mut meta = session.meta.lock().unwrap();
+            meta.usage = Some(json!({"used": 200_000,
+                "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}}));
+            meta.last_turn = Some(json!({"endedAt": now - 45 * 60_000}));
+        }
+        let mut fyi = item("held", "bridge", "agent-forum", PromptClass::Fyi, now, "update");
+        fyi.gather = true;
+        fyi.verdict = verdict;
+        fyi.surge_held = surge;
+        session.inbox().items.push(fyi);
+        hub.inbox_review(&session);
+        assert!(session.cold_batch.lock().unwrap().is_none(), "{name}");
+        assert!(!tried(&session), "{name}");
+    }
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
+}
+
+/// An FYI its sender named (`--class fyi`) wakes nobody even when a peer's outbox resent it or
+/// an ssh carry brought it (`notice_waited`): before, every such resend was marked waited and
+/// woke the idle chat, 124 of 252 co-owner notes a day on one lane host. An unclassed message
+/// that waited still wakes (#55196).
+#[tokio::test]
+async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
+    let (hub, session) = hub_with_chat("fyi-waited");
+    for (id, given, wakes_expected) in [("named-fyi", true, false), ("unclassed", false, true)] {
+        let blocks = [json!({"type": "text", "text": id})];
+        let mut provenance = crate::prompt_provenance::named_sender("lane-co-owner", &session.id);
+        provenance.set(crate::prompt_provenance::WAITED, json!(true));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "test",
+            id,
+            "lane-co-owner",
+            PromptClass::Fyi,
+            given,
+            None,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        assert_eq!(item.waited, wakes_expected, "{id}: waited");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+    }
+    assert!(!notice_waited(PromptClass::Fyi, true, Some(&json!({"waited": true}))));
+    assert!(notice_waited(PromptClass::Fyi, false, Some(&json!({"waited": true}))));
+    assert!(notice_waited(PromptClass::Question, true, Some(&json!({"waited": true}))));
+    assert!(!notice_waited(PromptClass::Fyi, false, None));
+}
+
+/// A program's FYI the lane-gh broker relayed with no class rides along even when a peer's
+/// outbox resent it (`ride_along::program_fyi_waits_quiet`): before, `notice_waited` took the
+/// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
+/// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
+/// a program's question.
+#[tokio::test]
+async fn a_programs_unclassed_fyi_that_waited_rides_along() {
+    let (hub, session) = hub_with_chat("program-waited");
+    for (id, from_name, class, wakes_expected) in [
+        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, false),
+        ("agent-fyi", "vm-5/desk-b", PromptClass::Fyi, true),
+        ("program-question", "coord-host/coord-successor", PromptClass::Question, true),
+    ] {
+        let blocks = [json!({"type": "text", "text": id})];
+        let mut provenance = crate::prompt_provenance::named_sender(from_name, &session.id);
+        provenance
+            .set("fromRelay", json!({"by": "lane-gh", "machine": "vm-5", "session": "desk-b"}));
+        provenance.set(crate::prompt_provenance::WAITED, json!(true));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let given = class != PromptClass::Fyi;
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "test",
+            id,
+            from_name,
+            class,
+            given,
+            None,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+        if id == "program-fyi" {
+            assert!(item.rides_along(), "a program's waited FYI rides along");
+        }
+    }
+}
+
+#[path = "inbox_cold_restart_tests.rs"]
+mod cold_restart;
+
+/// Notices refused in a row wait longer each time: 30 s, 60 s, 120 s ... up to an hour, and none
+/// waits once one went in. A lane VM, 2026-11-29: a chat whose agent could not start took
+/// a failed notice turn every 30 s, 1,066 in all.
+#[test]
+fn notices_refused_in_a_row_back_off_to_an_hour() {
+    let mut inbox = Inbox::default();
+    assert_eq!(admit::refused_retry_at(&inbox), 0, "nothing refused: no wait");
+    inbox.refused_at = 1_000;
+    let mut waits = Vec::new();
+    for refusals in 1..=10 {
+        inbox.refusals = refusals;
+        waits.push(admit::refused_retry_at(&inbox) - 1_000);
+    }
+    assert_eq!(&waits[..4], &[30_000, 60_000, 120_000, 240_000]);
+    assert_eq!(waits[9], admit::REFUSED_RETRY_MAX_MS, "{waits:?}");
+    inbox.refusals = u32::MAX;
+    assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
 }

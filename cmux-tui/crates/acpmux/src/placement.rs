@@ -8,14 +8,19 @@
 //! take, from its own size, so a big busy machine beats a small idle one
 //! (Leo, 2026-10-24: "not all machines are built equally"):
 //!
-//! - RAM: (free − `reserved_gb`) / `per_lane_gb`;
+//! - RAM: (free − `reserved_gb`) / `per_lane_gb`, under one lane while that headroom is short of
+//!   the work's measured peak (`peak_gb` for an agent lane, `build_peak_gb` for a build): one
+//!   lint, type check or rustc must fit next to the lanes there (2026-11-29: a held GCP lane VM
+//!   with 31 GB and no swap hung when one lane's `tsgolint` reached 5.7 GB; 8 lanes died);
 //! - CPU: (cores − 1-minute load) / `cores_per_lane`;
 //! - disk: (free − `free_gb_floor`) / `disk_per_lane_gb`;
 //! - lanes: the lane limit − live agents, counted as leo-workspace's `lane_admission.room_for`
 //!   counts it: `max_lanes`, or `headroom_max_lanes` while the other three show room for a lane.
 //!
-//! The smallest of the four is its room. Among hosts with room, the registry's
-//! `lane_place.placement_preference` decides first, as leo-workspace's lane-place does
+//! The smallest of the four is its room. Among hosts with room, lanes against the cap decide
+//! first, in lane_admission's pick order: under `max_lanes` (or no cap configured), then past it
+//! on measured headroom, then a host with a cap whose reading has no live count, then full. Then
+//! the registry's `lane_place.placement_preference`, as the lane placer does
 //! (`tiers`): a list best first of providers (`freestyle`, `gcp`) and machine names, so a
 //! Freestyle lane VM with room beats a less-loaded GCP one (Leo, 2026-10-29: Freestyle is
 //! "pound for pound just cheaper than GCP"; 2026-10-31: "WHY GCP IF WE HAVE FREESTYLE???").
@@ -45,11 +50,27 @@
 
 pub(crate) mod command_sampler;
 pub(crate) mod command_shadow;
+pub mod exec_conformance;
+pub mod exec_conformance_report;
+pub mod exec_conformance_tree;
+pub mod exec_router;
+pub mod fork_merge;
+pub mod local_share;
 pub(crate) mod move_targets;
+pub mod reach;
+mod role_holders;
+pub use role_holders::fold_role_holders;
 pub mod run_vm;
+pub mod run_vm_env;
+pub mod run_vm_rows;
+pub mod run_vm_shell;
+pub mod run_vm_tree;
 pub mod sub_fork;
 pub mod sub_fork_run;
+pub mod sub_fork_wire;
+pub mod tier_gate;
 pub mod work_place;
+pub mod work_vm_login;
 pub mod work_wire;
 
 /// AutoCloud's hidden settings key (RFD 0144), off unless the settings file says `true`.
@@ -68,7 +89,9 @@ pub fn auto_cloud_in(doc: &Value) -> bool {
     crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
 }
 
+use crate::host_drain_hold as hold;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// What the work is: an agent lane, or a lane that builds and runs suites.
@@ -109,7 +132,8 @@ pub fn placed(verdict: &Value) -> Option<String> {
 /// One host to weigh: its name, whether it is this machine, its last
 /// health reading (`_acpmux/host_health` fields, or null), and when that
 /// reading arrived (ms on this machine's clock; `None` when unknown). The
-/// weighing ignores `health_at`; the shadow verdict reads it (`shadow_admission.rs`).
+/// weighing reads `unreachable`, which `peer_at` derives from `health_at` and the failures
+/// recorded (`reach.rs`); the shadow verdict reads `health_at` too (`shadow_admission.rs`).
 /// `via_hub`: a machine only the mesh hub lists (`mesh_book_hosts`), which no link asks
 /// for health, so its resources stay unknown whatever its build.
 #[derive(Clone, Debug)]
@@ -119,14 +143,26 @@ pub struct Candidate {
     pub health: Value,
     pub health_at: Option<u64>,
     pub via_hub: bool,
+    /// Why it cannot be reached now (`reach.rs`): a stale reading, a failed health read, or a
+    /// transfer to it that failed within the cooldown. Such a host takes no work, even as the
+    /// overloaded fallback.
+    pub unreachable: Option<String>,
 }
 
 impl Candidate {
     /// A connected peer from its `Hub::peers` row (`peer.rs` `summary`): its
     /// name, its last reading and `healthAt`. `None` for a row with no name.
     pub fn peer(row: &Value) -> Option<Self> {
+        Self::peer_at(row, crate::store::now_ms(), &reach::Failures::load())
+    }
+
+    /// [`Candidate::peer`] at `now` (ms), with the transfer failures `failures` recorded.
+    pub fn peer_at(row: &Value, now: u64, failures: &reach::Failures) -> Option<Self> {
+        let name = row.get("name")?.as_str()?;
+        let unreachable = reach::row_unreachable(row, now).or_else(|| failures.failure(name, now));
         Some(Self {
-            name: row.get("name")?.as_str()?.to_owned(),
+            unreachable,
+            name: name.to_owned(),
             local: false,
             health: row.get("health").cloned().unwrap_or(Value::Null),
             health_at: row.get("healthAt").and_then(Value::as_u64),
@@ -135,6 +171,14 @@ impl Candidate {
     }
 }
 
+/// One agent lane's measured peak, in GB: its biggest single tool, not its average (`lanes.peak_gb`
+/// overrides it per host). 2026-11-29, a held GCP lane VM: `tsgolint` 5.7 GB RSS, OOM-killed; the
+/// harness and its MCP servers sit near `per_lane_gb` (`lane_footprint.py`).
+pub(crate) const DEFAULT_PEAK_GB: f64 = 6.0;
+/// One build's measured peak, in GB (`lanes.build_peak_gb`): a 10 GB rustc OOM-killed on a GCP
+/// lane VM (2026-11-18, `lane-build-scope`), a 10.6 GB task scope (2026-11-24, `session_budget.rs`).
+pub(crate) const DEFAULT_BUILD_PEAK_GB: f64 = 11.0;
+
 /// A lane host's sizes (`lanes` in fleet-registry.json).
 #[derive(Clone, Debug, PartialEq)]
 struct Lanes {
@@ -142,6 +186,9 @@ struct Lanes {
     build: Build,
     reserved_gb: f64,
     per_lane_gb: f64,
+    /// The most one agent lane's work takes at once (`DEFAULT_PEAK_GB`), and one build.
+    peak_gb: f64,
+    build_peak_gb: f64,
     free_gb_floor: f64,
     disk_per_lane_gb: f64,
     cores_per_lane: f64,
@@ -168,6 +215,8 @@ impl Default for Lanes {
             build: Build::Yes,
             reserved_gb: 4.0,
             per_lane_gb: 2.0,
+            peak_gb: DEFAULT_PEAK_GB,
+            build_peak_gb: DEFAULT_BUILD_PEAK_GB,
             free_gb_floor: 10.0,
             disk_per_lane_gb: 3.0,
             cores_per_lane: 1.0,
@@ -194,6 +243,8 @@ impl Lanes {
             },
             reserved_gb: num("reserved_gb", d.reserved_gb),
             per_lane_gb: num("per_lane_gb", d.per_lane_gb).max(0.1),
+            peak_gb: num("peak_gb", d.peak_gb),
+            build_peak_gb: num("build_peak_gb", d.build_peak_gb),
             free_gb_floor: num("free_gb_floor", d.free_gb_floor),
             disk_per_lane_gb: num("disk_per_lane_gb", d.disk_per_lane_gb).max(0.1),
             cores_per_lane: num("cores_per_lane", d.cores_per_lane).max(0.1),
@@ -224,11 +275,12 @@ impl Lanes {
     /// Where `live` lanes stand against the cap, as leo-workspace's `lane_admission.room_for`
     /// counts them (the one count its picker, admission and cap watch read): under `max_lanes`;
     /// past it and under the ceiling only while `headroom` (the reading shows room for a lane);
-    /// else full. Without `max_lanes` or a live count, unknown.
+    /// else full. Without `max_lanes`, no cap; with it and no live count, no count.
     fn cap_state(&self, live: Option<u64>, headroom: bool) -> CapState {
-        let (Some(cap), Some(ceiling), Some(live)) = (self.max_lanes, self.ceiling(), live) else {
-            return CapState::Unknown;
+        let (Some(cap), Some(ceiling)) = (self.max_lanes, self.ceiling()) else {
+            return CapState::NoCap;
         };
+        let Some(live) = live else { return CapState::NoCount };
         let live = live as f64;
         if live < cap {
             CapState::Under
@@ -246,6 +298,12 @@ enum CapState {
     Under,
     Headroom,
     Full,
+    /// No `max_lanes` configured: nothing caps it, so it ranks with `Under`.
+    NoCap,
+    /// A cap, and a reading with no live count: where it stands is not known, so it ranks after
+    /// `Headroom`, still ahead of an unread host.
+    NoCount,
+    /// Not weighed against the cap: no reading, or refused before it.
     Unknown,
 }
 
@@ -366,6 +424,20 @@ pub(crate) fn machine<'a>(registry: Option<&'a Value>, name: &str) -> Option<&'a
     machines.iter().find(|(n, m)| machine_names(n, m).contains(&want)).map(|(_, m)| m)
 }
 
+/// [`machine`] for many names: the registry's entries by every `canonical` name, indexed once
+/// (the first machine in the registry's order that answers to a name keeps it, as [`machine`]
+/// finds it).
+pub(crate) fn machines_by_name(registry: Option<&Value>) -> HashMap<String, &Value> {
+    let mut by = HashMap::new();
+    let machines = registry.and_then(|r| r.get("machines")).and_then(Value::as_object);
+    for (n, m) in machines.into_iter().flatten() {
+        for name in machine_names(n, m) {
+            by.entry(name).or_insert(m);
+        }
+    }
+    by
+}
+
 /// Whether a registry machine entry holds `role`.
 fn has_role(machine: &Value, role: &str) -> bool {
     machine
@@ -387,6 +459,15 @@ pub fn lane_hosts(registry: Option<&Value>) -> Option<Vec<(Vec<String>, Value)>>
 
 /// [`lane_hosts`] at `now_ms` (Unix ms), for the holds it reads.
 pub fn lane_hosts_at(registry: Option<&Value>, now_ms: u64) -> Option<Vec<(Vec<String>, Value)>> {
+    lane_hosts_with(registry, now_ms, &hold::read(&hold::path()))
+}
+
+/// [`lane_hosts_at`] with the machines a drain holds (`host_drain_hold.rs`), held like the rest.
+pub(crate) fn lane_hosts_with(
+    registry: Option<&Value>,
+    now_ms: u64,
+    drains: &[hold::Hold],
+) -> Option<Vec<(Vec<String>, Value)>> {
     let registry = registry?;
     let machines = registry.get("machines")?.as_object()?;
     Some(
@@ -395,9 +476,9 @@ pub fn lane_hosts_at(registry: Option<&Value>, now_ms: u64) -> Option<Vec<(Vec<S
             .map(|(name, m)| {
                 let names = machine_names(name, m);
                 let mut lanes = m.get("lanes").cloned().unwrap_or(Value::Null);
-                if let (Some(why), Some(l)) =
-                    (held_at(registry, m, &names, now_ms), lanes.as_object_mut())
-                {
+                let why = held_at(registry, m, &names, now_ms)
+                    .or_else(|| hold::of(drains, &names).map(hold::why));
+                if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
                     l.insert(HELD.into(), json!(why));
                 }
                 (names, lanes)
@@ -426,9 +507,18 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
     if let Some(why) = hold(machine, now_ms) {
         return Some(why);
     }
+    let lanes = machine.get("lanes");
+    // A machine that is never a lane host (`lanes.lane_host` false): a person's own box, no
+    // override (Leo, 2026-11-27, of a personal machine: "then please don't rely on" it).
+    if lanes.and_then(|l| l.get("lane_host")) == Some(&Value::Bool(false)) {
+        let why = lanes.and_then(|l| l.get("lane_host_why")).and_then(Value::as_str);
+        return Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(why) => format!("never a lane host: {why}"),
+            None => "never a lane host (lanes.lane_host false)".into(),
+        });
+    }
     // leo-workspace lane-place's drain flag: a lane host with `lanes.accept_new` false takes no new
     // lanes, so this pick skips it too and one field drains a host for every placer.
-    let lanes = machine.get("lanes");
     if lanes.and_then(|l| l.get("accept_new")) == Some(&Value::Bool(false)) {
         let why = lanes.and_then(|l| l.get("accept_new_why")).and_then(Value::as_str);
         return Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
@@ -530,6 +620,36 @@ pub fn hub_only(name: &str) -> String {
 
 /// `verdict` with each peer `down` names (its name and `peer_down`'s why) listed in `hosts` as
 /// passed over, so `machine pick` says why a known machine took nothing. They never take work.
+/// Why a Claude start cannot go to `c`: its health says a Claude session started there from
+/// another machine has no sign-in (`signIn.claude.remote: false`,
+/// `claude_cloud_auth::remote_sign_in_missing`), so the start would fail at create. `None` for
+/// this machine (a local start signs in its own way) and for a host that says nothing, as an
+/// older build does: its refusal at create still moves an automatic start on (`start_refusals`).
+pub fn claude_signin_refusal(c: &Candidate) -> Option<String> {
+    (!c.local && c.health.pointer("/signIn/claude/remote").and_then(Value::as_bool) == Some(false))
+        .then(|| "no Claude sign-in for a session started from another machine".to_owned())
+}
+
+/// `candidates` without the hosts a start of harness family `family` cannot sign in on
+/// (`claude_signin_refusal`), each in `down` with why. Other families keep every host.
+pub fn signed_in(
+    candidates: Vec<Candidate>,
+    family: &str,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    if family != "claude" {
+        return candidates;
+    }
+    let mut kept = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        match claude_signin_refusal(&c) {
+            Some(why) => down.push((c.name, why)),
+            None => kept.push(c),
+        }
+    }
+    kept
+}
+
 pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
     if let Some(hosts) = verdict.get_mut("hosts").and_then(Value::as_array_mut) {
         hosts.extend(down.iter().map(|(name, why)| {
@@ -543,8 +663,12 @@ pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
 /// Why the registry holds `name` (by name or alias) now: its `hold` or an active reservation
 /// (`held_at`). `None`: not held, not listed, or no registry.
 pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
-    let registry = registry?;
     let want = canonical(name);
+    let drains = hold::read(&hold::path());
+    if let Some(h) = hold::of(&drains, std::slice::from_ref(&want)) {
+        return Some(hold::why(h));
+    }
+    let registry = registry?;
     let (_, machine, names) = registry
         .get("machines")?
         .as_object()?
@@ -608,33 +732,6 @@ pub fn load_registry() -> Option<Value> {
         serde_json::from_slice(&std::fs::read(registry_path()?).ok()?).ok()?;
     fold_role_holders(&mut registry);
     Some(registry)
-}
-
-/// Folds the registry's top-level `role_holders` (`{role: [host, ...]}`) into each machine's
-/// `roles`: a machine's roles are its own `roles` array plus every role whose holder list names
-/// it (by machine name), appended in sorted role order without duplicates. A holder that is no
-/// machine is ignored. Idempotent.
-pub fn fold_role_holders(registry: &mut Value) {
-    let Some(holders) = registry.get("role_holders").and_then(Value::as_object).cloned() else {
-        return;
-    };
-    let Some(machines) = registry.get_mut("machines").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let mut roles: Vec<&String> = holders.keys().collect();
-    roles.sort();
-    for role in roles {
-        let Some(list) = holders[role].as_array() else { continue };
-        for host in list.iter().filter_map(Value::as_str) {
-            let Some(m) = machines.get_mut(host).and_then(Value::as_object_mut) else { continue };
-            let entry = m.entry("roles").or_insert_with(|| json!([]));
-            if let Some(arr) = entry.as_array_mut() {
-                if !arr.iter().any(|r| r.as_str() == Some(role)) {
-                    arr.push(json!(role));
-                }
-            }
-        }
-    }
 }
 
 /// The providers `lane_place.placement_preference` may name besides machine names.
@@ -705,18 +802,24 @@ struct Weighed {
     unknown: bool,
     /// Its lanes against its cap (`Lanes::cap_state`).
     cap: CapState,
+    /// Its own remote chain refused a start not long ago (`start_refusals.rs`, the line): it goes
+    /// after every host with no such record, and is still picked when none of those qualifies.
+    demoted: Option<String>,
     why: String,
     /// Free RAM in bytes from the reading: the new-chat chip's "This Mac: 12 GB free".
     ram_free: Option<f64>,
     /// Its AutoCloud enrollment block from the reading (`autocloud_enroll.rs`), as it said it;
     /// null from a machine on an older build: `place_mode`'s enrolled tier.
     auto_cloud: Value,
+    /// This machine's AutoCloud local share (`local_share.rs`): its row's `share`, a room term.
+    share: Option<local_share::Budget>,
 }
 
 impl Weighed {
     /// It has a reading and its lanes are not full (`CapState`): under `max_lanes`, or past it on
     /// measured headroom. A host with no cap configured, or whose reading has no live count,
-    /// counts as under it: a host we can read goes ahead of one we cannot.
+    /// is not full: a host we can read goes ahead of one we cannot (`cap_rank` still puts one
+    /// with no count after headroom).
     fn under_cap(&self) -> bool {
         !self.unknown && self.cap != CapState::Full
     }
@@ -747,7 +850,7 @@ fn reading(h: &Value, ptr: &str) -> Option<f64> {
     h.pointer(ptr).and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0)
 }
 
-fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
+fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     let h = &c.health;
     let known = h.is_object() && h.get("unsupported").is_none();
     let live = h.get("liveSessions").and_then(Value::as_u64);
@@ -763,9 +866,11 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
         tier: None,
         unknown: !known,
         cap: CapState::Unknown,
+        demoted: None,
         why: String::new(),
         ram_free: None,
         auto_cloud: h.get("autoCloud").cloned().unwrap_or(Value::Null),
+        share: None,
     };
     let Some(lanes) = lanes else {
         w.refused = Some("not a lane host (no lanes entry in fleet-registry.json)".into());
@@ -773,6 +878,12 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
     };
     // A held host takes no new work, even when no other host has room.
     if let Some(why) = &lanes.held {
+        w.refused = Some(why.clone());
+        return w;
+    }
+    // A host the transport cannot reach now takes nothing: a pick there fails at the copy or the
+    // start, and the work lands wherever the caller falls back to (`reach.rs`).
+    if let Some(why) = &c.unreachable {
         w.refused = Some(why.clone());
         return w;
     }
@@ -785,7 +896,14 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
     if let Some(free) = reading(h, "/ram/freeBytes") {
         w.ram_free = Some(free);
         parts.push(format!("{:.0} GB RAM free", free / GB));
-        rooms.push(("RAM", (free / GB - lanes.reserved_gb) / lanes.per_lane_gb));
+        let spare = free / GB - lanes.reserved_gb;
+        let peak = match work {
+            Work::Agent => lanes.peak_gb,
+            Work::Build => lanes.build_peak_gb,
+        };
+        // Short of one peak, the host has under one lane of RAM whatever `per_lane_gb` counts.
+        let ram = if spare < peak { spare / peak.max(0.1) } else { spare / lanes.per_lane_gb };
+        rooms.push(("RAM", ram));
     }
     let cores = reading(h, "/pressure/cores").or_else(|| reading(h, "/cpus"));
     let load = reading(h, "/load/0");
@@ -797,15 +915,23 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
         parts.push(format!("{:.0} GB disk free", free / GB));
         rooms.push(("disk", (free / GB - lanes.free_gb_floor) / lanes.disk_per_lane_gb));
     }
+    // AutoCloud's local share (`local_share.rs`): this machine only, while AutoCloud is on.
+    if let Some(budget) = local_share::of_candidate(c, &lanes, work) {
+        parts.push(budget.line());
+        rooms.extend(budget.room.map(|r| ("share", r)));
+        w.share = Some(budget);
+    }
     // Headroom, as lane_admission's `headroom_short` judges it: the reading shows room for a lane
     // in RAM, CPU and disk, within its budget and its swap limit. Past `max_lanes` only it admits
-    // lanes, up to the ceiling.
+    // lanes, up to the ceiling. A reading without RAM free, or without load and cores, shows no
+    // headroom (lane_admission: "its headroom could not be read"): a missing term is never room.
     let swap = (reading(h, "/swap/usedBytes"), reading(h, "/swap/totalBytes").filter(|t| *t > 0.0));
     let over_budget = h.pointer("/pressure/ok").and_then(Value::as_bool) == Some(false);
     let swap_full = matches!((swap.0, swap.1, lanes.max_swap_used_fraction),
         (Some(used), Some(total), Some(max)) if used / total >= max);
     let fits = rooms.iter().map(|r| r.1).min_by(f64::total_cmp).is_some_and(|r| r >= 1.0);
-    let headroom = fits && !over_budget && !swap_full;
+    let read = |term: &str| rooms.iter().any(|r| r.0 == term);
+    let headroom = fits && read("RAM") && read("CPU") && !over_budget && !swap_full;
     w.cap = lanes.cap_state(live, headroom);
     let limit = if headroom { lanes.ceiling() } else { lanes.max_lanes };
     if let (Some(max), Some(live)) = (limit, live) {
@@ -844,7 +970,11 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
     } else if let (Some((what, _)), Some(r)) = (tightest, room)
         && r < 1.0
     {
-        w.refused = Some(format!("no room: {what} is the limit"));
+        w.refused = match (what, &w.share) {
+            ("share", Some(b)) => b.refusal(),
+            _ => None,
+        }
+        .or_else(|| Some(format!("no room: {what} is the limit")));
         w.load = true;
     }
     w
@@ -857,13 +987,32 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
 /// pick's placement_preference tier, 1 best), "hosts": [{name, local, ok, room, rank, tier,
 /// live, why, ramFree, refused}]}`.
 pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> Value {
+    place_demoting(candidates, &[], registry, work)
+}
+
+/// `place`, with the hosts `demoted` names (each with its line, `start_refusals::line`) ranked
+/// after the others in the same set and the same lane-cap state: the record is one term of the
+/// pick order, after reach, budget, the lane cap and the set a host is weighed in (with room at
+/// all, unread, or passed over for room), and before the tier, the room number and load. So a
+/// recorded host under its cap still goes ahead of any host at its cap, and a record never takes
+/// a host out or makes "no host has room".
+pub fn place_demoting(
+    candidates: &[Candidate],
+    demoted: &[(String, String)],
+    registry: Option<&Value>,
+    work: Work,
+) -> Value {
     let hosts = lane_hosts(registry);
     let lanes_of = |name: &str| -> Option<Lanes> {
         let Some(hosts) = &hosts else { return Some(Lanes::default()) };
         registry_lanes(hosts, name).filter(Value::is_object).map(|l| Lanes::from_registry(&l))
     };
     let mut weighed: Vec<Weighed> =
-        candidates.iter().map(|c| weigh(c, lanes_of(&c.name))).collect();
+        candidates.iter().map(|c| weigh(c, lanes_of(&c.name), work)).collect();
+    for w in weighed.iter_mut() {
+        let name = canonical(&w.name);
+        w.demoted = demoted.iter().find(|(n, _)| canonical(n) == name).map(|(_, l)| l.clone());
+    }
     if work == Work::Build {
         // A build host counts only with a reading that shows room: one whose
         // numbers are unknown never turns a fallback host with room away.
@@ -905,9 +1054,10 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
             }
         }
     }
-    // The best placement_preference tier first (a host in none after every one in one), then
-    // most room, then the registry's rank, then fewer live agents. A host with a reading and
-    // room goes first. With none, a host with no reading, unless a host passed over for room,
+    // Lanes against the cap first (`cap_rank` below: under, then headroom, then the rest), then
+    // the best placement_preference tier (a host in none after every one in one), then most
+    // room, then the registry's rank, then fewer live agents. A host with a reading and room
+    // goes first. With none, a host with no reading, unless a host passed over for room,
     // load or swap is still under its lane cap: a host with no reading never goes ahead of one
     // known to be under its cap, since its numbers may be worse. Then the hosts passed over
     // only for room, load or swap whose role takes the work.
@@ -926,18 +1076,21 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
         };
     }
     // Lanes against the cap first, in lane_admission's pick order: under `max_lanes` (or no cap
-    // or count read), then past it on headroom, then full. An unread host stands between the
-    // last two (`under_cap` and the order above).
+    // configured), then past it on headroom, then a cap with no live count read, then full. An
+    // unread host stands between the last two (`under_cap` and the order above).
+    // Then a recent remote-chain refusal (`place_demoting`), then the tier, room, rank and load.
     let cap_rank = |w: &Weighed| match w.cap {
-        CapState::Under | CapState::Unknown => 0,
+        CapState::Under | CapState::NoCap | CapState::Unknown => 0,
         CapState::Headroom => 1,
-        CapState::Full => 2,
+        CapState::NoCount => 2,
+        CapState::Full => 3,
     };
     order.sort_by(|a, b| {
         let room = |w: &Weighed| w.room.unwrap_or(-1.0);
         let best = |w: &Weighed| w.tier.as_ref().map_or(usize::MAX, |t| t.0);
         cap_rank(a)
             .cmp(&cap_rank(b))
+            .then(a.demoted.is_some().cmp(&b.demoted.is_some()))
             .then(best(a).cmp(&best(b)))
             .then(room(b).total_cmp(&room(a)))
             // With no room, the host least far past its limits first: one 32 sessions over its
@@ -949,10 +1102,17 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
     let pick = order.first();
     let why = match pick {
         Some(w) if overloaded => format!(
-            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn)",
+            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn{})",
             w.name,
             w.why,
-            w.refused.as_deref().unwrap_or_default()
+            w.refused.as_deref().unwrap_or_default(),
+            w.demoted.as_deref().map(|d| format!("; picked although {d}")).unwrap_or_default()
+        ),
+        Some(w) if w.demoted.is_some() => format!(
+            "{}: {} (picked although {}: no host without such a record stands as well against its lane cap and room)",
+            w.name,
+            w.why,
+            w.demoted.as_deref().unwrap_or_default()
         ),
         Some(w) => format!("{}: {}", w.name, w.why),
         None => "no host has room for this; `acpmux machine pick --json` says why each was refused"
@@ -961,6 +1121,7 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
     // This machine's own verdict when its load, room or swap turns it away: the composer's "This
     // Mac is busy" chip (design/remote-spin-up.md 2.3) says it, and offers the pick instead.
     let local_over = weighed.iter().find(|w| w.local && w.load).and_then(|w| w.refused.clone());
+    let costs = cost::host_costs(registry, weighed.iter().map(|w| (&*w.name, w.local)), work);
     json!({
         "pick": pick.map(|w| w.name.clone()),
         "local": pick.is_some_and(|w| w.local),
@@ -971,7 +1132,7 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
         "localOver": local_over,
         "work": work.as_str(),
         "tier": pick.and_then(|w| w.tier.as_ref()).map(|(at, of)| json!({"index": at.saturating_add(1), "of": of})),
-        "hosts": weighed.iter().map(|w| json!({
+        "hosts": weighed.iter().zip(costs).map(|(w, cost)| json!({
             "name": w.name,
             "local": w.local,
             "ok": w.refused.is_none(),
@@ -988,10 +1149,22 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
             "refused": w.refused,
             // Refused only for room, load or swap: it may still take work (`overloaded`).
             "load": w.load,
+            // Its placement cost in dollars (`placement_cost.rs`); not ordered by.
+            "cost": cost,
+            // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
+            "demoted": w.demoted,
+            // This machine's AutoCloud local share; null when off or another host.
+            "share": w.share.as_ref().map(local_share::Budget::to_json),
         })).collect::<Vec<_>>(),
     })
 }
 
-#[cfg(test)]
+#[path = "placement_cost.rs"]
+mod cost;
+
+#[path = "placement_sign_in.rs"]
+pub mod sign_in;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "placement_tests.rs"]
 mod tests;

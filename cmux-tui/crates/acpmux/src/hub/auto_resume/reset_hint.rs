@@ -86,6 +86,42 @@ fn named_deadline_ms(
         })
 }
 
+/// Antigravity's quota errors name the wait, not the clock: "Individual quota reached. ... Resets
+/// in 11m24s." or "Third-party quota reached. Please switch to Gemini models ... Resets in
+/// 4h25m5s." Unread, a rate-limited Antigravity chat retried on its 60 s backoff long before
+/// its reset and struck out (2026-12-02: 15 chats, each 2-6 strikes in minutes).
+fn resets_in(error: &str, now_ms: u64) -> Option<u64> {
+    let lower = error.to_ascii_lowercase();
+    let at = lower.find("resets in ")? + "resets in ".len();
+    let mut rest = lower.get(at..)?.trim_start();
+    let mut total = 0u64;
+    let mut any = false;
+    loop {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            break;
+        }
+        let (number, after) = rest.split_at_checked(digits)?;
+        let after = after.trim_start();
+        let letters = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (unit, next) = after.split_at_checked(letters)?;
+        let unit_ms: u64 = match unit {
+            "ms" => 1,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1_000,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60_000,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000,
+            "d" | "day" | "days" => 86_400_000,
+            _ => break,
+        };
+        total = total.checked_add(number.parse::<u64>().ok()?.checked_mul(unit_ms)?)?;
+        any = true;
+        rest = next.trim_start_matches([' ', ',']);
+        rest = rest.strip_prefix("and ").unwrap_or(rest);
+    }
+    (any && total > 0).then_some(())?;
+    bounded_deadline(now_ms.checked_add(total)?, now_ms)
+}
+
 fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     let lower = error.to_ascii_lowercase();
     let at = lower.find("resets ")? + "resets ".len();
@@ -259,6 +295,7 @@ pub(in crate::hub) fn reset_at(
                 seconds(&n).and_then(|v| as_deadline(v, now_ms))
             })
         })
+        .or_else(|| resets_in(error, now_ms))
         .or_else(|| clock_reset(error, now_ms))
         .or_else(|| {
             // Saved Claude usage windows only describe a usage-limit failure.  A later
@@ -318,6 +355,6 @@ pub(in crate::hub) fn error_reset_at(data: Option<&Value>, now_ms: u64) -> Optio
     data.and_then(|v| walk(v, now_ms))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "reset_hint_tests.rs"]
 mod tests;

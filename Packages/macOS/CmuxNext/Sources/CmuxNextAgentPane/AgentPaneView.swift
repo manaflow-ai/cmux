@@ -42,7 +42,7 @@ public final class AgentPaneView: NSView {
     /// App-wide state pushes held to one per turn, and while nobody sees the pane (``AgentPaneShownPushes``).
     let shownPushes = AgentPaneShownPushes()
     /// The newest recently closed items for the New Tab page's Recently Closed section.
-    public var recentlyClosed: AgentPaneClosedList = .empty { didSet { if recentlyClosed != oldValue { AgentPaneClosedItem.push(recentlyClosed, to: self) } } }
+    public var recentlyClosed: AgentPaneClosedList = .empty { didSet { if recentlyClosed != oldValue { AgentPaneClosedItem.owe(to: self) } } }
     public var editedFiles = AgentPaneEditedFilesSetting.fallback {
         didSet { if editedFiles != oldValue { applyEditedFiles() } }
     }
@@ -86,6 +86,8 @@ public final class AgentPaneView: NSView {
     var remoteApprovalsNotice: AgentPaneNotice?
     /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``, cmux#55066).
     var cloudChatEndedNotice: AgentPaneNotice?
+    /// A credential refusal for this chat, with the Settings action supplied by the app.
+    var modelConnectionNotice: AgentPaneNotice?
     var remoteApprovals: AgentPaneRemoteApprovals?
     /// Why the notice says a peer of this Mac's daemon did not count this Mac's allow (peer-route
     /// approvals); nil for no notice or another one.
@@ -156,6 +158,10 @@ public final class AgentPaneView: NSView {
         let contexts: [String: AcpmuxDecisionContexts.Context]
     }
     var questionKeyBinding: QuestionKeyBinding?
+    /// Transparent pass-through anchor positioned over a clicked New Tab omnibar button for native menus.
+    var toolbarMenuAnchor: NSView?
+    /// Presents and toggles native menus for the New Tab omnibar's trailing buttons.
+    let toolbarMenuPresenter = AgentPaneNewTabToolbarPresenter()
     /// The page's menu shown past the window's edge (AgentPaneView+Popup).
     var popupHostStorage: WebPopupHost?
     var projectPaletteID: String?
@@ -262,7 +268,11 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
+            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
+            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
+            // pane until the page draws the subagent.
+            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
@@ -294,7 +304,7 @@ public final class AgentPaneView: NSView {
             // background is the one surface token, or clear over a see-through
             // window (plans/cmux-next/windows.md).
             WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.documentScript {
+            if let script = AgentPaneTunables.pageDocument.script {
                 configuration.userContentController.addUserScript(
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
@@ -337,6 +347,7 @@ public final class AgentPaneView: NSView {
             self?.invokeTabRowTool(id, menuItemID: menuItemID)
         }
         model.onCustomizationsMenuRequested = { [weak self] point in self?.popCustomizationsMenu(at: point) ?? false }
+        model.onNewTabToolbarMenuRect = { [weak self] button, rect in self?.presentNewTabToolbarMenu(button, rect: rect) ?? false }
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
@@ -361,11 +372,9 @@ public final class AgentPaneView: NSView {
         // The page paints its own background with the theme's opacity;
         // WebKit's opaque backing would hide a translucent window's backdrop.
         // macOS has no public switch, so this uses WebKit's
-        // `_setDrawsBackground:` SPI through KVC, checked first (as
-        // `WebKitTab` does); without it the pane keeps WebKit's backing.
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
+        // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
+        // does); without it the pane keeps WebKit's backing.
+        CheckedKVC.set("drawsBackground", to: false, on: webView); webView.underPageBackgroundColor = .clear
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
@@ -381,6 +390,7 @@ public final class AgentPaneView: NSView {
         model.paneShown = { [weak self] in self.map { $0.window != nil && !$0.isHidden } ?? false }
         model.onTabKeyChange = { [weak self] in self?.announceTab() }
         model.onPaintReport = { [weak self] in self?.documentCoverPaintReported() }
+        model.onRenderFailed = { [weak self] in self?.pageRenderFailed() }
         model.onRenderRate = { [weak self] full in
             guard let self, self.renderRate == .adaptive else { return }
             self.rendersAtFullRate = full
@@ -404,12 +414,13 @@ public final class AgentPaneView: NSView {
         }
         installTransport()
         installContextMenu()
-        ground.install(in: self)
+        ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
             navigation.view = self
             webView.navigationDelegate = navigation
             webView.uiDelegate = fileChooser
             addSubview(webView)
+            model.pageStamps.mark("webview_load")
             source.load(into: webView)
         }
         beginLoadingState()
@@ -430,7 +441,7 @@ public final class AgentPaneView: NSView {
     }
 
     private func applyIconFamily() {
-        let family = AgentPaneTunables.documentAttributes["icon-family"] ?? ""
+        let family = AgentPaneTunables.pageDocument.attributes["icon-family"] ?? ""
         if let page {
             page.setDocumentAttribute("icon-family", family)
         } else {
@@ -508,7 +519,7 @@ public final class AgentPaneView: NSView {
     public override func layout() {
         super.layout()
         if projectPaletteID != nil { onProjectPaletteLayout?() }
-        let frame = topBar.pageFrame(in: bounds)
+        let frame = topBar.placeBar(pageIn: bounds)
         // A held page has the size its pane rests at, once: a pane on a spring gives it no size it leaves again.
         let shown = holdsPageAway ? heldPageFrame(of: frame) : frame
         if let page {
@@ -633,6 +644,10 @@ public final class AgentPaneView: NSView {
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         model.onCustomizationsMenuRequested = nil
+        model.onNewTabToolbarMenuRect = nil
+        toolbarMenuPresenter.dismiss()
+        toolbarMenuAnchor?.removeFromSuperview()
+        toolbarMenuAnchor = nil
         onNativeToolMenuRequested = nil
         model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
@@ -662,6 +677,7 @@ public final class AgentPaneView: NSView {
         super.viewDidHide()
         dictation.handle(.stop)
         dismissProjectPalette()
+        toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
@@ -679,7 +695,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self)
+        themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket
@@ -726,10 +742,10 @@ public final class AgentPaneView: NSView {
         if let page = self.page { page.evaluate(script) } else { self.webView.evaluateJavaScript(script, completionHandler: nil) }
     }
 
-    /// Focus Location Bar on a new tab page: the field takes the keyboard and
-    /// selects its text, wherever focus was on the page. The page takes the window's keyboard first:
-    /// a Chromium page whose window lost the keys had the field focused and typed nowhere.
+    /// Focus Location Bar on a new tab page: the omnibar row's field over it (``AgentPaneTopBar``), else the page's field,
+    /// text selected; the page takes the window's keys first (a Chromium page without them typed nowhere).
     public func focusLocation() {
+        if topBar.focusLocation() { return }
         focusChat()
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }

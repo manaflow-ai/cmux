@@ -172,30 +172,40 @@ impl Drop for ScopedPlacement {
 
 /// Settings-file `sessions.resumeAgents` ("Resume Agents After Restart"):
 /// whether a terminal respawned after its host died (a crash or reboot)
-/// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`).
+/// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`),
+/// or the resume command a program in it reported (OSC 7577,
+/// docs/program-resume.md).
 /// On by default. A file that does not parse, or a value that is not a
 /// boolean, gives `false`: the person's choice is unknown, so the resume is
 /// only shown, never run.
 pub fn resume_agents_from_config_text(text: &str) -> bool {
+    session_flag_from_config_text(text, "/sessions/resumeAgents")
+}
+
+/// [`resume_agents_from_config_text`] of the settings file, read at each
+/// respawn (a change applies with no reload); on without a file.
+pub fn resume_agents() -> bool {
+    session_flag(resume_agents_from_config_text)
+}
+
+fn session_flag_from_config_text(text: &str, pointer: &str) -> bool {
     if text.trim().is_empty() {
         return true;
     }
     let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    match document.pointer("/sessions/resumeAgents") {
+    match document.pointer(pointer) {
         None | Some(Value::Null) => true,
         Some(Value::Bool(on)) => *on,
         Some(_) => false,
     }
 }
 
-/// [`resume_agents_from_config_text`] of the settings file, read at each
-/// respawn (a change applies with no reload); on without a file.
-pub fn resume_agents() -> bool {
+fn session_flag(read: fn(&str) -> bool) -> bool {
     let path = config_path();
     match std::fs::metadata(&path) {
-        Ok(metadata) if metadata.is_file() => std::fs::read_to_string(&path)
-            .map(|text| resume_agents_from_config_text(&text))
-            .unwrap_or(false),
+        Ok(metadata) if metadata.is_file() => {
+            std::fs::read_to_string(&path).map(|text| read(&text)).unwrap_or(false)
+        }
         Ok(_) => false,
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
@@ -217,7 +227,9 @@ pub enum UltraConnection {
 }
 
 /// Settings' Tailscale carrier policy (`transport.tailnetCarrier`). The
-/// default is deliberately off until a LocalAPI snapshot is available.
+/// default is off. With direct-only, the tailnet address joins the race only
+/// when tailscaled's LocalAPI reports a direct path, and must win it on round
+/// trip; without Tailscale it adds nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TailnetCarrier {
     /// Do not add Tailscale addresses to races.
@@ -235,10 +247,17 @@ pub fn tailnet_carrier_from_config_text(text: &str) -> TailnetCarrier {
     let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
         return TailnetCarrier::default();
     };
-    match document.pointer("/transport/tailnetCarrier").and_then(Value::as_str) {
-        Some("direct-only") | Some("direct_only") => TailnetCarrier::DirectOnly,
-        Some("on") => TailnetCarrier::On,
-        _ => TailnetCarrier::Off,
+    let value = document
+        .pointer("/transport/tailnetCarrier")
+        .or_else(|| document.get("transport.tailnetCarrier"));
+    match value {
+        None | Some(Value::Null) => TailnetCarrier::default(),
+        Some(Value::String(text)) if text == "direct-only" || text == "direct_only" => {
+            TailnetCarrier::DirectOnly
+        }
+        Some(Value::String(text)) if text == "on" => TailnetCarrier::On,
+        // "off", and anything not understood.
+        Some(_) => TailnetCarrier::Off,
     }
 }
 
@@ -253,7 +272,7 @@ pub fn tailnet_carrier() -> TailnetCarrier {
         };
     }
     if cfg!(test) {
-        return TailnetCarrier::default();
+        return TailnetCarrier::Off;
     }
     let path = config_path();
     match std::fs::metadata(&path) {
@@ -499,308 +518,9 @@ impl AgentsCmuxMcp {
     }
 }
 
-/// JSONC to JSON: drops `//` and `/* */` comments, then trailing commas,
-/// outside strings (the dialect the app's `JSONC` parser reads).
-pub fn strip_jsonc(text: &str) -> String {
-    drop_trailing_commas(&drop_comments(text))
-}
-
-/// The text without comments; strings are copied unchanged.
-fn drop_comments(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut output = String::with_capacity(text.len());
-    let (mut index, mut start, mut in_string) = (0, 0, false);
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if in_string {
-            match byte {
-                b'\\' => index += 2,
-                b'"' => {
-                    in_string = false;
-                    index += 1;
-                }
-                _ => index += 1,
-            }
-            continue;
-        }
-        match (byte, bytes.get(index + 1)) {
-            (b'"', _) => {
-                in_string = true;
-                index += 1;
-            }
-            (b'/', Some(b'/')) => {
-                output.push_str(&text[start..index]);
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-                start = index;
-            }
-            (b'/', Some(b'*')) => {
-                output.push_str(&text[start..index]);
-                index += 2;
-                while index < bytes.len()
-                    && !(bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/'))
-                {
-                    index += 1;
-                }
-                index = (index + 2).min(bytes.len());
-                start = index;
-            }
-            _ => index += 1,
-        }
-    }
-    output.push_str(&text[start.min(bytes.len())..]);
-    output
-}
-
-/// Removes a comma whose next non-space byte closes an object or array.
-fn drop_trailing_commas(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut output = String::with_capacity(text.len());
-    let (mut index, mut start, mut in_string) = (0, 0, false);
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if in_string {
-            match byte {
-                b'\\' => index += 2,
-                b'"' => {
-                    in_string = false;
-                    index += 1;
-                }
-                _ => index += 1,
-            }
-            continue;
-        }
-        if byte == b'"' {
-            in_string = true;
-        } else if byte == b','
-            && matches!(
-                bytes[index + 1..].iter().find(|byte| !byte.is_ascii_whitespace()),
-                Some(b'}' | b']')
-            )
-        {
-            output.push_str(&text[start..index]);
-            start = index + 1;
-        }
-        index += 1;
-    }
-    output.push_str(&text[start.min(bytes.len())..]);
-    output
-}
+/// JSONC to JSON (`cmux_json::strip_jsonc`, shared with the phone host).
+pub use cmux_json::strip_jsonc;
 
 #[cfg(test)]
-mod tests {
-    use super::NewWorkspacePlacement as Placement;
-    use super::resume_agents_from_config_text as resume_agents;
-
-    #[test]
-    fn agents_resume_after_restart_unless_the_file_says_no() {
-        assert!(resume_agents(""));
-        assert!(resume_agents("{}"));
-        assert!(resume_agents(r#"{"sessions": {"resumeAgents": true}}"#));
-        assert!(!resume_agents("{\n  // off\n  \"sessions\": {\"resumeAgents\": false,},\n}"));
-        assert!(!resume_agents(r#"{"sessions": {"resumeAgents": "yes"}}"#), "not a boolean");
-        assert!(!resume_agents("{not json"), "an unreadable file never runs a resume");
-    }
-
-    #[test]
-    fn agents_cmux_mcp_is_on_unless_the_file_says_off() {
-        use super::AgentsCmuxMcp as Choice;
-        assert_eq!(Choice::from_config_text(""), Choice::On);
-        assert_eq!(Choice::from_config_text("{}"), Choice::On);
-        assert_eq!(Choice::from_config_text(r#"{"agents": {"cmuxMcp": "ask"}}"#), Choice::On);
-        assert_eq!(Choice::from_config_text(r#"{"agents": {"cmuxMcp": "on"}}"#), Choice::On);
-        assert_eq!(Choice::from_config_text(r#"{"agents.cmuxMcp": "off"}"#), Choice::Off);
-        assert_eq!(
-            Choice::from_config_text("{\n  // no\n  \"agents\": {\"cmuxMcp\": \"off\",},\n}"),
-            Choice::Off
-        );
-        assert_eq!(Choice::from_config_text(r#"{"agents": {"cmuxMcp": true}}"#), Choice::On);
-        // Settings writes the nested key; an older flat value never outvotes its `off`.
-        assert_eq!(
-            Choice::from_config_text(r#"{"agents.cmuxMcp": "ask", "agents": {"cmuxMcp": "off"}}"#),
-            Choice::Off
-        );
-        assert_eq!(
-            Choice::from_config_text("\u{feff}{\"agents\": {\"cmuxMcp\": \"off\"}}"),
-            Choice::Off,
-            "a BOM reads as the settings owner reads it"
-        );
-        assert_eq!(
-            Choice::from_config_text("{not json"),
-            Choice::On,
-            "only an explicit off turns it off"
-        );
-        assert!(Choice::On.injects() && !Choice::Off.injects());
-        assert_eq!(
-            Choice::from_config_file(std::path::Path::new("/nonexistent/cmux-next.json")),
-            Choice::On
-        );
-    }
-
-    #[test]
-    fn an_agent_switched_off_gets_no_cmux_tools_under_a_yes() {
-        use super::AgentsCmuxMcp as Choice;
-        let on = r#"{"agents": {"cmuxMcp": "on"}}"#;
-        assert_eq!(Choice::from_config_text_for(on, "claude"), Choice::On, "no switch: on");
-        let codex_off = r#"{"agents": {"cmuxMcp": "on", "cmuxMcpCodex": false}}"#;
-        assert_eq!(Choice::from_config_text_for(codex_off, "codex"), Choice::Off);
-        assert_eq!(Choice::from_config_text_for(codex_off, "claude"), Choice::On);
-        let flat = r#"{"agents.cmuxMcp": "on", "agents.cmuxMcpClaude": false}"#;
-        assert_eq!(Choice::from_config_text_for(flat, "claude"), Choice::Off, "flat key");
-        let kept = r#"{"agents": {"cmuxMcp": "on", "cmuxMcpClaude": true}}"#;
-        assert_eq!(Choice::from_config_text_for(kept, "claude"), Choice::On);
-        let not_bool = r#"{"agents": {"cmuxMcp": "on", "cmuxMcpClaude": "no"}}"#;
-        assert_eq!(Choice::from_config_text_for(not_bool, "claude"), Choice::On, "only false");
-        let unset = r#"{"agents": {"cmuxMcpClaude": false}}"#;
-        assert_eq!(Choice::from_config_text_for(unset, "claude"), Choice::Off, "on by default");
-        assert_eq!(Choice::from_config_text_for(unset, "codex"), Choice::On, "on by default");
-        let no = r#"{"agents": {"cmuxMcp": "off", "cmuxMcpClaude": true}}"#;
-        assert_eq!(Choice::from_config_text_for(no, "claude"), Choice::Off);
-        assert_eq!(Choice::from_config_text_for(codex_off, "gemini"), Choice::On, "no switch");
-    }
-
-    #[test]
-    fn ultra_is_auto_unless_the_file_says_otherwise() {
-        use super::UltraConnection::{Always, Auto, Off};
-        use super::ultra_from_config_text as ultra;
-        assert_eq!(ultra(""), Auto);
-        assert_eq!(ultra("{}"), Auto);
-        assert_eq!(ultra(r#"{"remote": {"endSharingOnQuit": true}}"#), Auto);
-        assert_eq!(ultra(r#"{"remote": {"ultra": "off"}}"#), Off);
-        assert_eq!(ultra(r#"{"remote": {"ultra": "always"}}"#), Always);
-        assert_eq!(
-            ultra("{\n  // lossy hotel Wi-Fi\n  \"remote\": {\"ultra\": \"always\",},\n}"),
-            Always
-        );
-        assert_eq!(ultra(r#"{"remote": {"ultra": "auto", "ultraMode": true}}"#), Auto);
-        assert_eq!(ultra(r#"{"remote": {"ultraMode": true}}"#), Always, "the retired toggle on");
-        assert_eq!(ultra(r#"{"remote": {"ultraMode": false}}"#), Auto, "and off: Auto");
-        assert_eq!(ultra(r#"{"remote": {"ultra": true}}"#), Auto, "not a choice");
-        assert_eq!(ultra("{not json"), Auto);
-        assert_eq!(super::ultra(), Auto, "unit tests never read the developer's file");
-    }
-
-    #[test]
-    fn tailnet_carrier_is_off_unless_direct_only_or_on_is_named() {
-        use super::TailnetCarrier::{DirectOnly, Off, On};
-        use super::tailnet_carrier_from_config_text as carrier;
-        assert_eq!(carrier(""), Off);
-        assert_eq!(carrier(r#"{"transport":{"tailnetCarrier":"direct-only"}}"#), DirectOnly);
-        assert_eq!(carrier(r#"{"transport":{"tailnetCarrier":"on"}}"#), On);
-        assert_eq!(carrier(r#"{"transport":{"tailnetCarrier":"bogus"}}"#), Off);
-        assert_eq!(carrier("{not json"), Off);
-    }
-
-    #[test]
-    fn agent_share_idle_minutes_is_fifteen_unless_the_file_names_a_value_in_range() {
-        use super::agent_share_idle_minutes_from_config_text as minutes;
-        assert_eq!(minutes(""), 15);
-        assert_eq!(minutes("{}"), 15);
-        assert_eq!(minutes(r#"{"remote": {"agentShareIdleMinutes": 5}}"#), 5);
-        assert_eq!(
-            minutes("{\n  // short\n  \"remote\": {\"agentShareIdleMinutes\": 240,},\n}"),
-            240
-        );
-        assert_eq!(minutes(r#"{"remote": {"agentShareIdleMinutes": 0}}"#), 15, "below the range");
-        assert_eq!(minutes(r#"{"remote": {"agentShareIdleMinutes": 241}}"#), 15, "above it");
-        assert_eq!(minutes(r#"{"remote": {"agentShareIdleMinutes": "5"}}"#), 15, "not a number");
-        assert_eq!(minutes("{not json"), 15);
-        assert_eq!(
-            super::agent_share_idle_minutes(),
-            15,
-            "unit tests never read the developer's file"
-        );
-    }
-
-    #[test]
-    fn auto_cloud_is_the_files_boolean_flat_or_nested_and_false_wins() {
-        use super::auto_cloud_from_config_text as auto_cloud;
-        assert_eq!(auto_cloud(""), None);
-        assert_eq!(auto_cloud("{}"), None);
-        assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": true}}"#), Some(true));
-        assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": false}}"#), Some(false));
-        assert_eq!(auto_cloud(r#"{"cloud.autoCloud": true}"#), Some(true), "flat key");
-        assert_eq!(
-            auto_cloud("{\n  // AutoCloud\n  \"cloud\": {\"autoCloud\": true,},\n}"),
-            Some(true)
-        );
-        assert_eq!(auto_cloud("\u{feff}{\"cloud\": {\"autoCloud\": true}}"), Some(true), "a BOM");
-        assert_eq!(
-            auto_cloud(r#"{"cloud.autoCloud": true, "cloud": {"autoCloud": false}}"#),
-            Some(false),
-            "a false in either form wins"
-        );
-        assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": "yes"}}"#), None, "not a boolean");
-        assert_eq!(auto_cloud(r#"{"cloud": {"plan": "pro"}}"#), None);
-        assert_eq!(auto_cloud("{not json"), None);
-        assert_eq!(super::auto_cloud(), None, "unit tests never read the developer's file");
-    }
-
-    #[test]
-    fn auto_cloud_reads_the_file_again_at_each_call() {
-        use super::auto_cloud_from_config_file as read;
-        let path =
-            std::env::temp_dir().join(format!("cmux-auto-cloud-{}.json", std::process::id()));
-        std::fs::write(&path, r#"{"cloud": {"autoCloud": true}}"#).unwrap();
-        assert_eq!(read(&path), Some(true));
-        std::fs::write(&path, r#"{"cloud": {"autoCloud": false}}"#).unwrap();
-        assert_eq!(read(&path), Some(false));
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(read(&path), None, "no file: no value");
-    }
-
-    #[test]
-    fn new_placement_reads_cmux_json_with_the_app_default() {
-        assert_eq!(Placement::from_config_text(""), Placement::Top);
-        assert_eq!(Placement::from_config_text("{}"), Placement::Top);
-        assert_eq!(
-            Placement::from_config_text(r#"{"workspaces": {"newPlacement": "top"}}"#),
-            Placement::Top
-        );
-        assert_eq!(
-            Placement::from_config_text(
-                "{\n  // order\n  \"workspaces\": {\"newPlacement\": \"bottom\",},\n}"
-            ),
-            Placement::Bottom
-        );
-        assert_eq!(
-            Placement::from_config_text(r#"{"workspaces": {"newPlacement": "afterCurrent"}}"#),
-            Placement::AfterCurrent
-        );
-        assert_eq!(
-            Placement::from_config_text(r#"{"workspaces": {"newPlacement": "sideways"}}"#),
-            Placement::Top
-        );
-        assert_eq!(Placement::from_config_text("{not json"), Placement::Top);
-    }
-
-    #[test]
-    fn a_scoped_placement_wins_and_nests() {
-        assert_eq!(Placement::current(), Placement::Top);
-        let outer = Placement::Bottom.set_for_test();
-        Placement::AfterCurrent
-            .scoped(|| assert_eq!(Placement::current(), Placement::AfterCurrent));
-        assert_eq!(Placement::current(), Placement::Bottom);
-        drop(outer);
-        assert_eq!(Placement::current(), Placement::Top);
-    }
-
-    #[test]
-    fn a_changed_settings_file_is_read_again() {
-        let path =
-            std::env::temp_dir().join(format!("cmux-new-placement-{}.json", std::process::id()));
-        std::fs::write(&path, r#"{"workspaces": {"newPlacement": "bottom"}}"#).unwrap();
-        assert_eq!(Placement::from_config_file(&path), Placement::Bottom);
-        std::fs::write(&path, r#"{"workspaces": {"newPlacement": "afterCurrent", "x": 1}}"#)
-            .unwrap();
-        assert_eq!(Placement::from_config_file(&path), Placement::AfterCurrent);
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(Placement::from_config_file(&path), Placement::Top);
-        assert_eq!(
-            Placement::from_config_file(&std::env::temp_dir()),
-            Placement::Top,
-            "a directory is not read"
-        );
-    }
-}
+#[path = "user_settings_tests.rs"]
+mod tests;

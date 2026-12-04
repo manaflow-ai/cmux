@@ -14,9 +14,11 @@ name: Zero to going (staging)
 # Secrets: the staging agent test account, CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD in cmux-next-vm-image-dev, the pair
 # cloud-journey-pr.yml reads on pull requests. (vm-hassle.yml's cmux-next-cloud-journey pair reaches no lane pull
 # request: its run 44956448419 wrote the documented path only.) Same-repo pull requests only. Without the pair the
-# script writes the counted steps and passes. The second path reads the repository's CLAUDE_CODE_OAUTH_TOKEN, the
-# login cloud-harness-matrix.yml copies to its machine; it goes to the agent as its launch credential and is
-# scrubbed from every line the script writes.
+# script writes the counted steps and passes. The second path (--model stub) reads no model secret: a made-up Claude
+# login goes to the agent as its launch credential, the shared model stub on the machine answers
+# (tests/fixtures/model-stub), and the run fails unless the stub's log shows every chat turn carrying that login
+# (SHA-256). Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle
+# on what kinds of tools and folders they expect at this point".
 
 on:
   pull_request:
@@ -33,11 +35,15 @@ concurrency:
   group: zero-to-going-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   # A workflow sweep that reaches this only through workflow files skips its heavy jobs (self-edit-sweep.yml,
   # scripts/ci/self_edit_sweep.py); a pull request under 10 changed files or with full-ci never starts the gate.
   self-edit:
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 10 && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 10 && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
     uses: ./.github/workflows/self-edit-sweep.yml
     with:
       workflow: .github/workflows/zero-to-going.yml
@@ -47,7 +53,7 @@ jobs:
   measure:
     needs: self-edit
     if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || contains(fromJSON('["blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -73,22 +79,20 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ZG_TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/zero-to-going"
           status=0
           # Two paths, each its own machine and its own rows: the newcomer with no Claude login, then the person
-          # who signs in to Claude on the machine (skipped, and said so, where the run has no Claude login).
-          login="${CLAUDE_CODE_OAUTH_TOKEN:-}"
-          CLAUDE_CODE_OAUTH_TOKEN="" bun scripts/cmux-next/zero-to-going.ts --backend staging --model none --tag "${ZG_TAG}a" --out "$out/newcomer" </dev/null || status=$?
+          # who signs in to Claude on the machine: a made-up login as the launch credential, the model stub answers.
+          bun scripts/cmux-next/zero-to-going.ts --backend staging --model none --tag "${ZG_TAG}a" --out "$out/newcomer" </dev/null || status=$?
           cat "$out/newcomer/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "(newcomer: no summary written)" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$login" ] && [ -n "${CMUX_DOGFOOD_STACK_EMAIL:-}" ]; then
-            bun scripts/cmux-next/zero-to-going.ts --backend staging --model real --tag "${ZG_TAG}b" --out "$out/claude-login" </dev/null || status=$?
+          if [ -n "${CMUX_DOGFOOD_STACK_EMAIL:-}" ]; then
+            bun scripts/cmux-next/zero-to-going.ts --backend staging --model stub --tag "${ZG_TAG}b" --out "$out/claude-login" </dev/null || status=$?
             cat "$out/claude-login/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "(Claude login: no summary written)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "The Claude login path did not run: this run has no CLAUDE_CODE_OAUTH_TOKEN or no agent test account." >> "$GITHUB_STEP_SUMMARY"
+            echo "The Claude login path did not run: this run has no agent test account." >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
       - name: Delete what a cut-off run left
@@ -110,4 +114,4 @@ jobs:
           name: zero-to-going
           path: ${{ runner.temp }}/zero-to-going
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3  # retention-class: report

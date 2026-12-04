@@ -10,18 +10,16 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use super::catalog::{self, Catalog, Package, Sources};
 use super::egress::Fetcher;
 use super::grants::{Gestures, Grant};
-use super::host::HostProcess;
 use super::mirror::{self, Effect, Mirror, Op, Origin, Record, SetOp};
 use super::storage::Storage;
-use super::timer::{TimerId, Timers};
-use crate::backoff::Backoff;
+use super::timer::Timers;
 use crate::panic_free::RecoverPoison;
 use cmux_json::JsonSet as _;
 
@@ -98,6 +96,8 @@ pub trait OpRouter: Send + Sync {
     /// `{"live": bool}` for a stream with a push channel). Called once, on the
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
+    /// An app subscribed to `terminal.input`: arm the person-typing signal (server/activity/input_signal.rs).
+    fn input_demand(&self, _publish: crate::server::activity::input_signal::Publish) {}
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.
@@ -124,6 +124,32 @@ pub trait OpRouter: Send + Sync {
     /// Removes and stops a never-viewed backend terminal.
     fn close_backend_terminal(&self, surface: crate::SurfaceId) {
         let _ = surface;
+    }
+    /// The effective value of the dotted cmux setting `key` (a setting-backed App Store entry's
+    /// switch, `store.rs`); None when unset or without a settings owner.
+    fn setting_get(&self, key: &str) -> Option<Value> {
+        let _ = key;
+        None
+    }
+    /// Writes the dotted cmux setting `key` as the person's own change (the store checked the
+    /// request's origin is the user).
+    fn setting_set(&self, key: &str, value: Value) -> Result<(), ApiError> {
+        let _ = (key, value);
+        Err(ApiError::new("apps.setting.unavailable", "no settings owner"))
+    }
+    /// Opens stream op `op` (`terminal.attach`) for `app` (`streams.rs`): Ok is the open's ABI ok
+    /// body (`{value}`), Err the ABI error body; items go to `sink` once it starts.
+    fn open_stream(
+        &self,
+        app: &str,
+        op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        let _ = (app, params, sink);
+        Err(
+            json!({ "code": "operation.unsupported", "message": format!("{op} cannot stream here"), "retryable": false }),
+        )
     }
 }
 
@@ -195,35 +221,7 @@ pub(super) enum HostState {
     Waiting,
 }
 
-pub(super) struct Host {
-    pub generation: u64,
-    pub process: Option<Arc<HostProcess>>,
-    pub state: HostState,
-    pub grant: Grant,
-    pub subs: HashMap<u64, String>,
-    pub runs: HashMap<u64, Responder>,
-    /// The gesture token of each run that has one, revoked at its `done`.
-    pub run_gestures: HashMap<u64, String>,
-    /// Unsent runs for the replacement, separate from the outgoing process's responders.
-    pub queued_runs: Vec<super::runs::PendingRun>,
-    pub next_cb: u64,
-    pub idle: Option<TimerId>,
-    pub backoff: Backoff,
-    pub crashes: u32,
-    /// When the current process answered `ready`; a crash after a long
-    /// healthy run starts the backoff over.
-    pub ready_at: Option<Instant>,
-    /// App calls being worked on (at most the VM's 64; the supervisor checks
-    /// again because the VM is untrusted).
-    pub inflight: usize,
-    /// A local app's folder fingerprint when this process loaded it: a
-    /// mount without an error keeps those files as the last good version
-    /// (`rollback.rs`). `None` for other apps.
-    pub print: Option<u64>,
-    /// Kept up by the manifest's `activation` (`activation.rs`): stopped
-    /// when the app may no longer run in the background.
-    pub background: bool,
-}
+pub(super) use super::hosts::Host;
 
 #[derive(Debug, Clone)]
 pub(super) struct LogLine {
@@ -322,6 +320,8 @@ pub(super) enum Out {
     Broadcast(Value),
     Respond(Responder, Result<Value, ApiError>),
     StartEvents,
+    /// An app subscribed to `terminal.input`: `Supervisor::arm_input_demand`, outside the lock.
+    InputDemand,
     /// Tell a new subscriber of a pushed stream whether its push channel is live
     /// (`OpRouter::stream_live`); the router is asked outside the lock.
     StreamLiveness {
@@ -641,6 +641,18 @@ impl Supervisor {
     /// local reload seeds the customization app under the lock) reduces and
     /// writes again, so no change is lost.
     pub fn set(&self, client: u64, op: SetOp) -> Result<Value, ApiError> {
+        self.set_with_setting(client, op, None)
+    }
+
+    /// A setting-backed switch shares the install mirror's validation and replay boundary.
+    /// Write the setting outside the supervisor lock, but inside the commit turn so an older
+    /// switch cannot finish after a newer one. A refused setting write consumes no replay key.
+    pub(super) fn set_with_setting(
+        &self,
+        client: u64,
+        op: SetOp,
+        mut setting: Option<(String, bool)>,
+    ) -> Result<Value, ApiError> {
         let app = op.app.clone();
         let transaction = format!("apps-{}", self.transactions.fetch_add(1, Ordering::Relaxed));
         let turn = self.commits.lock().recover_poison();
@@ -654,9 +666,16 @@ impl Supervisor {
             };
             // A no-op still records its key, so the key cannot be reused later.
             let written = match &staged {
-                Ok(outcome) if !outcome.replayed => self
-                    .persist(&outcome.mirror)
-                    .map_err(|e| ApiError::new("apps.persist", format!("apps.json: {e}"))),
+                Ok(outcome) if !outcome.replayed => {
+                    let switched = match setting.take() {
+                        Some((key, on)) => self.router.setting_set(&key, Value::Bool(on)),
+                        None => Ok(()),
+                    };
+                    switched.and_then(|()| {
+                        self.persist(&outcome.mirror)
+                            .map_err(|e| ApiError::new("apps.persist", format!("apps.json: {e}")))
+                    })
+                }
                 _ => Ok(()),
             };
             let mut inner = self.inner.lock().recover_poison();
@@ -903,6 +922,7 @@ impl Supervisor {
                         }
                     }));
                 }
+                Out::InputDemand => self.arm_input_demand(),
                 Out::StreamLiveness { key, sub, stream } => {
                     if let Some(live) = self.router.stream_live(&stream) {
                         self.send_liveness(&key, sub, &stream, live);

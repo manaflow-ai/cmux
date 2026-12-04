@@ -284,7 +284,11 @@ impl App {
             self.status = e;
             return;
         }
-        let mut meta = json!({"harness": agent, "policy": POLICIES[form.policy]});
+        let Some(policy) = POLICIES.get(form.policy) else {
+            self.report_error("select a valid session policy".into());
+            return;
+        };
+        let mut meta = json!({"harness": agent, "policy": policy});
         if !form_name.is_empty() {
             meta.set("name", json!(form_name));
         }
@@ -529,7 +533,11 @@ impl App {
         );
         // Land on the current harness's first model when no exact model matched.
         if current_model.is_none() {
-            p.cursor = p.visible.iter().position(|&i| !p.rows[i].header).unwrap_or(0);
+            p.cursor = p
+                .visible
+                .iter()
+                .position(|&i| p.rows.get(i).is_some_and(|row| !row.header))
+                .unwrap_or(0);
         }
         self.overlay = Overlay::Picker(p);
         self.status = DEFAULT_STATUS.into();
@@ -650,7 +658,14 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        for cand in ["reasoning_effort", "effort", "thought_level", "thinking", "reasoning"] {
+        for cand in [
+            "reasoning_effort",
+            "effort",
+            "thought_level",
+            "thinking_level",
+            "thinking",
+            "reasoning",
+        ] {
             if ids.iter().any(|i| i == cand) {
                 self.open_config_picker(cand);
                 return;
@@ -756,9 +771,8 @@ impl App {
             })
             .collect();
         let title = match config_id {
-            "effort" | "reasoning_effort" | "thought_level" | "thinking" | "reasoning" => {
-                "Effort".to_owned()
-            }
+            "effort" | "reasoning_effort" | "thought_level" | "thinking_level" | "thinking"
+            | "reasoning" => "Effort".to_owned(),
             "model" => "Model".to_owned(),
             "mode" => "Mode".to_owned(),
             other => {
@@ -802,11 +816,12 @@ impl App {
                     None => (None, group.clone()),
                 };
                 if live.is_none() && self.on_draft() {
-                    let d = self.draft_mut().unwrap();
-                    d.peer = peer;
-                    d.harness = agent;
-                    d.model = if value == "default" { None } else { Some(value.clone()) };
-                    self.status = format!("draft: {group} · {value}");
+                    if let Some(d) = self.draft_mut() {
+                        d.peer = peer;
+                        d.harness = agent;
+                        d.model = if value == "default" { None } else { Some(value.clone()) };
+                        self.status = format!("draft: {group} · {value}");
+                    }
                 } else if let Some(id) = live {
                     if same_harness {
                         // The chat's level holds across the switch (`picks_hold.rs`).

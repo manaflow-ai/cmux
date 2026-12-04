@@ -1,18 +1,18 @@
-/// What the X's take-back of a waiting steer came to: its text went back into the composer
-/// (`back`), acpmux answered that it stays (`refused`: the agent took it already, or its harness
-/// cannot drop one), or it failed on the way (`failed`: an RPC error, attachments not read yet),
-/// so the X may be tried again.
+/// Outcome of the X's take-back of a waiting steer: `back` (text returned to the composer), `refused`
+/// (acpmux kept it: agent already took it, or harness cannot drop one), `failed` (RPC error,
+/// attachments not read yet; X may be retried).
 export type TakeBack = "back" | "refused" | "failed";
 
-/// The sent prompt row's Retry and Fork (UserBubble.tsx), each null where that row would not offer
-/// it, handed to a waiting steer's queue row so the two rows draw the same buttons (PendingSteer.tsx).
+/// The sent prompt row's Retry and Fork (UserBubble.tsx), null where not offered, passed to a
+/// waiting steer's queue row so both draw the same buttons (PendingSteer.tsx).
 export type QueuedActions = { retry?: ReactNode; fork?: ReactNode };
 
-// Actions a turn's footer and edited-files card offer that reach past the transcript (to the
-// client). A context, so a change in what acpmux serves, or in what the reader decided about a
-// turn's hunks, reaches memoized rows without changing their versions.
+// Turn footer and edited-files card actions that reach past the transcript. A context, so changes
+// in acpmux support or hunk decisions reach memoized rows without changing their versions.
 import type { AnswerBlock } from "../subagents/restart";
 import { createContext, type ReactNode } from "react";
+import { agentName } from "../agents";
+import type { FailureRoute } from "../failureCopy";
 import type { HunkReview } from "../changes/hunkReview";
 import type { AccessOffer } from "../accessOffer";
 import type { GitHubConnectOffer } from "./githubConnect";
@@ -20,146 +20,141 @@ import type { HarnessHealth } from "../harnessHealthNoticeModel";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import type { Subagent } from "../subagents/subagentFold";
 import type { RetryNote, RetryTarget } from "../subagents/retryState";
-import type { MessageBranch } from "./branches";
 import type { SlashCommand } from "../slashCommands";
 import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
 
 export type TurnActions = {
-  /// Cloud chats can fork their current machine and transcript into one sibling. The action is
-  /// intentionally latest-turn-only until platform checkpoint inputs are available.
-  tryAnotherApproach?: (throughSeq: number) => Promise<void>;
-  /// Back to before this turn (a sent prompt's rewind, MessageActions.tsx RewindButton): `ready`, the
-  /// prompt row ids whose turn has a whole-machine Cloud checkpoint taken before it ran, and `before`,
-  /// the rewind that puts the machine back to that checkpoint, settling with how long it took.
-  /// Absent where the chat is not a Cloud chat or the host serves no rewind (App.tsx
-  /// `cloudTurnRewind`), so no prompt draws it.
+  /// Rewind to before this turn (MessageActions.tsx RewindButton): `ready` is the prompt row ids whose
+  /// turn has a Cloud checkpoint taken before it; `before` restores it, settling with the seconds taken.
+  /// Absent for non-Cloud chats or hosts without rewind (App.tsx `cloudTurnRewind`).
   rewind?: { ready: ReadonlySet<string>; before(rowId: string): Promise<{ seconds: number }> };
-  /// Fork the session through the turn whose summary event is `throughSeq`; absent when
-  /// acpmux does not serve forks.
+  /// Fork through the turn whose summary event is `throughSeq`; absent when acpmux serves no forks.
   fork?: (throughSeq: number) => void;
-  /// The latest completed turn (`latestForkSeq`), the only one `fork` goes through unless `forkAny`.
+  /// The latest completed turn (`latestForkSeq`), the only fork target unless `forkAny`.
   forkSeq?: number;
-  /// Each answered prompt's own turn (`promptTurns`): the Fork under its bubble forks through it.
+  /// Each answered prompt's own turn (`promptTurns`): its bubble's Fork goes through it.
   promptTurns?: ReadonlyMap<string, number>;
-  /// Every completed turn forks (`forksAnyTurn`): acpmux forks a Claude or Codex chat through any of them (cx-yqiv, cx-a7r).
+  /// Every completed turn forks (`forksAnyTurn`): acpmux forks Claude or Codex chats through any (cx-yqiv, cx-a7r).
   forkAny?: boolean;
-  /// Edit and resend (cx-ncc.60): the prompts that edit in place, each with the turn its edit forks
-  /// through (`editableTurns`), and the send that forks there and sends the edited text.
+  /// Edit and resend (cx-ncc.60): editable prompts with the turn each edit forks through
+  /// (`editableTurns`), and the send that forks there with the edited text.
   edit?: {
     seqs: ReadonlyMap<string, number>;
     send: (rowId: string, throughSeq: number, text: string) => Promise<boolean>;
   };
-  /// A prompt's versions (cx-ncc.61): the prompts an edit replaced or made, each with its sibling chats,
-  /// and the open that shows one of them in this pane.
-  branches?: {
-    of: ReadonlyMap<string, MessageBranch>;
-    running?: ReadonlySet<string>;
-    open: (sessionId: string) => void;
-  };
-  /// The image `id` a prompt of this chat sent (its `images`), as a data URL; undefined when acpmux
-  /// has none.
+  /// Data URL of image `id` a prompt sent (its `images`); undefined when acpmux has none.
   promptImage?: (id: string) => Promise<string | undefined>;
-  /// Send a turn's prompt again (the last turn's Retry), preserving its attachments. It may settle
-  /// with whether the send went (never rejecting): a failed turn's card says Retry could not run
-  /// only for `false` (errorRecovery.ts); any other answer counts as sent.
+  /// Send a turn's prompt again (last turn's Retry), keeping attachments. May settle with whether it
+  /// went (never rejects): only `false` makes a failed turn's card say Retry could not run (errorRecovery.ts).
   retry?: (rowId: string, prompt: string) => unknown;
-  /// A successful footer can expose Send prompt again through its native More menu.
+  /// A successful footer can offer Send prompt again in its More menu.
   canSendPromptAgain?: boolean;
-  /// A failed last turn's Retry (turnRetry.ts): acpmux's turn retry of the chat the row was drawn
-  /// for, else `retry` where the turn has a prompt to send (`rowId`, `prompt`). Settles with the
-  /// note a refusal leaves on the failure's card.
+  /// A failed last turn's Retry (turnRetry.ts): acpmux's turn retry of the row's chat, else `retry`
+  /// where the turn has a prompt. Settles with the note a refusal leaves on the failure's card.
   retryFailed?: (rowId: string | undefined, prompt: string | undefined) => Promise<RetryNote | undefined>;
-  /// Retry with another model (cx-ncc.62): the chat harness's models, the one it runs, and the retry
-  /// that moves the chat to the model picked and sends the prompt again there.
+  /// Retry with another model (cx-ncc.62): the harness's models, the current one, and the retry that
+  /// switches to the picked model and resends.
   retryWith?: {
-    /// `release`: the release an alias runs, when the harness named it (retryModelSections.ts).
+    /// `release`: the release an alias runs, if the harness named it (retryModelSections.ts).
     models: readonly RetryModel[];
     current?: string;
-    /// The harness's name and its curated top models (topModels/): the menu lists models in the
-    /// composer picker's order, the rest under More models.
+    /// Harness name and curated top models (topModels/): listed in composer picker order, the rest under More models.
     harness?: string;
     top?: readonly string[];
     retry: (rowId: string, prompt: string, model: string) => void;
   };
-  /// A failed turn's text-based recovery. Interrupted turns resume from the composer's
-  /// dedicated action; Codex uses an empty-input continuation there.
+  /// A failed turn's text-based recovery. Interrupted turns resume via the composer; Codex uses an
+  /// empty-input continuation.
   resume?: () => Promise<void>;
-  /// Answer a tagged ask (NextStepCard.tsx): sends the answer's words through the composer's send
-  /// path, so it shows as the reader's prompt and starts the next turn. Absent where the pane cannot
-  /// send (View Only, a read-only pane); the card then draws no buttons.
+  /// Answer a tagged ask (NextStepCard.tsx) via the composer's send path, so it shows as the reader's
+  /// prompt and starts the next turn. Absent where the pane cannot send; the card then draws no buttons.
   answer?: (text: string) => Promise<void>;
   /// Why `answer` is absent (subagents/restart.ts `answerBlock`): the card says it in its last row.
   answerBlock?: AnswerBlock;
-  /// Who asks in this chat, the chat's agent by name (agents.ts `agentName`): an answer to its ask
-  /// quotes the ask under this name (nextStepAsk.ts `answerPrompt`).
+  /// The chat's agent name (agents.ts `agentName`); answers quote the ask under it (nextStepAsk.ts `answerPrompt`).
   asker?: string;
-  /// Scrolls to call `toolCallId`'s row and opens it, opening the fold and run that hold it (App.tsx
-  /// `showToolRow`): a turn waterfall's bar (TurnWaterfall.tsx). `startedAt` picks the call among
-  /// several with a reused id. False when no loaded row holds it.
+  /// Scroll to and open call `toolCallId`'s row, opening its fold and run (App.tsx `showToolRow`), for a
+  /// TurnWaterfall.tsx bar. `startedAt` disambiguates reused ids. False when no loaded row holds it.
   showCall?: (toolCallId: string, startedAt?: number) => boolean;
-  /// A waiting tagged-ask card hands its first answer to the composer's ⌘↩ on an empty prompt, the
-  /// way the recap card's yes takes it (Composer.tsx `onEmptyCommandReturn`), so the composer's own
-  /// rules hold: never in the Quick Composer (whose ⌘↩ opens a window), shell mode or a running turn.
-  /// Returns the release, which clears it only while it is still that card's.
+  /// A waiting tagged-ask card takes the composer's ⌘↩ on an empty prompt like the recap card's yes
+  /// (Composer.tsx `onEmptyCommandReturn`), keeping composer rules: never in the Quick Composer, shell
+  /// mode or a running turn. Returns a release that clears it only while still this card's.
   nextStepKey?: (fire: () => void) => () => void;
-  /// Compact the chat (a context-full failure's Compact): sends the harness's own `/compact` through
-  /// the composer's send path. Only where the agent lists `compact` among its slash commands.
+  /// Compact (a context-full failure's action): sends the harness's `/compact` through the composer's
+  /// send path. Only where the agent lists `compact` among its slash commands.
   compact?: () => Promise<void>;
-  /// Restart on a subagent's end line (subagents/restart.ts): asks the chat to run it again with
-  /// its prompt.
+  /// Restart on a subagent's end line (subagents/restart.ts): reruns it with its prompt.
   restartSubagent?: (agent: Subagent) => void;
-  /// Retry on a failed subagent's or sub-session's row (subagents/retryState.ts `runRetry`):
-  /// settles with the note a refusal leaves on the row.
+  /// Retry on a failed subagent's or sub-session's row (subagents/retryState.ts `runRetry`); settles
+  /// with the note a refusal leaves on the row.
   retryAgent?: (agent: RetryTarget) => Promise<RetryNote | undefined>;
-  /// The capabilities acpmux named (retryState.ts `retryActionOf`): which Retry a row offers.
+  /// Capabilities acpmux named (retryState.ts `retryActionOf`): which Retry a row offers.
   retryCapabilities?: ReadonlySet<string>;
-  /// Resume on a stopped subagent's row (subagents/resumeState.ts `runResume`): acpmux starts it
-  /// again from its transcript and brief; settles with the note a refusal leaves on the row.
+  /// Resume on a stopped subagent's row (subagents/resumeState.ts `runResume`): acpmux restarts it from
+  /// its transcript and brief; settles with the note a refusal leaves on the row.
   resumeAgent?: (agent: Subagent) => Promise<RetryNote | undefined>;
-  /// Re-run the current harness's declared login command after an authentication failure.
+  /// Re-run the harness's declared login command after an authentication failure.
   reauthenticate?: () => void;
-  /// A Cloud chat's agent signs in on its own machine (cloudAgentLogin.ts): its own login run there,
-  /// or an API key saved there, never this Mac's login. Absent where acpmux lacks `agent_login`.
+  openClaudeCloudSettings?: () => void;
+  transferCloudCredentials?: (rowId: string, prompt: string, automatic?: boolean) => Promise<void>;
+  /// A Cloud chat's agent signs in on its own machine (cloudAgentLogin.ts): its own login or a saved
+  /// API key, never this Mac's. Absent where acpmux lacks `agent_login`.
   cloudSignIn?: import("../cloudAgentLogin").CloudSignIn;
-  /// A chat on this Mac whose built-in Claude Code or Codex is not signed in: Use an API key saves
-  /// one where that agent reads it (cloudAgentLogin.ts `localApiKeyLogin`). Absent for a Cloud chat.
+  /// For a local chat whose built-in Claude Code or Codex is signed out: Use an API key saves one where
+  /// the agent reads it (cloudAgentLogin.ts `localApiKeyLogin`). Absent for Cloud chats.
   apiKeySignIn?: import("../cloudAgentLogin").CloudSignIn;
-  /// Who serves this chat's turns, for failure copy (cx-w10a): the harness profile's display name and id.
-  route?: import("../failureCopy").FailureRoute;
+  /// Who serves this chat's turns, for failure copy (cx-w10a): harness profile display name and id.
+  route?: FailureRoute;
+  /// Display name for a historical turn's harness profile id (when it differs from `route.harness`).
+  harnessName?: (harness: string) => string | undefined;
   /// Opens the model and harness picker (a failure's "Switch model" action).
   switchModel?: () => void;
-  /// Add Credits… on a turn the cmux model router refused for want of a plan or credits
-  /// (accessOffer.ts, failureCopy.ts `needs-credits`); the app runs it on the person's click.
+  /// Add Credits… on a turn the cmux model router refused for lack of a plan or credits
+  /// (accessOffer.ts, failureCopy.ts `needs-credits`); runs on the person's click.
   access?: AccessOffer;
-  /// Connect GitHub on a turn whose GitHub call found no connection (githubConnect.ts,
-  /// GitHubConnectCard.tsx): the app's `accounts.githubConnect` with the call's repository and this
-  /// chat's link, then the chat's Continue once the person is back. Absent where the pane cannot send.
+  /// Connect GitHub when a turn's GitHub call found no connection (githubConnect.ts,
+  /// GitHubConnectCard.tsx): `accounts.githubConnect` with the repository and chat link, then Continue.
+  /// Absent where the pane cannot send.
   githubConnect?: GitHubConnectOffer;
-  /// What another agent's waiting message's ⋯ menu does (conversation/QueuedMessageCard.tsx), as
-  /// the chat offers it now; undefined while the chat is not connected.
+  /// What another agent's waiting message's ⋯ menu does (conversation/QueuedMessageCard.tsx);
+  /// undefined while the chat is not connected.
   queuedMessages?: () => QueuedMessageActionsValue | undefined;
-  /// The X beside a steer the agent has not read yet: takes it back into the composer to edit
-  /// (PendingSteer.tsx `takeBackSteer`).
+  /// The X beside an unread steer: takes it back into the composer (PendingSteer.tsx `takeBackSteer`).
   unsteer?: (row: AcpmuxRow) => Promise<TakeBack>;
-  /// The changes view's hunk decisions; a card's Undo asks for its turn's hunks through it, so
-  /// the view shows them as requested too.
+  /// The changes view's hunk decisions; a card's Undo requests its turn's hunks through it so the view shows them too.
   review?: HunkReview;
 };
 
 export const TurnActionsContext = createContext<TurnActions>({});
 
-/// The transcript's one Retry target (turns.ts retryTargetIn), which VirtualTranscript provides
-/// (App.tsx). Unset where a footer or a prompt draws on its own (a test, a gallery entry): a footer
-/// that offers Retry draws it, and a prompt draws none outside the Messages view.
+/// The route that ran a turn: the chat's current route when the turn ran on the same harness (or
+/// named none), else a route for the turn's own harness so a copied failure from before a
+/// cross-harness fork or failover names that harness rather than the chat's new one.
+export function failureRouteForTurn(
+  route: FailureRoute | undefined,
+  turnHarness: string | undefined,
+  harnessName?: (harness: string) => string | undefined,
+): FailureRoute | undefined {
+  if (!turnHarness || turnHarness === route?.harness) return route;
+  return {
+    ...route,
+    harness: turnHarness,
+    name: harnessName?.(turnHarness) ?? agentName(turnHarness),
+  };
+}
+
+/// The transcript's one Retry target (turns.ts retryTargetIn), provided by VirtualTranscript (App.tsx).
+/// Unset where a footer or prompt draws alone (test, gallery): a footer offering Retry draws it; a
+/// prompt draws none outside the Messages view.
 export const RetryTargetContext = createContext<{ promptId?: string; footerId?: string } | undefined>(undefined);
 
 /// Text continuation for harnesses without empty-input resume and for failed-turn recovery.
 /// l10n-allow: a prompt to the agent, not UI
 export const CONTINUE_PROMPT = "Continue";
 
-/// Failed-turn recovery through the normal send path. The composer uses resumeInterrupted for
-/// a stopped Codex turn, which starts a continuation without a new user message.
+/// Failed-turn recovery via the normal send path. A stopped Codex turn uses the composer's
+/// resumeInterrupted instead (no new user message).
 export const resumeThrough =
   (callNative: (method: string, params: Record<string, unknown>) => Promise<unknown>) => (): Promise<void> =>
     callNative("chat.send", { text: CONTINUE_PROMPT }).then(
@@ -171,13 +166,11 @@ export const resumeThrough =
 /// sent. An error code, never shown.
 export const CHAT_CHANGED = "chat changed"; // l10n-allow: an error code for the card, never shown
 
-/// A tagged ask's answer (NextStepCard.tsx) through the composer's send (`chat.send`), as Continue
-/// sends its prompt: the person's next message, in order behind anything already sent. Settles once
-/// the send does. A send that fails rejects, so the card says it was not sent and keeps its buttons:
-/// an answer is never dropped without a word (Leo, 2026-11-06: "I already replied to that"). One
-/// acpmux already took (its error is `taken`, direct.ts `send`: the turn it started failed, or the
-/// connection dropped after its echo) was sent: it is in the transcript, and sending it again would
-/// answer twice.
+/// A tagged ask's answer (NextStepCard.tsx) via the composer's `chat.send`, like Continue: queued
+/// in order behind anything sent; settles when the send does. A failed send rejects so the card says
+/// so and keeps its buttons (Leo, 2026-11-06: "I already replied to that"). An error `taken` (direct.ts
+/// `send`: the started turn failed or the connection dropped after its echo) means acpmux took it and
+/// it is in the transcript; resending would answer twice.
 export const answerThrough =
   (callNative: (method: string, params: Record<string, unknown>) => Promise<unknown>) =>
   (text: string): Promise<void> =>
@@ -185,21 +178,23 @@ export const answerThrough =
       () => undefined,
       (error: unknown) => {
         if ((error as { taken?: unknown } | null)?.taken === true) return;
+        // Its row sends it again by itself (direct.ts `resendItself`): on its way, not "Not sent".
+        if ((error as { resending?: unknown } | null)?.resending === true) return;
         throw error;
       },
     );
 
-/// The prompt Compact sends: the harness's own slash command (Claude Code's and Codex's).
+/// The harness's own slash command Compact sends (Claude Code and Codex).
 /// l10n-allow: a command to the agent, not UI
 export const COMPACT_PROMPT = "/compact";
 
-/// Whether the chat's agent serves `/compact` (its `available_commands_update`).
+/// Whether the agent serves `/compact` (its `available_commands_update`).
 export function offersCompact(commands: readonly SlashCommand[] | undefined): boolean {
   return commands?.some((command) => (command.source ?? "agent") === "agent" && command.name === "compact") ?? false;
 }
 
-/// A context-full failure's Compact: `COMPACT_PROMPT` through the composer's send (`chat.send`), as
-/// Continue sends its prompt. A send that fails says so on its own row. Settles once the send does.
+/// A context-full failure's Compact: `COMPACT_PROMPT` via `chat.send`, like Continue. A failed send
+/// says so on its own row. Settles when the send does.
 export const compactThrough =
   (callNative: (method: string, params: Record<string, unknown>) => Promise<unknown>) => (): Promise<void> =>
     callNative("chat.send", { text: COMPACT_PROMPT }).then(
@@ -207,17 +202,16 @@ export const compactThrough =
       () => undefined,
     );
 
-/// The command that signs the chat's harness in, for Sign in again: its profile's `auth.login`, else
-/// the one acpmux's health check names (a CLI found on PATH has no profile, cx-gz0dz).
+/// The login command for Sign in again: the profile's `auth.login`, else acpmux's health-check one
+/// (a CLI found on PATH has no profile, cx-gz0dz).
 export function chatLoginCommand(
   catalog: AcpmuxSnapshot["catalog"],
   harness: string | undefined,
   health: HarnessHealth | undefined,
 ): string | undefined {
   const checked = health && health.id === harness ? health.login?.trim() : undefined;
-  // Prefer the health command: it is the profile command after account-home
-  // qualification (CODEX_HOME/CLAUDE_CONFIG_DIR). The catalog value is the
-  // unqualified fallback for a daemon that has not reported health yet.
+  // Prefer the health command: it is the profile command after account-home qualification
+  // (CODEX_HOME/CLAUDE_CONFIG_DIR); the catalog value is the unqualified fallback before health reports.
   const profile = catalog.find((entry) => entry.id === (harness ?? ""))?.auth?.login;
   return checked || profile || undefined;
 }

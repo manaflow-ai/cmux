@@ -399,11 +399,11 @@ fn handle_websocket_connection_with_permit(
         writer.close();
         return;
     };
-    let client = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     let commands = mux.connection_stats().commands();
     writer.kind.registered(commands, crate::diagnostics::ClientKind::WebSocket);
     if admission == CredentialMatch::Person {
-        mux.control_clients.mark_person(client);
+        mux.control_clients().mark_person(client);
     }
     let mut hello = client_hello::HelloGate::new(ClientTransport::WebSocket);
     // A page-bound credential admits its page only: the page's raw commands and its
@@ -485,7 +485,7 @@ fn handle_websocket_connection_with_permit(
         }
     }
     let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
-    mux.control_clients.git_lane.abandon(client);
+    mux.control_clients().git_lane.abandon(client);
     disconnect_client(&mux, client, false);
     let _ = writer_thread.join();
     let _ = websocket.close(None);

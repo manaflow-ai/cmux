@@ -143,6 +143,13 @@ public final class MemoryPressureReporter: Sendable {
     private let limiter: Mutex<MemoryPressureRateLimiter>
     private let highFootprintMegabytes: Int
     private let uptime: @Sendable () -> UInt64
+    #if DEBUG || CMUX_BENCH_HOOKS
+    // Lock carve-out: counted on the main actor (each level handed out), read by the debug socket. O(1) sections.
+    private let handed = Mutex(0)
+
+    /// How many levels ``follow(_:sample:)`` was handed, each with its one footprint sample (`debug.hibernation.pressure`).
+    public var levelsSampled: Int { handed.withLock { $0 } }
+    #endif
 
     public convenience init(reporter: CrashReporter,
                              limiter: MemoryPressureRateLimiter = MemoryPressureRateLimiter(),
@@ -163,6 +170,38 @@ public final class MemoryPressureReporter: Sendable {
         self.uptime = uptime
     }
 
+    /// Notes each level `events` hand it, with a footprint sample taken off the main thread (`sample`, the process tree
+    /// by default). The events hand a subscriber a level only when it changed, so a reading that repeats the level (each
+    /// re-read under lasting pressure: a New Tab's warm, a hibernation pass) starts no sample and sends no report.
+    ///
+    /// - Parameters:
+    ///   - events: The app's memory pressure events.
+    ///   - sample: Samples the footprint (off the main thread); a test passes its own.
+    /// - Returns: The registration; keep it in a stored property.
+    public func follow(_ events: MemoryPressureEvents,
+                       sample: @escaping @Sendable () -> MemoryPressureSnapshot = { MemoryPressureSnapshot.current() })
+        -> MainActorHandlerRegistration<MemoryPressureLevel> {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        // A level injected through the debug override (`debug.hibernation.pressure`) is no kernel reading: it is
+        // counted and sampled like one, and never sent as a report.
+        let injection = events.debugOverride
+        return events.observe { [weak self, weak injection] level in
+            guard let self else { return }
+            handed.withLock { $0 += 1 }
+            let reports = injection?.injected == nil
+            Task.detached(priority: .utility) {
+                let snapshot = sample()
+                if reports { self.note(level: level, snapshot: snapshot) }
+            }
+        }
+        #else
+        events.observe { [weak self] level in
+            guard let self else { return }
+            Task.detached(priority: .utility) { self.note(level: level, snapshot: sample()) }
+        }
+        #endif
+    }
+
     /// Reports a kernel pressure transition with its contemporaneous sample.
     @discardableResult
     public func note(level: MemoryPressureLevel, snapshot: MemoryPressureSnapshot) -> Bool {
@@ -173,15 +212,6 @@ public final class MemoryPressureReporter: Sendable {
         }
         if level == .normal, snapshot.footprintMegabytes < highFootprintMegabytes { return false }
         return send(MemoryPressureReport(kind: kind, footprintMegabytes: snapshot.footprintMegabytes,
-                                         topOwners: snapshot.topOwners, uptimeNanos: snapshot.uptimeNanos))
-    }
-
-    /// Reports a high-footprint sample even when the kernel has not changed
-    /// pressure level.
-    @discardableResult
-    public func noteFootprint(_ snapshot: MemoryPressureSnapshot) -> Bool {
-        guard snapshot.footprintMegabytes >= highFootprintMegabytes else { return false }
-        return send(MemoryPressureReport(kind: .highFootprint, footprintMegabytes: snapshot.footprintMegabytes,
                                          topOwners: snapshot.topOwners, uptimeNanos: snapshot.uptimeNanos))
     }
 

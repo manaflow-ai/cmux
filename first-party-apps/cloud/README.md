@@ -37,6 +37,7 @@ Fragment names are `cloud.<noun>.<verb>`; the full name is `cmux.cloud.<noun>.<v
 | `cloud.machine.watch` | read | never | `machine watch` (hidden) | none | answers `{revision}`; the stream is the `cloud.machine.watch` events (below) |
 | `cloud.machine.get` | read | default | `machine get` | `cloud.machine.get` | `cloud.machine.not_found` removes it here too |
 | `cloud.machine.create` | mutation, mutate-own | never | `machine create` (hidden) | `cloud.machine.create` | key required; retry an unknown outcome with the same key; a same-key retry returns the same machine; origin `user` only, gesture required |
+| `cloud.machine.place` | mutation, money | never | `machine place` (hidden) | `cloud.machine.place` | create's params plus `purpose` (chat, move, session) and `folder`; the server decides the machine (warm spare, fresh VM or reuse); answers as create; origin `user` only, gesture required |
 | `cloud.machine.rename` | mutation, mutate-shared | default | `machine rename` | `cloud.machine.rename` | key required; retry an unknown outcome with the same key |
 | `cloud.machine.start` | mutation, mutate-shared | default | `machine start` | `cloud.machine.start` | aliases `cloud.machine.resume`, `vm.start`, `vm.resume` |
 | `cloud.machine.pause` | mutation, mutate-shared | opt_in | `machine pause` | `cloud.machine.pause` | |
@@ -54,6 +55,7 @@ Fragment names are `cloud.<noun>.<verb>`; the full name is `cmux.cloud.<noun>.<v
 | `cloud.snapshot.delete` | mutation, destructive | never | `snapshot delete` (hidden) | `cloud.snapshot.delete {snapshot}` | origin `user` only, gesture required |
 | `cloud.plan.get` | read | default | `plan get` | `cloud.plan.get` | limits and usage in one record; no plan logic in cmux |
 | `cloud.allotment.get` | read | default | `allotment get` | `cloud.allotment.get` | the team's allotment and the scheduler's proposal, as the platform computed them (Settings Compute card) |
+| `cloud.allotment.set` | mutation, money | never | `allotment set` (hidden) | `cloud.allotment.set {person_hold_seconds}` | only the team's hold for its people (300, 900, 1800, or null to clear); the keys that move the monthly commit are refused here; origin `user` only, gesture required |
 | `cloud.usage.current` | read | default | `usage current` | `cloud.usage.current` | this month's usage and its price from the billing owner, and whether a card is on file; the server prices nothing |
 | `cloud.billing.checkout` | mutation, mutate-own | never | `billing checkout` (hidden) | `cloud.billing.checkout` | an https URL the host opens; origin `user` only, gesture required |
 | `cloud.migration.status` | read | default | `migration status` | `cloud.migration.status` | |

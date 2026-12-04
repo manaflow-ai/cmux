@@ -4,13 +4,24 @@
 // preloads) does not parse them. The wrappers take the screens' own props; a screen that has not
 // loaded yet draws nothing for the few milliseconds the local file takes. The stylesheets are
 // part of pane.css whichever way the code loads.
+//
+// History, Context and Harnesses take the pane body's slot above the composer (`flex: 1`). While
+// their chunk loads, the slot is held by an empty box of the screen's own class, so the composer
+// sits where the loaded screen leaves it: with no box there it drew at the top of the pane and
+// dropped 406 px when the screen arrived (gallery health agent-pane.history#chats, shift 0.53).
 import { lazy, Suspense, type ComponentProps } from "react";
+
 import type { BackgroundTasksPanel as BackgroundTasksPanelScreen } from "./backgroundTasks/BackgroundTasksPanel";
 import type { ContextScreen as ContextScreenScreen } from "./context/ContextScreen";
 import type { HarnessesScreen as HarnessesScreenScreen } from "./harnesses/HarnessesScreen";
 import type { Inspector as InspectorScreen } from "./Inspector";
 import type { HistoryScreen as HistoryScreenScreen } from "./newtab/HistoryScreen";
 import type { SandboxRunView as SandboxRunViewScreen } from "./SandboxRunView";
+
+/// The slot a body screen fills, held empty until its chunk arrives.
+function BodySlot({ className }: { className: string }) {
+  return <div className={className} aria-hidden="true" />;
+}
 
 const BackgroundTasksPanelLoaded = lazy(() =>
   import("./backgroundTasks/BackgroundTasksPanel").then((module) => ({ default: module.BackgroundTasksPanel })),
@@ -39,7 +50,7 @@ export function BackgroundTasksPanel(props: ComponentProps<typeof BackgroundTask
 
 export function ContextScreen(props: ComponentProps<typeof ContextScreenScreen>) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<BodySlot className="acpmux-context-screen" />}>
       <ContextScreenLoaded {...props} />
     </Suspense>
   );
@@ -47,7 +58,7 @@ export function ContextScreen(props: ComponentProps<typeof ContextScreenScreen>)
 
 export function HarnessesScreen(props: ComponentProps<typeof HarnessesScreenScreen>) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<BodySlot className="acpmux-harnesses" />}>
       <HarnessesScreenLoaded {...props} />
     </Suspense>
   );
@@ -63,7 +74,7 @@ export function Inspector(props: ComponentProps<typeof InspectorScreen>) {
 
 export function HistoryScreen(props: ComponentProps<typeof HistoryScreenScreen>) {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<BodySlot className="nt-history" />}>
       <HistoryScreenLoaded {...props} />
     </Suspense>
   );

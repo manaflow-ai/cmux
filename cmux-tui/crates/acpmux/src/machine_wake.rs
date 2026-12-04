@@ -67,11 +67,7 @@ pub async fn wake(config: &MachineWakeConfig, summary: &Value) -> Result<bool> {
     if config.base_url.is_empty() {
         return Err(anyhow!("machine wake is enabled without baseUrl"));
     }
-    let url = format!(
-        "{}/v1/machines/leases/{}/wake",
-        config.base_url.trim_end_matches('/'),
-        path_segment(&lease)
-    );
+    let url = wake_url(config, &lease);
     let client =
         crate::happy_dial::http_client().default_headers(cmux_build_space::headers()?).build()?;
     let mut request = client.post(url);
@@ -83,6 +79,17 @@ pub async fn wake(config: &MachineWakeConfig, summary: &Value) -> Result<bool> {
         return Err(anyhow!("machine wake returned {}", response.status()));
     }
     Ok(true)
+}
+
+/// The wake endpoint for `lease` under `machineWake.baseUrl`.
+fn wake_url(config: &MachineWakeConfig, lease: &str) -> String {
+    // The person named this host (machineWake.baseUrl); a redirect off it is still checked.
+    cmux_egress::allow_named(&config.base_url);
+    format!(
+        "{}/v1/machines/leases/{}/wake",
+        config.base_url.trim_end_matches('/'),
+        path_segment(lease)
+    )
 }
 
 /// One `peerWake` run (`Peer::wake` runs it once per wake window, on a blocking thread):
@@ -107,21 +114,6 @@ pub(crate) fn run_peer_wake(argv: &[String], limit: std::time::Duration) -> Resu
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn finds_paused_lease_in_host_record_or_tags() {
-        assert_eq!(
-            paused_lease(&json!({"host": {"lease": {"leaseId": "l1", "state": "paused"}}})),
-            Some("l1".into())
-        );
-        assert_eq!(
-            paused_lease(&json!({"host": {"lease": "l2", "state": "paused"}})),
-            Some("l2".into())
-        );
-        assert_eq!(paused_lease(&json!({"tags": {"lease": "l3"}, "status": "idle"})), None);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "machine_wake_tests.rs"]
+mod tests;

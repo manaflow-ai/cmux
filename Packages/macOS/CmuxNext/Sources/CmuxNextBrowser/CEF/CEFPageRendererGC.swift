@@ -28,6 +28,13 @@ import Foundation
 /// The quiet check collects twice. One collection left the renderer at 655 MB resident on the same bench, and a
 /// second `HeapProfiler.collectGarbage` right after took it to 543 MB: the first frees the JavaScript wrappers,
 /// and the DOM they kept goes with the next. The second costs the same small pause, once per quiet period.
+///
+/// A hide schedules the same quiet check (``pageHidden()``). Pages that only hide and never close leave garbage
+/// too, and no close ever collected it: Mac infinite-tabs at c0a6c29c (255 workspaces, no chat closed, so
+/// `page_gc` empty) ended with the chat renderer's two hidden pages at 125.7 MB of V8 heap used. One
+/// `HeapProfiler.collectGarbage` took that to 43.2 MB, the renderer's footprint from 216.6 to 166.3 MB and its
+/// resident size from 513 to 427 MB. The memory-pressure notice of the same hide (`CEFHiddenPageTrim`) gave back
+/// nothing there: it runs in the browser process only.
 @MainActor
 final class CEFPageRendererGC {
     static let delay: Duration = .seconds(10)
@@ -62,6 +69,8 @@ final class CEFPageRendererGC {
     /// What the collector did, for `debug.cef_pages` (a bench reads why a renderer was or was not collected).
     private(set) var stats: [String: Int] = [:]
     private func count(_ key: String, _ value: Int? = nil) { stats[key] = value ?? (stats[key, default: 0] + 1) }
+    /// Runs at the end of every check (the App's chat renderer recycle, `CEFChatRendererRecycle`).
+    var checked: (@MainActor () async -> Void)?
 
     init(pages: @escaping @MainActor () -> [Page],
          heapUsed: @escaping @MainActor (Int32) async -> Int?,
@@ -75,6 +84,12 @@ final class CEFPageRendererGC {
     func pageClosed() {
         count("closes")
         timer.scheduleIfIdle(after: Self.delay) { @MainActor [weak self] in await self?.check() }
+        scheduleQuietCheck()
+    }
+
+    /// A cmux page hid: its renderer gets the quiet check ``quietDelay`` after the newest hide or close.
+    func pageHidden() {
+        count("hides")
         scheduleQuietCheck()
     }
 
@@ -112,6 +127,7 @@ final class CEFPageRendererGC {
             }
             if let after = await heapUsed(target.browser) { live[target.renderer] = after; count("last_live_mb", after >> 20) }
         }
+        await checked?()
     }
 
     /// The used heap at which a renderer is collected: twice what was live after its last collection, and at
@@ -139,6 +155,14 @@ final class CEFPageRendererGC {
     }
 
     static func isCmuxPage(_ url: URL?) -> Bool { url?.scheme == "cmux-page" }
+
+    /// The used heap of the renderer behind `browser` in `runtime` (`heapUsed`): one `Runtime.getHeapUsage` call, its
+    /// reply decoded off the main actor (``usedSize(_:)``).
+    static func heapUsed(of browser: Int32, in runtime: CEFRuntime?) async -> Int? {
+        guard let tab = runtime?.tabsByBrowser[browser],
+              let reply = try? await tab.devTools(method: "Runtime.getHeapUsage", params: [:]) else { return nil }
+        return await usedSize(reply)
+    }
 
     /// `usedSize` of a `Runtime.getHeapUsage` result, decoded off the main actor.
     @concurrent nonisolated static func usedSize(_ json: String) async -> Int? {

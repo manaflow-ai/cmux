@@ -62,7 +62,7 @@ export function ArtifactsPage({ store, strings }: { store: ArtifactsStore; strin
       </aside>
       <section className="artifacts-main">
         <header className="artifacts-header">
-          <span className="artifacts-path">{snapshot.selected ?? t("artifacts.file.choose")}</span>
+          <span className="artifacts-path selectable">{snapshot.selected ?? t("artifacts.file.choose")}</span>
         </header>
         <Preview snapshot={snapshot} store={store} strings={strings} />
         <History snapshot={snapshot} store={store} strings={strings} />
@@ -233,7 +233,7 @@ function retriable(failure: ArtifactsFailure | undefined): failure is ArtifactsF
   return !!failure && failure.code !== SIGNED_OUT && failure.code !== "cmux.artifacts.not_found";
 }
 
-function FileBody({ file, strings }: { file: ArtifactFile; strings: Strings }) {
+export function FileBody({ file, strings }: { file: ArtifactFile; strings: Strings }) {
   if (file.tooLarge) return <p className="artifacts-message artifacts-muted">{strings.t("artifacts.file.tooLarge")}</p>;
   const text = textOf(file);
   if (text === undefined)
@@ -250,7 +250,7 @@ function FileBody({ file, strings }: { file: ArtifactFile; strings: Strings }) {
         referrerPolicy="no-referrer"
       />
     );
-  return <pre className="artifacts-preview artifacts-text">{text}</pre>;
+  return <pre className="artifacts-preview artifacts-text selectable">{text}</pre>;
 }
 
 function isHtml(file: ArtifactFile): boolean {

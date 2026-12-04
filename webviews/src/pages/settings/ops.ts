@@ -1,13 +1,9 @@
-// The Settings page's contract: the `cmux.settings/1` pane-protocol ops (plans/cmux-next/
-// settings-react.md, pane-protocol.md "Pages"). The daemon's config owner serves the data ops;
-// until the pane-protocol router reaches the daemon, the app's page bridge relays each one to
-// the daemon's v2 `settings.<verb>` operation unchanged (it moves `idempotency_key` into the v2
-// envelope, stamps origin `user`, and prefixes every v2 error code with `cmux.`:
-// `settings.managed` -> `cmux.settings.managed`, `revision.conflict` -> `cmux.revision.conflict`).
-// The native ops are served by the app (live preview, sound) or are catalog actions.
-//
-// These types are hand-written until the op set is declared with the cmux-pane-protocol
-// schemars macro; then they come from the generated client.
+// Settings page contract: `cmux.settings/1` pane-protocol ops (plans/cmux-next/settings-react.md,
+// pane-protocol.md "Pages"). Until the router reaches the daemon, the app's page bridge relays
+// data ops to the daemon's v2 `settings.<verb>`: it moves `idempotency_key` into the v2 envelope,
+// stamps origin `user`, and prefixes error codes with `cmux.` (`settings.managed` ->
+// `cmux.settings.managed`). Native ops (live preview, sound) are served by the app.
+// Hand-written until the cmux-pane-protocol schemars macro generates the client.
 
 import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
@@ -15,7 +11,7 @@ import type { WorktreeRecipe } from "../../worktreeRecipe";
 import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
-/** A museum search result (cmux.settings.art.search); its thumbnail is at `museum/<key>`. */
+/** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
 export type MuseumArtResult = {
   key: string;
   title: string;
@@ -25,21 +21,21 @@ export type MuseumArtResult = {
   page: string;
 };
 
-/** A workspace's own background: its name and value (null follows appearance.background). */
+/** A workspace's own background (null follows appearance.background). */
 export type WorkspaceBackground = { workspace: string; title: string; value: string | null; opacity?: number | null };
 
 export type ManagedInfo = { source: string; reason: string; team?: string | null };
 
-/** One `cmux.settings.list` row: the schema row plus what applies now. */
+/** One `cmux.settings.list` row: schema row plus what applies now. */
 export type ListRow = {
   key: string;
-  /** Raw user preference, null when unset; distinguishes an explicit default from absence. */
+  /** Raw user preference; null when unset, so an explicit default differs from absence. */
   stored?: unknown;
   value: unknown;
   default: unknown;
   customized: boolean;
   managed: ManagedInfo | null;
-  /** Chat roots retain refused entries and administrator provenance for the list editor. */
+  /** Keeps refused entries and administrator provenance for the list editor. */
   folders?: Array<{ path: string; managed: boolean; reason: string | null }>;
   user_roots?: string[];
 };
@@ -48,14 +44,14 @@ export type Diagnostic = { path: string | string[]; message: string; kind?: stri
 
 /**
  * A note at a row, not a problem (#44894): where its value comes from or why it does not draw.
- * `setByThemeFile` and `overThemeFile` name the theme file (`themes/<name>.json`); `plainBackgrounds`
- * marks the window background rows while Plain Backgrounds is on.
+ * `setByThemeFile`/`overThemeFile` name `themes/<name>.json`; `plainBackgrounds` marks window
+ * background rows while Plain Backgrounds is on.
  */
 export type RowNoteData = { path: string; kind: string; file?: string };
 
-/** `recent_fonts`: font families written lately to any font setting, newest first (RecentFonts.swift).
- * `ui_font_families`: every installed family, proportional ones too, for the App Font row
- * (`domain:ui_font_family`); `font_families` holds the fixed-pitch ones. */
+/** `recent_fonts`: families written lately to any font setting, newest first (RecentFonts.swift).
+ * `ui_font_families`: all installed families for the App Font row (`domain:ui_font_family`);
+ * `font_families` holds only fixed-pitch ones. */
 export type Domains = {
   themes: string[];
   font_families: string[];
@@ -64,7 +60,7 @@ export type Domains = {
   recent_fonts: string[];
 };
 
-/** Published value domains; `null` for a domain the app never published. */
+/** Published value domains; `null` when the app never published one. */
 export type PublishedDomains = { [K in keyof Domains]: string[] | null };
 
 export type SnapshotResult = {
@@ -78,7 +74,7 @@ export type SnapshotResult = {
   domains?: Partial<PublishedDomains> | null;
 };
 
-/** One Ghostty config key, keybind action or unreadable line cmux does not apply (R92). */
+/** A Ghostty config key, keybind action or unreadable line cmux does not apply (R92). */
 export type GhosttyDiagnostic = {
   kind: "key" | "keybind-action" | "invalid";
   name: string;
@@ -88,9 +84,8 @@ export type GhosttyDiagnostic = {
   replacement: string | null;
 };
 
-/** A color the Ghostty config sets itself, which no theme changes (Ghostty applies the config over the theme). */
+/** A color the Ghostty config sets itself; no theme changes it (config applies over theme). */
 export type ThemeOverride = {
-  /** The Ghostty key: `background`, `foreground`, `palette`, … */
   key: string;
   /** The file, with `~` for home. */
   file: string;
@@ -98,29 +93,26 @@ export type ThemeOverride = {
   line: number;
 };
 
-/** One space or machine row (`cmux.settings.host.lists`). */
-/** `icon` is the row's wire icon (a space's; a machine's symbol): an emoji, a symbol or a stored asset. */
+/** One space or machine row (`cmux.settings.host.lists`). `icon` is the wire icon: emoji, symbol or stored asset. */
 export type HostListRow = {
   id: string;
   title: string;
   subtitle: string | null;
   icon?: string | null;
   active: boolean;
-  /** A machine's color now (`#RRGGBB`: the person's pick, else the automatic one). */
+  /** A machine's current color (`#RRGGBB`: the person's pick, else automatic). */
   color?: string;
-  /** The key a machine's pick is under in `appearance.machineColors` (its name, trimmed and lowercased). */
+  /** Key of a machine's pick in `appearance.machineColors` (name, trimmed, lowercased). */
   color_key?: string;
   /**
-   * A Cloud machine the Cloud API says the signed-in caller owns: its "Dedicated agent machine" switch
-   * (acpmux vmHost), once the machine answered. Absent on every other machine (team VMs, personal and
-   * SSH machines never have it). `busy`: a set is
-   * running or the machine is not reachable now; the switch is disabled.
+   * A Cloud machine the signed-in caller owns: its "Dedicated agent machine" switch (acpmux vmHost),
+   * once the machine answered. Absent on other machines. `busy`: a set is running or the machine
+   * is unreachable; the switch is disabled.
    */
   vm_host?: { on: boolean; busy: boolean; error: string | null };
   /**
-   * A Remote machine's AutoCloud enrollment (`_acpmux/autocloud_enroll` there), as the machine's own acpmux
-   * reports it (`_acpmux/peers` health `autoCloud`). Read-only: only the owner's own client enrolls it.
-   * Absent until the machine answered, and on a machine too old to say.
+   * A Remote machine's AutoCloud enrollment (`_acpmux/autocloud_enroll`) as its acpmux reports it
+   * (`_acpmux/peers` health `autoCloud`). Read-only; absent until it answered or if too old.
    */
   autocloud?: MachineAutoCloud;
 };
@@ -131,11 +123,11 @@ export type MachineAutoCloud = {
   on: boolean;
   /** The machine's AutoCloud report could not be read. */
   error: string | null;
-  /** Taking AutoCloud work now: enrolled, owner idle, within its hours. */
+  /** Taking AutoCloud work now: enrolled, owner idle, within hours. */
   accepting?: boolean;
   /** The owner is idle on it now (host-presence). */
   owner_idle?: boolean;
-  /** Who may use it: team ids (empty: the owner's own work only), harnesses (empty: any), local hours. */
+  /** Who may use it: team ids (empty: owner only), harnesses (empty: any), local hours. */
   policy?: {
     teams: string[];
     agents: string[];
@@ -164,28 +156,26 @@ export type DeviceRow = {
   /** connected, offline, pending or error. */
   state: string;
   removable: boolean;
-  /** A paired client machine's Full-access setting; absent on a row without one. */
+  /** A paired client machine's Full-access setting; absent without one. */
   full_access?: boolean;
   /** What turning Full access on allows, beside the switch. */
   full_access_help?: string;
 };
 
-/** One entry of a menu's tree: a row key, `-` for a separator, or a submenu with its rows (the
- * app's `folder:<name>`, or the person's `group:<id>` with a title). */
+/** A menu tree entry: a row key, `-` separator, or submenu (app's `folder:<name>`, or the person's `group:<id>` with title). */
 export type MenuNode = string | { key: string; title?: string; items: MenuNode[] };
 
-/** A right-click menu's arrangement (Swift `ContextMenuLayout`): the whole menu as a tree, and
- * the rows it hides (kept in place). */
+/** A right-click menu's arrangement (Swift `ContextMenuLayout`): the tree plus hidden rows (kept in place). */
 export type MenuLayout = { items: MenuNode[]; hidden: string[] };
 
-/** One row a menu's arrangement can place: an action, a submenu, or a folder (`folder:<name>`). */
+/** A row a menu can place: action, submenu, or folder (`folder:<name>`). */
 export type MenuRow = {
   key: string;
   title: string;
   kind: "item" | "submenu" | "folder";
-  /** An SF Symbol the page shows from `cmux-page://cmux.settings/symbol/<name>`; null for none. */
+  /** SF Symbol shown from `cmux-page://cmux.settings/symbol/<name>`; null for none. */
   symbol: string | null;
-  /** The folder key the app generates the row in; null for the top level. */
+  /** Folder key the app generates the row in; null for top level. */
   home: string | null;
 };
 
@@ -193,7 +183,7 @@ export type MenuRow = {
 export type ContextMenuState = {
   id: string;
   title: string;
-  /** workspace, tabs, terminal, browser or other: where the list groups it. */
+  /** workspace, tabs, terminal, browser or other: the list's grouping. */
   area: string;
   customized: boolean;
   rows: MenuRow[];
@@ -203,10 +193,10 @@ export type ContextMenuState = {
   layout: MenuLayout;
 };
 
-/** Settings > Menus as the app serves it (`context_menus` in the host lists). */
+/** Settings > Menus as the app serves it (`context_menus` in host lists). */
 export type ContextMenusHostState = { show_customize_item: boolean; menus: ContextMenuState[] };
 
-/** Settings > Devices as the app serves it (`devices` in the host lists), every text localized. */
+/** Settings > Devices as the app serves it (`devices` in host lists), all text localized. */
 export type DevicesHostState = {
   title: string;
   help: string;
@@ -222,81 +212,81 @@ export type DevicesHostState = {
   activity: Array<{ time: string; what: string; subject: string }>;
 };
 
-/** A consent this joined Mac keeps (acpmux's machine consent): `signedInMachines` lets the person's other Macs signed in to this account open workspaces here. */
+/** A consent this joined Mac keeps (acpmux machine consent); `signedInMachines` lets the person's other signed-in Macs open workspaces here. */
 export type JoinConsentSurface = "screen" | "control" | "signedInMachines";
 
-/** This Mac joined to a team with the one-line join: its consent switches, all off until the person turns them on. */
+/** This Mac joined to a team via the one-line join: consent switches, all off until turned on. */
 export type DevicesJoinState = {
   title: string;
   /** "Joined to <team> as <name>". */
   joined: string;
   help: string;
   error: string | null;
-  /** A consent write is in flight: the switches are disabled until it ends. */
+  /** A consent write is in flight; switches disabled until it ends. */
   busy: boolean;
-  /** acpmux's record is known: without it the switches are disabled (an off nobody confirmed). */
+  /** acpmux's record is known; otherwise switches are disabled (an unconfirmed off). */
   known: boolean;
-  /** The label of the action that turns every switch off while the record is unknown; null while it is known. */
+  /** Label of the action that turns every switch off while the record is unknown; null when known. */
   revoke_all: string | null;
-  /** Each switch; `keywords` are what Settings search also finds it by (the page's language and English). */
+  /** Each switch; `keywords` are extra Settings search terms (page language and English). */
   switches: Array<{ surface: JoinConsentSurface; title: string; help: string; keywords?: string[]; on: boolean }>;
 };
 
-/** The lists the host shows beside the schema rows; `rooms` is null when spaces are unsupported. */
+/** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
 export type HostLists = {
-  /** Existing Debug preference, forwarded unchanged for the normal picker placement fallback. */
+  /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
-  /** The app is a DEV build: the Development category shows (Settings > Development). */
+  /** App is a DEV build: shows the Development category. */
   dev_build?: boolean;
   rooms: HostListRow[] | null;
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
   /**
-   * Theme levels of the active window (`room`, `workspace`, `terminal`) and each one's theme: a
-   * level with a theme overrides appearance.theme there (the page shows it inline, P4).
-   * `config` is the Ghostty config's own theme colors (unnamed), sent while appearance.theme
-   * is unset: the preview of "Use Ghostty Config". The app theme is the key appearance.appTheme.
+   * Theme levels of the active window (`room`, `workspace`, `terminal`) with each theme; a level's
+   * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
+   * sent while appearance.theme is unset (preview of "Use Ghostty Config"). App theme is
+   * appearance.appTheme.
    */
   theme?: {
     levels: string[];
     current: Record<string, string | null>;
     config?: GhosttyTheme | null;
-    /** The Mac's own light or dark (the side of a light/dark pair the terminals use). The page's
-     * prefers-color-scheme is its window's, which a light or dark App Theme sets. */
+    /** The Mac's own light/dark (side of a pair terminals use). The page's prefers-color-scheme
+     * is its window's, set by a light or dark App Theme. */
     system_scheme?: "light" | "dark";
   };
   terminal?: { ghostty_config: string; shell_integration: string | null };
-  /** R92: the Ghostty lines cmux does not apply (the socket's `ghostty.diagnostics` list). */
+  /** R92: Ghostty lines cmux does not apply (socket `ghostty.diagnostics`). */
   ghostty_diagnostics?: GhosttyDiagnostic[] | null;
-  /** The Theme section's notice: colors the Ghostty config sets itself, which no theme changes. */
+  /** Theme section notice: colors the Ghostty config sets itself, which no theme changes. */
   theme_overrides?: ThemeOverride[];
   settings_file?: string | null;
-  /** Computer Use Setup (Agents): the helper's grants; null while unknown (off, starting). */
+  /** Computer Use Setup (Agents): helper grants; null while unknown. */
   computer_use?: ComputerUseState | null;
-  /** Settings > Mobile: the iPhone host's status, space and connected phones; every text localized by the host. */
+  /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
-  /** Settings > Server: each server's status, version line, Restart Recommended, socket and tailnet address; every text localized by the host. */
+  /** Settings > Server: per-server status, version, Restart Recommended, socket, tailnet address; host-localized. */
   server?: ServerHostState | null;
-  /** Settings > Devices (plans/cmux-next/add-device-DESIGN.md): every device, its texts localized by the app. */
+  /** Settings > Devices (plans/cmux-next/add-device-DESIGN.md): every device, app-localized text. */
   devices?: DevicesHostState | null;
   /** Settings > Devices: this joined Mac's Screen sharing and Control consent (labs.machineJoin); null unless joined. */
   devices_join?: DevicesJoinState | null;
-  /** Settings › Import: the import suggestion cards, every text localized by the host (ui/ImportCards.tsx parses it). */
+  /** Settings › Import suggestion cards, host-localized (ui/ImportCards.tsx parses it). */
   import_suggestions?: unknown;
-  /** Updates > Web UI: the web UI served between app updates; null unless the bundle takes them (NIGHTLY). */
+  /** Updates > Web UI: web UI served between app updates; null unless the bundle takes them (NIGHTLY). */
   web_updates?: WebUpdatesState | null;
-  /** Updates > App Update: the app update's status, a download's progress and the buttons; every text localized by the host. */
+  /** Updates > App Update: status, download progress, buttons; host-localized. */
   app_update?: AppUpdateState | null;
-  /** Settings > Chief > Voice input: the Debug toggle home.voiceInput; null where it does not exist (Release). */
+  /** Settings > Chief > Voice input: Debug toggle home.voiceInput; null in Release. */
   voice_input?: { on: boolean } | null;
-  /** Settings > Menus: every right-click menu's rows and the person's arrangement of it. */
+  /** Settings > Menus: each right-click menu's rows and the person's arrangement. */
   context_menus?: ContextMenusHostState;
   /**
-   * Wallpaper choices; thumbnails at `backdrop/<id>` on the page's own origin. Each carries its
-   * picker collection (`darkArt`, `museumIcons`, `calm`, `dore`, `yours`, `apple`, `video`) and
-   * its localized title. `video: true` marks a moving wallpaper; a macOS still (`apple`) says
-   * whether macOS has downloaded the full picture.
+   * Wallpaper choices; thumbnails at `backdrop/<id>` on the page's origin. Each has a picker
+   * collection (`darkArt`, `museumIcons`, `calm`, `dore`, `yours`, `apple`, `video`) and localized
+   * title. `video: true` is a moving wallpaper; a macOS still (`apple`) says whether macOS
+   * downloaded the full picture.
    */
   backdrops?: Array<{
     id: string;
@@ -305,15 +295,16 @@ export type HostLists = {
     collection?: string;
     collection_title?: string;
     video?: boolean;
+    live?: boolean;
     downloaded?: boolean;
-    /** A macOS dynamic wallpaper (frames by sun position or clock): Switch Automatically's Sun. */
+    /** macOS dynamic wallpaper (frames by sun or clock): Switch Automatically's Sun. */
     dynamic?: boolean;
   }>;
-  /** Where an unset number row's slider sits when the app resolves it (the theme's window opacity). */
+  /** Slider position of an unset number row when the app resolves it (theme window opacity). */
   derived?: Record<string, number>;
 };
 
-/** Settings > Server (plans/cmux-next/server-updates-DESIGN.md section 10): one row per server the app heard from. */
+/** Settings > Server (plans/cmux-next/server-updates-DESIGN.md section 10): one row per server heard from. */
 export type ServerHostState = {
   title: string;
   /** Shown while `servers` is empty. */
@@ -334,7 +325,7 @@ export type ServerHostState = {
     status: string;
     /** "Version 0.67.0 · Build abc1234 · Protocol 12". */
     version_line: string;
-    /** Present when a restart would turn on new features; the button opens the host's confirm. */
+    /** Present when a restart would enable new features; button opens the host's confirm. */
     restart: { title: string; help: string; button: string } | null;
     /** This Mac's control socket (the local server only). */
     socket: string | null;
@@ -344,35 +335,34 @@ export type ServerHostState = {
 };
 
 /**
- * The Mobile page's iPhone card: the iPhone host the app runs while the schema row
- * `mobile.allowIPhoneConnections` is on and an account is signed in. Every text is localized by
- * the host.
+ * Mobile page's iPhone card: the iPhone host the app runs while `mobile.allowIPhoneConnections`
+ * is on and an account is signed in. Text host-localized.
  */
 export type IPhoneHostState = {
   title: string;
   allowed: boolean;
   status_title: string;
   status: string;
-  /** The Sign In button's title while the status says to sign in; null (or absent from an older host) otherwise. */
+  /** Sign In button title while status says to sign in; null/absent otherwise. */
   sign_in?: string | null;
   /** With `sign_in`: what it signs in to ("Signs in to cmux.com"), the line under the button. */
   sign_in_backend?: string | null;
   /** `off`, `unavailable`, `connecting`, `online` or `waiting`. */
   phase: string;
   account_title: string;
-  /** "Registered as <email>": the account phones must sign in with; null while signed out. */
+  /** "Registered as <email>": account phones must sign in with; null when signed out. */
   account: string | null;
   space_title: string;
-  /** The team the Mac is listed in (or the personal space); null while signed out. */
+  /** Team the Mac is listed in (or personal space); null when signed out. */
   space: string | null;
   how_title: string;
   how: string;
   phones_title: string;
   phones_empty: string;
   /**
-   * The account's phones (with their live link when connected), then live links of phones the list
-   * does not have yet. `transport` (`webrtc`, `wireguard`) and `path` (`direct`, `relay`, `turn`)
-   * are read-only facts of a live link; only a `removable` row has Remove.
+   * The account's phones (with live link if connected), then live links of phones not in the list.
+   * `transport` (`webrtc`, `wireguard`) and `path` (`direct`, `relay`, `turn`) are read-only;
+   * only a `removable` row has Remove.
    */
   phones: Array<{
     id: string;
@@ -383,18 +373,18 @@ export type IPhoneHostState = {
     transport: string | null;
     path: string | null;
   }>;
-  /** Why the list could not load or a removal failed; null when it worked. */
+  /** Why the list failed to load or a removal failed; null on success. */
   phones_error: string | null;
   remove_title: string;
   remove_help: string;
-  /** With phase `removed` (the owner removed this Mac): the button that allows connections again. */
+  /** With phase `removed` (owner removed this Mac): button that allows connections again. */
   allow_again_title?: string;
-  /** Phones asking to pair, oldest first; Allow and Don't Allow are the person's own gesture. */
+  /** Phones asking to pair, oldest first; Allow/Don't Allow are the person's own gesture. */
   pending_title?: string;
   pending?: Array<{ id: string; title: string; subtitle: string }>;
   pair_allow_title?: string;
   pair_deny_title?: string;
-  /** "Blocked requests: N" after a Don't Allow quieted prompts (or too many asked); null when none. */
+  /** "Blocked requests: N" after Don't Allow quieted prompts (or too many asked); null when none. */
   blocked?: string | null;
   blocked_help?: string;
 };
@@ -410,10 +400,9 @@ export type ComputerUsePhase =
   | "version_mismatch";
 
 /**
- * Updates > App Update (the app's UpdaterService): what the update does now, whether or not the
- * person asked (a background download and its failure show here; the sidebar shows only the staged
- * update's Restart to Update). `progress` is 0...1, null while unmeasured, absent with no bar.
- * Every text is the host's.
+ * Updates > App Update (UpdaterService): what the update does now, asked or not (background
+ * download and failure show here; the sidebar shows only the staged update's Restart to Update).
+ * `progress` is 0...1, null while unmeasured, absent with no bar. Text is the host's.
  */
 export type AppUpdateState = {
   title: string;
@@ -422,14 +411,27 @@ export type AppUpdateState = {
   detail: string | null;
   progress?: number | null;
   actions: { id: AppUpdateAction; title: string; prominent: boolean }[];
-  /** Read-only lines under the status: Last Updated and Next Check, label and value the host's. */
+  /** Read-only lines under status: Last Updated and Next Check, host's label and value. */
   schedule?: { id: string; label: string; value: string }[];
+  /** "What's in this build" while an update waits: PRs since the installed build, including skipped
+   * nightlies, by area (host's BuildPullRequests). No area means "Other", last; `title` and `other`
+   * are host words. Absent with none. */
+  prs?: {
+    title: string;
+    other: string;
+    groups: {
+      area?: string | null;
+      items: { pr: number; title: string; author?: string | null; url: string; build: string }[];
+    }[];
+    /** CI and tooling-only PRs, counted and not listed. */
+    internalCount: number;
+  } | null;
 };
 
 /**
  * Updates > App Update's Go Back to Previous Build (`cmux.settings.app_update.previous`, read when
- * the card shows): the newest build this Mac kept, named by number, day and commit, and why the one
- * rollback path refuses it (null: it would run). Every text is the host's; null when nothing is kept.
+ * the card shows): newest kept build by number, day and commit, and why rollback refuses it
+ * (null: it would run). Text is the host's; null when nothing is kept.
  */
 export type PreviousBuild = {
   build: string;
@@ -447,13 +449,13 @@ export type PreviousBuild = {
 /** A button of the App Update card (Swift `SettingsUpdateAction`). */
 export type AppUpdateAction = "check" | "update" | "cancel_download" | "retry" | "install";
 
-/** A web update the app keeps: its commit and when that commit landed (unix seconds). */
+/** A kept web update: its commit and landing time (unix seconds). */
 export type WebUpdateVersion = { commit: string; committed_at: number };
 
 /**
- * Updates > Web UI (the app's WebUpdates): `served` is the update the pages serve now (null: the
- * built-in web UI), `active` the one served from the next safe point, `pending` what that safe point
- * swaps in, `refusal` why the newest update was not taken.
+ * Updates > Web UI (app's WebUpdates): `served` is what pages serve now (null: built-in), `active`
+ * what is served from the next safe point, `pending` what that point swaps in, `refusal` why the
+ * newest update was not taken.
  */
 export type WebUpdatesState = {
   channel: "every-merge" | "nightly" | "off";
@@ -466,31 +468,31 @@ export type WebUpdatesState = {
   refusal: "app_too_old" | "not_newer" | "untrusted" | "damaged" | "offline" | null;
 };
 
-/** The Computer Use card's state: the grants of the helper that runs (or would run). */
+/** Computer Use card state: grants of the helper that runs (or would run). */
 export type ComputerUseState = {
   phase: ComputerUsePhase;
   accessibility: boolean | null;
   screen_recording: boolean | null;
-  /** The helper app's name, null when this build has no signed helper. */
+  /** Helper app's name; null when this build has no signed helper. */
   helper: string | null;
   /** Legacy Computer Use is off: its helper can't verify this cmux build (not team-signed). */
   host_unverified?: boolean;
-  /** Driver "upstream" was chosen, but this build has no upstream helper: the legacy helper runs. */
+  /** Driver "upstream" chosen but no upstream helper in this build: legacy helper runs. */
   upstream_fallback?: boolean;
-  /** The engine's version line ("cmux Computer Use 1.0"), localized by the host; absent while unknown. */
+  /** Engine version line ("cmux Computer Use 1.0"), host-localized; absent while unknown. */
   engine?: string | null;
-  /** The worker process: `running` (with its pid), `starting`, `stopped` or `failed`; absent while unknown. */
+  /** Worker process: `running` (with pid), `starting`, `stopped` or `failed`; absent while unknown. */
   worker?: { state: "running" | "starting" | "stopped" | "failed"; pid?: number | null } | null;
   /** Saved per-app answers (Approved apps): "Always allow" or "Never", newest first. */
   approvals?: ComputerUseApproval[];
-  /** Apps running now, offered by the Denied Apps editor's Add menu. */
+  /** Running apps, offered by the Denied Apps editor's Add menu. */
   running_apps?: Array<{ id: string; name: string }>;
 };
 
-/** One saved Computer Use answer for an app (`computerUse.approval.*` actions change it). */
+/** A saved Computer Use answer for an app (`computerUse.approval.*` actions change it). */
 export type ComputerUseApproval = { app_id: string; name: string; decision: "always" | "never" };
 
-/** One button of the Accounts part; the host localizes every text. */
+/** A button of the Accounts part; host-localized. */
 export type AccountsButton = {
   id: string;
   title: string;
@@ -499,7 +501,7 @@ export type AccountsButton = {
   destructive: boolean;
 };
 
-/** One provider row of the Accounts part (`cmux.settings.accounts.state`). */
+/** A provider row of the Accounts part (`cmux.settings.accounts.state`). */
 export type AccountsRow = {
   provider: string;
   name: string;
@@ -508,29 +510,27 @@ export type AccountsRow = {
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
   buttons: AccountsButton[];
-  linked: Array<{ id: string; label: string; state: string; healthy: boolean; busy: boolean }>;
   note: string | null;
   outcome: { kind: "success" | "neutral" | "danger" | "attention"; text: string } | null;
-  confirm: { text: string; confirm: string; cancel: string } | null;
   paste: { title: string; body: string; placeholder: string; buttons: AccountsButton[] } | null;
 };
 
 /**
- * The account's teams, the active one marked (`active`). Every team-scoped feature follows the
- * active team; null when signed out or teamless.
+ * The account's teams, active one marked (`active`). Team-scoped features follow it; null when
+ * signed out or teamless.
  */
 export type AccountsTeams = {
   title: string;
   help: string;
   options: Array<{ id: string; name: string; active: boolean }>;
-  /** Switching is off: a managed device, or a switch being saved. */
+  /** Switching off: managed device, or a switch being saved. */
   disabled: boolean;
   note: string | null;
   error: string | null;
 };
 
 /**
- * cmux's own account row. Button ids are run as actions: `cmux.signIn`, `cmux.cancelSignIn`,
+ * cmux's own account row. Button ids run as actions: `cmux.signIn`, `cmux.cancelSignIn`,
  * `cmux.continueInBrowser`, `cmux.switchAccount`, `cmux.signOut`.
  */
 export type AccountsCmux = {
@@ -546,7 +546,7 @@ export type AccountsCmux = {
   signInBackend?: string | null;
 };
 
-/** An inline team name form (New Team, Rename Team); the field starts at `value`. */
+/** Inline team name form (New Team, Rename Team); the field starts at `value`. */
 export type AccountsTeamForm = {
   kind: "create" | "rename";
   title: string;
@@ -567,7 +567,7 @@ export type AccountsTeamDetails = {
   facts: Array<{ label: string; value: string }>;
   membersTitle: string;
   members: Array<{ id: string; name: string; detail: string | null; role: string; you: string | null }>;
-  /** Pending invitations; null unless the person is an admin. */
+  /** Pending invitations; null unless admin. */
   invitationsTitle: string | null;
   invitations: Array<{ id: string; email: string; role: string; expires: string | null }> | null;
   noInvitations: string | null;
@@ -590,7 +590,7 @@ export type AccountsTeamRow = {
 };
 
 /**
- * The account's teams with roles, the open team's details and the create, rename and delete forms.
+ * The account's teams with roles, the open team's details, and create/rename/delete forms.
  * Gestures run as `team.<gesture>`: `details`, `new`, `create` (`name`), `rename`, `saveName`
  * (`team`, `name`), `delete`, `confirmDelete`, `cancel`. Null when signed out.
  */
@@ -605,8 +605,7 @@ export type AccountsTeamList = {
   received: AccountsReceivedInvitations | null;
 };
 
-/** One invitation addressed to the person: `accept` runs `team.accept`, `decline` runs
- * `team.decline`, each with the invitation's id as `team`. */
+/** An invitation to the person: `accept`/`decline` run `team.accept`/`team.decline` with its id as `team`. */
 export type AccountsReceivedInvitation = {
   id: string;
   team: string;
@@ -616,21 +615,21 @@ export type AccountsReceivedInvitation = {
   decline: AccountsButton;
 };
 
-/** Invitations to You: the teams that invited one of the person's verified emails. */
+/** Invitations to the person's verified emails. */
 export type AccountsReceivedInvitations = {
   title: string;
   rows: AccountsReceivedInvitation[];
   error: string | null;
 };
 
-/** The Accounts part as the host draws it (texts already localized by the app). */
+/** The Accounts part as drawn by the host (texts localized by the app). */
 export type GitHubConnectionState = {
   title: string;
   detail: string;
   busy: boolean;
   connect: string;
   disconnect: string;
-  /** Reconfigure's title (absent from an older host, which has no Reconfigure). */
+  /** Reconfigure's title; absent from an older host. */
   reconfigure?: string;
   confirm: string;
   cancel: string;
@@ -642,34 +641,34 @@ export type GitHubConnectionState = {
     status: string;
     permissions: string[];
     canDisconnect: boolean;
-    /** An active connection: Reconfigure opens its installation's page on GitHub (repositories, account access). */
+    /** An active connection: Reconfigure opens its installation's GitHub page. */
     canReconfigure?: boolean;
   }>;
-  /** The Sign In button's title while nobody is signed in to cmux; null (or absent from an older host) otherwise. */
+  /** Sign In button title while signed out of cmux; null or absent otherwise. */
   signIn?: string | null;
-  /** The optional personal GitHub CLI login shown below the App connection. */
+  /** Optional personal GitHub CLI login shown below the App connection. */
   cliSignIn?: string;
   cliSignInDetail?: string;
-  /** With `signIn`: what it signs in to ("Signs in to cmux.com"), the line under the button. */
+  /** With `signIn`: the line under the button ("Signs in to cmux.com"). */
   signInBackend?: string | null;
 };
 
-/** One agent's team key as the host draws it: never the key, only whether one is set and its summary. */
+/** One agent's team key: never the key, only whether set and its summary. */
 export type TeamAgentKeyRow = {
   agent: "claude" | "codex";
   name: string;
   set: boolean;
   status: string;
-  /** Kind, last four characters (admins only) and when it changed; null when unset. */
+  /** Kind, last four characters (admins only), when changed; null when unset. */
   detail: string | null;
   error: string | null;
   notice: string | null;
 };
 
 /**
- * Settings > Accounts > Team agent keys: the active team's shared Claude and Codex keys, which the
- * team's Cloud machines use in place of members' own. Gestures: `agentKeySave` (`provider` = agent,
- * `name` = kind, `secret` = the pasted key, sent once and cleared), `agentKeyRemove` (`provider`),
+ * Settings > Accounts > Team agent keys: the active team's shared Claude and Codex keys, used by
+ * the team's Cloud machines instead of members' own. Gestures: `agentKeySave` (`provider` = agent,
+ * `name` = kind, `secret` = pasted key, sent once and cleared), `agentKeyRemove` (`provider`),
  * `agentKeyRefresh`. Admins (`canManage`) change keys; members read `note`.
  */
 export type TeamAgentKeysState = {
@@ -678,7 +677,7 @@ export type TeamAgentKeysState = {
   /** Signed out, personal team, or read-only member copy; null otherwise. */
   note: string | null;
   signIn: string | null;
-  /** With `signIn`: what it signs in to ("Signs in to cmux.com"), the line under the button. */
+  /** With `signIn`: the line under the button ("Signs in to cmux.com"). */
   signInBackend?: string | null;
   busy: boolean;
   canManage: boolean;
@@ -703,9 +702,9 @@ export type TeamAgentKeysState = {
 export type ChiefTier = "standard" | "plus" | "max";
 
 /**
- * The team's monthly Cloud allotment as the backend keeps it (Settings > Team > Compute). Micros are
- * millionths of a US dollar. Every seat includes $25 a month of pooled usage; `commit_micros` is the
- * extra pooled usage the admin commits to, in $25 steps at 20% off. Field names are the wire's.
+ * The team's monthly Cloud allotment (Settings > Team > Compute). Micros are millionths of a US
+ * dollar. Each seat includes $25/month pooled usage; `commit_micros` is extra pooled usage the
+ * admin commits to in $25 steps at 20% off. Field names are the wire's.
  */
 export interface TeamAllotment {
   commit_micros: number;
@@ -715,10 +714,14 @@ export interface TeamAllotment {
   snoozed_until: number | null;
   changed_at: number;
   changed_by: string;
+  /** Seconds a person's machine stays ready after a reply before it may pause. Absent: deployment default. */
+  person_hold_seconds?: number;
 }
 
-/** One member's Cloud use over this month and the last 14 days. `spare_micros` is warm-spare time,
- * the platform's cost, shown to the team as $0. */
+/** Hold choices for a team's people's machines, in seconds. */
+export type PersonHoldSeconds = 300 | 900 | 1800;
+
+/** One member's Cloud use this month and the last 14 days. `spare_micros` is warm-spare time, the platform's cost, shown as $0. */
 export interface MemberUse {
   member: string;
   tier: ChiefTier;
@@ -740,7 +743,7 @@ export type AllotmentReason =
   | { kind: "tier"; member: string; to: ChiefTier; costs_micros: number };
 
 /** The scheduler's proposal: `position` and the commit it would set (`to_commit_micros`).
- * `allot_micros` = included + tier credits + commit. Members are never refused by the allotment. */
+ * `allot_micros` = included + tier credits + commit. The allotment never refuses members. */
 export interface AllotmentDecision {
   allot_micros: number;
   forecast_micros: number;
@@ -752,57 +755,147 @@ export interface AllotmentDecision {
   apply: boolean;
 }
 
-/** `cmux.settings.cloud.allotment.get` and `.set`'s answer. `allotment` is null before an admin
- * ever set one. */
+/** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
+ * limit, with what is left and the bar's fraction already worked out there. */
+export interface BillingMeter {
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
+  unit: "hours" | "machines" | "gib" | "usd";
+  used: number;
+  /** null: no limit on this plan, or none reported. */
+  limit: number | null;
+  left: number | null;
+  /** 0 to 1; null with no limit. */
+  fraction: number | null;
+  state: "ok" | "near" | "over" | "no_limit";
+}
+
+/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing,
+ * the CLI's summary passed through. The page renders it and computes nothing. */
+export interface BillingSummary {
+  plan_id: string;
+  plan_name: string;
+  has_plan: boolean;
+  upgrade_plan: string | null;
+  /** Unix milliseconds. */
+  period_end_ms: number | null;
+  meters: BillingMeter[];
+  payment: { attached: boolean; brand: string | null; last4: string | null } | null;
+  test_mode: boolean;
+  /** Reads that failed: "usage", "machines". */
+  missing: string[];
+}
+
+/** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
   decision: AllotmentDecision;
   hard_cap_micros: number | null;
   as_of: number;
+  /** Member id to display name; a missing member shows by id. */
+  names?: Record<string, string>;
 }
 
 export type AllotmentPosition = AllotmentDecision["position"];
 
-/** One gesture of the Compute card: up and down apply the decision's `to_commit_micros`; hold
- * snoozes proposals 14 days. `auto` sets the mode. */
-/** No `action`: only the mode changes (the Auto switch); the commit and any snooze are kept, as the platform's
- * cloud.allotment.set does. `hold` snoozes proposals. */
-export type AllotmentSet = { action?: AllotmentPosition; auto?: boolean };
+/** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
+export type CloudPlanLimits = {
+  plan_id: string | null;
+  max_cpu?: number | null;
+  memory_options_mb?: number[];
+  locked_memory_options_mb?: number[];
+};
 
-/** Which way of paying for a model a Settings > Models connection is (cmux-tui/docs/model-connections.md). */
+/** One Compute card gesture: up/down apply the decision's `to_commit_micros`; `hold` snoozes proposals 14 days; `auto` sets the mode. */
+/** No `action`: only the mode changes (Auto switch); commit and snooze are kept, like cloud.allotment.set. */
+/** `person_hold_seconds`: the team's hold; null clears it. */
+export type AllotmentSet = {
+  action?: AllotmentPosition;
+  auto?: boolean;
+  person_hold_seconds?: PersonHoldSeconds | null;
+};
+
+/** How a Settings > Models connection pays for a model (cmux-tui/docs/model-connections.md). */
 export type ModelConnectionKind =
   | "codex-login"
   | "claude-login"
+  | "native-login"
   | "subscription"
   | "chatgpt-plan"
   | "claude-token"
-  | "api-key";
+  | "grok-plan"
+  | "copilot-plan"
+  | "kimi-plan"
+  | "api-key"
+  | "endpoint";
 
-/** A model provider a connection pays (product names, shown as they are). */
-export type ModelProvider = "openai" | "anthropic" | "openrouter" | "google" | "xai";
+/** A model provider a connection pays (product names). */
+export type ModelProvider = "openai" | "anthropic" | "openrouter" | "google" | "vertex-express" | "xai";
 
-/** One of the person's connections (acpmux `_acpmux/connections`), in the order threads use them. */
+/** One of the person's connections (acpmux `_acpmux/connections`), in thread-use order. */
 export type ModelConnection = {
-  /** The acpmux route id. */
+  /** The acpmux connection id. Endpoints use their provider field as harness profile id. */
   id: string;
+  /** Identity of this saved route, even if its ID is reused. */
+  credentialInstance?: string | null;
+  /** Revision of the saved API-key reference used for Cloud consent. */
+  keyRevision?: string | null;
   kind: ModelConnectionKind;
-  provider: ModelProvider;
+  provider: string;
   families: string[];
   label: string;
   /** Shown on this local page only. */
   email: string | null;
   plan: string | null;
   signedIn: boolean;
-  /** The routing switch: a disabled connection serves no thread. */
+  signInReason?: "keychain_other_build" | null;
+  /** Routing switch: a disabled connection serves no thread. */
   enabled: boolean;
   defaultFor: string[];
-  /** False: only this Mac's own chats can use it (a Mac login Cloud threads cannot reach). */
+  /** False: only this Mac's chats can use it (a Mac login Cloud threads cannot reach). */
   servesCloud: boolean;
+  /** Eligible even if Cloud use is turned off for this connection. */
+  canServeCloud?: boolean;
+  cloudFamilies?: string[];
+  launchHarness?: string | null;
+  /** True for a saved key checkable against its provider's standard endpoint. */
+  canCheckAccess?: boolean;
+  /** Unix seconds for a Claude token captured on this Mac. */
+  expiresAt?: number | null;
+  /** Non-secret editing fields for a locally owned endpoint profile. */
+  endpoint?: {
+    kind: "anthropic-endpoint" | "openai-endpoint";
+    preset?: string;
+    baseUrl: string;
+    models: string[];
+    revision: string;
+  } | null;
+  /** The host can replace this key without changing the connection's identity. */
+  canReplaceKey?: boolean;
 };
 
-/** Settings > Models (`cmux.settings.models.state`): the person's connections, the organization's,
- * the members policy, and a ChatGPT sign-in in flight. */
+export type ClaudeLogin = {
+  environment?: string | null;
+  phase: "idle" | "preparing" | "approving" | "code" | "cancelling" | "connected" | "disabled" | "failed";
+  error: string | null;
+  apiKey?: boolean;
+  signedIn?: boolean | null;
+  machineName?: string | null;
+  machine?: string | null;
+  recoverySession?: string | null;
+  completion?: string | null;
+};
+
+/** Settings > Models (`cmux.settings.models.state`): personal and organization connections, members policy, and any ChatGPT sign-in in flight. */
 export type ModelsState = {
+  /** Older hosts omit the route tools. */
+  connectionTools?: boolean;
+  cloudHarnesses?: string[];
+  cloudSubscriptionHarnesses?: string[];
+  cloudEndpointRunnersPending?: boolean;
+  cloudRunnersOffline?: boolean;
+  cloudSubscriptionRunnersPending?: boolean;
+  claudeCodeAvailable?: boolean | null;
+  cloudClaudeApprovalBusy?: boolean;
   /** `available`: false when this Mac's daemon does not list connections. */
   personal: { connections: ModelConnection[]; spread: boolean; available: boolean };
   organization: {
@@ -812,19 +905,24 @@ export type ModelsState = {
   };
   /** Null without a team. */
   members: { ownConnections: boolean; chooseRunout: boolean; canEdit: boolean } | null;
-  /** `attempt`: a Continue with ChatGPT sign-in waiting on the browser; `error`: the last one's
-   * failure code (`access_denied`, `no_chatgpt_account`, ...). */
+  /** `attempt`: a Continue with ChatGPT sign-in awaiting the browser; `error`: last failure code (`access_denied`, `no_chatgpt_account`, ...). */
   chatgpt: { attempt: string | null; error: string | null };
-  /** Connect Claude's one-click run (`connectClaudeToken`): the app runs `claude setup-token` itself,
-   * opens the sign-in page in cmux's browser and saves the token it prints, which the page never sees.
-   * `attempt`: the run in flight; `phase`: where it is; `error`: the last run's failure, as the host
-   * words it. Older hosts omit it. */
+  chatgptDevice?: ChatGPTDeviceState;
+  deviceProvider?: ModelDeviceProvider;
+  deviceRegion?: string | null;
+  deviceTarget?: string | null;
+  claudeLogin?: ClaudeLogin;
+  cloudClaudeLogin?: ClaudeLogin;
+  cloudAntigravityLogin?: ClaudeLogin;
+  cloudGeminiLogin?: ClaudeLogin;
+  /** Connect Claude's one-click run (`connectClaudeToken`): the app runs `claude setup-token`, opens the sign-in page in cmux's browser and saves the printed token, which the page never sees.
+   * `attempt`: run in flight; `phase`: where it is; `error`: last failure, host-worded. Older hosts omit it. */
   claudeToken?: ClaudeTokenState;
 };
 
 /** Where Connect Claude's run is: opening the sign-in page, waiting on the person, saving the token. */
 export type ClaudeTokenPhase = "starting" | "signing_in" | "saving";
-/** `saved`: the last run ended with its token saved (a Cancel ends with neither it nor an error); older hosts omit it. */
+/** `saved`: last run ended with its token saved (Cancel ends with neither it nor an error); older hosts omit it. */
 export type ClaudeTokenState = {
   attempt: string | null;
   phase: ClaudeTokenPhase | null;
@@ -832,26 +930,92 @@ export type ClaudeTokenState = {
   saved?: boolean;
 };
 
-/** One Settings > Models gesture. `addKey`, `addClaudeToken` and `orgKey` carry a pasted secret once:
- * the app moves it into the Keychain and passes acpmux or the team only a reference.
- * `connectClaudeToken` is Connect Claude's one click (`claudeToken`); `cancelClaudeToken` stops it.
- * `claudeSetupToken` runs the same on a host that has it, else opens a terminal tab running
- * `claude setup-token`. */
+export type ModelDeviceProvider = "chatgpt" | "grok" | "copilot" | "kimi" | "openrouter";
+
+export type ChatGPTDeviceState =
+  | { phase: "idle" | "starting" | "cancelling" }
+  | { phase: "waiting"; userCode: string; verificationURL: string; expiresAt: number }
+  | { phase: "connected"; id: string }
+  | { phase: "failed"; error: string; actual?: string; expected?: string };
+
+/** One Settings > Models gesture. `addKey`, `addClaudeToken`, `orgKey` carry a pasted secret once; the app moves it to the Keychain and gives acpmux or the team only a reference.
+ * `connectClaudeToken` is the one click (`claudeToken`); `cancelClaudeToken` stops it.
+ * `claudeSetupToken` does the same on a host that has it, else opens a terminal tab running `claude setup-token`. */
 export type ModelsRun =
   | { action: "order"; ids: string[] }
   | { action: "spread"; on: boolean }
   | { action: "enable"; id: string; on: boolean }
-  | { action: "remove"; id: string }
+  | { action: "rename"; id: string; instance: string | null; name: string }
+  | { action: "remove"; id: string; instance: string | null }
   | { action: "connectChatGPT"; id?: string }
   | { action: "cancelChatGPT" }
-  | { action: "connectClaude" }
+  | {
+      action: "connectChatGPTDevice";
+      provider?: ModelDeviceProvider;
+      id?: string;
+      openBrowser?: boolean;
+      region?: string;
+      servesCloud?: boolean;
+    }
+  | { action: "openChatGPTDevice" }
   | { action: "connectClaudeToken"; label?: string }
   | { action: "cancelClaudeToken" }
   | { action: "claudeSetupToken" }
-  | { action: "addClaudeToken"; token: string; label?: string }
-  | { action: "addKey"; provider: ModelProvider; key: string; label?: string }
+  | { action: "addClaudeToken"; token: string; label?: string; replacement?: { id: string; instance: string } }
+  | { action: "closeKeyPage"; url: string }
+  | { action: "checkClaudeLogin"; cloud: boolean; machine?: string; environment?: string; machineName?: string }
+  | { action: "cancelClaudeLogin"; cloud: boolean; machine?: string; recoverySession?: string }
+  | { action: "signOutClaude"; cloud: boolean; machine?: string }
+  | {
+      action: "connectClaude";
+      recoverySession?: string;
+      cloud?: boolean;
+      replace?: string;
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
+  | {
+      action: "checkGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | {
+      action: "connectGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
+  | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
+  | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
+  | { action: "cancelChatGPTDevice" }
+  | { action: "setCloud"; id: string; instance: string; keyRevision: string; on: boolean }
+  | {
+      action: "addKey";
+      provider: ModelProvider;
+      key: string;
+      label?: string;
+      verifyAccess?: boolean;
+      servesCloud?: boolean;
+      replace?: string;
+      replaceInstance?: string;
+    }
   | { action: "orgKey"; agent: "claude" | "codex"; key: string | null }
-  | { action: "members"; ownConnections?: boolean; chooseRunout?: boolean };
+  | { action: "members"; ownConnections?: boolean; chooseRunout?: boolean }
+  | ModelsAccessRun;
+
+export type ModelsAccessRun = { action: "checkAccess" } & (
+  | { id: string }
+  | { provider: ModelProvider; key: string }
+  | { baseUrl: string; key?: string }
+);
+
+export type ModelsAccessResult = { models: string[] } | { failure: string };
 
 export type AccountsState = {
   github?: GitHubConnectionState;
@@ -862,19 +1026,17 @@ export type AccountsState = {
   teamList?: AccountsTeamList | null;
   refresh: string;
   refreshing: boolean;
-  /** cmux's own account: who is signed in, sign in, switch and sign out. */
+  /** cmux's own account: sign in, switch, sign out. */
   cmux: AccountsCmux;
-  removeTitle: string;
   groups: Array<{ id: string; title: string; rows: AccountsRow[] }>;
-  /** The daemon's sign-in accounts (`account.list` rows: GitHub, ChatGPT and Claude, several each).
-   * Present only from a host that signs in in place (shared/signIn/accountSignIn.ts); without it the
-   * page keeps the terminal sign-in. */
+  /** The daemon's sign-in accounts (`account.list` rows: GitHub, ChatGPT, Claude, several each).
+   * Only from a host that signs in in place (shared/signIn/accountSignIn.ts); else the page keeps terminal sign-in. */
   signInAccounts?: AccountRowWire[] | null;
 };
 
 /**
  * One Accounts gesture; `secret` only for the paste form's save and send, `team` for selectTeam and
- * the `team.*` gestures, `name` for a team create or rename.
+ * `team.*`, `name` for team create or rename.
  */
 export type AccountsRun = {
   action: string;
@@ -883,14 +1045,13 @@ export type AccountsRun = {
   secret?: string;
   team?: string;
   name?: string;
-  /** The in-place sign-in's gestures (ACCOUNT_ACTIONS): its login, a pasted code, a new account's family. */
+  /** In-place sign-in gestures (ACCOUNT_ACTIONS): login, pasted code, new account's family. */
   loginId?: string;
   code?: string;
   family?: AccountFamily;
 };
 
-/** `cmux.settings.accounts.run`'s answer. A sign-in gesture adds the daemon's answer: `signIn` for
- * a start, `finished` for a finish, `reason` for a refusal (SignInFailure). */
+/** Answer of `cmux.settings.accounts.run`. A sign-in gesture adds `signIn` (start), `finished` (finish), `reason` (refusal, SignInFailure). */
 export type AccountsRunReply = {
   error?: string;
   signIn?: SignInStartWire;
@@ -898,7 +1059,7 @@ export type AccountsRunReply = {
   reason?: string;
 };
 
-/** One Settings > Agents row: a harness acpmux knows (never its command line or env). */
+/** One Settings > Agents row: an acpmux harness (never its command line or env). */
 export type AgentHarnessRow = {
   id: string;
   name: string;
@@ -910,7 +1071,7 @@ export type AgentHarnessRow = {
   default: boolean;
   family?: string;
   icon?: string;
-  /** The icon acpmux resolved (`_acpmux/harnesses` `iconSpec`; shared/harnessIcons.ts). */
+  /** Icon acpmux resolved (`_acpmux/harnesses` `iconSpec`; shared/harnessIcons.ts). */
   iconSpec?: unknown;
   unavailable?: string;
   probeError?: string;
@@ -932,7 +1093,7 @@ export type AgentRegistryAgent = {
   description?: string;
   version?: string;
   website?: string;
-  /** How it can start here: `path` (installed), `npx`, `uvx` or `none`. */
+  /** How it can start here: `path`, `npx`, `uvx` or `none`. */
   launch: string;
   installed?: boolean;
   /** The harness it already is, when added. */
@@ -944,7 +1105,7 @@ export type AgentsState = {
   /** `loading`, `ready` or `unreachable` (no daemon answered; `message` says why). */
   status: string;
   message?: string;
-  /** False for an acpmux without the add, remove and doctor operations: the page shows the CLI. */
+  /** False for an acpmux without add, remove and doctor: the page shows the CLI. */
   manages: boolean;
   harnesses: AgentHarnessRow[];
   doctor: Record<string, AgentDoctorResult>;
@@ -968,12 +1129,12 @@ export type AgentsRun =
       protocol?: "acp" | "terminal";
       envKeys?: string[];
     }
-  | { action: "remove"; id: string }
+  | { action: "remove"; id: string; endpointRevision?: string }
   | { action: "restore"; backup?: string }
   | { action: "doctor"; id: string; noPrompt?: boolean }
   /** A user profile's icon: a typed value, an image's base64 bytes, or Automatic (`clear`). */
   | { action: "icon"; id: string; icon?: string; data?: string; ext?: "png" | "svg"; clear?: true };
-/** The template PNG of an SF Symbol a harness icon names, as a `data:` URL (`{src}`). */
+/** Template PNG of an SF Symbol a harness icon names, as a `data:` URL (`{src}`). */
 export type AgentsSymbolRun = { action: "symbol"; name: string };
 /** One acpmux harness of Settings > Agents > Harnesses (`cmux.settings.harnesses.state`). */
 export type HarnessRow = {
@@ -983,41 +1144,38 @@ export type HarnessRow = {
   kind: "acp" | "claude-stdio" | "terminal" | string;
   /** managed, user-file, cmux-json (profile files), registry, path or config. */
   source: string;
-  /** Why it cannot start, as acpmux says it (its own text). */
+  /** Why it cannot start, in acpmux's own text. */
   problem: string | null;
   /** From `_acpmux/harness/health` (absent from an older daemon): installed and newest versions. */
   version?: string | null;
-  /** Where acpmux found its program, and the npm package or Homebrew formula behind it: two rows
-   * with the same are one install, with one update card. */
+  /** Where acpmux found its program, and the npm package or Homebrew formula behind it; rows sharing one are one install with one update card. */
   path?: string | null;
   package?: string | null;
   latest?: string | null;
   outdated?: boolean;
   /** Only from evidence (a profile's check or a probe's sign-in error). */
   auth?: "signedIn" | "signedOut" | "expired" | "unknown";
-  /** How to update it; `elevated`: needs sudo, so the page shows `command` and never runs it. */
+  /** How to update; `elevated`: needs sudo, so the page shows `command` and never runs it. */
   update?: { command: string; elevated: boolean } | null;
   /** The update owner runs this channel (npm, Bun or native); without it Update is not offered. */
   ownerUpdate?: boolean;
-  /** acpmux runs its update on its own when a check finds it outdated (off by default). */
+  /** acpmux auto-updates when a check finds it outdated (on unless turned off). */
   autoUpdate?: boolean;
   /** What auto-update last did for it. */
   lastAutoUpdate?: { ok: boolean; detail: string } | null;
-  /** When acpmux last checked it (ms since the epoch); the card shows the newest as "Checked 5m ago". */
+  /** When acpmux last checked it (ms since epoch); the card shows the newest as "Checked 5m ago". */
   checkedAt?: number | null;
 };
 
-/** A prompt cache miss (acpmux `claude_stdio/prompt_cache.rs` `cacheMiss`): its likely cause, and when
- * (unix ms). A cause this page does not know reads as unknown. */
+/** A prompt cache miss (acpmux `claude_stdio/prompt_cache.rs` `cacheMiss`): likely cause and time (unix ms). Unknown causes read as unknown. */
 export type AccountCacheMiss = { cause: string; at: number };
 
-/** One provider account routing may use (acpmux `_acpmux/accounts`): the CLI's own login (`builtin`)
- * or an account added in a shadow home. Folders arrive under `~`; actions name the id only. */
+/** One provider account routing may use (acpmux `_acpmux/accounts`): the CLI's own login (`builtin`) or one in a shadow home. Folders arrive under `~`; actions name the id only. */
 export type ProviderAccount = {
   id: string;
   family: "codex" | "claude" | string;
   name: string;
-  /** Its own login folder; null is the CLI's default (`defaultHome`). */
+  /** Its own login folder; null is the CLI default (`defaultHome`). */
   home: string | null;
   defaultHome?: string | null;
   /** The folder whose settings and chats a shadow home shares. */
@@ -1033,21 +1191,18 @@ export type ProviderAccount = {
   default?: boolean;
   /** An API-key account: no login folder, sign-in or sign-out. */
   key?: boolean;
-  /** Its plan's 5-hour and weekly limits, read when Settings opens (acpmux `_acpmux/account/usage`,
-   * the chat's `usageLimits` shape); null or absent when none was read (Claude Code reports its
-   * limits only during a turn, so a Claude account's are the newest its chats saved, and a Codex login
-   * in the keychain is not asked). `lastCacheMiss`: the newest prompt cache miss of a Claude account's
-   * chats and its likely cause (acpmux `hub/account_usage.rs`). */
+  /** Plan 5-hour and weekly limits read when Settings opens (acpmux `_acpmux/account/usage`, the chat's `usageLimits` shape); null/absent if none read. Claude Code reports limits only during a turn, so Claude's are the newest its chats saved; a Codex keychain login is not asked.
+   * `lastCacheMiss`: newest prompt cache miss of a Claude account's chats and likely cause (acpmux `hub/account_usage.rs`). */
   usage?: (AcpmuxUsageLimits & { lastCacheMiss?: AccountCacheMiss }) | null;
 };
 
-/** The Harnesses part: acpmux's harnesses (the host reads `_acpmux/harnesses`). */
+/** The Harnesses part: acpmux's harnesses (host reads `_acpmux/harnesses`). */
 export type HarnessesState = {
   loading: boolean;
   /** `unavailable`: no acpmux in this app; `unreachable`: its daemon did not answer. */
   problem: "unavailable" | "unreachable" | null;
   harnesses: HarnessRow[];
-  /** acpmux's provider accounts; null or absent from a daemon without `_acpmux/accounts`. */
+  /** acpmux's provider accounts; null or absent without `_acpmux/accounts`. */
   accounts?: ProviderAccount[] | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
@@ -1058,19 +1213,18 @@ export type HarnessesState = {
     terminal?: string;
     intent_key?: string;
     can_resume?: boolean;
-    /** Nothing runs for it (or the owner cannot tell): Dismiss stops it blocking another update. */
+    /** Nothing runs for it (or owner cannot tell): Dismiss stops it blocking another update. */
     can_dismiss?: boolean;
     state: "created" | "pending" | "exited" | "unknown";
     exit_code?: number;
     signal?: number;
-    /** With `exited`: the owner saw the end but no process result; settled, never a success. */
+    /** With `exited`: owner saw the end but no process result; settled, never a success. */
     outcome?: "unknown";
   }>;
 };
 
-/** One Harnesses gesture: Sign in and Check open a terminal tab with `harness login`; Update
- * (one `id`) and Update all start owner-bound native terminal jobs. `focus`: Settings came forward,
- * so an account sign-in or sign-out typed into a terminal tab since then is read back. */
+/** One Harnesses gesture: Sign in and Check open a terminal tab with `harness login`; Update (one `id`) and Update all start owner-bound native terminal jobs.
+ * `focus`: Settings came forward, so account sign-ins or sign-outs typed in a terminal tab are read back. */
 export type HarnessesRun = {
   action:
     | "refresh"
@@ -1093,9 +1247,7 @@ export type HarnessesRun = {
   id?: string;
   /** With every account gesture but `accountAdd`: a listed account id. */
   account?: string;
-  /** With `accountAdd`: the provider family (`codex`, `claude`) that gets a new account; `github`
-   * (way `new` only) types gh's own `gh auth login` into a terminal tab, the in-place sign-in's
-   * fallback for a daemon without `_acpmux/account/sign_in`. */
+  /** With `accountAdd`: provider family (`codex`, `claude`) for a new account; `github` (way `new` only) types `gh auth login` into a terminal tab, the fallback for a daemon without `_acpmux/account/sign_in`. */
   family?: string;
   /** With `accountAdd`: `new` signs in a login folder of its own, `key` adds an API key. */
   way?: "new" | "key";
@@ -1105,18 +1257,16 @@ export type HarnessesRun = {
   secret?: string;
   /** With `resumeUpdate` and `dismissUpdate`: the retained intent key, not a new operation id. */
   intent?: string;
-  /** With `autoUpdate` (for `id`) and `accountEnable` (for `account`): turn it on or off. */
+  /** With `autoUpdate` (`id`) and `accountEnable` (`account`): turn on or off. */
   on?: boolean;
-  /** With `refresh`: the daemon checks every harness again (after an update). */
+  /** With `refresh`: the daemon rechecks every harness (after an update). */
   recheck?: boolean;
 };
 
-/** Settings > Accounts > Cloud Environments (`cmux.settings.environments.state`,
- * plans/cmux-next/cloud-environments-DESIGN.md): the team's environments on the cmux-next Cloud path.
- * `status` is CloudDO's; the page localizes it. `error` texts come from the host. */
+/** Settings > Accounts > Cloud Environments (`cmux.settings.environments.state`, plans/cmux-next/cloud-environments-DESIGN.md): the team's environments on the cmux-next Cloud path.
+ * `status` is CloudDO's, localized by the page; `error` texts come from the host. */
 export type CloudEnvironmentStatus = "unbuilt" | "building" | "ready" | "stale" | "failed";
-/** A plain variable (baked into the snapshot) or a secret (a vault item's name; its value never
- * enters the snapshot), as CloudDO's `CloudEnvironmentVariable`. */
+/** A plain variable (baked into the snapshot) or a secret (vault item name; value never enters the snapshot), per CloudDO's `CloudEnvironmentVariable`. */
 export type CloudEnvironmentVariable = { name: string; value: string } | { name: string; secret: string };
 export type CloudEnvironmentRow = {
   id: string;
@@ -1126,13 +1276,15 @@ export type CloudEnvironmentRow = {
   /** Absent from a host that predates variables. */
   env?: CloudEnvironmentVariable[];
   status: CloudEnvironmentStatus | string;
-  /** The last failed build's message and its log tail; null otherwise. */
+  /** Last failed build's message and log tail; null otherwise. */
   error: string | null;
   log_tail: string | null;
 };
 export type CloudEnvironmentsState = {
-  /** False on the classic Cloud path or while signed out: the card explains instead of listing. */
+  /** False on the classic Cloud path or signed out: the card explains instead of listing. */
   available: boolean;
+  /** The server does not serve environments. Older hosts omit this. */
+  unsupported?: boolean;
   loading: boolean;
   environments: CloudEnvironmentRow[];
   error: string | null;
@@ -1153,14 +1305,11 @@ export type CloudEnvironmentsRun =
   | { action: "build"; id: string }
   | { action: "delete"; id: string };
 
-/** Settings > Server > This Mac on Your Tailnet: acpmux's embedded tailnet node as `_acpmux/tailnet/*`
- * answers it (cmux-tui acpmux tailnet/embedded.rs `Snapshot::to_json`), relayed unchanged by the app on
- * its person connection. */
+/** Settings > Server > This Mac on Your Tailnet: acpmux's embedded tailnet node as `_acpmux/tailnet/*` answers (cmux-tui acpmux tailnet/embedded.rs `Snapshot::to_json`), relayed unchanged on the person connection. */
 export type TailnetState = {
-  /** `stopped`, `starting`, `needs_login`, `needs_machine_auth`, `running` or `error` (or another
-   * backend state, shown as signed out). */
+  /** `stopped`, `starting`, `needs_login`, `needs_machine_auth`, `running`, `error`; other backend states show as signed out. */
   state: string;
-  /** The sign-in page while `needs_login`; only the person's own connection is sent it. */
+  /** Sign-in page while `needs_login`; sent only to the person's own connection. */
   browse_to_url?: string;
   /** This Mac's MagicDNS name while running. */
   dns_name?: string;
@@ -1169,12 +1318,21 @@ export type TailnetState = {
   error?: string;
 };
 
-/** Result of adding or removing one Cloud machine from the person's tailnet. The auth key is never returned. */
+/** Result of adding or removing one Cloud machine on the tailnet. Never returns the auth key. */
 export type TailnetVMReply = {
   ok: boolean;
   vm?: string;
   node?: { dnsName?: string; ips?: string[]; tags?: string[]; online?: boolean };
   errorCode?: "missing_vm" | "missing_key" | "cli_unavailable";
+  error?: string;
+};
+
+/** `cmux vm tailnet acl --json`: the policy lines the Connect sheet shows (cmux-tailnet-join `acl_snippet`). */
+export type TailnetACLReply = {
+  ok: boolean;
+  tag?: string;
+  acl?: string;
+  errorCode?: "cli_unavailable" | "acl_unavailable";
   error?: string;
 };
 
@@ -1185,30 +1343,27 @@ export type LibraryEntry = {
   position: number;
   name: string;
   on: boolean;
-  /** How it came in: `ask`, `profile`, `try-on`, `by hand`, `import`. */
+  /** `ask`, `profile`, `try-on`, `by hand` or `import`. */
   source: string;
   /** The words that asked for it, oldest first. */
   words: string[];
   description: string;
-  /** What it looks like at a glance: the colors it sets and the keys it sets (no capture). */
+  /** At-a-glance look: colors and keys it sets (no capture). */
   thumbnail: { swatches: string[]; keys: string[] };
   settings: string[];
   files: string[];
   added_ms: number | null;
-  /** Keys and files a higher entry that is on sets too, so this one's value is not in use. */
+  /** Keys and files an enabled higher entry also sets, so this value is unused. */
   overridden: string[];
-  /** The unmerged pull request a `pr-N` entry is (`cmux customize use pr:N`; cmux-customize
-   * `library/code.rs` `CodeLayer`). Absent on every other entry. */
+  /** The unmerged PR behind a `pr-N` entry (`cmux customize use pr:N`; cmux-customize `library/code.rs` `CodeLayer`). Absent otherwise. */
   code?: LibraryCode;
 };
 
-/** Code not in this build as a library entry (cmux-customize `CodeLayer`): a pull request, a branch, a
- * commit, a local folder or a fork. Its web part is served on this app while it is on and the highest
- * such entry; what it cannot carry needs a build. */
+/** Code outside this build as a library entry (cmux-customize `CodeLayer`): PR, branch, commit, local folder or fork. While on and the highest such entry, its web part is served; the rest needs a build. */
 export type LibraryCode = {
-  /** Where the code comes from; absent for a PR (older entries, and the wire skips `pr`). */
+  /** Code origin; absent for a PR (older entries; the wire skips `pr`). */
   kind?: "pr" | "branch" | "sha" | "dir" | "fork";
-  /** The branch, the full commit, the folder's path or `OWNER/REPO@REF`; absent for a PR. */
+  /** Branch, full commit, folder path or `OWNER/REPO@REF`; absent for a PR. */
   source?: string;
   /** `owner/name`. */
   repo: string;
@@ -1219,18 +1374,16 @@ export type LibraryCode = {
   head: string;
   /** The commit CI merged the head onto. */
   base: string;
-  /** The published web bundle key; absent when the PR changes no web bundle (nothing applies to a
-   * running app, so the CLI refuses to turn it on). */
+  /** Published web bundle key; absent when the PR changes no web bundle (the CLI then refuses to turn it on). */
   web?: string;
   abi?: number;
   /** What the layer cannot carry, one line each: "needs a build: ...". */
   needs_build?: string[];
-  /** The last refresh's word on it: `in your build`, `no longer applies: ...`, `newer head ...`. */
+  /** Last refresh's verdict: `in your build`, `no longer applies: ...`, `newer head ...`. */
   note?: string;
 };
 
-/** One entry at standup (`cmux customize library standup`): what it is, on or off, the last word
- * on it and its link, all worded by the CLI. */
+/** One standup entry (`cmux customize library standup`): state, last word and link, all worded by the CLI. */
 export type StandupLine = {
   name: string;
   /** `pr`, `branch`, `sha`, `dir`, `fork`, `setup` or `recipe`. */
@@ -1241,18 +1394,16 @@ export type StandupLine = {
   link?: string;
 };
 
-/** The standup report: code first, then repos, then recipes; `text` is the Markdown to copy. */
+/** Standup report: code, then repos, then recipes; `text` is the Markdown to copy. */
 export type Standup = { lines: StandupLine[]; on: number; text: string };
 
-/** Two or more entries that are on set the same key or file; the highest one's value is in use. */
+/** Enabled entries set the same key or file; the highest one's value wins. */
 export type LibraryConflict = { kind: string; key: string; winner: string; losers: string[] };
 
 /** The library, top first. */
 export type LibraryListing = { entries: LibraryEntry[]; conflicts: LibraryConflict[] };
 
-/** A library verb the page runs. `order` takes `position` (`top`, `bottom` or a number from 1). The
- * `doctor` verbs are `cmux customize doctor` (read), `doctor fix ID KIND`, `doctor dismiss ID`, and
- * `doctor-open`, which the host runs itself: it reveals or opens the finding's `path`. */
+/** A library verb the page runs. `order` takes `position` (`top`, `bottom` or a number from 1). `doctor` verbs: `cmux customize doctor` (read), `doctor fix ID KIND`, `doctor dismiss ID`; `doctor-open` is run by the host, revealing the finding's `path`. */
 export type LibraryRun =
   | { verb: "list" }
   | { verb: "standup" }
@@ -1267,12 +1418,10 @@ export type DoctorRun =
   | { verb: "doctor-dismiss" | "doctor-open"; id: string }
   | { verb: "doctor-recover" };
 
-/** A fix the CLI runs (`open` has no CLI verb: the host opens the path). `restore` puts back the
- * last version of a broken file that loaded, the broken text moved aside first. */
+/** A CLI-run fix (`open` has none: the host opens the path). `restore` reinstates the last loadable version of a broken file, moving the broken text aside first. */
 export type DoctorFixKind = "off" | "remove" | "restore";
 
-/** The report's way back (`cmux customize doctor recover`): the layers it turns off, whether it
- * turns the web-dev overlay off, the generation it puts back; `said` is the plan in one sentence. */
+/** The report's way back (`cmux customize doctor recover`): layers turned off, whether the web-dev overlay goes off, the generation restored; `said` is the plan in one sentence. */
 export type DoctorRecover = {
   layers: string[];
   overlay: boolean;
@@ -1303,14 +1452,14 @@ export type DoctorFindingKind =
   | "old-build"
   | "override";
 
-/** One fix of a finding; the first is the main one, and every `remove` has `confirm: true`. */
+/** One fix of a finding; the first is the main one; every `remove` has `confirm: true`. */
 export type DoctorFix = { kind: "open" | DoctorFixKind | (string & {}); label: string; confirm: boolean };
 
-/** One errant file, key or layer that affects the person's customizations. */
+/** One errant file, key or layer affecting the person's customizations. */
 export type DoctorFinding = {
   id: string;
   kind: DoctorFindingKind | (string & {});
-  /** `warning`: it changes what the person sees now; `info`: it does not. */
+  /** `warning` changes what the person sees now; `info` does not. */
   level: "warning" | "info" | (string & {});
   title: string;
   detail: string;
@@ -1319,7 +1468,7 @@ export type DoctorFinding = {
   line: number | null;
   fixes: DoctorFix[];
   fingerprint: string;
-  /** Hidden until it changes: still listed (muted), out of `line` and `announce`. */
+  /** Hidden until it changes: listed muted, excluded from `line` and `announce`. */
   dismissed: boolean;
 };
 
@@ -1328,16 +1477,14 @@ export type DoctorReport = {
   findings: DoctorFinding[];
   line: string | null;
   announce: string | null;
-  /** Null (or absent, an older CLI) when there is nothing to recover. */
+  /** Null or absent (older CLI) when nothing to recover. */
   recover?: DoctorRecover | null;
 };
 
-/** What a `doctor fix` did: `kept` is the copy a remove keeps; `said` one line in the CLI's words. */
+/** Result of `doctor fix`: `kept` is the copy a remove keeps; `said` is the CLI's line. */
 export type DoctorFixed = { id: string; kind: DoctorFixKind; kept: string | null; said: string };
 
-/** `cmux --json customize library …` as the host answers it: a listing (`library`), and for a
- * change what it did; a doctor verb answers `doctor` (and a fix `fixed`); a refusal is the CLI's
- * error envelope (`code`, `message`). */
+/** `cmux --json customize library …` as the host answers: a listing (`library`), what a change did, `doctor` (and `fixed` for a fix), or the CLI's error envelope (`code`, `message`) on refusal. */
 export type LibraryAnswer = {
   library?: LibraryListing;
   /** `standup`: every entry as one line (`cmux customize library standup`). */
@@ -1350,15 +1497,14 @@ export type LibraryAnswer = {
   message?: string;
 };
 
-/** One installed setup, a layer of the person's stack (`cmux --json setup gallery`'s `stack`, top
- * first). `catalog: false`: installed from a repo the gallery does not list. */
+/** One installed setup, a layer of the stack (`cmux --json setup gallery` `stack`, top first). `catalog: false`: from a repo the gallery does not list. */
 export type LookLayer = {
   id: string;
   name: string;
   on: boolean;
-  /** 1 is the top: where two looks that are on set the same thing, it wins. */
+  /** 1 is the top: wins where two enabled looks set the same thing. */
   position: number;
-  /** The repo it was installed from (`github.com/OWNER/NAME`), or a folder. */
+  /** Source repo (`github.com/OWNER/NAME`) or folder. */
   source: string;
   commit: string;
   catalog: boolean;
@@ -1371,20 +1517,19 @@ export type Look = {
   tagline: string;
   repo: string;
   tags: string[];
+  /** Two or three plain words that sum it up ("Dark", "Compact"); absent from older CLIs. */
+  traits?: string[];
   /** Its `stack` row when installed, else null. */
   installed: LookLayer | null;
 };
 
-/** `cmux --json setup gallery`: the catalog and every installed setup, top first (no network). */
+/** `cmux --json setup gallery`: catalog plus installed setups, top first (no network). */
 export type LooksGallery = { looks: Look[]; stack: LookLayer[] };
 
-/** `cmux --json setup preview ID --scheme S`: the look's golden-sample image, fetched once and
- * cached by the CLI. */
+/** `cmux --json setup preview ID --scheme S`: the look's golden-sample image, fetched once and cached by the CLI. */
 export type LookPreview = { id: string; scheme: "light" | "dark"; path: string; dataUrl: string; cached: boolean };
 
-/** What an install would change: the `details` of `setup.needs_consent` (cmux-tui
- * `cli/setup/repo.rs` `card`, cmux-customize `setup.rs` `Plan`). Every text in it comes from the
- * look's repo, so the page draws it as text only. */
+/** What an install would change: `details` of `setup.needs_consent` (cmux-tui `cli/setup/repo.rs` `card`, cmux-customize `setup.rs` `Plan`). All text comes from the look's repo, so draw it as text only. */
 export type LookConsentCard = {
   setup: {
     id: string;
@@ -1396,7 +1541,7 @@ export type LookConsentCard = {
     settings: Array<{ key: string; value: unknown; replaces?: unknown }>;
     /** `part`: settings, keybindings, themes, views, styles, automations. */
     files: Array<{ path: string; part: string; replaces: boolean }>;
-    /** How many shortcuts it adds (merged into the person's). */
+    /** Shortcuts it adds (merged into the person's). */
     keybindings: number;
     actions: Array<{ name: string; kind: string; runs: string; replaces: boolean }>;
     extensions: string[];
@@ -1411,9 +1556,7 @@ export type LookConsentCard = {
   undo: string;
 };
 
-/** One `cmux setup` verb the Looks card runs (`cmux.settings.looks`). `install` without `yes`
- * answers the consent card; with `yes` it installs the `REPO@COMMIT` the card pinned. `order` sends
- * every installed id, top first. */
+/** One `cmux setup` verb the Looks card runs (`cmux.settings.looks`). `install` without `yes` returns the consent card; with `yes` it installs the `REPO@COMMIT` the card pinned. `order` sends every installed id, top first. */
 export type LooksRun =
   | { verb: "gallery" }
   | { verb: "preview"; id: string; scheme: "light" | "dark" }
@@ -1421,24 +1564,21 @@ export type LooksRun =
   | { verb: "remove" | "on" | "off"; id: string }
   | { verb: "order"; ids: string[] };
 
-/** A connection the page reports to the checklist (`cmux customize checklist --has NAME`): the
- * steps Rust cannot read from a file. */
+/** A connection the page reports to the checklist (`cmux customize checklist --has NAME`): steps Rust cannot read from a file. */
 export type ChecklistFact = "models" | "mcp" | "github" | "phone";
 
-/** One step of the Customize cmux checklist (cmux-customize `checklist.rs` `StepState`). `route`
- * is a Settings route (`/settings/CATEGORY?focus=card.ID`) where the step is done. */
+/** One Customize cmux checklist step (cmux-customize `checklist.rs` `StepState`). `route` is the Settings route (`/settings/CATEGORY?focus=card.ID`) where it is done. */
 export type ChecklistStep = {
   id: string;
   title: { key: string; text: string };
   detail: { key: string; text: string };
   route: string;
   done: boolean;
-  /** `setting`: a setting, binding or library entry says so; `connected`: a fact the page reported;
-   * `checked`: checked off by hand. Null while not done. */
+  /** `setting`: a setting, binding or library entry says so; `connected`: a page-reported fact; `checked`: by hand. Null while not done. */
   done_by: "setting" | "connected" | "checked" | null;
 };
 
-/** The Customize cmux checklist and the person's progress (`cmux --json customize checklist`). */
+/** The Customize cmux checklist and progress (`cmux --json customize checklist`). */
 export type Checklist = {
   /** `customize.checklist.enabled`; false once dismissed. */
   enabled: boolean;
@@ -1449,25 +1589,21 @@ export type Checklist = {
   steps: ChecklistStep[];
 };
 
-/** A customization being tried on (`cmux customize try`; cmux-customize `try_on.rs`): applied now,
- * back to generation `revert_to` by itself at `expires_ms` unless the person keeps it. */
+/** A customization being tried on (`cmux customize try`; cmux-customize `try_on.rs`): applied now, reverts to generation `revert_to` at `expires_ms` unless kept. */
 export type CustomizeTryOn = {
   generation: number;
   revert_to: number | null;
   started_ms: number;
   expires_ms: number;
-  /** What is tried on, in one line (the profile, or what was asked for). */
+  /** What is tried on, in one line (profile or request). */
   label: string;
   origin: string;
 };
 
-/** `cmux --json customize status|keep|revert` as the host answers it: a status carries `try_on`; a
- * refusal is the CLI's error envelope (`code`, `message`). */
+/** `cmux --json customize status|keep|revert` as the host answers: status carries `try_on`; a refusal is the CLI's error envelope (`code`, `message`). */
 export type CustomizeAnswer = { try_on?: CustomizeTryOn | null; code?: string; message?: string };
 
-/** Settings > Privacy and Security > Shared Links (`cmux.settings.shares.list`): this Mac's daemon's
- * chat shares as `agent-session-share-list` answers them (cmux-tui server/agent_session_shares.rs),
- * and each chat's tab title by surface number. Times are milliseconds since the epoch. */
+/** Settings > Privacy and Security > Shared Links (`cmux.settings.shares.list`): this Mac's daemon's chat shares per `agent-session-share-list` (cmux-tui server/agent_session_shares.rs), plus tab titles by surface number. Times are epoch ms. */
 export type ShareGuestWire = {
   guest_id: string;
   name: string;
@@ -1492,19 +1628,16 @@ export type ShareWire = {
   invitees?: ShareInviteeWire[];
 };
 export type SharesState = {
-  /** False when this Mac's daemon is not connected: the card says so instead of listing. */
+  /** False when this Mac's daemon is not connected; the card says so. */
   available: boolean;
   shares?: ShareWire[];
-  /** A chat's tab title by its surface number; a chat with no open tab has none. */
+  /** Tab title by surface number; absent for a chat with no open tab. */
   titles?: Record<string, string>;
 };
 
-/** Settings > Sidebar > Archived Workspaces (`cmux.settings.archived.list`, cmux#51635): every
- * archived workspace and archived link, tab or app row, in sidebar order. The sidebar draws none of
- * them; this card opens, restores or deletes them, like ChatGPT's Settings > Data controls > Archived
- * chats. */
+/** Settings > Sidebar > Archived Workspaces (`cmux.settings.archived.list`, cmux#51635): archived workspaces and link, tab or app rows, in sidebar order. The sidebar draws none; this card opens, restores or deletes them. */
 export type ArchivedEntryWire = {
-  /** `workspace`, or `item` for a link, tab or app row of the sidebar. */
+  /** `workspace`, or `item` for a link, tab or app row. */
   kind: "workspace" | "item";
   /** The workspace id, or the sidebar item's id. */
   id: string;
@@ -1515,21 +1648,18 @@ export type ArchivedEntryWire = {
   machine: string | null;
 };
 export type ArchivedState = {
-  /** False before a window's sidebar is up: the card says so instead of listing. */
+  /** False before a window's sidebar is up; the card says so. */
   available: boolean;
   rows?: ArchivedEntryWire[];
 };
 export type ArchivedAction = "open" | "restore" | "delete";
 export type ArchivedRun = { action: ArchivedAction; kind: ArchivedEntryWire["kind"]; id: string };
 
-/** Settings > Keys (`cmux.settings.keys.list`): what `cmux keys ls --json` lists (cmux-tui
- * cli/key_broker.rs) and the key requests agents sent with `cmux keys request` that wait for the
- * person. A record never carries a value. Times are RFC 3339 (UTC, `Z`). Older records may lack
- * the newer fields, so each is optional here and read defensively (keys.ts). */
+/** Settings > Keys (`cmux.settings.keys.list`): `cmux keys ls --json` output (cmux-tui cli/key_broker.rs) plus pending `cmux keys request`s. Never carries a value. Times are RFC 3339 UTC. Older records may lack newer fields, so each is optional and read defensively (keys.ts). */
 export type KeyUseWire = { target: string; last_used_at?: string | null; count?: number };
 export type KeyRecordWire = {
   id: string;
-  /** What to show; older records have none (keys.ts falls back to the name, bucket or id). */
+  /** Display label; older records have none (keys.ts falls back to name, bucket or id). */
   label?: string | null;
   /** Local keys only: the `[A-Z_][A-Z0-9_]*` name agents use. */
   name?: string | null;
@@ -1554,42 +1684,40 @@ export type KeyRecordWire = {
   /** `live`, `expired` or `revoked`. */
   state?: string;
 };
-/** One `keys.request` waiting for the person; the app keeps it in memory only. */
+/** One pending `keys.request`; kept in app memory only. */
 export type KeyRequestWire = {
   id: string;
   name: string;
   purpose: string;
   hosts: string[];
-  /** Who asked, as the CLI names it (`CLAUDE_CODE_SESSION_ID=…`). */
+  /** Requester as the CLI names it (`CLAUDE_CODE_SESSION_ID=…`). */
   requester: string;
   asked_at: string;
 };
 export type KeysState = {
-  /** False when this build's `cmux` could not list keys: the card says so instead of the list. */
+  /** False when this build's `cmux` could not list keys; the card says so. */
   available?: boolean;
   requests: KeyRequestWire[];
   keys: KeyRecordWire[];
 };
 
-/** Settings > Devices (`cmux.settings.devices.state`): this Mac and the person's other devices on
- * the device hub, Mac Screen access to this Mac, relays and the access history. The host sends
- * every text localized; the page draws and forwards each gesture (`cmux.settings.devices.run`). */
+/** Settings > Devices (`cmux.settings.devices.state`): this Mac and other devices on the device hub, Mac Screen access, relays, access history. The host sends localized text; the page draws it and forwards gestures (`cmux.settings.devices.run`). */
 export type DevicesTone = "success" | "attention" | "danger" | "neutral";
 export type DevicesScope = "none" | "ask" | "view" | "full";
 export type DevicesState = {
-  /** The device hub is configured in this build (deviceHub.url set). */
+  /** Device hub is configured in this build (deviceHub.url set). */
   available: boolean;
   /** Connection line under the header: "Connected", "Connecting…", "Not signed in", "Off" … */
   status: { text: string; tone: DevicesTone };
-  /** Button title when this Mac left the hub (it removed itself) and may sign in again; else null. */
+  /** Button title when this Mac removed itself from the hub and may sign in again; else null. */
   signIn: string | null;
   /** The last failure, localized; null when none. */
   error: string | null;
   labels: DevicesLabels;
   thisDevice: DevicesDevice | null;
   others: DevicesDevice[];
-  /** "Allow Mac Screen on this Mac"; null until this Mac is registered. */
-  /** `agentsMayShare`: the account's "My agents can turn screen sharing and control on my machines" (device hub). */
+  /** "Allow Mac Screen on this Mac"; null until registered. */
+  /** `agentsMayShare`: account's "My agents can turn screen sharing and control on my machines". */
   sharing: { on: boolean; busy: boolean; permissions: DevicesPermission[]; agentsMayShare: boolean } | null;
   relays: DevicesRelay[];
   /** Newest first. */
@@ -1604,20 +1732,22 @@ export type DevicesDevice = {
   platform: string;
   /** Display fingerprint ("1A2B 3C4D …"), null when unknown. */
   fingerprint: string | null;
-  /** The whole fingerprint (lowercase hex SHA-256 of the signing key) for the tooltip and Copy. */
+  /** Full lowercase hex SHA-256 of the signing key, for tooltip and Copy. */
   fingerprintFull: string | null;
   online: boolean;
   /** "Online", "Offline · seen 5 minutes ago". */
   presence: string;
   thisDevice: boolean;
-  /** Whether it shares its Mac Screen; with a localized note when it does ("Shares Mac Screen"). */
+  /** Whether it shares its Mac Screen, with a localized note ("Shares Mac Screen"). */
   sharesText: string | null;
-  /** This device's Mac Screen access to THIS Mac (null for this device). */
+  /** This device's Mac Screen access to THIS Mac; null for this device. */
   access: DevicesScope | null;
-  /** A compact first-class Mac Screen action; absent for phones and older hosts. */
+  /** Compact Mac Screen action; absent for phones and older hosts. */
   screenAction?: { kind: "view" | "share"; title: string; disabled?: boolean } | null;
   /** Removal confirmation texts for this row. */
   removeConfirm: { title: string; body: string; confirm: string };
+  /** Device kind (`macbook`, `mac-mini`, `iphone`: cmux-device-kind) from its hub record; null or absent draws the generic glyph. */
+  kind?: string | null;
 };
 export type DevicesRelayMode = "shared_secret" | "static";
 export type DevicesRelay = {
@@ -1629,7 +1759,7 @@ export type DevicesRelay = {
   modeText: string;
   enabled: boolean;
   priority: number;
-  /** This Mac holds the relay's secret (it can use and check it). */
+  /** This Mac holds the relay's secret. */
   hasSecret: boolean;
   checking: boolean;
   /** The last Check Relay result, null when never checked. */
@@ -1639,8 +1769,7 @@ export type DevicesHistoryRow = {
   id: string;
   /** Localized date and time. */
   time: string;
-  /** Raw audit event (shared, unshared, requested, approved, denied, started, ended,
-   * permission_changed, device_added, device_removed) for styling, and its localized pill text. */
+  /** Raw audit event (shared, unshared, requested, approved, denied, started, ended, permission_changed, device_added, device_removed) for styling, plus localized pill text. */
   event: string;
   eventText: string;
   tone: DevicesTone;
@@ -1740,11 +1869,9 @@ export type DevicesRun =
   | { action: "saveRelay"; relay: DevicesRelayDraft }
   | { action: "checkRelay"; id?: string; relay?: DevicesRelayDraft }
   | { action: "deleteRelay"; id: string };
-/** `error`: a localized failure to show near the control; `text`: a result line (Check Relay). */
+/** `error`: localized failure shown near the control; `text`: result line (Check Relay). */
 export type DevicesRunResult = { error?: string; text?: string; ok?: boolean };
-/** One coding agent's hooks as `cmux agent hook status` reports them (Settings > Agents >
- * Agent integrations). `conflict`: a file cmux did not create is in the way (install refuses
- * it); `unavailable`: the file could not be read. */
+/** One coding agent's hooks per `cmux agent hook status` (Settings > Agents > Agent integrations). `conflict`: a file cmux did not create blocks install; `unavailable`: file unreadable. */
 export type IntegrationRow = {
   id: string;
   path: string;
@@ -1753,54 +1880,48 @@ export type IntegrationRow = {
   reason: "symlink" | "not_a_file" | "not_a_directory" | "not_owned" | "unreadable" | null;
   /** The CLI's own (English) text for a conflict. */
   detail: string | null;
-  /** The CLI's refusal of this row's last gesture, in the CLI's own words. */
+  /** The CLI's refusal of this row's last gesture, in its words. */
   error: string | null;
-  /** When the CLI gave no words of its own: `noAnswer` (it did not answer) or `notFinished`
-   * (it failed without saying why); the page shows its localized text. Absent from older hosts. */
+  /** When the CLI gave no words: `noAnswer` (no answer) or `notFinished` (failed without reason); the page shows localized text. Absent from older hosts. */
   errorKind?: "noAnswer" | "notFinished" | null;
 };
 
-/** One coding agent of Settings > Agents > Agents on This Mac: whether it gets cmux's MCP server when
- * cmux starts it (`cmux setup mcp`). The name is the product's own, never translated. */
+/** One agent of Settings > Agents > Agents on This Mac: whether it gets cmux's MCP server when cmux starts it (`cmux setup mcp`). Name is never translated. */
 export type AgentToolsCardRow = {
   id: string;
   name: string;
-  /** `terminals`: started in cmux, it gets cmux's tools; `ready`: not (`agents.cmuxMcp` is off). */
+  /** `terminals`: started in cmux, gets its tools; `ready`: not (`agents.cmuxMcp` is off). */
   state: "ready" | "terminals" | "failed";
-  /** The line that removes a `cmux` entry in the agent's own settings that runs `cmux mcp serve`, used
-   * outside cmux (not this build's own manual line); null or absent for none. Remove runs it only on
-   * the person's click. */
+  /** Line removing a `cmux` entry in the agent's settings that runs `cmux mcp serve`, used outside cmux (not this build's manual line); null or absent for none. Runs only on the person's click. */
   leftover?: string | null;
 };
 
 /** Agents on This Mac (`SettingsAgentTools.state`). */
 export type AgentToolsCardState = {
-  /** The first read answered (an empty list then says none was found). */
+  /** The first read answered (empty list then means none found). */
   loaded: boolean;
   /** Turn On (shown while `agents.cmuxMcp` is off) runs. */
   applying: boolean;
   /** The answer could not be saved. */
   failed: boolean;
-  /** `agents.cmuxMcp` now (`on` unless the person turned it off). Absent from older hosts. */
+  /** `agents.cmuxMcp` now (`on` unless turned off). Absent from older hosts. */
   choice?: "on" | "off";
   rows: AgentToolsCardRow[];
-  /** The lines a person runs themselves to use cmux's tools in agents started elsewhere (cmux never
-   * runs them). Absent from older hosts. */
+  /** Lines the person runs to use cmux's tools in agents started elsewhere (cmux never runs them). Absent from older hosts. */
   manual?: string[];
-  /** Why the last Remove kept the entry (it holds settings cmux could not put back), as the CLI
-   * says it; null or absent otherwise. */
+  /** Why the last Remove kept the entry (settings cmux could not restore), in the CLI's words; null or absent otherwise. */
   note?: string | null;
 };
 
 /** One Agents on This Mac gesture; `turnOn` and `removeLeftover` run only on a click. */
 export type AgentToolsCardRun = { action: "refresh" | "turnOn" } | { action: "removeLeftover"; id: string };
 
-/** The Agent integrations part (`SettingsAgentIntegrations.state`). */
+/** Agent integrations part (`SettingsAgentIntegrations.state`). */
 export type IntegrationsState = {
   loading: boolean;
-  /** `unavailable`: this build carries no cmux CLI; `failed`: status did not answer. */
+  /** `unavailable`: no cmux CLI in this build; `failed`: status did not answer. */
   problem: "unavailable" | "failed" | null;
-  /** The command to run by hand (`cmux agent hook install`); a row appends its id. */
+  /** Command to run by hand (`cmux agent hook install`); a row appends its id. */
   command: string;
   providers: IntegrationRow[];
 };
@@ -1813,25 +1934,25 @@ export type McpServerRow = {
   address: string;
   /** The publisher's domain, or `local`. */
   publisher: string;
-  /** The address is exactly the one cmux knows for that service. */
+  /** Address is exactly the one cmux knows for that service. */
   verified: boolean;
   state: "connected" | "signInNeeded" | "failed" | "unknown";
-  /** Why the last connect failed, in the server's own words. */
+  /** Why the last connect failed, in the server's words. */
   problem: string | null;
   /** Who has it, as the person chose on the connect card. */
   scope: "chat" | "chief" | "allChiefs" | "agents" | "everywhere";
   tools: number;
-  /** A sign-in waits for the person; `page` is its sign-in page. */
+  /** A sign-in awaits the person; `page` is its sign-in page. */
   signingIn: boolean;
   page: string | null;
-  /** The last gesture's refusal ("" when it gave no words of its own). */
+  /** The last gesture's refusal ("" when it gave no words). */
   error: string | null;
 };
 
 /** Settings > MCP Servers (`SettingsMcpServers.state`). */
 export type McpServersState = {
   loading: boolean;
-  /** `unavailable`: this build has no Chief helper; `failed`: the list did not answer. */
+  /** `unavailable`: no Chief helper in this build; `failed`: list unanswered. */
   problem: "unavailable" | "failed" | null;
   servers: McpServerRow[];
 };
@@ -1839,8 +1960,7 @@ export type McpServersState = {
 /** One MCP Servers gesture; sign in and remove run only on a click. */
 export type McpServersRun = { action: "refresh" } | { action: "signin" | "remove"; name: string };
 
-/** A linked account in the integrations hub, as `cmux hub overview --json` shapes it (cmux-tui
- * cli/hub.rs `connection_view`): every label is the CLI's. Never a key. */
+/** A linked hub account from `cmux hub overview --json` (cmux-tui cli/hub.rs `connection_view`); labels are the CLI's. Never a key. */
 export type HubConnection = {
   id: string;
   provider: string;
@@ -1848,7 +1968,7 @@ export type HubConnection = {
   providerLabel: string;
   /** "Stripe · Acme". */
   title: string;
-  /** "Test mode" / "Live mode", or null when the provider has no mode (GitHub). */
+  /** "Test mode" / "Live mode"; null when the provider has no mode (GitHub). */
   modeLabel: string | null;
   sharingLabel: string;
   /** The hub's raw `private` / `team`. */
@@ -1860,7 +1980,7 @@ export type HubConnection = {
   canRemove: boolean;
 };
 
-/** A hub call (`call_view`): `line` is the pinned summary the hub wrote, the thing a person approves. */
+/** A hub call (`call_view`); `line` is the hub's pinned summary, what a person approves. */
 export type HubCall = {
   id: string;
   status: string;
@@ -1895,8 +2015,7 @@ export type HubAuditRow = {
   tone: "good" | "warn" | "plain";
 };
 
-/** `cmux hub overview --json`: the card's one view model, or the CLI's refusal. `available: false`
- * is a deployment with no hub yet (calm, not a failure). */
+/** `cmux hub overview --json`: the card's view model, or the CLI's refusal. `available: false` means no hub yet (calm, not a failure). */
 export type HubOverview =
   | {
       ok: true;
@@ -1917,16 +2036,16 @@ export type HubOverview =
 /** Settings > Integrations (`SettingsIntegrationsHub.state`). */
 export type HubState = {
   loading: boolean;
-  /** `unavailable`: no bundled cmux CLI; `failed`: the overview did not answer (its error, if any, is in `overview`). */
+  /** `unavailable`: no bundled cmux CLI; `failed`: overview unanswered (error in `overview`). */
   problem: "unavailable" | "failed" | null;
   overview: HubOverview | null;
-  /** The last gesture's refusal, in the hub's or the CLI's own words (shown as is). */
+  /** The last gesture's refusal, in the hub's or CLI's words, shown as is. */
   error: { action: string; code: string; message: string } | null;
   /** The call the last approval answer ran. */
   lastCall: HubCall | null;
 };
 
-/** The fields of a new rule (the CLI's `rule add` flags); amounts are minor units. */
+/** A new rule's fields (the CLI's `rule add` flags); amounts in minor units. */
 export type HubRuleFields = {
   /** The rule's action (`stripe.refund.create`, `github.*`); not `action`, the gesture's name. */
   ruleAction: string;
@@ -1939,7 +2058,7 @@ export type HubRuleFields = {
   repo?: string;
 };
 
-/** One Integrations gesture; everything but refresh runs only on a click. */
+/** One Integrations gesture; all but refresh run only on a click. */
 export type HubRun =
   | { action: "refresh" }
   | { action: "link"; provider: "stripe"; key: string; sharing?: "private" | "team" }
@@ -1949,10 +2068,10 @@ export type HubRun =
   | { action: "pause"; paused: boolean }
   | ({ action: "addRule" } & HubRuleFields);
 
-/** An API token's scope (cmux platform `/v1/tokens`): exactly these three. A token never reads the vault. */
+/** An API token scope (cmux platform `/v1/tokens`): exactly these three. A token never reads the vault. */
 export type TokenScope = "machines" | "chats" | "usage";
 
-/** One API token as `cmux token list --json` passes the platform's `TokenView` through. Never the secret. */
+/** An API token as `cmux token list --json` passes the platform's `TokenView`. Never the secret. */
 export type ApiToken = {
   id: string;
   name: string;
@@ -1989,18 +2108,18 @@ export type GithubTokenRule = {
 /** Settings > Developer (`SettingsDeveloperTokens.state`). */
 export type DeveloperTokensState = {
   loading: boolean;
-  /** `unavailable`: no bundled cmux CLI; `failed`: the list did not answer (its words in `listError`). */
+  /** `unavailable`: no bundled cmux CLI; `failed`: list unanswered (words in `listError`). */
   problem: "unavailable" | "failed" | null;
   listError: { code: string; message: string } | null;
-  /** The platform origin the list read (for the curl example); null when the CLI named none. */
+  /** Platform origin the list read (for the curl example); null if the CLI named none. */
   platform: string | null;
   /** The team the list read (`team_…`), for the workflow snippet. */
   team: string | null;
   tokens: ApiToken[];
   canManageTeamTokens: boolean;
-  /** The GitHub Actions rules; null when the person cannot manage them or they were not read. */
+  /** GitHub Actions rules; null if the person cannot manage them or they were not read. */
   githubRules: GithubTokenRule[] | null;
-  /** The last gesture's refusal, in the platform's or the CLI's words. */
+  /** The last gesture's refusal, in the platform's or CLI's words. */
   error: { action: string; code: string; message: string } | null;
 };
 
@@ -2021,24 +2140,23 @@ export type GithubRuleFields = {
   scopes: TokenScope[];
 };
 
-/** One Developer gesture; everything but refresh runs only on a click. */
+/** One Developer gesture; all but refresh run only on a click. */
 export type DeveloperTokensRun =
   | { action: "refresh" }
   | ({ action: "create" } & TokenFields)
   | { action: "revoke" | "removeRepository"; id: string }
   | ({ action: "allowRepository" } & GithubRuleFields);
 
-/** What `create` answers: the new token, once. The host keeps no copy, so the page holds it until Done. */
+/** `create`'s answer: the new token, once. The host keeps no copy; the page holds it until Done. */
 export type CreatedToken = { token: string; tokenInfo: Pick<ApiToken, "scopes"> | null };
 
-/** A label for one choice the automation form offers (the CLI's catalog). */
+/** A label for one choice in the automation form (the CLI's catalog). */
 export type AutocloudChoice = { value: string; label: string };
 
 /** A condition over the event JSON: `path` is dot-separated (`workflow_run.pull_requests.0.number`). */
 export type AutocloudCondition = { path: string; op: string; value?: string | string[] };
 
-/** What an automation is (cmux-tui cli/autocloud.rs `check_spec`): the form edits it, the CLI checks it.
- * The trigger union stays open: types the platform adds later pass through as written. */
+/** An automation (cmux-tui cli/autocloud.rs `check_spec`): the form edits it, the CLI checks it. The trigger union stays open; types the platform adds later pass through. */
 export type AutocloudSpec = {
   name: string;
   trigger:
@@ -2075,7 +2193,7 @@ export type AutocloudRun = {
   errorText?: string | null;
 };
 
-/** One automation (`automation_view`); `spec` is what the edit form starts from. */
+/** One automation (`automation_view`); `spec` seeds the edit form. */
 export type AutocloudAutomation = {
   id: string;
   name: string;
@@ -2091,7 +2209,7 @@ export type AutocloudAutomation = {
   spec: AutocloudSpec;
 };
 
-/** A template the gallery offers: a whole spec to start from. */
+/** A gallery template: a whole spec to start from. */
 export type AutocloudTemplate = { id: string; title: string; summary: string; spec: AutocloudSpec };
 
 export type AutocloudCatalog = {
@@ -2102,8 +2220,7 @@ export type AutocloudCatalog = {
   samples: AutocloudChoice[];
 };
 
-/** `cmux autocloud overview --json`, or the CLI's refusal. `available: false` is a deployment with
- * no automations yet (calm, not a failure). */
+/** `cmux autocloud overview --json`, or the CLI's refusal. `available: false` means no automations yet (calm, not a failure). */
 export type AutocloudOverview =
   | {
       ok: true;
@@ -2122,11 +2239,11 @@ export type AutocloudState = {
   loading: boolean;
   problem: "unavailable" | "failed" | null;
   overview: AutocloudOverview | null;
-  /** The last edit's refusal, in the platform's or the CLI's words. */
+  /** The last edit's refusal, in the platform's or CLI's words. */
   error: { action: string; code: string; message: string } | null;
 };
 
-/** `cmux autocloud preview`: the rendered ref and prompt and each condition against the sample. */
+/** `cmux autocloud preview`: rendered ref and prompt, and each condition against the sample. */
 export type AutocloudPreview = {
   ok: true;
   sample: string;
@@ -2148,8 +2265,7 @@ export type AutocloudAction =
   | { action: "update"; id: string; spec: AutocloudSpec }
   | { action: "toggle"; id: string; enabled: boolean };
 
-/** The CLI's answer to one action: a preview, a run log, the automation it saved (with a new
- * webhook's secret, once), or its refusal. */
+/** The CLI's answer to an action: a preview, a run log, the saved automation (new webhook secret, once), or a refusal. */
 export type AutocloudAnswer = {
   ok: boolean;
   error?: { code: string; message: string };
@@ -2159,8 +2275,7 @@ export type AutocloudAnswer = {
   secretText?: string;
 } & Partial<Omit<AutocloudPreview, "ok">>;
 
-/** One catalog server in Settings > Integrations > Connections, as `cmux mcp-servers catalog --json` shapes it
- * (cmux-tui cli/mcp_servers.rs `entry_view`): every label is the CLI's. Never a key. */
+/** A catalog server in Settings > Integrations > Connections, from `cmux mcp-servers catalog --json` (cmux-tui cli/mcp_servers.rs `entry_view`); labels are the CLI's. Never a key. */
 export type ConnectionEntry = {
   name: string;
   title: string;
@@ -2171,30 +2286,27 @@ export type ConnectionEntry = {
   category: string | null;
   docsUrl: string | null;
   available: boolean;
-  /** The one button the row shows: Connect, Connected (with tools), Reconnect, Enable, or why it cannot. */
+  /** The row's one button: Connect, Connected (with tools), Reconnect, Enable, or why it cannot. */
   state: "connect" | "connected" | "reconnect" | "enable" | "unavailable";
-  /** "Connected · 12 tools", "Sign in again", or why it is unavailable; null for a plain Connect. */
+  /** "Connected · 12 tools", "Sign in again", or why unavailable; null for plain Connect. */
   statusLabel: string | null;
   buttonLabel: string | null;
-  /** A key-auth server not yet connected: Connect takes one pasted key. */
+  /** Key-auth server not yet connected: Connect takes one pasted key. */
   keyField: boolean;
   connectionId: string | null;
   owner: "me" | "team" | null;
   ownerLabel: string | null;
   toolCount: number | null;
   toolsLabel: string | null;
-  /** When the connection's sign-in lapses (RFC 3339, the platform's `connection.expiresAt`); null or
-   * absent when the platform does not say. The card offers Reconnect a few days before. */
+  /** When the sign-in lapses (RFC 3339, `connection.expiresAt`); null/absent if unknown. Reconnect is offered a few days before. */
   expiresAt?: string | null;
-  /** The provider only signs in back to this Mac (Vercel): the CLI listens on 127.0.0.1 for the
-   * return while Connect waits (cmux-tui cli/mcp_loopback.rs). */
+  /** Provider signs in only back to this Mac (Vercel): the CLI listens on 127.0.0.1 while Connect waits (cmux-tui cli/mcp_loopback.rs). */
   loopback: boolean;
   /** Slack or Google before its client is registered: listed only with labs.connectionsUpcoming on. */
   upcoming: boolean;
 };
 
-/** `cmux mcp-servers catalog --json`, or the CLI's refusal. `available: false` is a deployment
- * with no catalog yet (calm, not a failure). */
+/** `cmux mcp-servers catalog --json`, or the CLI's refusal. `available: false` means no catalog yet (calm, not a failure). */
 export type ConnectionsCatalog =
   | { ok: true; available: boolean; message?: string; connected: number; entries: ConnectionEntry[] }
   | { ok: false; error: { code: string; message: string } };
@@ -2202,26 +2314,25 @@ export type ConnectionsCatalog =
 /** Settings > Integrations > Connections (`SettingsConnections.state`). */
 export type ConnectionsState = {
   loading: boolean;
-  /** `unavailable`: no bundled cmux CLI; `failed`: the catalog did not answer (its error is in `catalog`). */
+  /** `unavailable`: no bundled cmux CLI; `failed`: catalog unanswered (error in `catalog`). */
   problem: "unavailable" | "failed" | null;
   catalog: ConnectionsCatalog | null;
-  /** The last gesture's refusal, in the platform's or the CLI's own words. */
+  /** The last gesture's refusal, in the platform's or CLI's words. */
   error: { action: string; code: string; message: string } | null;
-  /** The server whose sign-in page Connect last opened, until it shows connected. */
+  /** Server whose sign-in page Connect last opened, until it shows connected. */
   pending: string | null;
 };
 
-/** One Connections gesture; everything but refresh runs only on a click. */
+/** One Connections gesture; all but refresh run only on a click. */
 export type ConnectionsRun =
   | { action: "refresh" }
   | { action: "connect"; name: string; owner: "me" | "team"; team?: string; key?: string }
   | { action: "reconnect" | "remove" | "enable"; id: string };
 
-/** A coding agent whose own settings Settings > Agents > Claude Code & Codex shows. */
+/** A coding agent whose settings Settings > Agents > Claude Code & Codex shows. */
 export type AgentConfigAgent = "claude" | "codex";
 
-/** One config file the agent reads (`cmux agent-config settings get`): its scope (`managed`,
- * `user`, `project`, `local`, `profile:NAME`), whether it exists and how many keys it holds. */
+/** A config file the agent reads (`cmux agent-config settings get`): scope (`managed`, `user`, `project`, `local`, `profile:NAME`), whether it exists, key count. */
 export type AgentConfigFile = {
   scope: string;
   label: string;
@@ -2232,7 +2343,7 @@ export type AgentConfigFile = {
   error: string | null;
 };
 
-/** One effective leaf setting: `display` is short and already masked for secrets (`masked`). */
+/** One effective leaf setting; `display` is short and masked for secrets (`masked`). */
 export type AgentConfigEntry = {
   key: string;
   display: string;
@@ -2243,8 +2354,7 @@ export type AgentConfigEntry = {
   curated: boolean;
 };
 
-/** One setting the card edits: `choice` offers only `choices`; for `text` they are suggestions.
- * `value` and `scope` are null when unset (the agent's default applies). */
+/** A setting the card edits: `choice` offers only `choices`; for `text` they are suggestions. `value`/`scope` are null when unset (agent default applies). */
 export type AgentConfigCurated = {
   key: string;
   title: string;
@@ -2261,14 +2371,14 @@ export type AgentConfigState = {
   files: AgentConfigFile[];
   entries: AgentConfigEntry[];
   curated: AgentConfigCurated[];
-  /** Codex's NAME.config.toml files; an older cmux leaves it out for Claude Code. */
+  /** Codex's NAME.config.toml files; older cmux omits it for Claude Code. */
   profiles?: { name: string; path: string; keys: number }[];
   notes: string[];
   keysOnDisk: number;
   keysShown: number;
 };
 
-/** `set` / `unset`'s answer: the file written and its backup. */
+/** `set`/`unset` answer: the file written and its backup. */
 export type AgentConfigChange = {
   ok: true;
   agent: AgentConfigAgent;
@@ -2278,8 +2388,7 @@ export type AgentConfigChange = {
   backup: string | null;
 };
 
-/** One Claude Code & Codex settings call. `get` only reads; `set`, `unset` and `open` (a path a
- * fresh `get` lists in `files`) run only on the person's click. */
+/** One settings call. `get` only reads; `set`, `unset` and `open` (a path from a fresh `get`'s `files`) run only on a click. */
 export type AgentConfigRun = {
   verb: "get" | "set" | "unset" | "open";
   agent: AgentConfigAgent;
@@ -2289,8 +2398,7 @@ export type AgentConfigRun = {
   path?: string;
 };
 
-/** What the host answers: the state, a change, `{ok}` for an open, `{enabled: false}` while
- * `labs.agentCustomization` is off, or the CLI's refusal envelope. */
+/** The host's answer: the state, a change, `{ok}` for open, `{enabled: false}` while `labs.agentCustomization` is off, or the CLI's refusal envelope. */
 export type AgentConfigAnswer =
   | AgentConfigState
   | AgentConfigChange
@@ -2298,7 +2406,7 @@ export type AgentConfigAnswer =
   | { enabled: false }
   | { code: string; message: string };
 
-/** One skill or slash command an agent loads (`cmux agent-config skills list --json`). */
+/** A skill or slash command an agent loads (`cmux agent-config skills list --json`). */
 export type AgentSkillRow = {
   agent: "claude" | "codex";
   kind: "skill" | "command";
@@ -2311,9 +2419,9 @@ export type AgentSkillRow = {
   /** `plugin@marketplace` for a plugin's. */
   plugin?: string;
   enabled: boolean;
-  /** Claude Code's `skillOverrides` value, when one is set. */
+  /** Claude Code's `skillOverrides` value, if set. */
   override?: string;
-  /** The agent's own settings file the switch writes; absent: the agent has no switch for it. */
+  /** The agent's settings file the switch writes; absent: no switch for it. */
   switchFile?: string;
 };
 
@@ -2323,7 +2431,7 @@ export type AgentSkillsState =
   | {
       enabled: true;
       loading: boolean;
-      /** `unavailable`: no bundled CLI; `failed`: the list did not answer. */
+      /** `unavailable`: no bundled CLI; `failed`: list unanswered. */
       problem: "unavailable" | "failed" | null;
       skills: AgentSkillRow[];
       /** Files an agent skips, in its own words. */
@@ -2331,10 +2439,9 @@ export type AgentSkillsState =
       /** `files` (cmux read the folders) or `app-server` (Codex's own list). */
       sources: { claude: string; codex: string } | null;
       elapsedMs: number | null;
-      /** The CLI's refusal of the last switch ("" with no words of its own); `path` is `new-command` for
-       * a New Command the CLI refused. */
+      /** The CLI's refusal of the last switch ("" if no words); `path` is `new-command` for a refused New Command. */
       refusal: { path: string; message: string } | null;
-      /** The command New Command last saved: what to type and its file. */
+      /** The command New Command last saved: invocation and file. */
       added?: { agent: "claude" | "codex" | "cmux"; invocation: string; path: string } | null;
     };
 
@@ -2347,12 +2454,11 @@ export type AgentSkillsRun =
    * agent's own folder, or cmux's (`cmux`, in every chat's `/` menu); only on a click. */
   | { action: "add"; agent: "claude" | "codex" | "cmux"; name: string; prompt: string; description?: string };
 
-/** One MCP server Claude Code or Codex starts, from its own config files (`cmux agent-config mcp
- * list --json`, cmux-agent-customize `mcp.rs`). Never a secret: env and header values are names only. */
+/** An MCP server Claude Code or Codex starts, from their config files (`cmux agent-config mcp list --json`, cmux-agent-customize `mcp.rs`). Never a secret: env and header values are names only. */
 export type AgentMcpServer = {
   agent: "claude" | "codex";
   name: string;
-  /** `user`: every folder; `local`: Claude, this folder only; `project`: the folder's own file; `plugin`: Codex, a plugin's. */
+  /** `user`: every folder; `local`: Claude, this folder only; `project`: the folder's file; `plugin`: Codex plugin's. */
   scope: "user" | "local" | "project" | "plugin";
   transport: "stdio" | "http" | "sse";
   command: string | null;
@@ -2362,7 +2468,7 @@ export type AgentMcpServer = {
   url: string | null;
   /** Whether the agent starts it (in the shown folder, for Claude's per-folder switches). */
   enabled: boolean;
-  /** Claude project servers: approved in Claude, or waiting for the person there. */
+  /** Claude project servers: approved, or awaiting the person in Claude. */
   approval?: "approved" | "pending";
   env: string[];
   headers: string[];
@@ -2373,20 +2479,19 @@ export type AgentMcpServer = {
   removable: boolean;
 };
 
-/** Settings > MCP Servers, Claude Code and Codex (`SettingsAgentMcpServers.state`); `enabled` false
- * while Labs `labs.agentCustomization` is off, and then nothing else. */
+/** Settings > MCP Servers, Claude Code and Codex (`SettingsAgentMcpServers.state`); `enabled` false while Labs `labs.agentCustomization` is off, with nothing else. */
 export type AgentMcpState = {
   enabled: boolean;
   loading?: boolean;
-  /** `unavailable`: no bundled cmux CLI; `failed`: the list did not answer. */
+  /** `unavailable`: no bundled cmux CLI; `failed`: list unanswered. */
   problem?: "unavailable" | "failed" | null;
-  /** The folder Claude's per-folder switches and the project files are read for. */
+  /** Folder for Claude's per-folder switches and project files. */
   project?: string;
   servers: AgentMcpServer[];
   problems?: { agent: string; why: string }[];
-  /** The last edit's refusal, for the row `agent:scope:name`. */
+  /** The last edit's refusal, for row `agent:scope:name`. */
   error?: { key: string; why: string } | null;
-  /** The last list: click to rows, and the CLI's own share (ms). */
+  /** Last list: click to rows, and the CLI's share (ms). */
   listMs?: number | null;
   cliMs?: number | null;
 };
@@ -2414,13 +2519,12 @@ export type AgentMcpRun =
       headers?: string[];
     };
 
-/** One Claude Code or Codex hook handler (`cmux --json agent-config hooks list`, cmux-agent-customize hooks.rs `HookEntry`). */
+/** A Claude Code or Codex hook handler (`cmux --json agent-config hooks list`, cmux-agent-customize hooks.rs `HookEntry`). */
 export type AgentHookRow = {
-  /** Stable across Turn Off / Turn On; the CLI's handle for the row. */
+  /** Stable across Turn Off / Turn On; the CLI's row handle. */
   id: string;
   agent: "claude" | "codex";
-  /** `user` (~/.claude/settings.json, ~/.codex/hooks.json), `user-local`, `user-config`, `project`,
-   * `project-local` or `plugin`. */
+  /** `user` (~/.claude/settings.json, ~/.codex/hooks.json), `user-local`, `user-config`, `project`, `project-local` or `plugin`. */
   scope: string;
   file: string;
   event: string;
@@ -2429,12 +2533,12 @@ export type AgentHookRow = {
   command: string;
   timeout: number | null;
   enabled: boolean;
-  /** `cmux` (cmux's own, read-only), `plugin` (read-only) or `user`. */
+  /** `cmux` (read-only), `plugin` (read-only) or `user`. */
   owner: "user" | "cmux" | "plugin";
   read_only: boolean;
-  /** Codex: `trusted`, `untrusted`, `modified` or `unsupported` (Codex runs only trusted hooks). */
+  /** Codex: `trusted`, `untrusted`, `modified` or `unsupported` (only trusted hooks run). */
   trust?: string;
-  /** Codex: the hooks.state key its trust and on/off live under. */
+  /** Codex: the hooks.state key holding its trust and on/off. */
   state_key?: string;
   plugin?: string;
 };
@@ -2460,13 +2564,12 @@ export type AgentHooksListing = {
   elapsed_micros: number;
 };
 
-/** Settings > Agents > Claude Code & Codex > Hooks (`SettingsAgentHooks.state`); `available` is the
- * Labs switch `labs.agentCustomization`. */
+/** Settings > Agents > Claude Code & Codex > Hooks (`SettingsAgentHooks.state`); `available` is Labs `labs.agentCustomization`. */
 export type AgentHooksState =
   | { available: false }
   | { available: true; listing: AgentHooksListing | null; error: string | null };
 
-/** One Hooks gesture; every one but refresh runs only on a click. */
+/** One Hooks gesture; all but refresh run only on a click. */
 export type AgentHooksRun =
   | { action: "refresh" }
   | { action: "enable" | "disable" | "remove"; id: string }
@@ -2483,19 +2586,21 @@ export type AgentHooksRun =
 /** One Agent integrations gesture; each runs only on a click. */
 export type IntegrationsRun = { action: "refresh" } | { action: "install" | "repair" | "remove"; id: string };
 
-/** The v2 mutation result: `revision` is a decimal string. */
+/** v2 mutation result; `revision` is a decimal string. */
 export type MutationResult = { value: { keys: string[] }; revision: string; replayed: boolean };
+/** A durable settings history write: carries the daemon's `history_revision` (what settings.restore takes) beside the host's load revision. */
+export type HistoryMutationResult = MutationResult & { history_revision?: string };
 
 type Mutation<P> = P & { idempotency_key: string; if_revision?: string };
 
-/** One build on a channel's track (Settings > Updates, Channels). Every text and link is the host's. */
+/** A build on a channel's track (Settings > Updates, Channels). Every text and link is the host's. */
 export type ChannelBuild = {
   build: string;
   version: string;
   date: string;
   commit: string | null;
   commit_url: string | null;
-  /** GitHub's compare from the installed build's commit; null for that build or an unknown commit. */
+  /** GitHub compare from the installed build's commit; null for that build or an unknown commit. */
   compare_url: string | null;
   health: "promoted" | "held" | "pulled" | "pending";
   health_title: string | null;
@@ -2504,13 +2609,11 @@ export type ChannelBuild = {
   installed: boolean;
   /** This Mac kept a copy for rollback. */
   kept: boolean;
-  /** The row offers Switch (`cmux.settings.channels.switch_build`): any build but the installed
-   * and pulled ones, on an app that follows a feed. Absent from older hosts. */
+  /** Row offers Switch (`cmux.settings.channels.switch_build`): any build except installed and pulled, on a feed-following app. Absent from older hosts. */
   switch?: boolean;
-  /** Every PR in this build, from its signed notes; older hosts send at most 8 and no titles. */
+  /** PRs in this build, from its signed notes; older hosts send at most 8, no titles. */
   prs: { number: number; url: string; title?: string }[];
-  /** The PR list's toggle ("PRs (42)"); null when the build's notes are not loaded, absent from
-   * older hosts (the row then shows the bare numbers inline). */
+  /** PR list toggle ("PRs (42)"); null if notes are not loaded, absent from older hosts (row shows bare numbers). */
   prs_label?: string | null;
 };
 
@@ -2525,8 +2628,7 @@ export type ChannelTrack = {
   builds: ChannelBuild[];
 };
 
-/** The way back to a slower channel the running build is not on: Go Back into the build this
- * Mac kept (`build` and `action`), or only a line that the running build stays (both null). */
+/** The way back to a slower channel: Go Back into the build this Mac kept (`build`, `action`), or just a line that the running build stays (both null). */
 export type ChannelSwitch = {
   ring: ChannelTrack["ring"];
   build: string | null;
@@ -2535,17 +2637,12 @@ export type ChannelSwitch = {
 };
 
 /**
- * Settings > Updates' row of other machines: one line each; `updates` (beside `lines`) is the id
- * the line's Update button sends (`cmux.settings.channels.update_machine`), null for no button.
- * An app that offers no button sends neither `updates` nor `updateLabel`.
+ * Settings > Updates' other machines, one line each; `updates` is the id each Update button sends (`cmux.settings.channels.update_machine`), null for none. Apps with no button send neither `updates` nor `updateLabel`.
  */
 export type ChannelMachines = { title: string; lines: string[]; updates?: (string | null)[]; updateLabel?: string };
 
 /**
- * A Switch or Go Back the host is running (`cmux.settings.channels.switch.changed`): `build` is the
- * build it restarts into (Go Back's: the kept build), `label` the host's text for the stage it is
- * at ("Downloading… 42%", "Checking the download…", "Restarting…"), `fraction` 0..1 while it
- * downloads, else null.
+ * A running Switch or Go Back (`cmux.settings.channels.switch.changed`): `build` it restarts into (Go Back: the kept build), `label` the host's stage text ("Downloading… 42%"), `fraction` 0..1 while downloading, else null.
  */
 export type ChannelsProgress = { build: string; label: string; fraction: number | null };
 
@@ -2565,11 +2662,11 @@ export type ChannelsState = {
     switch?: string;
   };
   tracks: ChannelTrack[];
-  /** The app's local acpmux daemon: its build, and whether it is up to date or restarting. */
+  /** The local acpmux daemon: its build, and whether it is current or restarting. */
   daemon?: { title: string; value: string } | null;
-  /** Other machines the app updates that cannot update in place or whose update failed, one line each. */
+  /** Machines the app updates that cannot update in place or failed, one line each. */
   machines?: ChannelMachines | null;
-  /** The switch running when the card reads; null or absent: none (older hosts send none). */
+  /** The switch running when the card reads; null/absent: none (older hosts). */
   progress?: ChannelsProgress | null;
 };
 
@@ -2580,81 +2677,90 @@ export type SettingsOps = {
   "cmux.settings.set": [Mutation<{ key: string; value: unknown }>, MutationResult];
   "cmux.settings.reset": [Mutation<{ key: string }>, MutationResult];
   "cmux.settings.reset_all": [Mutation<object>, MutationResult];
+  /** The daemon's durable settings history (settings-history-v1), newest first, forwarded by durableHistory.ts; absent from older hosts. */
+  "cmux.settings.history": [Record<string, never>, { entries: unknown[] }];
+  /** settings.undo as the person: reverts the newest change of any writer. */
+  "cmux.settings.undo": [Mutation<object>, HistoryMutationResult];
+  /** settings.restore as the person: the file just before the change that produced `revision`. */
+  "cmux.settings.restore": [Mutation<{ revision: string }>, HistoryMutationResult];
+  /** settings.reset_group as the person: a section or `section.group` to defaults. */
+  "cmux.settings.reset_group": [Mutation<{ group: string }>, HistoryMutationResult];
+  /** One settings.edit of resets (a card that is not one schema group): one history entry. */
+  "cmux.settings.reset_keys": [Mutation<{ keys: string[] }>, HistoryMutationResult];
   /** Native: spaces, machines and browser profiles from the app's live stores. */
   "cmux.settings.host.lists": [Record<string, never>, HostLists];
-  /** Native: every release channel's recent builds, read on demand (Settings > Updates). */
+  /** Native: each channel's recent builds, read on demand (Settings > Updates). */
   "cmux.settings.channels.state": [{ ring?: string }, ChannelsState];
-  /** Native: the card's Go Back: restarts once into a kept build of a slower channel (the person's gesture only). */
+  /** Native: Go Back: restarts once into a kept slower-channel build (person's gesture only). */
   "cmux.settings.channels.go_back": [{ ring: string; build: string }, Record<string, never>];
   "cmux.settings.channels.update_machine": [{ id: string }, Record<string, never>];
-  /** Native: a build row's Switch: restarts once into that build, older or newer, downloading it
-   * first unless it is kept (the person's gesture only). */
+  /** Native: a row's Switch: restarts once into that build, downloading first unless kept (person's gesture only). */
   "cmux.settings.channels.switch_build": [{ build: string }, Record<string, never>];
-  /** Native: Settings > Mobile's Remove: the phone leaves the account's devices (the person's gesture only). */
+  /** Native: Settings > Mobile's Remove: the phone leaves the account's devices (person's gesture only). */
   "cmux.settings.mobile.remove_phone": [{ id: string }, Record<string, never>];
   /** Native: Settings > Devices' Remove: the device leaves every store that lets it in (the person's gesture only). */
   "cmux.settings.devices.remove": [{ id: string }, { error?: string }];
-  /** Native: Settings > Devices' Full access switch on a paired client machine (the person's gesture only). */
+  /** Native: Settings > Devices' Full access switch on a paired client (person's gesture only). */
   "cmux.settings.devices.full_access": [{ id: string; on: boolean }, { error?: string }];
-  /** Native: Settings > Machines' "Dedicated agent machine" switch on a Cloud machine (on: the person's gesture only). */
+  /** Native: Settings > Machines' "Dedicated agent machine" switch on a Cloud machine (on: person's gesture only). */
   "cmux.settings.machines.vm_host": [{ id: string; on: boolean }, { error?: string }];
-  /** Native: Settings > Devices' consent switch of this joined Mac (Screen sharing, Control, Your other Macs) (on: the person's gesture only). */
+  /** Native: Settings > Devices' consent switch of this joined Mac (Screen sharing, Control, Your other Macs); on: person's gesture only. */
   "cmux.settings.devices.join_consent": [{ surface: JoinConsentSurface; on: boolean }, { error?: string }];
-  /** Native: after the owner removed this Mac, allow iPhone connections again (a new device; the person's gesture only). */
+  /** Native: allow iPhone connections again after the owner removed this Mac (person's gesture only). */
   "cmux.settings.mobile.allow_again": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Server's Restart…: opens the host's confirm, never restarts by itself (the person's gesture only). */
+  /** Native: Settings > Server's Restart…: opens the host's confirm, never restarts itself (person's gesture only). */
   "cmux.settings.server.restart": [{ kind: string; host?: string | null }, Record<string, never>];
-  /** Native: Settings > Server's Pair: opens the Server panel's pairing card (the person's gesture only). */
+  /** Native: Settings > Server's Pair: opens the pairing card (person's gesture only). */
   "cmux.settings.server.pair": [Record<string, never>, Record<string, never>];
-  /** A phone's pairing request: Allow or Don't Allow (the person's own gesture only). */
+  /** A phone's pairing request: Allow or Don't Allow (person's gesture only). */
   "cmux.settings.mobile.answer_pair": [{ id: string; allow: boolean }, Record<string, never>];
-  /** Native: Updates > App Update's buttons (Restart to Update only on the person's own click); the host lists follow. */
+  /** Native: Updates > App Update's buttons (Restart to Update only on the person's click); host lists follow. */
   "cmux.settings.app_update.run": [{ action: AppUpdateAction }, Record<string, never>];
-  /** Native: Updates > App Update's Go Back to Previous Build row, read on demand (null: nothing kept). */
+  /** Native: Go Back to Previous Build row, read on demand (null: nothing kept). */
   "cmux.settings.app_update.previous": [Record<string, never>, PreviousBuild | null];
-  /** Native: that row's Go Back: restarts once into the kept build through the one rollback path (the person's gesture only). */
+  /** Native: Go Back: restarts once into the kept build via the one rollback path (person's gesture only). */
   "cmux.settings.app_update.rollback": [{ build: string }, Record<string, never>];
-  /** Native: Updates > Web UI's Check Now (updates.web.check); the host lists follow the check. */
+  /** Native: Updates > Web UI's Check Now (updates.web.check); host lists follow. */
   "cmux.settings.web_updates.check": [Record<string, never>, Record<string, never>];
   /** Native: Updates > Web UI's Roll Back (updates.web.rollback), from the next safe point. */
   "cmux.settings.web_updates.rollback": [Record<string, never>, Record<string, never>];
-  /** Native: General > Language's Relaunch: the app relaunches so its menus take app.language (the person's gesture only). */
+  /** Native: General > Language's Relaunch: relaunches so menus take app.language (person's gesture only). */
   "cmux.settings.language.relaunch": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Chief > Voice input's switch writes home.voiceInput (the person's gesture only). */
+  /** Native: Settings > Chief > Voice input switch writes home.voiceInput (person's gesture only). */
   "cmux.settings.voice_input.set": [{ on: boolean }, Record<string, never>];
-  /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (the person's gesture only). */
+  /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (person's gesture only). */
   "cmux.settings.context_menus.set": [{ menu: string; layout: MenuLayout | null }, Record<string, never>];
-  /** Native: Settings > Menus turns Customize Menu… at the end of every menu on or off. */
+  /** Native: Settings > Menus toggles Customize Menu… at the end of every menu. */
   "cmux.settings.context_menus.show_item": [{ show: boolean }, Record<string, never>];
   /** Native: the Accounts part (providers, linked accounts, forms). */
   "cmux.settings.accounts.state": [Record<string, never>, AccountsState];
   /** Native: one Accounts gesture; a failed Keychain save answers its message. */
   "cmux.settings.accounts.run": [AccountsRun, AccountsRunReply];
-  /** Native: Settings > Agents, the harnesses acpmux knows and the last doctor answers. */
+  /** Native: Settings > Agents: harnesses acpmux knows and the last doctor answers. */
   "cmux.settings.agents.state": [Record<string, never>, AgentsState];
   /** Native: one Agents gesture; a daemon refusal rejects with `cmux.agents.<code>` and its text. */
   "cmux.settings.agents.run": [AgentsRun, unknown];
-  /** Native: Settings > Models, the person's and the organization's connections (model-connections.md). */
+  /** Native: Settings > Models: the person's and organization's connections (model-connections.md). */
   "cmux.settings.models.state": [Record<string, never>, ModelsState];
-  /** Native: one Settings > Models gesture; a refusal rejects with the host's text. */
-  "cmux.settings.models.run": [ModelsRun, unknown];
+  /** Native: one Models gesture; a refusal rejects with the host's text. */
+  "cmux.settings.models.run": [ModelsRun, Partial<{ models: string[]; failure: string; verificationFailed: boolean }>];
   /** Native: acpmux's harnesses (Settings > Agents). */
   "cmux.settings.harnesses.state": [Record<string, never>, HarnessesState];
-  /** Native: one Harnesses gesture (a terminal tab for sign-in, or a refresh). */
+  /** Native: one Harnesses gesture (sign-in terminal tab, or refresh). */
   "cmux.settings.harnesses.run": [HarnessesRun, unknown];
-  /** Native: Settings > Accounts > Cloud Environments (CloudDO through the Cloud app server). */
+  /** Native: Settings > Accounts > Cloud Environments (CloudDO via the Cloud app server). */
   "cmux.settings.environments.state": [Record<string, never>, CloudEnvironmentsState];
   /** Native: one Cloud Environments gesture; Build and Delete ask natively first; a failure answers `error`. */
   "cmux.settings.environments.run": [CloudEnvironmentsRun, { error?: string | null }];
-  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or did not take the person's proof. */
+  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or didn't take the person's proof. */
   "cmux.settings.tailnet.state": [Record<string, never>, TailnetState | null];
-  /** Native, the person's click: starts the node; a saved login resumes, else it reports `needs_login`. */
+  /** Native, person's click: starts the node; a saved login resumes, else `needs_login`. */
   "cmux.settings.tailnet.start": [Record<string, never>, TailnetState | null];
-  /** Native, the person's click: a fresh sign-in page for a running node that is not signed in. */
+  /** Native, person's click: fresh sign-in page for a running, signed-out node. */
   "cmux.settings.tailnet.login": [Record<string, never>, TailnetState | null];
-  /** Native, the person's click: signs the node out and closes its listeners. */
+  /** Native, person's click: signs the node out and closes its listeners. */
   "cmux.settings.tailnet.logout": [Record<string, never>, TailnetState | null];
-  /** Native: joins one Cloud machine using a key supplied only for this gesture via stdin. */
+  /** Native: joins one Cloud machine with a key supplied via stdin for this gesture only. */
   "cmux.settings.tailnet.joinVM": [
     {
       vm: string;
@@ -2666,167 +2772,192 @@ export type SettingsOps = {
       ssh?: boolean;
       ephemeral?: boolean;
       servePorts?: string[];
-      /** The person ticked "Allow plain HTTP" for an http:// login server (`--allow-http`). */
+      /** "Allow plain HTTP" ticked for an http:// login server (`--allow-http`). */
       allowHttp?: boolean;
       switch?: boolean;
     },
     TailnetVMReply,
   ];
+  /** Native: RFD 0169's one stable node, `cmux vm tailnet connect VM --key-stdin` (Tailscale SSH on,
+   * never ephemeral, named `hostname` or YOU-cmux, kept in the person's vault). */
+  "cmux.settings.tailnet.connectVM": [
+    {
+      vm: string;
+      key: string;
+      oauth?: boolean;
+      loginServer?: string;
+      hostname?: string;
+      tags?: string[];
+      allowHttp?: boolean;
+      switch?: boolean;
+    },
+    TailnetVMReply,
+  ];
+  /** Native, a read: the policy lines for `tag` (default tag:cmux), as `cmux vm tailnet acl` prints them. */
+  "cmux.settings.tailnet.acl": [{ tag?: string }, TailnetACLReply];
   /** Native: removes one Cloud machine from the person's tailnet. */
   "cmux.settings.tailnet.leaveVM": [{ vm: string }, TailnetVMReply];
-  /** Native: one `cmux customize` verb through the bundled CLI, for the try-on bar. */
+  /** Native: one `cmux customize` verb via the bundled CLI, for the try-on bar. */
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
-  /** Settings > Team > Compute: the team's Cloud allotment, who uses what, and the scheduler's
-   * proposal (the backend's `cloud.allotment.get`). Only the mock provider serves it today. */
+  /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
+   * (`cloud.allotment.get`). Only the mock provider serves it today. */
+  /** Settings > Accounts > Billing: the plan and this period's meters,
+   * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
+  "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
-  /** Settings > Team > Compute, an admin's one click: scale down, hold or scale up, and Auto (the
-   * backend's `cloud.allotment.set`); answers the view after it. */
+  /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
+   * (`cloud.allotment.set`); answers the resulting view. */
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
+  "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
-  /** Native: the share stops working and its guests leave at once; a daemon refusal rejects. */
+  /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */
   "cmux.settings.shares.revoke": [{ share_id: string }, unknown];
-  /** Native: the archived workspaces and links (Settings > Sidebar > Archived Workspaces). */
+  /** Native: archived workspaces and links (Settings > Sidebar > Archived Workspaces). */
   "cmux.settings.archived.list": [Record<string, never>, ArchivedState];
-  /** Native: open, restore (unarchive) or delete (close) one listed row; `error` is a refusal. */
+  /** Native: open, restore (unarchive) or delete (close) a listed row; `error` is a refusal. */
   "cmux.settings.archived.run": [ArchivedRun, { error?: string }];
-  /** Native: one `cmux customize library` verb through the bundled CLI (Appearance >
-   * Customization Library). A change runs only on the person's click or key in the page. */
+  /** Native: one `cmux customize library` verb via the bundled CLI (Appearance > Customization
+   * Library). Changes run only on the person's click or key. */
   "cmux.settings.customize.library": [LibraryRun, LibraryAnswer];
-  /** Native: one `cmux setup` verb through the bundled CLI (Settings > Appearance > Looks): its JSON,
-   * or its error envelope (`code`, `message`, `details`). install, remove, on, off and order run only
-   * on the person's click or key in the page. */
+  /** Native: one `cmux setup` verb via the bundled CLI (Settings > Appearance > Looks): its JSON or
+   * error envelope (`code`, `message`, `details`). install, remove, on, off, order run only on the
+   * person's click or key. */
   "cmux.settings.looks": [LooksRun, unknown];
-  /** Native: the Customize cmux checklist through the bundled CLI (`cmux --json customize checklist
-   * --has NAME...`), read-only (Settings > General). */
+  /** Settings > Accounts > Delete Account: deletes the signed-in cmux account (cmux.com's `DELETE /api/account`)
+   * after this Mac's own dialog, then signs out. `confirmation` is the word the person typed; the app refuses
+   * any other, and any call the person did not approve on the dialog. */
+  "cmux.settings.account.delete": [{ confirmation: string }, { deleted: boolean }];
+  /** Native: read-only Customize cmux checklist via the bundled CLI (`cmux --json customize checklist
+   * --has NAME...`; Settings > General). */
   "cmux.settings.customize.checklist": [
     { has: ChecklistFact[] },
     { checklist?: Checklist; code?: string; message?: string },
   ];
-  /** Native: Settings > Keys: this Mac's keys (`cmux keys ls`, never a value) and the waiting requests. */
+  /** Native: Settings > Keys: this Mac's keys (`cmux keys ls`, never a value) and waiting requests. */
   "cmux.settings.keys.list": [Record<string, never>, KeysState];
-  /** Native, the person's click: the value goes to `cmux keys put` on stdin only, and the agent's
-   * waiting `cmux keys request` is answered; a refusal rejects and the request stays. */
+  /** Native, person's click: the value goes to `cmux keys put` via stdin only and the waiting
+   * `cmux keys request` is answered; a refusal rejects and the request stays. */
   "cmux.settings.keys.answer": [{ request_id: string; value: string }, { stored: boolean; name?: string }];
-  /** Native, the person's click: the agent's request ends as declined. */
+  /** Native, person's click: the agent's request ends as declined. */
   "cmux.settings.keys.decline": [{ request_id: string }, unknown];
-  /** Native, the person's click: a local key's value is deleted (its record stays, revoked); a
-   * provider key is deleted at the provider. */
+  /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
+   * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup, the session host's `project.list`,
-   * `git.worktree.setup` and (on your click) `project.update` field `worktree`, on the app's own
-   * connection: a page may not reach them itself. */
+  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
+   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
-  /** Native: Settings > Extensions, the daemon's `apps.settings.list` and (on your click or key)
-   * `apps.settings.set {app, values}` on the app's own connection. A value of `null` resets that
-   * setting; the daemon refuses one the manifest does not allow (`cmux.apps.settings.invalid`). */
+  /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
+   * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
+   * values the manifest disallows (`cmux.apps.settings.invalid`). */
   "cmux.settings.extensions.list": [Record<string, never>, unknown];
   "cmux.settings.extensions.set": [Mutation<{ app: string; values: Record<string, unknown> }>, unknown];
-  /** Native: Settings > Devices; rejects with `cmux.page.unavailable` when the host has no device hub. */
+  /** Native: Settings > Devices; rejects `cmux.page.unavailable` when the host has no device hub. */
   "cmux.settings.devices.state": [Record<string, never>, DevicesState];
-  /** Native: one Devices gesture; a failure answers its localized text in `error`. */
+  /** Native: one Devices gesture; failure answers localized text in `error`. */
   "cmux.settings.devices.run": [DevicesRun, DevicesRunResult];
   /** Native: the coding-agent hooks `cmux agent hook status` reports (Settings > Agents). */
   "cmux.settings.integrations.state": [Record<string, never>, IntegrationsState];
-  /** Native: one Agent integrations gesture (`agent hook install|uninstall <id>`, or a refresh). */
+  /** Native: one Agent integrations gesture (`agent hook install|uninstall <id>`, or refresh). */
   "cmux.settings.integrations.run": [IntegrationsRun, unknown];
-  /** Native: the coding agents and whether their configs hold cmux's MCP server (Settings > Agents). */
+  /** Native: coding agents and whether their configs hold cmux's MCP server (Settings > Agents). */
   "cmux.settings.agentTools.state": [Record<string, never>, AgentToolsCardState];
-  /** Native: Turn On (`agents.cmuxMcp` on), Remove an agent's old cmux entry (`cmux setup mcp --remove ID`) or a refresh. */
+  /** Native: Turn On (`agents.cmuxMcp`), Remove an old cmux entry (`cmux setup mcp --remove ID`) or refresh. */
   "cmux.settings.agentTools.run": [AgentToolsCardRun, AgentToolsCardState];
   /** Native: the person's saved MCP servers (Settings > MCP Servers). */
   "cmux.settings.mcp.state": [Record<string, never>, McpServersState];
-  /** Native: one MCP Servers gesture (`optchat-chief integrations --json signin|remove`, or a refresh). */
+  /** Native: one MCP Servers gesture (`optchat-chief integrations --json signin|remove`, or refresh). */
   "cmux.settings.mcp.run": [McpServersRun, unknown];
-  /** Native: Settings > Integrations, the integrations hub as the bundled `cmux hub overview --json` shapes it. */
+  /** Native: Settings > Integrations hub as shaped by bundled `cmux hub overview --json`. */
   "cmux.settings.hub.state": [Record<string, never>, HubState];
-  /** Native: one Integrations gesture (`cmux hub link|remove|rule|pause`, or an approval answered on the click). */
+  /** Native: one Integrations gesture (`cmux hub link|remove|rule|pause`, or an approval answered on click). */
   "cmux.settings.hub.run": [HubRun, unknown];
-  /** Native: Settings > Developer, API tokens as the bundled `cmux token list --json` reads them. */
+  /** Native: Settings > Developer API tokens, read by bundled `cmux token list --json`. */
   "cmux.settings.tokens.state": [Record<string, never>, DeveloperTokensState];
   /** Native: one Developer gesture (`cmux token create|revoke|github allow|github remove`); `create` answers the token once. */
   "cmux.settings.tokens.run": [DeveloperTokensRun, { ok?: boolean; created?: CreatedToken }];
   "cmux.settings.autocloud.state": [Record<string, never>, AutocloudState];
   "cmux.settings.autocloud.run": [AutocloudAction, AutocloudAnswer];
-  /** Native: Settings > Integrations > Connections, the hosted MCP catalog as `cmux mcp-servers catalog --json` shapes it. */
+  /** Native: Settings > Integrations > Connections: hosted MCP catalog from `cmux mcp-servers catalog --json`. */
   "cmux.settings.connections.state": [Record<string, never>, ConnectionsState];
-  /** Native: one Connections gesture (`cmux mcp-servers connect|reconnect|remove|enable`, or a refresh). */
+  /** Native: one Connections gesture (`cmux mcp-servers connect|reconnect|remove|enable`, or refresh). */
   "cmux.settings.connections.run": [ConnectionsRun, unknown];
-  /** Native: Settings > Agents > Claude Code & Codex, one `cmux --json agent-config settings`
-   * verb through the bundled CLI; `{enabled: false}` while labs.agentCustomization is off. */
+  /** Native: Settings > Agents > Claude Code & Codex: one `cmux --json agent-config settings` verb
+   * via the bundled CLI; `{enabled: false}` while labs.agentCustomization is off. */
   "cmux.settings.agentConfig": [AgentConfigRun, AgentConfigAnswer];
-  /** Native: Claude Code's and Codex's skills and slash commands (Settings > Agents, Labs `labs.agentCustomization`). */
+  /** Native: Claude Code and Codex skills and slash commands (Settings > Agents, `labs.agentCustomization`). */
   "cmux.settings.agentSkills.state": [Record<string, never>, AgentSkillsState];
-  /** Native: one Skills gesture (`cmux agent-config skills on|off FILE`, open, reveal, or a refresh). */
+  /** Native: one Skills gesture (`cmux agent-config skills on|off FILE`, open, reveal, or refresh). */
   "cmux.settings.agentSkills.run": [AgentSkillsRun, AgentSkillsState];
-  /** Native: the MCP servers Claude Code and Codex start, from their own files (Labs `labs.agentCustomization`). */
+  /** Native: MCP servers Claude Code and Codex start, from their own files (`labs.agentCustomization`). */
   "cmux.settings.agentMcp.state": [Record<string, never>, AgentMcpState];
-  /** Native: one Claude Code / Codex MCP gesture (`cmux agent-config mcp enable|disable|remove|add`, a folder pick or a refresh). */
+  /** Native: one Claude Code / Codex MCP gesture (`cmux agent-config mcp enable|disable|remove|add`, folder pick or refresh). */
   "cmux.settings.agentMcp.run": [AgentMcpRun, unknown];
-  /** Native: every Claude Code and Codex hook (Labs labs.agentCustomization; `cmux agent-config hooks list`). */
+  /** Native: every Claude Code and Codex hook (`labs.agentCustomization`; `cmux agent-config hooks list`). */
   "cmux.settings.agentHooks.state": [Record<string, never>, AgentHooksState];
-  /** Native: one Hooks gesture (`cmux agent-config hooks enable|disable|remove|add`, or a refresh); returns the state after it. */
+  /** Native: one Hooks gesture (`cmux agent-config hooks enable|disable|remove|add`, or refresh); returns the new state. */
   "cmux.settings.agentHooks.run": [AgentHooksRun, AgentHooksState];
   /** Native: set the theme of one level of the active window; `spec` null uses the Ghostty config. */
   "cmux.settings.theme.set": [{ level: string; spec: string | null }, unknown];
-  /** Native: the colors of every published theme, for the theme preview and the picker's swatches. */
+  /** Native: colors of every published theme, for the preview and picker swatches. */
   "cmux.settings.theme.colors": [Record<string, never>, { themes: GhosttyTheme[] }];
-  /** Native: write `base` with its saved edits as the Ghostty theme file `name` (the person only). */
+  /** Native: write `base` plus its saved edits as Ghostty theme file `name` (person only). */
   "cmux.settings.theme.save": [{ name: string; base: string; replace: boolean }, { name?: string }];
-  /** Native: copy a theme file the person picks into their Ghostty themes; `token` retries a name in use. */
+  /** Native: copy a picked theme file into the Ghostty themes; `token` retries a name in use. */
   "cmux.settings.theme.import": [{ token?: string; replace?: boolean }, { name?: string }];
-  /** Let Themes Set Colors: the host comments out the `theme_overrides` lines and reloads the config. */
+  /** Let Themes Set Colors: the host comments out `theme_overrides` lines and reloads the config. */
   "cmux.settings.theme.overrides.release": [Record<string, never>, { files: number }];
-  /** Native: open the file of the first `theme_overrides` line in cmux's editor, at that line. */
+  /** Native: open the first `theme_overrides` line's file in cmux's editor, at that line. */
   "cmux.settings.theme.overrides.open": [Record<string, never>, unknown];
   /** Native, person only: open the active theme file (`appearance.themeFile`) in the default editor;
-   * with none active the bundled `cmux theme export --save my-look --use` makes one from the current look. */
+   * with none, bundled `cmux theme export --save my-look --use` makes one from the current look. */
   "cmux.settings.theme.file.open": [Record<string, never>, unknown];
   /** Native: whether typed text is a theme spec Ghostty accepts (a pair, a path). */
   "cmux.settings.theme.accepts": [{ text: string }, { accepts: boolean }];
-  /** Native: the cmux picker chooses folders for a folder list row; the host writes them. */
+  /** Native: cmux picker chooses folders for a folder list row; the host writes them. */
   "cmux.settings.folders.add": [{ key: string }, { added: string[] }];
-  /** The cmux picker for an image; the host copies it to the backgrounds folder and sets it. */
+  /** cmux image picker; the host copies it to the backgrounds folder and sets it. */
   "cmux.settings.backdrop.choose_image": [Record<string, never>, { id: string | null }];
-  /** Native: download an https image or movie and set it as a picked file is; errors carry the
-   * cmux.settings.backdrop.* refusal codes the picker words. */
+  /** Native: download an https image or movie and set it like a picked file; errors carry the
+   * cmux.settings.backdrop.* refusal codes. */
   "cmux.settings.backdrop.image.link": [{ url: string }, { id: string }];
   /** Native: delete one of the person's own background images; the bytes the rest take. */
   "cmux.settings.backdrop.image.remove": [{ id: string }, { bytes: number }];
   /** Native: show one of the person's images, or the backgrounds folder, in Finder. */
   "cmux.settings.backdrop.image.reveal": [{ id?: string }, Record<string, never>];
-  /** Native: the bytes the person's own background images take. */
+  /** Native: bytes the person's background images take. */
   "cmux.settings.backdrop.image.usage": [Record<string, never>, { bytes: number; folder?: string }];
   "cmux.settings.backdrop.image.folder": [Record<string, never>, { id: string | null }];
-  /** Native: the moving wallpaper that is the macOS screen saver; id null when it is not an aerial,
-   * `pending` while macOS has not downloaded it. Writes nothing. */
+  /** Native: the moving wallpaper that is the macOS screen saver; id null if not an aerial,
+   * `pending` until macOS downloads it. Writes nothing. */
   "cmux.settings.backdrop.image.screen_saver": [Record<string, never>, { id: string | null; pending: boolean }];
-  /** Native: opens the Wallpaper pane of System Settings, where macOS downloads its wallpapers. */
+  /** Native: opens System Settings' Wallpaper pane, where macOS downloads wallpapers. */
   "cmux.settings.backdrop.wallpaper_settings": [Record<string, never>, Record<string, never>];
   /** Native: a workspace's own background (cx-t2x.5); `value` null follows appearance.background. */
   "cmux.settings.backdrop.workspace": [{ workspace: string }, WorkspaceBackground];
-  /** Native: save a workspace's own background; null follows appearance.background again. */
+  /** Native: save a workspace's own background; null follows appearance.background. */
   "cmux.settings.backdrop.workspace.set": [
     { workspace: string; value?: string | null; opacity?: number | null },
     unknown,
   ];
-  /** Native: show `value` in that workspace's windows without saving it; `end` drops the preview. */
+  /** Native: show `value` in that workspace's windows unsaved; `end` drops the preview. */
   "cmux.settings.backdrop.workspace.preview": [
     { workspace: string; value?: string | null; opacity?: number | null; end?: boolean },
     unknown,
   ];
   /** Browse More Art: public-domain works in open museum collections matching `query`. */
   "cmux.settings.art.search": [{ query: string }, { results: MuseumArtResult[] }];
-  /** Downloads the work `key` into the backgrounds folder and sets it as the background. */
+  /** Downloads work `key` into the backgrounds folder and sets it as background. */
   "cmux.settings.art.use": [{ key: string }, { id: string }];
-  /** Native: the buttons at the end of a section (registry titles, localized by the app). */
+  /** Native: buttons at the end of a section (registry titles, localized by the app). */
   "cmux.settings.section.actions": [{ section: string }, Array<{ id: string; title: string; enabled: boolean }>];
   /** Native: show the settings file in Finder. */
   "cmux.settings.file.reveal": [Record<string, never>, unknown];
-  /** Native: show `value` live while a gesture runs; never written. `also` previews more keys
-   * with it as one preview (the whole-app theme preview). */
+  /** Native: show `value` live during a gesture; never written. `also` previews more keys
+   * as one preview (whole-app theme preview). */
   "cmux.settings.preview": [
     { key: string; value: unknown; also?: readonly { key: string; value: unknown }[] },
     unknown,
@@ -2835,8 +2966,8 @@ export type SettingsOps = {
   "cmux.settings.preview.end": [{ key: string }, unknown];
   /** Native: play a notification sound. */
   "cmux.settings.sound.play": [{ name: string }, unknown];
-  /** Custom Sound…: the host's open panel; the picked file is copied into cmux's sounds folder and
-   * set as `key`. `name` is null when the person left the panel. */
+  /** Custom Sound…: host's open panel; the picked file is copied into cmux's sounds folder and
+   * set as `key`. `name` is null if the person left the panel. */
   "cmux.settings.sound.import": [{ key: string }, { name: string | null }];
   /** Native: a catalog action, run with origin user (react-pages.md 1.3). */
   "cmux.app.action.run": [{ action: string; args?: Record<string, unknown>; target?: string }, unknown];
@@ -2849,40 +2980,38 @@ export type SettingsOpName = keyof SettingsOps;
 /** Streams the page subscribes to. */
 export type SettingsStreams = {
   "cmux.settings.changed": { revision: number; keys: string[]; origin?: string };
-  /** The Accounts part changed (the event carries the new state). */
+  /** The Accounts part changed (event carries the new state). */
   "cmux.settings.accounts.changed": AccountsState;
-  /** Settings > Agents changed (the event carries the new state); the host watches acpmux only
+  /** Settings > Agents changed (event carries the new state); host watches acpmux only
    * while a page subscribes. */
   "cmux.settings.agents.changed": AgentsState;
-  /** The Harnesses part changed (the event carries the new state). */
+  /** The Harnesses part changed (event carries the new state). */
   "cmux.settings.harnesses.changed": HarnessesState;
-  /** The Devices part changed (the event carries the new state). */
+  /** The Devices part changed (event carries the new state). */
   "cmux.settings.devices.changed": DevicesState;
-  /** Settings > Models changed (a connection, the order, a ChatGPT sign-in finishing). */
+  /** Settings > Models changed (connection, order, ChatGPT sign-in finishing). */
   "cmux.settings.models.changed": ModelsState;
-  /** A key request arrived or ended (the page reads `cmux.settings.keys.list` again). */
+  /** A key request arrived or ended (page re-reads `cmux.settings.keys.list`). */
   "cmux.settings.keys.changed": { revision: number };
-  /** An extension was installed, removed, hidden or reloaded after a save: Settings > Extensions reads
-   * `cmux.settings.extensions.list` again (the event has no values). */
+  /** An extension was installed, removed, hidden or reloaded after a save: page re-reads
+   * `cmux.settings.extensions.list` (no values in the event). */
   "cmux.settings.extensions.changed": null;
-  /** The host lists changed (the event carries the new lists). */
+  /** The host lists changed (event carries the new lists). */
   "cmux.settings.host.changed": HostLists;
-  /** Settings > Updates' row of other machines changed (its new value; null: none to list). */
+  /** Settings > Updates' other-machines row changed (new value; null: none to list). */
   "cmux.settings.channels.machines.changed": ChannelsState["machines"];
-  /** A Switch or Go Back moved to its next stage (null: none runs, it ended or was refused). */
+  /** A Switch or Go Back reached its next stage (null: none runs, ended or refused). */
   "cmux.settings.channels.switch.changed": ChannelsProgress | null;
   /** The page bridge's link to the daemon (one stream for every page). */
   "cmux.page.connection": { connected: boolean };
-  /** Commands from the app's key dispatcher (the page handles no Cmd or Ctrl chords). */
+  /** Commands from the app's key dispatcher (page handles no Cmd or Ctrl chords). */
   "cmux.page.command": { command: "find" | "focusSearch" | "back" | "forward" | "reset" };
 };
 
-export type SettingsStreamName = keyof SettingsStreams;
-
 /**
- * The page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call
- * rejects with an error that has `code`, `message` and optional `details` (the protocol's
- * ProtocolError). Any object with this shape works, so the page does not import the adapter.
+ * Page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call rejects
+ * with `code`, `message` and optional `details` (the protocol's ProtocolError). Any object of
+ * this shape works, so the page needn't import the adapter.
  */
 export interface SettingsClient {
   call<R>(op: string, params: unknown, opts?: { signal?: AbortSignal }): Promise<R>;
@@ -2891,7 +3020,7 @@ export interface SettingsClient {
 
 export type WireError = { code: string; message: string; details?: Record<string, unknown> };
 
-/** Codes the page acts on, without the namespace (`cmux.settings.managed` -> `managed`). */
+/** Codes the page acts on, namespace stripped (`cmux.settings.managed` -> `managed`). */
 export type ErrorCode =
   | "managed"
   | "invalid"
@@ -2904,17 +3033,15 @@ export type ErrorCode =
 
 const unavailableCodes = new Set(["cmux.protocol.closed", "cmux.page.unavailable", "cmux.protocol.auth_refused"]);
 
-/** Refusals the host words for the person: the updater's (Go Back, Switch, Update) and a
- * person-only action's (RefusalStrings). Any other failure shows the plain sentence. */
+/** Host-worded refusals: the updater's (Go Back, Switch, Update) and person-only actions' (RefusalStrings). Other failures show the plain sentence. */
 export const SETTINGS_SENTENCES = {
   "cmux.page.refused": OWNER_SENTENCE,
   "cmux.app.user_only": OWNER_SENTENCE,
-  // A pasted key the provider refused (acpmux `connections/key.check`): "Key rejected by OpenAI".
+  // Pasted key refused by the provider (acpmux `connections/key.check`).
   "cmux.models.key_rejected": OWNER_SENTENCE,
 } as const;
 
-/** The error a call rejected with, as a plain record (its `message` is for logs; the page shows
- * `userMessage(error)`). */
+/** Rejected call's error as a plain record; `message` is for logs, the page shows `userMessage(error)`. */
 export function wireError(error: unknown): WireError {
   if (typeof error === "object" && error !== null && typeof (error as WireError).code === "string") {
     const { code, message, details } = error as WireError;
@@ -2923,7 +3050,7 @@ export function wireError(error: unknown): WireError {
   return { code: "cmux.page.unavailable", message: String(error) };
 }
 
-/** `cmux.settings.managed` -> `managed`; transport loss -> `unavailable`. */
+/** Strips namespace; transport loss -> `unavailable`. */
 export function errorCode(error: WireError): ErrorCode {
   if (unavailableCodes.has(error.code)) return "unavailable";
   if (error.code === "cmux.revision.conflict") return "revision_conflict";
@@ -2932,10 +3059,7 @@ export function errorCode(error: WireError): ErrorCode {
   return dot === -1 ? error.code : error.code.slice(dot + 1);
 }
 
-/**
- * The only catalog actions the Settings page may run through `cmux.app.action.run`; the page
- * bridge refuses every other action from this page (and the mock does too).
- */
+/** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
   "openSettings",
@@ -2956,27 +3080,29 @@ export const settingsPageActions = [
   "palette.computerUse.restart",
   "palette.computerUse.accessibility",
   "palette.computerUse.screenRecording",
-  // Settings > Computer Use > Saved Approvals: forget an app's answer or change it (args `{app_id}`,
-  // `{app_id, decision}`); the host runs them through the worker's approvals control message.
+  // Settings > Computer Use > Saved Approvals: forget or change an app's answer (args `{app_id}`, `{app_id, decision}`), run via the worker's approvals control message.
   "computerUse.approval.forget",
   "computerUse.approval.set",
   "import.card",
   "importFromBrowser",
-  // Settings > Mobile's Sign In, where the iPhone card says to sign in (msg 3790).
+  // Settings > Mobile Sign In, from the iPhone card (msg 3790).
   "palette.auth.signIn",
-  // A search no setting matches: Ask cmux to do this opens the Customize chat with the words.
+  // Settings > Accounts > Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+  "billing.openPortal",
+  "palette.pro.upgrade",
+  // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
 ] as const;
 
 export type SettingsPageAction = (typeof settingsPageActions)[number];
 
-/** v2 revisions are decimal strings in mutation results and numbers in reads. */
+/** v2 revisions: decimal strings in mutation results, numbers in reads. */
 export function revisionNumber(value: unknown): number {
   const number = typeof value === "string" ? Number(value) : typeof value === "number" ? value : Number.NaN;
   return Number.isFinite(number) ? number : 0;
 }
 
-/** A fresh idempotency key per user write (the v2 owner replays a retried key). */
+/** Fresh key per user write; the v2 owner replays retried keys. */
 export function newIdempotencyKey(): string {
   return `settings-page-${crypto.randomUUID()}`;
 }

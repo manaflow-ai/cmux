@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { memo, Fragment } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import type { HarnessIconSpec } from "../../shared/harnessIcons";
 import { AgentIdentityChip, type FkaTreatment } from "../AgentIdentityChip";
@@ -27,7 +27,7 @@ import { useHeaderState } from "./headerState";
  * its harness's mark before the name, and the newest name it had before a rename as a quiet "fka"
  * after it (AgentIdentityChip.tsx); the tooltip lists every former name.
  */
-export function ThreadTitle({
+function ThreadTitleView({
   title,
   onRename,
   trail,
@@ -94,3 +94,7 @@ export function ThreadTitle({
     </span>
   );
 }
+
+/// Drawn again only when its props change: the pane renders on every streamed token and hands it
+/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
+export const ThreadTitle = memo(ThreadTitleView);

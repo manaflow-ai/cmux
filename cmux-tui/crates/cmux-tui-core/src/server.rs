@@ -1,9 +1,9 @@
 //! Control protocol server over Unix JSON-lines and WebSocket text frames.
 //!
 //! This is the attach surface for external frontends (the cmux app, the
-//! bundled `cmux-tui attach` client, scripts). Unix uses one JSON message
-//! per line and WebSocket uses one JSON message per text frame. Two commands
-//! additionally turn the connection full-duplex:
+//! bundled `cmux-tui attach` client, scripts). Unix sends one JSON message
+//! per line, WebSocket one per text frame. Two commands make the connection
+//! full-duplex:
 //!
 //! - `subscribe` — the server pushes `{"event":...}` lines (tree-changed,
 //!   surface-output, surface-exited, title-changed, bell) interleaved
@@ -43,7 +43,6 @@ use ghostty_vt::KittyReplayState;
 use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 #[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
@@ -71,7 +70,7 @@ use crate::browser::BrowserPointerOwner;
 use crate::browser::{BrowserAttachUpdate, BrowserFrameUpdate};
 #[cfg(test)]
 use crate::journal_kernel::JournalDocument;
-use crate::model::{Screen, State};
+use crate::model::State;
 use crate::mux::ClientSizingIdentity;
 use crate::platform::{self, transport};
 #[cfg(test)]
@@ -90,10 +89,13 @@ use crate::stream_interrupt::StreamInterrupt;
 use crate::surface::AttachLifecycle;
 use crate::surface::{ClearHistoryDelivery, ClearHistoryFailure};
 use crate::{
-    Direction, LayoutLeafSpec, LayoutRatioError, LayoutSpec, MachineUsage, Mux, MuxEvent, Node,
-    PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind, TreeDecorations,
+    Direction, LayoutLeafSpec, LayoutRatioError, LayoutSpec, MachineUsage, Mux, MuxEvent,
+    PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind,
     ViewportWidthError, WorkspaceId, WorkspaceMutation, ZoomMode,
 };
+// `Node`: only tests below `server` build layout nodes; `node_json` is in `tree_wire`.
+#[cfg(test)]
+use crate::Node;
 #[cfg(test)]
 use crate::{Rgb, TerminalColors};
 #[cfg(test)]
@@ -119,7 +121,7 @@ mod window_title;
 use window_title::sanitize_window_title;
 pub use window_title::window_title_osc;
 #[path = "server/loopback_forward.rs"]
-mod loopback_forward;
+pub mod loopback_forward;
 pub use loopback_forward::{
     AuditReporter as LoopbackAuditReporter, LOOPBACK_FORWARD_CAPABILITY, LoopbackForwardPolicy,
 };
@@ -137,19 +139,18 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-mod agent_session_attach;
+pub mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
 mod mobile_chat;
-#[cfg(unix)]
-pub(crate) use agent_session_attach::agent_session_link::chat_marks::ChatMarkError;
 #[cfg(unix)]
 pub use agent_session_attach::{
     AGENT_SESSION_ATTACH_CAPABILITY, AGENT_SESSION_FOLDERS_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY, AGENT_SESSION_PREWARM_CAPABILITY,
     AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY, AGENT_SESSION_START_CAPABILITY,
     AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY, AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY,
     AGENT_SESSION_START_KEYED_REASON_CAPABILITY, AGENT_SESSION_START_MODE_CAPABILITY,
     AGENT_SESSION_START_MODEL_CAPABILITY, AGENT_SESSION_START_NO_CWD_CAPABILITY,
     AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY, AGENT_SESSION_START_PERMISSION_MODE_CAPABILITY,
@@ -172,20 +173,16 @@ mod command_args;
 #[cfg(unix)]
 mod fs_wire;
 mod input_qos;
-#[cfg(unix)]
-mod projection_away;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
-pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
-pub(crate) mod tree_reply_flight;
+#[cfg(unix)]
+mod projection_away;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
 };
 mod origin_gate;
-mod orphan_shutdown;
+pub mod orphan_shutdown;
 mod owner_keepers;
 mod page_router;
 pub use orphan_shutdown::stop_orphaned_owner;
@@ -206,6 +203,7 @@ mod browser_host_command;
 mod browser_profiles;
 pub(crate) mod clipboard_read;
 mod close_tabs_command;
+use close_tabs_command::batch_close_terminals_json;
 mod cloud_attachments;
 mod cloud_conversations;
 pub mod cloud_host_replica;
@@ -223,36 +221,31 @@ use resource_trust::{
     trusted_local_resource_client,
 };
 mod api_revision_wire;
+#[cfg(unix)]
+mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
-mod feed_client_ops;
+pub mod feed_client_ops;
 mod feed_local;
 mod feed_places;
 #[cfg(unix)]
 pub(crate) mod forum_routed;
 mod frontend_browser_history;
 mod history_search;
-mod home;
 mod icon_assets;
 mod launch_snapshot;
 #[cfg(unix)]
-pub(crate) mod machine_state_push;
-pub(crate) use launch_snapshot::{
-    LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
-};
-#[cfg(unix)]
-mod carrier_role;
-#[cfg(unix)]
 mod native_owner;
 mod new_screen;
+#[cfg(unix)]
+mod owner_phone;
 mod personal;
 #[cfg(unix)]
 mod phone_carrier;
-mod raw_tab;
 #[cfg(unix)]
 mod remote_entry;
-mod remote_relay;
+pub mod remote_relay;
 mod remote_terminal_tabs_wire;
 #[cfg(test)]
 use remote_relay::handle_connection_message;
@@ -265,6 +258,8 @@ mod cmd_panes;
 mod cmd_profiles;
 mod cmd_screens;
 mod cmd_server;
+pub mod identify_reply;
+pub use identify_reply::install_identify;
 mod cmd_sizing;
 mod size_lease;
 use cmd_sizing::{optional_surface_size, paired_surface_size};
@@ -283,12 +278,11 @@ mod command_history;
 mod floating_panes;
 mod page_credential;
 mod page_files;
-mod page_listener;
+pub mod page_listener;
 pub use page_files::page_bundle_dir;
 pub use page_listener::{PageListenerOpener, WS_LISTEN_CAPABILITY, WS_LISTEN_ORIGINS_CAPABILITY};
 mod responses;
 mod rows;
-mod screen_json;
 mod server_stats;
 mod session_stream;
 mod split_kind;
@@ -298,6 +292,7 @@ mod tab_create_wire;
 mod tab_park;
 mod tab_restart;
 mod websocket_listener;
+use crate::tree_wire::{node_json, tree_json};
 pub(crate) use cmd_subscribe::AGENT_PRESENCE_REPLAY_CAPABILITY;
 pub(crate) use cmd_subscribe::SCREEN_DEVICE_IDENTITY_CAPABILITY;
 pub(crate) use cmd_subscribe::SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY;
@@ -320,8 +315,6 @@ use responses::{
     response_error_code, send_bad_request, send_request_error, send_request_error_with_delivery,
     send_response,
 };
-use screen_json::screen_json;
-pub(crate) use screen_json::screen_layout_json;
 mod group_outcome_json;
 use group_outcome_json::{
     pane_tab_group_json, screen_group_outcome_json, tab_drag_outcome_json, tab_group_outcome_json,
@@ -345,19 +338,21 @@ pub use attach_output_coalesce::ATTACH_OUTPUT_COALESCE_CAPABILITY;
 mod terminal_snapshot;
 use terminal_snapshot::{attach_overflow_json, handle_attach_send_error, report_attach_overflow};
 mod capabilities;
-pub use capabilities::{build_capabilities, static_capabilities};
-mod daemon_build;
-pub use daemon_build::{
-    BuildStamp, DAEMON_BUILD_CAPABILITY, DaemonBuild, install_build_stamp, install_daemon_build,
+pub use capabilities::{
+    TAB_CREATE_BROWSER_AFTER_CAPABILITY, TAB_CREATE_TERMINAL_AFTER_CAPABILITY, build_capabilities,
+    static_capabilities,
 };
-mod socket_path;
+mod daemon_build;
 #[cfg(test)]
-use socket_path::default_socket_path_in_runtime_dir;
-#[cfg(unix)]
-pub(crate) use socket_path::unix_socket_path_fits;
-pub use socket_path::{
+use crate::socket_path::default_socket_path_in_runtime_dir;
+#[cfg(all(unix, test))]
+pub(crate) use crate::socket_path::unix_socket_path_fits;
+pub use crate::socket_path::{
     default_socket_path, try_default_socket_path, try_default_socket_path_in_base,
     try_default_socket_path_in_base_scoped, validate_session_name,
+};
+pub use daemon_build::{
+    BuildStamp, DAEMON_BUILD_CAPABILITY, DaemonBuild, install_build_stamp, install_daemon_build,
 };
 pub(crate) mod activity;
 mod browser_input;
@@ -370,13 +365,14 @@ mod chief_registry_resource;
 mod chief_work;
 mod participant_avatars;
 pub use chief_inspect::take_tools_socket_from_env as take_chief_tools_socket_from_env;
+mod phone_link;
 mod shell_wire;
 mod url_open;
 #[cfg(test)]
 use capabilities::advertised_capabilities;
 use capabilities::identify_capabilities;
 use cmd_panes::LayoutSizeWire;
-/// Maximum JSON payload accepted on the Unix JSON-lines control socket.
+/// Max JSON payload on the Unix JSON-lines control socket.
 const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
@@ -441,13 +437,7 @@ pub const SHARED_SIZING_CAPABILITY: &str = "shared-sizing-v1";
 /// the connection and its relay sub-views; `reattach-view` restores it. The
 /// daemon advertises it in `identify`.
 pub const SIZING_VIEW_DETACH_CAPABILITY: &str = "sizing-view-detach-v1";
-/// A phone or tablet view that lists this in `set-client-info` shows a
-/// terminal grid larger than its own correctly (letterbox or pan). Without it
-/// the daemon never applies a PTY grid larger than that view's reported size
-/// while the view is attached with one (`mux/terminal_sizing/handheld_ceiling.rs`):
-/// such a phone renders the PTY's output into its own grid, so a wider PTY
-/// overprints and cuts its rows. The daemon advertises it in `identify`.
-pub const HOST_GRID_VIEW_CAPABILITY: &str = "host-grid-view-v1";
+pub use crate::server_protocol::HOST_GRID_VIEW_CAPABILITY;
 /// A client that lists this in `set-client-info` decodes every
 /// `device_kind` of a size state and reads a kind it does not know as
 /// `unknown`. It receives `linux` and `windows` (and later kinds) as they
@@ -489,7 +479,7 @@ pub const CREATION_RECEIPTS_CAPABILITY: &str = "creation-receipts-v1";
 pub const TERMINAL_PUBLIC_IDS_CAPABILITY: &str = "terminal-public-ids-v1";
 pub const CREATION_ATTEMPT_KEYS_CAPABILITY: &str = "creation-attempt-keys-v1";
 pub const CREATION_SELECTOR_FALLBACKS_CAPABILITY: &str = "creation-selector-fallbacks-v1";
-pub const MAX_CREATION_SELECTOR_FALLBACKS: usize = 7;
+pub use crate::server_protocol::MAX_CREATION_SELECTOR_FALLBACKS;
 pub const PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY: &str =
     "provider-managed-workspace-authority-v2";
 pub const BROWSER_PROVIDER_CAPABILITY: &str = "browser-provider-v1";
@@ -650,10 +640,7 @@ pub const TERMINAL_EXIT_STATUS_CAPABILITY: &str = "terminal-exit-status-v1";
 /// Tab metadata in the raw tree: `set-tab-pinned` with pinned-first order,
 /// `Tab.pinned`, `Tab.cwd`, `Tab.git_branch`, `Tab.git_detached`, and the `tab-changed` delta.
 pub const TAB_METADATA_CAPABILITY: &str = "tab-metadata-v1";
-/// Frontend-rendered browser tabs (WebKit or CEF): `new-frontend-browser-tab`,
-/// `update-frontend-browser-tab`, and the `browser_renderer`,
-/// `browser_engine`, `favicon_url`, and `browser_profile_id` tab fields.
-pub const FRONTEND_BROWSER_TABS_CAPABILITY: &str = "frontend-browser-tabs-v1";
+pub use crate::server_protocol::FRONTEND_BROWSER_TABS_CAPABILITY;
 pub use frontend_browser_history::{
     FRONTEND_BROWSER_HISTORY_CAPABILITY, FRONTEND_BROWSER_TAB_PROFILE_CAPABILITY,
 };
@@ -767,13 +754,9 @@ pub fn api_revision_range() -> (u32, u32) {
 pub fn api_revision_compat() -> &'static cmux_api_compat::Compat {
     api_revision_wire::compat()
 }
-mod protocol_key;
 #[cfg(test)]
-use protocol_key::PROTOCOL_KEY_TEXT_MAX_BYTES;
-pub use protocol_key::ProtocolKeyInput;
-pub(crate) use protocol_key::{
-    decode_terminal_host_clear_history, encode_terminal_host_clear_history,
-};
+use crate::protocol_key::PROTOCOL_KEY_TEXT_MAX_BYTES;
+pub use crate::protocol_key::ProtocolKeyInput;
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
@@ -926,6 +909,13 @@ enum Command {
         /// `install` and `update_command` (server/api_revision_wire.rs).
         #[serde(default)]
         revisions: bool,
+        /// Answered while the owner restores its session too, with
+        /// `lifecycle_ready: false` and `restore` (server/restoring.rs);
+        /// without it, held until the restore ends. A ready owner ignores it.
+        #[serde(default)]
+        // Read from the raw line by server/restoring.rs.
+        #[allow(dead_code)]
+        restore_progress: bool,
     },
     BrowserHostProvider,
     /// cmux Remote (`remote-host-v1`, server/remote_host_command.rs).
@@ -994,6 +984,12 @@ enum Command {
         request_id: String,
         opened: bool,
     },
+    /// The Mac app asks before it opens a link a terminal program asked a browser for: the phone
+    /// that drives the terminal gets it (`phone_link.rs`). Unix, this Mac's own app only.
+    OfferLinkToPhone {
+        terminal_id: String,
+        url: String,
+    },
     TerminalClipboardSubscribe {
         terminal_ids: Vec<String>,
     },
@@ -1019,6 +1015,12 @@ enum Command {
     /// optional sections (`resource_projection`); unknown names are ignored.
     ServerStats {
         include: Option<Vec<String>>,
+        /// While the owner restores: refused with `server.restoring` and the
+        /// restore's progress at once, instead of held until it ends.
+        #[serde(default)]
+        // Read from the raw line by server/restoring.rs.
+        #[allow(dead_code)]
+        restore_progress: bool,
     },
     /// The terminal hosts this daemon holds and every record root it can
     /// read, each host classified from records, leases and session guards,
@@ -1026,6 +1028,8 @@ enum Command {
     /// connections only; read-only: it saves nothing (`cmux gc` saves the
     /// unowned-host sightings).
     ProcessCensus,
+    /// `cmux live auto` (live_auto.rs). Trusted local connections only.
+    LiveAuto(crate::live_auto::Params),
     /// `terminal-command-history-v1`, trusted local only (server/command_history.rs).
     SetTerminalCommandHistory(command_history::SetParams),
     ListTerminalCommands(command_history::ListParams),
@@ -1448,6 +1452,11 @@ enum Command {
         terminal_id: Option<String>,
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
+    },
+    /// OSC 7577 records (docs/program-resume.md) of one terminal or all; never a token.
+    ProgramResumeRecords {
+        #[serde(default)]
+        terminal_id: Option<String>,
     },
     /// The newest command the shell of one live terminal finished (OSC 133),
     /// named by exactly one of a PTY `surface` or a stable `terminal_id`;
@@ -2014,6 +2023,14 @@ enum Command {
         #[serde(default)]
         stats: bool,
     },
+    /// The app's report of what it did with a notification's banner (shown, or
+    /// suppressed and why); `list-notifications` rows carry it as `delivery`.
+    RecordNotificationDelivery {
+        notification: u64,
+        desktop: String,
+        #[serde(default)]
+        reason: Option<String>,
+    },
     /// Pin or unpin a tab placement; pinned tabs sort first in their pane.
     SetTabPinned {
         surface: SurfaceId,
@@ -2159,6 +2176,8 @@ enum Command {
     CloudSelfhostInfo(cloud_conversations::NoParams),
     /// The cloud environment editor; the signed-in person only.
     CloudEnvironment(cloud_conversations::EnvironmentParams),
+    /// The person's own vault (`/v1/vault/env`, `/v1/vault/grants`) for Settings › Environment.
+    VaultEnv(cloud_conversations::EnvironmentParams),
     CloudConversationSnapshot(cloud_conversations::SnapshotParams),
     CloudConversationHistory(cloud_conversations::HistoryParams),
     CloudConversationThread(cloud_conversations::ThreadParams),
@@ -2774,21 +2793,6 @@ fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>
 /// Upper bound on one `close-tabs` request; larger sets split into several.
 const MAX_CLOSE_TABS_SURFACES: usize = 4096;
 
-fn batch_close_terminals_json(outcome: &crate::mux::BatchCloseOutcome) -> Value {
-    Value::Array(
-        outcome
-            .terminals()
-            .into_iter()
-            .map(|terminal| {
-                json!({
-                    "terminal_id": terminal.terminal_id,
-                    "terminal_incarnation": terminal.terminal_incarnation,
-                })
-            })
-            .collect(),
-    )
-}
-
 /// A client transaction id: opaque, 1-128 printable ASCII characters.
 fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {
     if let Some(transaction) = transaction {
@@ -3017,8 +3021,6 @@ const CLIENT_DETACH_WRITE_TIMEOUT: Duration = Duration::from_millis(100);
 const CONNECTION_SURFACE_QUEUE_CAPACITY: usize = 256;
 const CONNECTION_SURFACE_QUEUE_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 const CONNECTION_SURFACE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const SERVER_SURFACE_WORKER_CAPACITY: usize = 16;
-const SERVER_SURFACE_RETAINED_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 /// The stack of a resource stream's or a detached wait's worker thread. No
 /// count bounds them: each one's cost is this stack (virtual; the pages it
 /// touches are its RSS), its socket's share of the connection's outbound byte
@@ -3031,11 +3033,14 @@ const RESOURCE_WORKER_STACK_BYTES: usize = 256 * 1024;
 const EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY: usize = 32;
 const EVENT_SUBSCRIPTIONS_SERVER_CAPACITY: usize = 1024;
 
-mod worker_admission;
-pub(crate) use worker_admission::ServerSurfaceOperationAdmission;
-use worker_admission::{
+pub(crate) use crate::worker_admission::ServerSurfaceOperationAdmission;
+use crate::worker_admission::{
     ResourceWorkerAdmission, ResourceWorkerAdmissionError, ResourceWorkerPermit,
     ServerSurfaceAdmissionError, ServerSurfaceBytesPermit,
+};
+#[cfg(test)]
+use crate::worker_admission::{
+    SERVER_SURFACE_RETAINED_BYTE_CAPACITY, SERVER_SURFACE_WORKER_CAPACITY,
 };
 
 mod render_service;
@@ -3125,10 +3130,12 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
+pub mod hooks;
+pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;
-pub(crate) use resource_clients::public_client_id;
+pub(crate) use crate::client_public_id::public_client_id;
 use resource_clients::{
     browser_cells_for_pixels, browser_pixels_for_cells, prepare_resource_client_detach,
     resource_browser_surface, resource_browser_viewer_release, resource_browser_viewer_resize,
@@ -3137,7 +3144,7 @@ use resource_clients::{
     resource_session_id, resource_session_snapshot, resource_terminal_surface,
     resource_terminal_viewer_release, resource_terminal_viewer_resize,
 };
-mod resource_attach;
+pub(crate) mod resource_attach;
 #[cfg(test)]
 use resource_attach::browser_resource_frame;
 use resource_attach::{
@@ -3171,42 +3178,6 @@ use connection_frame::{
     handle_request_with_cancellation, pairing_request, zeroize_string,
 };
 
-/// One layout node. `split_ids`: the public ids of the splits
-/// (`State::resource_indexes`); a split with one carries it as `split_id`
-/// (`split-client-split-id-v1`).
-fn node_json(
-    node: &Node,
-    active_pane: PaneId,
-    split_ids: &HashMap<SplitId, crate::resource::SplitPublicId>,
-) -> Value {
-    match node {
-        Node::Leaf(id) => json!({ "type": "leaf", "pane": id }),
-        Node::Split { id, dir, ratio, a, b, .. } => {
-            let mut value = json!({
-                "type": "split",
-                "split": id,
-                "dir": match dir { SplitDir::Right => "right", SplitDir::Down => "down" },
-                "ratio": ratio,
-                "a": node_json(a, active_pane, split_ids),
-                "b": node_json(b, active_pane, split_ids),
-            });
-            if let Some(public_id) = split_ids.get(id) {
-                value.set("split_id", json!(public_id));
-            }
-            value
-        }
-        Node::Stack { panes, expanded } => json!({
-            "type": "stack",
-            "panes": panes.as_slice(),
-            "expanded": if panes.contains(&active_pane) {
-                active_pane
-            } else {
-                *expanded
-            },
-        }),
-    }
-}
-
 fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
     match layout {
         LayoutRequest::Leaf { cwd, command } => {
@@ -3230,16 +3201,10 @@ fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
     }
 }
 
-mod tree_json;
-pub(crate) use tree_json::selection_changed_json;
-#[cfg(all(test, unix))]
-pub(crate) use tree_json::skip_entity_check_on_this_thread_for_bench as skip_tree_entity_check;
-pub(crate) use tree_json::tree_entity_json;
-pub(crate) use tree_json::workspace_presentation_changed_json;
-pub(crate) use tree_json::workspaces_json;
-use tree_json::{ShortIds, pane_json, tree_delta_json};
+use tree_json::tree_delta_json;
+// Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
 #[cfg(test)]
-pub(crate) use tree_json::{panes_built_for_test, set_entity_check_hook_for_test};
+use tree_json::{tree_entity_json, workspaces_json};
 
 /// The live runtime of tab `id`. A parked terminal tab (`relaunch.on_show`:
 /// lazy start, `park-tabs`) starts here on its first need, and the request
@@ -3326,6 +3291,10 @@ mod agent_session_attach_tests;
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_start_phone_tests.rs"]
 mod agent_session_start_phone_tests;
+
+#[cfg(all(test, unix))]
+#[path = "server/agent_session_start_app_tab_tests.rs"]
+mod agent_session_start_app_tab_tests;
 
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_credentials_tests.rs"]
@@ -3422,6 +3391,10 @@ mod creation_burst_tests;
 #[cfg(test)]
 #[path = "server/run_public_ids_tests.rs"]
 mod run_public_ids_tests;
+
+#[cfg(test)]
+#[path = "server/tree_schema_tests.rs"]
+mod tree_schema_tests;
 
 #[cfg(test)]
 #[path = "server/open_persistent_bench_tests.rs"]

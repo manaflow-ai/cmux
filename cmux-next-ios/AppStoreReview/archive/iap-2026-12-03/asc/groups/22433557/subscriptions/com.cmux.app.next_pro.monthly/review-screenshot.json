@@ -1,0 +1,30 @@
+{
+  "data": {
+    "type": "subscriptionAppStoreReviewScreenshots",
+    "id": "6fe11c5f-cea3-4acd-b218-921df1d831ce",
+    "attributes": {
+      "fileSize": 170674,
+      "fileName": "SOURCE",
+      "sourceFileChecksum": "c0cb939df7477877c2a1134551ef482f",
+      "imageAsset": {
+        "templateUrl": "https://is1-ssl.mzstatic.com/image/thumb/G5V5nRFg-w61XvXa4JMtTA/{w}x{h}bb.{f}",
+        "width": 1320,
+        "height": 2868
+      },
+      "assetToken": "669ee49b-d03b-8e36-47df-0078a451b473",
+      "assetType": "IAP_REVIEW_SCREENSHOT",
+      "uploadOperations": [],
+      "assetDeliveryState": {
+        "errors": null,
+        "warnings": null,
+        "state": "COMPLETE"
+      }
+    },
+    "links": {
+      "self": "https://api.appstoreconnect.apple.com/v1/subscriptionAppStoreReviewScreenshots/6fe11c5f-cea3-4acd-b218-921df1d831ce"
+    }
+  },
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160918/appStoreReviewScreenshot"
+  }
+}

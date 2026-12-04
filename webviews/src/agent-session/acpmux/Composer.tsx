@@ -5,22 +5,23 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatPlace } from "./chatMachine";
+import { chatMachine, chatPlace } from "./chatMachine";
+import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  useInsertionEffect,
-  useId,
 } from "react";
 import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
-// Send's iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
+// iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
@@ -31,10 +32,10 @@ import {
   MAX_IMAGE_BYTES,
   placeInline,
   withoutInlineTokens,
-  inlineTokenSpans,
   type ComposerAttachment,
   type DroppedKind,
   type KnownPaths,
+  inlineTokenSpans,
 } from "./attachments";
 import { useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
@@ -56,7 +57,7 @@ import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
 import { SendSlotGlyph, SendSlot, StopPulse } from "./composer/SendSlotGlyph";
-import { useStopPresence } from "./composer/turnPresence";
+import { type StopPresence } from "./composer/turnPresence";
 import { SendMenu } from "./composer/SendMenu";
 import { SIDE_COMMAND, sendChoiceForKey, sendMenuChoices, type SendChoice } from "./composer/sendMenuModel";
 import { newSlotMemory, type SlotMemory } from "./composer/sendSlotGlyphModel";
@@ -112,6 +113,7 @@ import { commandWaitsForTurn } from "./cliOnlyCommands";
 import { localCommand, type LocalCommand } from "./localCommands";
 import { HelpSheet } from "./HelpSheet";
 import { SlashMenu } from "./SlashMenu";
+import { slashMenuCommands } from "./toolMentions";
 import {
   cachePersistedDraft,
   draftHistory,
@@ -133,7 +135,12 @@ import {
   restoredPrompt,
   onDraftActionsChanged,
 } from "./composerDraft";
-import { RESTORED_CHAT_EVENT, replacedRestoredDraft, restoredDraft } from "./chatSnapshot/restoredDraft";
+import {
+  RESTORED_CHAT_EVENT,
+  replacedRestoredDraft,
+  restoredDraft,
+  restoredStripSlot,
+} from "./chatSnapshot/restoredDraft";
 import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
 import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
@@ -163,7 +170,8 @@ import { DropOverlay } from "./composer/DropOverlay";
 import type { SendBlock } from "./useFolderTrustAsk";
 import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
 import { useHeaderState } from "./header/headerState";
-import { queuePauseReason, resumePausedQueue } from "./queuePause";
+import { queuePauseReason } from "./queuePause";
+import { MachineLinkStatus } from "./MachineLinkStatus";
 import { stopTurnFromAction } from "./stopTurnAction";
 import {
   CAPTURE_MODES,
@@ -182,13 +190,12 @@ import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
 import { composerShellLook } from "./composer/shellLook.experiment";
 import { composerFooterControls } from "./composer/footerControls.experiment";
 import { composerEmptyHeight } from "./composer/emptyHeight.experiment";
-// The composer look climbs' arms (composer/*.experiment.ts): gallery-only; the default arms add nothing.
+// Composer look climbs' arms (composer/*.experiment.ts): gallery-only; default arms add nothing.
 import "./composerClimbs.css";
 import { keepSendOrigins, noteSendOrigins } from "./conversation/sendMorph";
 import { playUnpop } from "./conversation/unpopMorph";
 import { sendTucks, tuckContent, tuckSent } from "./conversation/sendTuck";
 import { shouldScrollToBottomAfterSend } from "./sendScrollSetting";
-import { ComposerStatusFoot, statusDotMounts, dotSaysQueuePaused } from "./ComposerStatusDot";
 import { peerLink, type PeerLink } from "./peerLink";
 import type { EmojiTrigger } from "./emojiShortcodes";
 import type { MentionTrigger } from "./composer/emojiTokens";
@@ -205,18 +212,18 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import type { ComposerEditCommand } from "./composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
 
-/// Composer copy. English defaults until the host passes localized labels, as the rest of the pane does today.
-/// How long after a send the Stop button that replaces Send ignores clicks.
+/// Composer copy: English defaults until the host passes localized labels.
+/// How long the Stop button that replaces Send ignores clicks after a send.
 const STOP_GUARD_MS = 600;
 
-/// How often at most a new chat's text goes to the host while the person types (`onUnsentDraft`).
+/// Max rate a new chat's text goes to the host while typing (`onUnsentDraft`).
 const UNSENT_DRAFT_INTERVAL_MS = 300;
-/// A field change this soon after the person's key, text input or composition is their edit.
+/// A field change this soon after a key, text input or composition is the person's edit.
 const TYPED_WINDOW_MS = 250;
-/// How long a typed change's draft writes wait (`flushTyped`): the key's own task does none of them.
+/// How long a typed change's draft writes wait (`flushTyped`), so the key's own task does none.
 const TYPED_FLUSH_MS = 150;
-/// Runs `run` with `flag` set to `typing`, then clears it even when `run` throws. A plain function:
-/// the React Compiler does not lower a `try` without a `catch` inside a component.
+/// Runs `run` with `flag` set to `typing`, clearing it even if `run` throws. Plain function:
+/// the React Compiler can't lower a `try` without `catch` inside a component.
 function editWhileTyping(flag: { current: boolean }, typing: boolean, run: () => void) {
   flag.current = typing;
   try {
@@ -225,13 +232,12 @@ function editWhileTyping(flag: { current: boolean }, typing: boolean, run: () =>
     flag.current = false;
   }
 }
-/// With Cmd held, the keys that edit the prompt (undo, redo, cut, paste, delete a line); any other
-/// Cmd chord (select all, copy, a shortcut) changes nothing the person typed.
+/// With Cmd: keys that edit the prompt (undo, redo, cut, paste, delete); other chords change nothing.
 const CMD_EDIT_KEYS = new Set(["z", "y", "x", "v", "Backspace", "Delete"]);
-/// With Control held, those and macOS's text-editing keys: Ctrl-H deletes back, Ctrl-D forward,
-/// Ctrl-K to the line's end, Ctrl-Y yanks it back, Ctrl-T transposes, Ctrl-O opens a line.
+/// With Control: those plus macOS text-editing keys (Ctrl-H back, D forward, K kill line,
+/// Y yank, T transpose, O open line).
 const CTRL_EDIT_KEYS = new Set([...CMD_EDIT_KEYS, "h", "d", "k", "t", "o"]);
-/// Keys that move, leave or modify, never edit: a change after one is not typing.
+/// Keys that move, leave or modify, never edit: a change after one isn't typing.
 const NOT_AN_EDIT_KEY = new Set([
   "ArrowUp",
   "ArrowDown",
@@ -256,57 +262,55 @@ export type { ComposerEditCommand };
 export type ComposerHandle = {
   /// Reads the current prompt and attachments before the composer is swapped out.
   draft(): { text: string; attachments: ComposerAttachment[] };
-  /// Takes the prompt and its chips out, leaving the composer empty (a failed Cloud start's Retry
-  /// sends its prompt alone and puts back what was typed during the start: App.tsx `sendStartPrompt`).
+  /// Takes the prompt and chips out, leaving the composer empty (a failed Cloud start's Retry
+  /// sends its prompt alone and restores what was typed meanwhile: App.tsx `sendStartPrompt`).
   take(): { text: string; attachments: ComposerAttachment[] };
-  /// Puts a held-back prompt in: `text` before what is typed now, `attachments` before the rest
-  /// (`behind`: after them, for prompts sent after one already given back).
+  /// Puts a held-back prompt in: `text` before the current text, `attachments` before the rest
+  /// (`behind`: after, for prompts sent after one already given back).
   restore(text: string, attachments: ComposerAttachment[], behind?: boolean): void;
-  /// Takes a handed-back prompt out again, because acpmux took it after all (handedBack.ts): its
-  /// words where they still stand in the prompt, its chips by id. Nothing the person changed goes.
+  /// Removes a handed-back prompt acpmux took after all (handedBack.ts): its words where they
+  /// still stand, its chips by id. Nothing the person changed goes.
   withdraw(text: string, attachments: ComposerAttachment[]): void;
-  /// Snapshot the unsent text without attachment markers or taking it out of this chat.
+  /// Snapshot of the unsent text, without attachment markers, leaving it in this chat.
   draftText(): string;
-  /// Prevent ordinary session-switch attachment handoff for text-only recovery.
+  /// Blocks session-switch attachment handoff for text-only recovery.
   suppressAttachmentCarryFor(sessionId?: string): void;
   clearAttachmentCarrySuppression(): void;
-  /// Adds a chip after the ones held, leaving the prompt as typed (the floating chat's Include
-  /// focused tab); one with the same id is replaced. Nothing changes when it holds the most it can.
+  /// Adds a chip after the held ones, prompt untouched (floating chat's Include focused tab);
+  /// same id replaces. No-op at the maximum.
   attach(attachment: ComposerAttachment): void;
-  /// Reads `files` into chips as files of gesture `kind` (`external`: files another app sent to the
-  /// chat, composer/externalAttach.ts), the way a drop's are: the host may say where each is and
-  /// which app it came from, and saves what the composer can't attach.
+  /// Reads `files` into chips as gesture `kind` (`external`: files from another app,
+  /// composer/externalAttach.ts), like a drop: the host may give location and source app, and saves
+  /// what can't attach.
   attachFiles(files: File[], kind: DroppedKind): void;
-  /// Adds a chip the host is still making (a long dictation recording it sends to the chat's
-  /// machine): a pending tile a send waits for, which becomes the chip `make` answers, or fails with
-  /// `failure` and Retry; the send keeps waiting until Retry makes it or its × takes it out
-  /// (composer/attachmentIntake.tsx attachLater). Its × runs `stop`.
+  /// Adds a chip the host is still making (e.g. long dictation recording): a pending tile the send
+  /// waits for, becoming the chip `make` answers, or failing with `failure` and Retry; the send waits
+  /// until Retry succeeds or × removes it (composer/attachmentIntake.tsx attachLater). × runs `stop`.
   attachLater(
     name: string,
     make: () => Promise<ComposerAttachment | undefined>,
     failure: string,
     stop?: () => void,
   ): void;
-  /// Takes out the chips with these ids, leaving the prompt as typed (a design mode highlight removed on the page).
+  /// Removes chips by id, prompt untouched (design mode highlight removed on the page).
   detach(ids: readonly string[]): void;
-  /// Sends what is typed now, as Enter would, even while a trust `blocked` reason is still drawn
-  /// (the user just answered Trust). A pending folder choice still holds it. False when nothing went.
+  /// Sends the typed text as Enter would, even while a trust `blocked` reason is drawn (user just
+  /// answered Trust). A pending folder choice still holds it. False when nothing went.
   send(): boolean;
   /// Puts the caret in the prompt (Edit and Resend).
   focus(): void;
-  /// Starts the prompt with `prefix` (the palette's Side Question writes `/btw `), keeping what is
-  /// typed after it, and puts the caret at the end. A prompt that already starts with it only
-  /// takes focus.
+  /// Starts the prompt with `prefix` (palette Side Question writes `/btw `), keeping later text,
+  /// caret at end. If it already starts with it, only focuses.
   prefill(prefix: string): void;
-  /// Quote in Reply: append after the draft, regardless of focus, ready to type below it.
+  /// Quote in Reply: appends after the draft regardless of focus, ready to type below.
   quoteReply(markdown: string): void;
-  /// What it holds that acpmux's draft does not, for a page about to let go (`pane.wakeState`):
-  /// file chips and shell mode's unrun command. Shell runs and move chips stay with their page.
+  /// What it holds beyond acpmux's draft, for a page about to let go (`pane.wakeState`): file
+  /// chips and shell mode's unrun command. Shell runs and move chips stay with their page.
   wakeState(): ComposerWake;
-  /// Sends the typed text now and resolves once the host holds it: acpmux's draft for a chat with
-  /// a session, `chat.unsentDraft` (its 300 ms throttle flushed) for a new chat. Asked before a quit.
+  /// Sends the typed text and resolves once the host holds it: acpmux's draft with a session,
+  /// else `chat.unsentDraft` (300 ms throttle flushed). Asked before a quit.
   settleDraft(): Promise<void>;
-  /// Puts back what a released page's composer held (the handshake's `wake`).
+  /// Restores what a released page's composer held (handshake's `wake`).
   wake(state: ComposerWake): void;
 };
 
@@ -318,179 +322,173 @@ export type ComposerWake = {
 
 type Props = {
   snapshot: AcpmuxSnapshot;
-  /// The chat's saved draft was read into the prompt, or acpmux answered that it can't say: the
-  /// prompt holds what it will hold, so the last launch's copy may give way (App.tsx, firstPaint.ts).
+  /// The chat's saved draft was read into the prompt, or acpmux can't say: the prompt is final,
+  /// so the last launch's copy may give way (App.tsx, firstPaint.ts).
   onDraftSettled?(sessionId: string): void;
-  /// The harnesses the @ menu offers as read-only guests: only where the chat's daemon serves
-  /// them (App's `guestsHere`). Undefined: none.
+  /// Harnesses the @ menu offers as read-only guests, only where the chat's daemon serves them
+  /// (App `guestsHere`). Undefined: none.
   guestHarnesses?: AcpmuxSnapshot["catalog"];
   /// The native tab's folder, which the header's PR chip describes. A fresh chat's folder pick
-  /// (`projectDraft`) moves `snapshot`'s cwd but not the tab's until the chat starts, so the
-  /// header's PR belongs to another folder then.
+  /// (`projectDraft`) moves `snapshot`'s cwd but not the tab's until start, so the PR is another folder's.
   headerCwd?: string;
-  /// The queue as acpmux has it, every entry the moment it comes. `snapshot.queue` is the queue as
-  /// drawn (queuedMessages.ts `useShownQueue`), which keeps a short-lived entry out of sight; the
-  /// turn's handover reads this one, so Stop holds across a prompt that ran at once. Unset: `snapshot.queue`.
+  /// The queue as acpmux has it, entries immediately. `snapshot.queue` is the drawn queue
+  /// (queuedMessages.ts `useShownQueue`), hiding short-lived entries; the turn handover reads this
+  /// one so Stop holds across a prompt that ran at once. Unset: `snapshot.queue`.
   turnQueue?: AcpmuxSnapshot["queue"];
   chips: React.ComponentType<{ snapshot: AcpmuxSnapshot }>;
-  /// Sends a prompt. False when nothing can take it yet (no acpmux), so the prompt keeps it. A
-  /// promise holds the prompt in the composer until the host takes it: it clears when the promise
-  /// resolves and stays (for the user to send again) when it rejects, so a refusal loses nothing.
-  /// `steer`: into the running turn now (⌘Return); otherwise a prompt sent mid-turn waits behind it.
-  /// `gesture`: a send held for its files (a pasted image still being read) goes with the gesture
-  /// `onBindSendGesture` bound at its Enter or click; without one the send binds its own as it goes.
+  /// Sends a prompt. False when nothing can take it yet (no acpmux): the prompt stays. A promise
+  /// holds the prompt until the host takes it: cleared on resolve, kept on reject so a refusal loses nothing.
+  /// `steer`: into the running turn now (⌘Return); else a mid-turn prompt queues.
+  /// `gesture`: a send held for files goes with the gesture `onBindSendGesture` bound; else it binds its own.
   onSend(
     text: string,
     attachments?: ComposerAttachment[],
     steer?: boolean,
     gesture?: SendGesture,
   ): boolean | void | Promise<unknown>;
-  /// Binds the person's current key press or click to one prompt (`transport.gesture`), for a send
-  /// the composer holds until its files are ready (attachmentIntake.tsx `useSendWhenAttached`).
+  /// Binds the current key press or click to one prompt (`transport.gesture`), for a send held
+  /// until files are ready (attachmentIntake.tsx `useSendWhenAttached`).
   onBindSendGesture?(): SendGesture | undefined;
-  /// True: the draft may not go now (`@computer-use` while Computer Use is not ready, App.tsx
-  /// `holdsForComputerUseSetup`), and the pane already opened setup or said why. Asked before anything
-  /// binds the send's key press or click (a hold for files, a side chat), so that gesture still opens
-  /// the setup page (CMUX-682).
-  /// `late`: the send resumed after a wait (files read or uploaded, dictation ended), whose key press
-  /// is long gone: hold and say why, never open setup (it would spend a key pressed since).
+  /// True: the draft may not go now (`@computer-use` while Computer Use isn't ready, App.tsx
+  /// `holdsForComputerUseSetup`), and the pane already opened setup or said why. Asked before any
+  /// gesture binds, so it still opens setup (CMUX-682).
+  /// `late`: send resumed after a wait, key press long gone: hold and say why, never open setup.
   holdsSend?(text: string, late?: boolean): boolean;
-  /// Binds the person's key press or click to a prompt that goes now, ahead of files still
-  /// attaching (composer/sendBehind.ts): only where the send goes straight to the chat open now,
-  /// whose client draws it as sent and sends it once the files are chips. Undefined: the send
-  /// waits for its files, as before.
+  /// Binds the key press or click to a prompt that goes now, ahead of files still attaching
+  /// (composer/sendBehind.ts): only when the send goes straight to the open chat, whose client
+  /// draws it as sent and sends once files are chips. Undefined: wait for files.
   onBindSendAhead?(): SendGesture | undefined;
-  /// Binds the person's key press or click to `/side`'s prompt, held for its files, bound to no chat:
-  /// the side chat it goes to does not exist yet (#40066). The prompt redeems it by its prompt id.
+  /// Binds the key press or click to `/side`'s prompt, held for files, bound to no chat: its side
+  /// chat doesn't exist yet (#40066). The prompt redeems it by prompt id.
   onBindSideGesture?(): SendGesture | undefined;
-  /// Whether the chat's transcript is at its latest row now (VirtualTranscript's follow, App.tsx
+  /// Whether the transcript is at its latest row (VirtualTranscript follow, App.tsx
   /// `followingTranscript`): a prompt sent away from it tucks behind the composer (conversation/sendTuck.ts).
   transcriptFollowing?(): boolean;
   onStop(): void;
-  /// Present only for the latest stopped/interrupted turn; the owner rechecks before resuming.
+  /// Only for the latest stopped/interrupted turn; the owner rechecks before resuming.
   onResume?(): Promise<void | boolean>;
-  /// Withdraws a queued prompt (`_acpmux/queue_remove`); false when it already started.
+  /// Withdraws a queued prompt (`_acpmux/queue_remove`); false if it already started.
   onQueueRemove?(promptId: string): Promise<boolean>;
-  /// Pulls a queued prompt back into the composer, retaining its text and attachments.
+  /// Pulls a queued prompt back into the composer with its text and attachments.
   onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
-  /// Changes a queued prompt (`_acpmux/queue_edit`): its text, its place, or send it now.
+  /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
-  /// The text of an edit whose prompt started meanwhile: it goes back in the prompt.
+  /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
   onQueueLost?(text: string, promptId: string): void;
-  /// Reads an image a queued prompt sends by its acpmux id, as a data URL (`_acpmux/attachment`).
-  /// Stable: each queued thumbnail reads once.
+  /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
+  /// Stable: each thumbnail reads once.
   queueImage?(id: string): Promise<string | undefined>;
-  /// Asks a queued prompt in a new side chat and withdraws it (the queued row's Open in side chat);
-  /// absent where the chat opens no side chat.
+  /// Asks a queued prompt in a new side chat and withdraws it (Open in side chat); absent where
+  /// no side chat opens.
   onQueueSideChat?(promptId: string, prompt: string): Promise<boolean>;
-  /// `/side <prompt>` can fork this chat now (App.tsx, the command's own refusal rule): Send's menu
-  /// offers Send in side chat, and Option-Return sends there (composer/sendMenuModel.ts).
+  /// `/side <prompt>` can fork this chat now (App.tsx, the command's refusal rule): Send's menu
+  /// offers Send in side chat (composer/sendMenuModel.ts).
   sendsToSide?: boolean;
-  /// Text the prompt starts with, such as what a chat opened from another tab inherited.
-  /// Each new value fills an empty prompt once, caret at the end; it is never sent by itself.
+  /// Initial prompt text, e.g. inherited from another tab. Each new value fills an empty prompt
+  /// once, caret at end; never sent by itself.
   draft?: string;
-  /// The durable session whose unsent prompt belongs in this composer.
+  /// The durable session whose unsent prompt belongs here.
   sessionId?: string;
-  /// A harness switch is under way (another provider's model was picked): the session changes
-  /// under the prompt, and the typed text stays instead of the new session's empty draft.
+  /// A harness switch is under way (another provider's model picked): typed text stays instead
+  /// of the new session's empty draft.
   switching?: boolean;
-  /// False while the pane does not yet know which chat it shows (locationRow.ts paneKnowsNewChat):
-  /// an existing chat being restored or opened draws no location strip. Unset: known.
+  /// False while the pane doesn't know which chat it shows (locationRow.ts paneKnowsNewChat):
+  /// a chat being restored/opened draws no location strip. Unset: known.
   chatKnown?: boolean;
-  /// A part of the bottom stack stands right over the composer (the hat: plan, subagents, commands,
-  /// its pull tab, the goal, a question). The first send's kept strip slot goes for good then: it
-  /// stood as a 46px gap between that part and the card (Lucas, 2026-11-12: "its completely
-  /// detached"). The part's arrival moves the rows anyway, so the slot leaving adds no move.
+  /// A bottom-stack part (plan, subagents, commands, pull tab, goal, question) stands right over
+  /// the composer. The first send's kept strip slot then goes for good: it was a 46px gap between
+  /// that part and the card (Lucas, 2026-11-12: "its completely detached"). The part's arrival
+  /// moves rows anyway, so no extra move.
   stackAbove?: boolean;
-  /// The bar's left button, such as attach; by default + opens the agent's commands. `null` leaves the slot empty.
+  /// Whether this chat has subagents actively running right now; passed to the queue so a
+  /// non-steering harness's "Stop & send" tooltip warns that stopping the turn cancels them too.
+  hasRunningSubagents?: boolean;
+  /// The bar's left button, e.g. attach; default + opens the agent's commands. `null` leaves it empty.
   leading?: React.ReactNode;
   /// Buttons before Send, such as the dictation mic.
   accessory?: React.ReactNode;
-  /// A dictation session is waiting for words: the empty prompt reads "Listening…" in italic.
+  /// A dictation session awaits words: the empty prompt reads "Listening…" in italic.
   dictating?: boolean;
-  /// The pane's dictation. While a session runs the composer draws its strip before Send, and Send
-  /// (or Return) ends the session and sends once its last words land: the one send while
+  /// The pane's dictation. While running, the composer draws its strip before Send, and Send
+  /// (or Return) ends the session and sends once the last words land: the one send while
   /// dictating (Leo 2026-11-05: "The dictate button has its own send button. We don't need that.").
   dictation?: Dictation;
-  /// Also receives the prompt field's handle, for dictation, which writes into it as typing does.
+  /// Receives the prompt field's handle, for dictation to write into it as typing does.
   prompt?: React.RefObject<MarkdownFieldHandle | null>;
-  /// Receives the composer's handle, which puts a prompt a harness switch held back (its text
-  /// and attachments) into the composer.
+  /// Receives the composer's handle, to put a prompt a harness switch held back (text and
+  /// attachments) into the composer.
   handle?: React.Ref<ComposerHandle>;
-  /// Quotes the composer took (`quoteReply`) while its editor was still being made, when it goes
-  /// before the editor is: the host holds them for the next composer, so none is lost.
+  /// Quotes taken (`quoteReply`) before the editor existed, which go before it: the host holds
+  /// them for the next composer so none is lost.
   onUnplacedQuotes?(quotes: string[]): void;
-  /// The context menu's Cut, Copy, Paste and Paste as Plain Text: the host runs the web view's own
-  /// editing command (`pane.edit`). Without it those items are disabled.
+  /// Context menu Cut, Copy, Paste, Paste as Plain Text: the host runs the web view's editing
+  /// command (`pane.edit`). Without it those items are disabled.
   onEdit?(command: ComposerEditCommand): void;
-  /// Handles a cmux-owned slash command after the user submits it. False keeps the prompt; a
-  /// promise keeps the text until it resolves; accepted commands consume their attachments immediately.
+  /// Handles a cmux-owned slash command on submit. False keeps the prompt; a promise keeps the
+  /// text until it resolves; accepted commands consume attachments immediately.
   /// `CMUX_PASS_THROUGH` hands the prompt to the normal send path (onSend), attachments and steer included.
-  /// `attachments`: `/side`'s staged files, which go to its side chat with its prompt (#40066);
-  /// `gesture`: the one `onBindSideGesture` bound when the composer held it for them.
+  /// `attachments`: `/side`'s staged files, sent to its side chat (#40066);
+  /// `gesture`: the one `onBindSideGesture` bound when held for them.
   onCmuxCommand?(
     command: CmuxCommand,
     args?: string,
     attachments?: ComposerAttachment[],
     gesture?: SendGesture,
   ): CmuxCommandResult;
-  /// Runs a harness's local command typed alone (localCommands.ts: `/mcp`, `/cost`), at once, in the
-  /// GUI, even mid-turn: it is never queued or steered. False (nothing here can show it): it goes on
-  /// the normal send path as typed.
+  /// Runs a harness's local command typed alone (localCommands.ts: `/mcp`, `/cost`) at once in the
+  /// GUI, even mid-turn; never queued or steered. False (can't show it): normal send path as typed.
   onLocalCommand?(command: LocalCommand): boolean;
-  /// The empty prompt's text in place of the usual one (a side session's "Reply in this session…").
+  /// Empty-prompt text replacing the usual one (a side session's "Reply in this session…").
   placeholder?: string;
-  /// A new chat's typed text, before it has a session (acpmux keeps a session's draft): the host
-  /// keeps it with the tab, so a relaunch opens the chat with it (cx-z5vd).
+  /// A new chat's typed text before it has a session (acpmux keeps session drafts): the host keeps
+  /// it with the tab so a relaunch restores it (cx-z5vd).
   onUnsentDraft?(text: string): void | Promise<unknown>;
-  /// The person edited the prompt of a chat that has a session: the pane tells acpmux it types
-  /// (multiplayer). A draft coming back is not an edit.
+  /// The person edited the prompt of a chat with a session: tells acpmux it types (multiplayer).
+  /// A returning draft isn't an edit.
   onTyping?(text: string, sessionId?: string): void;
-  /// The person edited the prompt, in any chat (one with no session yet too): the pane wakes a
-  /// paused Cloud machine as they type (cloudWake.ts `cloudTypingWakes`).
+  /// The person edited the prompt in any chat (even no session): wakes a paused Cloud machine
+  /// (cloudWake.ts `cloudTypingWakes`).
   onPromptEdit?(text: string): void;
-  /** The person took the agent's suggested next prompt into the field (Tab, Right-arrow): acpmux
-   * counts it taken (`suggestion_gate.rs`). */
+  /** The person took the suggested next prompt into the field (Tab, Right-arrow): acpmux counts
+   * it taken (`suggestion_gate.rs`). */
   onSuggestionTaken?(): void;
-  /// Where the host keeps the chat's unsent chips, so they come back when the chat shows again.
+  /// Where the host keeps the chat's unsent chips, restored when the chat shows again.
   keptAttachments?: KeptAttachments;
   /// Reads a transcript chosen by the cmux-owned `/import` command.
   onImportFile?(file: File): void | Promise<void>;
-  /// The selected New Chat mode is Sandboxed. Transcript import creates a persistent chat, so
-  /// refuse it while this mode is active instead of bypassing the sandbox send path.
+  /// New Chat mode is Sandboxed. Import creates a persistent chat, so refuse it in this mode
+  /// rather than bypass the sandbox send path.
   importSandboxed?: boolean;
   /// Searches the session's files; the + menu offers Search files only when set.
   searchFiles?: FileSearchSource;
   plusExtensions?: readonly ComposerPlusExtension[];
   onPlusCommand?(id: string): void;
-  /// The + menu's Attach Screenshot… and Attach Window… (cx-ncc.71): the host's capture of a region
-  /// or a window, attached as an image at any size; undefined when the person cancelled the pick.
-  /// Record Screen… (`video`, with ``canRecord``) attaches its recording itself, by its path, and
-  /// answers a File only for a still taken from the recording toolbar.
+  /// + menu's Attach Screenshot… and Attach Window… (cx-ncc.71): host captures a region or window,
+  /// attached as an image at any size; undefined if cancelled. Record Screen… (`video`, with
+  /// ``canRecord``) attaches its recording by path; answers a File only for a still from the toolbar.
   capture?(mode: CaptureMode): Promise<File | undefined>;
-  /// The + menu offers Record Screen…: a chat on this Mac, which reads the recording where it is kept.
+  /// The + menu offers Record Screen…: a chat on this Mac, which reads the recording in place.
   canRecord?: boolean;
-  /// Saves dropped, pasted or chosen files the composer can't attach where the agent reads them (a
-  /// moved chat's machine, or this Mac): each becomes a chip that sends its path. Undefined when this
-  /// chat takes none.
+  /// Saves files the composer can't attach (moved chat's machine, or this Mac) where the agent reads
+  /// them; each becomes a chip sending its path. Undefined when this chat takes none.
   upload?(
     files: File[],
     cancelled?: (index: number) => boolean,
     progress?: UploadProgressReport,
   ): Promise<UploadResult>;
-  /// For a chat on this Mac: where the files of the person's drop or paste are, so a folder or a file
-  /// no block takes goes as a link to it, with nothing copied (composer/intakeFiles.ts droppedPaths).
+  /// Chat on this Mac: where a drop or paste's files are, so a folder or unblocked file goes as a link,
+  /// nothing copied (composer/intakeFiles.ts droppedPaths).
   localPaths?(kind: DroppedKind, files: File[], gestureAt?: number): Promise<KnownPaths | undefined>;
   /// Starts a new chat in another project; the tray's project pill chooses only when set.
   onProject?(cwd: string, peer?: string): void;
-  /// A new chat's machine was picked where no folder of it is known: the chat starts there.
+  /// A new chat's machine was picked with no known folder: the chat starts there.
   onComputer?(computer: string): void;
-  /// A Cloud chat whose first send has not run: another Cloud machine picked moves it there (see ComposerContext).
+  /// A Cloud chat before its first send: picking another Cloud machine moves it (see ComposerContext).
   onRepick?(machine: RepickMachine): Promise<boolean>;
   /// Reports a selected account Cloud machine so typing can prewarm it before Send.
   onCloudMachinePicked?(machine: CloudMachine): void;
   projectChoices?: Project[];
-  /// A chat on another machine: that machine's own folders (`project.list`), for its folder menu.
+  /// A chat on another machine: that machine's own folders (`project.list`) for its folder menu.
   machineFolders?: Project[];
   onBrowseProject?(): void;
   /// A new chat's extra folders, in its folder menu (ComposerContext `extraFolders`).
@@ -506,14 +504,18 @@ type Props = {
   noProject?: boolean;
   sourceRepository?: { cwd: string; name: string };
   cloningRepository?: string;
-  /// A GitHub repository picked with This Mac picked, checked out when Return sends (cmux#53226).
+  /// A GitHub repository picked with This Mac, checked out when Return sends (cmux#53226).
   pendingRepository?: string;
   /// A started chat's Choose folder…: the host's folder panel (see ComposerContext).
   onBrowseFolder?(): Promise<string | undefined>;
   /// The location row's SSH… and New Cloud Machine rows open the host's connect flows.
   onConnect?(kind: ConnectKind): void;
-  /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), as `offloads` lists them.
+  /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
+  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
+  onMoveTo?(id: string): void;
+  /// Says a refused machine chip action in the pane's toast (its plain error).
+  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   /// The New Tab page's Hybrid control, before a chat starts (see ComposerContext).
@@ -521,7 +523,7 @@ type Props = {
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (see ComposerContext).
   offloadReasons?: OffloadReasons;
-  /// The environment picker opened: read the machines and their status again.
+  /// The environment picker opened: re-read the machines and their status.
   onRefreshMachines?(): void;
   /// A new chat's Run as rows in the environment picker (Persistent or Sandboxed, hq#3367).
   runMode?: RunModeRows;
@@ -529,69 +531,69 @@ type Props = {
   localName?: string;
   /// Preview features on: the location row's computer is the environment picker (ComposerContext).
   environments?: boolean;
-  /// A started chat's folder menu: a new chat in `cwd`, in a tab of its own.
+  /// A started chat's folder menu: a new chat in `cwd`, in its own tab.
   onNewChat?(cwd: string): void;
   /// A trust question takes precedence over an open destination picker.
   closeOnTrustAsk?: boolean;
-  /// Shell mode (`!` first): runs `command` on the chat's machine in its folder, its block in the
-  /// transcript; returns the run, which the next prompt carries as a removable chip. Unset, `!` is
-  /// plain text.
+  /// Shell mode (`!` first): runs `command` in the chat's folder on its machine, as a transcript
+  /// block; returns the run, which the next prompt carries as a removable chip. Unset: plain text.
   onShell?(command: string): ShellRun | undefined;
   /// Ctrl-C: stops the chat's newest running command; false when none runs.
   onShellInterrupt?(): boolean;
   /// The + menu's Plan/Build toggle (permission modes live in the access chip beside +).
   onMode?(modeId: string): void;
-  /// ⌘Return, only where set (the Quick Composer): sends what was typed as Return would, then
-  /// asks to open the chat in a window. `sent` says whether there was a prompt to send.
+  /// ⌘Return, only in the Quick Composer: sends as Return would, then asks to open the chat in a
+  /// window. `sent` says whether a prompt was sent.
   onOpenInWindow?(sent: boolean): void;
-  /// ⌘Return on an empty prompt while no turn runs (where it does nothing else): a waiting tagged
-  /// ask's first answer (NextStepCard.tsx).
+  /// ⌘Return on an empty prompt with no turn running: answers a waiting tagged ask first
+  /// (NextStepCard.tsx).
   onEmptyCommandReturn?(): void;
-  /// A concrete `reason` keeps the prompt while the folder's trust question is open. An empty
-  /// object only means the trust read is in flight; the daemon still authorizes each send.
+  /// A concrete `reason` keeps the prompt while the folder's trust question is open. An empty object
+  /// means the trust read is in flight; the daemon still authorizes each send.
   blocked?: SendBlock;
-  /// A new chat waiting on its folder choice: no prompt goes, including a trust-resend callback.
-  /// Shell mode still runs. This is separate from a trust read's empty `blocked` object.
+  /// A new chat awaiting its folder choice: no prompt goes, trust-resend callback included. Shell mode
+  /// still runs. Separate from a trust read's empty `blocked` object.
   blockSend?: boolean;
-  /// A Cloud start is out (App.tsx `cloudStarting`): the box still takes typing, pastes, drops and
-  /// dictation, and nothing sends until the start ends, so a second Return starts no second chat.
-  /// What is typed goes to the host at once (`onUnsentDraft`, no throttle), which seeds the started
-  /// chat's composer with it as a draft (CloudStartChat `openUploaded`).
+  /// A Cloud start is out (App.tsx `cloudStarting`): the box takes input but nothing sends until it
+  /// ends, so a second Return starts no second chat. Typing goes to the host at once (`onUnsentDraft`,
+  /// no throttle) and seeds the started chat's draft (CloudStartChat `openUploaded`).
   cloudStarting?: boolean;
-  /// Return during a Cloud start queues the prompt instead of holding it (Leo, 2026-11-25: "playable vs
-  /// fully installed/downloaded... or just go"): the page keeps it with the start, and the started chat's
-  /// first prompt carries it (App.tsx `queueCloudStartSend`). False: it is not queued (attachments, a
-  /// kill switch), and the prompt stays here as before.
+  /// Return during a Cloud start queues the prompt (Leo, 2026-11-25: "playable vs
+  /// fully installed/downloaded... or just go"); the started chat's first prompt carries it (App.tsx
+  /// `queueCloudStartSend`). False: not queued (attachments, kill switch); the prompt stays here.
   onCloudStartQueue?(text: string): boolean;
   /// Current session/route auth refusal. Unlike folder Trust, force-send cannot bypass it.
   authBlock?: string;
-  /// Keeps auth refusal blocking sends when its text is represented by another notice.
+  /// Keeps auth refusal blocking sends when another notice shows its text.
   authBlocked?: boolean;
   /// A pending check disables Send and explains its tooltip without adding a temporary layout row.
   authChecking?: boolean;
-  /// Opens Session Info at its Context section: the context ring's card links to it (Details ›).
+  /// Opens Session Info at its Context section: the context ring's Details › link.
   onOpenContext?(): void;
-  /// Sends the agent's /compact: the context ring's card shows Compact conversation above Details
-  /// only with it (Leo 2026-11-25: "honestly do we want a compact button here or...").
+  /// Sends the agent's /compact; the context ring's card shows Compact conversation only with it
+  /// (Leo 2026-11-25: "honestly do we want a compact button here or...").
   onCompact?(): void;
-  /// Reconnects the acpmux peer a chat on another machine runs on, from the quiet row's link
+  /// Reconnects the acpmux peer of a chat on another machine, from the quiet row's link
   /// (MachineLinkStatus.tsx).
   onReconnectMachine?(link: PeerLink): Promise<unknown> | void;
-  /// Every change of the prompt (its text and chips), after the render that drew it.
+  /// Every change of the prompt (text and chips), after the render that drew it.
   onDraftChange?(draft: ComposerDraft): void;
-  /// Set, nothing may be attached (a file pasted, dropped or chosen), and this note says why.
+  /// Set: nothing may be attached (pasted, dropped or chosen file); this note says why.
   attachRefusal?: string;
   /// Set, the prompt goes somewhere other than the pane's chat (ComposerRelay).
   relay?: ComposerRelay;
-  /// Set by `relay` for the frame: the draft is the relay's to keep, and no done-when goes with it.
+  /// Set by `relay` for the frame: the draft is the relay's, with no done-when.
   relayed?: boolean;
-  /// Focus-visible in the card while the prompt is not the shell's: the dock's owner lifts the whole
-  /// stack's edge from it (App.tsx `data-focused` on `.acpmux-dock`, composerStates.css). Called on
-  /// focus and shell changes only.
+  /// Focus-visible in the card while the prompt isn't the shell's: the dock owner lifts the stack's
+  /// edge from it (App.tsx `data-focused` on `.acpmux-dock`, composerStates.css). Called on focus and
+  /// shell changes only.
   onFocusEdge?(lit: boolean): void;
+  /// Whether the prompt holds anything (text, chips, pending tiles), on each change: Toggle Terminal
+  /// and Chat reads it without a page call (conversation/toggleDraft.ts).
+  onFilled?(filled: boolean): void;
 };
 
-/// What the prompt holds: its text and the chips placed in it.
+/// The prompt's text and its chips.
 export type ComposerDraft = { text: string; attachments: ComposerAttachment[] };
 
 /// A composer whose prompt is relayed, not sent to the pane's chat as a turn: a subagent's own pane
@@ -604,7 +606,7 @@ export type ComposerDraft = { text: string; attachments: ComposerAttachment[] };
 /// relay's, not the chat's (no `sessionId`): it starts from `initial`, every change goes to
 /// `onChange`, and a draft `subscribe` hands back (a send that failed) replaces the prompt.
 export type ComposerRelay = {
-  /// Sends what was typed; unset while nothing can take it (Send is off then).
+  /// Sends what was typed; unset while nothing can take it (Send is off).
   send?(text: string, attachments: ComposerAttachment[]): boolean;
   /// The prompt's placeholder, naming where it goes.
   placeholder: string;
@@ -613,16 +615,16 @@ export type ComposerRelay = {
   initial: ComposerDraft;
   onChange(draft: ComposerDraft): void;
   subscribe(listener: (draft: ComposerDraft) => void): () => void;
-  /// A quote taken while the editor was still being made (`onUnplacedQuotes`).
+  /// A quote taken before the editor was made (`onUnplacedQuotes`).
   onUnplacedQuotes(quotes: string[]): void;
   /// The note a file brought to the relay leaves (`attachRefusal`).
   attachRefusal: string;
-  /// The relay target's own chips in the chat's chips' place: a subagent's read-only model and
-  /// mode (subagents/SubagentForkChips.tsx), never the chat's pickers. Unset, the row has none.
+  /// The relay target's own chips in place of the chat's: a subagent's read-only model and mode
+  /// (subagents/SubagentForkChips.tsx). Unset: none.
   chips?: Props["chips"];
 };
 
-/// The props a relayed composer keeps (ComposerRelay); every other is the chat's and left unset.
+/// Props a relayed composer keeps (ComposerRelay); all others are the chat's, left unset.
 const RELAY_KEEPS = [
   "prompt",
   "accessory",
@@ -639,9 +641,9 @@ const RELAY_KEEPS = [
 const noChips: Props["chips"] = () => null;
 const noStop = () => {};
 
-/// The chat's snapshot as a relayed composer reads it: its machine and connection, with no turn,
-/// queue, commands, prompt history, suggestion, usage or modes of the chat's.
-export function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
+/// The chat's snapshot for a relayed composer: its machine and connection only, none of the chat's
+/// turn, queue, commands, history, suggestion, usage or modes.
+function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
   const {
     sessionId: _session,
     stopping: _stopping,
@@ -676,7 +678,7 @@ export function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
   };
 }
 
-/// A relayed composer's props (ComposerRelay): those it keeps, its own draft, and none of the chat's.
+/// A relayed composer's props (ComposerRelay): the kept ones and its own draft.
 function useRelayProps(props: Props): Props {
   const { relay, snapshot } = props;
   const handle = relay?.handle;
@@ -695,8 +697,8 @@ function useRelayProps(props: Props): Props {
   );
   const relayed = relay !== undefined;
   const shown = useMemo(() => (relayed ? relayedSnapshot(snapshot) : snapshot), [relayed, snapshot]);
-  // The relay's draft comes in once, as the composer mounts (the caller keys it by the relay's
-  // target), and a draft handed back replaces what the prompt holds.
+  // The relay's draft comes in once at mount (the caller keys by relay target); a draft handed back
+  // replaces the prompt.
   useLayoutEffect(() => {
     const start = latest.current;
     if (!start) return;
@@ -724,7 +726,7 @@ function useRelayProps(props: Props): Props {
     relayed: true,
     attachRefusal: relay.attachRefusal,
     onUnplacedQuotes: (quotes) => latest.current?.onUnplacedQuotes(quotes),
-    // The first is the empty prompt the composer mounts with, before the relay's draft comes in.
+    // The first is the empty prompt from mount, before the relay's draft comes in.
     onDraftChange: (draft) => {
       if (mounted.current) latest.current?.onChange(draft);
       else mounted.current = true;
@@ -732,21 +734,20 @@ function useRelayProps(props: Props): Props {
   };
 }
 
-/// The composer, drawn again only when a prop it is handed changes: its event handlers hold their
-/// identity across the pane's renders (stableHandlers.ts), and the pane hands it a snapshot that keeps
-/// its identity while nothing the composer shows changed (composer/composerView.ts), so a transcript
-/// change (a tool call, a row added) leaves it be. A relayed one (`relay`) is the same composer.
-/// Function props the composer calls only from a send, never while drawing: held like its `on*` handlers. The
-/// pane passes `holdsSend` inline, so each pane render (every streamed tool-output chunk under a running tool
-/// call) handed the composer a new one and drew the composer and its box again, in the frames a typed key waits on.
+/// The composer redraws only when a prop changes: handlers keep identity across pane renders
+/// (stableHandlers.ts) and the snapshot keeps identity while nothing shown changed
+/// (composer/composerView.ts). A relayed one (`relay`) is the same composer.
+/// Function props called only at send, never while drawing, are held like `on*` handlers. The pane
+/// passes `holdsSend` inline, so every streamed tool-output chunk redrew the composer in the frames
+/// a typed key waits on.
 const CALL_TIME_PROPS = ["holdsSend"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
-  // The pane builds the place control inline (pane/PaneComposer.tsx: PlaceChip and HybridChip with their
-  // own `claims`), a new element on every pane render, so each replayed record drew the composer, its box
-  // and its field again with nothing changed. The same element with the same parts is the one given before
-  // (stableProps.ts); its `claims` and `say` call the newest ones, read only at a pick. Kept per chat.
+  // The pane builds the place control inline (pane/PaneComposer.tsx: PlaceChip, HybridChip with their
+  // own `claims`), a new element each render, which redrew the composer on every replayed record.
+  // Same element with same parts is returned (stableProps.ts); `claims` and `say` call the newest,
+  // read only at a pick. Kept per chat.
   const place = useStableProps(
     { placeControl: stable.placeControl },
     undefined,
@@ -756,13 +757,10 @@ export function Composer(props: Props) {
   return <MemoComposer {...stable} {...(place === undefined ? {} : { placeControl: place })} />;
 }
 
-/// The prompt box with the agent's `/` command menu:
-/// the prompt over a bar with + at the left, the mode and model chips, and a
-/// round Send button at the right, which turns into Stop while a turn runs and
-/// the prompt is empty. Enter sends and
-/// Shift+Enter breaks the line. The menu opens while the prompt is a single
-/// leading `/word`, filters as it grows, and picking a command writes `/name `
-/// so its arguments can follow.
+/// The prompt box with the agent's `/` command menu: the prompt over a bar with +, mode and model
+/// chips, and a round Send that becomes Stop while a turn runs and the prompt is empty. Enter sends,
+/// Shift+Enter breaks the line. The menu opens while the prompt is a single leading `/word`, filters
+/// as it grows, and picking writes `/name ` for arguments.
 function ComposerFrame({
   snapshot,
   guestHarnesses,
@@ -787,6 +785,7 @@ function ComposerFrame({
   draft,
   chatKnown = true,
   stackAbove = false,
+  hasRunningSubagents = false,
   leading,
   accessory,
   dictating = false,
@@ -831,6 +830,8 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
+  onMoveTo,
+  onMachineNotice,
   placeControl,
   newTabPlaceControl,
   offloads,
@@ -865,44 +866,42 @@ function ComposerFrame({
   attachRefusal,
   relayed = false,
   onFocusEdge,
+  onFilled,
 }: Props) {
   acpmuxPerf.render("composer");
   const t = useT();
-  // A send held while acpmux starts or reconnects stays in the prompt, and this says so (sendWhenReady.ts).
+  // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
-  // The chat's peer link for the quiet row, as acpmux reports it; null for a chat on this Mac
-  // (peerLink.ts).
+  // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
   const machineLink = peerLink(snapshot);
   const chrome = useComposerChrome();
-  // Off (a queued row's ⋯ menu, queueing.ts), what is sent mid-turn steers on every key.
+  // Off (a queued row's ⋯ menu, queueing.ts): a mid-turn send steers on every key.
   const queueing = useQueueing();
   // A press outside an open chip menu only closes it (menuPressGuard.ts).
   useMenuPressGuard();
-  /// Where the open Search files palette draws (the composer form's parent); null while closed.
+  /// Where the open Search files palette draws (the form's parent); null while closed.
   const [findingFiles, setFindingFiles] = useState<HTMLElement | null>(null);
   // `/help`'s sheet (HelpSheet.tsx), where the `/` list draws.
   const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => setHelpOpen(false), [sessionId]);
   const openFileSearch = () => setFindingFiles(form.current?.parentElement ?? null);
-  // A new folder (another chat) closes the palette, so no row from the last one stays pickable.
+  // A new folder (another chat) closes the palette, so no stale row stays pickable.
   useEffect(() => setFindingFiles(null), [searchFiles]);
-  // Search Files… (the app's command palette, cx-ncc.69) opens the same search the + menu does.
+  // Search Files… (command palette, cx-ncc.69) opens the same search as the + menu.
   useEffect(() => {
     if (!searchFiles) return;
     const open = () => openFileSearch();
     window.addEventListener("cmux-acpmux-searchFiles", open);
     return () => window.removeEventListener("cmux-acpmux-searchFiles", open);
   }, [searchFiles]);
-  // Search files sits over the transcript, so it mounts in the composer's parent (the pane's
-  // main column), not inside the composer the slash menu anchors to.
+  // Search files covers the transcript, so it mounts in the composer's parent (pane's main column),
+  // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
-  // A chat New Tab just started: the box glides down from New Tab's place instead of jumping
-  // (composer/composerHandover.ts).
+  // A chat New Tab just started: the box glides down from New Tab's place (composer/composerHandover.ts).
   useLayoutEffect(() => glideComposerFromHeld(form.current), []);
-  // Focus-visible in the card, as the card reports it (ComposerBox `onFocusVisible`): the form's
-  // `data-focused` and the dock's edge read it, never a `:has(> .acpmux-composer-box :focus-visible)`
-  // checked again for every node a keystroke inserts (transcript-motion-model step 7). Written to the
-  // DOM, not React state: a focus change renders nothing either.
+  // Focus-visible in the card (ComposerBox `onFocusVisible`): the form's `data-focused` and the dock's
+  // edge read it, avoiding a `:has(> .acpmux-composer-box :focus-visible)` rechecked per inserted node
+  // (transcript-motion-model step 7). Written to the DOM, not React state: focus renders nothing.
   const boxFocused = useRef(false);
   const focusEdge = useRef(onFocusEdge);
   const shellOn = useRef(false);
@@ -911,46 +910,43 @@ function ComposerFrame({
     form.current?.toggleAttribute("data-focused", focused);
     focusEdge.current?.(focused && !shellOn.current);
   }, []);
-  // The queue's list, as ComposerQueue mounts and unmounts it: the form's `data-queue` (composerStates.css,
-  // composerLocation.css), never a `:has(> .acpmux-composer-queue)`.
+  // The queue's list, as ComposerQueue mounts it: sets the form's `data-queue` (composerStates.css,
+  // composerLocation.css), avoiding `:has(> .acpmux-composer-queue)`.
   const markQueue = useCallback((list: HTMLElement | null) => {
     (list?.parentElement ?? form.current)?.toggleAttribute("data-queue", list !== null);
   }, []);
   const importInput = useRef<HTMLInputElement>(null);
-  // Seed from the handshake before the editor mounts. The relaunch draft and the local cache can
-  // arrive in the same render; preferring the host value keeps it visible through initialization.
-  // After a relaunch, the prompt the chat's drawn copy showed (chatSnapshot/restoredDraft.ts): it
-  // stands in for acpmux's draft until that read answers, so the composer is the copy's size from
-  // its first frame instead of one line until the connection is up.
-  // The prompt's text and caret live outside React state (composer/promptRef.current.ts): a key renders
-  // this frame only when what it draws from the text changes (`facts`, below).
+  // Seed from the handshake before the editor mounts; the relaunch draft and local cache can arrive
+  // together, so the host value wins. After a relaunch, the chat's drawn copy's prompt
+  // (chatSnapshot/restoredDraft.ts) stands in until acpmux answers, so the composer is full size from
+  // the first frame. Text and caret live outside React state (composer/promptRef.current.ts): a key
+  // renders only when what is drawn from the text changes (`facts`, below).
   const [promptText] = useState(
     () => new PromptText(draft ?? readPersistedDraft(sessionId) ?? restoredDraft(sessionId) ?? ""),
   );
-  /// The same store for handlers and effects: a ref, so a hook that reads the text does not list it.
+  /// The same store for handlers and effects, as a ref so hooks reading the text needn't list it.
   const promptRef = useRef(promptText);
-  /// Each write from here (not the field's own typing) renders the frame once, so the caret it
-  /// asked for (`pendingCaret`) is applied after the field takes the text.
+  /// Each write from here (not the field's typing) renders once, so the requested caret
+  /// (`pendingCaret`) applies after the field takes the text.
   const writeText = (value: string, at: number) => {
     flushTyped();
     if (field.current && field.current.value() !== value) field.current.reset(value);
     promptRef.current.set(value, at);
     promptRef.current.draw();
   };
-  /// Runs a text change's draft writes (the text effects of before) once per change, after the
-  /// handler that made it, as React's flush of the change ran them.
+  /// Runs a text change's draft writes once per change, after its handler, as React's flush did.
   const textChanged = useRef<() => void>(() => {});
-  /// The session `textChanged` writes for, so a switch runs a typed change's writes for the chat it was typed in.
+  /// The session `textChanged` writes for, so a switch flushes a typed change to the chat it was typed in.
   const textChangedFor = useRef<string | undefined>(undefined);
-  /// The person's typing presence (`onTyping`) for the text as it is now.
+  /// The person's typing presence (`onTyping`) for the current text.
   const typingSignal = useRef<() => void>(() => {});
-  /// The text change being made is the person's own key (`promptChange`): its writes wait.
+  /// The text change underway is the person's own key (`promptChange`): its writes wait.
   const typingChange = useRef(false);
-  /// A typed change's draft writes (remount cache, acpmux's draft, a new chat's `chat.unsentDraft`) and
-  /// typing presence, run once `TYPED_FLUSH_MS` after the first key of a run, never in the key's own
-  /// task (goals/typing-latency.md: together about 0.5 ms a key on Linux WebKit). Each reads the text
-  /// as it is when it runs, so the keys in between cost one write. Any other write of the text, a
-  /// send, a blur, the page hidden, a switch, a quit and the composer going run them first, at once.
+  /// A typed change's draft writes (remount cache, acpmux draft, new chat's `chat.unsentDraft`) and
+  /// typing presence run once, `TYPED_FLUSH_MS` after a run's first key, never in the key's task
+  /// (goals/typing-latency.md: about 0.5 ms a key on Linux WebKit). Each reads the text as it is then,
+  /// so keys between cost one write. Any other text write, send, blur, page hidden, switch, quit or
+  /// unmount runs them first, at once.
   const typedFlush = useRef<{ timer: ReturnType<typeof setTimeout>; text: boolean; signal: boolean } | undefined>(
     undefined,
   );
@@ -988,7 +984,7 @@ function ComposerFrame({
     window.addEventListener("pagehide", flushTyped);
     document.addEventListener("visibilitychange", hidden);
     return () => {
-      // Unmounting (or a new store): what was typed is written before the composer goes.
+      // Unmounting or a new store: write what was typed first.
       flushTyped();
       live = false;
       stop();
@@ -999,25 +995,24 @@ function ComposerFrame({
   const [doneWhen, setDoneWhen] = useState("");
   const outcomeFieldId = useId();
   const doneWhenRef = useRef(doneWhen);
-  // A relay's message is passed on as typed: no done-when goes with it.
+  // A relay's message goes as typed: no done-when.
   const outcomeAskEnabled = experimentArm(outcomeAsk) === "on" && !relayed;
   useEffect(() => {
     doneWhenRef.current = "";
     setDoneWhen("");
   }, [sessionId]);
-  /// Shell mode: the prompt is a plain monospace field whose Enter runs a command. The markdown
-  /// prompt stays mounted under it, keeping its own draft.
+  /// Shell mode: plain monospace field, Enter runs a command. The markdown prompt stays mounted beneath, keeping its draft.
   const [shell, setShell] = useState(false);
   const [shellText, setShellText] = useState("");
   const shellRef = useRef({ shell, shellText });
   const shellField = useRef<HTMLTextAreaElement>(null);
   const shellCaret = useRef<number | undefined>(undefined);
   const [active, setActive] = useState(0);
-  /// The `/word` the prompt's caret ends (MarkdownField `onSlash`), which opens the menu.
+  /// The `/word` ending the caret (MarkdownField `onSlash`); opens the menu.
   const [slash, setSlash] = useState<SlashTrigger | undefined>();
-  // The @ picker (MentionMenu.tsx): the row moved to, by its key, and the prompt text Esc closed it on.
+  // @ picker (MentionMenu.tsx): active row key, and the prompt text Esc closed it on.
   const [mentionActive, setMentionActive] = useState<string | undefined>();
-  // The suggested prompt Esc put away: its chat and PR, so it stays away for this chat only.
+  // Suggested prompt Esc dismissed: its chat and PR, so it stays away for this chat only.
   const [suggestionDismissed, setSuggestionDismissed] = useState<string | undefined>();
   // The handle is made once: its notices read the current locale's strings.
   const tRef = useRef(t);
@@ -1029,13 +1024,9 @@ function ComposerFrame({
     },
     [prompt],
   );
-  // Focus leaving the queued prompts goes back to the prompt. One function for the composer's life:
-  // ComposerFrame renders on every key (its text is its state), and the queue is memoised, so a new
-  // function here drew the queue and laid out its rows on each key.
+  // Focus leaving the queue returns to the prompt. Stable for the composer's life: ComposerFrame renders on every key and the queue is memoised, so a new function redrew and re-laid out its rows each key.
   const leaveQueue = useCallback(() => field.current?.focus(), []);
-  // The editor can stay mounted while a turn streams. Keep the callbacks it calls stable so the
-  // memoized Milkdown field does not reconcile for every inbound snapshot; the refs are refreshed
-  // below after the current render has computed the live steer/queue behavior.
+  // The editor stays mounted while a turn streams. Stable callbacks keep the memoized Milkdown field from reconciling on every snapshot; refs are refreshed below after render.
   const promptBeforeInput = useRef<NonNullable<MarkdownFieldProps["onBeforeInput"]>>(() => false);
   const promptChange = useRef<MarkdownFieldProps["onChange"]>(() => {});
   const promptCaret = useRef<NonNullable<MarkdownFieldProps["onCaret"]>>(() => {});
@@ -1043,7 +1034,7 @@ function ComposerFrame({
   const promptReturnInput = useRef<NonNullable<MarkdownFieldProps["onReturnInput"]>>(() => {});
   const promptComposition = useRef<NonNullable<MarkdownFieldProps["onCompositionChange"]>>(() => {});
   const promptUnplacedQuotes = useRef(onUnplacedQuotes);
-  // The emoji list (`useEmojiCompletion`, made further down), for the field's stable callbacks.
+  // Emoji list (`useEmojiCompletion`, below), for the field's stable callbacks.
   const emojiNow = useRef<EmojiCompletion | undefined>(undefined);
   const stablePromptCallbacks = useMemo(
     () => ({
@@ -1054,9 +1045,9 @@ function ComposerFrame({
       onKeyDown: (event: KeyboardEvent) => promptKeyDown.current(event),
       onReturnInput: () => promptReturnInput.current(),
       onEmoji: (trigger: EmojiTrigger | undefined) => emojiNow.current?.onEmoji(trigger),
-      // The `@word` the caret ends, on any line, as the editor reads it (composer/emojiTokens.ts).
+      // The `@word` ending the caret, on any line (composer/emojiTokens.ts).
       onMention: (trigger: MentionTrigger | undefined) => promptRef.current.setMention(trigger),
-      // A paste's `:code:`s as emoji, once the table is in (it loads when the prompt is focused).
+      // Pasted `:code:`s become emoji once the table loads (on prompt focus).
       transformPaste: (pasted: string) => emojiNow.current?.transformPaste(pasted) ?? pasted,
       onCompositionChange: (value: boolean) => promptComposition.current(value),
       onUnplacedQuotes: (quotes: string[]) => promptUnplacedQuotes.current?.(quotes),
@@ -1064,58 +1055,46 @@ function ComposerFrame({
     [],
   );
   const pendingCaret = useRef<number | undefined>(undefined);
-  /// When the person last pressed an editing key, input text or composed: a field change soon
-  /// after is theirs (typing), any other is applied from outside.
+  /// When an editing key (input or composed text) last landed: a change soon after is typing, any other is applied from outside.
   const typedAt = useRef(Number.NEGATIVE_INFINITY);
-  /// A value applied from outside (a draft, another chat's prompt, a restore, a send's clear): the
-  /// key before it, if it changed nothing itself, does not make the applied change typing.
+  /// An outside value (draft, other chat's prompt, restore, send's clear): a prior key that changed nothing must not make it count as typing.
   const notTyped = () => {
     typedAt.current = Number.NEGATIVE_INFINITY;
   };
-  /// The person edited this chat's prompt before its durable draft read answered (a clear too):
-  /// that read keeps their text, empty or not, and a quit before it answers saves it.
+  /// The person edited (or cleared) this chat's prompt before its durable draft read answered: the read keeps their text, and a quit saves it.
   const editedBeforeHydration = useRef(false);
-  /// The text the durable read left in the prompt (acpmux's draft, or what the prompt already held):
-  /// with nothing queued since, a quit compares the editor with it, so an untouched prompt never
-  /// clears a draft another client (the CLI, another window) saved while this page was open.
+  /// Text the durable read left in the prompt (acpmux's draft or what it held): with nothing queued since, a quit compares against it, so an untouched prompt never clears a draft another client saved meanwhile.
   const hydratedText = useRef("");
-  // A Codex skill a past prompt went with as `/$name` comes back `/name`, read only as it is
-  // recalled (slashCommands.ts withoutSkillDollars).
+  // A Codex skill sent as `/$name` is recalled as `/name` (slashCommands.ts withoutSkillDollars).
   const commandsNow = useRef(snapshot.commands);
-  /// The Codex skills picked into this draft, by shown name (from the menu, or a prompt that came
-  /// back with them): where a command shares the name, send still writes the skill's `/$name`
-  /// (slashCommands.ts withSkillDollars).
+  /// Codex skills picked into this draft, by shown name: on a name clash with a command, send still writes `/$name` (slashCommands.ts withSkillDollars).
   const pickedSkills = useRef(new Set<string>());
   const prompts = usePromptHistory(snapshot.rows, (sent) => withoutSkillDollars(sent, commandsNow.current));
-  // Send becomes Stop in place once the turn starts; a second click of a
-  // double-click, or a click right after Enter, must not cancel the new turn.
+  // Send becomes Stop in place: a double-click's second click or a click right after Enter must not cancel the new turn.
   const sentAt = useRef(0);
-  // When the person last sent here: a turn that starts just after shows Stop at once (turnPresence.ts).
+  // When the person last sent: a turn starting just after shows Stop at once (turnPresence.ts).
   const lastSent = useCallback(() => sentAt.current, []);
-  /// What + wrote over the draft, so Escape can put the draft back.
-  /// `shown`: the frame has rendered the write. A blur in the same event as the write (the + menu
-  /// closing as its row writes "/") reads the text before it, as the render-time text did.
+  /// What + wrote over the draft, so Escape can restore it.
+  /// `shown`: the frame rendered the write. A blur in the same event (the + menu closing as it writes "/") reads the prior text.
   const plusDraft = useRef<{ written: string; original: string; shown?: boolean } | undefined>(undefined);
   useLayoutEffect(() => {
     if (plusDraft.current) plusDraft.current.shown = true;
   });
   const composing = useRef(false);
-  // Send and Stop are separate buttons, so focus on Send moves to whichever replaces it.
+  // Send and Stop are separate buttons: focus on Send moves to its replacement.
   const refocusSend = useRef(false);
-  /** Stop had focus when pressed: it leaves with the turn, so the prompt takes focus back. */
+  /** Stop had focus when pressed; it leaves with the turn, so the prompt takes focus. */
   const refocusField = useRef(false);
-  /// The session id owns the prompt. A page can switch sessions without remounting the composer.
+  /// The session id owns the prompt; a page can switch sessions without remounting.
   const persistedSession = useRef(sessionId);
   const [slotMemory] = useState<SlotMemory>(() => newSlotMemory(sessionId));
   const hydratedSession = useRef<string | undefined>(undefined);
   const restoringSession = useRef(false);
-  /// Set while a switch runs and kept until the session change it brings (Lucas 2026-10-19).
+  /// Set during a switch until the session change it brings (Lucas 2026-10-19).
   const carryPrompt = useRef(false);
-  /// A folder-trust recovery carries only its draft text. Keep source chips with that chat while
-  /// destination selection is in flight, then release after the destination is rendered.
+  /// A folder-trust recovery carries only draft text: keep source chips with their chat while the destination is selected, release once rendered.
   const suppressedAttachmentCarry = useRef<{ from?: string } | undefined>(undefined);
-  // Once a new chat has shown its location strip, keep its layout slot through the first send.
-  // Resetting on a session key prevents a reopened chat from inheriting that reserved space.
+  // After a new chat shows its location strip, keep its layout slot through the first send; reset on session key so a reopened chat doesn't inherit it.
   const [locationSlot, setLocationSlot] = useState<StripSlot>({});
   const sendButton = useRef<HTMLButtonElement>(null);
   const {
@@ -1129,8 +1108,7 @@ function ComposerFrame({
     followUpMode,
     composerPlaceholder,
   } = useComposerSettings();
-  // Modal vim in the prompt (composer/vimKeys.ts), when `agentPane.composerVimKeys` is on. The state
-  // lives in a ref so a key reads the latest; the mode alone renders (the indicator).
+  // Modal vim in the prompt (composer/vimKeys.ts) when `agentPane.composerVimKeys` is on. State is in a ref; only the mode renders.
   const vimState = useRef<VimState>(VIM_INITIAL);
   const [vimMode, setVimMode] = useState<VimMode>(VIM_INITIAL.mode);
   useEffect(() => {
@@ -1138,13 +1116,11 @@ function ComposerFrame({
     vimState.current = VIM_INITIAL;
     setVimMode(VIM_INITIAL.mode);
   }, [vimKeys]);
-  // Claude's look draws Claude desktop's draft-sensitive ↵ slot before the mic; Codex's draws
-  // Codex's ↑ after the mic, always there, so the mic never steps (composerLook.ts; Leo
-  // 2026-11-04: "our codex style composer should look like codex's/chatgpt's").
+  // Claude's look draws desktop's draft-sensitive ↵ slot before the mic; Codex's draws ↑ after it, always present so the mic never steps (composerLook.ts; Leo 2026-11-04: "our codex style composer should look like codex's/chatgpt's").
   const look = useComposerLookWithV2();
   const buttonsVisible = useExperimentSwitch("composerButtonsVisible");
   const quietActions = plainFooter && !lookRowInBox(look);
-  /// Set while the host has not yet taken a prompt the composer still holds: Enter sends no copy.
+  /// Set while the host hasn't taken the held prompt: Enter sends no copy.
   const sending = useRef(false);
   /// `sending`, as Send's look reads it during render.
   const [sendingShown, setSendingShown] = useState(false);
@@ -1155,17 +1131,17 @@ function ComposerFrame({
   const resumeInFlight = useRef<{ sessionId?: string } | undefined>(undefined);
   const [resumePending, setResumePending] = useState<{ sessionId?: string } | undefined>(undefined);
   const readOnly = useTranscriptReadOnly();
-  /// The newest submit, for the handle's `send` (rendered after the trust answer lands).
+  /// Newest submit, for the handle's `send` (rendered after the trust answer lands).
   const submitNow = useRef<(force: boolean, steer?: boolean, gesture?: SendGesture, route?: "side") => boolean>(
     () => false,
   );
-  /// Set while the send a finished dictation session waited for goes (send, below).
+  /// Set while the send a finished dictation waited for goes (send, below).
   const dictationEnded = useRef(false);
-  /// The newest `onOpenInWindow`, for a ⌘Return held until a screenshot's chip is ready.
+  /// Newest `onOpenInWindow`, for a ⌘Return held until a screenshot chip is ready.
   const openInWindow = useRef(onOpenInWindow);
   const allowImages = snapshot.summary?.promptCapabilities?.image !== false;
-  // A paste on the prompt or the shell field, and a file drop anywhere (composer/attachmentIntake.tsx).
-  // The composer's card, and the chat column around it that a file drag covers (composer/DropOverlay.tsx).
+  // Paste on prompt or shell field, and file drop anywhere (composer/attachmentIntake.tsx).
+  // The composer card and the chat column a drag covers (composer/DropOverlay.tsx).
   const composerBox = useRef<HTMLDivElement | null>(null);
   const [dropHost, setDropHost] = useState<Element | null>(null);
   const setComposerBox = useCallback((element: HTMLDivElement | null) => {
@@ -1193,21 +1169,18 @@ function ComposerFrame({
     attachLater,
     refused: attachRefused,
   } = useAttachmentIntake({
-    // An attachment the person brings is their edit of the prompt, as a key is: a draft read that
-    // answers while it loads keeps the prompt that holds its placeholder, never replaces it (Leo,
-    // 2026-11-09: "the loading placeholder for attachments goes to the top... when it actually
-    // loads, it gets smashed in between text that you were typing"). In shell mode the box waits
-    // to place it until the mode ends (inlineAttachments.tsx `place`).
+    // A brought attachment is a prompt edit like a key: a draft read answering mid-load keeps the prompt with its placeholder (Leo, 2026-11-09: "the loading placeholder for attachments goes to the top... when it actually loads, it gets smashed in between text that you were typing"). In shell mode placement waits for the mode to end (inlineAttachments.tsx `place`).
     place: (chips, kind) => {
       typedAt.current = performance.now();
       box.current?.place(chips, kind);
     },
     allowImages,
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
-    // A Cloud start is out: the host carries the started chat's text, not its chips, so a file
-    // pasted, dropped or picked now is refused with this note rather than lost with this tab.
+    // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
+    dropTarget: () => composerBox.current,
+    // During a Cloud start the host carries text, not chips: files are refused with this note rather than lost with the tab.
     refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
-    // A file pasted in shell mode is kept for the next prompt and uploads nothing; the mode stays.
+    // A file pasted in shell mode is kept for the next prompt, uploads nothing; mode stays.
     pasteTarget: (target) =>
       shellField.current?.contains(target)
         ? { uploads: false }
@@ -1216,11 +1189,9 @@ function ComposerFrame({
           : undefined,
     ...(upload ? { upload } : {}),
     ...(localPaths ? { localPaths } : {}),
-    // A screenshot still being read when the composer moves to another chat stays the chat's it was
-    // pasted in: its chip joins that chat's kept chips (keptAttachments.ts), unless a switch carries
-    // the prompt to its new session.
+    // A screenshot still being read when the composer changes chat stays with its original chat (keptAttachments.ts), unless a switch carries the prompt over.
     scope: sessionId,
-    // A chat on this Mac (Quick Chat too): its attached videos show their posters.
+    // A chat on this Mac (Quick Chat too): attached videos show posters.
     localChat: chatProcessesHere(snapshot.summary),
     elsewhere: (chat, chips) => {
       if (keptAttachments) void keepElsewhere(keptAttachments, chat, chips);
@@ -1232,11 +1203,9 @@ function ComposerFrame({
     },
   });
   const attachmentsRef = useRef(attachments);
-  // Browser picks that leave (their × or a send) leave the page too: its pins match the chips.
+  // Browser picks removed (× or send) are released from the page: pins match chips.
   useReleasedPicks(attachments);
-  // Each change of the prompt, for a caller keeping its own draft (a relay, ComposerRelay).
-  // The text lives outside React state (composer/promptText.ts): its changes come by subscription,
-  // a chip's by this render. The mount's report is the empty prompt (`useRelayProps` skips it).
+  // Each prompt change, for a caller keeping its own draft (ComposerRelay). Text lives outside React state (composer/promptText.ts): changes come by subscription, chips by render. The mount's empty report is skipped by `useRelayProps`.
   useEffect(() => {
     if (!onDraftChange) return;
     const report = () =>
@@ -1249,11 +1218,9 @@ function ComposerFrame({
   }, [onDraftChange, promptText, attachments]);
   const pendingRef = useRef(pending);
   const originalUploadsRef = useRef(originalUploads);
-  /// Whether the chat's kept chips were read (useKeptAttachments, below); the stash waits for it.
+  /// Whether the chat's kept chips were read (useKeptAttachments); the stash waits for it.
   const keptReadRef = useRef(false);
-  // The latest of each, written as the render commits (every reader is a handler, an effect or the
-  // handle): a write during render keeps the composer out of the React Compiler, and each key then
-  // re-creates every child's props.
+  // Latest of each, written as the render commits (readers are handlers, effects, the handle): a write during render keeps the composer out of the React Compiler and re-creates every child's props per key.
   useInsertionEffect(() => {
     shellRef.current = { shell, shellText };
     tRef.current = t;
@@ -1263,24 +1230,18 @@ function ComposerFrame({
     attachmentsRef.current = attachments;
     pendingRef.current = pending;
   });
-  /// A new chat's text as the host keeps it (`onUnsentDraft`): the person's words only. The host keeps
-  /// no attachment with it, so each attachment's token goes, a placeholder still being read included.
+  /// A new chat's text for the host (`onUnsentDraft`): words only. The host keeps no attachments, so every attachment token goes, loading placeholders included.
   const unsentText = (value: string) =>
     withoutInlineTokens(
       value,
       (id) =>
         attachmentsRef.current.some((chip) => chip.id === id) || pendingRef.current.some((chip) => chip.id === id),
     );
-  // A prompt sent while a pasted screenshot is still being read goes once its chip is ready.
-  // It binds the Enter's or click's gesture at once: the screenshot's upload would spend it meanwhile.
+  // A send during a pasted screenshot's read goes once its chip is ready. It binds the gesture at once, since the upload would spend it meanwhile.
   const bindHeldSend = () => onBindSendGesture?.();
-  // A video's read (its poster, frames and speech, composer/videoAttachments.ts) holds no send: the
-  // chip is its path from the paste on, and what the host has read by the send goes with it (Leo,
-  // 2026-11-10: "it's 99% of the time fine for it to just to be a path and stuff, so idk why it's so
-  // slow").
+  // A video's read (composer/videoAttachments.ts) holds no send: the chip is its path from paste, and whatever the host has read by send goes along (Leo, 2026-11-10: "it's 99% of the time fine for it to just to be a path and stuff, so idk why it's so slow").
   const holdForAttachments = useSendWhenAttached<SendGesture>(loading, sessionId, unsettled, bindHeldSend);
-  /// A prompt too large for one acpmux message waits for its images' originals still uploading,
-  /// then goes with them as links (promptBudget.ts); the person's x on one lets it go without it.
+  /// A prompt too large for one acpmux message waits for its images' originals to upload, then sends them as links (promptBudget.ts); removing one lets it go without.
   const holdForOriginals = useSendWhenOriginals<SendGesture>(
     attachments.filter((attachment) => originalUploads.has(attachment.id)).length,
     sessionId,
@@ -1288,8 +1249,7 @@ function ComposerFrame({
   );
   // The box makes a huge paste a chip; Paste as Plain Text keeps it raw (composer/pastedChips.ts).
   const box = useRef<ComposerBoxHandle>(null);
-  // A paste anywhere in the pane outside a text field goes into the prompt, after what is already
-  // there (composer/pasteAnywhere.ts).
+  // A paste outside any text field in the pane is appended to the prompt (composer/pasteAnywhere.ts).
   usePasteAnywhere(() => {
     const shellInput = shellRef.current.shell ? shellField.current : null;
     if (shellInput) {
@@ -1303,7 +1263,7 @@ function ComposerFrame({
     prompt.setCaret(Number.MAX_SAFE_INTEGER);
     return true;
   });
-  // + then Attach files clicks this input: the system file chooser (an open panel in the app).
+  // + then Attach files clicks this input: system file chooser (open panel in the app).
   const chooser = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (refocusField.current && !snapshot.isWorking) {
@@ -1313,7 +1273,7 @@ function ComposerFrame({
     }
     if (!refocusSend.current) return;
     const focused = document.activeElement;
-    // The user moved on before the turn started: leave their focus alone.
+    // The user moved on: leave their focus alone.
     if (focused && focused !== document.body && focused !== sendButton.current) {
       refocusSend.current = false;
       return;
@@ -1321,22 +1281,13 @@ function ComposerFrame({
     sendButton.current?.focus();
     if (snapshot.isWorking) refocusSend.current = false;
   });
-  /// The one step every answered read of `sessionId`'s acpmux draft goes through (the load's read and
-  /// a quit's, whichever answers first): it decides the prompt (hydratedDraft), puts it in the editor,
-  /// records it as hydrated, writes it to acpmux if needed, and only then marks the draft read. A read
-  /// that answers after another one did runs the same rule on what the editor now holds, so it never
-  /// writes a pre-merge prompt over the merge. Before (cmux#28204 review at ffdbd9d1), a quit's read
-  /// saved "saved\n\ntyped" and marked the draft read while the editor still held "typed"; the load's
-  /// read then kept "typed" and wrote it over the merged draft.
+  /// Single path for every answered read of `sessionId`'s acpmux draft (load or quit, whichever answers first): decides the prompt (hydratedDraft), sets the editor, records it as hydrated, writes to acpmux if needed, then marks the draft read. A later read reruns the rule on what the editor now holds, so it never overwrites a merge with a pre-merge prompt (cmux#28204 review at ffdbd9d1: a quit's read saved "saved\n\ntyped" while the editor held "typed", then the load's read wrote "typed" over the merge).
   const applyDraftRead = (session: string | undefined, saved: string | undefined): string => {
     const currentText = field.current?.value() ?? promptRef.current.text;
     const history = draftHistory(session);
     const edited = editedBeforeHydration.current || history.edited;
     editedBeforeHydration.current = false;
-    // The prompt held is the relaunch copy's (chatSnapshot/restoredDraft.ts), acpmux's draft as last
-    // seen, never text typed for this read to merge: untouched, acpmux's draft replaces it (the same
-    // text, so nothing moves); typed on while acpmux still holds that draft, what was typed stays.
-    // Merged as typed text, an untouched copy's prompt would come back doubled.
+    // The held prompt is the relaunch copy's (chatSnapshot/restoredDraft.ts), acpmux's draft as last seen, not text to merge: untouched, acpmux's draft replaces it; typed on while acpmux still holds that draft, typed text stays. Merging would double an untouched copy.
     const stoodIn = restoredDraft(session);
     replacedRestoredDraft(session);
     const onCopy = stoodIn !== undefined && (edited ? (saved ?? "") === stoodIn : currentText === stoodIn);
@@ -1348,68 +1299,57 @@ function ComposerFrame({
       edited,
     });
     if (next.shown) {
-      // Its own write (below) or none: the text effect does not write it again.
+      // Its own write (below) or none: the text effect doesn't rewrite it.
       restoringSession.current = next.text !== promptRef.current.text;
       notTyped();
-      // The editor at once, not on the next render: a quit about to unmount reads it, and a read
-      // that answers before the render must see the merged prompt.
+      // Set the editor now, not next render: a quit about to unmount reads it, and a read answering before render must see the merge.
       if (field.current && field.current.value() !== next.text) field.current.reset(next.text);
       writeText(next.text, next.text.length);
       pendingCaret.current = next.text.length;
     }
     hydratedText.current = next.text;
-    // A local remount cache or keystroke arrived before the daemon read: preserve it durably.
+    // A local remount cache or keystroke predated the daemon read: persist it.
     if (next.write) writePersistedDraft(session, next.text);
     else if (session && next.text === (saved ?? "")) noteDraftHeld(session, next.text);
-    // After the write: a chat with nothing on its way to acpmux is settled (edits and sends
-    // forgotten); one with a write out stays the page's until a later read finds it answered.
+    // After the write: a chat with nothing headed to acpmux is settled; one with a write out stays the page's until a later read finds it answered.
     markDraftRead(session);
     hydratedSession.current = session;
     flushPendingDraftWrites();
     return next.text;
   };
-  // A new chat's text goes to the host at most every 300 ms while typing, and at once when the page is
-  // hidden, the prompt loses focus or the prompt is sent (unsentDraftThrottle.ts). Declared ahead of the
-  // handle that flushes it: one read before its declaration keeps the composer uncompiled.
+  // A new chat's text goes to the host at most every 300 ms while typing, and at once on hide, blur or send (unsentDraftThrottle.ts). Declared before the flushing handle: reading it earlier keeps the composer uncompiled.
   const unsentDraft = useRef<UnsentDraftThrottle | undefined>(undefined);
-  /// A send that resumes after a wait (`resumeSend`): its Computer Use hold only says why (`holdsSend` `late`).
+  /// A send resuming after a wait (`resumeSend`): its Computer Use hold only says why (`holdsSend` `late`).
   const sendResuming = useRef(false);
-  /// Whether `draft` sends words to an agent: cmux's own commands other than `/side` and `/btw` (`/cd
-  /// @folder`, `/model`) send no prompt, so the Computer Use hold never reads them (Return and Cmd-Return).
+  /// Whether `draft` sends words to an agent: cmux's own commands except `/side` and `/btw` (`/cd @folder`, `/model`) send no prompt, so the Computer Use hold skips them.
   const sendsPrompt = (draft: string) => {
     const own = composerCommand(withoutInlineTokens(draft, attachmentId).trim(), snapshot.summary?.harness);
     return own?.kind !== "cmux" || own.command.action === "side" || own.command.action === "btw";
   };
   const restoreDraft = (restoredText: string, restoredAttachments: ComposerAttachment[], behind = false) => {
-    // A prompt coming back (refused, taken back, edited from the queue) went with a Codex skill
-    // as `/$name`: it is typed `/name` here, and send writes the `$` again. Its skills are the
-    // draft's picks; with nothing typed it is the whole draft, and they replace the old ones.
+    // A prompt coming back (refused, taken back, queue-edited) that went with a Codex skill as `/$name` is typed `/name`; send restores the `$`. Its skills are the draft's picks; with nothing typed they replace the old ones.
     const picks = pickedSkillsOf(restoredText, commandsNow.current);
     if (!(field.current?.value() ?? "").trim()) pickedSkills.current = picks;
     else for (const name of picks) pickedSkills.current.add(name);
-    // A paste that went as a placed paste chip (markPastes) under the chip's size comes back as
-    // the text it was in the draft, remembered as a paste again; only a huge one stays a chip.
+    // A placed paste chip (markPastes) under the chip size returns as its draft text, remembered as a paste; only a huge one stays a chip.
     const restored = unmarkPastes(
       bindMarks(withoutSkillDollars(restoredText, commandsNow.current), restoredAttachments),
     );
     restoredText = restored.text;
     restoredAttachments = restored.attachments;
     box.current?.rememberPastes(restored.pastes);
-    // The editor parses tokens synchronously; make their payload IDs known before replacing its document.
+    // The editor parses tokens synchronously: register payload IDs before replacing its document.
     attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
-    // Put back, not typed: the Enter that sent it says nothing about this change.
+    // Put back, not typed: the sending Enter says nothing about this change.
     notTyped();
-    // What comes back goes first; what was typed or attached since stays after it. `behind`: it
-    // goes after what is there (prompts a folder's trust held, sent after one already given
-    // back: trustHeld.ts).
+    // What returns goes first; later typing/attachments follow. `behind`: goes after existing text (prompts held by folder trust, sent after one already returned: trustHeld.ts).
     const typed = field.current?.value() ?? "";
     const next = restoredPrompt(typed, restoredText, behind);
-    // A field whose editor is still starting (the chat composer that mounts as a New Tab page
-    // leaves) takes it as its value, which becomes the editor's first content.
+    // A field whose editor is still starting (chat composer mounting as a New Tab page leaves) takes it as its first content.
     if (!field.current?.type(next)) {
       writeText(next, next.length);
     }
-    // A queued prompt taken back moves into the field it is in now (unpopMorph.ts).
+    // A queued prompt taken back morphs into the field (unpopMorph.ts).
     playUnpop(composerBox.current);
     if (restoredAttachments.length)
       setAttachments((current) => {
@@ -1417,16 +1357,12 @@ function ComposerFrame({
         return behind ? [...others, ...restoredAttachments] : [...restoredAttachments, ...others];
       });
   };
-  /// The handle's restore, the last committed render's (the handle is made once).
+  /// The handle's restore: last committed render's (handle is made once).
   const restoreNow = useRef(restoreDraft);
-  // Stash (composer/useDraftStash.ts): ⌃S puts the draft aside and empties the prompt; ⌃S on an empty
-  // prompt, or a pick from the Stashed chip, brings the newest (or the picked) one back,
-  // before what was typed meanwhile, so nothing typed is ever replaced.
+  // Stash (composer/useDraftStash.ts): ⌃S sets the draft aside and empties the prompt; ⌃S on an empty prompt or a Stashed chip pick returns the newest (or picked) before anything typed meanwhile, so nothing is replaced.
   const newChatKey = useNewChatStash();
   const stashChat = sessionId ?? newChatKey;
-  /// A stash or a restore is the person's own edit, as typing is: a durable draft read still out
-  /// for this chat merges with it (applyDraftRead) instead of writing acpmux's older draft over a
-  /// restored one whose stashed copy is already dropped.
+  /// A stash or restore is the person's edit like typing: a pending durable draft read merges with it (applyDraftRead) rather than writing acpmux's older draft over a restored one whose stash is dropped.
   const stashEdited = () => {
     if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
     noteDraftEdited(sessionId);
@@ -1442,9 +1378,7 @@ function ComposerFrame({
         text: field.current?.value() ?? promptRef.current.text,
         attachments: attachmentsRef.current.filter((chip) => !chip.shellRun),
       }),
-      // An attachment still loading, an image's original still uploading under its preview (a send
-      // waits for both), or the chat's own chips not yet read back (that read would set them over a
-      // restored draft's): clearing or restoring now would lose one.
+      // An attachment loading, an image original uploading (a send waits for both), or the chat's chips unread (that read would overwrite a restored draft's): clearing or restoring now loses one.
       loading: () => pendingRef.current.length > 0 || originalUploadsRef.current.size > 0 || !keptReadRef.current,
       clear: () => {
         stashEdited();
@@ -1461,10 +1395,9 @@ function ComposerFrame({
     },
     sessionId ? newChatKey : undefined,
   );
-  // A new chat's stack follows it: into its session once it gets one here, and to the tab's key
-  // once the tab is known (`stashMoves`). A page opened on a session moves none of the tab's
-  // leftovers (a move that failed before a reload, for a chat the page cannot know); the session's
-  // Stashed list shows them after its own, so none sits where no composer looks.
+  // A new chat's stack follows it into its session once it has one, and to the tab's key once
+  // the tab is known (`stashMoves`). A page opened on a session moves none of the tab's leftovers
+  // (e.g. a move that failed before a reload); the session's Stashed list shows them.
   const stashedFor = useRef<{ sessionId?: string; newChatKey: string } | undefined>(undefined);
   useEffect(() => {
     const now = { sessionId, newChatKey };
@@ -1485,7 +1418,7 @@ function ComposerFrame({
           text: field.current?.value() ?? promptRef.current.text,
           attachments: attachmentsRef.current.filter((attachment) => !attachment.shellRun),
         };
-        // Taken out by the page, not typed: no edit of the person's.
+        // Removed by the page, not typed: not a person's edit.
         notTyped();
         attachmentsRef.current = attachmentsRef.current.filter((attachment) => attachment.shellRun);
         setAttachments((current) => current.filter((attachment) => attachment.shellRun));
@@ -1522,13 +1455,12 @@ function ComposerFrame({
         for (const id of ids) field.current?.removeInline(id);
       },
       attach(attachment) {
-        // A Cloud start is out: no chip comes in from any caller (a highlight, a selection, a
-        // recording, a link pick, the focused tab), and the note says why (`refusal`).
+        // A Cloud start is out: no chip comes in from any caller; the note says why (`refusal`).
         if (attachRefused()) return;
-        // A pick past the most the composer holds says so, as a dropped file does.
+        // A pick past the composer's maximum says so, as a dropped file does.
         const held = attachmentsRef.current;
         const next = appendAttachments(held, [attachment]);
-        // Ahead of the render, so each of several picks attached at once counts the ones before it.
+        // Ahead of the render, so each of several simultaneous picks counts the earlier ones.
         attachmentsRef.current = next;
         setAttachments((current) => {
           const next = appendAttachments(current, [attachment]);
@@ -1541,7 +1473,7 @@ function ComposerFrame({
       },
       detach(ids) {
         setAttachments((current) => current.filter((chip) => !ids.includes(chip.id)));
-        // Their places in the text go with them: no empty atom stays in the draft.
+        // Their places in the text go too: no empty atom stays in the draft.
         for (const id of ids) field.current?.removeInline(id);
       },
       // An imperative send (the Trust continuation's) runs long after its key press: notice-only.
@@ -1575,43 +1507,40 @@ function ComposerFrame({
         };
       },
       async settleDraft() {
-        // A typed change's writes still waiting go first: what follows compares with what they queued.
+        // Flush pending typed-change writes first: what follows compares with what they queued.
         flushTyped();
-        // The editor's value, not React's state: a keystroke whose effects have not run yet counts.
+        // The editor's value, not React's state: counts a keystroke whose effects haven't run.
         let typed = field.current?.value() ?? promptRef.current.text;
         const session = persistedSession.current;
-        // Typed while the chat loaded, and acpmux's draft never read: read it now, so the quit
-        // keeps both instead of writing the typed text over it (mergedDraft). No answer: as before.
+        // Typed while the chat loaded and acpmux's draft never read: read it now so the quit keeps
+        // both (mergedDraft). No answer: as before.
         let readAnswered = !session || draftWasRead(session);
         if (session && hydratedSession.current !== session && editedBeforeHydration.current && !readAnswered) {
           const saved = await readDurableDraftState(session);
           if (!saved) {
-            // A failed read is not an empty draft. Keep the latest text in the remount cache and
-            // wait for a successful read before sending anything to acpmux, so reconnect cannot
-            // replace a durable draft with the text typed during the outage.
+            // A failed read is not an empty draft. Keep the text in the remount cache and send nothing
+            // to acpmux until a read succeeds, so reconnect can't overwrite a durable draft.
             cachePersistedDraft(session, field.current?.value() ?? promptRef.current.text);
             const unsent = unsentDraft.current;
             if (unsent) unsent.push(unsentText(field.current?.value() ?? promptRef.current.text));
             await Promise.all([unsent?.settle(), settlePendingDraftWrites()]);
             return;
           }
-          // The composer moved to another chat while acpmux answered: the typed text stays in the
-          // remount cache (above, the text effect), and that chat's own read merges it.
+          // The composer moved to another chat while acpmux answered: the text stays in the remount
+          // cache (see the text effect), and that chat's own read merges it.
           if (persistedSession.current !== session) {
             await Promise.all([unsentDraft.current?.settle(), settlePendingDraftWrites()]);
             return;
           }
-          // Re-read after the async call: the person may have typed while acpmux was answering. The
-          // read on open's own step (applyDraftRead): the merge goes into the editor and is written
-          // before the draft counts as read, so the load's read, answering later, keeps it.
+          // Re-read after the async call: the person may have typed meanwhile. Same step as the read on
+          // open (applyDraftRead): the merge is written before the draft counts as read.
           typed = applyDraftRead(session, saved.draft);
           // Unread still when the merge did not fit (applyDraftRead): the typing is not written.
           readAnswered = draftWasRead(session);
         }
-        // A restore not yet committed (`restoringSession`) is acpmux's own draft: the editor still
-        // shows what it had before, so writing it would clear the draft being restored.
-        // Before the durable read answers, only what the person typed goes (the read keeps a typed
-        // prompt over acpmux's the same way); an untouched editor leaves acpmux's draft alone.
+        // A restore not yet committed (`restoringSession`) is acpmux's own draft; writing the stale
+        // editor would clear it. Before the durable read answers, only typed text goes; an untouched
+        // editor leaves acpmux's draft alone.
         const ready = hydratedSession.current === session || (editedBeforeHydration.current && readAnswered);
         const known =
           lastQueuedDraftText(session ?? "") ??
@@ -1641,12 +1570,10 @@ function ComposerFrame({
   );
   useEffect(() => {
     if (!draft) return;
-    // The prompt's DOM value is the typed text; a draft never replaces it. A draft that arrives
-    // after the person started typing (the handshake slower than their keys) goes before what
-    // they typed, so neither is lost (mergedDraft); before, it was dropped, and the typed text
-    // then replaced the tab's kept draft on disk.
+    // The prompt's DOM value is the typed text; a draft never replaces it. One arriving after the
+    // person started typing goes before their text so neither is lost (mergedDraft).
     const typed = field.current?.value() ?? promptRef.current.text;
-    // Merged only before the page read this chat's draft; after it, the prompt is the draft.
+    // Merge only before the page read this chat's draft; after, the prompt is the draft.
     if (draftWasRead(persistedSession.current)) return;
     const next = mergedDraft(typed, draft);
     if (next === typed) return;
@@ -1663,29 +1590,25 @@ function ComposerFrame({
     // A switch's new session has no draft yet: the prompt typed before the pick moves to it.
     const carried = carryPrompt.current ? (field.current?.value() ?? promptRef.current.text) : "";
     const previous = persistedSession.current;
-    // The composer had no chat yet (the page still loading or reconnecting, a new chat whose
-    // session just started): what it holds was typed for this chat. It stays, merged with the
-    // chat's saved draft. Before, this reset the prompt to the saved draft or to empty, so text
-    // typed before the chat loaded was cleared.
+    // The composer had no chat yet (page loading/reconnecting, new chat just started): what it
+    // holds was typed for this chat, so it stays, merged with the saved draft.
     const typedBefore =
       previous === undefined && !carryPrompt.current ? (field.current?.value() ?? promptRef.current.text) : "";
     if (previous && hydratedSession.current === previous)
       writePersistedDraft(previous, field.current?.value() ?? promptRef.current.text);
-    // This composer leaves that chat: only a quit compares its queued text, and only for the chat shown.
+    // Leaving that chat: only a quit compares its queued text, and only for the shown chat.
     forgetQueuedDraft(previous);
     persistedSession.current = sessionId;
-    // Another chat's prompt comes in: no key before it was typing for this one.
+    // Another chat's prompt comes in: earlier keys were not typed for it.
     notTyped();
     hydratedSession.current = undefined;
     editedBeforeHydration.current = false;
     restoringSession.current = true;
     const restored = readPersistedDraft(sessionId) ?? "";
-    // A relaunch draft arrives with the handshake at the same time as the session reset. Keep it
-    // when the local remount cache is empty; otherwise this effect can clear the host-provided
-    // draft before the editor has initialized.
-    // A chat's own saved draft wins: carried text only fills a session that has none, which a
-    // switch's new session always is, so moving to another chat mid-switch keeps that chat's draft.
-    // Merged only before the page ever read this chat's draft; after it, what was typed wins.
+    // A relaunch draft arrives with the handshake alongside the session reset. Keep it when the
+    // remount cache is empty, else this effect could clear it before the editor initializes.
+    // A chat's own saved draft wins: carried text only fills a session with none (a switch's new
+    // session). Merge only before the page read this chat's draft; after, typed text wins.
     const initial = typedBefore.trim()
       ? draftWasRead(sessionId)
         ? typedBefore
@@ -1700,9 +1623,9 @@ function ComposerFrame({
     writeText(initial, initial.length);
     pendingCaret.current = initial.length;
   }, [sessionId, draft]);
-  // The pane closes: what it queued for its chat still goes to acpmux, but no quit compares it again.
+  // The pane closes: its queued text still goes to acpmux, but no quit compares it again.
   useEffect(() => () => forgetQueuedDraft(persistedSession.current), []);
-  // The chat's own chips come back with its prompt; a switch carries the ones held (keptAttachments.ts).
+  // The chat's own chips return with its prompt; a switch carries held ones (keptAttachments.ts).
   const keptRead = useKeptAttachments(
     sessionId,
     attachments,
@@ -1710,22 +1633,22 @@ function ComposerFrame({
     keptAttachments,
     () => !suppressedAttachmentCarry.current && carryPrompt.current,
   );
-  // What the stash and the handle read later, from the render that committed (a write during render
+  // Read later by the stash and the handle, from the committed render (a write during render
   // keeps the composer out of the React Compiler).
   useInsertionEffect(() => {
     originalUploadsRef.current = originalUploads;
     restoreNow.current = restoreDraft;
     keptReadRef.current = keptRead;
   });
-  // Run after useKeptAttachments' session read/effects. Recovery copied text only; ordinary
-  // switching can carry attachments again once the destination session is shown.
+  // Runs after useKeptAttachments' session read/effects. Recovery copied text only; ordinary
+  // switching can carry attachments once the destination session is shown.
   useEffect(() => {
     const suppressed = suppressedAttachmentCarry.current;
     if (suppressed && sessionId !== suppressed.from) suppressedAttachmentCarry.current = undefined;
   }, [sessionId]);
-  // WEB-SWAP: a web update reloads the page only when the prompt comes back as it is: text and
-  // chips kept with the chat (composerDraft.ts, keptAttachments.ts), nothing being sent, read or
-  // dictated, no shell mode (pages/shared/webSwap.ts).
+  // WEB-SWAP: a web update reloads the page only when the prompt returns intact: text and chips
+  // kept with the chat (composerDraft.ts, keptAttachments.ts), nothing sending, reading or
+  // dictating, no shell mode (pages/shared/webSwap.ts).
   const swapState = useRef({ dictating, reading: 0, sessionId, chips: 0, relayed });
   useInsertionEffect(() => {
     swapState.current = { dictating, reading: pending.length, sessionId, chips: attachments.length, relayed };
@@ -1737,48 +1660,46 @@ function ComposerFrame({
         if (sending.current) return "composer.sending";
         if (state.dictating) return "composer.dictation";
         if (state.reading) return "composer.attachment-reading";
-        // A new chat's prompt has no chat to keep it with yet. A relay's draft is the relay's
+        // A new chat's prompt has no chat to keep it with. A relay's draft is the relay's
         // (subagentDrafts.ts holds a swap for one it could not store).
         if (!state.sessionId) {
           if (!state.relayed && ((field.current?.value() ?? promptRef.current.text).trim() || state.chips))
             return "composer.new-chat";
         } else if (hydratedSession.current !== state.sessionId) return "composer.draft-restoring";
-        // Last: a hidden-chat release skips it (the wake state carries shell mode back, webSwap.ts
+        // Last: a hidden-chat release skips it (wake state carries shell mode, webSwap.ts
         // WAKE_CARRIED_HOLDS), so it must not hide a hold the release keeps the page for.
         if (shellRef.current.shell) return "composer.shell";
         return null;
       }),
     [],
   );
-  // After the session effect, so a switch that ends with its session change still carries.
+  // After the session effect, so a switch ending with a session change still carries.
   useEffect(() => {
     if (!switching) carryPrompt.current = false;
   }, [switching]);
-  // Read again each time the native action map is installed or replaced (a reconnect), through a
-  // subscription rather than a render: a drop and its reconnect ("Waiting for the agent service")
-  // drew the composer again only to run this (Leo, 2026-11-22: "idk if the waiting for agent service
+  // Re-read whenever the native action map is installed or replaced (a reconnect), via a
+  // subscription, not a render: a drop and reconnect ("Waiting for the agent service") redrew
+  // the composer only to run this (Leo, 2026-11-22: "idk if the waiting for agent service
   // bullshit has anything to do with it").
   useEffect(() => {
-    // A counter object, not a captured `let`: the React Compiler cannot lower `++` on a variable a
-    // closure captures, and skipped the whole component.
+    // A counter object, not a captured `let`: the React Compiler cannot lower `++` on a captured
+    // variable and skipped the whole component.
     const generation = { n: 0 };
     const read = () => {
       generation.n += 1;
       const request = generation.n;
       void readDurableDraftState(sessionId).then((state) => {
         if (request !== generation.n) return;
-        // Settled once acpmux answered, or the page asked it and it could not say (an acpmux without
-        // drafts, a dropped read): not while no client can ask yet.
+        // Settled once acpmux answered, or the page asked and it could not say (no drafts support, a
+        // dropped read); not while no client can ask yet.
         if (sessionId && (state || readsDurableDrafts())) onDraftSettled?.(sessionId);
-        // acpmux did not answer (its action map not installed yet, a connection that failed or
-        // dropped): nothing is known of its draft, so the chat is not hydrated. What the person types
-        // meanwhile stays in the remount cache and goes to acpmux only once a read answered and
-        // merged it (the action map's next version runs this again). Before, an unanswered read
-        // counted as "no draft", and the typed text then replaced the draft acpmux kept.
+        // No answer from acpmux (action map missing, connection failed or dropped): its draft is
+        // unknown, so the chat is not hydrated. Typed text stays in the remount cache and goes only
+        // after a read answered and merged (the next action map version reruns this).
         if (sessionId && !state) return;
         applyDraftRead(sessionId, state?.draft);
-        // A web update reloaded the page while the prompt had the keyboard: it takes it back, the
-        // caret after the text as it was (pages/shared/webSwap.ts).
+        // A web update reloaded the page while the prompt had focus: take it back, caret where it was
+        // (pages/shared/webSwap.ts).
         if (takeWebSwapFocus("composer"))
           requestAnimationFrame(() => {
             focusRoute(field.current, "system", "the composer mounted");
@@ -1793,8 +1714,8 @@ function ComposerFrame({
       off();
     };
   }, [sessionId, onDraftSettled]);
-  // The relaunch copy's script loads `async`, so it can land after this composer mounted: its prompt
-  // still goes in before acpmux's read answers, while nothing was typed and the prompt is empty.
+  // The relaunch copy's script loads `async`, so it can land after mount: its prompt still goes
+  // in before acpmux's read answers, while nothing was typed and the prompt is empty.
   useEffect(() => {
     if (!sessionId) return;
     const take = () => {
@@ -1816,8 +1737,8 @@ function ComposerFrame({
       return;
     }
     if (hydratedSession.current !== session) {
-      // Typed before the chat's draft was read: kept for a remount (the composer swapped out while
-      // the chat loads or reconnects), and merged by the read before it goes to acpmux.
+      // Typed before the draft was read: kept for a remount (composer swapped out while the chat
+      // loads or reconnects) and merged by the read before it goes to acpmux.
       if (editedBeforeHydration.current) cachePersistedDraft(session, text);
       return;
     }
@@ -1847,8 +1768,8 @@ function ComposerFrame({
   }, [sessionId, onUnsentDraft]);
   const pushUnsent = (text: string) => {
     unsentDraft.current?.push(unsentText(text));
-    // A Cloud start is out: the host may open its chat and close this tab at any moment, seeding that
-    // chat's composer with what it holds then, so each change goes now (the Send's clear included).
+    // A Cloud start is out: the host may open its chat and close this tab any moment, seeding that
+    // composer with what it holds, so each change goes now (the Send's clear included).
     if (cloudStarting) unsentDraft.current?.flush();
   };
   useEffect(() => {
@@ -1856,7 +1777,7 @@ function ComposerFrame({
     if (cloudStarting) unsentDraft.current?.flush();
   }, [sessionId, onUnsentDraft, cloudStarting]);
   useInsertionEffect(() => {
-    // Another chat now: a typed change still waiting is the previous chat's, written with its own writes.
+    // Another chat now: a pending typed change is the previous chat's, written with its writes.
     if (textChangedFor.current !== sessionId) flushTyped();
     textChangedFor.current = sessionId;
     textChanged.current = () => {
@@ -1870,7 +1791,7 @@ function ComposerFrame({
   });
   const commands = snapshot.commands;
   const remote = remoteComposer(snapshot);
-  // Permission modes live in the access chip beside +; the + menu keeps only the Plan/Build toggle.
+  // Permission modes live in the access chip beside +; the + menu keeps only Plan/Build.
   const permissionModes = (snapshot.summary?.modes?.availableModes ?? []).filter(
     (mode) => !/(^|[-_])plan$/i.test(mode.id),
   );
@@ -1883,7 +1804,7 @@ function ComposerFrame({
     if (currentModeId && !/(^|[-_])plan$/i.test(currentModeId)) lastMode.current.mode = currentModeId;
   });
   const planning = plan?.id === currentModeId;
-  /// Plan/Build: leaving Plan returns to the mode this session had before it.
+  /// Plan/Build: leaving Plan returns to the session's previous mode.
   const togglePlan = (planId: string) =>
     onMode?.(planning ? (lastMode.current.mode ?? permissionModes[0]?.id ?? planId) : planId);
   const planChoice: Choice | undefined =
@@ -1894,53 +1815,52 @@ function ComposerFrame({
           icon: planning ? <BuildIcon /> : <PlanIcon />,
         }
       : undefined;
-  // A prompt ↑ brought back keeps its arrows for history: a / command or @ mention in it opens no menu.
+  // A prompt recalled with ↑ keeps its arrows for history: no / or @ menu opens in it.
   const recallProbe = (value: string) => prompts.showing(() => field.current?.agentText(value) ?? value);
   const facts = usePromptFacts(promptText, recallProbe);
   const recalling = facts.recalling;
-  // A `/word` at the prompt's start lists every command; one after a space or line break further
-  // on lists those the agent reads anywhere (slashCommands.ts slashMatches), and opens only on a
-  // match: mid-prompt, `/tmp` with nothing to offer is the person's text, not an empty menu.
+  // A `/word` at the prompt's start lists every command; one after a space or line break lists
+  // those the agent reads anywhere (slashCommands.ts slashMatches). Opens only on a match:
+  // `/tmp` with nothing to offer is plain text.
   const typedSlash = slash !== undefined && !facts.slashDismissed && !recalling ? slash : undefined;
   const query = typedSlash?.query;
-  // The person's saved prompts lead the list (savedPrompts.ts); the prompt colours only the chat's own.
+  // The `/` menu's list, as on the New Tab (slashMenuCommands): tools only after `@`, skills
+  // first, A to Z. Saved prompts lead (savedPrompts.ts); the prompt colours only the chat's own.
+  const listed = useMemo(() => slashMenuCommands(commands ?? []), [commands]);
   const slashOpen = typedSlash !== undefined;
   const savedPrompts = useSavedPrompts(slashOpen);
-  const menuCommands = useMemo(
-    () => [...savedPromptCommands(savedPrompts), ...(commands ?? [])],
-    [savedPrompts, commands],
-  );
+  const menuCommands = useMemo(() => [...savedPromptCommands(savedPrompts), ...listed], [savedPrompts, listed]);
   const matches = useMemo(() => (typedSlash ? slashMatches(menuCommands, typedSlash) : []), [menuCommands, typedSlash]);
-  const open = typedSlash !== undefined && (typedSlash.leading || matches.length > 0);
+  const open = typedSlash !== undefined && matches.length > 0;
   const slashNames = useSlashNames(commands);
-  // Each opening reads the list again, so a prompt saved in another chat is there.
+  // Each opening re-reads the list, so a prompt saved in another chat appears.
   useEffect(() => {
     if (slashOpen) void refreshSavedPrompts();
   }, [slashOpen]);
 
-  // A new word or the list opening highlights the first row again; Return takes it (returnPicks). The
-  // row the arrows chose matters for a `$word` only: a new word, a cleared draft or the list closing forgets it.
+  // A new word or the list opening highlights the first row; Return takes it (returnPicks).
+  // Arrow choice matters for a `$word` only: a new word, cleared draft or closed list forgets it.
   const [arrowed, setArrowed] = useState(false);
-  // The mark counts too: a row the arrows chose at `/emil` is not chosen at `$emil`.
+  // The mark counts too: a row arrowed at `/emil` is not chosen at `$emil`.
   const queryMark = typedSlash?.mark;
   useLayoutEffect(() => {
     setActive(0);
     setArrowed(false);
   }, [query, queryMark, open]);
-  // Typing @ at a word start lists the plugins (toolMentions.ts), then, for a specific word, the
-  // chat's folders and files that match what follows (mentionItems.ts). Computer use and browser use
-  // are always offered, so the menu always has rows.
-  // Installed extensions' mention providers (`@pr`), composer/extensionMentions.ts.
+  // `@` at a word start lists plugins (toolMentions.ts), then, for a specific word, matching
+  // folders and files of the chat (mentionItems.ts). Computer use and browser use are always
+  // offered, so the menu always has rows.
+  // Extension mention providers (`@pr`): composer/extensionMentions.ts.
   const mentionPrefixes = useExtensionMentionPrefixes();
   const mentionTyped = !open && !recalling && !facts.mentionDismissed ? facts.mention : undefined;
   const mentionWord = mentionTyped?.query;
   const extensionMentions = useExtensionMentions(mentionWord, mentionPrefixes);
-  // Any typed word asks for files; a short one lists only a file it names exactly (mentionItems.ts):
-  // `@b` lists the plugins, `@go` a root file `go`.
+  // Any typed word asks for files; a short one lists only an exact file name (mentionItems.ts):
+  // `@b` lists plugins, `@go` a root file `go`.
   const fileWord = mentionWord?.trim() ? mentionWord : undefined;
   const mentionSearch = useMentionSearch(searchFiles, fileWord);
   const mentionFiles = mentionResults(mentionSearch);
-  // Recent @ picks belong to this chat's folder on its machine, and only where its files are searched.
+  // Recent @ picks are scoped to this chat's folder and machine, only where files are searched.
   const recentScope = searchFiles
     ? recentMentionScope(snapshot.summary?.cwd, snapshot.summary?.peer ?? snapshot.summary?.host)
     : undefined;
@@ -1961,14 +1881,14 @@ function ComposerFrame({
           }),
     [mentionWord, mentionFiles, guestHarnesses, recentScope, extensionMentions, mentionProviderAsked, t],
   );
-  // A chat whose folder cannot be searched (a remote chat) opens the picker only on a matching
-  // row; it never hints at a file search.
-  // The word's files are still on their way: asked, or about to be once typing settles.
+  // A chat whose folder can't be searched (remote) opens the picker only on a matching row and
+  // never hints at file search.
+  // File results pending: asked, or about to be once typing settles.
   const mentionPending =
     !!searchFiles && !!fileWord?.trim() && (mentionSearch.kind === "idle" || mentionSearch.kind === "searching");
-  // A short word whose lookups settled with no row opens nothing, so Return still sends. While an
-  // answer is on its way (an exact file for `@go`, a provider's items for `@pr`) the picker holds
-  // Return, so a quick Return never sends the bare word; a specific word holds it for its files.
+  // A short word whose lookups settled with no row opens nothing, so Return still sends. While
+  // an answer is pending (exact file for `@go`, provider items for `@pr`) the picker holds Return
+  // so it never sends the bare word; a specific word holds it for its files.
   const mentionAt =
     mentions.length > 0 ||
     mentionPending ||
@@ -1978,8 +1898,8 @@ function ComposerFrame({
       : undefined;
   const mentionSelected = mentionSelection(mentions, mentionActive, mentionPending, mentionProviderAsked);
   useEffect(() => setMentionActive(undefined), [mentionWord]);
-  // The `:` emoji list (composer/useEmojiCompletion.tsx), shared with New Tab; not while the `/` or
-  // `@` list, a recalled prompt or shell mode has the keys.
+  // The `:` emoji list (composer/useEmojiCompletion.tsx), shared with New Tab; off while the `/`
+  // or `@` list, a recalled prompt or shell mode has the keys.
   const emoji = useEmojiCompletion({ field, off: open || Boolean(mentionTyped) || recalling || shell });
   useInsertionEffect(() => {
     emojiNow.current = emoji;
@@ -1987,16 +1907,16 @@ function ComposerFrame({
   const emojiAt = emoji.at;
   const emojiSelected = emoji.selected;
   const requestEmoji = emoji.request;
-  // The @ list belongs to the prompt with the keyboard. Another pane's web view taking it blurs this
-  // window, never the prompt (WebKit keeps the element focused), so the list stayed up over a
-  // prompt that no longer took its keys (the emoji list's, Leo 2026-11-22). Closed as Esc closes it.
+  // The @ list belongs to the focused prompt. Another pane's web view taking focus blurs this
+  // window, not the prompt (WebKit keeps the element focused), leaving the list up over a prompt
+  // that takes no keys (the emoji list's, Leo 2026-11-22). Close it as Esc does.
   useEffect(() => {
     const away = () => promptRef.current.dismiss("mention");
     window.addEventListener("blur", away);
     return () => window.removeEventListener("blur", away);
   }, []);
-  // The table loads when the prompt is first focused (idle), so a paste that is the first thing in
-  // converts its `:code:`s too; before, it loaded on the first edit.
+  // The table loads when the prompt is first focused (idle), so a first-thing paste converts its
+  // `:code:`s too; it used to load on the first edit.
   useEffect(() => {
     const node = form.current;
     if (!node) return;
@@ -2009,8 +1929,8 @@ function ComposerFrame({
   const selected = Math.min(active, Math.max(matches.length - 1, 0));
   useLayoutEffect(() => {
     const node = shellField.current;
-    // It grows with what is typed by CSS (`field-sizing: content`, composerStates.css), as the prompt does: setting
-    // its height to 0 and reading scrollHeight here forced a layout on every render of the composer.
+    // Grows with the text via CSS (`field-sizing: content`, composerStates.css), as the prompt
+    // does: setting height 0 and reading scrollHeight forced a layout on every render.
     if (!node || shellCaret.current === undefined) return;
     node.focus();
     node.setSelectionRange(shellCaret.current, shellCaret.current);
@@ -2022,31 +1942,30 @@ function ComposerFrame({
     pendingCaret.current = undefined;
   });
 
-  /// `typed`: the field's own change, already in it; anything else is written into it (a render).
+  /// `typed`: the field's own change, already in it; otherwise written into it (a render).
   const edit = (value: string, at: number, typed = false) => {
     requestEmoji();
-    // Esc closes a list for the text it was pressed on; an edit ends that, even one that comes back to
-    // the same text (Backspace and the letter again, or the prompt cleared and typed again), so the @
-    // and emoji lists come back as the / list does.
+    // Esc closes a list for the text it was pressed on; any edit ends that, even one returning to
+    // the same text, so the @ and emoji lists return as the / list does.
     if (!typingChange.current) flushTyped();
     promptRef.current.set(value, at, true);
     if (!typed) promptRef.current.draw();
-    // Emptied (a command run, a prompt sent, the text deleted): this pane no longer types, and the
-    // next draft picks its own skills.
+    // Emptied (command run, prompt sent, text deleted): this pane no longer types, and the next
+    // draft picks its own skills.
     if (!value.trim()) pickedSkills.current.clear();
     if (!value.trim() && sessionId) onTyping?.("", sessionId);
   };
   const notePicked = (command: SlashCommand) => {
     if (command.name.length > 1 && command.name.startsWith("$")) pickedSkills.current.add(shownName(command));
   };
-  /// A recalled prompt replaces the draft: its skills are the draft's picks, the old ones gone.
+  /// A recalled prompt replaces the draft: its skills become the draft's picks, old ones gone.
   const notePickedIn = (sent: string) => {
     pickedSkills.current = pickedSkillsOf(sent, commands);
   };
-  // The commands picked last (any chat), for the + menu's few recent rows; read again as + opens.
+  // Last-picked commands (any chat) for the + menu's recent rows; re-read as + opens.
   const [recentCommandNames, setRecentCommandNames] = useState(loadRecentCommandNames);
-  /// A saved prompt writes its text over the `/word`, its variables filled in (savedPrompts.ts
-  /// fillPrompt); the first variable left is selected, so typing replaces it.
+  /// A saved prompt writes its text over the `/word`, variables filled (savedPrompts.ts
+  /// fillPrompt); the first remaining variable is selected.
   const pickSaved = (command: SlashCommand) => {
     const body = command.body ?? "";
     const filled = fillPrompt(body, { cwd: snapshot.summary?.cwd, branch: snapshot.summary?.branch });
@@ -2067,11 +1986,11 @@ function ComposerFrame({
   };
   const pick = (command: SlashCommand) => {
     if (command.source === "saved") return pickSaved(command);
-    // A row that writes its own text (a built-in tool, an extension's command) is no command to recall:
-    // the + menu's recents write `/name`, which would lose what it writes.
+    // A row that writes its own text (built-in tool, extension command) is not recallable: the +
+    // menu's recents write `/name`, losing what it writes.
     if (!insertsText(command)) setRecentCommandNames(rememberRecentCommand(command.name));
     notePicked(command);
-    // In place, over the typed `/word`, the text around it kept; the field reports the edit.
+    // In place over the typed `/word`, surrounding text kept; the field reports the edit.
     if (field.current?.insertCommand(shownName(command), insertsText(command) ? command.insert : undefined)) {
       field.current.focus();
       return;
@@ -2096,37 +2015,35 @@ function ComposerFrame({
     const text = promptRef.current.text;
     return plus && plus.written === text ? plus.original : text;
   };
-  /// `text` without the tokens of attachments neither staged nor being read.
+  /// `text` without tokens of attachments neither staged nor being read.
   const withoutDeadTokens = (text: string) => {
     const dead = inlineTokenSpans(text, (id) => attachmentId(id)).filter((span) => !span.known);
     return dead.reduceRight((rest, span) => rest.slice(0, span.from) + rest.slice(span.to), text);
   };
-  /// An attachment's id, staged or still being read: its token in the text is a place, not words.
+  /// An attachment id, staged or being read: its token in the text is a place, not words.
   const attachmentId = (id: string) =>
     attachmentsRef.current.some((chip) => chip.id === id) || pendingRef.current.some((chip) => chip.id === id);
-  /// The person's words: the draft without its attachments' places, for reading a command from.
+  /// The person's words: the draft minus attachment places, for reading a command.
   const typedWords = () => withoutInlineTokens(unwrapped(), attachmentId);
   /// Writes the picked chat, folder or file over the `@word` being typed.
   const pickMention = (item: MentionItem) => {
     if (!mentionAt) return;
     rememberMentionPath(recentScope, item);
-    // Written over the `@word` in place on its line, as one undo step, and one space after it (the
-    // text's own when one follows): the editor escapes what markdown would read as formatting.
+    // Written over the `@word` in place on its line as one undo step, plus one space (the text's
+    // own if one follows); the editor escapes markdown formatting.
     const { shown } = mentionInsert(item);
     if (!field.current?.replaceBeforeCaret(1 + mentionAt.query.length, shown.trimEnd(), true)) return;
     field.current.focus();
   };
   const resumeSend = <T,>(run: () => T): T => runResumed(sendResuming, run);
-  /// `kept`: the gesture an earlier hold of this send bound (`useSendWhenAttached`). `route` "side":
-  /// the draft goes as `/side`'s prompt, to a side chat forked from this one (Send's menu).
+  /// `kept`: the gesture an earlier hold of this send bound (`useSendWhenAttached`). `route`
+  /// "side": the draft goes as `/side`'s prompt to a side chat forked from this one.
   const send = (force: boolean, steer = false, kept?: SendGesture, route?: "side"): boolean => {
-    // A send waiting for its images' originals is this one's to replace: whatever this one does
-    // (it goes, waits again, runs a command or stops), the earlier one never goes on its own.
+    // A send waiting for its images' originals is replaced by this one: whatever this one does, the earlier never goes on its own.
     holdForOriginals(false, () => undefined);
     // acpmux refuses this chat on this connection (remoteEditing.ts): keep the draft.
     if (!remote.canSend) return false;
-    // A Cloud start is out: the prompt stays here (it goes to the started chat as a draft), and no
-    // Return starts a second chat, in Cloud or here, which the host would close with this tab.
+    // A Cloud start is out: the prompt stays (it goes to the started chat as a draft); Return must not start a second chat the host would close with this tab.
     if (cloudStarting) {
       // "Just go": Return queues the words with the start (no files: those wait for the chat).
       const queued = withoutDeadTokens(unwrapped()).trim();
@@ -2135,26 +2052,23 @@ function ComposerFrame({
       sentAt.current = Date.now();
       return true;
     }
-    // The folder's trust question is open: the prompt stays where it is.
+    // The folder's trust question is open: the prompt stays.
     if (authBlock || authBlocked || blockSend || (blocked?.reason && !force)) return false;
-    // The host has not taken the last prompt yet: it is still here, so Enter sends no copy, and
-    // the composer says so instead of doing nothing.
+    // The host has not taken the last prompt yet: Enter sends no copy, and the composer says so.
     if (sending.current) {
       setAttachError(t("composer.stillSending"));
       return false;
     }
-    // A dictation session still running ends first, keeping its words, and this send goes once
-    // they are in the prompt (dictation.ts finish), so nothing is sent half-heard.
+    // A running dictation ends first, keeping its words, and this send goes once they are in the prompt (dictation.ts finish).
     if (dictation && isActive(dictation.state) && !shell && !dictationEnded.current) {
       dictation.finish(() => {
-        // The session is over even if this render has not heard so yet.
+        // The session is over even if this render has not heard yet.
         holdFlag(dictationEnded, true, () => resumeSend(() => submitNow.current(force, steer, kept, route)));
       });
       return true;
     }
-    // The field holds markdown with its typed text escaped; the agent gets the text as typed.
-    // A token whose attachment is gone (sent, then the clear undone in the same task, before the
-    // field drops its node: inlineAttachments.tsx) is no place: it goes as the field will hold it.
+    // The field holds markdown with typed text escaped; the agent gets the text as typed.
+    // A token whose attachment is gone (sent, clear undone before the field drops its node: inlineAttachments.tsx) goes as the field will hold it.
     const draftText = withoutDeadTokens(unwrapped());
     // Held before anything binds the gesture (a hold for files, a side chat): the draft stays.
     if (
@@ -2162,8 +2076,7 @@ function ComposerFrame({
       holdsSend?.(sentWords(draftText, attachments), sendResuming.current || submitResumed())
     )
       return false;
-    // The attachments placed in the text go at their places (attachments.ts placeInline); a chip still
-    // being read is not one of them yet.
+    // Attachments placed in the text go at their places (attachments.ts placeInline); a chip still being read is not one yet.
     // A Codex skill typed or picked as `/name` goes as `/$name` (slashCommands.ts withSkillDollars).
     const typedText = withSkillDollars(
       field.current?.agentText(draftText) ?? draftText,
@@ -2173,17 +2086,15 @@ function ComposerFrame({
     const inText = placeInline(typedText.trim(), attachments, {
       dropped: (id) => pending.some((chip) => chip.id === id),
     });
-    // A slash command reads from the words' start, wherever the attachments sit: it goes first and
-    // its attachments after it, as from the strip, so the command and the host both still see it.
-    // Only a command: cmux's own or a terminal-only spelling (counted as it reads with no
-    // attachments), or one the agent offers by name. Other text that starts with "/" (a path) is an
-    // ordinary prompt and keeps its attachments where they were put.
+    // A slash command reads from the words' start, wherever attachments sit: it goes first, attachments after, so the command and host still see it.
+    // Only a command: cmux's own, a terminal-only spelling (counted with no attachments), or one the agent offers by name. Other "/" text (a path) is an ordinary prompt.
     const words = withoutInlineTokens(inText.text, attachmentId).trim();
     const slash = /^\/(\S+)/.exec(words)?.[1];
     const isCommand =
       slash !== undefined &&
       (composerCommand(words, snapshot.summary?.harness) !== undefined ||
-        (commands ?? []).some((command) => command.name === slash));
+        // A row that writes its own text (a tool's `@` word, an extension's) is never sent as `/name`.
+        (commands ?? []).some((command) => command.name === slash && !insertsText(command)));
     let placed = isCommand
       ? { text: words, attachments: attachments.map(({ inline: _, ...attachment }) => attachment) }
       : inText;
@@ -2203,11 +2114,9 @@ function ComposerFrame({
       return true;
     }
     if (owned) {
-      // A side question carries text only; staged files stay here for the main turn. A file still
-      // being read counts too: /btw must not cancel it.
+      // A side question carries text only; staged files stay for the main turn. A file still being read counts too: /btw must not cancel it.
       if (owned.action === "btw" && (attachments.length > 0 || pending.length > 0)) return false;
-      // `/side`'s prompt takes the staged files to its side chat (#40066): it waits for a file still
-      // being read, and for the originals a too-large prompt goes with, as a send does.
+      // `/side`'s prompt takes staged files to its side chat (#40066): it waits for a file still being read and for the originals a too-large prompt goes with.
       const sideFiles = owned.action === "side";
       if (sideFiles) {
         const again = (gesture?: SendGesture) => resumeSend(() => submitNow.current(force, steer, gesture, route));
@@ -2253,7 +2162,7 @@ function ComposerFrame({
         const accepted = sideFiles
           ? onCmuxCommand(owned, ownedArgs, placed.attachments, kept)
           : onCmuxCommand(owned, ownedArgs);
-        // A passthrough command goes as a normal prompt, keeping its staged attachments.
+        // A passthrough command goes as a normal prompt, keeping its attachments.
         if (accepted === CMUX_PASS_THROUGH) owned = undefined;
         else if (typeof accepted === "string") {
           setAttachError(accepted);
@@ -2264,14 +2173,12 @@ function ComposerFrame({
           return false;
         }
         if (accepted instanceof Promise) {
-          // The draft as the command took it, without the places of the reads it cancels: their
-          // nodes leave the text after this (inlineAttachments.tsx), which is no edit of the person's.
+          // The draft as the command took it, minus the places of reads it cancels: their nodes leave the text later (inlineAttachments.tsx), which is no user edit.
           const dropped = new Set(pending.map((item) => item.id));
           const asTaken = (value: string) => withoutInlineTokens(value, (id) => dropped.has(id));
           const written = asTaken(field.current?.value() ?? "");
           holdForAttachments.cancel();
-          // Accepted commands consume staged files before their async work starts. A pending read
-          // must not leak into the next prompt while the command waits.
+          // Accepted commands consume staged files before their async work starts, so a pending read cannot leak into the next prompt.
           for (const item of pending) cancel(item.id);
           const went = new Set(attachments.map((attachment) => attachment.id));
           const consume = () => {
@@ -2292,7 +2199,7 @@ function ComposerFrame({
             },
             (reason: unknown) => {
               markSending(false);
-              // A command may refuse with its own sentence (`/cd` to a path that is no folder).
+              // A command may refuse with its own sentence (`/cd` to a non-folder).
               setAttachError(reason instanceof CmuxCommandRefused ? reason.message : t("composer.cmuxUnavailable"));
             },
           );
@@ -2301,7 +2208,7 @@ function ComposerFrame({
       }
       // A passthrough command falls through to the normal send path below.
       if (owned) {
-        // Accepted commands consume staged files, including reads still pending when /import opened.
+        // Accepted commands consume staged files, including reads pending when /import opened.
         holdForAttachments.cancel();
         for (const item of pending) cancel(item.id);
         // By id: a chip patched after it went (its original's path arriving) is still the one sent.
@@ -2315,9 +2222,7 @@ function ComposerFrame({
         return true;
       }
     }
-    // A harness's local command typed alone (`/mcp`, `/cost`: localCommands.ts) sends nothing to the
-    // model: it runs now, in the GUI, never queued or steered behind a running turn. Not with staged
-    // files, which are a prompt's.
+    // A harness's local command typed alone (`/mcp`, `/cost`: localCommands.ts) sends nothing to the model: it runs now in the GUI, never queued or steered. Not with staged files.
     const local =
       !command && !side && attachments.length === 0 && pending.length === 0
         ? localCommand(prompt, snapshot.summary?.harness)
@@ -2331,9 +2236,7 @@ function ComposerFrame({
       sentAt.current = Date.now();
       return true;
     }
-    // A file dropped, pasted or picked that is still attaching (its path asked of the host, its bytes
-    // streaming to the chat's machine) never holds the send: the prompt goes now with it as a
-    // stand-in, shows as sent, and reaches the agent once the file is its chip (composer/sendBehind.ts;
+    // A file still attaching (path asked of the host, bytes streaming to the chat's machine) never holds the send: the prompt goes now with a stand-in and reaches the agent once the file is its chip (composer/sendBehind.ts;
     // Leo, 2026-11-17: "I CAN'T EVEN FUCKING SEND A MESSAGE WHILE THE FUCKING THING LOADS").
     let wentAhead = false;
     if (pending.length > 0 && !isCommand && onBindSendAhead) {
@@ -2351,10 +2254,10 @@ function ComposerFrame({
         wentAhead = true;
       }
     }
-    // A file still being read for what goes in the prompt (an image's preview): the prompt waits for its chip.
+    // A file still being read for the prompt (an image's preview): the prompt waits for its chip.
     if (!wentAhead && holdForAttachments((gesture) => resumeSend(() => submitNow.current(force, steer, gesture)), kept))
       return false;
-    // Too large for one message until the originals still uploading are saved: it waits for them.
+    // Too large for one message until originals still uploading are saved: it waits.
     if (
       holdForOriginals(
         awaitsOriginals(prompt, placed.attachments, (id) => originalUploads.has(id), {}, undefined, needsOriginal),
@@ -2372,18 +2275,16 @@ function ComposerFrame({
       return false;
     }
     const fromSend = document.activeElement?.classList.contains("acpmux-send") ?? false;
-    // The key that sent it is spent: what the composer writes back after the send is not typing.
+    // The key that sent it is spent: the composer's writes after the send are not typing.
     notTyped();
     flushTyped();
     unsentDraft.current?.flush();
-    // Each paste still in the text as pasted goes as a pasted block, never as typed words
-    // (composer/pasteMarks.ts); a slash command's text stays the command.
+    // Each paste still as pasted goes as a pasted block, not typed words (composer/pasteMarks.ts); a slash command's text stays the command.
     const marked = isCommand ? placed : markPastes(placed, box.current?.pastes() ?? []);
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     const sent = marked.attachments;
-    // What the composer draws of the prompt as it goes: sent from the latest row, it becomes the
-    // sent message from there (conversation/sendMorph.ts).
+    // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
     const following = transcriptFollowing?.() ?? true;
@@ -2391,7 +2292,7 @@ function ComposerFrame({
       following,
       ridesToLatest: shouldScrollToBottomAfterSend(scrollToBottomOnSend, following),
     });
-    // Its copy is the prompt as sent: a send taken later clears a composer that may hold the next draft.
+    // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts).
     const taken = onSend(customizeMessage(marked.text) ?? marked.text, sent, steer, kept);
@@ -2417,9 +2318,7 @@ function ComposerFrame({
       clear();
       return true;
     }
-    // Sent ahead of its files: it already shows as sent in the chat, so the composer is free now
-    // for the next message while the file still goes; a refusal fails its row there, kept
-    // (direct.ts `sendAheadOfFiles`). Only one refused before the chat's client drew it comes back.
+    // Sent ahead of its files: it already shows as sent, so the composer is free for the next message; a refusal fails its row, kept (direct.ts `sendAheadOfFiles`). Only one refused before the chat's client drew it comes back.
     if (wentAhead) {
       clear();
       taken.catch(() => {
@@ -2428,7 +2327,7 @@ function ComposerFrame({
       });
       return true;
     }
-    // The prompt stays in the composer until the host takes it; a refusal keeps it there.
+    // The prompt stays in the composer until the host takes it; a refusal keeps it.
     markSending(true);
     taken.then(
       () => {
@@ -2448,8 +2347,7 @@ function ComposerFrame({
   useInsertionEffect(() => {
     submitNow.current = send;
   });
-  // Installed extensions' context chips (cmux.composer.chip/1, composer/extensionChipModel.ts): a click
-  // writes the chip's text at the caret.
+  // Installed extensions' context chips (cmux.composer.chip/1, composer/extensionChipModel.ts): a click writes the chip's text at the caret.
   const extensionChips = useExtensionChips();
   const pickChip = (chip: ExtensionChip) => {
     if (composing.current) return;
@@ -2461,18 +2359,16 @@ function ComposerFrame({
     edit(next.text, caret + (next.caret - at));
     field.current?.focus();
   };
-  /// + then Mention: an "@" at the caret, set off by a space, for the agent to read as a path.
-  // Writes "@" at the caret, or "@path " for a file picked in Search files.
+  /// + then Mention: an "@" at the caret, set off by a space, or "@path " for a file picked in Search files.
   const mention = (picked?: string) => {
     if (composing.current) return;
     const path = picked === undefined ? undefined : mentionPath(picked);
     const { text, caret } = promptRef.current;
     const at = markdownOffset(text, caret);
     const before = text.slice(0, at);
-    // A path with a space is quoted, or an agent would read the mention only up to it. The prompt
-    // is markdown, which takes backslash escapes as its own, so a quote in a name is left as is.
+    // A path with a space is quoted, or the agent reads the mention only up to it. Markdown takes backslash escapes as its own, so a quote in a name is left as is.
     const mentioned = path && /\s/.test(path) ? `"${path}"` : path;
-    // At the editor's own caret, on whatever line it is on (one undo step).
+    // At the editor's own caret, on whatever line (one undo step).
     const typed = field.current?.textBeforeCaret();
     if (typed !== undefined && field.current) {
       const typedShown = (!typed || /\s$/.test(typed) ? "@" : " @") + (mentioned ? `${mentioned} ` : "");
@@ -2488,15 +2384,12 @@ function ComposerFrame({
     const insert = shown.replace(/[\\`*_[\]~<]/g, "\\$&");
     plusDraft.current = undefined;
     pendingCaret.current = caret + shown.length;
-    // Markdown doesn't show trailing whitespace, so what follows an end-of-prompt caret is dropped.
+    // Markdown hides trailing whitespace, so what follows an end-of-prompt caret is dropped.
     const after = text.slice(at).replace(/^\s+$/, "");
     edit(before + insert + after, caret + shown.length);
     field.current?.focus();
   };
-  // + then Commands opens the agent's commands: the menu reads the
-  // text before the caret, so "/" ahead of the draft opens it and a pick keeps
-  // the draft as arguments. A draft that already starts a command keeps its "/",
-  // so a pick replaces that command; anything else (a pasted path) is kept whole.
+  // + then Commands opens the agent's commands: the menu reads text before the caret, so "/" ahead of the draft opens it and a pick keeps the draft as arguments. A draft already starting a command keeps its "/" so a pick replaces it; anything else (a pasted path) is kept whole.
   const openCommands = () => {
     if (composing.current) return;
     const text = promptRef.current.text;
@@ -2513,10 +2406,7 @@ function ComposerFrame({
     setShellText(typed);
     shellCaret.current = typed.length;
   };
-  /// Shows the prompt again (shell mode's end) and puts the caret in it in the same task: the prompt is
-  /// `display: none` until the render that ends shell mode commits, and a focus before that does
-  /// nothing, so the shell field unmounted and the keyboard went to the page, with no caret until a
-  /// click (Leo, 2026-11-22: "we can't have that"). Only from an event handler, never a render.
+  /// Shows the prompt again (shell mode's end) and focuses it in the same task: it is `display: none` until the render ending shell mode commits, and an earlier focus left the keyboard on the page with no caret (Leo, 2026-11-22: "we can't have that"). Only from an event handler, never a render.
   const showPrompt = () => {
     flushSync(() => {
       setShell(false);
@@ -2524,7 +2414,7 @@ function ComposerFrame({
     });
     field.current?.focus();
   };
-  /// Leaves shell mode; what was typed moves to the prompt, never lost.
+  /// Leaves shell mode; typed text moves to the prompt, never lost.
   const exitShell = () => {
     const typed = shellText;
     showPrompt();
@@ -2571,8 +2461,7 @@ function ComposerFrame({
       onStop();
     }
   }, [onStop]);
-  // The native command palette and keyboard route Stop Agent Turn through this same composer
-  // callback. Ignore a stale action after the turn ended while the page was switching sessions.
+  // The native command palette and keyboard route Stop Agent Turn through this callback. Ignore a stale action after the turn ended during a session switch.
   const actionSessionId = snapshot.sessionId;
   const actionWorking = snapshot.isWorking;
   useEffect(() => {
@@ -2594,32 +2483,30 @@ function ComposerFrame({
 
   // Stop was sent and the turn has not ended: Stop turns and says so.
   const stopping = !shell && snapshot.isWorking && snapshot.stopping === true;
-  // A prompt held while the chat's agent starts (harnessSwitch.ts) reads as its turn already
-  // running: Stop is there from the send on and takes the held prompts back to the composer (the
-  // transcript draws no Cancel for them, Leo 2026-11-01), then stops the turn once it runs.
+  // A prompt held while the chat's agent starts (harnessSwitch.ts) reads as a running turn: Stop shows from the send, takes held prompts back to the composer (the transcript draws no Cancel for them, Leo 2026-11-01), then stops the turn once it runs.
   const holding =
     !snapshot.isWorking &&
     snapshot.switching?.phase === "starting" &&
     snapshot.rows.some((row) => row.queued !== undefined);
-  // A turn that ended with a queued prompt acpmux runs next keeps Stop until that turn starts, so
-  // the slot never flickers between two turns (composer/turnHandover.ts).
+  // A turn ending with a queued prompt acpmux runs next keeps Stop until that turn starts, so the slot never flickers (composer/turnHandover.ts).
   const handingOver = useTurnHandover(
     snapshot.isWorking,
     turnQueue ?? snapshot.queue,
     snapshot.summary?.queuePaused === true,
   );
-  // Stop shows for the whole turn, a typed prompt or not; Esc stops only from an empty prompt.
+  // Stop shows for the whole turn, typed prompt or not; Esc stops only from an empty prompt.
   const running = !shell && (snapshot.isWorking || holding || handingOver);
-  // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust
-  // model's copy). A turn shorter than the dwell draws no Stop, a turn's end keeps it a moment, a
-  // turn that starts again then pulses it, and no frame shows or hides it for less than the hold.
-  // Only the drawing reads it; Esc, resume and the labels read `running`.
-  const stopPresence = useStopPresence(running, sessionId, lastSent);
-  const stopShown = !shell && stopPresence.shown;
-  const stop = stopShown && facts.empty;
+  // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
+  // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
-  // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides
-  // its panel, so only the pane counts an Esc that reaches the page.
+  // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
+  const claimsNow = useRef({ queued: 0, hasDraft: false });
+  useEffect(() => {
+    claimsNow.current = { queued: ownQueue(snapshot.queue).length, hasDraft };
+  });
+  const machineClaims = useCallback(() => claimsNow.current, []);
+  useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
+  // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
     stoppable: running && !stopping,
     session: sessionId,
@@ -2628,39 +2515,26 @@ function ComposerFrame({
   });
   // While a turn runs, what is sent waits behind it, so the empty prompt says so.
   const queues = !shell && snapshot.isWorking && remote.canSend && !blockSend && !blocked?.reason;
-  // An agent that steers takes Return into the running turn: it reads the prompt when its current
-  // step ends, and nothing is cancelled. ⌘Return queues the prompt for after the turn (Claude's
-  // keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer too. An agent
-  // that cannot steer queues on both keys.
-  // One of the agent's own slash commands waits for the turn either way (cliOnlyCommands.ts): it
-  // queues, so it shows as waiting behind the turn and runs as its own turn, never as a steer.
+  // An agent that steers takes Return into the running turn at its current step's end; ⌘Return queues for after the turn (Claude's keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer. An agent that cannot steer queues on both keys.
+  // The agent's own slash commands always queue (cliOnlyCommands.ts): they run as their own turn, never a steer.
   const steers =
     queues &&
     snapshot.summary?.steering === true &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   const returnSteers = steers && (!facts.empty || attachments.length > 0);
-  // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer
-  // too, so nothing new waits. An agent that cannot steer still runs it after the turn.
+  // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
-  // Before the pane hears that a turn runs (one another agent's message, a trigger or an automatic
-  // retry started a moment ago), what is sent still goes as a steer to an agent that steers: acpmux
-  // steers it into a turn that runs and starts a turn when none does, so a Return never waits behind
-  // a turn the pane had not shown yet (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
+  // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
   const steersUnseen =
     !shell &&
     !snapshot.isWorking &&
     snapshot.summary?.steering === true &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
-  // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so
-  // Return and Send hold the message for after the turn and ⌘Return steers it in.
+  // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
   const followUp = { returnSteers, steersAlways, steersUnseen };
   const returnHolds = returnQueues(followUpMode, followUp);
-  // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03:
-  // "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the
-  // Send button's tooltip names ↵ steer and ⌘↵ queue instead. The Quick Composer's ⌘Return opens
-  // the window, so there it says Return steers; an agent that cannot steer says it queues.
-  // While the double press is armed, the placeholder says to press Esc again, as Stop's hint does;
-  // once Stop is sent, it says the turn is stopping until it ends.
+  // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
+  // While the double press is armed it says to press Esc again; once Stop is sent, that the turn is stopping.
   const placeholderKey = stopping
     ? COMPOSER_LABELS.stopping
     : escapeStop.armed
@@ -2672,18 +2546,14 @@ function ComposerFrame({
           : onOpenInWindow || steersAlways
             ? COMPOSER_LABELS.placeholderSteerQuick
             : COMPOSER_LABELS.placeholder;
-  // A side session's idle prompt reads "Reply in this session…" (the `placeholder` prop); the
-  // mid-turn and Esc hints still win, since they say what a key does now. Otherwise
-  // `agentPane.composerPlaceholder` (empty by default) replaces cmux's own idle text.
+  // A side session's idle prompt reads "Reply in this session…" (`placeholder` prop); mid-turn and Esc hints win, as they say what a key does now. Otherwise `agentPane.composerPlaceholder` (empty by default) replaces cmux's idle text.
   const idlePlaceholder = placeholder || composerPlaceholder;
   const placeholderText =
     idlePlaceholder && placeholderKey === COMPOSER_LABELS.placeholder ? idlePlaceholder : t(placeholderKey);
-  // An idle new chat suggests the open PR another chat in this checkout made, Tab to take it
-  // (promptSuggestion.ts; Leo 2026-10-18). It never sends: Tab writes it, Return sends it.
+  // An idle new chat suggests the open PR another chat in this checkout made, Tab to take it (promptSuggestion.ts; Leo 2026-10-18). It never sends: Tab writes, Return sends.
   const cwd = snapshot.summary?.cwd;
   const branch = snapshot.summary?.branch;
-  // The chat folder's own PR, which the App reads with gh for the header's chip: no session summary
-  // reports a PR yet, so this is the live source.
+  // The chat folder's own PR, which the App reads with gh for the header chip: no session summary reports a PR yet, so this is the live source.
   const headerPullRequest = useHeaderState().pullRequest;
   const headerHere = headerCwd === undefined || folder(headerCwd) === folder(cwd);
   const livePullRequest = useMemo<LivePullRequest | undefined>(
@@ -2698,8 +2568,7 @@ function ComposerFrame({
         : undefined,
     [headerPullRequest, headerHere],
   );
-  // A new chat before its first send, known as one (locationRow.ts): the location strip and the
-  // suggested prompt are a new chat's. An existing chat opening or loading its rows has neither.
+  // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
@@ -2732,10 +2601,7 @@ function ComposerFrame({
       livePullRequest,
     ],
   );
-  // The agent's own guess at the next prompt after a turn (Claude Code's prompt suggestions, acpmux's
-  // `prompt_suggestion`; Leo 2026-11-03: "suggested prompts that you can right arrow/tab to do stuff
-  // with"). The snapshot carries one only between turns; it is spent once the person types, or
-  // when it arrives over a draft (`agentSuggestionSpent`), and the empty field shows it as ghost text.
+  // The agent's guess at the next prompt after a turn (Claude Code's prompt suggestions, acpmux's `prompt_suggestion`; Leo 2026-11-03: "suggested prompts that you can right arrow/tab to do stuff with"). The snapshot carries one only between turns; typing or arriving over a draft spends it (`agentSuggestionSpent`); the empty field shows it as ghost text.
   const agentSuggestion =
     !suggestion &&
     !shell &&
@@ -2748,14 +2614,12 @@ function ComposerFrame({
       : undefined;
   const agentSuggestionKey = agentSuggestion && `${snapshot.sessionId ?? ""}|agent|${agentSuggestion.seq}`;
   const draftShown = !facts.blank || attachments.length > 0;
-  // Typing (or a draft already there) spends the agent's suggestion: emptying the field again does
-  // not bring it back. Set during render, so the keystroke that hides it never lets Tab take it.
+  // Typing (or an existing draft) spends the suggestion; emptying the field does not bring it back. Set during render so the hiding keystroke never lets Tab take it.
   const [agentSuggestionSpent, setAgentSuggestionSpent] = useState<string | undefined>();
   if (agentSuggestionKey && draftShown && agentSuggestionSpent !== agentSuggestionKey)
     setAgentSuggestionSpent(agentSuggestionKey);
   const suggestionKey = suggestion ? `${snapshot.sessionId ?? ""}|${cwd}|${suggestion.number}` : agentSuggestionKey;
-  // Exactly empty, as the field draws its placeholder: a typed space hides the suggestion, so Tab
-  // must not take it then.
+  // Exactly empty, as the field draws its placeholder: a typed space hides the suggestion, so Tab must not take it.
   const suggestionOpen =
     !dictating && suggestionKey !== suggestionDismissed && suggestionKey !== agentSuggestionSpent && !draftShown;
   const suggested =
@@ -2773,31 +2637,29 @@ function ComposerFrame({
         : undefined;
   const agentSuggested = suggested !== undefined && !suggestion;
   const suggestionLook = experimentArm(promptSuggestionLook);
-  // A Cloud start is out (`cloudStarting`): the open prompt says what is typed now waits for the
-  // Cloud chat (cloudStartComposer.experiment.ts). Each look stays inside the field and Send, so
-  // nothing moves when the start ends.
+  // Cloud start out (`cloudStarting`): the prompt says typed text waits for the Cloud chat
+  // (cloudStartComposer.experiment.ts). Looks stay inside field and Send, so nothing moves at start end.
   const startLook = experimentArm(cloudStartComposerLook);
-  // The look climbs (composerClimbs.css): an attribute only off the shipped arm, so it ships as before.
+  // Look climbs (composerClimbs.css): attribute only off the shipped arm.
   const climbArm = (arm: string) => (arm === "shipped" ? undefined : arm);
   const shellLook = climbArm(experimentArm(composerShellLook));
   const controlsLook = climbArm(experimentArm(composerFooterControls));
   const emptyHeight = climbArm(experimentArm(composerEmptyHeight));
-  // A start that queues Return (`onCloudStartQueue`) holds nothing: the composer reads as any chat's.
+  // A start that queues Return (`onCloudStartQueue`) holds nothing: reads as any chat's composer.
   const startQueues = cloudStarting && onCloudStartQueue !== undefined;
   const startingPlaceholder =
     !cloudStarting || startQueues || startLook === "dimmed"
       ? undefined
       : t(startLook === "status" ? "composer.cloudStartingStatus" : "composer.cloudStartingPlaceholder");
   const startHoldsSend = cloudStarting && !shell && !startQueues;
-  // The dock's edge lifts for the chat's prompt only, not the shell's; the form's own mark waits for
-  // its ref on the first commit.
+  // Dock edge lifts for the chat prompt only, not the shell; the form's mark waits for its ref on first commit.
   useLayoutEffect(() => {
     focusEdge.current = onFocusEdge;
     shellOn.current = shell;
     form.current?.toggleAttribute("data-focused", boxFocused.current);
     onFocusEdge?.(boxFocused.current && !shell);
   }, [shell, onFocusEdge]);
-  // Focus leaving the composer closes the menu and takes back what + wrote.
+  // Focus leaving closes the menu and undoes what + wrote.
   const blur = (event: React.FocusEvent<HTMLFormElement>) => {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
     flushTyped();
@@ -2807,19 +2669,18 @@ function ComposerFrame({
     plusDraft.current = undefined;
     if (unrendered) return;
     if (original !== promptRef.current.text) edit(original, original.length);
-    else if (open) promptRef.current.dismiss("slash");
+    // A `/word` with no list yet is dismissed too: a list that arrives later opens no menu over a field out of focus.
+    else if (typedSlash) promptRef.current.dismiss("slash");
     else if (mentionAt) promptRef.current.dismiss("mention");
   };
-  // The prompt's context menu, as a text field's (POLISH.md): Undo and Redo, the edit items and
-  // Select All, then Attach Files… and Insert Mention. Cut and Copy need a selection in the field,
-  // and Undo and Redo an edit in its history, read when the menu opens.
+  // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
   const [fieldSelected, setFieldSelected] = useState(false);
   const [fieldHistory, setFieldHistory] = useState({ undo: false, redo: false });
   const noteSelection = () => {
     const shellInput = shellField.current;
     if (shell && shellInput) {
       setFieldSelected(shellInput.selectionStart !== shellInput.selectionEnd);
-      // A plain text area keeps its own history, which the page cannot read: both stay offered.
+      // A plain text area's history is unreadable by the page: both stay offered.
       setFieldHistory({ undo: true, redo: true });
       return;
     }
@@ -2828,7 +2689,6 @@ function ComposerFrame({
     setFieldSelected(Boolean(selection && !selection.isCollapsed && element?.contains(selection.anchorNode)));
     setFieldHistory(field.current?.history() ?? { undo: false, redo: false });
   };
-  /// Undo, Redo or Select All, in the prompt or the shell field.
   const runField = (command: "undo" | "redo" | "selectAll") => {
     const shellInput = shellField.current;
     if (shell && shellInput) {
@@ -2840,7 +2700,7 @@ function ComposerFrame({
     field.current?.focus();
     field.current?.[command]();
   };
-  /// Focuses the prompt that shows: the shell line in shell mode (the Markdown field is hidden then).
+  /// Focuses the visible prompt: the shell line in shell mode (Markdown field hidden).
   const focusPrompt = () => (shell ? shellField.current : field.current)?.focus();
   const runEdit = (command: ComposerEditCommand) => {
     focusPrompt();
@@ -2905,36 +2765,35 @@ function ComposerFrame({
       separatorBefore: true,
       onSelect: () => setScrollToBottomOnSend(!scrollToBottomOnSend),
     },
-    // Where every attachment shows, one place for every kind (`agentPane.attachmentView`, also in
-    // Settings): in the text where it was added, the default, or in one row at the top as common
-    // chat apps do (Leo, 2026-11-09: "In the right-click menu for the composer ... all attachments
-    // in line, or all attachments at the top like normal"). Only the look: the draft is the same.
+    // Where attachments show (`agentPane.attachmentView`, also in Settings): inline where added (default) or in one top row
+    // (Leo, 2026-11-09: "In the right-click menu for the composer ... all attachments
+    // in line, or all attachments at the top like normal"). Look only; the draft is the same.
     ...attachmentViewMenu(attachmentView, t),
   ];
 
-  // The location strip: the folder and computer chips over the card (hq#1957 composer location
-  // strip, composerLocation.css), so the card holds one controls row. Only a new chat has the visible
-  // strip, before its first send (locationRow.ts): a started chat cannot change folder or machine.
-  // Keep a non-painting slot for that strip while the first prompt changes the transcript. The
-  // composer is bottom-anchored, so removing the slot in the same render would move every control
-  // by the strip's height (cx-ncc.58); the slot is hidden when a queue is present, whose own height
-  // becomes the top strip.
+  // Location strip: folder and computer chips over the card (hq#1957, composerLocation.css). Visible only on a new chat before its first send (locationRow.ts).
+  // Keep a non-painting slot while the first prompt changes the transcript: the composer is bottom-anchored, so dropping it in the same render shifts every control by the strip's height (cx-ncc.58). Hidden when a queue is present, whose height becomes the top strip.
   const locationKey = snapshot.sessionId ?? snapshot.summary?.sessionId;
-  // A gallery or a reopened pane can render an unselected snapshot before its session arrives.
-  // Do not let that transient visible strip reserve space for a different, already-started chat.
-  // A slot is meaningful only after the visible strip was observed for a known session identity.
+  // A gallery or reopened pane can render an unselected snapshot before its session arrives.
+  // A slot counts only after the visible strip was seen for a known session, so it never reserves space for another started chat.
   const stripNow = stripSlot(locationSlot, {
     visible: locationVisible,
     session: locationKey,
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
+    // The relaunch copy drew the slot: the live composer keeps it, so the swap moves nothing.
+    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
   });
-  // The slot as the last render left it: kept until its session changes (a new object every render).
+  // Slot as last rendered, kept until its session changes (new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
   const keepLocationSlot = stripNow.keep;
-  // The page's route to its acpmux, for the machine chip's name (chatMachine.ts); ComposerContext
-  // keys its lists on the name this gives, not on this object.
+  // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
+  // The machine chip's machine (chatMachine.ts), as the location row names it.
+  const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
+  // Its machine's last reading (acpmux's peer health), for the card's meters.
+  const chipPeer = snapshot.summary?.peer;
+  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -2990,44 +2849,41 @@ function ComposerFrame({
   ) : keepLocationSlot ? (
     <div className="acpmux-composer-strip-placeholder" aria-hidden="true" />
   ) : null;
-  // Stop, while a turn runs and the prompt is empty, in the one send slot (sendControl, below).
-  // Once sent, Stop turns until the turn ends, so a press (or Esc) is seen to take (Leo 2026-10-21:
-  // "IDK IF IM ACTUALLY STOPPING YOU"); pressed again it sends Stop again.
+  // Stop, while a turn runs and the prompt is empty, in the one send slot (sendControl). Once sent it turns until the turn ends so a press (or Esc) visibly takes (Leo 2026-10-21:
+  // "IDK IF IM ACTUALLY STOPPING YOU"); pressing again re-sends Stop.
   const stopLabel = t(
     stopping ? COMPOSER_LABELS.stopping : escapeStop.armed ? COMPOSER_LABELS.escapeAgainToStop : COMPOSER_LABELS.stop,
   );
-  // What the send slot drew last, so Send and Stop morph into each other on a real change, never on
-  // the first draw or a chat switch (composer/SendSlotGlyph.tsx). The Quick Composer can show both at
-  // once, so its glyphs draw at once.
+  // What the send slot drew last, so Send/Stop morph only on a real change, not first draw or chat switch (composer/SendSlotGlyph.tsx). Quick Composer can show both, so it draws at once.
   const morphMemory = onOpenInWindow ? undefined : slotMemory;
-  const stopButton = stopShown ? (
-    <button
-      key="stop"
-      ref={sendButton}
-      type="button"
-      className="acpmux-send acpmux-cancel"
-      data-escape-armed={escapeStop.armed && !stopping ? "" : undefined}
-      data-stopping={stopping ? "" : undefined}
-      // A turn's end keeps Stop a moment (turnPresence.ts): it dims, and pulses if a turn starts again.
-      data-stop-lingering={stopPresence.lingering ? "" : undefined}
-      aria-label={stopLabel}
-      // tooltip-allow: names the icon-only Stop, once armed says to press Esc again, and once sent says it is stopping.
-      title={stopLabel}
-      // Lingering, nothing runs to stop; a turn that starts then makes it live again.
-      onClick={running ? stopTurn : undefined}
-    >
-      {/* The first Esc of the double press keeps the glyph; its color and name say Esc again stops. */}
-      <SendSlotGlyph
-        glyph={stopping ? "stopping" : "stop"}
-        state={stopping ? "stopping" : "stop"}
-        memory={morphMemory}
-        scope={sessionId}
-      />
-      <StopPulse pulses={stopPresence.pulses} />
-    </button>
-  ) : null;
-  // A draft of attachments alone is still a draft: it gets Send, never Stop alone. While dictating
-  // the slot is Send, draft or not, as Claude's and ChatGPT's are: it ends the session and sends.
+  const stopButtonFor = (stopPresence: StopPresence) =>
+    !shell && stopPresence.shown ? (
+      <button
+        key="stop"
+        ref={sendButton}
+        type="button"
+        className="acpmux-send acpmux-cancel"
+        data-escape-armed={escapeStop.armed && !stopping ? "" : undefined}
+        data-stopping={stopping ? "" : undefined}
+        // A turn's end keeps Stop briefly (turnPresence.ts): dimmed, pulsing if a turn restarts.
+        data-stop-lingering={stopPresence.lingering ? "" : undefined}
+        aria-label={stopLabel}
+        // tooltip-allow: names the icon-only Stop; says press Esc again once armed, stopping once sent.
+        title={stopLabel}
+        // Lingering: nothing to stop; a new turn makes it live again.
+        onClick={running ? stopTurn : undefined}
+      >
+        {/* The first Esc of the double press keeps the glyph; its color and name say Esc again stops. */}
+        <SendSlotGlyph
+          glyph={stopping ? "stopping" : "stop"}
+          state={stopping ? "stopping" : "stop"}
+          memory={morphMemory}
+          scope={sessionId}
+        />
+        <StopPulse pulses={stopPresence.pulses} />
+      </button>
+    ) : null;
+  // Attachment-only drafts still get Send, never Stop alone. While dictating the slot is Send, draft or not (as Claude and ChatGPT): it ends the session and sends.
   const listening = !shell && dictation !== undefined && isActive(dictation.state);
   const canResume = canResumeFromComposer(snapshot, {
     offered: onResume !== undefined,
@@ -3064,12 +2920,11 @@ function ComposerFrame({
     },
     [onResume, sessionId, setAttachError, t],
   );
-  // Send's menu (composer/SendMenu.tsx): the other ways this draft can go, each only where it does
-  // something Send does not. Queue for later is ⌘Return's queue while Return steers the turn.
+  // Send's menu (composer/SendMenu.tsx): other ways to send, each only where it differs from Send. Queue for later is ⌘Return's queue while Return steers.
   const sendChoices = shell
     ? []
     : sendMenuChoices({
-        // Send refused for now (trust, sign-in, a held send): no other way goes either.
+        // Send refused for now (trust, sign-in, held send): no other way goes either.
         draft: hasDraft && !(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend),
         sendSteers: returnSteers && !steersAlways && !returnHolds && !onOpenInWindow,
         side: Boolean(sendsToSide) && remote.canSend && !onOpenInWindow,
@@ -3085,22 +2940,17 @@ function ComposerFrame({
   const submit = (event: { preventDefault(): void }): boolean => {
     event.preventDefault();
     if (canResume) return runResume(canResume);
-    // Send does what Return does: mid-turn it steers an agent that steers, else it queues (and it
-    // queues when Follow-Up Messages says Queue).
+    // Send does what Return does: mid-turn steers an agent that steers, else queues (also when Follow-Up Messages is Queue).
     return send(false, followUpSteers("return", followUpMode, followUp));
   };
-  // Enter sends unless it picks a command (slashCommands.ts returnPicks): while the list shows, it
-  // takes the highlighted row, unless the typed word is that row's name in full with no arguments to
-  // take (Return runs it), or it is a `$word` whose row the arrows did not choose. Esc closes the list.
+  // Enter sends unless it picks a command (slashCommands.ts returnPicks): with the list shown it takes the highlighted row, unless the typed word is that row's full name with no arguments (Return runs it) or a `$word` the arrows did not choose. Esc closes the list.
   const returnSends = () => !open || !returnPicks(matches[selected], query ?? "", arrowed, typedSlash?.mark);
   const sendOnReturn = (event: { preventDefault(): void }) => {
     if (!returnSteers || returnHolds) return submit(event);
     event.preventDefault();
     return send(false, true);
   };
-  // The Return an input method or Dictation passed on (keyCode 229) reaches no key handler, and
-  // the browser inserts its paragraph instead (Leo's dictated prompt, d5829ff). Return never adds
-  // a line here (Shift-Return does): it sends, or picks the menu's command, as a Return key would.
+  // A Return passed on by an input method or Dictation (keyCode 229) reaches no key handler and the browser inserts a paragraph (Leo's dictated prompt, d5829ff). Return never adds a line here (Shift-Return does): it sends or picks the menu command.
   const returnInput = () => {
     if (shell) return;
     if (mentionAt) return mentions[mentionSelected] ? pickMention(mentions[mentionSelected]) : undefined;
@@ -3110,10 +2960,9 @@ function ComposerFrame({
   };
   const keyDown = (event: KeyboardEvent) => {
     const text = promptRef.current.text;
-    // Every key belongs to the input method while it composes, not only Enter.
+    // While an input method composes, every key is its, not only Enter.
     if (event.isComposing || event.keyCode === 229) return;
-    // Vim keys (opt-in): normal mode takes the plain keys, Esc in insert mode leaves it. A menu that
-    // is open keeps Esc, and the shell line is its own field. Off, nothing here runs.
+    // Vim keys (opt-in): normal mode takes plain keys, Esc in insert leaves it. An open menu keeps Esc; the shell line is its own field.
     if (vimKeys && !shell && !listShown && field.current) {
       const { value, selectionEnd } = field.current.text();
       const result = handleVimKey(vimState.current, event, value, selectionEnd);
@@ -3129,16 +2978,14 @@ function ComposerFrame({
     }
     if (interrupt(event)) return;
     const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-    // ⌃S stashes the draft; on an empty prompt it brings the newest stashed one back.
+    // ⌃S stashes the draft; on an empty prompt it restores the newest stash.
     if (isStashKey(event) && !shell) {
       event.preventDefault();
       toggleStash();
       return;
     }
-    // Tab takes the suggested prompt into the field; the next Tab moves focus on as usual. Esc puts
-    // it away for this chat (and still does whatever Esc does there). Neither ever sends.
-    // The agent's suggestion takes Right-arrow too, as Claude Code's own prompt does: the field is
-    // empty while it shows, so the caret is at its end.
+    // Tab takes the suggested prompt into the field; next Tab moves focus. Esc dismisses it for this chat (and still does its usual job). Neither sends.
+    // The agent's suggestion also takes Right-arrow, as Claude Code does: the field is empty, so the caret is at its end.
     if (suggested && plain && (event.key === "Tab" || (agentSuggestion && event.key === "ArrowRight"))) {
       event.preventDefault();
       if (agentSuggested) onSuggestionTaken?.();
@@ -3149,22 +2996,12 @@ function ComposerFrame({
       return;
     }
     if (suggested && plain && event.key === "Escape") setSuggestionDismissed(suggestionKey);
-    // While a turn runs, ⌘Return queues the prompt for after it; Return steers (below). Follow-Up
-    // Messages set to Queue swaps them: ⌘Return steers, Return queues. Nothing
-    // sent from the composer stops the turn: only Stop and Esc do (Leo 2026-10-20). (The Quick
-    // Composer keeps its own ⌘Return and Esc, below.)
+    // During a turn ⌘Return queues the prompt, Return steers; Follow-Up Messages = Queue swaps them. Nothing sent from the composer stops the turn: only Stop and Esc (Leo 2026-10-20). Quick Composer keeps its own ⌘Return and Esc, below.
     const quick = Boolean(onOpenInWindow);
     const commandReturn = sendChoiceForKey(event) === "queue" && !quick;
     if (commandReturn && queues && (text.trim() || attachments.length > 0)) {
       event.preventDefault();
       send(false, followUpSteers("commandReturn", followUpMode, followUp));
-      return;
-    }
-    // Option-Return sends the draft in a side chat, where Send's menu offers that (sendMenuModel.ts);
-    // elsewhere it is left as it was.
-    if (sendChoiceForKey(event) === "side" && sendChoices.includes("side")) {
-      event.preventDefault();
-      chooseSend("side");
       return;
     }
     // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
@@ -3181,7 +3018,7 @@ function ComposerFrame({
       onEmptyCommandReturn();
       return;
     }
-    // The @ picker owns arrows (and Ctrl-N/P/J/K), Return and Tab while it lists files, and Esc.
+    // The @ picker owns arrows (and Ctrl-N/P/J/K), Return, Tab and Esc while it lists files.
     if (mentionAt) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -3207,18 +3044,17 @@ function ComposerFrame({
         pickMention(mentions[mentionSelected]);
         return;
       }
-      // The list shows with no row yet ("Searching…", "No files"): Return waits for one, never sends
-      // the `@word` under an open list. Esc closes it, and then Return sends.
+      // List shown with no row yet ("Searching…", "No files"): Return waits, never sends the `@word`. Esc closes it, then Return sends.
       if (event.key === "Enter" && plain) {
         event.preventDefault();
         return;
       }
     }
-    // The emoji menu owns arrows (and Ctrl-N/P/J/K), Return and Tab (the highlighted row), and Esc.
+    // The emoji menu owns arrows (and Ctrl-N/P/J/K), Return, Tab (highlighted row) and Esc.
     if (emoji.keyDown(event)) return;
-    // ↑ on an empty prompt goes to the queue's last prompt (ComposerQueue.tsx has its keys).
+    // ↑ on an empty prompt goes to the queue's last prompt (keys in ComposerQueue.tsx).
     if (event.key === "ArrowUp" && plain && !open && !text.trim() && ownQueue(snapshot.queue).length) {
-      // The list draws at the top of the form, over the strip (ComposerQueue.tsx).
+      // The list draws at the form's top, over the strip (ComposerQueue.tsx).
       const chat = form.current?.closest(".acpmux-main") ?? form.current;
       // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
       const rows = chat?.querySelectorAll<HTMLElement>(
@@ -3231,9 +3067,7 @@ function ComposerFrame({
         return;
       }
     }
-    // ↑ and ↓ on an empty prompt (or one they brought back) step through the chat's prompts. In a
-    // recalled prompt of several lines they move the caret first, and recall from its first (↑)
-    // or last (↓) line.
+    // ↑/↓ on an empty (or recalled) prompt step through the chat's prompts. In a multi-line recalled prompt they move the caret first, recalling from its first (↑) or last (↓) line.
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain && !open && !shell) {
       const up = event.key === "ArrowUp";
       const lines = recalling ? field.current?.text() : undefined;
@@ -3252,19 +3086,15 @@ function ComposerFrame({
         return;
       }
     }
-    // Esc stops a running turn, as Stop does, with or without a draft (the draft stays; with one
-    // typed, Send takes Stop's slot, so Esc is the composer's way to stop): by default the second of two presses
-    // does (escapeStop.ts), and the first arms Stop: it keeps its glyph, takes the accent and is named
-    // "Press Esc again to stop". Menus, pickers and the
-    // @ list take their Esc above, so one press still closes them.
+    // Esc stops a running turn like Stop, with or without a draft (draft stays; Send takes Stop's slot when typed). By default the second of two presses stops (escapeStop.ts); the first arms Stop: same glyph, accent, named
+    // "Press Esc again to stop". Menus, pickers and the @ list take Esc above.
     if (event.key === "Escape" && plain && !open && running && !stopping && !quick) {
       event.preventDefault();
-      // Holding Esc down is one press: its auto-repeat is not the second.
+      // Holding Esc is one press: auto-repeat is not the second.
       escapeStop.press(event.repeat);
       return;
     }
-    // Esc with nothing to stop lets go of the keyboard, as Claude desktop's does: the caret goes, and a
-    // printed key or a click brings it back (composerFocus.ts). Menus and pickers took theirs above.
+    // Esc with nothing to stop releases the keyboard, as Claude desktop: caret goes, a printed key or click restores it (composerFocus.ts). Menus and pickers took theirs above.
     if (event.key === "Escape" && plain && !open && !quick) {
       const focused = document.activeElement;
       if (focused instanceof HTMLElement && form.current?.contains(focused)) focused.blur();
@@ -3287,11 +3117,10 @@ function ComposerFrame({
         if (typed && !sent) return;
         openInWindow.current?.(sent);
       };
-      // Owned commands (especially /import) must open their picker immediately, even while an
-      // earlier screenshot is still being read. Ordinary prompts retain Return's attachment wait.
+      // Owned commands (esp. /import) open their picker at once, even while a screenshot is still being read. Ordinary prompts keep Return's attachment wait.
       const owned =
         composerCommand(typedWords().trim(), snapshot.summary?.harness, attachments.length)?.kind === "cmux";
-      // Held for Computer Use on this key press, before a wait for files reserves its gesture (CMUX-682).
+      // Held for Computer Use on this key press, before a file wait reserves its gesture (CMUX-682).
       const quickDraft = withoutDeadTokens(unwrapped());
       if (sendsPrompt(quickDraft) && holdsSend?.(sentWords(quickDraft, attachments))) return;
       if (!owned && holdForAttachments((gesture) => resumeSend(() => sendAndOpen(gesture)))) return;
@@ -3330,36 +3159,31 @@ function ComposerFrame({
     }
   };
 
-  // The field's handlers, written as the render commits (the field calls them from its own events).
+  // The field's handlers, set as the render commits (the field calls them from its own events).
   useInsertionEffect(() => {
     promptBeforeInput.current = (data, state) => {
       typedAt.current = performance.now();
-      // The `:` that closes a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
+      // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
-      // `!` first: shell mode, in place. A pasted `!cmd` keeps what follows the `!`. Not while a Cloud
-      // start is out: the started chat has no shell yet, and only the prompt's text reaches it, so `!`
-      // stays text.
+      // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
       if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
       enterShell(data.slice(1));
       return true;
     };
-    // Only the person's own edit is typing: a change right after their keystroke, text input or
-    // IME composition. A value applied from outside (a draft coming back on open or a switch, a
-    // failed prompt restored, the field normalizing either) comes with none.
+    // Only the person's own edit is typing: a change right after their keystroke, text input or IME composition. Outside values (restored draft, failed prompt, field normalizing) come with none.
     promptChange.current = (value, at) => {
       const typing = performance.now() - typedAt.current < TYPED_WINDOW_MS;
-      // The person's key: its draft writes and typing presence wait (`flushTyped`). Not while a Cloud
-      // start is out: the host may open its chat at any moment, seeded with what it holds then.
+      // The person's key: draft writes and typing presence wait (`flushTyped`). Not while a Cloud start is out: the host may open its chat any moment, seeded with what it holds.
       editWhileTyping(typingChange, typing && !cloudStarting, () => edit(value, at, true));
       if (!typing) return;
       if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
-      // Kept past this mount: a composer that comes back keeps the person's text over acpmux's.
+      // Kept past this mount: a returning composer keeps the person's text over acpmux's.
       noteDraftEdited(sessionId);
-      // One change per key: what the field does after it (normalizing) is not another.
+      // One change per key: the field's later normalizing is not another.
       typedAt.current = Number.NEGATIVE_INFINITY;
       if (value.trim() && cloudStarting) onTyping?.(value, sessionId);
       else if (value.trim()) holdTyped("signal");
-      // The key's own gesture wakes a paused Cloud machine: at once.
+      // The key's gesture wakes a paused Cloud machine at once.
       if (value.trim()) onPromptEdit?.(value);
     };
     promptCaret.current = promptRef.current.setCaret;
@@ -3380,82 +3204,77 @@ function ComposerFrame({
     };
   });
   const emptyQuietSlot = quietActions && !shell && !hasDraft && !listening;
-  const sendOrStop =
-    stop && !hasDraft && !listening ? (
-      stopButton
-    ) : canResume ? (
+  // The slot's control when Stop does not take it.
+  const sendOrResume = canResume ? (
+    <button
+      key="resume"
+      ref={sendButton}
+      type="button"
+      className="acpmux-send acpmux-send-ready acpmux-resume"
+      aria-label={t("composer.queueResume")}
+      title={t("composer.queueResume")}
+      aria-busy={resuming || undefined}
+      disabled={resuming}
+      onClick={() => runResume(canResume)}
+    >
+      <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
+    </button>
+  ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
+    // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
+    // BUTTONS"): mid-turn the empty prompt's slot is Stop, the first letter makes it Send (does what Return does: steers if the agent steers, else queues).
+    // Quiet footer hides Send at rest unless Always Show Composer Buttons is on; its slot sits before the mic (Claude desktop's ↵), so the mic keeps the right edge. Codex's look always draws ↑ after the mic (quietActions off).
+    // Right-click or long press opens its menu (composer/SendMenu.tsx).
+    <SendMenu key="send" choices={sendChoices} onChoose={chooseSend}>
       <button
-        key="resume"
         ref={sendButton}
-        type="button"
-        className="acpmux-send acpmux-send-ready acpmux-resume"
-        aria-label={t("composer.queueResume")}
-        title={t("composer.queueResume")}
-        aria-busy={resuming || undefined}
-        disabled={resuming}
-        onClick={() => runResume(canResume)}
+        type="submit"
+        disabled={
+          emptyQuietSlot ||
+          (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
+        }
+        className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
+        aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
+        title={
+          shell
+            ? t("composer.shellRun")
+            : escapeStop.armed && !stopping
+              ? t(COMPOSER_LABELS.escapeAgainToStop)
+              : authBlock
+                ? authBlock
+                : startHoldsSend
+                  ? t("composer.cloudStartingSend")
+                  : blocked?.reason
+                    ? t(blocked.reason)
+                    : t(
+                        !snapshot.isWorking
+                          ? "composer.sendTooltip"
+                          : returnHolds
+                            ? onOpenInWindow
+                              ? "composer.queueTooltip"
+                              : COMPOSER_LABELS.queueSteerTooltip
+                            : returnSteers && !steersAlways && !onOpenInWindow
+                              ? COMPOSER_LABELS.steerQueueTooltip
+                              : steersAlways || returnSteers
+                                ? "composer.steerTooltip"
+                                : "composer.queueTooltip",
+                      )
+        }
       >
-        <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
+        <SendSlotGlyph
+          glyph={quietActions && !shell ? "return" : "arrow"}
+          // Slot state (composer/sendSlotTransitions.ts): draft to send, send not yet taken by host, or nothing.
+          state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
+          memory={morphMemory}
+          scope={sessionId}
+        />
       </button>
-    ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
-      // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
-      // BUTTONS"): mid-turn the empty prompt's slot is Stop, and the first letter turns it
-      // into Send, which does what Return does: it steers an agent that steers, else queues.
-      // The quiet footer hides Send at rest unless Always Show Composer Buttons is on;
-      // its one slot sits before the mic with Claude desktop's ↵, so the mic keeps the right edge
-      // through a turn. Codex's look always draws its ↑ disc after the mic (quietActions off).
-      // A right-click or long press on it opens its menu (composer/SendMenu.tsx).
-      <SendMenu key="send" choices={sendChoices} onChoose={chooseSend}>
-        <button
-          ref={sendButton}
-          type="submit"
-          disabled={
-            emptyQuietSlot ||
-            (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
-          }
-          className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
-          aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
-          title={
-            shell
-              ? t("composer.shellRun")
-              : escapeStop.armed && !stopping
-                ? t(COMPOSER_LABELS.escapeAgainToStop)
-                : authBlock
-                  ? authBlock
-                  : startHoldsSend
-                    ? t("composer.cloudStartingSend")
-                    : blocked?.reason
-                      ? t(blocked.reason)
-                      : t(
-                          !snapshot.isWorking
-                            ? "composer.sendTooltip"
-                            : returnHolds
-                              ? onOpenInWindow
-                                ? "composer.queueTooltip"
-                                : COMPOSER_LABELS.queueSteerTooltip
-                              : returnSteers && !steersAlways && !onOpenInWindow
-                                ? COMPOSER_LABELS.steerQueueTooltip
-                                : steersAlways || returnSteers
-                                  ? "composer.steerTooltip"
-                                  : "composer.queueTooltip",
-                        )
-          }
-        >
-          <SendSlotGlyph
-            glyph={quietActions && !shell ? "return" : "arrow"}
-            // The slot's state (composer/sendSlotTransitions.ts): a draft to send, a send the host
-            // has not taken yet, or nothing.
-            state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
-            memory={morphMemory}
-            scope={sessionId}
-          />
-        </button>
-      </SendMenu>
-    ) : null;
-  // The Quick Composer's Esc hides its panel, so Esc cannot stop a turn there: with a draft typed it
-  // keeps Stop beside its one Send (one stop and one send, never two sends).
-  const sendControl =
-    onOpenInWindow && stopShown && hasDraft && sendOrStop ? (
+    </SendMenu>
+  ) : null;
+  // Quick Composer's Esc hides its panel, so it cannot stop a turn: with a draft it keeps Stop beside its one Send (never two sends).
+  const sendControlFor = (stopPresence: StopPresence) => {
+    const stopButton = stopButtonFor(stopPresence);
+    const sendOrStop = stopButton && facts.empty && !hasDraft && !listening ? stopButton : sendOrResume;
+    return onOpenInWindow && stopButton && hasDraft && sendOrStop ? (
       <>
         {stopButton}
         {sendOrStop}
@@ -3463,15 +3282,14 @@ function ComposerFrame({
     ) : (
       sendOrStop
     );
-  // The slot's one reserved cell: Stop comes and goes in it without moving the row, and fades out
-  // when it leaves with nothing in its place (composer/SendSlotGlyph.tsx SendSlot).
+  };
+  // The slot's one reserved cell: Stop comes and goes without moving the row, fading out when nothing replaces it (composer/SendSlotGlyph.tsx SendSlot).
   const slot = (
-    <SendSlot memory={morphMemory} scope={sessionId}>
-      {sendControl}
+    <SendSlot memory={morphMemory} scope={sessionId} running={running} sentAt={lastSent}>
+      {sendControlFor}
     </SendSlot>
   );
-  // The + menu's rows, the same array until what they list changes. ComposerFrame is left
-  // uncompiled by the React Compiler, so an inline array was new on each keystroke and drew the menu again.
+  // The + menu rows, same array until their inputs change. ComposerFrame is uncompiled by the React Compiler, so an inline array was new per keystroke and redrew the menu.
   const plusCanCapture = Boolean(capture && allowImages);
   const plusCanRecord = Boolean(capture && canRecord);
   const plusCanChooseProject = locationVisible && Boolean(projectChoices || onBrowseProject);
@@ -3511,16 +3329,6 @@ function ComposerFrame({
   );
   // Why a failed turn paused the queue: the paused note names it (queuePause.ts).
   const pauseReason = snapshot.summary?.queuePaused === true ? queuePauseReason(snapshot.rows) : undefined;
-  // The status dot says a paused queue, its reason and Resume (RFD 0128): the queue's note stays out.
-  const pauseSaid = snapshot.summary?.queuePaused === true && dotSaysQueuePaused(snapshot);
-  // The dot's Resume is the paused note's (the queue's first prompt acpmux holds), there whenever the
-  // note's was; with no queued prompt left, the composer's own Resume.
-  const resumeQueue =
-    snapshot.summary?.queuePaused === true && onQueueChange && snapshot.queue.length > 0
-      ? () => resumePausedQueue(snapshot.queue, onQueueChange)
-      : canResume && !resuming
-        ? () => runResume(canResume)
-        : undefined;
   return (
     <form
       ref={form}
@@ -3528,24 +3336,19 @@ function ComposerFrame({
       // A web update's reload gives the prompt the keyboard back (pages/shared/webSwap.ts).
       {...{ [WEB_SWAP_FOCUS]: "composer" }}
       data-cmux-component="Composer"
-      // A relay's (ComposerRelay): the same composer, said for tests and the gallery.
+      // Relay's (ComposerRelay) marker: same composer, for tests and gallery.
       data-composer-relay={relayed ? "" : undefined}
       data-cmux-source="webviews/src/agent-session/acpmux/Composer.tsx:1420"
-      // It holds still while the chat streams, ticks and scrolls: the dev budgets warn when anything
-      // but its own events changes its nodes (devkit/perfBudgets.ts `still-surface`).
+      // Holds still while the chat streams, ticks and scrolls: dev budgets warn if anything but its own events changes its nodes (devkit/perfBudgets.ts `still-surface`).
       data-perf-still="composer"
       data-shell={shell ? "" : undefined}
-      // The parts the composer's own rules read, set where they are drawn, never a `:has()` on the
-      // form (transcript-motion-model step 7): the location strip (ComposerContext, always a
-      // `.acpmux-composer-strip`), and the quiet row (ComposerBox always draws ComposerFoot). The
-      // queue and focus marks are written as they change (`markQueue`, `markFocus`).
+      // Parts the composer's rules read, set where drawn, never `:has()` on the form (transcript-motion-model step 7): location strip (ComposerContext, `.acpmux-composer-strip`), quiet row (ComposerBox always draws ComposerFoot). Queue and focus marks are written on change (`markQueue`, `markFocus`).
       data-strip={locationVisible ? "" : undefined}
       data-foot=""
-      // Gallery previews can stage the former Codex layout. Studio's look (Settings, opt-in) is that
-      // in-box layout with its own sheet over it (composerLook.css data-composer-variant).
+      // Gallery previews can stage the former Codex layout. Studio's look (Settings, opt-in) is that in-box layout plus its own sheet (composerLook.css data-composer-variant).
       data-composer-look={lookRowInBox(look) ? "codex" : undefined}
       data-composer-variant={look === "studio" ? "studio" : undefined}
-      // The box inside draws the compact grid in both looks (ComposerBox.tsx, composerLocation.css).
+      // The box draws the compact grid in both looks (ComposerBox.tsx, composerLocation.css).
       data-composer-grid=""
       data-composer-buttons-visible={buttonsVisible || undefined}
       data-shell-look={shellLook}
@@ -3592,13 +3395,16 @@ function ComposerFrame({
         )}
       {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
-        // One per chat: a chat's long queue keeps its fold, open or closed, as you switch chats.
+        // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
         chat={snapshot.summary?.sessionId || sessionId}
         queue={snapshot.queue}
         paused={snapshot.summary?.queuePaused === true}
+        running={running}
+        canSteer={snapshot.summary?.steering !== false}
+        hasRunningSubagents={hasRunningSubagents}
+        {...(snapshot.summary?.rateLimitedUntil ? { heldUntil: snapshot.summary.rateLimitedUntil } : {})}
         {...(pauseReason ? { pauseReason } : {})}
-        pauseSaid={pauseSaid}
         t={t}
         onRemove={onQueueRemove}
         onCancelEdit={onQueueCancelEdit}
@@ -3643,8 +3449,8 @@ function ComposerFrame({
           className: shell
             ? "acpmux-composer-prompt is-hidden"
             : `acpmux-composer-prompt${dictating ? " is-dictating" : ""}${agentSuggested && suggestionLook === "italic" ? " is-suggestion-italic" : ""}${cloudStarting && startLook === "dimmed" ? " is-cloud-starting" : ""}`,
-          // The editor updates its own content for each key. This value is the frame's last drawn
-          // snapshot, so the box only renders when the prompt's visible facts change.
+          // The editor updates its own content per key; this is the frame's last drawn snapshot, so the box renders only on visible changes. Never `promptText.getText()` here: the React Compiler caches it on the unchanging `promptText` ref, so the field kept its first value and a send's clear never arrived
+          // (test/composer-clears-after-send-compiled.test.tsx).
           value: facts.text,
           selectionKey: sessionId,
           placeholder: dictating ? t("dictation.listening") : (startingPlaceholder ?? suggested ?? placeholderText),
@@ -3675,16 +3481,13 @@ function ComposerFrame({
                   : emojiAt && emojiSelected >= 0
                     ? `acpmux-emoji-${emojiSelected}`
                     : undefined,
-            // While a list shows, it is the only completion: macOS's own (autocorrect's suggestion
-            // bubble, which rides on spelling, and inline predictions) drew a second one under the
-            // caret (Leo, 2026-11-20).
+            // While a list shows it is the only completion: macOS's own (autocorrect bubble, inline
+            // predictions) drew a second under the caret (Leo, 2026-11-20).
             spellcheck: String(spellChecking && !listShown),
             autocorrect: listShown ? "off" : undefined,
             writingsuggestions: listShown ? "false" : undefined,
-            // Attached files, or ones still being read, are a draft too: an ask's keys leave it alone
-            // (composerTyped.ts).
+            // Attached or still-reading files count as a draft: an ask's keys leave it alone (composerTyped.ts).
             "data-draft-attachments": attachments.length + pending.length > 0 ? "" : undefined,
-            // WEB-SWAP: the prompt keeps its own draft (composerDraft.ts holds until it is written).
             [WEB_SWAP_KEPT_TEXT]: "",
           },
           onBeforeInput: stablePromptCallbacks.onBeforeInput,
@@ -3704,10 +3507,8 @@ function ComposerFrame({
         pending={pending}
         setAttachments={setAttachments}
         attachmentsRef={attachmentsRef}
-        // A held send is the status dot's to say, where it is mounted (ComposerStatusDot.tsx).
-        attachError={
-          attachError ?? (heldForHost && !statusDotMounts(snapshot) ? t("composer.sendingWhenReady") : undefined)
-        }
+        // A held send says so under the prompt (Leo, 2026-11-30, the composer status dot removed).
+        attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
         onRemoveAttachment={(id) => {
           setAttachments((current) => current.filter((item) => item.id !== id));
@@ -3743,7 +3544,7 @@ function ComposerFrame({
                 autoCapitalize="off"
                 autoCorrect="off"
                 onChange={(event) => setShellText(event.target.value)}
-                // ui-allow: the shell field's own editing keys (Enter runs, Esc or empty Backspace leaves, Ctrl-C stops).
+                // ui-allow: shell field's own keys (Enter runs, Esc/empty Backspace leaves, Ctrl-C stops).
                 onKeyDown={shellKeyDown}
               />
             </div>
@@ -3756,7 +3557,7 @@ function ComposerFrame({
               className="acpmux-import-input"
               type="file"
               accept=".jsonl,.json,text/plain,application/json"
-              // The /import picker: never shown or focused; the label is the command's language-neutral name.
+              // /import picker: never shown or focused; the label is the command's language-neutral name.
               hidden
               aria-label="/import"
               onChange={(event) => {
@@ -3777,7 +3578,7 @@ function ComposerFrame({
             {helpOpen && !open && (
               <ComposerListLayer>
                 <HelpSheet
-                  commands={commands}
+                  commands={listed}
                   onInsert={(command) => {
                     setHelpOpen(false);
                     pickFromPlus(command);
@@ -3796,7 +3597,7 @@ function ComposerFrame({
                   mark={typedSlash?.mark ?? "/"}
                   matches={matches}
                   active={selected}
-                  empty={!commands?.length ? t(COMPOSER_LABELS.noCommands) : t(COMPOSER_LABELS.noMatchingCommands)}
+                  empty={t(COMPOSER_LABELS.noMatchingCommands)}
                   fast={fastModeState(snapshot.summary?.configOptions)}
                   onHover={setActive}
                   onPick={pick}
@@ -3831,8 +3632,8 @@ function ComposerFrame({
                 const files = [...(event.currentTarget.files ?? [])];
                 // Cleared, choosing the same file again still fires change.
                 event.currentTarget.value = "";
-                // The person chose these files: what the composer can't attach is saved for the chat,
-                // and the host says where each came from (its own metadata: Screenshot, a download).
+                // The person chose these files: what can't attach is saved for the chat; the host reports each
+                // file's origin (Screenshot, a download).
                 void attach(files, true, "choose");
               }}
             />
@@ -3840,7 +3641,7 @@ function ComposerFrame({
               leading
             ) : (
               <ComposerPlusMenu
-                // Studio's look draws it as the reference's attach paperclip, before Send (composerLook.css).
+                // Studio look draws the reference's paperclip before Send (composerLook.css).
                 glyph={look === "studio" ? "paperclip" : "plus"}
                 planning={planning}
                 entries={plusEntries}
@@ -3849,9 +3650,8 @@ function ComposerFrame({
                   else if (CAPTURE_MODES[action]) {
                     void capture?.(CAPTURE_MODES[action])
                       .then(async (shot) => {
-                        // One over the image cap goes as a pasted one does: a preview, and its
-                        // original saved to the chat for the agent to read; a send waits for that
-                        // original (its preview is a reduced copy). Never refused for size.
+                        // Over the image cap goes as a paste does: preview plus original saved to the chat; send waits
+                        // for the original (the preview is reduced). Never refused for size.
                         const over = Boolean(shot && shot.size > MAX_IMAGE_BYTES);
                         if (shot) await attach([shot], over, undefined, over);
                       })
@@ -3876,28 +3676,57 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
+            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
+                `placeControl`). The location strip that also takes it shows only before the first send, so
+                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
+                be able to toggle a chat on and off of autocloud"). */}
+            {!locationVisible && placeControl}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
-            <ComposerStatusFoot
-              snapshot={snapshot}
-              link={machineLink}
-              heldForHost={heldForHost}
-              onReconnectMachine={onReconnectMachine}
-              onResumeQueue={resumeQueue}
-              pauseReason={pauseReason}
-            />
+            {/* No status dot (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot
+                thing yet"): a remote chat's link says only a link a person must know about, in words. */}
+            <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
           </PromptFocusProvider>
         }
-        // The context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // The Customize button under the chat box, when its experiment is on (ComposerCustomizer.tsx).
-        footCenter={<ComposerCustomizer />}
-        // A new chat has no ring: it shows from the first send (chatHasFirstSend, locationRow.ts),
-        // when the location strip goes. After that it keeps its place before the chat reports
-        // usage (inert, ContextRing), so the first report moves nothing in the row (hq#1957: the
-        // composer holds still while a turn runs); the context-usage setting hides it
-        // (showContextUsage), from its own right-click too, which also picks what it shows: the
-        // context or the plan usage limits (composerRing; UsageRingMenu).
+        // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
+        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
+        footCenter={
+          <>
+            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
+            {!shell && !locationVisible && snapshot.sessionId ? (
+              <span className="acpmux-machine-chip-slot" data-place="center">
+                <MachineChip
+                  session={snapshot.sessionId}
+                  kind={chipMachine.kind}
+                  name={chipMachine.name}
+                  localName={localName}
+                  ramFreeGB={chipReading?.ramFreeGB}
+                  load1={chipReading?.load1}
+                  cores={chipReading?.cores}
+                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
+                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
+                  onRefresh={onRefreshMachines}
+                  offloads={offloads}
+                  offloadReasons={offloadReasons}
+                  onOffload={onOffload}
+                  onMoveTo={onMoveTo}
+                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
+                  claims={machineClaims}
+                />
+                {/* The Customize button (an experiment) is centered here too: beside the chip it sits
+                    off the chip's end (machineChip.css), never on it. */}
+                <ComposerCustomizer />
+              </span>
+            ) : (
+              <ComposerCustomizer />
+            )}
+          </>
+        }
+        // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when
+        // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
+        // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides
+        // it, and the menu picks context or plan usage limits (composerRing; UsageRingMenu).
         ring={
           showContextUsage &&
           chatHasFirstSend(snapshot) && (
@@ -3909,7 +3738,7 @@ function ComposerFrame({
                 chat={snapshot.summary?.sessionId || sessionId}
                 onOpenDetails={onOpenContext}
                 onCompact={onCompact}
-                // A turn or a compaction running (a compaction is a turn): the row stays, inert.
+                // A turn or compaction (itself a turn) running: the row stays, inert.
                 compactDisabled={running}
                 {...(composerRing === "planUsage"
                   ? {

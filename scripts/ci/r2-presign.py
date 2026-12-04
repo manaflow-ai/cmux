@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Prints a SigV4 presigned URL for one R2 (S3 API) object, so a machine that holds no R2 key (a throwaway image VM)
 can PUT or GET exactly that object until the URL expires. The key comes from AWS_ACCESS_KEY_ID and
-AWS_SECRET_ACCESS_KEY, as for upload-r2-object.py.
+AWS_SECRET_ACCESS_KEY, as for upload-r2-object.py; AWS_SESSION_TOKEN, when set (R2 temporary credentials), is signed
+into the URL as X-Amz-Security-Token.
 
   r2-presign.py --endpoint-url https://ACCOUNT.r2.cloudflarestorage.com --bucket B --key K [--method PUT] [--expires 3600]
 
@@ -25,7 +26,7 @@ def _quote(value: str, safe: str = "-_.~") -> str:
 
 
 def presign(*, endpoint_url: str, bucket: str, key: str, method: str, expires: int, access_key: str,
-            secret_key: str, region: str, amz_date: str) -> str:
+            secret_key: str, region: str, amz_date: str, session_token: str = "") -> str:
     parsed = urllib.parse.urlsplit(endpoint_url)
     if parsed.scheme != "https" or not parsed.netloc:
         raise ValueError(f"endpoint must be an https URL: {endpoint_url}")
@@ -42,6 +43,8 @@ def presign(*, endpoint_url: str, bucket: str, key: str, method: str, expires: i
         "X-Amz-Expires": str(expires),
         "X-Amz-SignedHeaders": "host",
     }
+    if session_token:
+        query["X-Amz-Security-Token"] = session_token
     canonical_query = "&".join(f"{_quote(k)}={_quote(v)}" for k, v in sorted(query.items()))
     canonical_request = "\n".join([method, path, canonical_query, f"host:{host}\n", "host", "UNSIGNED-PAYLOAD"])
     string_to_sign = "\n".join(
@@ -70,7 +73,8 @@ def main() -> int:
     amz_date = os.environ.get("CMUX_R2_PRESIGN_AMZ_DATE") or dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     print(presign(endpoint_url=args.endpoint_url, bucket=args.bucket, key=args.key, method=args.method,
                   expires=args.expires, access_key=access_key, secret_key=secret_key,
-                  region=os.environ.get("AWS_DEFAULT_REGION") or "auto", amz_date=amz_date))
+                  region=os.environ.get("AWS_DEFAULT_REGION") or "auto", amz_date=amz_date,
+                  session_token=os.environ.get("AWS_SESSION_TOKEN", "")))
     return 0
 
 

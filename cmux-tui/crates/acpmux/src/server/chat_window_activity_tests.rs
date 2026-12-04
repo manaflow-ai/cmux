@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A window recomputes for an activity change of a chat it shows, and for the changes no row of
 //! it names: a session that moved to another chat (the chat it left changes too), and a session
 //! whose tag expires (a lapsed `archived` folds its children again), and a chat past the page

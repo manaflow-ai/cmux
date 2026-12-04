@@ -59,9 +59,19 @@
         "after_merge": "push to feat-cmux-next, same paths",
         "why": "advisory timing on display Macs; merge_hold already skips it by its (advisory) name, listed so the tier is the whole answer (cmuxterm-hq docs/rfd/0045-landing-tail.md)"
       }
+    },
+    "housekeeping": {
+      "ci-pr-superseded-cancel.yml": {
+        "workflow": "CI PR run cleanup",
+        "why": "bookkeeping on the pull request's own runs (job 'Cancel runs on older heads' cancels older heads' runs); it judges no code, so merge_hold (leo-workspace tools/land_judge merge_tier) never waits for or reruns a queued, running, cancelled or stale run of it, whatever the switch; a finished red still holds. cmux#63955 at fa25a779 (2026-11-28): its 3-minute job timed out on a hung checkout and glaeda reran it to rerun_failed_cap"
+      }
     }
   },
   "workflows": {
+    "agent-pane-acpmux-cache.yml": {
+      "kind": "publish",
+      "why": "saves the base's acpmux cargo build under the rust-cache key that pr-pipeline.yml's web-browser job restores for the agent-pane-real-acpmux step (#54935); it only builds, no verdict on a change"
+    },
     "app-ffi-release.yml": {
       "kind": "publish",
       "why": "publishes the app FFI release from the base"
@@ -69,6 +79,14 @@
     "app-ffi-repin.yml": {
       "kind": "publish",
       "why": "a bot that re-pins the app FFI after a release"
+    },
+    "app-store-shelf-cargo-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the App Store shelf check's Cargo build cache seed from the base"
+    },
+    "agent-turn-cloud.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only bench (a probe of a staging Cloud machine); both jobs skip a push"
     },
     "chief-evals.yml": {
       "kind": "check",
@@ -82,21 +100,33 @@
       "kind": "publish",
       "why": "a start matrix on live staging machines, run by its request file, not of the change"
     },
-    "cloud-machine-count-probe.yml": {
+    "cloud-probes.yml": {
       "kind": "publish",
-      "why": "a probe of live staging machines, not of the change"
+      "why": "request-file probes of live staging and development machines, not checks of the change"
     },
     "cloud-staging-test-sweep.yml": {
       "kind": "publish",
       "why": "deletes the staging test account's leftover machines, not a check of the change"
     },
-    "cloud-surge-proof.yml": {
+    "cloud-prod-test-sweep.yml": {
       "kind": "publish",
-      "why": "a proof run of Cloud Surge on live development machines, not of the change"
+      "why": "deletes the production probe account's leftover machines so journey-production has quota room (#70854), not a check of the change"
     },
     "cloud-journey-teammate.yml": {
       "kind": "publish",
       "why": "push-only teammate cloud journey publication/probe; no pull-request verdict"
+    },
+    "cmux-machine-channel-cargo-seed.yml": {
+      "kind": "publish",
+      "why": "publishes a Cargo build cache seed from the base"
+    },
+    "cmux-next-hourly-full-tier.yml": {
+      "kind": "publish",
+      "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
+    },
+    "pinned-files-mirror.yml": {
+      "kind": "publish",
+      "why": "publishes the pinned file blobs to the download mirror"
     },
     "platform-fleet-inventory.yml": {
       "kind": "publish",
@@ -118,13 +148,13 @@
       "kind": "publish",
       "why": "builds and publishes the Chromium host from the base"
     },
-    "cmux-browser-host-release.yml": {
-      "kind": "publish",
-      "why": "publishes the browser host release from the base"
-    },
     "cmux-duress.yml": {
       "kind": "check",
       "why": "duress scenarios on each base head, compared with the previous base push's numbers (#51030); a pull request has no previous push to compare"
+    },
+    "cmux-mobile-ffi-release.yml": {
+      "kind": "publish",
+      "why": "a push only registers this dispatch-only release workflow; its jobs skip"
     },
     "cmux-mobile-ffi.yml": {
       "kind": "check",
@@ -137,6 +167,14 @@
     "cmux-next-base-linux.yml": {
       "kind": "check",
       "why": "reruns the step table's linux and web-browser jobs, which pr-pipeline.yml already runs on each pull request, on the base tip to name a red landing (#51391) and give base_red_excuse.py their base verdicts; report-only"
+    },
+    "cmux-next-degenerate-lab-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the degenerate lab's release cargo build to R2 (next-cache-writer) on a base push, at most once per 12 h window; a cache seed, not a verdict"
+    },
+    "cmux-next-tip-compile.yml": {
+      "kind": "check",
+      "why": "compiles the whole cmux-tui workspace at the merged tip, which a pull request's compile (that pull request merged with the base it saw) cannot judge, names the first merge that does not compile and tells its pull request; report-only"
     },
     "cmux-next-base-tier-kick.yml": {
       "kind": "publish",
@@ -184,7 +222,15 @@
     },
     "cmux-next-web-lint.yml": {
       "kind": "publish",
-      "why": "saves the lint-tool and Bun caches pull requests restore; its hook tests and whole-tree typecheck run on the pull request (ci/steps.toml webviews-typecheck), its lint verdict is cmux-next-fast-gates.yml's"
+      "why": "saves the lint-tool and Bun caches pull requests restore; its hook tests and whole-tree typecheck run on the pull request (ci/steps.toml web-lint-hook-tests and webviews-typecheck), its lint verdict is cmux-next-fast-gates.yml's"
+    },
+    "cmux-projection-publish.yml": {
+      "kind": "publish",
+      "why": "publishes one checked Linux cmux-projection binary for the pinned commit to files.cmux.com (R2) from the base (#68327)"
+    },
+    "cmux-rd-release.yml": {
+      "kind": "publish",
+      "why": "publishes the cmux-rd GitHub release (tag, archive, checksums, attestation) when the base's cmux-rd-host version changes; a publish, not a verdict on a change"
     },
     "cmux-rd-windows.yml": {
       "kind": "check",
@@ -222,9 +268,17 @@
       "kind": "publish",
       "why": "publishes the git mirror bundle the fleet clones from"
     },
+    "ios-link-ffi-cache-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and calls ios-fast-verdict-seed.yml to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
+    },
     "ios-internal-nightly-trigger.yml": {
       "kind": "publish",
       "why": "starts the iPhone internal build for a landing"
+    },
+    "key-glass-probe.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only key-to-glass probe (#69598); its job skips"
     },
     "mobile-worker-dev-deploy.yml": {
       "kind": "publish",
@@ -242,9 +296,137 @@
       "kind": "publish",
       "why": "puts the Stripe test key and reported teams on the cmux-platform Workers; a deploy of secrets, no verdict about a change"
     },
+    "punch-pair-staging.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only punch measurement against live staging (#69598); its job skips"
+    },
+    "screen-share-remote-commands-timing.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only timing of a pull request's app against live staging (#67817); every job skips"
+    },
+    "vm-image-rootfs-export.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only export of a recorded dev VM image (#67575); its job skips"
+    },
     "whats-new-gallery.yml": {
       "kind": "publish",
       "why": "publishes the What's New gallery pictures"
+    },
+    "bench-baselines-nightly.yml": {
+      "kind": "publish",
+      "why": "records the bench baselines from the base and uploads them to R2; a measurement, not a verdict on a change"
+    },
+    "cloud-mvp-nightly-readback.yml": {
+      "kind": "publish",
+      "why": "a probe of a published NIGHTLY: reads the Auto/Cloud MVP back in the app on the build fleet"
+    },
+    "acpmux-harness-parity-nightly.yml": {
+      "kind": "publish",
+      "why": "the daily acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac; the push on its own path only re-measures"
+    },
+    "chat-move-nightly-readback.yml": {
+      "kind": "publish",
+      "why": "a probe of a published NIGHTLY: moves a chat Local/Cloud/AutoCloud by the CLI on the build fleet and times it"
+    },
+    "cmux-next-web-perf.yml": {
+      "kind": "publish",
+      "why": "a manual measurement entry point; the push on its own path only registers it for dispatch"
+    },
+    "cmux-tui-clippy-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the base's cmux-tui clippy target as the seed for cold clippy-changed runs"
+    },
+    "ios-fast-verdict-dispatch.yml": {
+      "kind": "publish",
+      "why": "a recovery bot that re-answers a stale cmux/ios-fast pending; the push only registers it for dispatch"
+    },
+    "leo-session-archive-bucket.yml": {
+      "kind": "publish",
+      "why": "provisions the session archive R2 bucket and its sealed controller credential"
+    },
+    "mobile-old-phones.yml": {
+      "kind": "publish",
+      "why": "a probe of the deployed mobile API with the last shipped TestFlight phones"
+    },
+    "repo-archive-store.yml": {
+      "kind": "publish",
+      "why": "provisions the repo archive store R2 bucket and refreshes it from the base"
+    },
+    "rivals-nightly.yml": {
+      "kind": "publish",
+      "why": "records the rivals head-to-head on the bench Mac from the base and publishes the page to R2 (rivals/v1); a measurement, not a verdict on a change"
+    },
+    "vault-edge-e2e.yml": {
+      "kind": "publish",
+      "why": "an end-to-end probe of live vault edge grants on a real Cloud VM; the push only registers it for dispatch"
+    },
+    "static-analysis-daily.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only issue filer (a person dispatches it; main's nightly dispatcher is #47406); its job skips a push"
+    },
+    "web-bundle-matrix.yml": {
+      "kind": "check",
+      "why": "catches breaks that only the merged base shows: two pull requests each green alone whose union breaks the web bundles"
+    },
+    "cloud-machine-rollout-step.yml": {
+      "kind": "publish",
+      "why": "the Cloud machine channel's staged-rollout ring gate (RFD 0224 phase 3): re-signs and publishes the next share on a schedule; a push of its own file only registers it"
+    },
+    "cmux-config-ring.yml": {
+      "kind": "publish",
+      "why": "signs and publishes the config rings from the base (RFD 0224)"
+    },
+    "cmux-rd-release.yml": {
+      "kind": "publish",
+      "why": "tags and publishes a cmux-rd release from the base"
+    },
+    "chat-size-ladder.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers it for dispatch (#60144) and starts no job; its merge runs come from the post-merge batch suite chat-size-ladder"
+    },
+    "cmux-next-agent-conn-chaos.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers it for dispatch (#60144); its route job needs a pull_request and its chaos job skips a push"
+    },
+    "cmux-next-ios-gestures-tip.yml": {
+      "kind": "check",
+      "why": "the gesture matrix on the feat-cmux-next tip once per 30 minutes by design (#65817, RFD 0023 tier B: \"everything else runs once post-merge, batched\"); a red names the window's tip"
+    },
+    "cmux-patch-bundle.yml": {
+      "kind": "publish",
+      "why": "signs and publishes the patch bundles to files.cmux.com from the base (RFD 0224 phase 5, #65326)"
+    },
+    "device-hub-logs.yml": {
+      "kind": "publish",
+      "why": "a push only registers this dispatch-only log reader; its job skips"
+    },
+    "cmux-next-ios-try-ahead.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only keeps this dispatch-only workflow registered; its job runs on pull_request only, so it skips"
+    },
+    "rivals-nightly.yml": {
+      "kind": "publish",
+      "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"
+    },
+    "chat-size-ladder.yml": {
+      "kind": "check",
+      "why": "the post-merge batch calls it (cmux-next-post-merge.yml); a push of its own file only registers the dispatch and its jobs skip"
+    },
+    "cloud-machine-rollout-step.yml": {
+      "kind": "publish",
+      "why": "steps the Cloud machine channel's staged rollout from the signed channel file (RFD 0224 phase 3); a push of its own file only registers it"
+    },
+    "cmux-next-agent-conn-chaos.yml": {
+      "kind": "check",
+      "why": "a push of its own file only registers this dispatch-run chaos suite; its fleet job skips on a push"
+    },
+    "cmux-next-ios-gestures-tip.yml": {
+      "kind": "check",
+      "why": "the iOS gesture matrix on the tip at most once per 30 minutes, by design (RFD 0023 tier B, #65721)"
+    },
+    "cmux-patch-bundle.yml": {
+      "kind": "publish",
+      "why": "signs and publishes the patch bundles hosts apply (RFD 0224 phase 5)"
     }
   }
 }

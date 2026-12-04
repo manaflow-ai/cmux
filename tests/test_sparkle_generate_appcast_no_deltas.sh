@@ -70,6 +70,15 @@ name="$(basename "$dmg")"
 length="${CMUX_TEST_ENCLOSURE_LENGTH:-$(wc -c < "$dmg" | tr -d ' ')}"
 signature='sparkle:edSignature="fixture-signature" '
 [ "${CMUX_TEST_GENERATE_UNSIGNED:-}" = 1 ] && signature=""
+# CMUX_TEST_ITEM_PER_ARCHIVE=1: like the real tool, one item per archive in the folder.
+extra=""
+if [ "${CMUX_TEST_ITEM_PER_ARCHIVE:-}" = 1 ]; then
+  for other in "$archives"/*.dmg; do
+    [ "$other" = "$dmg" ] && continue
+    extra="${extra}    <item><sparkle:version>101</sparkle:version><enclosure url=\"https://example.invalid/$(basename "$other")\" length=\"3\" type=\"application/octet-stream\"/></item>
+"
+  done
+fi
 cat > "$archives/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -78,7 +87,7 @@ cat > "$archives/appcast.xml" <<XML
       <sparkle:version>102</sparkle:version>
       <enclosure url="https://example.invalid/${name}" sparkle:version="102" ${signature}length="${length}" type="application/octet-stream"/>
     </item>
-  </channel>
+${extra}  </channel>
 </rss>
 XML
 GA
@@ -236,6 +245,17 @@ for bash_bin in "${candidates[@]}"; do
   fi
   [ -s "$out_dir/appcast-deltas.xml" ] || fail "bash $version: no appcast written on the delta path"
   paste -sd' ' "$TMP_DIR/argv.log" | grep -q -- "--maximum-deltas 1 " || fail "bash $version: --maximum-deltas 1 not passed with previous archives: $(paste -sd' ' "$TMP_DIR/argv.log")"
+  # Stable release path with deltas (release.yml): the earlier releases' items are dropped, the new one stays.
+  if ! run_script "$bash_bin" "$out_dir/appcast-stable-deltas.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 CMUX_TEST_ITEM_PER_ARCHIVE=1 >"$out_dir/run-stable-deltas.log" 2>&1; then
+    fail "bash $version: stable delta path failed: $(tail -n 5 "$out_dir/run-stable-deltas.log")"
+  fi
+  [ "$(grep -c '<item>' "$out_dir/appcast-stable-deltas.xml")" = 1 ] || fail "bash $version: stable delta appcast kept an earlier release's item: $(cat "$out_dir/appcast-stable-deltas.xml")"
+  grep -q 'example.invalid/cmux-macos.dmg"' "$out_dir/appcast-stable-deltas.xml" || fail "bash $version: stable delta appcast lost the new item"
+  grep -q 'cmux-macos-101.dmg' "$out_dir/appcast-stable-deltas.xml" && fail "bash $version: an earlier archive's enclosure survived"
+  # Without the switch (NIGHTLY) every item stays, as before.
+  run_script "$bash_bin" "$out_dir/appcast-all-items.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 CMUX_TEST_ITEM_PER_ARCHIVE=1 >"$out_dir/run-all-items.log" 2>&1 \
+    || fail "bash $version: per-archive items failed without the switch: $(tail -n 5 "$out_dir/run-all-items.log")"
+  [ "$(grep -c '<item>' "$out_dir/appcast-all-items.xml")" = 2 ] || fail "bash $version: items dropped without SPARKLE_KEEP_ONLY_ARCHIVE_ITEM"
   # Explicit tools-directory injection remains a separate supported path.
   if ! run_script "$bash_bin" "$out_dir/appcast-tools.xml" env SPARKLE_TOOLS_DIR="$FAKE_TOOLS" SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 PATH="$HDI_BIN:/usr/bin:/bin" >"$out_dir/run-tools.log" 2>&1; then
     fail "bash $version: script failed with SPARKLE_TOOLS_DIR: $(tail -n 5 "$out_dir/run-tools.log")"

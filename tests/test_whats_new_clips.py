@@ -2,6 +2,7 @@
 """scripts/cmux-next/media/whats-new-clips.py: specs, cutting a capture to its clip steps, the
 idle-clip refusal, the clip's length, and the highlight's clip line. Encoding (ffmpeg, img2webp)
 and the fleet capture are not run here."""
+import hashlib
 import re
 import importlib.util, io, json, sys, tempfile, unittest
 from pathlib import Path
@@ -115,6 +116,20 @@ public enum SettingsPageAnchor: String, CaseIterable, Sendable {
 
 
 class SpecTests(unittest.TestCase):
+    def test_the_oh_my_zsh_clip_installs_only_into_the_tours_shell_home(self):
+        # Its before is a real Oh My Zsh asking to update on an app from before the fix; the install
+        # writes a .zshrc, so it must stop unless ZDOTDIR is tour.py's own shell-home, never a Mac's.
+        spec = clips.load_spec("oh-my-zsh-never-asks-to-update")
+        self.assertEqual(clips.spec_problems(spec), [])
+        typed = [s["cmux"][-1] for s in spec["steps"] if s.get("cmux", [])[-2:-1] == ["--text"]]
+        install = next(t for t in typed if "ohmyzsh" in t)
+        self.assertTrue(install.startswith("[[ $ZDOTDIR == */shell-home ]] && "), install)
+        self.assertNotRegex(install, r"(^|[\s\"'=])~/")
+        self.assertNotIn("$HOME", install)
+        # A stale update stamp and a commit behind upstream: what makes Oh My Zsh ask.
+        self.assertIn("LAST_EPOCH=1", install)
+        self.assertIn("reset -q --hard HEAD~1", install)
+
     def test_a_good_spec_has_no_problems(self):
         self.assertEqual(clips.spec_problems(SPEC), [])
 
@@ -129,6 +144,28 @@ class SpecTests(unittest.TestCase):
         }
         for words, bad in cases.items():
             self.assertTrue(any(words in p for p in clips.spec_problems(bad)), words)
+
+    def test_declared_waits_warn_at_the_limit_without_failing_the_spec_check(self):
+        steps = [{"title": "Setup", "wait": 20}, {"title": "Start", "wait": 5, "clip": True},
+                 {"title": "Between", "wait": 2}, {"title": "End cut", "wait": 1, "clip": True},
+                 {"title": "Cleanup", "wait": 20}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "demo.json")
+            Path(tmp, "demo.md").touch()
+            for between, warned in [(2, True), (1.5, False)]:
+                steps[2]["wait"] = between
+                path.write_text(json.dumps({**SPEC, "steps": steps}))
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                    self.assertEqual(clips.check(Path(tmp), Path(tmp)), [])
+                self.assertEqual("declared waits in the cut span 8 s" in stdout.getvalue(), warned)
+
+    def test_the_capture_state_runs_the_fixture_fake_agent(self):
+        fixture = {"harnesses": {"fake": {"argv": ["/usr/bin/python3",
+                                                  "{repo}/cmux-tui/crates/acpmux/tests/fake_agent.py"]}}}
+        state = clips.capture_state({**SPEC, "harnessFixture": fixture})
+        self.assertEqual(state["fakeHarness"], {"id": "fake"})
+        self.assertNotIn("harnessFixture", state)
+        self.assertNotIn("fakeHarness", clips.capture_state(SPEC))
 
     def test_the_capture_state_drops_the_clip_marks(self):
         state = clips.capture_state({**SPEC, "settings": {"a": 1}})
@@ -192,6 +229,24 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaisesRegex(clips.ClipError, "idle"):
             self.plan([bytes([10] * 64)] * 8)
 
+    def test_a_before_that_never_changes_is_its_one_frame_held(self):
+        # space-button-spacing's before (2026-11-27): the old app has no spacing setting, so the window is
+        # the same throughout, and that window is the before. An after like it stays refused (above).
+        frames = [Path(f"f{i}.png") for i in range(8)]
+        with mock.patch.object(clips, "gray", return_value=bytes([10] * 64)):
+            plan = clips.timeline(SPEC, frames, "crop", still=True)
+        self.assertEqual(plan, [(Path("f0.png"), clips.MIN_SECONDS)])
+
+    def test_clip_steps_that_wait_past_the_cap_are_refused_before_any_tour_runs(self):
+        long = {**SPEC, "steps": [{"title": "Scene", "wait": 2}, {"title": "Install", "wait": 5, "clip": True},
+                                  {"title": "Set", "wait": 3, "clip": True}]}
+        self.assertTrue(any("clip steps wait 8 s" in p for p in clips.spec_problems(long)))
+        fits = {**long, "steps": [{**s, "wait": min(s["wait"], 3)} for s in long["steps"]]}
+        self.assertFalse(any("clip steps wait" in p for p in clips.spec_problems(fits)))
+        # Every shipped spec fits: theme-flourishes (8 s), living-wallpapers (10 s), share-menu-to-chat (8 s)
+        # and ios-feed-hides-closed-tabs (14 s) never could.
+        self.assertEqual([p for p in clips.check() if "clip steps wait" in p], [])
+
     def test_a_clip_past_eight_seconds_is_refused(self):
         frames = [bytes([i * 7 % 256] * 64) for i in range(40)]
         with self.assertRaisesRegex(clips.ClipError, "at most 8"):
@@ -220,6 +275,45 @@ class HighlightTests(unittest.TestCase):
             (highlights / "other.md").unlink()
             (highlights / "sidebar-archive.md").write_text(f"title: T\nclip: {URL}?x=1 | {SHA}\n\nBody.\n")
             self.assertTrue(any("lives at" in p for p in clips.check(specs, highlights)))  # release-notes.py drops it
+
+    def test_check_base_refuses_a_new_or_improved_highlight_nothing_can_picture(self):
+        # workspace-row-mark-read-unread (#66177): an Improved highlight with no spec, no clip or gallery line and
+        # no webviews/ change reached the nightly with no picture and no before/after.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            notes = repo / "release-notes/next"
+            (notes / "highlights").mkdir(parents=True)
+            (notes / "clips").mkdir(parents=True)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "t")
+            (notes / "highlights/old.md").write_text("title: Old\ncategory: improved\n\nBody.\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            for name, head in {"menu": "category: improved", "fresh": "", "fixed": "category: fixed",
+                               "named": "category: new\ngallery: pages.home/default",
+                               "clipped": f"category: new\nclip: {URL} | {SHA}", "specced": "category: improved"}.items():
+                (notes / f"highlights/{name}.md").write_text(f"title: {name}\n{head}\n\nBody.\n".replace("\n\n\n", "\n\n"))
+            (notes / "clips/specced.json").write_text(json.dumps(SPEC))
+            (repo / "Sources").mkdir()
+            (repo / "Sources/Menu.swift").write_text("// the menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "head")
+            problems = clips.pictureless(base, "HEAD", repo)
+            self.assertEqual([p.split(":")[0] for p in problems], ["fresh.md", "menu.md"])
+            self.assertIn("release-notes/next/clips/menu.json", problems[1])
+            self.assertIn("its before", problems[1])
+            # A webviews/ source change lets the gallery infer a state; a test file alone does not.
+            (repo / "webviews/src").mkdir(parents=True)
+            (repo / "webviews/src/Menu.test.tsx").write_text("test\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "test only")
+            self.assertEqual(len(clips.pictureless(base, "HEAD", repo)), 2)
+            (repo / "webviews/src/Menu.tsx").write_text("menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "webview")
+            self.assertEqual(clips.pictureless(base, "HEAD", repo), [])
 
     def test_publish_wants_ocr_and_uploads_nothing_without_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,6 +447,21 @@ class NightlyTourTests(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()):  # no whats-new/ on the branch
             self.assertIsNone(clips.pr_media_files(get=lambda path: root[:1]))
         self.assertIs(clips.listed(None, clips.failure_marker), clips.failure_marker)
+
+    def test_pr_media_git_files_reads_the_branch_tree_without_the_rest_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = self.history(tmp)
+            git(remote, "checkout", "-q", "-b", "pr-media")
+            self.commit(remote, "clips", 1_800_000_000, {
+                "whats-new/fade/clip-auto-after.webp": "x",
+                "whats-new/tab/clip-auto-before.failed.json": "{}",
+                "other/ignored.txt": "y"})
+            files = clips.pr_media_git_files(remote=str(remote))
+            self.assertEqual(files, {"whats-new/fade/clip-auto-after.webp",
+                                     "whats-new/tab/clip-auto-before.failed.json"})
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertIsNone(clips.pr_media_git_files(remote=str(Path(tmp, "missing"))))
+            self.assertIn("asking the REST API", err.getvalue())
 
     def commit(self, repo, message, when, files):
         """Commits FILES ({relative path: text}) at WHEN (seconds since the epoch); returns the commit."""
@@ -557,7 +666,7 @@ class NightlyTourTests(unittest.TestCase):
             self.assertEqual([r["id"] for r in rows], ["f1", "newer"])
 
     def test_publish_auto_marks_each_clip_whose_tour_failed_with_its_tip_and_spec(self):
-        def render_tour(clip_id, tour_dir, out, keep):
+        def render_tour(clip_id, tour_dir, out, keep, role="after"):
             raise clips.ClipError("the tour did not run every step")
         put = mock.Mock()
         module = mock.Mock(put_files=put)
@@ -618,6 +727,57 @@ class NightlyTourTests(unittest.TestCase):
                                   tips=lambda until: [])
             self.assertEqual({r["before"] for r in rows}, {broken})
 
+    def test_a_before_older_than_the_build_floor_is_dropped_and_the_rest_share_a_tip_past_it(self):
+        # 2026-11-29: Xcode 27.2 could not build the shared before c6ff12463fb (older than #61522's
+        # curatedThemes fix), and the six Improved highlights sharing it lost their befores on every tour.
+        day = 86400
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.history(tmp)
+            t0 = 1_800_000_000
+            self.commit(repo, "root", t0, {"README": "r\n"})
+            old_tip = self.commit(repo, "a tip the old Xcode built", t0 + day, {"README": "s\n"})
+            self.commit(repo, "w0", t0 + day + 60, self.highlight("w0", "improved"))
+            floor = self.commit(repo, "builds with the new Xcode", t0 + day + 120, {"README": "f\n"})
+            self.commit(repo, "w1", t0 + day + 180, self.highlight("w1", "improved"))
+            self.commit(repo, "w2", t0 + day + 240, self.highlight("w2", "improved"))
+            previous = self.commit(repo, "previous tip", t0 + 2 * day, {"README": "p\n"})
+            tip = self.commit(repo, "tip", t0 + 2 * day + 60, {"README": "t\n"})
+            done = {clips.auto_url(name, "after") for name in ("w0", "w1", "w2")}
+            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", floor), mock.patch("sys.stdout", io.StringIO()) as out:
+                rows = clips.plan(previous, tip, Path(tmp, "t"), exists=lambda url: url in done, root=repo,
+                                  tips=lambda until: [old_tip])
+            # w0's tree predates the floor: no before; w1 and w2 skip the older tip for their own parent.
+            self.assertEqual([(r["id"], r["roles"], r["before"]) for r in rows],
+                             [("w1", ["before"], floor), ("w2", ["before"], floor)])
+            self.assertIn("w0: no before", out.getvalue())
+            # A tour on an older Xcode builds w0's tree: nothing is dropped.
+            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", floor), mock.patch("sys.stdout"):
+                rows = clips.plan(previous, tip, Path(tmp, "t1"), exists=lambda url: url in done, root=repo,
+                                  tips=lambda until: [old_tip], xcode="/Applications/Xcode_26.6.app")
+            self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
+            # A floor this checkout lacks changes nothing.
+            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", "e" * 40), mock.patch("sys.stdout"):
+                rows = clips.plan(previous, tip, Path(tmp, "t2"), exists=lambda url: url in done, root=repo,
+                                  tips=lambda until: [old_tip])
+            self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
+
+    def test_an_older_tour_xcode_builds_befores_under_the_floor(self):
+        # 2026-11-30: no 27.2 gui runner, so the tour takes 26.6 (cmux_next_media_runner.tour_xcode_app()),
+        # which builds trees older than the floor: their befores stay.
+        self.assertEqual(clips.build_floor(None), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor(""), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor("/Applications/Xcode_27.2.app"), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor("27.3"), clips.BEFORE_BUILD_FLOOR)
+        self.assertEqual(clips.build_floor("/Applications/Xcode_26.6.app"), "")
+        self.assertEqual(clips.build_floor("26.6"), "")
+
+    def test_the_before_build_floor_moves_with_the_pool_xcode_pin(self):
+        pins = (Path(__file__).resolve().parents[1] / "scripts/ci/xcode-pins.txt").read_text()
+        pool = dict(line.split() for line in pins.splitlines() if line and not line.startswith("#"))
+        self.assertEqual(pool["26"], clips.BEFORE_BUILD_FLOOR_XCODE,
+                         "the macOS 26 pool's Xcode moved: set BEFORE_BUILD_FLOOR to the oldest commit "
+                         "that builds with it, then BEFORE_BUILD_FLOOR_XCODE")
+
     def test_nightly_tips_are_the_successful_nightly_next_push_runs_newest_first(self):
         paths = []
 
@@ -635,6 +795,29 @@ class NightlyTourTests(unittest.TestCase):
             raise clips.ClipError("gh exited 1")
         with mock.patch("sys.stdout"):
             self.assertEqual(clips.nightly_tips(1_800_000_000, get=fails), [])
+
+    def test_notes_tips_are_the_shipped_heads_newest_first_without_the_rest_api(self):
+        index = {"builds": [
+            {"build": "4624602551001", "date": "2026-11-29", "head": "c" * 40},
+            {"build": "4612861738601", "date": "2026-11-28", "head": "b" * 40},
+            {"build": "4620000000001", "date": "2026-11-28", "head": "d" * 40},
+            {"build": "4600000000001", "date": "2026-11-27", "head": "a" * 40},
+            {"build": "4590000000001", "date": "2026-11-27", "head": "not a sha"}]}
+        asked = []
+        until = 1_795_827_600  # 2026-11-28T01:00:00Z
+        tips = clips.notes_tips(until, read=lambda url: asked.append(url) or index)
+        self.assertEqual(asked, [clips.NOTES_INDEX])
+        self.assertEqual(tips, ["d" * 40, "b" * 40, "a" * 40])  # 11-29 is after UNTIL's day
+        def down(url):
+            raise OSError("down")
+        with mock.patch("sys.stdout"):
+            self.assertEqual(clips.notes_tips(until, read=down), [])
+        with mock.patch.object(clips, "notes_tips", lambda until: ["e" * 40]), \
+             mock.patch.object(clips, "nightly_tips", lambda until: self.fail("asked REST")):
+            self.assertEqual(clips.shipped_tips(until), ["e" * 40])
+        with mock.patch.object(clips, "notes_tips", lambda until: []), \
+             mock.patch.object(clips, "nightly_tips", lambda until: ["f" * 40]):
+            self.assertEqual(clips.shipped_tips(until), ["f" * 40])
 
     def test_before_only_rows_take_no_plan_limit_slot(self):
         # The tour of 2026-11-16 (nightly-next 3674b7fcca): one row of the tip, six Improved highlights waiting
@@ -670,7 +853,7 @@ class NightlyTourTests(unittest.TestCase):
     def test_publish_auto_marks_no_failure_for_a_tour_that_never_ran(self):
         # "no app at 62da558...; its befores wait": the before tours never ran, and publish-auto marked them
         # failed with their spec, which put them behind every other row on the next plan.
-        def render_tour(clip_id, tour_dir, out, keep):
+        def render_tour(clip_id, tour_dir, out, keep, role="after"):
             raise clips.ClipError("the tour did not run every step")
         put = mock.Mock()
         module = mock.Mock(put_files=put)
@@ -776,6 +959,28 @@ class NightlyTourTests(unittest.TestCase):
         frames = clips.tour_frames(SPEC, manifest, Path("/tour"), Path("/unused"))
         self.assertEqual([f.name for f in frames], ["frame-00001.jpg", "frame-00004.jpg", "frame-00007.jpg"])
 
+    def test_a_window_that_goes_away_in_a_clip_step_ends_the_clip_on_an_empty_frame(self):
+        # warn-before-quit-shortcut's before (2026-11-27): the old app quits on the first ⌘Q, its frames stop
+        # 0.1 s into the step, and the clip was refused as "1 frame(s)". It now ends on the window, then empty.
+        manifest = self.manifest(0.0, 2.0, 3.5, video=False)
+        manifest["frames"] = [{"file": f"frames/frame-{i:05d}.jpg", "step": step, "time": t}
+                              for i, (step, t) in enumerate([(1, 0.0), (1, 1.9), (2, 2.0), (2, 2.1)])]
+        made = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(clips, "size_of", return_value=(660, 612)), \
+                mock.patch.object(clips, "run", side_effect=lambda argv, **kw: made.append(argv)):
+            with self.assertRaisesRegex(clips.ClipError, "span 1 frame"):
+                clips.tour_frames(SPEC, manifest, Path("/tour"), Path(tmp))
+            self.assertEqual(made, [], "no empty frame while the window is there")
+            manifest["frames_ended"] = {"step": 2, "time": 2.2, "reason": "no window"}
+            ended = clips.tour_frames(SPEC, manifest, Path("/tour"), Path(tmp))
+        self.assertEqual([f.name for f in ended], ["frame-00001.jpg", "frame-00003.jpg", "closed.png"])
+        self.assertIn(f"color=c={clips.CLOSED_COLOR}:s=660x612", made[0])
+        # A window that went away outside the clip steps adds nothing.
+        manifest["frames_ended"]["step"] = 3
+        with self.assertRaisesRegex(clips.ClipError, "span 1 frame"):
+            clips.tour_frames(SPEC, manifest, Path("/tour"), Path("/unused"))
+
     def test_a_tour_with_a_failed_clip_step_or_no_step_times_is_refused(self):
         with self.assertRaisesRegex(clips.ClipError, "steps failed: Archive"):
             clips.tour_frames(SPEC, self.manifest(0, 1, 2, statuses={1: "unavailable"}), Path("/t"), Path("/u"))
@@ -787,10 +992,60 @@ class NightlyTourTests(unittest.TestCase):
         with self.assertRaisesRegex(clips.ClipError, "did not run every step"):
             clips.tour_frames(SPEC, {"steps": [], "error": "launch: no app"}, Path("/t"), Path("/u"))
 
+    def test_successful_publish_reports_every_planned_role_rejected(self):
+        names = ["fade-inactive-panes", "theme-flourishes"]
+        tip = "7682aa4571235d820f8e136c90202e2d93cabd1e"
+
+        def render(clip_id, *args, **kwargs):
+            # Run the real quality checks on an idle crop and a ten-second changing crop.
+            frames = [Path(str(i)) for i in range(10)]
+            pixels = [bytes([0])] * 5 + [bytes([0 if clip_id == names[0] else 255])] * 5
+            with mock.patch.object(clips, "gray", side_effect=pixels):
+                clips.timeline({**SPEC, "frameInterval": 1}, frames, "crop")
+
+        media = mock.Mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            tour_folders(Path(tmp), names, ["after"])
+            plan = Path(tmp, "plan.json")
+            plan.write_text(json.dumps([{"id": name, "roles": ["after"]} for name in names]))
+            with mock.patch.object(clips, "render_tour", render), mock.patch.object(clips, "pr_media_module", return_value=media), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(clips.main(["publish-auto", "--plan", str(plan), "--results", tmp, "--tip", tip]), 0)
+        receipt = json.loads(stdout.getvalue().split("```json\n")[1].splitlines()[0])
+        self.assertEqual((receipt["kind"], receipt["tip"]), ("whats-new-clip-delivery", tip))
+        self.assertEqual(receipt["counts"], {"planned": 2, "published": 0, "rejected": 2, "no_tour": 0, "unpublished": 0})
+        self.assertEqual([(c["id"], c["role"], c["status"]) for c in receipt["clips"]],
+                         [(name, "after", "rejected") for name in names])
+        self.assertIn("every frame of the clip is alike", receipt["clips"][0]["reason"])
+        self.assertIn("10.0 s; at most 8", receipt["clips"][1]["reason"])
+        media.put_file.assert_not_called()
+        media.put_files.assert_called_once()  # failure markers are not published clips
+
+    def test_delivery_receipt_preserves_confirmed_writes_when_a_later_upload_fails(self):
+        media = mock.Mock()
+        media.put_file.side_effect = [None, RuntimeError("upload failed")]
+
+        def render(clip_id, tour_dir, out, keep, role):
+            out.write_bytes(b"clip")
+            keep.mkdir()
+            (keep / "0000.png").touch()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tour_folders(Path(tmp), ["better"], ["before", "after"])
+            rows = [{"id": "better", "roles": ["after", "before"]}, {"id": "later", "roles": ["before"]}]
+            with mock.patch.object(clips, "render_tour", render), mock.patch.object(clips, "pr_media_module", return_value=media), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaisesRegex(RuntimeError, "upload failed"):
+                clips.publish_auto(rows, Path(tmp), Path(tmp))
+        receipt = json.loads(stdout.getvalue().split("```json\n")[1].splitlines()[0])
+        self.assertEqual(receipt["counts"], {"planned": 3, "published": 1, "rejected": 0, "no_tour": 1, "unpublished": 1})
+        self.assertEqual(receipt["clips"][0], {"id": "better", "role": "after", "status": "published", "bytes": 4,
+                         "url": clips.auto_url("better", "after"), "sha256": hashlib.sha256(b"clip").hexdigest()})
+        self.assertEqual([c["status"] for c in receipt["clips"][1:]], ["unpublished", "no_tour"])
+
     def test_publish_auto_renders_each_role_from_its_tour_folder_and_uploads_nothing_without_ocr(self):
         rendered = []
 
-        def render_tour(clip_id, tour_dir, out, keep):
+        def render_tour(clip_id, tour_dir, out, keep, role="after"):
             rendered.append((clip_id, tour_dir.parent.name, tour_dir.name))
             keep.mkdir(parents=True)
             (keep / "0000.png").write_bytes(b"png")
@@ -814,7 +1069,7 @@ class NightlyTourTests(unittest.TestCase):
             ocr.write_text('#!/bin/sh\ncase "$1" in *.webp) exit 2;; esac\ncat "$1"\n')
             ocr.chmod(ocr.stat().st_mode | stat.S_IEXEC)
 
-            def render_tour(clip_id, tour_dir, out, keep=None):
+            def render_tour(clip_id, tour_dir, out, keep=None, role="after"):
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(b"RIFF\0\0\0\0WEBPVP8X animated")
                 keep.mkdir(parents=True)
@@ -1153,7 +1408,7 @@ class WorkflowTests(unittest.TestCase):
         jobs = doc["jobs"]
         self.assertIn("plan --app iphone", next(s for s in jobs["plan"]["steps"] if s.get("id") == "plan")["run"])
         self.assertEqual(jobs["record"]["needs"], "plan")
-        self.assertEqual(jobs["record"]["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-gateway-xcode-26.6' }}")
+        self.assertEqual(jobs["record"]["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}")
         run = next(s for s in jobs["record"]["steps"] if s.get("id") == "record")["run"]
         self.assertTrue(run.startswith("set +e\n"))
         self.assertIn("--class simulator --script scripts/ci/cmux-next-ios-sim.sh", run)
@@ -1166,8 +1421,16 @@ class WorkflowTests(unittest.TestCase):
         # and the queue wait, cmux-ci's uncounted compile (5400 s) and the run fit the job with room to upload.
         self.assertIn('record_one "$id" "$roles" "$before" &', run)
         self.assertLess(run.index("record_one \"$id\""), run.index("\nwait\n"))
+        self.assertIn('--deadline "${QUEUE_S}s"', run)
+        # The step's key names the nightly, so the controller ranks it in the delivery class (nightlyOrPromoteJob:
+        # "nightly" in the key), not at -9 behind every queued simulator step (46020149254: 0 clips).
+        key = re.search(r'--key "([^"]+)"', run)
+        self.assertIsNotNone(key, "each clip step passes its own --key")
+        self.assertIn("nightly", key.group(1).lower())
+        self.assertIn("$id", key.group(1))
+        self.assertIn("GITHUB_RUN_ID", key.group(1))
         self.assertIn('--queue-timeout "$QUEUE_S" --timeout "$RUN_S"', run)
-        bounds = dict(re.findall(r"\b(QUEUE_S|RUN_S)=(\d+)", run))
+        bounds = dict(re.findall(r"\b(QUEUE_S|RUN_S)=\"?(?:\$\{\w+:-)?(\d+)", run))  # QUEUE_S defaults a repo variable (#63019)
         self.assertLessEqual(int(bounds["QUEUE_S"]) + 5400 + int(bounds["RUN_S"]),
                              (jobs["record"]["timeout-minutes"] - 20) * 60)
         self.assertIn('"$client" cancel', run)

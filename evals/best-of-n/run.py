@@ -55,7 +55,9 @@ TASKS = HERE / "tasks"
 # perf bounds, counter-default rules and random op sequences checked against a model; 27 tasks). haiku still solves
 # tasks_deep at 0.92 single (gain +0.05); codex/gpt-5.6-luna at effort low solves 0.70 single, 0.96 picked by a sonnet
 # judge (gain +0.26, judge gap 0; results/tasks_deep-*.json).
-SETS = ("tasks", "tasks_hard", "tasks_real", "tasks_report", "tasks_deep")
+# `tasks_deep2` (make_deep2.py): each task is two tasks_deep modules whose bugs must both be fixed, so a single
+# attempt solves it at about the product of the two rates (luna ~0.45, near the 0.37 where best-of-4's bound peaks).
+SETS = ("tasks", "tasks_hard", "tasks_real", "tasks_report", "tasks_deep", "tasks_deep2", "tasks_deep2h")
 REPORT_SETS = ("tasks_report",)
 
 
@@ -91,6 +93,20 @@ TERMINAL = {"completed", "failed", "cancelled"}
 ABSTAINED = "reviewer did not select"
 
 
+def modules(name: str) -> list[str]:
+    """The modules a task's attempt edits: its `modules` file's lines (a multi-module task keeps each variant's files
+    in starter/, reference/ and partial/), else the one module named after the task."""
+    listed = TASKS / name / "modules"
+    return listed.read_text().split() if listed.is_file() else [name]
+
+
+def variant(name: str, src: str, module: str) -> Path:
+    """The file holding MODULE in variant SRC (starter.py, reference.py, partial.py) of task NAME."""
+    if (TASKS / name / "modules").is_file():
+        return TASKS / name / src.removesuffix(".py") / f"{module}.py"
+    return TASKS / name / src
+
+
 def tasks(only: str | None) -> list[str]:
     names = sorted(p.name for p in TASKS.iterdir() if (p / "prompt.md").is_file())
     if only:
@@ -115,7 +131,8 @@ def setup(work: Path, only: str | None = None) -> Path:
     git(repo, "init", "-q", "-b", "main")
     for name in tasks(only):
         (repo / name).mkdir()
-        shutil.copy(TASKS / name / "starter.py", repo / name / f"{name}.py")
+        for m in modules(name):
+            shutil.copy(variant(name, "starter.py", m), repo / name / f"{m}.py")
         shutil.copy(TASKS / name / "prompt.md", repo / name / brief_name())
     (repo / "README.md").write_text(f"Small functions, one folder each; {brief_name()} in each folder is its "
                                     f"{'bug report' if brief_name() == 'ISSUE.md' else 'spec'}.\n")
@@ -133,6 +150,10 @@ def acpmux(*args: str, timeout: float = 120) -> dict:
 
 def prompt_for(name: str) -> str:
     spec = (TASKS / name / "prompt.md").read_text().strip()
+    if len(modules(name)) > 1:
+        files = ", ".join(f"`{name}/{m}.py`" for m in modules(name))
+        return (f"In this repository, edit only {files} (their specs are `{name}/SPEC.md`, repeated here; every one must "
+                f"meet them). Write your own checks if you want; do not add dependencies.\n\n{spec}")
     if brief_name() == "ISSUE.md":
         return (f"In this repository, fix the bug reported in `{name}/ISSUE.md` (repeated here) in `{name}/{name}.py`. "
                 f"Write your own checks if you want; do not add dependencies.\n\n{spec}")
@@ -293,15 +314,17 @@ def check(only: str | None = None) -> int:
     for name in tasks(only):
         with tempfile.TemporaryDirectory() as tmp:
             for src, want in (("reference.py", True), ("starter.py", False), ("partial.py", False)):
-                if src == "partial.py" and not (TASKS / name / src).is_file():
+                files = [variant(name, src, m) for m in modules(name)]
+                if src == "partial.py" and not all(f.is_file() for f in files):
                     continue
-                if not (TASKS / name / src).is_file():
+                if not all(f.is_file() for f in files):
                     print(f"{name}: no {src}")
                     bad += src == "reference.py"
                     continue
                 folder = Path(tmp) / src.removesuffix(".py") / name
                 folder.mkdir(parents=True)
-                shutil.copy(TASKS / name / src, folder / f"{name}.py")
+                for m, f in zip(modules(name), files):
+                    shutil.copy(f, folder / f"{m}.py")
                 passed, total, fails = hidden_tests(name, folder)
                 solved = passed == total and total > 0
                 print(f"{name} {src}: {passed}/{total}" + ("" if solved == want else f"  WRONG {fails[:3]}"))

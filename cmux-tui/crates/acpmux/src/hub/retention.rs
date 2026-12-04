@@ -71,7 +71,7 @@ impl Report {
         self.total.dropped += stats.dropped;
         self.total.trimmed += stats.trimmed;
         let freed = stats.bytes_before.saturating_sub(stats.bytes_after);
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         self.largest.push((
             freed,
             json!({"sessionId": session.id, "name": name, "bytesBefore": stats.bytes_before, "bytesAfter": stats.bytes_after}),
@@ -105,6 +105,7 @@ impl Hub {
     async fn retention_loop(hub: std::sync::Weak<Self>, wake: Arc<tokio::sync::Notify>) {
         {
             let mut last: Option<std::time::Instant> = None;
+            let mut pressure = store_pressure::PressureClock::default();
             loop {
                 {
                     let Some(hub) = hub.upgrade() else { return };
@@ -123,6 +124,8 @@ impl Hub {
                         // setting is a number of days: before the cold archive, which would
                         // compress chats about to go.
                         hub.history_delete_pass().await;
+                        // Deleted chats whose grace ended go (`soft_delete.rs`).
+                        hub.purge_deleted_chats().await;
                         // The cold archive of idle chats (`cold_archive.rs`), when its setting
                         // is on: after the rewrite, which leaves archived chats alone.
                         let cold = hub.clone();
@@ -138,23 +141,36 @@ impl Hub {
                         hub.transcript_offload_pass().await;
                     }
                 }
-                // Size pressure (`store_pressure.rs`): measured at every wake and at least every
-                // CHECK_EVERY, whatever SPACING says.
-                {
+                // Size pressure (`store_pressure.rs`): measured at a wake and at least every
+                // CHECK_EVERY, whatever SPACING says, paced by `PressureClock`.
+                let deferred = {
                     let Some(hub) = hub.upgrade() else { return };
                     if hub.shutting_down() {
                         return;
                     }
-                    let store = hub.config.read().await.store.clone();
-                    let relieve = hub.clone();
-                    if let Err(e) =
-                        tokio::task::spawn_blocking(move || relieve.relieve_store_pressure(&store))
-                            .await
-                    {
-                        tracing::warn!("store pressure pass: {e}");
+                    if pressure.due(std::time::Instant::now()) {
+                        let store = hub.config.read().await.store.clone();
+                        let relieve = hub.clone();
+                        let report = tokio::task::spawn_blocking(move || {
+                            relieve.relieve_store_pressure(&store)
+                        })
+                        .await;
+                        let still_over = match &report {
+                            Ok(Some(report)) => report["stillOver"] == json!(true),
+                            Ok(None) => false,
+                            Err(e) => {
+                                tracing::warn!("store pressure pass: {e}");
+                                true
+                            }
+                        };
+                        pressure.measured(std::time::Instant::now(), still_over);
+                        false
+                    } else {
+                        true
                     }
-                }
-                let _ = tokio::time::timeout(store_pressure::CHECK_EVERY, wake.notified()).await;
+                };
+                let wait = pressure.wait(std::time::Instant::now(), deferred);
+                let _ = tokio::time::timeout(wait, wake.notified()).await;
             }
         }
     }
@@ -217,7 +233,7 @@ impl Hub {
             CompactMode::Write { archive: req.archive.as_deref() }
         };
         let mut sessions = only.map_or_else(|| self.sessions(), |s| vec![s]);
-        sessions.sort_by_key(|s| s.meta().updated_at);
+        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let mut report = Report::default();
         for session in sessions {
             // A daemon shutting down ends the pass between two chats.
@@ -262,6 +278,7 @@ impl Hub {
             };
             match committed {
                 Ok(true) => {
+                    self.forget_history_fold(&session);
                     report.add(&session, stats);
                     if let Some(chat) = read_back {
                         report.read_back.push(json!({"sessionId": session.id,
@@ -405,6 +422,6 @@ impl Drop for Release {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "retention_tests.rs"]
 mod tests;

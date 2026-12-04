@@ -46,6 +46,12 @@ fi
 phase="${JOURNEY_PHASE:-}"
 status=0
 regressed=0
+# Set when a failed run's final attempt has a red that is not capacity (cloud-journey.ts --capacity-only): a run the
+# platform only turned away (the team's machines all in use by other journeys, a create refused at the cap, a rate
+# limit) says nothing about the deploy, so the verdict is not-run, which NOW's cloud_deploy_gate skips, not red,
+# which outweighs every older pass (cmux-vm.yml run 46001354720: quota_headroom 5/5 on both attempts while
+# cmux-platform's deploy journeyed on the same team). cmux-platform journey-after-deploy.sh reads the same codes so.
+own_red=0
 # JOURNEY_DEADLINE_EPOCH (backend.yml journey-staging: its job's start plus 47 min): the epoch second the whole
 # script must be done by, so a slow run ends as a red with its summary and verdict instead of a step-timeout kill
 # with neither. Each journey run is stopped (SIGTERM, which runs its cleanup) JOURNEY_TAIL_S before it, and a
@@ -81,13 +87,13 @@ rust_run() { # label, ts dir, extra args...
   local t0; t0="$(date +%s)"
   if ! bounded "$CMUX_PATH" "${args[@]}" "$@"; then
     if ! room_for_retry $(( $(date +%s) - t0 )) "$label (Rust driver)"; then
-      status=1
+      status=1; own_red=1
     else
       { printf '### %s%s, Rust driver (first run, failed; run again)\n\n' "${phase:+$phase: }" "$label"; cat "$dir/summary.md" 2>/dev/null || echo "(no summary written)"; echo; } >> "$summary"
       echo "::warning title=Cloud journey retried::$TARGET ${phase:+$phase }$label (Rust driver) failed once; running it again"
       rm -rf "$dir.first" && mv "$dir" "$dir.first" && mkdir -p "$dir"
       sleep "${JOURNEY_RETRY_DELAY_S:-15}"
-      if bounded "$CMUX_PATH" "${args[@]}" "$@"; then :; else status=1; fi
+      if bounded "$CMUX_PATH" "${args[@]}" "$@"; then :; else status=1; own_red=1; fi
     fi
   fi
   { printf '### %s%s, Rust driver (cmux cloud journey)\n\n' "${phase:+$phase: }" "$label"; cat "$dir/summary.md" 2>/dev/null || echo "(no summary written)"; echo; } >> "$summary"
@@ -138,7 +144,12 @@ run() { # label, extra args...
   # The credentialed staging job supplies a Linux cmux-tui so the link path is exercised.
   # Keep the existing sync skip for app-less jobs, and let the caller select the model used
   # by the guest chat (the staging smoke uses the local model stub, never a real credential).
-  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else args+=(--skip sync); fi
+  # JOURNEY_SKIP (comma list, cloud-journey.ts --skip): cells the caller leaves out. One --skip: the journey reads the
+  # first, so the sync skip joins it. A deploy gate can pass keys: the clean-room walk is report-only there (no verdict
+  # reads it) yet takes minutes of each journey; the scheduled journeys still walk it.
+  local skip="${JOURNEY_SKIP:-}"
+  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else skip="sync${skip:+,$skip}"; fi
+  if [ -n "$skip" ]; then args+=(--skip "$skip"); fi
   if [ -n "${JOURNEY_MODEL:-}" ]; then args+=(--model "$JOURNEY_MODEL"); fi
   # cmux-autocloud (RFD 0139) chats over the carrier after the journey's own dial; needs --cmux.
   if [ -n "${AUTOCLOUD_TUI_PATH:-}" ] && [ -n "${CMUX_PATH:-}" ]; then args+=(--autocloud-tui "$AUTOCLOUD_TUI_PATH"); fi
@@ -154,7 +165,14 @@ run() { # label, extra args...
       if bounded bun "$here/cloud-journey.ts" "${args[@]}" "$@"; then :; else status=1; failed=1; fi
     fi
   fi
-  if [ "$failed" = 1 ]; then annotate_failed "$label" "$dir"; fi
+  if [ "$failed" = 1 ]; then
+    annotate_failed "$label" "$dir"
+    if bun "$here/cloud-journey.ts" --capacity-only "$dir/journey.json"; then
+      echo "::warning title=Cloud journey not run::$TARGET ${phase:+$phase }$label: every red is capacity (the team had no room or was rate limited), not this commit's"
+    else
+      own_red=1
+    fi
+  fi
   { printf '### %s%s\n\n' "${phase:+$phase: }" "$label"; cat "$dir/summary.md" 2>/dev/null || echo "(no summary written)"; echo; } >> "$summary"
   # The send's Chrome trace (Perfetto), where journey-live uploads it: $RUNNER_TEMP/<target>/send-trace.json for the
   # test team's run, send-trace-<phase-label>.json for the others. Tracing never fails the journey.
@@ -168,10 +186,22 @@ run() { # label, extra args...
     # Only exit 3 is a proven green-to-red step. Exit 4 is a capacity-only red (no machine available, or rate
     # limited: cloud-journey.ts capacityOnly), the platform's load and never the deploy's; any other nonzero exit
     # is the compare itself failing. Neither rolls the deploy back.
+    # No baseline, no rollback: "regressed" means a step green on the baseline is red now, and with no baseline
+    # nothing was seen green. The verdict is then red (never proven), not regressed. The channel's baseline job
+    # cancels in progress per ref, so under steady pushes it almost never finishes: run 46207725851 (26579025,
+    # 2026-11-29) had none, its reply step went red on "No cmux inference gateway is online for this team" (the
+    # test team's setup, red on any build), and the settle moved the Cloud machine channel back 25 commits for
+    # 8 min (01:28-01:36Z), past the 60 min merge-to-channel bound.
     local rc=0
-    bun "$here/cloud-journey.ts" --compare "$out/baseline-$label/journey.json" "$dir/journey.json" > "$dir/compare.txt" 2>&1 || rc=$?
+    if [ ! -s "$out/baseline-$label/journey.json" ]; then
+      rc=5
+      echo "no baseline journey for $label: a red here is red, not regressed (no rollback)" > "$dir/compare.txt"
+    else
+      bun "$here/cloud-journey.ts" --compare "$out/baseline-$label/journey.json" "$dir/journey.json" > "$dir/compare.txt" 2>&1 || rc=$?
+    fi
     cat "$dir/compare.txt" >> "$summary"
     if [ "$rc" = 3 ]; then regressed=1
+    elif [ "$rc" = 5 ]; then echo "::warning title=Cloud journey::$label has no baseline journey; a red is not a regression, not rolling back"
     elif [ "$rc" = 4 ]; then echo "::warning title=Cloud journey::capacity-only red (no machine available or rate limited); not rolling back"
     elif [ "$rc" != 0 ]; then echo "::warning title=Cloud journey::compare failed (exit $rc); not rolling back"; fi
   fi
@@ -182,5 +212,5 @@ if [ -n "${PRODUCT_TEAM:-}" ]; then
 fi
 if [ "$phase" = baseline ]; then exit 0; fi
 if [ "$regressed" = 1 ]; then verdict regressed; exit 3; fi
-if [ "$status" = 0 ]; then verdict pass; else verdict red; fi
+if [ "$status" = 0 ]; then verdict pass; elif [ "$own_red" = 0 ]; then verdict not-run; else verdict red; fi
 exit "$status"

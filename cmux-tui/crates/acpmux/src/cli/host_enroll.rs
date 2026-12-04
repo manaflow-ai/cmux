@@ -25,6 +25,10 @@ mod update_step;
 use daemon_step::daemon;
 #[cfg(test)]
 use daemon_step::{Verdict, judge_daemon};
+/// The guarded timer install and its probe, shared with `daemon service install` (a join's).
+pub(crate) use update_step::{
+    guarded_install_script, parse as parse_update_probe, probe_script as update_probe_script,
+};
 
 /// The machine enroll or doctor works on.
 pub(crate) struct Plan {
@@ -1285,6 +1289,6 @@ fn harness(
     StepResult::new(Step::Harness, if fixed { StepState::Fixed } else { StepState::Ok }, detail)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_enroll_tests.rs"]
 mod tests;

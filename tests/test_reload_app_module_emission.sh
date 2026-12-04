@@ -46,4 +46,13 @@ printf '#!/bin/sh\nexit 1\n' > "$tmp/xcodebuild"
 grep -Fq 'if reload_skips_app_module_emission "$(selected_xcode_version)"; then' "$ROOT/scripts/reload.sh" \
   || fail "reload.sh does not decide the app's module emission through reload_skips_app_module_emission"
 
+# The app's code is the CmuxNextApp package target, and the cmux target a stub: the
+# skip must name both, or an app edit still type-checks every declaration again.
+for target in cmux CmuxNextApp; do
+  for setting in "CMUX_RELOAD_INTEGRATED_DRIVER_${target}=NO" "CMUX_RELOAD_INSTALL_MODULE_${target}=NO" \
+    "CMUX_RELOAD_SWIFT_FLAGS_${target}=-no-emit-module-separately"; do
+    grep -Fq "$setting" "$ROOT/scripts/reload.sh" || fail "reload.sh does not set $setting"
+  done
+done
+
 echo "PASS: reload.sh emits the app's module on Xcode versions that fail the module merge"

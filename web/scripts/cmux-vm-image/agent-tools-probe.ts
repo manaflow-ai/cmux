@@ -176,7 +176,13 @@ export function agentStepPlan(options: Pick<ProbeOptions, "modelRoute" | "vmId">
   return { run: false, status: "UNVERIFIED", reason: "no model route: a raw clone has no coderouter edge and the probe takes no credential; the tools acpmux attaches are checked without a model" };
 }
 
-/** A `claude` stand-in that appends its command line (one argument per line, then RECORD_END) to `out`. */
+/**
+ * A `claude` stand-in that appends its command line (one argument per line, then RECORD_END) to `out`.
+ * acpmux starts claude more than once at a time (the session, and live_models/claude.rs's `-p` model list
+ * beside it), so each launch is built in its own file and appended with one write: in roll 45906244147 the
+ * printf-per-line appends of the session and a model-list launch interleaved, the session's record lost
+ * its MCP_CONFIG_LINE to the next record, and the probe read no servers at all.
+ */
 export function recorderScript(out: string): string {
   return [
     "#!/bin/sh",
@@ -384,6 +390,33 @@ async function pngCheck(vm: Vm, check: Checker, result: ProbeResult, outDir: str
   }
 }
 
+/**
+ * How often prepare asks a clone's daemon for the probe workspace. Roll 46100096471: a fresh clone's first daemon
+ * request ran past the CLI's 30 s bound (live answered in 0.65 s), as in rolls 45914140136 (42 s) and 45916909960;
+ * the request is `show || create`, so a second ask is safe and finds the workspace the first one may have made.
+ */
+export const DAEMON_TERMINAL_TRIES = 2;
+
+/**
+ * What a clone's machine was doing while its daemon left the workspace ask unanswered, read without the daemon's
+ * socket (which is what is stuck). Rolls 46100096471 and 46107492079: `daemon status` said only "running but busy"
+ * for 67 s on the candidate while the live image answered in under 2 s, so neither run said whether the daemon was
+ * on CPU, waiting on disk (a clone pages its snapshot in), short of memory, or blocked; this says which.
+ */
+export function stallEvidenceCommand(): string {
+  return [
+    `echo "uptime: $(cut -d' ' -f1 /proc/uptime)s load: $(cut -d' ' -f1-3 /proc/loadavg)"`,
+    `for r in cpu io memory; do echo "psi-$r: $(head -1 /proc/pressure/$r 2>/dev/null || echo none)"; done`,
+    `echo "top:"; ps -eo pid,pcpu,rss,stat,etimes,comm --sort=-pcpu | head -6`,
+    `pid=$(pgrep -f 'cmux-tui server [s]tart' | head -1); if [ -n "$pid" ]; then echo "daemon $pid threads: $(ps -L -o stat= -o wchan:20= -p "$pid" | sort | uniq -c | sort -rn | head -5 | tr -s ' ' | tr '\\n' ';')"; else echo "daemon: no cmux-tui server process"; fi`,
+  ].join("; ");
+}
+
+/** The probe workspace, shown if it exists, else created: safe to run again. */
+export function workspaceEnsureCommand(cli: string): string {
+  return `${cli} workspace name:${WORKSPACE} show >/dev/null 2>&1 || ${cli} workspace create --name ${WORKSPACE} >/dev/null && echo ok`;
+}
+
 /** Static checks, the probe folder, the loopback pages and the probe workspace. */
 async function prepare(vm: Vm, check: Checker, result: ProbeResult): Promise<boolean> {
   const s = kv((await run(vm, staticCheckCommand())).stdout);
@@ -410,22 +443,41 @@ async function prepare(vm: Vm, check: Checker, result: ProbeResult): Promise<boo
   await run(vm, `setsid python3 -m http.server ${PAGE_PORT} --bind 127.0.0.1 --directory ${PROBE_DIR}/www >${PROBE_DIR}/www.log 2>&1 < /dev/null & echo started`, 30_000, DEVBOX_WORK_USER);
   const C = `${CURRENT_BIN}/cmux-tui --session cloud`;
   const started = Date.now();
-  const ws = await run(vm, `${C} workspace name:${WORKSPACE} show >/dev/null 2>&1 || ${C} workspace create --name ${WORKSPACE} >/dev/null && echo ok`, 60_000, DEVBOX_WORK_USER);
+  let ws = await run(vm, workspaceEnsureCommand(C), 60_000, DEVBOX_WORK_USER);
+  for (let attempt = 2; ws.code !== 0 && attempt <= DAEMON_TERMINAL_TRIES; attempt++) {
+    console.log(`daemon-terminal: try ${attempt - 1} of ${DAEMON_TERMINAL_TRIES} failed after ${Date.now() - started} ms (${(ws.stdout.trim() || ws.stderr.slice(-200)).replace(/\s+/g, " ")}); asking again`);
+    ws = await run(vm, workspaceEnsureCommand(C), 60_000, DEVBOX_WORK_USER);
+  }
   result.timings.daemonTerminalMs = Date.now() - started;
   // Roll 45916909960: a clone's daemon left a request unanswered past the CLI's 10 s read bound (wire.rs), with no
   // evidence of what it was doing: a failure keeps the daemon's own status beside the CLI's words.
   const status = ws.code === 0 ? "" : (await run(vm, `timeout 20 ${C} daemon status 2>&1 | tail -15`, 30_000, DEVBOX_WORK_USER).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 120)}` }))).stdout.trim().replace(/\s+/g, " ");
-  check("daemon-terminal", ws.code === 0, `${ws.stdout.trim() || ws.stderr.slice(-300)}${ws.code === 0 ? "" : ` (after ${result.timings.daemonTerminalMs} ms; daemon status: ${status.slice(-600) || "none"})`}`);
+  const evidence = ws.code === 0 ? "" : (await run(vm, stallEvidenceCommand(), 30_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 120)}` }))).stdout.trim().replace(/\s+/g, " ");
+  check("daemon-terminal", ws.code === 0, `${ws.stdout.trim() || ws.stderr.slice(-300)}${ws.code === 0 ? "" : ` (after ${result.timings.daemonTerminalMs} ms; daemon status: ${status.slice(-600) || "none"}; machine: ${evidence.slice(-900) || "none"})`}`);
   return ws.code === 0;
 }
 
-/** One recorded launch: a fresh daemon with `env`, a session named `name`, one prompt, then shutdown. */
-function recordSteps(name: string, env: string): string[] {
+/** How often recordSteps starts a session whose launch was not recorded (a slow clone's first daemon). */
+export const RECORD_TRIES = 2;
+
+/**
+ * One recorded launch: a fresh daemon with `env`, a session named `name`, one prompt, then shutdown, into
+ * `launches`. A try that recorded no session launch (no `--plugin-dir`) is made again, once: in roll
+ * 45914140136 the first step's session on a slow clone (its daemon terminal took 42 s, about 1 s live) was
+ * never launched within its bounds, while the next step's was. What acpmux said each try is kept.
+ */
+export function recordSteps(name: string, env: string, launches: string): string[] {
+  const out = (step: string) => `${PROBE_DIR}/${name}-${step}.txt`;
   return [
     `export ${env}`,
-    `{ ${CURRENT_BIN}/cmux-tui acp new -d -m claude -n ${name} --cwd ${WORK_DIR}; echo "exit $?"; } > ${PROBE_DIR}/${name}-new.txt 2>&1`,
-    `{ timeout 60 ${CURRENT_BIN}/cmux-tui acp send ${name} hello; echo "exit $?"; } > ${PROBE_DIR}/${name}-send.txt 2>&1`,
-    `{ timeout 60 ${CURRENT_BIN}/cmux-tui acp daemon shutdown --end-agents; echo "exit $?"; } > ${PROBE_DIR}/${name}-shutdown.txt 2>&1`,
+    `rm -f ${out("new")} ${out("send")} ${out("shutdown")}`,
+    `for try in $(seq 1 ${RECORD_TRIES}); do`,
+    `  for f in ${out("new")} ${out("send")} ${out("shutdown")}; do echo "try $try" >> "$f"; done`,
+    `  { ${CURRENT_BIN}/cmux-tui acp new -d -m claude -n ${name} --cwd ${WORK_DIR}; echo "exit $?"; } >> ${out("new")} 2>&1`,
+    `  { timeout 60 ${CURRENT_BIN}/cmux-tui acp send ${name} hello; echo "exit $?"; } >> ${out("send")} 2>&1`,
+    `  { timeout 60 ${CURRENT_BIN}/cmux-tui acp daemon shutdown --end-agents; echo "exit $?"; } >> ${out("shutdown")} 2>&1`,
+    `  grep -qx -- --plugin-dir ${launches} 2>/dev/null && break`,
+    "done",
   ];
 }
 
@@ -439,10 +491,11 @@ async function recordLaunch(vm: Vm, check: Checker, result: ProbeResult, outDir:
     `export ACPMUX_HOME=${PROBE_DIR}/acpmux-recorder ACPMUX_LOGIN_ENV=0`,
     // First the launch a person's chat gets (the gateway on), kept apart; then the same with the gateway off
     // (ACPMUX_MCP_GATEWAY=0), whose stdio servers the probe starts and calls itself.
-    ...recordSteps("gateway", `PATH=${GATEWAY_RECORDER_DIR}:$PATH`),
-    ...recordSteps("recorder", `PATH=${RECORDER_DIR}:$PATH ACPMUX_MCP_GATEWAY=0`),
+    ...recordSteps("gateway", `PATH=${GATEWAY_RECORDER_DIR}:$PATH`, GATEWAY_LAUNCHES),
+    ...recordSteps("recorder", `PATH=${RECORDER_DIR}:$PATH ACPMUX_MCP_GATEWAY=0`, LAUNCHES),
   ].join("\n");
-  result.timings.recordMs = await inTerminal(vm, "record", terminalScript("record", body), 180);
+  // Each try is bounded by its two 60 s timeouts plus `acp new`: two steps of RECORD_TRIES tries.
+  result.timings.recordMs = await inTerminal(vm, "record", terminalScript("record", body), 180 * RECORD_TRIES);
   let text = "";
   try {
     text = await readGuest(vm, LAUNCHES);
@@ -490,6 +543,34 @@ function displayWindowCommand(page: string): string {
     `export DISPLAY=${AGENT_DISPLAY} XAUTHORITY=${AGENT_XAUTHORITY} $(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ | grep '^CMUX_BROWSER_HOST_CHROMIUM=')`,
     `setsid "$CMUX_BROWSER_HOST_CHROMIUM" --no-first-run --user-data-dir=${PROBE_DIR}/chrome-profile --window-position=0,0 --window-size=1280,800 --app=${page} >${PROBE_DIR}/chrome.log 2>&1 < /dev/null &`,
     "sleep 5",
+  ].join("\n");
+}
+
+/**
+ * Where a browser that never answered the host is stuck. The host's first CDP call (Browser.setPermission, a 10 s
+ * bound) times out on a clone of a just-baked snapshot in a large share of rolls (14 of 25 sampled failures,
+ * hq docs/findings/2026-11-23-image-roll-slot-held.md; roll 46234670709, 5 attempts of 10 s), and the host sends
+ * Chrome's stderr to /dev/null, so no failure has said why. As root: the machine's load and pressure; each of the
+ * work user's Chrome and host processes with its state, kernel wait channel, stack and open files; the host's
+ * environment names (values only for display, font, XDG, HOME and browser-host settings); then, as the work user, a
+ * timed fontconfig scan and a timed fresh headless Chrome start with its stderr kept: a start past 10 s says the cold
+ * clone is the cause, a quick one says the host's own launch is.
+ */
+export function browserStallDiagnosticsCommand(): string {
+  const user = DEVBOX_WORK_USER;
+  const asUser = `setpriv --reuid=${user} --regid=${user} --init-groups env HOME=${DEVBOX_WORK_HOME}`;
+  return [
+    `echo "== machine"; ${stallEvidenceCommand()}`,
+    `chrome=$(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ 2>/dev/null | sed -n 's/^CMUX_BROWSER_HOST_CHROMIUM=//p')`,
+    `for p in $(pgrep -u ${user} -f '[c]hrome|[c]mux-browser-host'); do`,
+    `  echo "== pid $p $(awk '{print "state="$3}' /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null) etime=$(ps -o etime= -p $p 2>/dev/null | tr -d ' ')"`,
+    `  tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-300; echo`,
+    `  sed 's/^/  stack /' /proc/$p/stack 2>/dev/null | head -12`,
+    `  ls -l /proc/$p/fd 2>/dev/null | awk 'NR>1 {print "  fd "$9" "$10" "$11}' | grep -v -E 'socket:|pipe:|anon_inode:|/dev/null' | head -20`,
+    "done",
+    `h=$(pgrep -u ${user} -f '[c]mux-browser-host serve' | head -1); [ -n "$h" ] && { echo "== host env"; tr '\\0' '\\n' < /proc/$h/environ | sed -E '/^(DISPLAY|XAUTHORITY|WAYLAND_DISPLAY|FONTCONFIG_[A-Z_]*|XDG_[A-Z_]*|HOME|CMUX_BROWSER_HOST_[A-Z_]*)=/!s/=.*/=(set)/' | sort; }`,
+    `echo "== fc-list"; s=$(date +%s%N); ${asUser} timeout 60 fc-list 2>&1 | wc -l; echo "fc-list-ms=$(( ($(date +%s%N) - s) / 1000000 ))"`,
+    `echo "== fresh headless start"; d=$(mktemp -d); chown ${user} "$d"; s=$(date +%s%N); ${asUser} timeout 60 "$chrome" --headless --no-first-run --user-data-dir="$d/p" --dump-dom about:blank >"$d/out" 2>"$d/err"; echo "exit=$? chrome-start-ms=$(( ($(date +%s%N) - s) / 1000000 ))"; tail -20 "$d/err"; rm -rf "$d"`,
   ].join("\n");
 }
 
@@ -563,6 +644,22 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   }
   const mcpBrowser = await readGuest(vm, `${PROBE_DIR}/mcp-cmux.json`).catch(() => "");
   check("browser-page-title", mcpBrowser.includes(PAGE_TITLE), `the browser host ${mcpBrowser.includes(PAGE_TITLE) ? "returned" : "did not return"} "${PAGE_TITLE}"`);
+  // A red browser call keeps what the VM knew, since the VM is deleted: the browser processes with their
+  // state and kernel wait channel, and the journal's browser lines (the host's stderr reaches the daemon's).
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const facts = await run(vm, [
+      "ps -eo pid,ppid,user,stat,wchan:32,etimes,args --sort=start_time | grep -E '[c]hrome|[c]mux-browser-host|[c]mux-tui server' | cut -c1-400",
+      "echo '== journal'",
+      "journalctl -m --no-pager -o short-monotonic --since -10min | grep -iE 'browser|chrom|cdp|setPermission' | tail -200 | cut -c1-400",
+      "echo '== load'; cat /proc/loadavg; nproc; free -m",
+    ].join("; "), 60_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}` }));
+    writeFileSync(path.join(outDir, "browser-failure.txt"), facts.stdout);
+  }
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const stall = await run(vm, browserStallDiagnosticsCommand(), 180_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}`, stderr: "" }));
+    writeFileSync(path.join(outDir, "browser-stall.txt"), `${stall.stdout}\n${stall.stderr}`);
+    console.log(`INFO browser-stall (browser-stall.txt):\n${stall.stdout.split("\n").slice(0, 60).join("\n")}`);
+  }
   await pngCheck(vm, check, result, outDir, "browser");
   await pngCheck(vm, check, result, outDir, "cua", AGENT_DISPLAY_SIZE);
   const host = await run(vm, `pgrep -u ${DEVBOX_WORK_USER} -f '[c]mux-browser-host serve' | wc -l; tr '\\0' ' ' < /proc/$(pgrep -u ${DEVBOX_WORK_USER} -f '[c]hrome-linux64/chrome' | head -1)/cmdline 2>/dev/null | grep -cE -- '--no-sandbox|--disable-setuid-sandbox' || true`);
@@ -833,7 +930,10 @@ async function liveBaseline(fs: ReturnType<typeof freestyleClient>, ledger: Ledg
     warn("result", e);
     return none;
   } finally {
-    if (created) await deleteVm(created.vm, created.vmId, name, ledger);
+    if (created) {
+      await guestEvidence(created.vm, outDir);
+      await deleteVm(created.vm, created.vmId, name, ledger);
+    }
   }
 }
 
@@ -859,6 +959,33 @@ function browserGate(result: ProbeResult, live: Record<string, Check> | null, ou
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary && gate.warnings.length) {
     appendFileSync(summary, ["", "### Image browser check: already failing on the live image (not blocking)", "", ...gate.warnings.map((w) => `- **${w.check}**: ${one(w.detail).slice(0, 400)}`), ""].join("\n"));
+  }
+}
+
+/**
+ * What the guest looked like when the probe ended, kept as `guest-evidence.txt` beside the probe's files. Rolls
+ * 46234670709 and 46237724910 failed the candidate's browser, gemini and acpmux starts on timeouts ("Browser.setPermission
+ * timed out after 10000 ms", "acpmux daemon did not come up within 8s") and the artifact had no load, no process list
+ * and no daemon.log, so it could not tell a loaded guest from a broken one. Best effort: a guest that does not answer
+ * writes why instead.
+ */
+export function guestEvidenceCommand(): string {
+  return [
+    `echo '## machine'; ${stallEvidenceCommand()}`,
+    "echo '## free -m'; free -m",
+    "echo '## ps by cpu time'; ps -eo pid,user,etimes,time,pcpu,rss,args --sort=-time | cut -c1-240 | head -25",
+    `for f in $(find ${PROBE_DIR} ${DEVBOX_WORK_HOME} /root /tmp -maxdepth 6 -name daemon.log -mmin -180 2>/dev/null | head -8); do echo "## $f (tail 120)"; tail -n 120 "$f"; done`,
+    "echo '## journal warnings (last 15 min)'; journalctl --no-pager -p warning --since -15min 2>/dev/null | tail -60",
+  ].join("; ");
+}
+
+async function guestEvidence(vm: Vm, outDir: string): Promise<void> {
+  const file = path.join(outDir, "guest-evidence.txt");
+  try {
+    const r = await run(vm, `{ ${guestEvidenceCommand()}; } 2>&1`, 60_000);
+    writeFileSync(file, `${r.stdout}${r.stderr}\nexit ${r.code} in ${r.ms} ms\n`);
+  } catch (e) {
+    writeFileSync(file, `guest evidence not read: ${String(e)}\n`);
   }
 }
 
@@ -911,6 +1038,7 @@ export async function main(argv = process.argv): Promise<number> {
     error = String(e);
     console.error(`AGENT TOOLS PROBE FAILED: ${error}`);
   } finally {
+    await guestEvidence(vm, options.outDir);
     if (!options.vmId) await deleteVm(vm, vmId, name, ledger);
   }
   let gone = "kept (existing machine)";

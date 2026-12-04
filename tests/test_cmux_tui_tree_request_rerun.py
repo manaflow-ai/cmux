@@ -106,7 +106,7 @@ class WiringTest(unittest.TestCase):
     def setUp(self) -> None:
         job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["request"]
         self.step = next(s for s in job["steps"] if s.get("id") == "request")["run"]
-        self.sparse = job["steps"][0]["with"]["sparse-checkout"]
+        self.sparse = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["sparse-checkout"]
 
     def test_the_request_asks_the_script_with_the_runs_attempt_and_conclusion(self) -> None:
         self.assertIn('\\(.run_attempt)\\t\\(.conclusion // "")', self.step)

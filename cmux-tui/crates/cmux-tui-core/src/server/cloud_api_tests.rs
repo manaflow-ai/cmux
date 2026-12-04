@@ -325,6 +325,71 @@ fn share_with_me_puts_the_grant_through_the_platform_client() {
 }
 
 #[test]
+fn an_artifacts_read_goes_through_the_daemon_with_the_bearer_only_to_the_platform() {
+    let (origin, seen) = fake(|_| (200, r#"{"entries":[]}"#.into()));
+    let daemon = Daemon::start("artifacts");
+    let result = daemon
+        .send(
+            "cloud.artifacts.read",
+            params(&origin, "worker", json!({"route": "tree", "ref": "main", "path": "a b"})),
+            None,
+        )
+        .unwrap();
+    let answer = if result.get("value").is_some() { &result["value"] } else { &result };
+    assert_eq!(answer["status"], 200);
+    assert_eq!(answer["content_type"], "application/json");
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(answer["body_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(body, br#"{"entries":[]}"#);
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0].line.starts_with("GET /v1/artifacts/tree?ref=main&path=a+b "),
+            "{}",
+            seen[0].line
+        );
+        assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer secret-access"));
+        assert_eq!(seen[0].header("x-stack-refresh-token"), None);
+        assert_eq!(seen[0].header("cookie"), None);
+    }
+
+    // Bad params are the caller's (400 artifacts.invalid_params), not a transport failure.
+    let (code, _, details) = daemon
+        .send(
+            "cloud.artifacts.read",
+            params(&origin, "worker", json!({"route": "history", "limit": 0})),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(code, "operation.failed");
+    let failure = &details["extra"]["failure"];
+    assert_eq!(failure["kind"], "http");
+    assert_eq!(failure["status"], 400);
+    assert_eq!(failure["code"], "artifacts.invalid_params");
+
+    // Stack auth (classic Cloud) has no artifacts: 501, nothing sent.
+    let (_, _, details) = daemon
+        .send("cloud.artifacts.read", params(&origin, "stack", json!({"route": "tree"})), None)
+        .unwrap_err();
+    assert_eq!(details["extra"]["failure"]["status"], 501);
+
+    // A plain-http origin that is not loopback never gets the bearer.
+    let refused = daemon
+        .send(
+            "cloud.artifacts.read",
+            params("http://example.com", "worker", json!({"route": "tree"})),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(refused.0, "operation.failed");
+    let text = format!("{} {}", refused.1, refused.2);
+    assert!(!text.contains("secret-access"), "{text}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn a_classic_machine_exec_is_refused_before_any_request() {
     let (origin, seen) = fake(|_| (200, r#"{"exitCode":0,"stdout":"ok","stderr":""}"#.into()));
     let daemon = Daemon::start("machine");
@@ -445,5 +510,88 @@ fn no_record_or_log_of_the_daemon_holds_a_credential() {
         for secret in ["secret-access", "secret-refresh", "secret-key", "c2VjcmV0LWtleQ"] {
             assert!(!text.contains(secret), "{} holds {secret}", path.display());
         }
+    }
+}
+
+#[test]
+fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
+    // Hold more concurrent long-polls than the old 32/64 thread caps on the shared async runtime,
+    // and verify that a short owner call still completes immediately and every wait succeeds.
+    const CONCURRENT_WAITS: usize = 70;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let wait_origin = format!("http://{}", listener.local_addr().unwrap());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let server_release = Arc::clone(&release);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let entered_tx = entered_tx.clone();
+            let release = Arc::clone(&server_release);
+            std::thread::spawn(move || {
+                let mut chunk = [0_u8; 4096];
+                let _ = stream.read(&mut chunk);
+                let _ = entered_tx.send(());
+                let (lock, cvar) = &*release;
+                let mut guard = lock.lock().unwrap();
+                while !*guard {
+                    let (g, timeout) = cvar.wait_timeout(guard, Duration::from_secs(10)).unwrap();
+                    guard = g;
+                    if timeout.timed_out() {
+                        break;
+                    }
+                }
+                let text = r#"{"handoff":{"id":"ho_0123456789abcdef0123","version":4}}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+
+    let (short_origin, _) =
+        fake(|_| (200, r#"{"handoffs":[{"id":"h"}],"nextCursor":null}"#.into()));
+    let daemon = Arc::new(Daemon::start("async-runtime-no-cap"));
+
+    let mut handles = Vec::with_capacity(CONCURRENT_WAITS);
+    for _ in 0..CONCURRENT_WAITS {
+        let wait_daemon = Arc::clone(&daemon);
+        let origin = wait_origin.clone();
+        handles.push(std::thread::spawn(move || {
+            wait_daemon.send(
+                "cloud.owner.handoff_wait",
+                params(
+                    &origin,
+                    "owner",
+                    json!({"id": "ho_0123456789abcdef0123", "after": 0, "timeoutMs": 5000}),
+                ),
+                None,
+            )
+        }));
+    }
+
+    for i in 0..CONCURRENT_WAITS {
+        entered_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|e| panic!("wait {i}/{CONCURRENT_WAITS} did not reach fake API: {e}"));
+    }
+
+    let short =
+        daemon.send("cloud.owner.handoffs", params(&short_origin, "owner", json!({})), None);
+    assert_eq!(short, Ok(json!([{"id": "h"}])));
+
+    {
+        let (lock, cvar) = &*release;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    for (i, handle) in handles.into_iter().enumerate() {
+        let wait_result =
+            handle.join().unwrap().unwrap_or_else(|err| panic!("handoff_wait {i} failed: {err:?}"));
+        assert_eq!(wait_result["handoff"]["version"], 4);
     }
 }

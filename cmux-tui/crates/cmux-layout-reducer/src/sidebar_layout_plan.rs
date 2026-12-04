@@ -613,8 +613,9 @@ pub fn sections_migration_ops(document: &Document) -> Vec<Op> {
 }
 
 /// The ops that turn built-in Home and App Store items into app items
-/// (R63/R64). Each item keeps its id, place and every other field (label
-/// visibility, span, label, keys from a newer client); only its ref changes.
+/// (R63/R64). Each item keeps its id, place, label visibility and span; it
+/// is re-added fresh, so a stored label and unknown keys are dropped (the
+/// app's migration did the same).
 pub fn app_ref_migration_ops(document: &Document) -> Vec<Op> {
     let mut ops = Vec::new();
     for section in &document.sections {
@@ -627,9 +628,10 @@ pub fn app_ref_migration_ops(document: &Document) -> Vec<Op> {
             else {
                 continue;
             };
-            let mut moved = old.clone();
-            moved.reference.kind = "app".into();
-            moved.reference.value = (*app).into();
+            // A fresh item, like the app's `LayoutItem(id:ref:showsLabel:span:)`:
+            // a stored label and keys from a newer client do not carry over.
+            let mut moved = Item::new(&old.id, ItemRef::new("app", app), old.shows_label);
+            moved.span = old.span;
             ops.push(remove(&old.id));
             ops.push(Op::ItemAdd { item: moved, section: section.id.clone(), index: slot(index) });
         }

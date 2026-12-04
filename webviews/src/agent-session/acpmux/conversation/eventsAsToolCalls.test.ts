@@ -24,7 +24,7 @@ test("on: an urgent forum rule draws as acpmux's line, never as the person's pro
   on();
   expect(incomingPrompt(rule, announcement)).toEqual({
     kind: "message",
-    message: { name: "acpmux", text: rule, raw: rule },
+    message: { name: "acpmux", text: rule, raw: rule, tooling: true },
   });
 });
 
@@ -49,7 +49,7 @@ test("on: kinds the design does not name keep today's reading", () => {
   const text = "3 messages waited: 1 block, 2 FYIs";
   expect(incomingPrompt(text, { _meta: { provenance: { kind: "inbox_digest" } } })).toEqual({
     kind: "message",
-    message: { name: "acpmux", text, raw: text },
+    message: { name: "acpmux", text, raw: text, tooling: true },
   });
   const unknown = { _meta: { provenance: { kind: "brand_new_kind", from: "acp:abc", fromName: "coord" } } };
   expect(incomingPrompt("hi", unknown)?.kind).toBe("message");

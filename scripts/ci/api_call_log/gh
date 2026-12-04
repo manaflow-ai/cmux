@@ -146,5 +146,77 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
   fi
 } >/dev/null 2>&1 </dev/null
 
+# The hour's pace (github_token_pace.py, cmuxterm-hq docs/handbook/shared-quota-drained.md): every job draws on one
+# GITHUB_TOKEN hour, and a plain `gh` in a shell step spent it without asking, so the hour ran dry 16-39 minutes in
+# (ci-token-budget-sampler.yml, 2026-11-30 03:55Z-09:55Z) after the github-script and gh_budget_wait.sh waiters were
+# paced. Before a core call the shim reads the token's hour (GET /rate_limit, no quota) and, when the hour has used
+# more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
+# then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
+# or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only a bulk caller is paced: a job's first API_CALL_LOG_PACE_FROM (40) core calls never read or sleep. A sleep
+# bills the runner for every second of it and only moves a few calls later in the same hour, so it buys nothing for
+# a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
+# Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
+# docs/handbook/billed-runner-sleeps-for-pace.md).
+# A wait that cannot reach the line or the reset inside that bound is not taken: it only holds the runner and the call
+# spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
+# 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
+# It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
+if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
+  [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
+  {
+    st="$API_CALL_LOG_DIR/pace-$fp"
+    now=$(date +%s)
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
+    case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
+    case $total in "" | *[!0-9]*) total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    from=${API_CALL_LOG_PACE_FROM:-40}
+    case $from in "" | *[!0-9]*) from=40 ;; esac
+    if [ "$total" -le "$from" ]; then
+      # Not a bulk caller yet: no read, no sleep (see the note above).
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    elif [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    else
+      left=$((600 - spent))
+      [ "$left" -gt 120 ] && left=120
+      waited=0 used="" limit="" reset=""
+      if [ "$left" -gt 0 ]; then
+        if command -v timeout >/dev/null 2>&1; then lim="timeout 15"; else lim=""; fi
+        b=$(API_CALL_LOG_GH_PROBE=1 GH_PROMPT_DISABLED=1 $lim "$real" api rate_limit \
+          --jq '.resources.core | "\(.used)\t\(.remaining)\t\(.reset)"' 2>/dev/null | head -n 1)
+        case $b in
+          [0-9]*"$(printf '\t')"[0-9]*"$(printf '\t')"[0-9]*)
+            used=$(printf '%s' "$b" | cut -f1)
+            limit=$((used + $(printf '%s' "$b" | cut -f2)))
+            reset=$(printf '%s' "$b" | cut -f3)
+            due=$(awk -v u="$used" -v l="$limit" -v r="$reset" -v n="$now" -v left="$left" -v seed="$$" 'BEGIN {
+              srand(seed + n); share = (n - (r - 3600)) / 3600; if (share < 0) share = 0; if (share > 1) share = 1
+              allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
+              if (a <= 0 || l <= 0) { print 0; exit }
+              s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
+              if (s > left) { print 0; exit }
+              s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
+            case $due in *[!0-9]* | "") due=0 ;; esac
+            if [ "$due" -gt 0 ]; then
+              ${API_CALL_LOG_PACE_SLEEP:-sleep} "$due" && waited=$due
+              allowed=$(awk -v l="$limit" -v r="$reset" -v n="$now" 'BEGIN { s = (n - (r - 3600)) / 3600
+                if (s < 0) s = 0; if (s > 1) s = 1; print int(l * (0.04 + 0.96 * s)) }')
+              out=$(printf 'job-token-pace: gh-shim at=%s used=%s allowed=%s ahead=%s waited=%s workflow=%s job=%s tok=%s' \
+                "$now" "$used" "$allowed" "$((used - allowed))" "$waited" "$(clean "${GITHUB_WORKFLOW:-}")" \
+                "$(clean "${GITHUB_JOB:-}")" "$fp")
+              printf '%s\n' "$out" >>"${sink:-/nonexistent}" 2>/dev/null ||
+                printf '%s\n' "$out" >>"$API_CALL_LOG_DIR/pending.log" 2>/dev/null
+            fi
+            ;;
+        esac
+      fi
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
+    fi
+  } >/dev/null 2>&1 </dev/null
+fi
+
 set +f
 exec "$real" "$@"

@@ -1,0 +1,131 @@
+name: cmux-next degenerate lab build seed
+
+# Saves the degenerate lab's release test build (cmux-next-degenerate-lab.yml, `lab.py build`: the daemon and chat
+# parts' `cargo test -p acpmux --release --no-run`) to R2 through .github/actions/cargo-build-r2, which strips the
+# workspace crates, so every lab cell restores its dependencies instead of compiling them cold.
+# Leo: "de facto, im asking for 99% fewer minutes of ci time, period."
+#
+# Why: the lab's daemon and chat cells cost 2,151 and 1,973 runner-min a day (11-30), about 29 of each cell's ~33 min a
+# cold release build at two cargo jobs; eight SIGKILLs the cell's 32 GB VM (50 GB of rustc), so more jobs is no fix.
+#
+# Cost: a run only on a feat-cmux-next push that changes the cache key's inputs (Cargo.lock, the toolchain, the cargo
+# config), this seed or the scripts it runs, and then at most one seed build per 12 h window (`due`, an Actions-cache
+# marker on a pool slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the
+# newest entry, and cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes
+# it (the next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
+
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - cmux-tui/Cargo.lock
+      - cmux-tui/**/Cargo.lock
+      - cmux-tui/rust-toolchain.toml
+      - .cargo/config.toml
+      - scripts/cmux-next/degenerate-lab/lab.py
+      - .github/actions/cargo-build-r2/action.yml
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/cargo_target_strip.py
+      - .github/workflows/cmux-next-degenerate-lab-seed.yml
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-degenerate-lab-seed
+  cancel-in-progress: false
+
+env:
+  SEED_WINDOW_HOURS: "12"
+  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  due:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    name: is a lab build seed due
+    runs-on: cmux-linux
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.marker.outputs.cache-hit != 'true' }}
+    steps:
+      - name: Name this window's marker
+        id: window
+        run: |
+          set -euo pipefail
+          now="$(date -u +%s)"
+          echo "key=degenerate-lab-seed-due-$(( now / (SEED_WINDOW_HOURS * 3600) ))" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/seed-marker" && date -u +%FT%TZ > "$RUNNER_TEMP/seed-marker/started"
+
+      - name: Look for this window's seed
+        id: marker
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/seed-marker
+          key: ${{ steps.window.outputs.key }}
+          lookup-only: true
+
+      # Marked when the seed starts, as the lab's own nightly marker is: a push during the build finds it and waits for
+      # the next window rather than queueing a second 30-min build.
+      - name: Mark this window seeded
+        if: steps.marker.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/seed-marker
+          key: ${{ steps.window.outputs.key }}
+
+  seed:
+    name: seed the lab's cargo build
+    needs: due
+    if: ${{ needs.due.outputs.due == 'true' }}
+    # The lab's own label: cargo-build-r2 keys on the checkout path and cargo's fingerprints hold absolute paths
+    # (the target dir and CARGO_HOME), so a seed built on another runner type would rebuild every unit there.
+    runs-on: cmux-gcp-perf-jit-x64 # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; the lab reads this build on the same VM type
+    timeout-minutes: 80
+    permissions:
+      contents: read
+    # The writer form the R2 read-only guard accepts (tests/test_ci_pull_request_caches_are_read_only.py): the
+    # credentials exist on feat-cmux-next only, and the job writes only cmux-ci-cache-next (cargo-build-r2's bucket).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    # The lab's run job's stamps, so the seeded units are fresh there.
+    env:
+      ACPMUX_BUILD_OVERRIDE: degenerate-lab
+      CMUX_TUI_BUILD_COMMIT: degenerate-lab
+      CMUX_TUI_BUILD_TIME: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Restore the lab's cargo build from R2
+        id: cargo-cache
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/cargo-build-r2
+        with:
+          mode: restore
+          name: degenerate-lab-release
+
+      - name: Build the daemon and chat parts' tests
+        run: |
+          python3 -I scripts/cmux-next/degenerate-lab/lab.py build --out "$RUNNER_TEMP/degenerate-lab-seed" \
+            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target"
+
+      - name: Save the lab's cargo build to R2
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/cargo-build-r2
+        with:
+          mode: save
+          name: degenerate-lab-release
+          restored: ${{ steps.cargo-cache.outputs.cache-hit }}
+          registry-restored: ${{ steps.cargo-cache.outputs.registry-hit }}
+          access-key-id: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          account-id: ${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}

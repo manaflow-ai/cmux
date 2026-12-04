@@ -66,9 +66,20 @@ on:
       - "docs/ci/health-report.md"
       - "docs/privacy.md"
       - "docs/network-requirements.md"
+      - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+      - "docs/benches/coverage-map.md"
+      - "README.md"
+      - "README.ja.md"
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
+      - "cmux-tui/spec/**"
+      - "cmux-tui/docs/**"
+      - "cmux-tui/bindings/**"
+      - "cmux-tui/frontends/README*.md"
+      - "cmux-tui/frontends/web/README*.md"
       - "docs/remote-agents-and-cloud.md"
       - "docs/cmux-next/customize-recipes.md"
       - "cmux-tui/crates/acpmux/README.md"
@@ -94,15 +105,19 @@ permissions:
 # freshness, the guard self-tests and the menu check still fail.
 env:
   CMUX_NEXT_STYLE_GUARDS: warn
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 # feat-cmux-next pushes share one group: a started run finishes, and a newer push replaces the one
 # still pending. Per commit, at about 20 landings an hour, 53 of 60 base runs sat unstarted at once
 # (2026-11-18 06:57Z), about 15 Linux jobs each, ahead of every pull request's light jobs. The base-red
 # excuse and the feed watch read the newest base run at or before a commit, not one per commit.
+# ready_for_review gets a group of its own too: every job that judges the head skips that event (the draft's
+# run already judges the same head), so in the PR's shared group it cancelled the draft's run and left the
+# head with no guard verdict (4 of the 10 heads marked ready while their run was going, 03:34Z-04:40Z
+# 2026-11-27; tests/test_cmux_next_guards_route.py).
 concurrency:
-  group: cmux-next-guards-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}
+  group: cmux-next-guards-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -113,9 +128,13 @@ jobs:
   # '0' turns it off.
   full-carry:
     name: full-ci base merge carry
-    if: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ubuntu-24.04
+    # Only where a root job below would run on this event: with full-ci (or CI_LAND_FULL_PER_PR, which runs the full
+    # tier on ready-to-land); otherwise those jobs skip anyway and this job's runner decides nothing.
+    if: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 3
+    env:
+      GH_HTTP_DEADLINE_S: "120"  # head_tier.py reads through gh_http: give up inside timeout-minutes
     continue-on-error: true
     permissions:
       actions: read
@@ -147,13 +166,17 @@ jobs:
   # 1,115 runner starts in 5.1 h of 11-25 whose answer no job read.
   fast-check-route:
     name: fast check route
-    if: ${{ ((github.event.action != 'ready_for_review') && (github.event_name == 'pull_request' && (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && (github.event_name == 'pull_request' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Route this control-plane classifier to the 2-vCPU pool: it only reads the
+    # sparse router checkout and emits two strings, so the general cmux-linux
+    # pool's larger shared host adds no throughput.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       ci_guard_group: ${{ steps.route.outputs.ci_guard_group }}
+      nightly_guards: ${{ steps.route.outputs.nightly_guards }}
       own_change_checks: ${{ steps.route.outputs.own_change_checks }}
     steps:
       # The guard ownership reads ci-guards.yml and the tests' imports.
@@ -185,19 +208,60 @@ jobs:
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
           [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
+          # One reused workspace per sparse list (rnd rc-454d007c): jobs with different lists took turns with one .git on this
+          # VM, so a job after a narrower one widened the tree first (median 6.4 s widening the guards' list to the fast gates',
+          # 1.8 s reusing the same list, 5.1 s fresh: bench run 46133992029, 4 runs each). Each list keeps its own workspace
+          # beside $GITHUB_WORKSPACE, moved in and out by a rename on the same file system (no copy); 4 lists at most are kept.
+          ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
+          key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
+          have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
+          if [[ "$have" != "$key" ]] && { [[ "$have" =~ ^[0-9a-f]{16}$ ]] || [[ -d "$stash/$key" ]]; }; then
+            mkdir -p "$stash"; cd "$stash"
+            if [[ "$have" =~ ^[0-9a-f]{16}$ ]]; then rm -rf "${stash:?}/$have"; mv "$ws" "$stash/$have"; touch "$stash/$have"; else rm -rf "$ws"; fi
+            if [[ -d "$stash/$key" ]]; then mv "$stash/$key" "$ws"; else mkdir -p "$ws"; fi
+            ls -1t "$stash" | tail -n +5 | while read -r old; do rm -rf "${stash:?}/$old"; done
+          fi
           cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init -q .
-          echo "$mirror" > .git/objects/info/alternates
-          git config gc.auto 0
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          # Reuse a .git this step made (borrows the mirror, no promisor or partial-clone filter): `git checkout` then
+          # writes only what changed since the last job on this VM, not the whole tree (~10.7 s of ~13 s, rnd rc-0e8e7c8b).
+          reuse=fresh
+          if [[ -d .git && "$(cat .git/objects/info/alternates 2>/dev/null)" == "$mirror" ]] \
+            && [[ -z "$(git config --get remote.origin.promisor || true)$(git config --get extensions.partialclone || true)$(git config --get remote.origin.partialclonefilter || true)" ]] \
+            && [[ "$(git config --get remote.origin.url || true)" == "https://github.com/$GITHUB_REPOSITORY" ]] \
+            && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+            reuse=reused
+            if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
+            # `git sparse-checkout disable` (another job on this VM) moves sparsity into config.worktree, which
+            # overrides the core.sparseCheckout this step writes: keep .git/config the only config.
+            git config --unset-all extensions.worktreeConfig || true
+          fi
+          if [[ $reuse == fresh ]]; then
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            git init -q .
+            echo "$mirror" > .git/objects/info/alternates
+            git config gc.auto 0
+            git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          fi
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"
-          git config core.sparseCheckout true
-          printf '%s\n' "$SPARSE" > .git/info/sparse-checkout
-          git checkout -q --detach "$SHA"
-          echo "checked out $(git rev-parse HEAD) from the pool mirror"
+          # GitHub sends only keepalives while it builds a pack: abort a transfer under 1 B/s for 60 s (never
+          # 1000 B/s), bound each try and try 3 times (handbook network-transfer-stalls-the-whole-job). The mirror holds
+          # the objects, so this repository is complete without a failed try and a retry into it is safe.
+          for try in 1 2 3; do
+            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+              timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
+            [[ $try -lt 3 ]] || { echo "::error::merge ref fetch failed on all 3 tries (240 s each) on runner ${RUNNER_NAME:-unknown}"; exit 1; }
+            echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
+          done
+          if [[ -n "${SPARSE//[[:space:]]/}" ]]; then
+            git config core.sparseCheckout true
+            printf '%s\n' "$SPARSE" > .git/info/sparse-checkout
+          fi
+          # 8 parallel workers halve writing the ~69k-file tree (12.5 -> 6.2 s median, fresh .git or a sparse widen after a
+          # narrower job on this VM; rnd rc-c6f133b4).
+          git -c checkout.workers=8 checkout -q -f --detach "$SHA"
+          if [[ $reuse == reused ]]; then if [[ -n "${SPARSE//[[:space:]]/}" ]]; then git sparse-checkout reapply; else git sparse-checkout disable; fi; fi
+          [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
+          echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       # A router failure leaves the output empty, and the checks run.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
@@ -217,7 +281,9 @@ jobs:
   # full-ci or over 300 files). Nothing requires this job, so no rollup counts its skip.
   security-holes:
     name: workflow security holes and secrets this change adds
-    if: ${{ ((github.event.action != 'ready_for_review') && (github.event_name == 'pull_request' && (github.base_ref != 'feat-cmux-next' || github.workflow == 'docs-only fallback'))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && (github.event_name == 'pull_request' && (github.base_ref != 'feat-cmux-next' || github.workflow == 'docs-only fallback'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Security analysis is explicitly bounded to a 2-vCPU job (about 30 s of
+    # offline checks); keep it off the larger shared cmux-linux pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Two 5-minute checkout attempts plus about a minute of guards.
     timeout-minutes: 16
@@ -239,11 +305,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -326,7 +392,7 @@ jobs:
   # 2026-11-13..21) plus the run, and base-red-watch bisects it over the covered range. Pull requests are unchanged
   # (the coalesce job is skipped on them). vars.NEXT_GUARDS_COALESCE = '0' runs every push again.
   coalesce:
-    if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
     permissions:
       actions: read
@@ -345,9 +411,9 @@ jobs:
   pinned-asset-store:
     needs: [coalesce, full-carry]
     name: pinned assets exist in store
-    # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
-    # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
-    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Runs on every pull request, not Tier A (scripts/ci/affected-jobs.json pull_request_skip notes, #68842): a pin
+    # whose bytes are not published must be refused before it lands, since the nightly consumes it at once.
+    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -366,11 +432,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -396,7 +462,7 @@ jobs:
             base="$(git rev-parse HEAD^1)"
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$BEFORE" =~ ^0+$ ]]; then
             if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BEFORE" >/dev/null 2>&1 || true
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE" >/dev/null 2>&1 || true
             fi
             if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
               base="$BEFORE"
@@ -413,9 +479,16 @@ jobs:
           CMUX_CEF_R2_ENV_FILE: /dev/null
         run: scripts/cmux-next/check-pinned-assets.sh "${{ steps.base.outputs.base }}"
 
+  # On a pull request this call runs only the submodule forward-only guard and Guard status (about 62 + 13 + 11 s of
+  # runner on every head, 661 PR runs in 6 h on 2026-11-22). fast-check-route skips it when the diff touches none of
+  # that guard's inputs (scripts/ci/fast-check-inputs.json: gitlinks, .gitmodules, build.zig.zon, the Zig lock and
+  # the guard's scripts); a push runs it as before. fast-check-route itself skips a pull request into feat-cmux-next
+  # without full-ci (scripts/ci/affected-jobs.json pull_request_skip), and its empty output read as "run" (#50010),
+  # so this job carries the same skip clause as ci-guard-group and own-change-checks. Such a pull request runs that
+  # guard as pr-pipeline.yml's submodule-forward-only step. A pull request whose fast-check-route failed skips it too.
   nightly-guards:
-    needs: [coalesce, full-carry]
-    if: ${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false')) && needs.full-carry.outputs.tier != 'none' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: [coalesce, fast-check-route, full-carry]
+    if: ${{ ((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false')) && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.nightly_guards != 'false' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') }}
     permissions:
       contents: read
       checks: read
@@ -442,7 +515,7 @@ jobs:
   release-notary:
     name: release-notary guards at the tip
     needs: coalesce
-    if: ${{ (!cancelled() && needs.coalesce.outputs.run != 'false' && (github.event_name != 'pull_request')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (!cancelled() && needs.coalesce.outputs.run != 'false' && (github.event_name != 'pull_request')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
@@ -461,11 +534,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -487,7 +560,18 @@ jobs:
         run: |
           # The job ends at 15 minutes; the group gets 13 of them (--deadline: a mini has no GNU timeout), so a stuck
           # step ends in a "timed out" verdict instead of a cancelled job.
-          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
+          # A worker per core of the slot, not of the host: at most one per visible core, per CPU of its cgroup cpu.max
+          # quota and per 256 MiB of its memory.max (a worker here uses 130-200 MiB). A worker per visible thread ran
+          # 96 workers on an elastic slot capped at 8 GiB (job 143801484124) or 2 GiB (job 143704540939), and the group
+          # ran into the 780 s deadline with steps unfinished. 1 GiB a worker would give a 2 GiB slot 2 workers, about
+          # 1,200 s for the group on a pool slot (434-469 s at 8, jobs 143889690407, 143912455421, 143920467017).
+          # The quota term never goes under 8 (--quota-floor): cpu.max can read 1 CPU for a tick before the slot grows
+          # (cmuxterm-hq#47481), and these workers mostly wait, so 8 on a smaller quota cost nothing (96 workers on 8
+          # CPUs took 501 s, 8 took 485 s, run 47023858390). A failed sizing falls back to 8, never to the host's
+          # threads. env -u: the script answers a set CARGO_BUILD_JOBS as is, and that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota --quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=8
+          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
           python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/release-notary.json"
 
   # ci-guards.yml's `ci` group (workflow lints, hook trust, runner and cache policy: scripts/ci/guards-local.sh's
@@ -501,8 +585,9 @@ jobs:
   # on a pull request that reaches its inputs (compared with its base) and on every push (here, and in the release-notary job).
   ci-guard-group:
     name: cmux-next CI guard group
-    # A guard worker per core: the head and the base each run every routed group, on every pull request and push
-    # (175-359 s on 4 vCPU with 8 workers).
+    # A guard worker per core of the slot, not of the host (its cores, its cgroup cpu.max quota and a GiB of its memory
+    # each cap the count): the head and the base each run every routed group, on every pull request and push (175-359 s
+    # on 4 vCPU with 8 workers, when the list was 442 steps).
     # Linux only: the persistent cmux-linux pool, never a mini (on a mini 24 of its steps went red: no python3.9 or
     # node, temp-cwd scripts).
     needs: [coalesce, fast-check-route, full-carry]
@@ -514,10 +599,11 @@ jobs:
     # read 403, so the base re-ran every red step; a step flagged new only by a memory address in its failure text).
     # In no hour did most of its pull request runs pass. The push still runs it at every tip, and the merge gate
     # judges a skipped job as no red. The repository variable CI_GUARD_GROUP_ON_FULL_CI=1 restores it.
-    if: ${{ (((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.ci_guard_group != 'false' && (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' || vars.CI_GUARD_GROUP_ON_FULL_CI == '1') }}
+    if: ${{ (((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.ci_guard_group != 'false' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' || vars.CI_GUARD_GROUP_ON_FULL_CI == '1') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Temporary 35 (was 25) until the head pass is short again: green p50 rose from about 15 min to 20-23 min on
     # 11-20 12Z, and a third of runs were cancelled at 25 with no verdict, then re-run (hq docs/ci/ci-cut-ledger.md).
+    # The guard step's deadline is this minus 3 ("Run the ci guard group and the routed groups"): change both together.
     timeout-minutes: 35
     permissions:
       contents: read
@@ -544,11 +630,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -587,7 +673,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base="$(git rev-parse HEAD^1)"
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base="$BEFORE"
             # The checkout holds HEAD and its parent only, so a push of more than one commit leaves
             # the previous tip in a separate shallow history and `git merge-base` (the SwiftPM
@@ -596,7 +682,7 @@ jobs:
             # whose tip is not reached within 400 commits keeps no base, as an unreadable tip does.
             for _ in 1 2 3 4 5 6 7 8; do
               git merge-base "$BEFORE" HEAD >/dev/null 2>&1 && break
-              git fetch --no-tags --filter=blob:none --deepen=50 origin "$GITHUB_SHA" || break
+              git fetch --no-recurse-submodules --no-tags --filter=blob:none --deepen=50 origin "$GITHUB_SHA" || break
             done
             if ! git merge-base "$BEFORE" HEAD >/dev/null 2>&1; then
               echo "::warning::the previous tip $BEFORE shares no history with HEAD within reach"
@@ -694,14 +780,26 @@ jobs:
           GUARDS_AT_TIP: ${{ steps.changes.outputs.tip }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The job ends at 25 minutes; the base pass gets what the head pass leaves of 22 minutes of the job, so a slow base ends in a
-          # verdict (with unfinished base steps deferred to the merge gate) instead of a cancelled job that land-judge waits on.
-          # The head pass is bound too, to 15 minutes, so a slow head leaves 8 for the base's re-run and the verdict. Unbound,
-          # a head pass still running 23 minutes into the step (442 steps, 4 workers) was cancelled by the job timeout with
-          # no verdict. A cut head is red, never green: its unfinished steps have no result to compare.
+          # Both passes and the verdict end 3 minutes before the job's timeout-minutes (35), counted from the job's start, so a
+          # slow pass ends in a verdict (with unfinished base steps deferred to the merge gate) instead of a cancelled job
+          # that land-judge waits on. Unbound, a head pass still running 23 minutes into the step (442 steps, 4 workers)
+          # was cancelled by the job timeout with no verdict. A cut head is red, never green: its unfinished steps have no
+          # result to compare, and its push run leaves pull requests no base verdicts for them.
           step_started=$(date +%s)
-          # Both passes and the verdict end by minute 22 of the job (3 minutes left for the post steps and the runner's clean-up).
-          job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + 22 * 60 ))
+          # 3 minutes are left for the post steps and the runner's clean-up. This was minute 22 of a 25-minute job; the
+          # timeout went to 35 and the deadline stayed at 22, so 13 minutes of the job went unused while the head was cut.
+          job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + (35 - 3) * 60 ))
+          # A worker per core of the slot, not of the host: at most one per visible core, per CPU of the slot's cgroup
+          # cpu.max quota and per GiB of its memory.max. An elastic cmux-linux slot sees its host's 96 threads under
+          # 8 GiB: 96 workers there cut the head at 900 s with 448 of 730 steps unrun (job 143801484064), and 16 steps
+          # red only from contention (timeouts, a hung-test watchdog; job 143866347887), each green at 8 workers (run
+          # 46999928417). 8 workers peak at about 3 GiB (run 46986938927). On a 4-CPU elastic slot, 4 workers ran with no
+          # contention red where 96 had 11 (run 47021138989). The quota term never goes under 4 (--quota-floor): cpu.max
+          # is set per job and can read 1 CPU for a tick before it grows (cmuxterm-hq#47481, ovh-3-el-w9). A failed sizing
+          # falls back to 8, never to the host's threads. env -u: the script answers a set CARGO_BUILD_JOBS as is, and
+          # that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota --quota-floor 4 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=8
           # The base checkout is untracked in this workspace; the workload profile refuses a dirty checkout.
           echo "/.guard-base/" >> .git/info/exclude
           # The same call on a pull request and a push: a push has no changed-files list, so --feat-routes routes every group.
@@ -712,12 +810,19 @@ jobs:
           if [ -f "$RUNNER_TEMP/changed-files.txt" ] && [ -n "$CMUX_GUARDS_BASE_SHA" ]; then
             affected=(--affected "$CMUX_GUARDS_BASE_SHA")
           fi
-          head_budget=$(( job_deadline - $(date +%s) ))
-          if [ "$head_budget" -gt $(( 15 * 60 )) ]; then head_budget=$(( 15 * 60 )); fi
+          # The head gets the job's time first: its verdicts are the ones every pull request reuses as its base
+          # (guard_base_verdicts.py), and a base step left unfinished is unknown until the merge gate, never red. With a
+          # base checkout it leaves 4 minutes for the base's re-run (only the reds with no recorded verdict) and the
+          # verdict; with none (a push judged at its tip) it runs to the deadline. 730 steps take about 13 minutes on 8
+          # unshared cores (run 46986938927) and an estimated 19-25 on a shared 8-thread slot or VM (jobs 143704541320,
+          # 143777657348, 143789081038), and the old 15-minute bound cut every such run.
+          reserve=0
+          if [ -d .guard-base ]; then reserve=$(( 4 * 60 )); fi
+          head_budget=$(( job_deadline - reserve - $(date +%s) ))
           if [ "$head_budget" -lt 60 ]; then head_budget=60; fi
           head_status=0
           timeout --kill-after=10 "$head_budget" \
-            scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
+            scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" --results "$RUNNER_TEMP/guards-head.json" || head_status=$?
           if [ "$head_status" -eq 124 ] || [ "$head_status" -eq 137 ]; then
             echo "::error title=ci guard group head pass cut::the head pass hit its ${head_budget}s bound (exit ${head_status}); its unfinished steps have no head result"
             scripts/ci/guards-local.sh --list --feat-routes "$RUNNER_TEMP/changed-files.txt" "${affected[@]}" 2>/dev/null \
@@ -752,7 +857,7 @@ jobs:
             budget=$(( job_deadline - $(date +%s) ))
             if [ "$budget" -lt 60 ]; then budget=60; fi
             timeout --kill-after=10 "$budget" \
-              scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${steps[@]}" --root .guard-base \
+              scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --feat-routes "$RUNNER_TEMP/changed-files.txt" "${steps[@]}" --root .guard-base \
               --results "$RUNNER_TEMP/guards-base-run.json" > "$RUNNER_TEMP/guards-base.log" 2>&1 \
               || echo "::warning::the base re-run ended early (exit $?, budget ${budget}s); unfinished steps are deferred to the merge gate"
             tail -1 "$RUNNER_TEMP/guards-base.log"
@@ -781,7 +886,7 @@ jobs:
             ${{ runner.temp }}/guards-head.json
             ${{ runner.temp }}/guards-head.json.failures.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The static checks that may be red on the base, in one runner session and one checkout. Each was a job of its own
   # (vt-link-graph, nightly-static-capabilities, defaults-snapshot, page-strings), seconds of work behind a runner start
@@ -812,7 +917,7 @@ jobs:
     name: cmux-next static checks (vt-link-graph, nightly static capabilities, defaults snapshot, page strings)
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
-    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none') && (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A fork pull request runs on a hosted runner, never on LINUX_RUNNER.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Each former job's 5-minute cap is split among its steps (vt-link-graph 2+1+2, nightly static capabilities 5,
@@ -836,11 +941,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -952,6 +1057,33 @@ jobs:
         timeout-minutes: 5
         run: python3 tests/test_cmux_next_static_capability_runtime_only.py
 
+      - name: The stand-in daemon capability check refuses the stand-in #69977 fixed
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: python3 tests/test_cmux_next_fixture_daemon_capabilities.py
+
+      # Two pull requests that each import one name into a webviews file merge into
+      # "Identifier has already been declared" and a red web bundle (layoutGeometry, 2026-11-23..27).
+      - name: No webviews file imports one name twice
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        run: python3 tests/test_webviews_no_duplicate_import_names.py
+
+      # Leo, ask-5ad71ec59c: "Flag changes to user-visible defaults (like the banner, the Live button or Cmd+N)."
+      # A heads-up, never a red: the watched defaults a pull request changes become ::warning annotations at
+      # their file and line plus a step summary table. Not the blocking defaults guard #55271 deleted.
+      - name: Flag the user-visible defaults this change moves (warning only)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          python3 tests/test_user_visible_defaults.py
+          if git rev-parse --verify -q HEAD^1 >/dev/null; then
+            python3 scripts/ci/user_visible_defaults.py --base HEAD^1 --head HEAD
+          else
+            echo "::warning title=user-visible defaults check skipped::no parent commit in this checkout"
+          fi
+
       - name: The defaults snapshot tests
         id: defaults-snapshot
         if: ${{ !cancelled() }}
@@ -970,7 +1102,7 @@ jobs:
           INPUT_KEY: ${{ steps.step-keys.outputs.defaults-snapshot }}
         run: python3 scripts/ci/receipt_input_key.py record static-checks-defaults-snapshot --input-key "$INPUT_KEY" --out "$RUNNER_TEMP/ci-step-receipt/defaults-snapshot/receipt.json"
       - name: Save the defaults snapshot step's receipt (shadow)
-        if: ${{ !cancelled() && steps.defaults-snapshot-record.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.defaults-snapshot-record.outcome == 'success' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -997,7 +1129,7 @@ jobs:
           INPUT_KEY: ${{ steps.step-keys.outputs.group-menus }}
         run: python3 scripts/ci/receipt_input_key.py record static-checks-group-menus --input-key "$INPUT_KEY" --out "$RUNNER_TEMP/ci-step-receipt/group-menus/receipt.json"
       - name: Save the group menus step's receipt (shadow)
-        if: ${{ !cancelled() && steps.group-menus-record.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.group-menus-record.outcome == 'success' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1011,18 +1143,27 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/cmux-next/check-menu-actions.py
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # #59517 (2026-11-28) called the Hosted Chief's home rules ops by bare name
+      # (`chiefs_tab`); ops.rs answered unknownOp and every debug build stopped at
+      # launch until #64336 added the `cloud.` prefix. Every op name the Swift
+      # app calls must be one cmux-home-rules lists.
+      - name: Swift calls only home rules ops cmux-home-rules answers
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        run: python3 scripts/cmux-next/check-home-rules-ops.py --self-test && python3 scripts/cmux-next/check-home-rules-ops.py
+
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ !cancelled() }}
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       # No install: the generator reads only the catalogs and the settings schema.
       - name: Every page's strings generate with no missing translation
@@ -1045,7 +1186,7 @@ jobs:
           INPUT_KEY: ${{ steps.step-keys.outputs.page-strings }}
         run: python3 scripts/ci/receipt_input_key.py record static-checks-page-strings --input-key "$INPUT_KEY" --out "$RUNNER_TEMP/ci-step-receipt/page-strings/receipt.json"
       - name: Save the page strings step's receipt (shadow)
-        if: ${{ !cancelled() && steps.page-strings-record.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.page-strings-record.outcome == 'success' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1102,7 +1243,7 @@ jobs:
   static-checks-traced-audit:
     needs: static-checks
     name: cmux-next static checks traced-input audit (shadow)
-    if: ${{ (!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (needs.static-checks.outputs.would_skip == 'true' || needs.static-checks.outputs.step_would_skip == 'true')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (!cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (needs.static-checks.outputs.would_skip == 'true' || needs.static-checks.outputs.step_would_skip == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     continue-on-error: true
     timeout-minutes: 45
@@ -1118,7 +1259,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       - name: strace
         timeout-minutes: 3
@@ -1163,7 +1304,7 @@ jobs:
     name: cmux-next Rust notices generate
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
-    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none') && (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 25
     steps:
@@ -1180,11 +1321,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -1200,16 +1341,31 @@ jobs:
       - name: Changed notice inputs
         id: inputs
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || needs.coalesce.outputs.base != 'unknown' && needs.coalesce.outputs.base || github.event.before }}
         run: |
           set -euo pipefail
+          # A pull request compares with the base its merge commit was made on (the first parent);
+          # the event's base.sha can be older, and then base commits read as this change.
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            BASE_SHA=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          fi
           if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
           changed="$(git diff --name-only "$BASE_SHA" HEAD)"
           pattern='(^|/)Cargo\.(toml|lock)$|^scripts/cmux-next/remote-browser-host\.pin\.json$|^cmux-tui/build-support/notices/|^scripts/cmux-next/generate-third-party-notices\.sh$|^scripts/cmux-next/notices/|^Packages/macOS/CmuxNext/Package\.resolved$'
           if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+
+      # The generation runs `cargo tree` over cmux-tui (edition 2024, pinned in cmux-tui/rust-toolchain.toml) and
+      # the other Rust workspaces, so it needs the pinned toolchain, not whatever cargo the runner carries. With no
+      # toolchain step it used the runner's: a cmux-linux runner whose PATH has a distro cargo 1.75 and no rustup
+      # cannot parse an edition 2024 manifest (job 143704540853, 2026-12-02: "feature `edition2024` is required").
+      # Set it up as this workflow's other cargo jobs do.
+      - name: Set up pinned cmux-tui Rust
+        if: steps.inputs.outputs.run == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Generate the Rust notices from this tree (as the nightly does)
         if: steps.inputs.outputs.run == 'true'
@@ -1219,6 +1375,277 @@ jobs:
         run: |
           ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
             --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+
+  # The App Store shelf on every pull request head that touches what puts a package on the shelf or changes what an
+  # install does (the inputs of ci/steps.toml's app-store-shelf step and .github/workflows/app-store-shelf.yml).
+  # cmux#46903 added the setting-backed `cmux/worktree-cleanup` entry, merged with the shelf check never run (its pr
+  # pipeline job was skipped by the land tier), and the nightly's App Store shelf job went red on it for hours
+  # (cmux#61127 fixed it; the nightly feed stood still). This runs the same script the nightly runs
+  # (scripts/ci/app-store-shelf-check.sh) at the pull request's own head, draft or ready
+  # (tests/test_head_tier.py KEEP_ON_EVERY_HEAD). A change that reaches no shelf input ends after a checkout and a diff.
+  # Heavy-at-land rule (scripts/ci/head_tier.py, CI_HEAVY_AT_LAND, on unless 0; Leo, 2026-11-21: "whatever we need to
+  # cut, we cut."): on a pull request it runs on the `labeled` event that adds ready-to-land or full-ci, at that head
+  # (land-judge pulses ready-to-land at the head it lands), so the head that merges is still checked, which is what
+  # cmux#46903 lacked; earlier pushes skip it. On 11-28 07Z..11:30Z it spent ~1.8k runner-min/day on every head that
+  # reached a shelf input. CI_HEAVY_AT_LAND=0: every such head again.
+  app-store-shelf-pr:
+    needs: [coalesce, workflow-start-lint]
+    name: cmux-next App Store shelf (every listing installs and shows something)
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && (needs.workflow-start-lint.outputs.app_store_shelf != 'false' || vars.APP_STORE_SHELF_EVERY_HEAD == '1') && ((github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && github.event.action != 'labeled')) && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_GHOSTTY_SRC: ""
+    steps:
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 2
+
+      # The pull request's own files: its merge commit against that commit's first parent, the base it was merged
+      # onto. pull_request.base.sha lags that parent once the base moves, and a diff from it also lists every commit
+      # merged into the base in between: run 46051655127 (cmux#62280, no shelf input) diffed fb1aef0c against a
+      # merge onto 6efe6629 and built the shelf for 26 min. 186 of 1,013 runs on 11-27 16-20Z ran the full job,
+      # 2,615 of the job's 2,965 min. No first parent (an unreadable checkout) runs the shelf.
+      # A reopen, ready-to-land or other event at a head this job already passed (same head sha, this workflow file
+      # unchanged on the base since) runs nothing past here: scripts/ci/same_head_job.py, the PR router's same-head
+      # rule (cmux#64125) for a job on its own trigger. About 900 runner-min a day of shelf reruns at a passed head in
+      # the 24 h to 11-28 03Z. full-ci or vars.CI_SAME_HEAD_RERUN_ONLY_RED=0 runs it; anything unread runs it.
+      - name: Same head already passed
+        id: same
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_SAME_HEAD_RERUN_ONLY_RED: ${{ vars.CI_SAME_HEAD_RERUN_ONLY_RED }}
+        run: python3 scripts/ci/same_head_job.py --job "cmux-next App Store shelf (every listing installs and shows something)"
+
+      - name: Changed shelf inputs
+        id: inputs
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.same.outputs.skip }}" = true ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! base="$(git rev-parse --verify -q 'HEAD^1^{commit}')"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          changed="$(git diff --name-only "$base" HEAD)"
+          pattern='^\.github/workflows/app-store-shelf\.yml$|^first-party-apps/|^samples/apps/|^scripts/cmux-next/sync-app-runtime\.sh$|^scripts/cmux-next/store-package-sign\.py$|^scripts/ci/app-store-shelf-check\.sh$|^cmux-tui/crates/cmux-tui-core/src/apps/|^cmux-tui/crates/cmux-app-host/|^cmux-tui/crates/cmux-app-manifest/|^cmux-tui/crates/cmux-layout-reducer/src/sidebar_bridge|^cmux-tui/crates/cmux-tui/tests/cli/apps_store\.rs$'
+          if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install Linux build dependencies
+        if: steps.inputs.outputs.run == 'true'
+        run: |
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config: already installed"
+          else
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
+          fi
+
+      - name: Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)
+        if: steps.inputs.outputs.run == 'true'
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        if: steps.inputs.outputs.run == 'true'
+        run: ./scripts/install-zig-ci.sh
+
+      - name: Set up pinned cmux-tui Rust
+        if: steps.inputs.outputs.run == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # The compiled dependencies come from R2 (public reads, no credentials), seeded on feat-cmux-next by
+      # app-store-shelf-cargo-seed.yml under the same key. A miss or a slow restore builds cold, as before.
+      - name: Key the cargo build in R2
+        id: r2-cargo-key
+        if: ${{ steps.inputs.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith-') }}
+        continue-on-error: true
+        run: bash scripts/ci/app-store-shelf-cargo-key.sh >> "$GITHUB_OUTPUT"
+
+      - name: Restore the cargo build from R2
+        if: ${{ steps.r2-cargo-key.outputs.target-key != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: cmux-tui/target
+          key: ${{ steps.r2-cargo-key.outputs.target-key }}
+          restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
+
+      - name: Restore the cargo registry from R2
+        if: ${{ steps.r2-cargo-key.outputs.registry-key != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ steps.r2-cargo-key.outputs.registry }}
+          key: ${{ steps.r2-cargo-key.outputs.registry-key }}
+          restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
+
+      - name: Every Discover listing installs and shows something
+        if: steps.inputs.outputs.run == 'true'
+        run: bash scripts/ci/app-store-shelf-check.sh
+
+  # ios-placeholder-bounds (Leo, 2026-11-24): every placeholder the iOS app draws sits under
+  # `.placeholderBound` and is listed with its bound in cmux-next-ios/design/placeholders.json.
+  # The simulator half is cmux-next-ios/UITests/PlaceholderBoundUITests.swift. Its own job, not a tooling-tests
+  # step, so the check run is named and land-judge's required list can name it (a step of tooling-tests had 0
+  # recorded passes over 12 feat-cmux-next pushes: skipped 4 times, absent 8). It runs on every pull request into
+  # feat-cmux-next, draft or ready, without the land tier's skip (tests/test_head_tier.py KEEP_ON_EVERY_HEAD), and on
+  # the feat-cmux-next push's coalesced run (coalesce is skipped on a pull request; `!cancelled()` runs this anyway).
+  # A draft's run already recorded its pass at the head, so `ready_for_review` does not run it again. Pure Python
+  # on Linux, seconds of work.
+  # Runs where its verdict can change: a pull request whose diff reaches cmux-next-ios/, the check, its test or this
+  # workflow (workflow-start-lint's `ios_placeholder`, read off the depth-2 checkout it already takes). It ran on every
+  # pull request event, 27 s each, about 6,000 runs a day (ci_minutes 2026-11-27); a skipped check run is a pass for
+  # land-judge (REQUIRED_PASSING) and for GitHub's required checks, so its name still reports on every head. A push,
+  # an unread diff (the lint failed before its route step) and vars.IOS_PLACEHOLDER_BOUNDS_EVERY_HEAD == '1' run it
+  # as before. tests/test_cmux_next_guards_route.py.
+  ios-placeholder-bounds:
+    needs: [coalesce, workflow-start-lint]
+    name: ios-placeholder-bounds
+    if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && (needs.workflow-start-lint.outputs.ios_placeholder != 'false' || vars.IOS_PLACEHOLDER_BOUNDS_EVERY_HEAD == '1') && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Every iOS placeholder has a listed bound (ios-placeholder-bounds)
+        timeout-minutes: 5
+        run: python3 -I tests/test_ios_placeholder_bounds.py
+
+  # spec-checks: the cheap cmux-tui spec and bindings checks (scripts/ci/spec_checks.py CHECKS: the spec inventory,
+  # the SDK schema, the public resource boundary, the generated wire layers, the phone lane allowlist and their
+  # checkers' tests). #56203 (dd19a6ecf137, 2026-11-27) added a control event in server code and merged with the spec
+  # inventory red: cmux-tui-spec.yml's `inventory` job skips a feat-cmux-next pull request without `full-ci` (run
+  # 45977048802), pr-pipeline.yml's linux job runs only on the full tier, and the land ran the affected tier, so the
+  # check first ran after the merge and every later safe-push refused. This runs on every pull request head, draft or
+  # ready, with no land tier skip (tests/test_head_tier.py KEEP_ON_EVERY_HEAD), and on the feat-cmux-next push's
+  # coalesced run, when the diff reaches what the checks read (workflow-start-lint's `spec_checks`, from
+  # spec_checks.py INPUTS; every run audits that list against the files the checks open; a pull request whose lint
+  # failed is red there and skips this, tests/test_ci_path_route_skips_on_failure.py). About 35 s of stdlib Python,
+  # every check at once. A red check runs again on the base (the merge commit's first parent): a red the base has too,
+  # with no line of its own, is a warning, not this change's. The spec inventory stops at its first problem, so while
+  # the base is red there a change's later problem shows only once the base is fixed (the push run judges it then). Own branches use the cmux-linux pool (the one label for
+  # own-branch Linux jobs; overflow is the scheduler relabeling, not a variable), fork pull requests Blacksmith; never a GitHub-hosted runner
+  # for this repository. tests/test_cmux_next_guards_route.py, tests/test_ci_spec_checks.py.
+  spec-checks:
+    needs: [coalesce, workflow-start-lint]
+    name: spec checks (cmux-tui spec, bindings, server events)
+    if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && needs.workflow-start-lint.outputs.spec_checks != 'false' && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Checkout
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # A pull request's merge commit and its first parent: a red check runs again on the base's tree.
+          fetch-depth: 2
+
+      - name: The spec checks' own tests
+        timeout-minutes: 2
+        run: python3 -I tests/test_ci_spec_checks.py
+
+      - name: Spec inventory, SDK schema, resource boundary, generated bindings
+        timeout-minutes: 10
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          base=()
+          [[ "$EVENT_NAME" != pull_request ]] || base=(--base HEAD^1)
+          python3 -I scripts/ci/spec_checks.py run "${base[@]}"
 
   # The checks that judge a change against its base, in one runner session and one checkout: red only for the
   # change's own regression, so a base red never excuses them (next_autoland's NEVER_BASE matches "size cap" and
@@ -1258,11 +1685,22 @@ jobs:
   # (scripts/ci/workflow_start_lint.py). It never waits on fast-check-route: a feat pull request without full-ci skips
   # that router, and a lint steered by its outputs would skip exactly the pull requests it guards (cmux#56527's first
   # head). A change that touches no workflow and not the lint ends after the checkout, at its own first step.
+  #
+  # A label other than full-ci or ready-to-land changes no file: that event's run judged a head the opened or
+  # synchronize run already judged, so it skips, as the jobs judging the head do (the label guard).
+  # Its route step also says whether the diff reaches ios-placeholder-bounds' inputs (outputs.ios_placeholder).
   workflow-start-lint:
     name: workflow start lint (a change that stops a workflow starting)
-    if: ${{ github.event.action != 'ready_for_review' }}
-    # A fork pull request runs on a hosted runner, never on LINUX_RUNNER.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    if: ${{ github.event.action != 'ready_for_review' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    outputs:
+      ios_placeholder: ${{ steps.touched.outputs.ios_placeholder }}
+      app_store_shelf: ${{ steps.touched.outputs.app_store_shelf }}
+      spec_checks: ${{ steps.touched.outputs.spec_checks }}
+      egress_sites: ${{ steps.touched.outputs.egress_sites }}
+    # A fork pull request runs on a hosted runner. The local workflow lint is
+    # a control-plane check, so own-branch runs use the 2-vCPU pool rather than
+    # occupying a larger cmux-linux host.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1280,11 +1718,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -1304,16 +1742,120 @@ jobs:
             /.github/
             /scripts/ci/install-actionlint.sh
             /scripts/ci/workflow_start_lint.py
+            /scripts/ci/egress_new_sites.py
+            /scripts/privacy_hosts_from_gate.py
+            /tests/guard_delta.py
+            /tests/test_egress_gate.py
+            /tests/test_outbound_hosts.py
+            /tests/test_classic_cloud_routes.py
+            /.gitmodules
+            /scripts/ci/spec_checks.py
+            /scripts/cmux-next/notices/check_ghostty_vt_notices.py
+            /scripts/cmux-next/notices/vt-link-graph.json
+            /cmux-tui/build-support/notices/ghostty/ghostty_vendored.py
+            /cmux-tui/crates/ghostty-vt-sys/build.rs
+            /scripts/ci/cargo_lock_members.py
+            Cargo.toml
+            Cargo.lock
 
       - name: Does this change touch a workflow or the lint
         id: touched
         timeout-minutes: 1
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if git diff --name-only HEAD^1 HEAD | grep -qE '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)'; then
+          # ios-placeholder-bounds' inputs (scripts/ci/job-inputs-always.json): a pull request whose diff misses them
+          # skips that job; a push, or a diff git cannot read, runs it.
+          # app-store-shelf-pr's inputs (the pattern its own "Changed shelf inputs" step reads): a pull request whose
+          # diff misses them skips that job with no runner (it spent a runner start and a checkout, about 2 min a
+          # head, to learn the same). A push, or a diff git cannot read, runs it.
+          shelf='^\.github/workflows/app-store-shelf\.yml$|^first-party-apps/|^samples/apps/|^scripts/cmux-next/sync-app-runtime\.sh$|^scripts/cmux-next/store-package-sign\.py$|^scripts/ci/app-store-shelf-check\.sh$|^cmux-tui/crates/cmux-tui-core/src/apps/|^cmux-tui/crates/cmux-app-host/|^cmux-tui/crates/cmux-app-manifest/|^cmux-tui/crates/cmux-layout-reducer/src/sidebar_bridge|^cmux-tui/crates/cmux-tui/tests/cli/apps_store\.rs$'
+          if [[ "$EVENT_NAME" != pull_request ]] || ! changed=$(git diff --name-only HEAD^1 HEAD); then
+            echo "app_store_shelf=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE "$shelf" <<<"$changed"; then
+            echo "app_store_shelf=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no App Store shelf input changed: app-store-shelf-pr skips"
+            echo "app_store_shelf=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$EVENT_NAME" != pull_request ]] || ! changed=$(git diff --name-only HEAD^1 HEAD); then
+            echo "ios_placeholder=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(cmux-next-ios/|scripts/ci/ios_placeholder_bounds\.py$|tests/test_ios_placeholder_bounds\.py$|\.github/workflows/cmux-next-guards\.yml$)' <<<"$changed"; then
+            echo "ios_placeholder=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no iOS app, placeholder check or guards workflow file changed: ios-placeholder-bounds skips"
+            echo "ios_placeholder=false" >> "$GITHUB_OUTPUT"
+          fi
+          # egress-new-sites' inputs (test_outbound_hosts.SCAN's include roots, the check and what it imports): the
+          # same rule. --no-renames: a file moved out of the scan lists its old path too.
+          if [[ "$EVENT_NAME" != pull_request ]] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+            echo "egress_sites=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(Packages/|cmux-tui/|webviews/src/|cmux-next-ios/|skills/cmux-customization/templates/|scripts/ci/egress_new_sites\.py$|tests/test_egress_gate\.py$|tests/test_outbound_hosts\.py$|tests/test_classic_cloud_routes\.py$|\.github/workflows/cmux-next-guards\.yml$)' <<<"$changed"; then
+            echo "egress_sites=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no app source or egress check file changed: egress-new-sites skips"
+            echo "egress_sites=false" >> "$GITHUB_OUTPUT"
+          fi
+          # spec-checks' inputs (scripts/ci/spec_checks.py INPUTS): the same rule.
+          # --no-renames: a file moved out of the inputs lists its old path too (a rename alone lists the new one).
+          if [[ "$EVENT_NAME" != pull_request ]] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) \
+              || ! spec=$(python3 -I scripts/ci/spec_checks.py route <<<"$changed"); then
+            echo "spec_checks=true" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$spec" == true ]] || echo "no cmux-tui spec, bindings or server file changed: spec-checks skips"
+            echo "spec_checks=$spec" >> "$GITHUB_OUTPUT"
+          fi
+          # static-checks' vt-link-graph step, on a pull request whose diff moves what it checks: the ghostty or
+          # ghostty-next gitlink, the build.rs that picks between them, the graph or the check. static-checks is Tier A
+          # (skipped on a pull request into feat-cmux-next), so #65567 moved the ghostty-next pin to dc2b9745 without
+          # regenerating the graph, and every nightly-next after it failed that step (run 46259745876, 2026-11-29).
+          # A push skips it here: static-checks runs it there.
+          vt='^(ghostty|ghostty-next|cmux-tui/crates/ghostty-vt-sys/build\.rs|scripts/cmux-next/notices/vt-link-graph\.json|scripts/cmux-next/notices/check_ghostty_vt_notices\.py|cmux-tui/build-support/notices/ghostty/ghostty_vendored\.py)$'
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) || grep -qE "$vt" <<<"$changed"; then
+            echo "vt_link_graph=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "vt_link_graph=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Cargo.lock against its workspace crates' versions, on a pull request whose diff touches a Cargo.toml, a
+          # Cargo.lock or the check. Every cargo --locked job over cmux-tui is skipped on a pull request into
+          # feat-cmux-next (scripts/ci/affected-jobs.json pull_request_skip), so #67155 bumped cmux-rd-host to 0.2.11
+          # with cmux-tui/Cargo.lock still at 0.2.10 and every cmux-tui tree build after it failed --locked (run
+          # 46266411209, 2026-11-29). A push skips it here: its own cargo --locked builds judge it.
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "cargo_lock=false" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD); then
+            echo "cargo_lock=all" >> "$GITHUB_OUTPUT"
+          elif grep -qE '(^|/)Cargo\.(toml|lock)$|^scripts/ci/cargo_lock_members\.py$' <<<"$changed"; then
+            echo "cargo_lock=changed" >> "$GITHUB_OUTPUT"
+          else
+            echo "cargo_lock=false" >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --name-only HEAD^1 HEAD | grep -E '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)' >/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "no workflow and not the lint changed: nothing can stop a workflow starting"
             echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: vt-link-graph.json is for the libghostty-vt gitlink (a change that moves the pin)
+        if: steps.touched.outputs.vt_link_graph == 'true'
+        timeout-minutes: 2
+        run: python3 -I scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
+
+      - name: Each Cargo.lock names its workspace crates at their Cargo.toml versions (a change to a manifest or lock)
+        if: steps.touched.outputs.cargo_lock == 'changed' || steps.touched.outputs.cargo_lock == 'all'
+        timeout-minutes: 2
+        env:
+          SCOPE: ${{ steps.touched.outputs.cargo_lock }}
+        run: |
+          # The whole repository when the diff cannot be read or changes the check; else the locks over the diff.
+          if [[ "$SCOPE" == all ]] || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) \
+              || grep -qx 'scripts/ci/cargo_lock_members.py' <<<"$changed"; then
+            python3 -I scripts/ci/cargo_lock_members.py
+          else
+            python3 -I scripts/ci/cargo_lock_members.py - <<<"$changed"
           fi
 
       - name: Install actionlint
@@ -1330,6 +1872,22 @@ jobs:
         timeout-minutes: 3
         run: python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1
 
+      # egress-new-sites (was its own job, "egress gate (no new ungated outbound site)", until 2026-11-30): a pull
+      # request into feat-cmux-next adds no outbound site outside the egress gate (scripts/ci/egress_new_sites.py,
+      # compared with the merge commit's first parent from git objects, under a second). It runs on every pull
+      # request head, draft or ready, with no land tier skip, when the diff reaches the scanned roots (the touched
+      # step's `egress_sites`); a push is the guard group's whole-tree step. A step here, not a job: the job spent a
+      # runner start and a checkout (median 24 s) to run under a second of git, and a job under a minute bills a
+      # whole one: 3,183 jobs and ~3.2k billed min a day (timing feed, 24 h to 2026-11-30 20Z). The sparse checkout
+      # above lists the check's files; it reads the diff's sources from git objects (fetch-depth 2, no blob filter).
+      # Why it runs at all: #54956 (a771b2ea, 2026-11-27) merged an ungated site with no egress check run; fast-gates'
+      # copy skips a feat-cmux-next pull request under the land tier. tests/test_cmux_next_guards_route.py.
+      - name: No new outbound site outside the egress gate (egress-new-sites)
+        id: egress-new-sites
+        if: ${{ github.event_name == 'pull_request' && steps.touched.outputs.egress_sites != 'false' }}
+        timeout-minutes: 5
+        run: python3 -I scripts/ci/egress_new_sites.py --base HEAD^1 --head HEAD --repo .
+
   own-change-checks:
     name: cmux-next size cap, crash ratchet, localization debt ratchet, no new generated files
     # A pull request that touches none of these checks' trees, adds no file and touches no generated path or
@@ -1337,7 +1895,8 @@ jobs:
     needs: [coalesce, fast-check-route, full-carry]
     # Tier B of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it, and its few misses are fixed forward.
-    if: ${{ (((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.own_change_checks != 'false' && (github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || contains(github.event.pull_request.labels.*.name, 'full-ci')))) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped') }}
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((((github.event.action != 'ready_for_review') && (!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && needs.fast-check-route.outputs.own_change_checks != 'false' && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.fast-check-route.result == 'success' || needs.fast-check-route.result == 'skipped')) }}
     # A fork pull request runs on a hosted runner, never on LINUX_RUNNER.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Each former job's cap goes to its steps (size cap 5, crash ratchet 10, localization 5, generated files 2+3+8), so
@@ -1360,11 +1919,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -1391,7 +1950,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base=(--base HEAD^1)
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base=(--base "$BEFORE")
           else
             # No previous tip to compare with: the plain cap check.
@@ -1432,6 +1991,15 @@ jobs:
           fi
           python3 -I scripts/cmux-next/check-spawn-owner.py "$GITHUB_WORKSPACE" ${base[@]+"${base[@]}"}
 
+      # A module whose doc says it is sans-IO takes time, sockets and tasks from its caller: no
+      # Instant::now(), sleep, socket or spawn in its product code (check-sans-io.py, its rules tested here).
+      - name: cmux-next sans-IO guard
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          python3 -I scripts/cmux-next/check-sans-io.py "$GITHUB_WORKSPACE"
+          python3 tests/test_sans_io_guard.py
+
       - name: cmux-next localization debt ratchet
         if: ${{ !cancelled() }}
         timeout-minutes: 5
@@ -1443,7 +2011,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_ref=HEAD^1
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base_ref="$BEFORE"
           fi
           args=()
@@ -1487,7 +2055,7 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_ref="$(git rev-parse HEAD^1)"
           elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] \
-            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE"; then
             base_ref="$BEFORE"
           fi
           if [[ -z "$base_ref" ]]; then
@@ -1501,7 +2069,7 @@ jobs:
   # this workflow after `web`; both callers update one comment, recomputed from all check runs of the head commit.
   pr-red-checks:
     needs: [own-change-checks, static-checks]
-    if: ${{ ((github.event.action != 'ready_for_review') && (always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event.action != 'ready_for_review') && (always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     permissions:
       actions: read
       checks: read
@@ -1516,7 +2084,7 @@ jobs:
   # (scripts/ci/base_red_skip.py: fails open, 10% of skips still run as the audit, label full-ci runs it,
   # vars.CI_SKIP_WHILE_BASE_RED == '0' turns it off).
   tooling-tests-base-red:
-    if: ${{ (github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 6
     permissions:
@@ -1533,23 +2101,57 @@ jobs:
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
           sparse-checkout: scripts/ci
-      - name: Mint a read token with its own quota
-        id: base-red-token
-        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+      - name: Take a CI pool token over the routing App (base-red-token)
+        id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
+      - name: Mint a read token with its own quota
+        id: base-red-token-mint
+        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository) && steps.base-red-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
+      - name: Routing read token (base-red-token)
+        id: base-red-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          POOL: ${{ steps.base-red-token-pool.outputs.token }}
+          MINT: ${{ steps.base-red-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      - name: Restore the base's saved tooling-tests verdict (no API call)
+        # One writer per shared answer: cmux-next-guards.yml's tooling-tests-verdict job saves each base push run's
+        # verdict to the Actions cache, so this decide reads 0 GITHUB_TOKEN calls on a fresh hit, not ~7.
+        id: tooling-tests-base-red-cache
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .base-red-verdict/tooling-tests.json
+          key: base-red-v1-cmux-next-guards-tooling-tests-none
+          restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
       - name: Red on the base right now?
         id: decide
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}
-        run: python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
+          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || steps.base-red-token.outputs.token || '' }}
+        run: |
+          trap 'rm -rf .base-red-verdict' EXIT
+          python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
+            --cached .base-red-verdict/tooling-tests.json >> "$GITHUB_OUTPUT"
 
   # The tests of feat-cmux-next's own CI tooling (nightly-next's App ID, the
   # cmux-tui republish path, the crash ratchet, the red-checks comment, the
@@ -1560,9 +2162,9 @@ jobs:
     needs: [coalesce, tooling-tests-base-red, full-carry]
     # Runs on pull requests into feat-cmux-next too (it was Tier A, skipped; scripts/ci/affected-jobs.json says why it
     # is not now): setup-tooling-route below limits a pull request to the steps its diff can fail. On a pull request
-    # into feat-cmux-next (not the docs-only fallback's call) it runs only tt-remote-p10k, tt-webviews-tests-per-file,
+    # into feat-cmux-next (not the docs-only fallback's call) it runs only tt-remote-p10k, tt-cli-path-folder-access, tt-webviews-tests-per-file,
     # tt-web-lint-prepush and tt-tailnet; ci/steps.toml's tooling-tests-1..5 run the rest.
-    if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ((!cancelled() && needs.coalesce.outputs.run != 'false') && needs.full-carry.outputs.tier != 'none' && needs.tooling-tests-base-red.outputs.base_red != 'true') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ((!cancelled() && needs.coalesce.outputs.run != 'false') && needs.full-carry.outputs.tier != 'none' && needs.tooling-tests-base-red.outputs.base_red != 'true') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 25
     # actions: read lets setup-tooling-route read the steps earlier runs of this pull request passed
@@ -1585,11 +2187,11 @@ jobs:
           why=""
           if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
             why="sparse"
-          elif git ls-files -v 2>/dev/null | grep -q '^S'; then
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
             why="skip-worktree entries"
           elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
             why="HEAD does not resolve"
-          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | grep -q ' missing$'; then
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
             why="a ref names a missing object"
           else
             exit 0
@@ -1629,8 +2231,7 @@ jobs:
           venv="$cache/tooling-tests-venv-$key"
           build() {
             rm -rf "$1"
-            python3 -m venv "$1"
-            "$1/bin/python" -m pip install --disable-pip-version-check --no-input "${pins[@]}"
+            bash scripts/ci/venv-with-packages.sh "$1" "${pins[@]}"
             touch "$1/.complete"
           }
           if [ -e "$venv/.complete" ] && "$venv/bin/python" -c 'import yaml, pytest, xdist' 2>/dev/null; then
@@ -1678,7 +2279,7 @@ jobs:
           scope=(--pr-scope)
           [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
           if ! python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml \
-              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" "${added[@]}" --event pull_request "${scope[@]}" \
+              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
               --github-output "$RUNNER_TEMP/tooling.out" --summary "$GITHUB_STEP_SUMMARY"; then
             echo "::warning title=tooling-tests selection::tooling_steps.py failed; tooling-tests runs every step."
             printf 'tooling_all=true\ntooling_steps=\n' > "$RUNNER_TEMP/tooling.out"
@@ -1697,7 +2298,7 @@ jobs:
             all=true
             grep -qx 'tooling_all=false' "$RUNNER_TEMP/tooling.out" && all=false
             keep=" "
-            for id in tt-remote-p10k tt-webviews-tests-per-file tt-web-lint-prepush tt-tailnet; do
+            for id in tt-remote-p10k tt-cli-path-folder-access tt-webviews-tests-per-file tt-web-lint-prepush tt-tailnet; do
               if [ "$all" = true ] || [[ "$routed" == *" $id "* ]]; then keep="$keep$id "; fi
             done
             printf 'tooling_all=false\ntooling_steps=%s\n' "$keep" > "$RUNNER_TEMP/tooling.out"
@@ -1730,7 +2331,7 @@ jobs:
         if: ${{ format('{0}', vars.CI_TOOLING_SIDE_BY_SIDE) != '0' }}
         env:
           EVENT_NAME: ${{ github.event_name }}
-          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
           WARN_ONLY: ${{ github.event_name == 'push' && '--warn-only' || '' }}
         run: |
           python3 scripts/ci/tooling_steps.py run --workflow .github/workflows/cmux-next-guards.yml \
@@ -1763,13 +2364,13 @@ jobs:
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-tooling-tests-batch ')) }}
         run: python3 tests/test_ci_tooling_tests_batch.py
 
-      # ios-placeholder-bounds (Leo, 2026-11-24): every placeholder the iOS app draws sits under
-      # `.placeholderBound` and is listed with its bound in cmux-next-ios/design/placeholders.json.
-      # The simulator half is cmux-next-ios/UITests/PlaceholderBoundUITests.swift.
-      - name: Every iOS placeholder has a listed bound (ios-placeholder-bounds)
-        id: tt-ios-placeholder-bounds
-        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-placeholder-bounds ')) }}
-        run: python3 -I tests/test_ios_placeholder_bounds.py
+      # Every reused 'Pool mirror: Checkout' step survives an empty SPARSE and another job's sparse state (#61871): a bare
+      # reapply on a reused non-sparse .git failed rust workspaces 3 of 3 on #61289. ci-guards runs this file too, but
+      # ci-guards skips feat-cmux-next PRs, so it guarded none of the PRs that broke.
+      - name: A reused pool mirror checkout handles an empty SPARSE and another job's sparse state
+        id: tt-pool-checkout-reuse-sparse
+        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-pool-checkout-reuse-sparse ')) }}
+        run: python3 tests/test_ci_pool_checkout_reuse_sparse.py
 
       - name: A rebuilt cmux-tui commit reuses its earlier publication
         id: tt-cmux-tui-republish
@@ -1810,12 +2411,26 @@ jobs:
           fi
           python3 tests/test_issue_4148_remote_p10k_keyboard_reset.py
 
+      # First-run findings row 18: a folder macOS refuses (Desktop after Don't Allow) gets a hint that says where to allow it.
+      - name: The app's zsh layer says where to allow a folder macOS refused
+        id: tt-cli-path-folder-access
+        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-cli-path-folder-access ')) }}
+        run: |
+          if ! command -v zsh >/dev/null 2>&1; then
+            bash scripts/ci/apt-ensure.sh zsh
+          fi
+          bash scripts/cmux-next/tests/cli-path-folder-access.test.sh
+
       - name: The fast gates workflow and its merge and gate script
         id: tt-fast-gates
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-fast-gates ')) }}
         run: |
           python3 tests/test_cmux_next_fast_gates.py
           python3 tests/test_ci_entry_logs.py
+          python3 tests/test_ci_check_huge_files.py
+          python3 tests/test_ci_check_test_struct_literals.py
+          python3 tests/test_ci_access_levels.py
+          python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
         id: tt-tip-swift-suite
@@ -1841,6 +2456,11 @@ jobs:
         id: tt-crash-class-fast-gate
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-class-fast-gate ')) }}
         run: python3 tests/test_crash_class_fast_gate.py
+
+      - name: The crash gate names a first frame that never drew as infra
+        id: tt-crash-gate-no-socket
+        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-gate-no-socket ')) }}
+        run: python3 tests/test_crash_gate_no_socket.py
 
       - name: The localization debt ratchet
         id: tt-localization-catalog
@@ -1896,7 +2516,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-swift-test-coverage ')) }}
         env:
           EVENT_NAME: ${{ github.event_name }}
-          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         run: |
           set -euo pipefail
           args=()
@@ -1908,6 +2528,14 @@ jobs:
         id: tt-swift-test-coverage-tests
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-swift-test-coverage-tests ')) }}
         run: python3 -I tests/test_swift_test_coverage.py
+
+      # A Swift file under CmuxNext/Sources that builds a Cloud HTTP or WebSocket request and is not in
+      # scripts/cmux-next/swift-cloud-http-allow.txt fails, and so does a listed file that no longer builds one:
+      # the Mac app's Cloud calls go through the Rust app server (cmuxterm-hq goals/cloud-client-swift-to-rust.md).
+      - name: No new Swift Cloud networking in CmuxNext (swift-cloud-http.py --check)
+        id: tt-swift-cloud-http
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-swift-cloud-http ')) }}
+        run: python3 -I scripts/cmux-next/swift-cloud-http.py --check
 
       - name: The Swift Cloud networking count's own tests (swift-cloud-http.py)
         id: tt-swift-cloud-http-tests
@@ -1932,6 +2560,11 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-app-crate-licenses ')) }}
         run: python3 tests/test_app_crate_licenses.py
 
+      - name: The bench coverage map lists every bench and risky path (docs/benches/coverage-map.md)
+        id: tt-bench-coverage-map
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-bench-coverage-map ')) }}
+        run: python3 -I tests/test_bench_coverage_map.py
+
       - name: The selector check's fleet step wrapper refuses other arguments (check-objc-selectors.sh)
         id: tt-objc-selectors-step
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-objc-selectors-step ')) }}
@@ -1947,10 +2580,20 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-runtime ')) }}
         run: python3 -I tests/test_ios_sim_runtime.py
 
+      - name: build-xcframework.sh with no DEVELOPER_DIR builds with the xcode-pins.txt Xcode for this macOS (ios_ffi_xcode_default)
+        id: tt-ios-ffi-xcode-default
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-ffi-xcode-default ')) }}
+        run: python3 -I tests/test_ios_ffi_xcode_default.py
+
       - name: Every simulator the iOS simulator step makes goes through sim_create (the fleet worker's slim helper, else simctl create)
         id: tt-ios-sim-create
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-create ')) }}
         run: python3 -I tests/test_ios_sim_create.py
+
+      - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
+        id: tt-ios-sim-one-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-one-build ')) }}
+        run: python3 -I tests/test_ios_sim_one_build.py
 
       - name: Fast gates run side by side; only the two bun gates share a lane (cmux_next_fast_gates.py)
         id: tt-fast-gates-lanes
@@ -2085,6 +2728,12 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-media-merge-base ')) }}
         run: bash scripts/ci/tests/media-merge-base.test.sh
 
+      # The gallery host (cmux-lawrence, also the controller host) built every gallery itself and panicked under its load.
+      - name: gallery-build.sh builds the gallery for the gallery host on a fleet Mac
+        id: tt-gallery-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-gallery-build ')) }}
+        run: bash scripts/ci/tests/gallery-build.test.sh
+
       # One dropped ghostty-next clone lost every What's New before at 8f9660c2 (run 45837430593).
       - name: media_tree_submodules.sh takes a tour tree's submodules from the head's clones, three tries
         id: tt-media-tree-submodules
@@ -2129,6 +2778,14 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-tip-test-compile ')) }}
         run: python3 tests/test_ci_tip_test_compile.py
 
+      # The step table's rules (ci/steps.toml against the workflows it carries, pr-pipeline.yml, web_subareas.py). It ran
+      # only in ci-guards.yml's `ci` group, which a feat-cmux-next pull request skips (ci-guard-group runs on the push), so
+      # a tt- step with no shard line (#56816) and subarea paths with no step glob (#49458) landed and turned the base red.
+      - name: The step table's rules (test_ci_step_table.py)
+        id: tt-ci-step-table
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ci-step-table ')) }}
+        run: python3 tests/test_ci_step_table.py
+
       # What a later head of this pull request reuses (scripts/ci/tooling_reuse.py): the merge tree and the steps that
       # ran and passed here, failed run or not. Reused and skipped steps' outcome is skipped, so a pass never chains.
       - name: Record the steps that passed for later heads (tooling_reuse.py)
@@ -2149,8 +2806,37 @@ jobs:
         with:
           name: tooling-tests-passed-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tooling-reuse/tooling-passed.json
-          retention-days: 7
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
+
+  # One writer per shared answer (Leo, 2026-11-28: "> scheduled job hit GitHub's shared rate limit"): each base push
+  # run saves its tooling-tests verdict to the Actions cache, and every pull request's decide restores the newest one
+  # instead of reading ~7 GITHUB_TOKEN calls of runs and jobs (scripts/ci/base_red_skip.py record; a missing or stale
+  # entry reads the API as before). Only a success or failure is saved: a skip or cancel decides nothing.
+  tooling-tests-verdict:
+    needs: tooling-tests
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && contains(fromJSON('["success","failure"]'), needs.tooling-tests.result) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          path: .base-red-src
+          sparse-checkout: scripts/ci
+      - name: Write the verdict
+        env:
+          RESULT: ${{ needs.tooling-tests.result }}
+        run: |
+          python3 -I .base-red-src/scripts/ci/base_red_skip.py record --workflow cmux-next-guards.yml --job tooling-tests \
+            --result "$RESULT" --out .base-red-verdict/tooling-tests.json
+      - name: Save it for pull requests
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .base-red-verdict/tooling-tests.json
+          key: base-red-v1-cmux-next-guards-tooling-tests-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Head fail-fast: this head failed red of its own, so its other heavy runs are cancelled (scripts/ci/head_fail_fast.py).
   tooling-tests-fail-fast:

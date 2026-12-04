@@ -70,16 +70,33 @@ function harnessEntries(harnesses: Record<string, unknown>, preferred: unknown):
 /// known fields.
 function harnessStart(value: unknown): AcpmuxSnapshot["catalog"][number]["start"] {
   if (!value || typeof value !== "object") return undefined;
-  const { model, effort, modelSource, effortSource } = value as Record<string, unknown>;
+  const { model, effort, modelSource, effortSource, newTab, effortUnfit } = value as Record<string, unknown>;
   const source = (raw: unknown) =>
     raw === "saved" || raw === "profile" || raw === "catalog" ? (raw as StartSource) : undefined;
+  const own = newTab && typeof newTab === "object" ? (newTab as Record<string, unknown>) : undefined;
   const start = {
+    ...(own
+      ? {
+          newTab: {
+            ...(typeof own.model === "string" && own.model ? { model: own.model } : {}),
+            ...(source(own.modelSource) ? { modelSource: source(own.modelSource) } : {}),
+          },
+        }
+      : {}),
     ...(typeof model === "string" && model ? { model } : {}),
     ...(typeof effort === "string" && effort ? { effort } : {}),
     ...(source(modelSource) ? { modelSource: source(modelSource) } : {}),
     ...(source(effortSource) ? { effortSource: source(effortSource) } : {}),
+    ...(unfitEffort(effortUnfit) ? { effortUnfit: unfitEffort(effortUnfit)! } : {}),
   };
   return start.model || start.effort ? start : undefined;
+}
+
+/// acpmux's `effortUnfit`: the person's level the start model does not offer (start_defaults.rs).
+function unfitEffort(raw: unknown): { effort: string; model: string } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { effort, model } = raw as Record<string, unknown>;
+  return typeof effort === "string" && effort && typeof model === "string" && model ? { effort, model } : undefined;
 }
 
 export function normalizeCatalog(value: any): AcpmuxSnapshot["catalog"] {

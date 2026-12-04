@@ -14,6 +14,15 @@
 use super::super::transfer::{Staged, refused_as};
 use super::*;
 
+/// Why `resolve` of `host` failed, in the move's words: a hub that is failing is not one that
+/// does not list the machine (`transfer_pull::HUB_UNAVAILABLE`).
+pub(super) fn unlisted(host: &str, e: &anyhow::Error) -> anyhow::Error {
+    if format!("{e:#}").contains(crate::hub::transfer_pull::HUB_UNAVAILABLE) {
+        return anyhow!("{host} is not an ssh peer of this daemon; {e:#}");
+    }
+    anyhow!("{host} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})")
+}
+
 pub(super) async fn resolve(src: &Client, name: &str) -> Result<Value> {
     src.request("_acpmux/transfer_hub", json!({"resolve": name})).await
 }
@@ -66,6 +75,14 @@ pub(super) struct Row {
     target_session_id: Option<String>,
     error: Option<String>,
     timings: Option<Value>,
+    /// The recorded env names a start on the target would lack, as its answer named them
+    /// (`hub/transfer_env_ask.rs`, RFD 0181 B7); none from a target older than the question.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    env_lacking: Vec<String>,
+    /// This daemon went away under the move (its connection closed, or it answered that it
+    /// is restarting): `one_across_restart` sends it again on the next daemon.
+    #[serde(skip)]
+    daemon_gone: bool,
 }
 
 impl Row {
@@ -82,6 +99,8 @@ impl Row {
             target_session_id: None,
             error: None,
             timings: None,
+            env_lacking: Vec::new(),
+            daemon_gone: false,
         }
     }
 
@@ -99,6 +118,7 @@ impl Row {
         outcome.moved = self.moved;
         outcome.there = self.there;
         outcome.error = self.error;
+        outcome.env_lacking = self.env_lacking;
         outcome
     }
 }
@@ -119,14 +139,58 @@ pub(super) async fn one(
     }
     .await;
     if let Err(e) = result {
+        row.daemon_gone = crate::cli::output::daemon_closed_error(&e);
         row.error = Some(format!("{e:#}"));
     }
     row
 }
 
+/// `one`, sent once more on the next daemon when this one went away under it: a bulk move
+/// (a drain) outlives a daemon restart, and every chat after it moves on the new one. A drain,
+/// 2026-11-30 10:52Z: an update restarted the daemon mid-drain and the 90 chats after it all
+/// failed on the dead connection ("acpmux is restarting", "daemon connection closed"). The
+/// second try starts over from `resolve_id`: a chat the restart gave back moves, one still
+/// frozen is refused (`transfer.moving`), one already gone is not found; none moves twice.
+pub(super) async fn one_across_restart<F, Fut>(
+    src: &mut std::sync::Arc<Client>,
+    key: &str,
+    args: &MoveArgs,
+    home: &Path,
+    machine: &Value,
+    redial: F,
+) -> Row
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<std::sync::Arc<Client>>>,
+{
+    let row = one(src, key, args, home, machine).await;
+    if !row.daemon_gone {
+        return row;
+    }
+    match redial().await {
+        Ok(next) => {
+            *src = next;
+            one(src, key, args, home, machine).await
+        }
+        Err(e) => {
+            let mut row = row;
+            row.error = Some(format!("{}; {e:#}", row.error.unwrap_or_default()));
+            row
+        }
+    }
+}
+
+/// `sender`: the machine that asked, as the hub stamped it (`{daemonId, host}`), when it asked for
+/// the chat to move to itself (`to: "local"`, [`ask_holder`]). That target is taken as stamped, not
+/// looked up in this daemon's copy of the hub's machine list: the list is read on its own schedule,
+/// and a cold or stale one refused the asker that was talking to it ("this daemon has not read the
+/// team hub's machine list since it started", waiting up to 30 s first, or "... is not one of your
+/// machines the team hub lists"). On 2026-11-30 a move-ring benchmark's hub moves into one lane
+/// host were refused that way for hours, by that host's own key.
 pub(crate) async fn move_out(
     hub: &std::sync::Arc<crate::hub::Hub>,
     request: crate::mesh_control::MoveOutParams,
+    sender: Option<Value>,
 ) -> Result<Value> {
     let args = MoveArgs {
         sessions: vec![],
@@ -145,6 +209,7 @@ pub(crate) async fn move_out(
         from_snapshot: false,
         // A move asked for through the hub keeps the chat's harness.
         as_harness: None,
+        send_env: Vec::new(),
     };
     let result = async {
         // Resolve here before the CLI sees the key. A remote name must not expand against
@@ -152,7 +217,10 @@ pub(crate) async fn move_out(
         let session = hub.resolve(&request.session_id)?;
         let src = Client::in_process(hub.clone()).await?;
         let home = dirs::home_dir().context("this machine has no home folder")?;
-        let machine = resolve(&src, &args.host).await?;
+        let machine = match sender {
+            Some(machine) => machine,
+            None => resolve(&src, &args.host).await?,
+        };
         Ok(one(&src, &session.id, &args, &home, &machine).await)
     }
     .await;
@@ -196,11 +264,11 @@ fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
     })
 }
 
-/// Why a checkout with no `origin` does not move over the hub: the target makes the folder
+/// Why a checkout with no owner/name `origin` does not move over the hub: the target makes the folder
 /// itself from a remote, and the git bundle that carries such a checkout goes over ssh only.
 fn no_origin_over_the_hub(top: &str) -> String {
     format!(
-        "{top} has no origin, and a checkout with no remote does not move through the team hub \
+        "{top} has no owner/name origin, and such a checkout does not move through the team hub \
          yet: add a remote and push, or pass --cwd to a folder the target already has"
     )
 }
@@ -214,9 +282,13 @@ async fn steps(
     host: &str,
     o: &mut Row,
 ) -> Result<()> {
+    // The steps before the freeze's clock starts (`Moving::run`): a person waits through them
+    // too, so the receipt names each (`prepSteps`) and the whole move (`totalMs`) on this clock.
+    let prep = PrepClock::start();
     let id = resolve_id(src, key).await?;
     o.session_id = id.clone();
     let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+    let resolve_ms = prep.ms();
     o.name = info.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
     // The hub's pull (`hub/transfer_pull.rs`) does not carry `--as` to the target: refused
     // before the freeze rather than landed on the old name.
@@ -226,7 +298,9 @@ async fn steps(
     if info.get("peer").is_some_and(|p| !p.is_null()) {
         bail!("it runs on {}, not here: move it from there", field(&info, "peer"));
     }
-    if let Some(why) = plan::refusal(&info, args.interrupt || args.after_turn) {
+    // A running turn moves with the chat, as over ssh (`session_move.rs` `begin_waiting`): the
+    // begin stops it between tool calls and its continuation runs on the target.
+    if let Some(why) = plan::refusal(&info, hub_running_ok(args)) {
         bail!("{why}");
     }
     let cwd = PathBuf::from(info.get("cwd").and_then(Value::as_str).unwrap_or_default());
@@ -240,7 +314,19 @@ async fn steps(
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let home_text = home.to_string_lossy().into_owned();
     let leave_dirty = args.leave_dirty;
-    let checkout = checkout_unless_named(&cwd, args, &Source::Here).await?;
+    // The history's pre-copy to the target (a hub round trip and the log's pages) runs while
+    // this machine reads the folder's checkout, not after it: neither needs the other.
+    let read = async {
+        let checkout = checkout_unless_named(&cwd, args, &Source::Here).await;
+        (checkout, prep.ms())
+    };
+    let stage = async {
+        let (staged, steps) = precopy(src, &id, daemon).await;
+        staged.map(|s| (s, steps))
+    };
+    let ((checkout, checkout_ms), staged) = read_while_staging(read, stage, args.dry_run).await;
+    let (staged, precopy_steps) = staged.map_or((None, None), |(s, steps)| (Some(s), steps));
+    let checkout = checkout?;
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
     let planned = plan::plan_folder(
@@ -266,10 +352,31 @@ async fn steps(
         });
         return Ok(());
     }
-    // Pre-copied when the target takes a stage over the hub: the freeze then carries only the
-    // log's tail. A target that lost the stage refuses the move as unstaged: made again in full.
-    let staged = precopy(src, &id, daemon).await;
-    let moving = Moving { src, id: &id, args, home: &home, home_text: &home_text, cwd: &cwd };
+    // Pre-copied (above) when the target takes a stage over the hub: the freeze then carries
+    // only the log's tail. A target that lost the stage refuses the move as unstaged: made
+    // again in full.
+    let precopy_ms = prep.ms();
+    let lane = super::lane_of(&o.name);
+    let lane = lane.as_deref();
+    let env_ask = env_ask(&info);
+    // `--send-env`: this shell's values, held by the source for the move and given to the target
+    // only for names it lacks (`hub/transfer_secrets.rs`).
+    let (offer, refused) =
+        super::secret_offer::offered(&args.send_env, None, |k| std::env::var(k).ok());
+    refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
+    let offered: Vec<String> = offer.names().map(str::to_owned).collect();
+    let moving = Moving {
+        src,
+        id: &id,
+        lane,
+        args,
+        home: &home,
+        home_text: &home_text,
+        cwd: &cwd,
+        checkout: checkout.as_ref(),
+        env_ask: env_ask.as_ref(),
+        offer: &offer,
+    };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
         Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
             moving.run(daemon, host, None).await?
@@ -292,22 +399,63 @@ async fn steps(
     )
     .await?;
     let commit_ms = elapsed_ms(timing.started);
-    o.timings = Some(timing.value(commit_ms));
+    let mut timings = timing.value(commit_ms);
+    // The freeze ended; the move ends once the target's heartbeat lists the chat, so `HOST/NAME`
+    // resolves the moment this returns (a target that listed it before answering says no
+    // `listPending`). A failed ask leaves the next timed heartbeat to list it.
+    if moved.get("listPending") == Some(&Value::Bool(true)) {
+        let ask = json!({"listed": field(&sent, "transferId"), "daemonId": daemon});
+        let listed = src.request("_acpmux/transfer_hub", ask).await;
+        if let Some(out) = timings.as_object_mut() {
+            out.insert("listedAfterMs".into(), json!(elapsed_ms(timing.started)));
+            if let Some(ms) = listed.as_ref().ok().and_then(|l| l.get("listedMs")) {
+                out.insert("listedMs".into(), ms.clone());
+            }
+        }
+    }
+    prep.finish(&mut timings, [resolve_ms, checkout_ms, precopy_ms], staged.is_some());
+    if let (Some(out), Some(steps)) = (timings.as_object_mut(), precopy_steps) {
+        out.insert("precopySteps".into(), steps);
+    }
+    o.timings = Some(timings);
     o.moved = true;
     o.cwd = moved["cwd"].as_str().map(str::to_owned);
     o.there = moved["sessionId"].as_str().map(str::to_owned);
     o.target_session_id = o.there.clone();
+    o.env_lacking = super::target_ask::lacking(moved);
+    for line in super::secret_offer::not_taken(&offered, moved) {
+        eprintln!("{}: {line}", o.name);
+    }
     Ok(())
+}
+
+/// What op `move` asks the target about the chat's env (RFD 0181 B7): the names its first start
+/// had that it does not carry, and its preset, as the chat's info gives them (`manifestEnv`, only
+/// with the manifest on). None sends nothing, and the target says nothing.
+fn env_ask(info: &Value) -> Option<Value> {
+    info.get("manifestEnv")
+        .filter(|e| e.get("names").and_then(Value::as_array).is_some_and(|n| !n.is_empty()))
+        .cloned()
 }
 
 /// What one chat's move needs to be made: the chat, its folder, and the move's flags.
 struct Moving<'a> {
     src: &'a Client,
     id: &'a str,
+    /// The chat's lane, its pushes name ([`super::lane_of`]).
+    lane: Option<&'a str>,
     args: &'a MoveArgs,
     home: &'a Path,
     home_text: &'a str,
     cwd: &'a Path,
+    /// The folder's checkout as read before the freeze; the freeze reads again only what can
+    /// change in those seconds ([`frozen_checkout`]).
+    checkout: Option<&'a Checkout>,
+    /// The env names the target is asked about ([`env_ask`]).
+    env_ask: Option<&'a Value>,
+    /// `--send-env`'s values, for the source to hold for the move: never in the `sent` this
+    /// returns, only in the local request (`hub/transfer_secrets.rs`).
+    offer: &'a crate::chat_secrets::Offered,
 }
 
 /// The source-side timing split for one hub move. Values are milliseconds elapsed from the
@@ -317,10 +465,50 @@ fn elapsed_ms(start: std::time::Instant) -> u64 {
     start.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
 }
 
+/// The clock over a hub move's whole `steps`, from resolving the chat to the target listing it.
+struct PrepClock(std::time::Instant);
+
+impl PrepClock {
+    fn start() -> Self {
+        Self(std::time::Instant::now())
+    }
+
+    fn ms(&self) -> u64 {
+        elapsed_ms(self.0)
+    }
+
+    /// Adds `prepSteps` (each step's own ms: `resolve` the chat and read it, `checkout` its
+    /// folder, `precopy` its history to the target), `staged`, and `totalMs` (the whole move,
+    /// prep included) to TIMINGS. The 2026-11-29 00:52Z round-trip probe's moves took 2987 ms
+    /// and 5850 ms against freezes of 807 ms and 2121 ms, and no field named the rest.
+    fn finish(&self, timings: &mut Value, [resolve, checkout, precopy]: [u64; 3], staged: bool) {
+        let total = self.ms();
+        if let Some(out) = timings.as_object_mut() {
+            out.insert(
+                "prepSteps".into(),
+                json!({"resolve": resolve,
+                       "checkout": checkout.saturating_sub(resolve),
+                       "precopy": precopy.saturating_sub(checkout)}),
+            );
+            out.insert("prepMs".into(), json!(precopy));
+            out.insert("staged".into(), json!(staged));
+            out.insert("totalMs".into(), json!(total));
+        }
+    }
+}
+
 struct Timing {
     started: std::time::Instant,
     begin_ms: u64,
+    /// The source's begin answered: the chat frozen and its manifest (the log's tail) made.
+    begun_ms: u64,
+    /// The move's body made (the folder planned, a worktree's branch pushed) and sent.
+    sent_ms: u64,
     answer_ms: u64,
+    /// The begin cut a running turn whose continuation moved with the chat (`continues`).
+    carried: bool,
+    /// What each begin that was asked again answered (`Begun::waits`).
+    waits: Vec<&'static str>,
     target: Value,
 }
 
@@ -328,12 +516,40 @@ impl Timing {
     fn value(&self, commit_ms: u64) -> Value {
         let mut value = json!({
             "beginMs": self.begin_ms,
+            "begunMs": self.begun_ms,
+            "sentMs": self.sent_ms,
             "answerMs": self.answer_ms,
             "commitMs": commit_ms,
             "freezeMs": commit_ms.saturating_sub(self.begin_ms),
+            "carriedRunningTurn": self.carried,
+            "beginWaits": self.waits.len(),
         });
+        if !self.waits.is_empty() {
+            let mut answers = serde_json::Map::new();
+            for reason in &self.waits {
+                let n = answers.get(*reason).and_then(Value::as_u64).unwrap_or(0);
+                answers.insert((*reason).to_owned(), json!(n + 1));
+            }
+            value.set("beginWaitAnswers", Value::Object(answers));
+        }
         if let (Some(out), Some(target)) = (value.as_object_mut(), self.target.as_object()) {
-            for key in ["dialMs", "pages", "pageBytes", "pagesMs", "finishMs", "via"] {
+            for key in [
+                "dialMs",
+                "pages",
+                "pageBytes",
+                "pageReads",
+                "inlinePages",
+                "pagesMs",
+                "finishMs",
+                "finishSteps",
+                "listedMs",
+                "guardMs",
+                "folderMs",
+                "envMs",
+                "receiveMs",
+                "targetMs",
+                "via",
+            ] {
                 if let Some(value) = target.get(key) {
                     out.insert(key.to_owned(), value.clone());
                 }
@@ -344,18 +560,26 @@ impl Timing {
 }
 
 /// The chat's history staged on the hub target `daemon` before the freeze, when it can be; None
-/// (a whole move) on any failure, an old target included (it refuses the stage).
-async fn precopy(src: &Client, id: &str, daemon: &str) -> Option<Staged> {
-    let status = src.request(method::MUX_STATUS, json!({})).await.ok()?;
-    if !super::super::transfer::lists_precopy(&status, "/capabilities") {
-        return None;
-    }
+/// (a whole move) on any failure: an old target refuses the stage, and an old source daemon
+/// refuses the ask (no `stage` there: a move with no `transferId`, which it refuses). It asks
+/// no `_acpmux/status` first: that read (host pressure over every live chat, the update
+/// inventory, each in a 1 s budget) took up to seconds of a move on a busy lane VM, only to
+/// read a capability the refusal says as well. With the stage, the source daemon's `steps`
+/// (its prepare, the control round trip and the target's own `pullSteps`).
+async fn precopy(src: &Client, id: &str, daemon: &str) -> (Option<Staged>, Option<Value>) {
     let ask = json!({"sessionId": id, "stage": {"daemon": daemon}});
-    let staged = src.request("_acpmux/transfer_hub", ask).await.ok()?;
+    let Ok(staged) = src.request("_acpmux/transfer_hub", ask).await else {
+        return (None, None);
+    };
+    (staged_of(&staged), staged.get("steps").filter(|s| s.is_object()).cloned())
+}
+
+/// The stage a source daemon's `transfer_hub` answer names, when it names one whole.
+fn staged_of(staged: &Value) -> Option<Staged> {
     Some(Staged {
-        prepare_id: field(&staged, "prepareId").as_str()?.to_owned(),
-        after_seq: field(&staged, "afterSeq").as_u64()?,
-        stage_id: field(&staged, "stageId").as_str()?.to_owned(),
+        prepare_id: field(staged, "prepareId").as_str()?.to_owned(),
+        after_seq: field(staged, "afterSeq").as_u64()?,
+        stage_id: field(staged, "stageId").as_str()?.to_owned(),
         history_later: false,
     })
 }
@@ -370,7 +594,8 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, args, home, home_text, cwd } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask, offer } =
+            *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -382,11 +607,18 @@ impl Moving<'_> {
         // (`begin_staged`).
         let turn_bound = args.after_turn.then_some(args.turn_timeout);
         let src_end = &mut MoveEnd::new("source", src, None);
-        let begun = t::begin_staged(src_end, &id, Some(to), running, staged, turn_bound).await?;
+        let begun = if args.interrupt || args.after_turn {
+            t::begin_staged(src_end, &id, Some(to), running, staged, turn_bound).await?
+        } else {
+            t::begin_move_live(src_end, &id, Some(to), t::TOOL_WAIT, staged).await?
+        };
+        let carried = begun.begin.get("continues").is_some_and(|c| !c.is_null());
+        let begun_ms = elapsed_ms(started);
         let made = async {
-            // Read again now that the chat is frozen: it may have changed before the freeze.
-            let checkout = checkout_unless_named(cwd, args, &Source::Here).await?;
-            let folder = plan::plan_folder(
+            // Read again now that the chat is frozen: its branch and changes may have moved
+            // before the freeze (two git calls, not the whole read).
+            let checkout = frozen_checkout(before).await?;
+            let mut folder = plan::plan_folder(
                 cwd,
                 home,
                 checkout.as_ref(),
@@ -395,22 +627,48 @@ impl Moving<'_> {
                 args.cwd.as_deref(),
             )
             .map_err(|e| anyhow!(e))?;
+            // The target lists the chat on the mesh after this commits (`listAfter`): the
+            // freeze holds no hub round trip for its address book.
             let mut sent = json!({"sessionId": id, "transferId": begun.transfer_id,
                                   "epoch": begun.epoch, "manifest": begun.begin,
                                   "folder": folder_value(&folder, home, args.cwd.is_some())?,
-                                  "host": host});
+                                  "host": host, "listAfter": true});
             if let Some(stage_id) = &begun.stage_id {
                 sent.set("stageId", json!(stage_id));
             }
-            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&folder, &checkout) {
-                let commit = tokio::task::spawn_blocking({
-                    let (top, branch) = (c.top.clone(), branch.clone());
-                    move || push_branch(&top, &branch)
+            if let Some(ask) = env_ask {
+                sent.set("envAsk", ask.clone());
+            }
+            // No files and no uncommitted changes go over the hub: only a clean checkout is the
+            // chat's own folder there, which its namespace manifest rebinds to.
+            if plan::same_folder(&folder, args.cwd.is_some(), false, false) {
+                sent.set("sameFolder", json!(true));
+            }
+            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&mut folder, &checkout) {
+                let (dest, commit) = tokio::task::spawn_blocking({
+                    let (top, dest, lane) =
+                        (c.top.clone(), format!("refs/heads/{branch}"), lane.map(str::to_owned));
+                    let prefix = branch_prefix();
+                    move || {
+                        push_or_prefixed(&dest, prefix.as_deref(), |to| {
+                            push_branch(&top, to, lane.as_deref())
+                        })
+                    }
                 })
                 .await??;
+                // Origin took it only under ACPMUX_MOVE_BRANCH_PREFIX: the target checks that out.
+                if let Some(lane_branch) =
+                    dest.strip_prefix("refs/heads/").filter(|b| *b != branch.as_str())
+                {
+                    sent.set("pushedAs", json!(lane_branch));
+                    *branch = lane_branch.to_owned();
+                }
+                let branch = branch.clone();
+                let dirty = *dirty;
+                sent.set("folder", folder_value(&folder, home, args.cwd.is_some())?);
                 sent.set("branch", json!(branch));
                 sent.set("commit", json!(commit));
-                if *dirty {
+                if dirty {
                     sent.set("uncommittedLeftOn", json!(crate::pairing::machine_name()));
                 }
             }
@@ -424,7 +682,12 @@ impl Moving<'_> {
                 return Err(e);
             }
         };
-        match src.request("_acpmux/transfer_hub", sent.clone()).await {
+        let sent_ms = elapsed_ms(started);
+        let mut request = sent.clone();
+        if let Some(values) = offer.to_finish() {
+            request.set(crate::chat_secrets::MOVE_FIELD, values);
+        }
+        match src.request("_acpmux/transfer_hub", request).await {
             Ok(answer) => {
                 let answer_ms = elapsed_ms(started);
                 let moved = field(&answer, "moved");
@@ -439,7 +702,20 @@ impl Moving<'_> {
                     // beginning is the only honest lower bound in that case. Do not report the
                     // target answer as the freeze boundary.
                     .unwrap_or(0);
-                Ok((sent, answer, Timing { started, begin_ms, answer_ms, target: target_timings }))
+                Ok((
+                    sent,
+                    answer,
+                    Timing {
+                        started,
+                        begin_ms,
+                        begun_ms,
+                        sent_ms,
+                        answer_ms,
+                        carried,
+                        waits: begun.waits.clone(),
+                        target: target_timings,
+                    },
+                ))
             }
             Err(e) => {
                 let data =
@@ -456,34 +732,39 @@ impl Moving<'_> {
     }
 }
 
+/// `read` and `stage` run together, both answers kept; a dry run stages nothing (`stage` is
+/// never polled, so it sends nothing).
+async fn read_while_staging<R, S>(
+    read: impl std::future::Future<Output = R>,
+    stage: impl std::future::Future<Output = Option<S>>,
+    dry_run: bool,
+) -> (R, Option<S>) {
+    if dry_run { (read.await, None) } else { tokio::join!(read, stage) }
+}
+
+/// The checkout `before` (read before the freeze) read again inside it: only its branch and
+/// whether it has uncommitted changes ([`checkout_refreshed`]); its top folder, origin and
+/// default branch stay as read. A folder that was no checkout (or a named `--cwd`) is not read
+/// again.
+async fn frozen_checkout(before: Option<&Checkout>) -> Result<Option<Checkout>> {
+    let Some(before) = before.cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(tokio::task::spawn_blocking(move || checkout_refreshed(before)).await??))
+}
+
+/// Whether a hub move takes a running turn along: always for a real move (the begin stops it
+/// between tool calls, `--after-turn` waits for it, `--interrupt` stops it now), as the ssh
+/// route does; a dry run only reports it.
+fn hub_running_ok(args: &MoveArgs) -> bool {
+    args.interrupt || args.after_turn || !args.dry_run
+}
+
 /// `v[k]` without the indexing lint: Null when absent.
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_hub_move_names_its_folder_as_the_target_can_make_it() {
-        let home = Path::new("/home/me");
-        let plain = Folder::Plain { cwd: "/home/me/notes/a".into() };
-        assert_eq!(folder_value(&plain, home, false).unwrap(), json!({"home": "notes/a"}));
-        assert_eq!(folder_value(&plain, home, true).unwrap(), json!({"cwd": "/home/me/notes/a"}));
-        let outside = Folder::Plain { cwd: "/srv/x".into() };
-        assert!(folder_value(&outside, home, false).is_err());
-        let tree = Folder::Worktree {
-            repo: "o/n".into(),
-            url: "https://github.com/o/n.git".into(),
-            branch: "lane/x".into(),
-            subdir: "sub".into(),
-            dirty: false,
-            snapshot: false,
-        };
-        assert_eq!(
-            folder_value(&tree, home, false).unwrap(),
-            json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x", "subdir": "sub"})
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "session_move_hub_tests.rs"]
+mod tests;

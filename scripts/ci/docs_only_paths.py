@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -80,9 +81,23 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "docs/ci/health-report.md",  # tests/test_ci_health_report.py
     "docs/privacy.md",  # tests/test_outbound_hosts.py
     "docs/network-requirements.md",  # tests/test_network_allowlist.py
+    "docs/ci/cmux-next-workflow-notes.md",  # tests/test_cmux_next_checks_workflow.py (note-553)
+    "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md",  # tests/test_nightly_next_pkg_in_one.py
+    # tests/test_nightly_next_republish_off_signer.py
+    "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md",
+    "docs/benches/coverage-map.md",  # tests/test_bench_coverage_map.py
+    "README.md",  # tests/test_ci_linux_guard_routing.py
+    "README.ja.md",  # tests/test_ci_linux_guard_routing.py
     "**/notices/**",  # third-party notice inputs (hand-written.md, REVIEW.md) that the bundle and release tests read
     "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",  # tests/test_supplychain_security.py
     "cmux-tui/README.md",  # the Testbox tour named its public fallback here
+    # Read by the cmux-tui spec checks (scripts/ci/spec_checks.py INPUTS; tests/test_ci_spec_checks.py lists any new
+    # one): an event heading removed from spec/events.md alone is a spec inventory red (#56203's class).
+    "cmux-tui/spec/**",
+    "cmux-tui/docs/**",
+    "cmux-tui/bindings/**",
+    "cmux-tui/frontends/README*.md",
+    "cmux-tui/frontends/web/README*.md",
     # Compiled in by include_str! (the detector lists any new one).
     "docs/remote-agents-and-cloud.md",
     "docs/cmux-next/customize-recipes.md",
@@ -241,6 +256,11 @@ CALL_GRANT_NOTES = {
 }
 
 
+# The gh-call log every workflow loads (#67351, tests/test_ci_api_call_log_bootstrap.py):
+# --sync writes it as the workflow-level env, so a sync keeps it.
+API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job\'s own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
+
+
 def render_fallback(root: Path) -> str:
     """FALLBACK's text, written by --sync from WORKFLOWS (their triggers and permissions)."""
     configs = {job_id(n) + ".yml": pull_request_config(root, n) for n in WORKFLOWS}
@@ -277,7 +297,7 @@ concurrency:
   group: docs-only-fallback-${{{{ github.event.pull_request.number }}}}${{{{ !contains(fromJSON('{json.dumps(list(PUSH_ACTIONS), separators=(",", ":"))}'), github.event.action) && format('-{{0}}-{{1}}', github.event.action, github.run_id) || '' }}}}${{{{ {label_guard()[2:-1]} && format('-label-{{0}}', github.run_id) || '' }}}}
   cancel-in-progress: true
 
-jobs:
+{API_CALL_LOG_ENV}jobs:
   gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
@@ -307,6 +327,7 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/check_reusable_workflow_permissions.py
             .gitmodules
+            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       - name: List the workflows that should have started and did not
         id: plan
@@ -437,7 +458,11 @@ def _api(path: str) -> object:
     })
     import deadline_http  # noqa: PLC0415 - the gate's sparse checkout has it; --sync never calls this
 
-    _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    try:
+        _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    except urllib.error.HTTPError as error:
+        from github_refusal import describe  # noqa: PLC0415 - only a refusal needs it
+        raise RuntimeError(f"GET {path}: {describe(error)}") from error
     return json.loads(body)
 
 

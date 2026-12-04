@@ -3,6 +3,7 @@
 
 use crate::mux::Mux;
 use crate::server::agent_inventory_tests::Owner;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{Client, assert_code, run};
 use crate::server::*;
 use serde_json::{Value, json};
@@ -156,7 +157,7 @@ fn cmux_next_agent_update_owner_trust_precedes_the_fence_and_relay_stays_denied(
         (ClientTransport::WebSocket, "agent_update.not_trusted"),
         (ClientTransport::Remote, "remote_denied"),
     ] {
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         for mut request in [
             json!({"id":1,"cmd":"agent-update-plan"}),
             json!({"id":2,"cmd":"agent-update-apply","ids":["codex"]}),

@@ -6,7 +6,9 @@
 //!   `refresh`, `request`, `open_settings`, `restart`, `screen.share`,
 //!   `screen.access`, `screen.stop_session`, `computer_use.session`,
 //!   `computer_use.preview`: where a live preview card sits and whether it
-//!   shows, kept by the daemon and never sent to the host). Any
+//!   shows, kept by the daemon and never sent to the host;
+//!   `restart {worker: computer-use}` restarts the daemon's own Computer Use
+//!   worker where it runs one, `computer_use_host.rs`). Any
 //!   local Unix connection may read, refresh, request a grant (macOS still
 //!   asks the person), restart a worker, and lower access (sharing off, a
 //!   viewer to None or Ask from more, a session stopped, an agent's Computer
@@ -87,7 +89,8 @@ fn admit(unix: bool, origin: RequestOrigin, verified_app: bool) -> Result<bool, 
 }
 
 pub(super) fn caller(mux: &Mux, client: u64) -> Result<Caller, RemoteRefused> {
-    let state = mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state =
+        mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let record = state
         .clients
         .get(&client)
@@ -118,9 +121,9 @@ fn unavailable(message: String) -> anyhow::Error {
 
 pub(super) fn status(mux: &Mux, client: u64) -> anyhow::Result<Value> {
     let caller = caller(mux, client)?;
-    let mut status = mux.control_clients.remote_host.status();
+    let mut status = mux.remote_host.status();
     // Settings reads the on-demand supervisor without starting its worker or requesting its secret.
-    let computer_use = &mux.control_clients.computer_use;
+    let computer_use = &mux.computer_use;
     if caller.verified_app
         && computer_use.configured()
         && let Some(fields) = status.as_object_mut()
@@ -133,7 +136,7 @@ pub(super) fn status(mux: &Mux, client: u64) -> anyhow::Result<Value> {
         strip_private(screen);
     }
     // Whether an agent's share is armed to turn itself off; who and the notices are the app's.
-    let mut agents = mux.control_clients.remote_agents.status();
+    let mut agents = mux.remote_agents.status();
     if !caller.verified_app {
         let field = |name: &str| agents.get(name).cloned().unwrap_or(Value::Null);
         agents = json!({"active": field("active"), "off_in_s": field("off_in_s")});
@@ -158,7 +161,7 @@ fn rank(scope: &str) -> Option<u8> {
 }
 
 pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyhow::Result<Value> {
-    let agents = &mux.control_clients.remote_agents;
+    let agents = &mux.remote_agents;
     let caller = match caller(mux, client) {
         Ok(caller) => caller,
         Err(refusal) => {
@@ -168,7 +171,7 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
             return Err(refusal.into());
         }
     };
-    let host = &mux.control_clients.remote_host;
+    let host = &mux.remote_host;
     // The account's standing permission for the owner's agents (remote_host/agent_share.rs):
     // never forwarded to the host, and never a way to turn the permission itself on.
     let agent_answer = match method {
@@ -193,8 +196,32 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
             let stamp = app_stamp(pid).ok_or_else(|| forbidden("the app process is gone"))?;
             return host.capture(method, params, stamp, caller.peer_token).map_err(unavailable);
         }
+        "restart"
+            if params.get("worker").and_then(Value::as_str) == Some("computer-use")
+                && mux.computer_use.configured() =>
+        {
+            // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote:
+            // the Screen Sharing helper's `__computer-use-worker`; Linux; Windows). cmux Remote
+            // has no such worker, so the restart is the daemon's own: a new worker process that
+            // reads the grants given since the old one started.
+            return Ok(mux.computer_use.restart(crate::computer_use_host::ENDPOINT_WAIT));
+        }
         "status" | "refresh" | "request" | "open_settings" | "restart" | "screen.stop_session" => {}
-        "computer_use.session" => computer_use_session(&caller, &params)?,
+        "computer_use.session" => {
+            computer_use_session(&caller, &params)?;
+            // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote,
+            // Linux, Windows): the person's Stop, Resume, Show Cursor and Show Window go to it.
+            let own = &mux.computer_use;
+            if own.configured() {
+                let field = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+                return own
+                    .session_control(field("action"), field("session"), field("label"))
+                    .map_err(|(code, message)| match code {
+                        "bad_request" => RemoteRefused { code: "bad_request", message }.into(),
+                        _ => unavailable(message),
+                    });
+            }
+        }
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
             let event = host
@@ -309,7 +336,7 @@ pub(super) fn config(
     if !caller(mux, client)?.verified_app {
         return Err(forbidden("switches come from the cmux app").into());
     }
-    let host = &mux.control_clients.remote_host;
+    let host = &mux.remote_host;
     let reported = app_permissions.map(|permissions| host.set_app_permissions(permissions));
     // A call that carries only the app's grants never saves, starts or stops anything.
     match reported {
@@ -332,7 +359,7 @@ pub(super) fn app(mux: &Mux, client: u64) -> anyhow::Result<Value> {
     }
     let pid = caller.peer_pid.ok_or_else(|| forbidden("needs a known peer process"))?;
     let stamp = app_stamp(pid).ok_or_else(|| forbidden("the app process is gone"))?;
-    mux.control_clients.remote_host.call("app_grant", json!({ "app": stamp })).map_err(unavailable)
+    mux.remote_host.call("app_grant", json!({ "app": stamp })).map_err(unavailable)
 }
 
 #[cfg(target_os = "macos")]
@@ -347,72 +374,12 @@ fn app_stamp(_pid: u32) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{RequestOrigin, admit};
-
-    #[test]
-    fn only_a_local_connection_that_is_not_a_page_reaches_cmux_remote() {
-        // The owner's agent: a local Unix connection of this OS user, not the app.
-        assert_eq!(admit(true, RequestOrigin::Agent, false).ok(), Some(false));
-        // The verified app.
-        assert_eq!(admit(true, RequestOrigin::User, true).ok(), Some(true));
-        // A page, even one that relays as the app, is refused.
-        let page = admit(true, RequestOrigin::Page, true).unwrap_err();
-        assert_eq!(page.code, super::ORIGIN_FORBIDDEN);
-        // Another device (a remote link) or a browser socket: refused whatever it claims, so no
-        // agent of another person or another account's device reaches the ticket path.
-        for origin in [RequestOrigin::Agent, RequestOrigin::User] {
-            let remote = admit(false, origin, true).unwrap_err();
-            assert_eq!(remote.code, super::ORIGIN_FORBIDDEN);
-        }
-    }
-}
+#[path = "remote_host_command_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod computer_use_session_tests {
-    use super::*;
-
-    fn caller(verified_app: bool) -> Caller {
-        Caller { verified_app, peer_pid: None, peer_token: None }
-    }
-
-    #[test]
-    fn stop_and_spotlight_are_open_to_local_callers_and_resume_needs_the_app() {
-        let stop = json!({"action": "stop", "session": "s1"});
-        let spotlight = json!({"action": "spotlight", "session": "s1"});
-        let resume = json!({"action": "resume", "session": "s1"});
-        assert!(computer_use_session(&caller(false), &stop).is_ok());
-        assert!(computer_use_session(&caller(false), &spotlight).is_ok());
-        let refused = computer_use_session(&caller(false), &resume).unwrap_err();
-        assert_eq!(refused.code, ORIGIN_FORBIDDEN);
-        assert!(computer_use_session(&caller(true), &resume).is_ok());
-    }
-
-    /// Show Window (the menu bar's `raise_window`) brings the agent's app to
-    /// the front: the cmux app may ask, another local connection may not.
-    #[test]
-    fn raise_window_needs_the_app() {
-        let raise = json!({"action": "raise_window", "session": "s1"});
-        assert!(computer_use_session(&caller(true), &raise).is_ok());
-        let refused = computer_use_session(&caller(false), &raise).unwrap_err();
-        assert_eq!(refused.code, ORIGIN_FORBIDDEN);
-    }
-
-    #[test]
-    fn a_session_and_a_known_action_are_required() {
-        for params in [
-            json!({"action": "stop"}),
-            json!({"action": "stop", "session": ""}),
-            json!({"action": "stop", "session": "x".repeat(257)}),
-            json!({"action": "end", "session": "s1"}),
-        ] {
-            assert_eq!(
-                computer_use_session(&caller(true), &params).unwrap_err().code,
-                "bad_request"
-            );
-        }
-    }
-}
+#[path = "remote_host_command_computer_use_session_tests.rs"]
+mod computer_use_session_tests;
 
 #[cfg(test)]
 #[path = "remote_host_capture_tests.rs"]

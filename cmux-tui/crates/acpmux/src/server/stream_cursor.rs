@@ -94,7 +94,7 @@ pub(super) async fn catch_up(
     let filter = EventFilter::default();
     for id in attached {
         let Ok(session) = hub.resolve(&id) else { continue };
-        let through = session.meta().last_seq;
+        let through = session.read_meta(|m| m.last_seq);
         while let Some(after) = conn.stream_cursors.at(&id) {
             if after >= through {
                 break;
@@ -145,7 +145,7 @@ pub(super) async fn catch_up(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::StreamCursors;
 

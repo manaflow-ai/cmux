@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Machine join end to end on the DEVELOPMENT platform, for .github/workflows/machine-join-e2e.yml.
+ * Machine join end to end on the DEVELOPMENT platform, for .github/workflows/machine-vault-e2e.yml suite=machine-join.
  *
  *   bun scripts/cmux-next/machine-join-e2e.ts --origin https://cmux-platform-development.debussy.workers.dev \
  *     --acpmux PATH --user USER --home DIR --name NAME --evidence FILE --run ID --sha SHA [--bench SCRIPT]
@@ -38,7 +38,11 @@
  * request waiting for a person on the host (`linux-host requests` empty). Then a second account
  * (the guest: CMUX_UITEST_GUEST_STACK_EMAIL and _PASSWORD, its own home under the viewer's) signs
  * in: its list must not show the machine, and the hub must refuse its request for the machine's
- * device id.
+ * device id. Once the view streams, a moving scene (x11-apps' `ico`) runs on the host's virtual
+ * display, so the picture and the frame rate show a live screen; it starts after the stream did, so
+ * it plays no part in the share. The evidence keeps the time to the first decoded frame, the decode
+ * rate, Mbit/s, and a PNG of the viewer's display (`frame.png` in the viewer's home, which the
+ * workflow uploads beside the evidence).
  *
  * The share's cmux-rd comes one of two ways. By default the run's own build is linked at
  * ~/.local/bin/cmux-rd before the join, which tests the commit. With --share-install-script (the
@@ -71,8 +75,15 @@ export const SHARE_HOLD_MS = 5_000
 export const SHARE_LIMIT_MS = 8 * 60_000
 /** Where the guest account's viewer keeps its own state: a home of its own inside the viewer's. */
 export const GUEST_DIR = "guest"
-/** The viewer's own virtual display (the host's starts at :99). */
+/** The viewer's own virtual display (the host's starts at :99), the size of the host's (setup.rs). */
 export const VIEWER_DISPLAY = ":42"
+export const VIEWER_SCREEN = "1920x1080x24"
+/** The viewer's display as a PNG, in the viewer's home. */
+export const FRAME_FILE = "frame.png"
+/** The scene drawn on the host's display once the stream runs: a bouncing solid polyhedron. */
+export const HOST_SCENE = ["ico", "-faces", "-geometry", "960x540+480+270"]
+/** The host unit's drop-in naming its virtual display (setup.rs host_virtual_drop_in), under the joined user's home. */
+export const HOST_VIRTUAL_DROP_IN = ".config/systemd/user/cmux-screen-host.service.d/virtual-display.conf"
 /** What `cmux-rd linux-host requests` prints with no viewer waiting. */
 export const NO_REQUESTS = "No viewer is waiting."
 /** The bench's whole run: a cold and two warm installs of each project. */
@@ -128,6 +139,11 @@ export interface Options {
   sha: string
   /** A root-owned script run as the disposable user while the machine is joined (before the revoke), or "". */
   bench?: string
+  /** A tagged dev build's hub data space (`dev:<slug>`), given to every child as CMUX_BUILD_SPACE: the join,
+   * the daemon and its share host, and the viewer and guest. A dev build's viewer (the timing run's tagged
+   * app) only finds devices of its own space, so its target must register there (run 46546421017's viewer:
+   * "device hub 404 not_found: device not found" for a device online in the default space). */
+  buildSpace?: string
   /** Share mode: the run's root-owned cmux-rd (the joined home's ~/.local/bin/cmux-rd links to it, unless
    * `install`), the viewer's disposable user and home, and the device hub. With `install`, the join line's
    * cmux-rd step (the root-owned machine-join.sh) installs the host's cmux-rd from the channel, whose
@@ -233,6 +249,14 @@ export interface ShareEvidence {
   streamingMs: number | null
   /** From the viewer's start to its stop with a frame decoded: the first frame came within this. */
   firstFrameWithinMs: number | null
+  /** From the viewer's start (sign-in, request, ticket, link) to its "First frame decoded" line (to the 50 ms poll). */
+  firstFrameMs: number | null
+  /** Whether the scene started on the host's display (null: the host has no virtual display). */
+  hostScene: boolean | null
+  /** The viewer's display as a PNG while it streamed (FRAME_FILE in the viewer's home). */
+  frame: { file: string; bytes: number; width: number; height: number } | null
+  /** How the hub admitted the viewer's request. */
+  hubApproval: "permission" | "requested" | null
   view: ViewStats | null
   /** The viewer was told to wait for the host's person. */
   hostPrompted: boolean
@@ -257,6 +281,11 @@ export interface ViewStats {
   width: number | null
   height: number | null
   encoder: string | null
+  firstFrameMs: number | null
+  lumaVariance: number | null
+  /** Frames decoded per second from the first decoded frame to the last. */
+  decodedFps: number | null
+  hubApproval: "permission" | "requested" | null
 }
 
 /** A plain short string (no token shape), else null. */
@@ -287,10 +316,26 @@ export function viewStats(text: string): ViewStats | null {
       mbitPerS: num(r.mbit_per_s),
       width: num(r.welcome?.width),
       height: num(r.welcome?.height),
-      encoder: plainWord(r.welcome?.encoder)
+      encoder: plainWord(r.welcome?.encoder),
+      firstFrameMs: num(r.first_frame_ms),
+      lumaVariance: num(r.luma_variance),
+      decodedFps: num(r.decoded_fps),
+      hubApproval: r.hub_approval === "permission" || r.hub_approval === "requested" ? r.hub_approval : null
     }
   }
   return null
+}
+
+/** A PNG's width and height from `od -An -tx1` of its first 24 bytes (signature, IHDR), else null. */
+export function pngSize(odText: string): { width: number; height: number } | null {
+  const b = odText.split(/\s+/).filter(Boolean).map((x) => Number.parseInt(x, 16))
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (b.length < 24 || b.some(Number.isNaN) || sig.some((x, i) => b[i] !== x)) return null
+  if (String.fromCharCode(...b.slice(12, 16)) !== "IHDR") return null
+  const be = (i: number) => b[i]! * 0x1000000 + (b[i + 1]! << 16) + (b[i + 2]! << 8) + b[i + 3]!
+  const width = be(16)
+  const height = be(20)
+  return width > 0 && height > 0 ? { width, height } : null
 }
 
 export interface ListedDevice {
@@ -324,6 +369,9 @@ class Refused extends Error {}
 class Failed extends Error {}
 
 /** The refusal for an invocation, or undefined: the origin is development only, the names are plain. */
+/** cmux_build_space::BuildSpace::parse's grammar. */
+export const BUILD_SPACE = /^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
+
 export function refusal(opts: Options): string | undefined {
   if (opts.origin !== DEV_PLATFORM) return `origin must be ${DEV_PLATFORM}`
   if (!NAME.test(opts.name)) return "name must be 1-63 letters, digits, dot, underscore or dash"
@@ -333,6 +381,7 @@ export function refusal(opts: Options): string | undefined {
   if (!opts.acpmux.startsWith("/")) return "acpmux must be an absolute path"
   if (!opts.evidence.startsWith("/")) return "evidence must be an absolute path"
   if (opts.bench && (!opts.bench.startsWith("/") || opts.bench.includes(".."))) return "bench must be an absolute path"
+  if (opts.buildSpace && !BUILD_SPACE.test(opts.buildSpace)) return "build space must be dev:<slug>"
   if (opts.share) {
     const sh = opts.share
     if (sh.hub !== DEV_DEVICE_HUB) return `device hub must be ${DEV_DEVICE_HUB}`
@@ -492,11 +541,13 @@ export async function runE2E(
   }
 
   const childEnv = { PATH: CHILD_PATH }
+  const spaceEnv = opts.buildSpace ? [`CMUX_BUILD_SPACE=${opts.buildSpace}`] : []
   // Everything runs as the disposable user, reads included: a path that user controls (a symlink, say)
   // reaches nothing beyond what that user could read anyway. Nothing here runs as root.
   const asUserTool = (args: string[]) => [
     "sudo", "-n", "-u", opts.user, "--", "/usr/bin/env", "-i", "-C", opts.home,
     `HOME=${opts.home}`, `USER=${opts.user}`, `LOGNAME=${opts.user}`, `PATH=${CHILD_PATH}`, "LANG=C.UTF-8",
+    ...spaceEnv,
     ...args
   ]
   const asUser = (args: string[]) => asUserTool([opts.acpmux, ...args])
@@ -609,6 +660,7 @@ export async function runE2E(
   // lines of the viewer and the host printed with a failure.
   let viewerStarted = false
   let viewerX: Daemon | undefined
+  let hostScene: Daemon | undefined
   let viewer: Live | undefined
   const shareLog: string[] = []
 
@@ -748,6 +800,10 @@ export async function runE2E(
           if (!(await settle(v.done, 1_000, 15_000))) v.kill()
           await settle(v.done.then((r) => childText.push(r.stdout, r.stderr)), 250, 1_000)
         }
+        // The scene on the host's display (the joined user's, also ended with that user's processes below).
+        const scene = hostScene
+        hostScene = undefined
+        if (scene) await settle(scene.stop(), 500, 5_000)
         const xStopping = x?.stop()
         await settle(killViewer("TERM"), 750, 5_000)
         if (xStopping) await settle(xStopping, 500, 5_000)
@@ -841,6 +897,7 @@ export async function runE2E(
   const asViewerIn = (sh: NonNullable<Options["share"]>, home: string, args: string[]) => [
     "sudo", "-n", "-u", sh.viewerUser, "--", "/usr/bin/env", "-i", "-C", home,
     `HOME=${home}`, `USER=${sh.viewerUser}`, `LOGNAME=${sh.viewerUser}`, `PATH=${CHILD_PATH}`, "LANG=C.UTF-8", `DISPLAY=${VIEWER_DISPLAY}`,
+    ...spaceEnv,
     ...args
   ]
   /** `cmux-rd view --list` as one account (its access token on stdin only), from `home`. */
@@ -872,6 +929,10 @@ export async function runE2E(
       deviceOnlineMs: null,
       streamingMs: null,
       firstFrameWithinMs: null,
+      firstFrameMs: null,
+      hostScene: null,
+      frame: null,
+      hubApproval: null,
       view: null,
       hostPrompted: false,
       requestsEmpty: null,
@@ -896,7 +957,7 @@ export async function runE2E(
     const isSocket = async () => (await deps.run(asViewerIn(sh, sh.viewerHome, ["test", "-S", socket]), { env: childEnv, timeoutMs: 10_000 })).code === 0
     if (await isSocket()) throw new Failed(`share: the display ${VIEWER_DISPLAY} is already taken`)
     live()
-    viewerX = deps.start(asViewerIn(sh, sh.viewerHome, ["Xvfb", VIEWER_DISPLAY, "-screen", "0", "1280x800x24", "-nolisten", "tcp"]), { env: childEnv })
+    viewerX = deps.start(asViewerIn(sh, sh.viewerHome, ["Xvfb", VIEWER_DISPLAY, "-screen", "0", VIEWER_SCREEN, "-nolisten", "tcp"]), { env: childEnv })
     const xBy = deps.now() + 10_000
     while (!(await isSocket())) {
       if (deps.now() >= xBy) throw new Failed(`share: the viewer's Xvfb ${VIEWER_DISPLAY} did not start within 10 s`)
@@ -962,6 +1023,26 @@ export async function runE2E(
       childText.push(r.stdout, r.stderr)
       return r
     }
+    // xwd's dump of the viewer's root as a PNG (ImageMagick), then its size and its IHDR read back.
+    const asViewer = (args: string[]) => asViewerIn(sh, sh.viewerHome, args)
+    const framePath = `${sh.viewerHome}/${FRAME_FILE}`
+    const captureFrame = async (): Promise<ShareEvidence["frame"]> => {
+      live()
+      const shot = await deps.run(
+        asViewer(["/bin/sh", "-c", 'xwd -root -silent -display "$1" | convert xwd:- "png:$2"', "sh", VIEWER_DISPLAY, framePath]),
+        { env: childEnv, timeoutMs: 30_000 }
+      )
+      if (shot.code !== 0) {
+        shareLog.push(`frame: ${lastLine(shot)}`)
+        return null
+      }
+      const size = await deps.run(asViewer(["stat", "-c", "%s", "--", framePath]), { env: childEnv, timeoutMs: 10_000 })
+      const head = await deps.run(asViewer(["od", "-An", "-v", "-tx1", "-N", "24", "--", framePath]), { env: childEnv, timeoutMs: 10_000 })
+      const ihdr = pngSize(head.code === 0 ? head.stdout : "")
+      const bytes = Number(size.stdout.trim())
+      if (size.code !== 0 || !Number.isSafeInteger(bytes) || bytes <= 0 || !ihdr) return null
+      return { file: FRAME_FILE, bytes, ...ihdr }
+    }
     hostLog = true
     try {
       // The machine's device, online and shared, with no step on the host: the daemon sets it up by itself.
@@ -999,21 +1080,33 @@ export async function runE2E(
       void v.done.then(() => (ended = true))
       const frameBy = startedAt + SHARE_FRAME_LIMIT_MS
       let streamingAt: number | null = null
+      // The host's virtual display, as the drop-in enable wrote names it (a read on the host).
+      const dropIn = await deps.run(asUserTool(["cat", "--", `${opts.home}/${HOST_VIRTUAL_DROP_IN}`]), { env: childEnv, timeoutMs: 10_000 })
+      const hostDisplay = dropIn.code === 0 ? /\bCMUX_VIRTUAL_DISPLAY=(:\d{1,4})\b/.exec(dropIn.stdout)?.[1] : undefined
       for (;;) {
         const err = v.output().stderr
         if (/Waiting for its person/.test(err)) ev.hostPrompted = true
         if (streamingAt === null && /^Streaming \d+x\d+/m.test(err)) {
           streamingAt = deps.now()
           ev.streamingMs = streamingAt - startedAt
+          // The scene, once the host's display is up: something on the screen that moves.
+          ev.hostScene = hostDisplay ? !cleaning : null
+          if (hostDisplay && !cleaning) hostScene = deps.start(asUserTool(["/usr/bin/env", `DISPLAY=${hostDisplay}`, ...HOST_SCENE]), { env: childEnv })
         }
+        if (ev.firstFrameMs === null && /^First frame decoded$/m.test(err)) ev.firstFrameMs = deps.now() - startedAt
         if (ended || ev.hostPrompted || cleaning) break
         const stopAt = streamingAt === null ? frameBy : Math.min(frameBy, streamingAt + SHARE_HOLD_MS)
         if (deps.now() >= stopAt) break
-        await within(v.done, Math.min(250, stopAt - deps.now()), true)
+        await within(v.done, Math.min(ev.firstFrameMs === null ? 50 : 250, stopAt - deps.now()), true)
       }
       const stoppedAt = deps.now()
+      // The viewer's display while it still shows the stream: xwd of its root, as a PNG in its home.
+      if (streamingAt !== null && !ended && !cleaning) ev.frame = await captureFrame()
       viewer = undefined
       v.term()
+      const scene = hostScene
+      hostScene = undefined
+      if (scene) await settle(scene.stop(), 500, 5_000)
       if (!(await settle(v.done, 1_000, 15_000))) v.kill()
       let out: ChildResult | undefined
       await settle(v.done.then((r) => (out = r)), 250, 2_000)
@@ -1022,9 +1115,11 @@ export async function runE2E(
       live()
       const stats = await deps.run(asViewerIn(sh, sh.viewerHome, ["cat", "--", statsFile]), { env: childEnv, timeoutMs: 10_000 })
       ev.view = viewStats(stats.code === 0 ? stats.stdout : "") ?? viewStats(out?.stderr ?? "")
+      ev.hubApproval = ev.view?.hubApproval ?? null
       const decoded = (ev.view?.decoded ?? 0) >= 1
       if (decoded && streamingAt !== null) ev.firstFrameWithinMs = stoppedAt - startedAt
       if (ev.view) say(`view: streaming after ${ev.streamingMs} ms, ${ev.view.decoded} frame(s) decoded, ${ev.view.mbitPerS} Mbit/s, ${ev.view.width}x${ev.view.height}, path ${ev.view.path}`)
+      if (ev.view) say(`view: first frame ${ev.firstFrameMs} ms after the request, ${ev.view.decodedFps} fps decoded, picture ${ev.frame ? `${ev.frame.width}x${ev.frame.height} (${ev.frame.bytes} bytes)` : "none"}`)
 
       // No request reached the host's person.
       const requests = await readHost(["linux-host", "requests"])
@@ -1032,7 +1127,10 @@ export async function runE2E(
       expect(!ev.hostPrompted, "share: the request waited for a person on the host")
       expect(ev.streamingMs !== null, `share: the viewer did not stream within ${SHARE_FRAME_LIMIT_MS / 1000} s${ended && streamingAt === null ? ` (it ended: ${lastLine(out)})` : ""}`)
       expect(ev.firstFrameWithinMs !== null && ev.firstFrameWithinMs <= SHARE_FRAME_LIMIT_MS, `share: no frame decoded within ${SHARE_FRAME_LIMIT_MS / 1000} s of the request`)
+      expect(ev.hubApproval === "permission", "share: the hub did not approve the own-account request by permission")
+      expect((ev.view?.lumaVariance ?? 0) > 0, "share: the first decoded frame has blank luma")
       expect(ev.requestsEmpty, "share: linux-host requests on the host is not empty")
+      expect(ev.frame !== null, "share: no picture of the viewer's display was taken while it streamed")
 
       // The guest: another account neither sees the machine nor reaches it by its device id.
       const home = guestHome(sh)
@@ -1058,6 +1156,25 @@ export async function runE2E(
           const journal = await deps.run(asHost(["journalctl", "--user", "-u", "cmux-screen-host.service", "-o", "cat", "--no-pager", "-n", "60"]), { env: childEnv, timeoutMs: 15_000 })
           childText.push(journal.stdout, journal.stderr)
           for (const line of journal.stdout.split("\n").filter((l) => l.trim()).slice(-40)) shareLog.push(`host: ${cleanLine(line)}`)
+          // The unit as the user manager runs it: its files (base unit and drop-ins, the build space and config
+          // directory enable pinned), its resolved environment, and the manager's own CMUX/XDG variables. A dev
+          // build space's host answered "device hub 401 bad_signature: unknown device" (runs 46717996638,
+          // 46839896162) while the same join's daemon registered the device in that space: which space the host
+          // calls in is here. No secret: a unit holds paths and the space name.
+          const unit = await deps.run(asHost(["systemctl", "--user", "cat", "cmux-screen-host.service"]), { env: childEnv, timeoutMs: 15_000 })
+          childText.push(unit.stdout, unit.stderr)
+          for (const line of unit.stdout.split("\n").filter((l) => l.trim()).slice(0, 60)) shareLog.push(`host unit: ${cleanLine(line)}`)
+          const shown = await deps.run(
+            asHost(["systemctl", "--user", "show", "cmux-screen-host.service", "-p", "Environment", "-p", "FragmentPath", "-p", "DropInPaths", "-p", "MainPID"]),
+            { env: childEnv, timeoutMs: 15_000 }
+          )
+          childText.push(shown.stdout, shown.stderr)
+          for (const line of shown.stdout.split("\n").filter((l) => l.trim())) shareLog.push(`host unit: ${cleanLine(line)}`)
+          const managerEnv = await deps.run(asHost(["systemctl", "--user", "show-environment"]), { env: childEnv, timeoutMs: 15_000 })
+          childText.push(managerEnv.stdout, managerEnv.stderr)
+          for (const line of managerEnv.stdout.split("\n").filter((l) => /^(CMUX_|XDG_|HOME=)/.test(l))) shareLog.push(`host manager env: ${cleanLine(line)}`)
+          const passwd = await deps.run(asHost(["getent", "passwd", opts.user]), { env: childEnv, timeoutMs: 5_000 })
+          shareLog.push(`host user: ${cleanLine(passwd.stdout.trim().split(":").slice(5, 6).join(""))} (passwd home), ${opts.home} (the join's HOME)`)
         } catch {
           // Only a log.
         }
@@ -1070,6 +1187,7 @@ export async function runE2E(
   try {
     const why = refusal(opts)
     if (why) throw new Refused(why)
+    if (opts.buildSpace) say(`build space ${opts.buildSpace}: the join, the daemon, its share host and the viewers name it to the hub`)
     const email = env.CMUX_UITEST_STACK_EMAIL ?? ""
     const password = env.CMUX_UITEST_STACK_PASSWORD ?? ""
     if (!email || !password) throw new Refused("CMUX_UITEST_STACK_EMAIL and CMUX_UITEST_STACK_PASSWORD must be set")
@@ -1415,6 +1533,7 @@ export function parseArgs(argv: string[]): Options {
     runId: value("--run"),
     sha: value("--sha"),
     bench: value("--bench"),
+    ...(argv.includes("--build-space") ? { buildSpace: value("--build-space") } : {}),
     ...(argv.includes("--share-cmux-rd")
       ? {
           share: {

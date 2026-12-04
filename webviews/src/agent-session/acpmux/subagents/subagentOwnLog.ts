@@ -14,8 +14,9 @@ export type OwnLogRecord = { seq: number; at: number; dir: string; kind: string;
 /// What the fold needs of the chat to attribute the records as the chat's own fold does
 /// (direct.ts `reduceEvent`): its acpmux session, its harness and its agent's own thread.
 export type OwnLogChat = { session?: string; harness?: string; thread?: string };
-/// Reads subagent `id`'s records of the chat the pane shows, oldest first.
-export type ReadOwnLog = (id: string) => Promise<OwnLogRecord[]>;
+/// Reads subagent `id`'s records of the chat the pane shows, oldest first. A long log hands its
+/// newest page to `onNewest` first, for the pane to draw while the rest is read.
+export type ReadOwnLog = (id: string, onNewest?: (records: OwnLogRecord[]) => void) => Promise<OwnLogRecord[]>;
 
 /// The rows and views a fold of only subagent `id`'s records draws, in the shape `childView` reads
 /// from the chat's snapshot (its groups, and each subagent's own view).
@@ -37,12 +38,10 @@ export function foldOwnLog(id: string, records: readonly OwnLogRecord[], chat: O
   return { rows, views: fold.views(), agent: fold.all().find((agent) => agent.id === id) };
 }
 
-/// The view of a subagent the pane has no rows for: loading while its own records are read, then
-/// empty. Never the chat's rows (Leo's ask above).
-export function pendingSubagentView(id: string, loading: boolean): AcpmuxRow[] {
-  return [
-    { id: `${id}:empty`, version: loading ? 1 : 2, at: 0, kind: SUBAGENT_EMPTY, ...(loading && { status: "loading" }) },
-  ];
+/// The view of a subagent the pane has no rows for once its own records came back with none: the
+/// empty row. Never the chat's rows (Leo's ask above).
+export function missingSubagentView(id: string): AcpmuxRow[] {
+  return [{ id: `${id}:empty`, version: 2, at: 0, kind: SUBAGENT_EMPTY }];
 }
 
 /// Whether `view` (a `childView`) draws none of the subagent's own rows: only the empty row.
@@ -85,7 +84,7 @@ export function holdsWholeRun(id: string, chat: { rows: readonly AcpmuxRow[]; wh
 }
 
 /// What a pane showing subagent `id` draws: its view from the chat's rows when they hold its own
-/// rows, else from its own records (`own.log`), else loading while those are read and empty after.
+/// rows, else from its own records (`own.log`), else no row while those are read and empty after.
 /// A finished subagent draws the fuller of the two (its own records hold its whole run; the
 /// chat's page may hold only its end). Never undefined, which would draw the chat's own rows in
 /// the subagent's place.
@@ -106,13 +105,11 @@ export function subagentPaneView(
   }
   if (chatDraws) return fromChat!;
   if (ownDraws) return fromOwn!;
-  // Nothing of its own to draw yet: the empty row the chat or its records give it, loading while
-  // its records are read, empty after.
-  const shell = fromChat ?? fromOwn;
-  if (!shell) return pendingSubagentView(id, own.loading);
-  if (!own.loading) return shell;
-  // Its own version (the empty row's is 1), so the row draws again when loading ends.
-  return shell.map((row) => (row.kind === SUBAGENT_EMPTY ? { ...row, version: 3, status: "loading" } : row));
+  // Nothing of its own to draw yet: no row while its records are read, so the transcript shows its
+  // loading mark in the view's middle (transcriptLoading.ts); the empty row the chat or its records
+  // give it after.
+  if (own.loading) return [];
+  return fromChat ?? fromOwn ?? missingSubagentView(id);
 }
 
 type OwnLogState = { key: string; log?: OwnLog; done: boolean; failed?: boolean };
@@ -134,9 +131,13 @@ export function useOwnLog(
     if (!key || !id || !connected || settled) return;
     let live = true;
     setState((now) => (now?.key === key ? now : { key, done: false }));
-    read(id).then(
+    // Its newest page draws while the older ones are read; still loading until the whole read ends.
+    const onNewest = (records: OwnLogRecord[]) =>
+      live && setState({ key, done: false, log: foldOwnLog(id, records, chat) });
+    read(id, onNewest).then(
       (records) => live && setState({ key, done: true, log: foldOwnLog(id, records, chat) }),
-      () => live && setState({ key, done: false, failed: true }),
+      () =>
+        live && setState((now) => ({ key, done: false, failed: true, log: now?.key === key ? now.log : undefined })),
     );
     return () => {
       live = false;

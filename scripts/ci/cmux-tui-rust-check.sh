@@ -7,7 +7,10 @@
 # needs --os macos, or it runs nothing on Linux. The other modes run on macOS only.
 # duress: the manual acpmux baseline + RFD0050 round, including ignored tests, on an exclusive
 # measurement worker (Linux or Mac). Unit checks run first; artifact is
-# .build/artifacts/acpmux-duress/duress-bench.json. No TEST_FILTER or SCOPE.
+# .build/artifacts/acpmux-duress/duress-bench.json. Its one argument is LEGS, not a test filter:
+# empty runs baseline,rfd0050 as before; a comma list of legs (cpu,fork,relay) runs those; `default`
+# runs the bench's own default set, every leg the host's OS can run (a full round of RFD 0124's
+# table: `--arg duress --arg default` on --os linux and --os macos). No SCOPE.
 # MODE: fmt (cargo fmt --check), clippy (-D warnings), test [FILTER] (cargo nextest, a
 # failed test reruns once alone: see workspace_tests), or all [FILTER];
 # test FILTER SCOPE: SCOPE names where the filter's tests are, so cargo builds only those test
@@ -96,7 +99,7 @@ fi
 mode="${1:-}"
 filter="${2:-}"
 case "$mode" in fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
-if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel || "$mode" == duress ) && -n "$filter" ]]; then
+if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel ) && -n "$filter" ]]; then
   echo "error: $mode takes no TEST_FILTER" >&2
   exit 2
 fi
@@ -120,6 +123,21 @@ fi
 # that depends on them; the whole workspace when the change reaches the build, such as
 # Cargo.lock). `cmux-ci test --affected` sends it, sharded or not. An affected set with no
 # crate passes without building. It is a scope, not a TEST_FILTER.
+# duress's one argument is LEGS, not a test filter: read it here, before the filter checks below
+# (a leg list holds commas). Empty keeps the drill's pair; `default` passes no legs= word, so the
+# bench picks every leg this OS runs; else a comma list of leg names, nothing else.
+duress_legs=(legs=baseline,rfd0050)
+if [[ "$mode" == duress && -n "$filter" ]]; then
+  if [[ "$filter" == default ]]; then
+    duress_legs=()
+  elif [[ "$filter" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
+    duress_legs=("legs=$filter")
+  else
+    echo "error: duress takes LEGS (a,b or default), not $filter" >&2
+    exit 2
+  fi
+  filter=""
+fi
 affected_base=""
 doc_exclude=()
 if [[ "$filter" == @affected=* ]]; then
@@ -189,7 +207,7 @@ if [[ -n "$crate_scope" ]]; then
     fi
   elif [[ "$crate_scope" =~ ^$scope_name(,$scope_name){0,7}$ ]]; then
     test_scope=()
-    IFS=, read -r -a scope_crates <<<"$crate_scope"
+    IFS=, read -r -a scope_crates < <(printf '%s\n' "$crate_scope")
     for crate in "${scope_crates[@]}"; do test_scope+=(-p "$crate"); done
   else
     echo "error: the crate scope must be crate names (letters, digits, - _) with commas, at most 8, or one CRATE:TARGET" >&2
@@ -274,11 +292,11 @@ if [[ -n "$affected_base" ]]; then
   depth=()  # --depth only in a checkout that is already shallow, so a full clone stays full
   [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=200)
   git -C "$root" cat-file -e "$affected_base^{commit}" 2>/dev/null \
-    || git -C "$root" fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
+    || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
     || echo "affected: cannot fetch $affected_base"
   if git -C "$root" merge-base "$affected_base" HEAD >/dev/null 2>&1 \
       && affected_args="$(python3 "$root/scripts/ci/cargo_affected.py" --root "$root" --base "$affected_base")"; then
-    read -r -a test_scope <<<"$affected_args"
+    read -r -a test_scope < <(printf '%s\n' "$affected_args")
     if [[ "${#test_scope[@]}" -eq 0 ]]; then
       echo "gate-notice: affected: no cmux-tui crate is affected since ${affected_base:0:12}; no test to run"
       exit 0
@@ -357,7 +375,7 @@ go_caches
 ensure_go() {
   export GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
   go_caches
-  local version platform sum dir tmp have
+  local version platform sum dir tmp
   version="$(tr -d '[:space:]' <"$root/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
   dir="$root/.build/go-$version"
   if ! command -v go >/dev/null 2>&1; then
@@ -372,14 +390,9 @@ ensure_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 300 \
-        --output "$tmp/go.tgz" "https://go.dev/dl/go$version.$platform.tar.gz" || return 3
-      if command -v sha256sum >/dev/null; then have="$(sha256sum "$tmp/go.tgz")"; else have="$(shasum -a 256 "$tmp/go.tgz")"; fi
-      if [[ "${have%% *}" != "$sum" ]]; then
-        rm -rf "$tmp"
-        echo "error: go$version.$platform.tar.gz sha256 ${have%% *} is not the pinned $sum" >&2
-        return 3
-      fi
+      # shellcheck source=scripts/ci/tailnet-go.sh
+      source "$root/scripts/ci/tailnet-go.sh"
+      tailnet_go_fetch "https://go.dev/dl/go$version.$platform.tar.gz" "$sum" "$tmp/go.tgz" || { rm -rf "$tmp"; return 3; }
       tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
     fi
     export PATH="$dir/go/bin:$PATH"
@@ -446,7 +459,7 @@ load_base_red() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
     filter="" bead="" expires="" entry_os="" reason=""
-    IFS=$'\t' read -r filter bead expires entry_os reason <<<"$line"
+    IFS=$'\t' read -r filter bead expires entry_os reason < <(printf '%s\n' "$line")
     # --skip matches a substring in every test binary: a short filter hides too much.
     if [[ ! "$filter" =~ ^[A-Za-z0-9_:.-]{20,200}$ ]]; then
       echo "gate-notice: base-red ERROR: bad filter (20-200 of letters, digits, _ : . -; use the full test path): $line"; bad=1; continue
@@ -768,7 +781,7 @@ PY
   while IFS= read -r line; do
     echo "$line"
     [[ "$line" != "gate-notice: "* ]] || leak_notes+=("$line")
-  done <<<"$out"
+  done < <(printf '%s\n' "$out")
   return 0
 }
 workspace_tests() {
@@ -823,7 +836,7 @@ workspace_tests() {
     [[ -n "$line" ]] || continue
     echo "$line"
     rerun_notes+=("$line")
-  done <<<"$verdict"
+  done < <(printf '%s\n' "$verdict")
   [[ "$vrc" -eq 0 && "$rrc" -eq 0 ]] && return 0
   return "$rc"
 }
@@ -905,7 +918,7 @@ finish() {
   printf '%-28s %-22s %s\n' step result seconds
   local row
   for row in "${step_rows[@]}"; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-28s %-22s %s\n' "$a" "$b" "$c"
   done
   if [[ "$mode" == test || "$mode" == all || "$mode" == terminal ]] && [[ -f "$test_log" ]]; then
@@ -948,9 +961,12 @@ if [[ "$mode" == rd-host ]]; then
   # Clippy as the Screen Sharing helper builds the crate (link, computer-use: `cmux rd serve` and
   # the Computer Use worker) plus the bench client, then the library as cmux-tui links it for
   # `cmux rd` (link only), so code that only one of them reaches is still compiled and linted.
-  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use -- -D warnings
+  # browser-capture (web pages' screen capture in the helper) is checked ahead of the helper's
+  # builds turning it on: it is empty until the worker lands, and the change that fills it in also
+  # adds it to build-screen-sharing-helper.sh and nightly_pr_build.py.
+  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use,browser-capture -- -D warnings
   step "rd-host clippy (as cmux-tui links it)" cargo clippy --locked --lib --no-default-features --features link -- -D warnings
-  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use ${filter:+"$filter"}
+  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use,browser-capture ${filter:+"$filter"}
   finish
 fi
 copy_rd_bench() {
@@ -977,7 +993,7 @@ channel_triple=x86_64-unknown-linux-musl
 channel_out="$root/.build/artifacts/channel"
 channel_daemon_tests() {
   local members status=0
-  read -r -a members <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+  read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   ((${#members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
   cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
   return "$status"
@@ -1070,7 +1086,7 @@ if [[ "$mode" == screen ]]; then
   use_pinned_toolchain
   warm_target_guard
   step "screen go" ensure_go
-  step "screen clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+  step "screen clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
   step "screen test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
   step "screen release build" cargo build --locked --release -p cmux-screen-host
   step "tailnet release build" cargo build --locked --release --manifest-path "$root/cmux-tui/Cargo.toml" -p cmux-tailnet
@@ -1101,7 +1117,7 @@ if [[ "$mode" == vm-cli ]]; then
   export CARGO_TARGET_DIR="$root/.build/cmux-vm-cli-target"
   cd "$root/workers/cmux-vm/cli"
   warm_target_guard
-  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
   step "vm-cli test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
   step "vm-cli release build" cargo build --locked --release -p cmux-vm
   step "vm-cli artifact" copy_vm_cli
@@ -1158,7 +1174,7 @@ fi
 # directory (cmux-tui): production targets only, every workspace crate against its baseline.
 panic_ratchet() {
   local flags rc=0 json="$root/.build/artifacts/panic-clippy.jsonl"
-  read -r -a flags <<<"$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)"
+  read -r -a flags < <(printf '%s\n' "$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)")
   ((${#flags[@]})) || { echo "error: rust_panic_ratchet.py --flags printed no flags" >&2; return 3; }
   mkdir -p "$root/.build/artifacts"
   cargo clippy --workspace --lib --bins --locked --message-format=json -- "${flags[@]}" >"$json" || rc=$?
@@ -1224,7 +1240,7 @@ if [[ "$mode" == duress ]]; then
   # Fail directly: a failed native counter check must not proceed to a load measurement.
   cargo test --locked --release -p acpmux --test duress_daemon
   ACPMUX_DURESS=1 cargo test --locked --release -p acpmux --test duress_daemon -- \
-    --ignored --nocapture duress_bench legs=baseline,rfd0050
+    --ignored --nocapture duress_bench ${duress_legs[@]+"${duress_legs[@]}"}
   test -s "$FAST_CHECKS_OUT/duress-bench.json"
   # The registered bench caller validates the report before recording measurement rows.
   cp "$FAST_CHECKS_OUT/duress-bench.json" "$duress_out/duress-bench.json"

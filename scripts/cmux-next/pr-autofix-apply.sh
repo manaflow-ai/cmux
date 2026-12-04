@@ -44,7 +44,7 @@ allowed() { # repository-relative path -> 0 when an autofix repair writes it
     .github/*|*/Cargo.lock|*/Cargo.toml|*/package.json|*.lock|*/package-lock.json|*/rust-toolchain.toml|*/node_modules/*) return 1 ;;
     Packages/macOS/CmuxNext/ci-target-graph.json) return 0 ;;
     webviews/*) return 0 ;; # page strings and vp fmt
-    cmux-tui/bindings/*) return 0 ;; # SDK wire layers
+    cmux-tui/bindings/*|cmux-tui/spec/api-compat.surface.json) return 0 ;; # SDK wire layers and checked daemon baseline
     cmux-tui/crates/cmux-app-host/generated/*) return 0 ;; # the typed cmux global, scopes and ops
     web/data/cmux-shortcuts.generated.json) return 0 ;;
     web/data/next-docs/*.generated.json) return 0 ;; # docs reference pages (export-next-docs.ts)
@@ -77,13 +77,13 @@ bot_only="$(printf '%s\n' "$patched" | python3 -I "$(dirname "$0")/generated_out
 refused=0 files=() bot_excludes=()
 while IFS= read -r rel; do
   [[ -n "$rel" ]] || continue
-  if grep -qxF -- "$rel" <<<"$bot_only"; then
+  if grep -qxF -- "$rel" < <(printf '%s\n' "$bot_only"); then
     echo "dropped: $rel (bot-only: the base autofix writes it after a merge)"
     bot_excludes+=(--exclude="$rel")
     continue
   fi
   if allowed "$rel"; then files+=("$rel"); else echo "refused: $rel is not an autofix output" >&2; refused=1; fi
-done <<<"$patched"
+done < <(printf '%s\n' "$patched")
 (( refused )) && exit 1
 (( ${#files[@]} )) || exit 0
 excludes=(${bot_excludes[@]+"${bot_excludes[@]}"})
@@ -92,7 +92,7 @@ if [[ -n "$changed" ]]; then
   dropped="$(printf '%s\n' "${files[@]}" | python3 -I "$(dirname "$0")/generated_outputs.py" drop --changed "$changed")"
   kept=()
   for rel in "${files[@]}"; do
-    if grep -qxF -- "$rel" <<<"$dropped"; then
+    if grep -qxF -- "$rel" < <(printf '%s\n' "$dropped"); then
       echo "dropped: $rel (the pull request did not change it or its inputs; the base autofix owns it)"
       excludes+=(--exclude="$rel")
     else

@@ -47,7 +47,7 @@ const CLAUDE_USAGE_LIMITS = {
 const LAUNCHES = {
   sr2: {
     machine: "studio-mac",
-    authSource: "SR2 token (sr2 claude)",
+    authSource: "SR2 account pool (sr2 claude)",
     route: "SR2 (sr2 claude)",
     settingsSources: ["~/.claude/settings.json", "~/src/atlas-web/.claude/settings.json", "autocompact at 400K"],
   },

@@ -17,15 +17,38 @@ python3 -I cmux-next-ios/FlowSuite/select_flows.py --base origin/feat-cmux-next 
 python3 -I cmux-next-ios/FlowSuite/test_select_flows.py      # includes --check
 ```
 
-Each `--sim-args` line is the arguments for one fleet simulator run:
+Each `--sim-args` line is the arguments for one simulator run. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
+flags, runs the step on a warm ios-live slot (no fleet queue) and falls back to the fleet when no slot is free:
 
 ```bash
-cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --key NAME-SHA \
+scripts/ci/ios-sim-run --ref SHA --key NAME-SHA \
   --arg test --arg only=A,B --arg ui=C,D --artifact artifacts/ios-sim/evidence.zip
 ```
 
 `cmux-next-ios/FlowSuite/tagged-sim.sh create TAG` gives a local run its own simulator (Aziz's
 rule: one simulator per tag, addressed by UDID, deleted at the end).
+
+## Verify before a PR: `cmux ios verify`
+
+```bash
+cmux ios verify                  # the checked-out branch's PR (or: --pr N)
+cmux ios verify --plan           # the selection and steps, nothing run
+```
+
+`scripts/ci/ios_verify.py` does the following:
+
+1. Merges the moved base into the head and pushes, so a merge combination (rows 4, 5 and 7) breaks here.
+2. Selects the flows with `select_flows.py`.
+3. Runs two shards in parallel with automatic placement on the simulator fleet. `--workers` or
+   `CMUX_IOS_VERIFY_WORKERS` opts into named worker hints and one shard per worker; `--pin-strict` requires
+   explicit workers. Each shard is `test only= ui= video` with a slim simulator, cached DerivedData and the FFI
+   cache. A flow marked `"pair_e2e": true` adds `pair-e2e`: a tagged DEBUG Mac pairs, drops and reconnects. The
+   flows' `scripts` run too.
+4. Diffs the screenshots against the newest passing proof merged into the base.
+5. Posts the proof record (`ci/proof-record/`) and reruns the `cmux/ios-fast` gate, which needs a passing record
+   at the PR's current head. `vars.CI_IOS_VERIFY_PROOF=0` turns that requirement off.
+
+A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
 
 ## flows.json
 
@@ -57,22 +80,33 @@ rule: one simulator per tag, addressed by UDID, deleted at the end).
 
 Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSIONS-2026-11.md).
 
-| Row | What broke | Root PR | Fix | Flow | Catching test |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests |
-| 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz) | terminal-key-row-layout | TerminalKeyRowOnDemandUITests (now asserts the row sits on the keyboard), TerminalComposerDockUITests |
-| 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970; Aziz's cmux#57347 is a different design, Aziz decides | workspace-row-selection-clears | WorkspaceRowSelectionClearsUITests |
-| 4 | App and kit tests stop compiling (7 cross-PR breaks) | several | cmux#55399 | compile-app-and-tests | build-for-testing on the merged tree |
-| 5 | UITests target, CmuxMobileLive and mobile-link Rust stop building | cmux#53596, #53746, #50638 x #54075 | cmux#55664, #55655 | compile-app-and-tests | build-for-testing, `cargo check -p cmux-mobile-link` |
-| 6 | Crash when a portrait request is refused | cmux#52610 | cmux#53529 | screen-share-portrait-refused | ScreenSharingOrientationTests |
-| 7 | CmuxMobileShellTests stop compiling | cmux#51849 x #48532 | cmux#53217 | compile-app-and-tests | build-for-testing |
-| 8 | Composer Paste key invisible, glass lost | cmux#48749 | cmux#53471, #56712 | terminal-composer-bar | TerminalComposerBarUITests |
-| 9 | Pairing fails with "Mac's identity changed" | cmux#13742 | cmux#57771 | pairing-mac-identity | MobileHostMacIdentityKeychainTests (macOS package) |
-| 10 | Empty state says "Macs asleep" when cmux is not connected | pre-rename copy; cmux#53806 fixed one branch | cmux#57792 (open) | workspaces-empty-state | WorkspaceInboxTests, OfflineWorkspaceAlertUITests; the copy test lands with cmux#57792 |
-| 11 | A Mac with no workspaces shows Loading forever; the route flaps | | cmux#57410 (open) | workspaces-empty-mac-loads | WorkspaceInboxTests, NetworkPathFilterTests |
-| 12 | ChatMacLookUITests red after cmux#57773 | cmux#57773 | | chat-mac-look | ChatMacLookUITests |
-| 13 | Full-screen app's header goes off screen with the keyboard up (PR audit) | cmux#41895 | cmux#42760, #43454 | terminal-keyboard-fullscreen-app | TerminalKeyboardNoResizeUITests |
-| 14 | Mac's terminal keeps the phone's size after background or lock (PR audit) | cmux#41902 | cmux#42192 | terminal-size-claim-release | TerminalSizeClaimDebounceTests |
-| 15 | App stops compiling: LocalLinkBrowser captured var (PR audit) | cmux#53717 | cmux#55156 | compile-app-and-tests | build-for-testing |
-| 16 | Slow chat history never shows "Loading chat…" (PR audit) | cmux#51591 | cmux#54975 | chat-slow-history-loading | StartingAgentSourceTests |
-| 17 | macOS half of the kit stops compiling and hides test reds (PR audit) | cmux#56000 | cmux#55509, #56732 | kit-macos-swift-test | `swift test` NoRawTimeoutCopyTests, WorkedFoldTests |
+| Row | What broke | Root PR | Fix | Flow | Catching test | Would `cmux ios verify` have caught it |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests | yes |
+| 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz); 2026-11-28 Aziz undid #53325 and #56673, the row shows keyboard up or down again | terminal-key-row-layout | TerminalDockVisibilityTests, TerminalComposerDockUITests, TerminalDockInsetUITests | yes |
+| 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970; Aziz's cmux#57347 is a different design, Aziz decides | workspace-row-selection-clears | WorkspaceRowSelectionClearsUITests | yes |
+| 4 | App and kit tests stop compiling (7 cross-PR breaks) | several | cmux#55399 | compile-app-and-tests | build-for-testing on the merged tree | yes, base merged first |
+| 5 | UITests target, CmuxMobileLive and mobile-link Rust stop building | cmux#53596, #53746, #50638 x #54075 | cmux#55664, #55655 | compile-app-and-tests | build-for-testing, `cargo check -p cmux-mobile-link` | yes, base merged first |
+| 6 | Crash when a portrait request is refused | cmux#52610 | cmux#53529 | screen-share-portrait-refused | ScreenSharingOrientationTests | yes |
+| 7 | CmuxMobileShellTests stop compiling | cmux#51849 x #48532 | cmux#53217 | compile-app-and-tests | build-for-testing | yes, base merged first |
+| 8 | Composer Paste key invisible, glass lost | cmux#48749 | cmux#53471, #56712 | terminal-composer-bar | TerminalComposerBarUITests | yes |
+| 9 | Pairing fails with "Mac's identity changed" | cmux#13742 | cmux#57771 | pairing-mac-identity | MobileHostMacIdentityKeychainTests (macOS package) | yes by path; swift test in pr pipeline / mac, plus pair-e2e |
+| 10 | Empty state says "Macs asleep" when cmux is not connected | pre-rename copy; cmux#53806 fixed one branch | cmux#60142 (carries #57792) | workspaces-empty-state | WorkspaceInboxTests, OfflineWorkspaceAlertUITests; plus the copy test from cmux#60142 | yes |
+| 11 | A Mac with no workspaces shows Loading forever; the route flaps | | cmux#59945 (carries #57410) | workspaces-empty-mac-loads | WorkspaceInboxTests, NetworkPathFilterTests | yes by path (no replayable root) |
+| 12 | ChatMacLookUITests red after cmux#57773 | cmux#57773 | | chat-mac-look | ChatMacLookUITests | yes |
+| 13 | Full-screen app's header goes off screen with the keyboard up (PR audit) | cmux#41895 | cmux#42760, #43454 | terminal-keyboard-fullscreen-app | TerminalKeyboardNoResizeUITests | yes |
+| 14 | Mac's terminal keeps the phone's size after background or lock (PR audit) | cmux#41902 | cmux#42192 | terminal-size-claim-release | TerminalSizeClaimDebounceTests | yes |
+| 15 | App stops compiling: LocalLinkBrowser captured var (PR audit) | cmux#53717 | cmux#55156 | compile-app-and-tests | build-for-testing | yes |
+| 16 | Slow chat history never shows "Loading chat…" (PR audit) | cmux#51591 | cmux#54975; 2026-11-28 Aziz undid #51591, so there is no Loading chat line and the flow checks the starting state | chat-slow-history-loading | StartingAgentSourceTests | yes |
+| 17 | macOS half of the kit stops compiling and hides test reds (PR audit) | cmux#56000 | cmux#55509, #56732 | kit-macos-swift-test | `swift test` NoRawTimeoutCopyTests | yes |
+| 21 | Open on iPhone installs sign-in data in the previous web view when crossing ordinary/private pages; an obsolete handoff can reopen a page (caught in integration review before merge) | cmux#62304 integration | cmux#62304 | browser-site-data-destination | SiteDataHandOffTests, NativeBrowserTabTests | yes, destination-store and cancellation assertions |
+| 24 | Feed "N new" pill stops short of the top over tall rows | 1d014c9a, bd60cf21 | cmux#66553 | feed-new-pill-lands-at-top | FeedJumpLandingTests, FeedReadBackPillTests; FeedNewPillTapUITests joins once cmux#69446 lands (stock simulators only until then) | yes |
+| 25 | Feed rows shift under the reader as new rows arrive while scrolling (FEED-15, Aziz's iPhone 16 Plus at 517b1e7f) | latent: the table holds rows above at a 140 pt guess and keeps the first row by its index | cmux#70023 | feed-reader-stays | FeedReaderStaysTests, FeedArrivalShiftUITests (14 cases; 5 known reds marked non-strict expected failures until cmux#72334) | yes |
+| #69446 | Feed math rows spawn a WebContent process per prepared cell: 4,481 processes and 58 GB in one simulator during FeedNewPillTapUITests; queries take 2-13 s | Feed web bodies (prepareForReuse the only return) | cmux#69446 | feed-web-bodies-bounded | FeedWebEngineBoundTests, FeedWebEngineCensusUITests | no: verify runs never counted processes; the census test now does |
+| #71601 | Workspaces New Workspace toolbar button stays grayed out on iOS 26 after starting disabled during setup or channel drop because `UIKitBarButtonItem` for `Menu(..., primaryAction:)` does not re-enable in place | NewWorkspaceButton `.disabled(target == nil)` on `Menu(..., primaryAction:)` | cmux#71601 | new-workspace-toolbar-enables | NewWorkspaceToolbarButtonTests | yes |
+| #71601 (slow link) | Same gray New Workspace on a TURN relay over cellular: each 1.3 MB `list-workspaces` (and the 1.9 MB `list-personal`) was cut at a fixed 15 s and asked again, so the list never went live (on the tip the setup also waited for its `list-personal`; the 11-22 setup does not ask for it) | WorkspaceSync refresh deadlines | cmux#71601 | workspaces-bind-on-slow-link | DaemonClientSlowReplyTests | yes |
+| 26 | iPhone terminals stay on their placeholder once the Mac re-registered (new device id, same machine): `AppStore.workspace(id:)` returned the old, offline registration's saved copy of the workspace, so its terminal tabs named a Mac with no session and never sent `attach-surface` | latent; showed after the Mac re-registered on 2026-11-29 | cmux#73309 | terminals-after-mac-reregisters | ReregisteredMacWorkspaceTests | partly: verify runs this kit suite on store fixtures; it never registers a Mac twice or opens a terminal over a real link (no `pair_e2e`) |
+| 27 | iPhone Workspaces list on a big Mac: the whole `list-workspaces` (1.3 MB at 295 workspaces) came as one line that outlived the reply deadline over a relay and held every other request on the link behind it (on the tip the list stayed on the first window's pinned rows) | latent; showed once the Mac's tree passed what the link carries in 15 s | cmux#73332 | whole-list-in-pages | WholeListPagesTests | no: verify's Mac is small and on a fast link |
+| #73210 | Workspace groups drawn at the end of the iPhone's Workspaces list while the Mac's sidebar draws them in place: the phone placed groups by `list-personal`'s approximate `top_index`, not the sidebar document | latent since the phone read the document's order | cmux#73210 | workspace-groups-follow-document | SidebarArrangementTests (groupedWorkspacesFollowTheDocumentsOrder) | no: no test arranged groups with the document, and verify's demo data has none |
+| #73659 | Every iPhone Screen Sharing session (a Mac's screen and the demo desktop) fails the RFB handshake with "no VNC rules channel": the shared CmuxVNC asks its handshake rules of Rust over an injected channel, and the 11-22 reset removed the phone's side (the link FFI's `vnc_json`, `ScreenSharingVNCRules`) | cmux#73277 (reset of cmux-next-ios/ to 11-22 over the shared CmuxVNC of cmux#59890) | cmux#73659 | screen-share-vnc-rules | ScreenSharingVNCRulesTests, ScreenSharingViewerTests (theStreamsScreenCarriesTheVNCRules) | no: no test checked that a session the phone makes has the rules; the flow's paths now cover the phone's sources, vnc.rs and the shared handshake |
+| #73221 | The onboarding intro's screenshot strip jumped up 54 pt and grew on the last page, when Skip left the navigation bar and the empty bar collapsed (Aziz, 2026-12-02) | cmux#45856 | cmux#73221 | onboarding-intro-strip | testFlowIntroStripPages (OnboardingFirstRunUITests), IntroTourTests | yes, the strip's frame check |

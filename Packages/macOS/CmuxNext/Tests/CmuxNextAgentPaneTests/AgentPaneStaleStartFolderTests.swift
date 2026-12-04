@@ -52,6 +52,27 @@ struct AgentPaneStaleStartFolderTests {
         #expect(AcpmuxPathPolicy.isDirectory(cwd))
     }
 
+    /// Persona walk P1 step 0a082d21: a New Tab on "No folder" sent its workspace's agent-home
+    /// folder before it was made (or after it was removed), not in the inherited list, and the
+    /// relay refused it as "That folder no longer exists". An agent-home cwd is never the person's
+    /// pick: it is made again.
+    @Test func aMissingAgentHomeCwdIsMadeNotRefused() throws {
+        let base = try Self.folder("agent-home")
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        let fill = AgentHomeFill(home: AgentHome(base: base), workspace: "w")
+        let missing = try #require(fill.home.path(for: "w"))
+        #expect(!AcpmuxPathPolicy.isDirectory(missing))
+        let scope = AcpmuxPathPolicy.Scope(roots: [], fillCwd: nil, agentHome: fill, inheritedCwds: [])
+        let text = try Self.frame(["cwd": missing, "mcpServers": [Any](), "_meta": ["acpmux": ["harness": "claude"]]])
+        guard case .success(let checked) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+            Issue.record("a No folder start whose agent-home folder was missing was refused")
+            return
+        }
+        let cwd = try #require(Self.params(checked.text)?["cwd"] as? String)
+        #expect(cwd == missing)
+        #expect(AcpmuxPathPolicy.isDirectory(cwd))
+    }
+
     /// The inherited folder is gone but the workspace still has a real root: the start goes there.
     @Test func aWipedInheritedFolderStartsInTheWorkspaceRoot() throws {
         let stale = try Self.wiped("worktree-removed")
@@ -119,6 +140,33 @@ struct AgentPaneStaleStartFolderTests {
         #expect(refusal.reason == AcpmuxPathPolicy.missingReason)
         #expect(refusal.missingPath == picked)
         #expect(refusal.method == "session/new")
+    }
+
+    /// A new chat with no folder of its own, a workspace folder that fills nothing (none, or the
+    /// home folder or above) and no agent-home is refused naming that (feature-flows walk
+    /// 46238585289's Customize chat at launch read only "transport.path_invalid").
+    @Test func aStartWithNoFolderToFillIsRefusedByReason() throws {
+        let root = try Self.folder("root")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let text = try Self.frame(["mcpServers": [Any]()])
+        for fill in [nil, "/"] as [String?] {
+            let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: fill)
+            guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+                Issue.record("a start with no folder to fill was let through (\(fill ?? "nil"))")
+                continue
+            }
+            #expect(refusal.error == .pathInvalid)
+            #expect(refusal.reason == AcpmuxPathPolicy.noStartFolderReason)
+        }
+        // With an agent-home that cannot be made (its base is a file), the reason says so.
+        let file = root + "/not-a-folder"
+        try Data().write(to: URL(fileURLWithPath: file))
+        let unmade = AcpmuxPathPolicy.Scope(roots: [root], agentHome: AgentHomeFill(home: AgentHome(base: file), workspace: "w"))
+        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: unmade) else {
+            Issue.record("a start whose agent-home cannot be made was let through")
+            return
+        }
+        #expect(refusal.reason == AcpmuxPathPolicy.agentHomeUnmadeReason)
     }
 
     /// The native reply for a pick that is gone names the folder and says what to do.

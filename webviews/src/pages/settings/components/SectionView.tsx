@@ -1,5 +1,5 @@
 import { categoryById, type CategoryCard } from "../categories";
-import { text } from "../strings";
+import { text, t } from "../strings";
 import { GroupList } from "./GroupList";
 import { APPEARANCE_CATEGORIES } from "../appearanceUndo";
 import { AppearanceBar } from "./AppearanceBar";
@@ -19,15 +19,18 @@ import {
   SPACE_ROWS,
   THEME_EDITS_KEY,
   THEME_FILE_KEY,
-  SELECTION_KEY,
-  DOCTOR_NOTICE_KEY,
   THEME_KEY,
   useBackdropsShown,
   useSeveralSpaces,
+  SELECTION_KEY,
+  DOCTOR_NOTICE_KEY,
+  APPEARANCE_MODE_KEY,
 } from "../cardRows";
 import { arrangeGroups } from "../rowLevels";
+import { PHASE1_CARDS } from "../phase1Overhaul";
 import { Card } from "./cardModules";
-import { LinkMissing, useLinkLanding } from "./LinkLanding";
+import { LinkMissing } from "./LinkLanding";
+import { useLinkLanding } from "./linkLandingModel";
 
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
 export function SectionView({
@@ -54,11 +57,15 @@ export function SectionView({
   const absent = useLinkLanding(target, targetRequired);
   const unmatched = missing ?? (absent && target ? linkName(target) : null);
   const category = categoryById(section);
-  // The theme studio draws appearance.theme, appearance.appTheme, appearance.accent,
+  const phase1Cards = PHASE1_CARDS[category.id];
+  const lead = phase1Cards ? phase1Cards.lead : category.lead;
+  const trail = phase1Cards ? phase1Cards.trail : category.trail;
+  const actions = phase1Cards ? phase1Cards.actions : category.actions;
+  // The theme studio draws appearance.mode, appearance.theme, appearance.appTheme, appearance.accent,
   // appearance.selection, appearance.highlightColor, appearance.rotateFavoriteThemes,
   // appearance.themeFile and customize.doctorNotice itself; the schema's group for them would draw each a second time (a second
   // "App Theme" card).
-  const studio = category.lead.includes("themeStudio");
+  const studio = lead.includes("themeStudio");
   const drawn = new Set(
     studio
       ? [
@@ -70,21 +77,22 @@ export function SectionView({
           ROTATE_FAVORITES_KEY,
           THEME_FILE_KEY,
           DOCTOR_NOTICE_KEY,
+          APPEARANCE_MODE_KEY,
         ]
       : [],
   );
   // The background picker draws appearance.background and its Opacity while it shows.
-  const picker = useBackdropsShown() && [...category.lead, ...category.trail].includes("backdrops");
+  const picker = useBackdropsShown() && [...lead, ...trail].includes("backdrops");
   // The Chief Pet card draws home.chiefPetEnabled and home.chiefPetMascot.
-  const pet = category.lead.includes("chiefPet");
+  const pet = lead.includes("chiefPet");
   // The Chiefs card draws its Engine row (home.chiefEngine).
-  const chiefsCard = [...category.lead, ...category.trail].includes("chiefs");
+  const chiefsCard = [...lead, ...trail].includes("chiefs");
   // The density card draws appearance.density, the custom density keys and Text Size.
-  const densityCard = [...category.lead, ...category.trail].includes("density");
+  const densityCard = [...lead, ...trail].includes("density");
   // The Computer Use card draws every computerUse.* row (mode, denied apps, switches) itself.
-  const computerUseCard = [...category.lead, ...category.trail].includes("computerUse");
+  const computerUseCard = [...lead, ...trail].includes("computerUse");
   // The Machines card draws appearance.machineColors: a color well on each machine's row.
-  const machinesCard = [...category.lead, ...category.trail].includes("machines");
+  const machinesCard = [...lead, ...trail].includes("machines");
   // With one space no row names spaces (Hide Spaces); a second space brings them back.
   const severalSpaces = useSeveralSpaces();
   // appearance.themeEdits is the pickers' "(custom)" themes and appearance.favoriteThemes their
@@ -113,17 +121,33 @@ export function SectionView({
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{text(category.title)}</h1>
       {unmatched && <LinkMissing name={unmatched} />}
-      {category.lead.map((card) => (
+      {lead.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
-      {cards.length > 0 && <GroupList groups={cards} focus={focus} pageTitle={text(category.title)} />}
-      {category.trail.map((card) => (
+      {cards.length > 0 && (
+        <GroupList
+          groups={cards}
+          focus={focus}
+          pageTitle={text(category.title)}
+          groupHelp={
+            category.id === "cloud"
+              ? {
+                  "settings.group.cloudWorkspaces": t("settingsWindow.cloud.workspaces.help"),
+                  "cloud.cloud-workspaces": t("settingsWindow.cloud.workspaces.help"),
+                }
+              : undefined
+          }
+        />
+      )}
+      {trail.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
-      {category.actions.map((id) => (
+      {actions.map((id) => (
         <SectionActions key={id} section={id} />
       ))}
-      {APPEARANCE_CATEGORIES.includes(category.id) && <AppearanceBar section={category.id} />}
+      {APPEARANCE_CATEGORIES.includes(category.id) && !phase1Cards?.hideAppearanceBar && (
+        <AppearanceBar section={category.id} />
+      )}
     </div>
   );
 }

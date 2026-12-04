@@ -894,13 +894,13 @@ class UnderPython39(unittest.TestCase):
 
 def newer_python():
     """A Python 3.10 or newer to run this suite with, or None: the scan needs the newer stdlib's table."""
-    for cand in ("python3.13", "python3.12", "python3.11", "python3.10", "python3"):
+    for cand in ("python3.15", "python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3"):
         path = shutil.which(cand)
         version = _version(path) if path else None
         if version and version >= (3, 10):
             return path
     uv = _uv()
-    found = subprocess.run(uv + ["python", "find", "3.12"], capture_output=True, text=True, timeout=120) if uv else None
+    found = subprocess.run(uv + ["python", "find", "3.15"], capture_output=True, text=True, timeout=120) if uv else None
     path = found.stdout.strip().splitlines()[-1] if found and found.returncode == 0 and found.stdout.strip() else None
     return path if path and (_version(path) or (0,)) >= (3, 10) else None
 

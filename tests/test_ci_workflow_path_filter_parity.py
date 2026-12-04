@@ -26,13 +26,15 @@ EXEMPTIONS: dict[str, str] = {
     # whole, which contains each backend path the pull_request list names.
     "cmux-vm-cloud.yml": "push covers backend/** on codex/vm-api-cloud-* branches; pull requests "
     "name the cloud-VM API files inside it",
-    # The push filter only registers the workflow on feat-cmux-next (its jobs skip on push); pull requests take
-    # only the paths a look can apply without a build (the workflow's path gate).
-    "cmux-tui-spec.yml": "pull requests start every run and the `changes` job decides from the diff "
-    "(cmux-tui-spec-changed.py); the push list is the same decision made by GitHub. The pull request trigger lists "
-    "only `types` (opened, synchronize, reopened, ready_for_review: a draft skips its jobs until it is ready)",
     "cmux-next-hot-verify.yml": "push names only its own file, to register the workflow for dispatch; pull "
     "requests name the paths a no-build look can apply (web and Rust layers)",
+    # #63833: same shape as cmux-next-hot-verify.yml; the pull request run only dispatches the verify run.
+    "cmux-next-ios-verify-auto.yml": "push names only its own file, to register the workflow for dispatch "
+    "(tests/test_ci_workflows_registered.py); pull requests name the iOS flows' compile and flow paths",
+    # #55915 dropped this as stale, but the pull request trigger still has no paths (it never had any).
+    "cmux-tui-spec.yml": "pull requests start every run and the `changes` job decides from the diff "
+    "(cmux-tui-spec-changed.py); the push list is the same decision made by GitHub. The pull request trigger lists "
+    "only `types`, because feat-cmux-next requires `clippy (changed cmux-tui packages)` and a required check must report",
     # #55455: the push runs only the `seed` job, which fills the R2 dependency cache from its key's inputs; the
     # journey itself runs on pull requests, on the CLI paths it dials through.
     "cloud-journey-pr.yml": "push seeds the R2 cargo cache from its key's inputs (Cargo.lock, rust-toolchain.toml, "
@@ -41,15 +43,46 @@ EXEMPTIONS: dict[str, str] = {
     # webviews/** whole (which contains each pull_request path) and the gallery's build inputs.
     "gallery-advisory.yml": "push covers webviews/** and the gallery's build inputs on feat-cmux-next; pull requests "
     "name the component-library paths inside webviews/** (#56329)",
+    # The workflow's own on: comment: feat-cmux-next requires `clippy (changed cmux-tui packages)`, so every pull
+    # request must start it (no paths); its `changes` job skips every job off the push list, the only list.
+    "cmux-tui-spec.yml": "pull requests take no paths so the required clippy check always reports; the changes "
+    "job applies the push list",
+    # Like cmux-next-hot-verify.yml: the push only registers the workflow for dispatch (#64660 runs it on
+    # pull requests and on dispatch for a ready-to-land head).
+    "cmux-next-ios-verify-auto.yml": "push names only its own file, to register the workflow for dispatch; pull "
+    "requests name the iOS compile and flow paths",
 }
 
 # name -> (filter, push-only patterns, why). A narrower exemption: only these
 # patterns may appear on push without pull_request. Any other difference in the
 # workflow, including any path guarded only on pull requests, still fails.
 PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
+    "cas-replay.yml": (
+        "paths", frozenset({"webviews/**"}),
+        "Every web merge replays the published bundles on the base.",
+    ),
+    "cloudflare-relay.yml": (
+        "paths", frozenset({"scripts/cmux-next/cloud-journey*"}),
+        "A journey change on the base retries deployment of the relay it exercises.",
+    ),
     # A nightly repair must earn this commit's Release compile before promotion
     # carries it to nightly-next, so feat-cmux-next and main pushes also start
     # cmux-next.yml for the nightly release inputs (#21144).
+    # Web merges move the published bytes the replay measures, so
+    # base pushes rerun it; a pull request does not need the report (it reports, never gates).
+    "cas-replay.yml": (
+        "paths",
+        frozenset({"webviews/**"}),
+        "the replay's rows move with each web publish on the base; pull requests "
+        "run it only for the replay's own inputs",
+    ),
+    # relay_deploy_plan.py: journey-staging gates the deploy, so a journey fix on the base retries it (#59812).
+    "cloudflare-relay.yml": (
+        "paths",
+        frozenset({"scripts/cmux-next/cloud-journey*"}),
+        "journey-staging gates the relay deploy; a push that fixes the journey retries the deploy "
+        "(#59812), which a pull request has nothing to deploy for",
+    ),
     "cmux-next.yml": (
         "paths",
         frozenset({
@@ -78,14 +111,28 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
             # requests admit them through scripts/ci/** and scripts/cmux-next/**, which pushes do not take.
             "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/fleet-rust-cache.sh",
             "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/macho_minos.py",
+            "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin",
             "scripts/ci/swift_incremental_diagnostics.py", "scripts/cmux-next/cef-license/LICENSE.txt",
             "scripts/cmux-next/cmux-tui-tree-inputs.txt",
-            # The web jobs' own-bun step (#48817); pull requests admit it through scripts/cmux-next/**.
-            "scripts/cmux-next/private-bun.sh",
         }),
         "base pushes also compile for the nightly release inputs, so a nightly repair "
         "earns its Release compile before promotion; the base-red classifier runs "
         "only on pushes",
+    ),
+    # #71268 (hq#44000): journey-staging builds cmux-tui and Ghostty and the promote jobs run the release scripts,
+    # push-only jobs, so a fix to one re-runs them on the base. backend_push_scope.py (the push run's scope step)
+    # and api_workerd_key.py are there because tests/test_ci_backend_push_scope.py holds every script a job runs;
+    # scripts/ci/backend_push_scope.py skips the Worker shards when only these change.
+    "backend.yml": (
+        "paths",
+        frozenset({
+            "cmux-tui/**", "ghostty", "ghostty-next", "scripts/ci/api_workerd_key.py",
+            "scripts/ci/backend_push_scope.py", "scripts/ci/cargo-mem-env.sh", "scripts/cmux-next/release/**",
+        }),
+        "the staging journey and the production promote run on base pushes only and build from cmux-tui, Ghostty, "
+        "cargo-mem-env.sh and the release scripts, and the push-scope test holds every script a job runs "
+        "(backend_push_scope.py, api_workerd_key.py); a pull request runs no staging deploy, so these would start "
+        "the Worker tests for nothing (#71268)",
     ),
 }
 

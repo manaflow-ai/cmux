@@ -4,7 +4,7 @@
 # bound and the worst of them (the goal holds it at 2x or under). Leo: "Dev loop at its theoretical ceiling: a
 # measured and simulated bound for edit-to-running (web swap, daemon restart, Swift inject, startup-time loop)
 # published, and the measured p50 within 2x of that bound".
-#   scripts/measure/dev-loop-ceiling.sh OUT [N] [LOOPS]
+#   scripts/measure/dev-loop-ceiling.sh OUT [N] [LOOPS] [ARMS]
 # N: edit rounds per loop (default 5). LOOPS: comma list (default all four). A loop whose script is missing or fails
 # is reported UNMEASURED (its log is OUT/<loop>.log) and the others still run. Exit 0 only when every loop measured.
 set -uo pipefail
@@ -13,14 +13,24 @@ n="${2:-5}"
 loops="${3:-web_swap,daemon_restart,swift_inject,startup_loop}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$root/scripts/measure/dev-loop"
+# LOOPS=daemon_ab runs daemon_restart once per build setting (dev-loop/daemon_ab.sh, ARMS its 4th argument). The
+# controller takes only allowlisted scripts and env, so the A/B goes through this one: 2026-11-29 a direct
+# daemon_ab.sh step was refused "script is not on the ci-step allowlist", and CMUX_RUST_LIVE_CARGO_CONFIG as --env
+# "is not on the ci-step allowlist".
+if [[ "$loops" == daemon_ab ]]; then
+  exec "$here/daemon_ab.sh" "$out" "$n" "${4:-}"
+fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 cd "$root"
 # A fleet step checks out no submodules (only their empty gitlink directories), and every loop builds the app:
 # reload.sh needs Ghostty's headers and the ghostty-next tree, and GhosttyKit.xcframework (a prebuilt download).
 # 2026-11-21 step 8c4a9182f450ab59d9b0a93c: "ghostty/include/ghostty.h is missing. Run ./scripts/setup.sh".
+# protocol.file.allow: the step's git config may point a submodule at a local mirror (file transport), which git refuses
+# for submodules by default. 2026-12-01: 14 of 14 runs in 24 h failed "fatal: transport 'file' not allowed" on
+# ghostty-next (step 0c7707f64ff12e794526328d), each after holding a whole fleet Mac.
 for sub in ghostty ghostty-next; do
-  [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
+  [ -e "$sub/.git" ] || git -c protocol.file.allow=always submodule update --init --depth 1 "$sub" || { echo "dev-loop-ceiling: submodule $sub failed" >&2; exit 1; }
 done
 if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   rm -rf GhosttyKit.xcframework
@@ -29,7 +39,7 @@ if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   fi
   ./scripts/download-prebuilt-ghosttykit.sh || { echo "dev-loop-ceiling: GhosttyKit download failed" >&2; exit 1; }
 fi
-IFS=, read -ra list <<<"$loops"
+IFS=, read -ra list < <(printf '%s\n' "$loops")
 # Each loop runs in the background, in its own process group (set -m). Every DLC_HEARTBEAT_S the step prints the
 # loop's last log line, so the silence watchdog sees progress. A loop past DLC_LOOP_MAX_S is stopped and reported
 # UNMEASURED, so the others and bound.py still run. 2026-11-26 step 693ee00d07850816efffd5d2: startup_loop's

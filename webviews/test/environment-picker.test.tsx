@@ -5,16 +5,18 @@
 // Cloud section and opens the host's create flow. It defaults to this computer. The machines come
 // from acpmux (`_acpmux/status` peers, by URL scheme, and the hosts its chats ran on); with
 // previews off the row keeps its plain Computer menu.
-import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, jest } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { translate as t } from "../src/agent-session/acpmux/i18n";
-import { noChat } from "../src/gallery/fixtures/acpmux";
-import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
 import { labelExposure } from "./support/labelExposure";
 import { factsCardText } from "./support/factsCard";
+
+const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -660,9 +662,10 @@ test("Move to…: a chat on this Mac with two Cloud machines lists them, and a p
   await act(async () => newRows()[0]!.click());
   // It opens the targets in place; nothing moved yet.
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-moves")).not.toBeNull();
-  expect(newRows().map(rowText)).toEqual(["dev-box", "gpu-box"]);
+  // The list opens with where the chat runs now, then its targets (#52646).
+  expect(newRows().map(rowText)).toEqual([t("composer.thisMac"), "dev-box", "gpu-box"]);
   expect(moved).toEqual([]);
-  await act(async () => newRows()[1]!.click());
+  await act(async () => newRows()[2]!.click());
   expect(moved).toEqual(["vm-gpu"]);
   expect(offloaded).toEqual([]);
   expect(doc().querySelector(".acpmux-env-popover")).toBeNull();
@@ -1128,8 +1131,7 @@ test("previews on: every machine the daemon lists, grouped; the ones not connect
       row.querySelector(".acpmux-env-state")?.textContent,
     ]),
   ).toEqual([
-    // Still connecting: greyed in its place, among its section's machines.
-    ["agent-vm-6", t("rail.connectorPending")],
+    // agent-vm-6, still in its handshake, draws as ready: no greying, no Connecting word (#55968).
     ["gpu-box", t("composer.envNotConnected")],
     ["agent-vm-3", t("header.reconnecting")],
     ["agent-vm-4", t("header.reconnecting")],
@@ -1140,7 +1142,7 @@ test("previews on: every machine the daemon lists, grouped; the ones not connect
   expect(shown.slice(1, 4).map(label).join(" ")).toBe("build-mini-2 desk-mac home-linux");
   expect(shown.slice(-4).map(label).join(" ")).toBe("gpu-box agent-vm-3 agent-vm-4 agent-vm-5");
   expect(greyed.every((row) => row.querySelector('[aria-disabled="true"]'))).toBe(true);
-  await act(async () => greyed[1]!.click());
+  await act(async () => greyed[0]!.click());
   expect(computers).toEqual([]);
   expect(doc().querySelector(".acpmux-env-popover")).not.toBeNull();
   // A connected one is: the new chat moves there.
@@ -1541,8 +1543,8 @@ test("three pickers: Other devices counts and opens the person's machines and Cl
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices .acpmux-env-heading")?.textContent).toBe(
     t("composer.otherDevices"),
   );
-  expect(popoverLabels("where")).toContain("build-cloud");
-  expect(popoverLabels("where").at(-1)).toBe(t("composer.addMachine"));
+  // Own machines inline; Cloud machines (build-cloud) sit behind the one Agent machines row that opens to the side (#56975).
+  expect(popoverLabels("where")).toEqual(["gpu-box", t("composer.agentMachines"), t("composer.addMachine")]);
   expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
   await act(async () =>
     popoverRows("where")
@@ -2027,6 +2029,8 @@ test("the machine list groups machines acpmux has not reached for a while under 
     sessions: [],
     peers,
     peerKinds: Object.fromEntries(peers.map((peer) => [peer, "ssh"])),
+    // The person's own machines: acpmux's `own` beats the numbered names, which would put the lanes behind Agent machines (#56975).
+    peerGroups: Object.fromEntries(peers.map((peer) => [peer, "own"])),
     peerConnected: {
       "gpu-box": true,
       "lane-1": false,
@@ -2071,8 +2075,9 @@ test("the machine list groups machines acpmux has not reached for a while under 
   const ssh = t("composer.envSSH");
   expect(labels()).toEqual([
     `gpu-box${ssh}${t("composer.envConnected")}⌥⌘2`,
-    `lane-4${ssh}${t("header.reconnecting")}`,
-    `lane-5${ssh}${t("rail.connectorPending")}`,
+    // Just dropped or on its way up: drawn as ready, no Reconnecting or Connecting word (#55968).
+    `lane-4${ssh}${t("composer.envConnected")}`,
+    `lane-5${ssh}${t("composer.envConnected")}`,
     t("composer.envUnavailableGroup", { n: 3 }),
     t("composer.addMachine"),
   ]);

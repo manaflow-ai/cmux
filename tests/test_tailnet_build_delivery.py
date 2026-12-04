@@ -4,6 +4,7 @@ import importlib.util
 import json
 import re
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -110,7 +111,8 @@ class ShippingFeatureTests(unittest.TestCase):
         manifest = "[features]\ntailnet = []\nhub-carrier = []\n"
         self.assertEqual(self.flags(manifest, "aarch64-apple-darwin", "acpmux"),
                          "--features=acpmux/tailnet,acpmux/hub-carrier")
-        self.assertEqual(self.flags(manifest, "x86_64-pc-windows-gnu", "acpmux"), "")
+        # Windows ships the hub carrier and no tailnet (#67782: Screen Sharing's Open Terminal on that PC).
+        self.assertEqual(self.flags(manifest, "x86_64-pc-windows-gnu", "acpmux"), "--features=acpmux/hub-carrier")
         self.assertEqual(self.flags(manifest, "aarch64-apple-darwin"), "--features=tailnet,hub-carrier")
 
     def test_mac_ships_tailnet_when_supported(self):
@@ -161,9 +163,46 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
             count += len(builds)
             for n, line in builds:
                 text = line + (lines[n] if line.rstrip().endswith("\\") else "")
-                self.assertIn("acpmux_features", text, f"{path.name}:{n} builds acpmux without its features")
+                # A build may consume the shared shell variable or resolve the same
+                # feature flags inline.  Both paths execute the shipping-feature
+                # helper; require the inline form to name the standalone manifest so
+                # it cannot silently calculate flags for a different package.
+                has_shipping_features = (
+                    "acpmux_features" in text
+                    or re.search(
+                        r"acpmux-build-features\.sh\s+crates/acpmux-standalone/Cargo\.toml\s+\"\$t\"",
+                        text,
+                    )
+                )
+                self.assertTrue(has_shipping_features,
+                                f"{path.name}:{n} builds acpmux without its shipping features")
         self.assertGreaterEqual(count, 3)
         self.assertIn("acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml", self.WORKFLOW.read_text())
+
+    def test_grouped_and_inline_builds_resolve_shipping_feature_arguments(self):
+        # Execute the workflow's actual command construction, without running Cargo.
+        # acpmux-standalone builds in group 1 beside cmux-tui (thin and fat), so its
+        # features are package-qualified in that one command.
+        lines = self.WORKFLOW.read_text().splitlines()
+        assignments = [line.strip() for line in lines
+                       if line.strip().startswith('lead+=') and '-p acpmux-standalone' in line]
+        self.assertEqual(len(assignments), 1, "expected the one combined build command")
+        script = '\n'.join([
+            'set -euo pipefail', 't=$1', 'lead=""',
+            *assignments, 'printf "%s\\n" "$lead"',
+        ])
+        for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+                       "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]:
+            with self.subTest(target=target):
+                commands = subprocess.check_output(
+                    ['bash', '-c', script, 'shipping-features', target],
+                    cwd=ROOT / 'cmux-tui', text=True, timeout=10).splitlines()
+                self.assertEqual(len(commands), 1)
+                required = ['hub-carrier']
+                if target.endswith('apple-darwin'):
+                    required.insert(0, 'tailnet')
+                args = shlex.split(commands[0])
+                self.assertIn('--features=' + ','.join('acpmux-standalone/' + n for n in required), args)
 
     def test_the_apps_acpmux_carries_the_hub_carrier(self):
         """The app's acpmux is the cmux binary (bin/acpmux aliases bin/cmux), which took acpmux with no features:

@@ -1,0 +1,8 @@
+{
+  "cleanupPeriodDays": 99999,
+  "skipDangerousModePermissionPrompt": true,
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://coderouter.cmux.internal"
+  },
+  "apiKeyHelper": "printf %s 'cmux-vm-edge-placeholder'"
+}

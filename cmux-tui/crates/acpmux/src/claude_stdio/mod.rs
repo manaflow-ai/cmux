@@ -158,29 +158,10 @@ fn effort_value(effort: &str) -> &str {
     }
 }
 
-/// The model id Claude Code accepts for `value`. A versioned family name
-/// without the `claude-` prefix (`opus-5-5`, `sonnet-5-5[1m]`) is not a
-/// Claude Code alias: Claude Code sends it to the API as typed and every turn
-/// fails with "There's an issue with the selected model (opus-5-5)". It takes
-/// the prefix, as the live list's `launch_id` does. Bare aliases (`opus`,
-/// `opusplan`), full ids and other providers' names pass unchanged. Any other spelling of a
-/// catalog id (`fable-5.2`, `Fable 5.2`) is that id (`model_catalog.rs`): Claude Code refused
-/// `fable-5.2` with `unrecognized_model`.
-pub fn model_id(value: &str) -> String {
-    let value = value.trim();
-    if let Some(found) = crate::model_catalog::bundled_harness("claude")
-        .and_then(|entry| crate::model_catalog::canonical_model(&entry, value).ok())
-        .filter(|c| c.changed())
-    {
-        return found.model;
-    }
-    let versioned = ["opus-", "sonnet-", "haiku-", "fable-"].iter().any(|family| {
-        value
-            .strip_prefix(family)
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-    });
-    if versioned { format!("claude-{value}") } else { value.to_owned() }
-}
+mod model_ids;
+#[cfg(test)]
+pub(crate) use model_ids::init_model;
+pub use model_ids::model_id;
 
 /// The Reasoning select's value for a session effort: Ultracode runs at xhigh.
 fn shown_level(effort: &str) -> &str {
@@ -286,102 +267,127 @@ pub fn models() -> &'static [(String, String)] {
 }
 
 pub(crate) mod agent_transcript;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod agent_transcript_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod background_output_tests;
 // A turn ends when Claude Code ends it; a steer it reads after is the next turn's (`carry.rs`).
 mod carry;
 pub use carry::HOLD_MAX as CARRY_HOLD_MAX;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod carry_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod context_usage_tests;
 mod early_calls;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod early_calls_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod edit_diff_tests;
 mod elicitation;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod elicitation_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod subagent_title_tests;
 // The chat's own tool calls running in the foreground, and for how long (`FOREGROUND_WORK`).
 mod dedupe;
+mod dedupe_search;
+/// Whether dedupe is on now, for the harness-magic stamp (`hub/harness_magic.rs`).
+pub(crate) use dedupe::enabled as dedupe_enabled;
+#[cfg(test)]
 pub(crate) use dedupe::enabled_with as dedupe_enabled_with;
+pub(crate) use dedupe::{CodexShell as DedupeCodexShell, enabled_now as dedupe_enabled_now};
 mod dedupe_shell;
-#[cfg(test)]
+mod dir_rules;
+mod hook_bytes;
+#[cfg(all(test, acpmux_tests_rest))]
+mod hook_bytes_tests;
+/// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
+pub(crate) use dir_rules::enabled as dir_rules_enabled;
+pub use hook_bytes::unlogged as hook_line_unlogged;
+#[cfg(all(test, acpmux_tests_rest))]
 mod dedupe_tests;
+// Harness magic `pathRules`: a repo's rule loads when a session touches its paths.
+#[cfg(all(test, acpmux_tests_rest))]
+mod dir_rules_tests;
 mod foreground_work;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod foreground_work_tests;
 mod hook_callback;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod hook_callback_tests;
 mod inbound;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod initialize_tests;
+mod path_rules;
+/// The feature name and its gate, for the harness-magic stamp (`hub/harness_magic.rs`).
+pub(crate) use path_rules::{FEATURE as PATH_RULES_FEATURE, enabled as path_rules_enabled};
+#[cfg(all(test, acpmux_tests_rest))]
+mod path_rules_tests;
 // What the log keeps of Claude's raw assistant and user lines (`logged_bodies.rs`).
 mod logged_bodies;
 pub use logged_bodies::{PROMPT_BODY_KEPT_UNDER, leave_out_bodies, leave_out_prompt_bodies};
 // What the log keeps of Claude's raw system/init lines (`logged_init.rs`).
 mod logged_init;
 pub use logged_init::{InitSections, LoggedInit};
+pub mod cache_faults;
 mod live_name;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod live_name_tests;
 mod loops;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod loops_tests;
+// When each model call went out and came back, for the turn's Timeline (`model_calls.rs`).
+mod model_calls;
+#[cfg(all(test, acpmux_tests_rest))]
+mod model_calls_tests;
 pub(crate) mod native_messaging;
 mod outbound;
 mod policy_gate;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod policy_gate_tests;
 pub mod prompt_cache;
 pub mod prompt_suggestions;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod prompt_suggestions_tests;
 // A tool result's images as ACP image blocks (`result_images.rs`).
 mod result_images;
 pub(crate) use result_images::result_images;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod result_images_tests;
 // A prompt Claude Code queued behind a turn of its own (`queued_prompt_tests.rs`).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod queued_prompt_tests;
 pub mod resume_cut;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod resume_cut_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod steer_now_tests;
 // A "success" result after Claude Code's own API error line is the turn's failure.
 mod api_error;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod api_error_tests;
 // Claude's background shells, a workflow agent's under its agent (`background_shells.rs`).
 mod background_shells;
 // Other sessions' messages steered into one step go in as one line (`steer_batch.rs`).
 mod steer_batch;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod steer_batch_tests;
 mod steer_withdraw;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod steer_withdraw_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod stop_spares_background_tests;
 mod subagent_route;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod subagent_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 mod usage_limits;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod workflow_shell_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod workflow_tests;
 mod workflows;
 use background_shells::{BackgroundShell, background_task_update, origin, shell_update};
@@ -400,6 +406,11 @@ const MAX_FAILED_AGENTS: usize = 64;
 /// `stop_task` control request. The answer is `{}` once Claude Code took it;
 /// the task's end arrives as its own event.
 pub const STOP_TASK: &str = "_acpmux/claude/stop_task";
+
+/// The hub's `_meta` key on a steer sent now (`_meta.steerNow`) that is the person's own words
+/// (`hub/steer_end.rs`): its line says nothing after them (`steer_batch.rs` `STEP_STOPPED_NOTE`
+/// tells an agent no one asked for the stop, which only an agent's or acpmux's message may say).
+pub const PERSON_STEER_NOW: &str = "personSteerNow";
 
 /// The internal ACP request that moves Claude Code's running work to the
 /// background (Ctrl-B, `hub/processes.rs`), `{sessionId, toolCallId?}`:
@@ -432,6 +443,17 @@ pub const SIDE_QUESTION: &str = "_acpmux/claude/side_question";
 /// makes its own recap (`away_summary`) only in its terminal UI, from the terminal's focus;
 /// under `-p` it never does.
 pub const RECAP: &str = "_acpmux/claude/recap";
+
+/// The internal ACP request that warms a pooled Claude Code before a chat takes it
+/// (`hub/pool/start.rs`): one tiny `side_question` on the idle process, so its first API
+/// connection and first-call setup happen while it waits, not on the person's first prompt. A
+/// side question adds nothing to the transcript, so the chat that takes it starts empty. On a
+/// lane VM (Claude Code 2.1.332, haiku, n=10) the taken chat's first reply was 2081 ms at p50
+/// against 2495 ms unwarmed (hq#35604).
+pub const WARM: &str = "_acpmux/claude/warm";
+
+/// What [`WARM`] asks: the shortest question with a one-word answer.
+pub(crate) const WARM_QUESTION: &str = "Reply with the single word ok.";
 
 /// The internal ACP request that gives the running Claude Code the session's new name
 /// (`hub/live_name.rs`), `{sessionId, name}`: its `/rename` line between turns (`live_name.rs`).
@@ -481,6 +503,7 @@ pub struct SpawnPlan {
 /// Moves Claude Code's per-machine system prompt sections into the first user message, so
 /// every chat on every folder shares one cached system prompt (`spawn_plan`).
 pub const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
+pub const HOOK_EVENTS_FLAG: &str = "--include-hook-events";
 
 /// Build the claude command line. `resume` reopens an existing Claude
 /// session (or forks it); `fresh_id` pins the id of a brand-new one so acpmux
@@ -547,6 +570,12 @@ pub fn spawn_plan(
     // 2026-11-09: "if we're doing th eproper cutting edge stuff"). A profile may pin it itself.
     if !profile.argv.iter().any(|a| a == EXCLUDE_DYNAMIC_FLAG) {
         args.push(EXCLUDE_DYNAMIC_FLAG.into());
+    }
+    // Each command hook's run as a `system/hook_response` line, so a turn's result can say how
+    // many bytes hooks added to its context (RFD 0179 build 10, hook_bytes.rs); the lines
+    // themselves stay out of the log and the client stream.
+    if !profile.argv.iter().any(|a| a == HOOK_EVENTS_FLAG) {
+        args.push(HOOK_EVENTS_FLAG.into());
     }
     // A later --model wins over one the profile pins in its argv.
     if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
@@ -626,6 +655,14 @@ pub struct Translator {
     gate: policy_gate::PolicyGate,
     /// Harness magic `dedupe` (dedupe.rs).
     dedupe: Arc<dedupe::Dedupe>,
+    /// Harness magic `continue` (`hub/stop_condition.rs`): this turn's stops.
+    stop_continue: Mutex<crate::hub::stop_condition::Continuation>,
+    /// Harness magic `pathRules` (path_rules.rs).
+    path_rules: Arc<path_rules::PathRules>,
+    /// Harness magic `dirRules` (dir_rules.rs).
+    dir_rules: Arc<dir_rules::DirRules>,
+    /// RFD 0179 build 10: the bytes hooks added to this turn's context (hook_bytes.rs).
+    hook_bytes: hook_bytes::HookBytes,
     next_control: AtomicI64,
     pub session_id: Mutex<Option<String>>,
     pub acp_session_id: String,
@@ -700,8 +737,15 @@ pub struct Translator {
     /// changes nothing sends no new one.
     sent_commands: Mutex<Option<Vec<Value>>>,
     /// Lines for claude's stdin produced while reading its stdout (answers
-    /// to control requests acpmux declines). The reader drains them.
-    stdin_replies: Mutex<Vec<Value>>,
+    /// to control requests acpmux declines). The reader drains them after each line, and
+    /// again whenever [`Translator::replies_ready`] fires: an answer worked out off the
+    /// reader (`hook_callback.rs`) lands here later.
+    stdin_replies: Arc<Mutex<Vec<Value>>>,
+    /// Notified when a line lands in `stdin_replies` off the stdout reader.
+    replies_ready: Arc<tokio::sync::Notify>,
+    /// Owns the tasks that work out answers off the stdout reader, and the ones that write
+    /// them (`hook_callback.rs`, [`Translator::scope`]): they end with the translator.
+    scope: cmux_scope::Scope,
     /// Running Agent (Task) tool calls: tool_use id -> the subagent session
     /// id their lines stream under.
     subagents: Mutex<HashMap<String, String>>,
@@ -737,6 +781,8 @@ pub struct Translator {
     context_from_compaction: AtomicBool,
     /// When the chat's prompt cache expires (`prompt_cache.rs`).
     cache: prompt_cache::CacheClock,
+    /// When the main loop's model call went out and came back (`model_calls.rs`).
+    model_clock: model_calls::ModelClock,
     /// A compaction just ended: the synthetic user line Claude writes next
     /// is its summary (`compaction_summary`).
     awaiting_summary: AtomicBool,
@@ -840,6 +886,10 @@ impl Translator {
             elicitations: Mutex::new(HashMap::new()),
             gate: Default::default(),
             dedupe: Default::default(),
+            stop_continue: Default::default(),
+            path_rules: Default::default(),
+            dir_rules: Default::default(),
+            hook_bytes: Default::default(),
             next_control: AtomicI64::new(1),
             session_id: Mutex::new(None),
             acp_session_id,
@@ -870,7 +920,9 @@ impl Translator {
             slash_commands: Mutex::new(Vec::new()),
             skills: Mutex::new(None),
             sent_commands: Mutex::new(None),
-            stdin_replies: Mutex::new(Vec::new()),
+            stdin_replies: Arc::new(Mutex::new(Vec::new())),
+            replies_ready: Arc::new(tokio::sync::Notify::new()),
+            scope: cmux_scope::Scope::new("claude-translator"),
             subagents: Mutex::new(HashMap::new()),
             background_subagents: Mutex::new(HashSet::new()),
             subagent_tasks: Mutex::new(HashMap::new()),
@@ -883,6 +935,7 @@ impl Translator {
             turn_calls: AtomicU64::new(0),
             context_from_compaction: AtomicBool::new(false),
             cache: Default::default(),
+            model_clock: Default::default(),
             awaiting_summary: AtomicBool::new(false),
             compacting: AtomicBool::new(false),
             cancelled_compaction: AtomicBool::new(false),
@@ -1010,7 +1063,27 @@ impl Translator {
     }
 
     pub async fn take_stdin_replies(&self) -> Vec<Value> {
-        std::mem::take(&mut *self.stdin_replies.lock().await)
+        let replies = std::mem::take(&mut *self.stdin_replies.lock().await);
+        // What acpmux's own callback hooks add to the context (hook_bytes.rs).
+        for reply in &replies {
+            if let Some(counted) = hook_bytes::reply_bytes(reply) {
+                self.hook_bytes.add(counted);
+            }
+        }
+        replies
+    }
+
+    /// Fires (keeping a permit when nobody waits) each time an answer worked out off the
+    /// stdout reader lands in the stdin replies: whoever writes claude's stdin then takes
+    /// them with [`Translator::take_stdin_replies`] without waiting for its next stdout line.
+    pub fn replies_ready(&self) -> Arc<tokio::sync::Notify> {
+        self.replies_ready.clone()
+    }
+
+    /// The owner of this translator's background tasks, which its drop cancels. A task
+    /// spawned here holds no strong handle to the translator (that would keep it alive).
+    pub fn scope(&self) -> &cmux_scope::Scope {
+        &self.scope
     }
 
     /// The `available_commands_update` for Claude's slash commands, an entry

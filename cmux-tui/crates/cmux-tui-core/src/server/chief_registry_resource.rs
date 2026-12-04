@@ -63,6 +63,7 @@ use crate::conversation_store::{ConversationEvent, LOCAL_USER};
 use crate::resource_router::ParsedResourceRequest;
 use crate::workspace_registry::Actor;
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use ResourceOperation as Op;
 
 pub(super) const fn handles(operation: ResourceOperation) -> bool {
@@ -741,7 +742,7 @@ pub(super) fn avatar_change(
 }
 
 fn caller(mux: &Mux, client: u64, store: &ChiefStore) -> Result<Caller, ResourceError> {
-    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
     let principal = mux.conversation_principal(client);
     let forbidden = || {
         crate::request_origin::forbidden(

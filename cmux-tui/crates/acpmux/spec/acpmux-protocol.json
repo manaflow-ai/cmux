@@ -389,6 +389,26 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/live",
+      "params": {
+        "$ref": "#/types/LiveParams"
+      },
+      "result": {
+        "$ref": "#/types/LiveResult"
+      }
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/live_list",
+      "params": {
+        "$ref": "#/types/LiveListParams"
+      },
+      "result": {
+        "$ref": "#/types/LiveListResult"
+      }
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/rooms",
       "params": {
         "$ref": "#/types/RoomsParams"
@@ -913,6 +933,14 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/pull_request_action",
+      "params": {
+        "$ref": "#/types/PullRequestActionParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/prompt_withdraw",
       "params": true,
       "result": true
@@ -1051,6 +1079,24 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/wait/park",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/wait/unpark",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/bg/rearm",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/run_elsewhere/plan",
       "params": true,
       "result": true
@@ -1076,6 +1122,12 @@
     {
       "kind": "request",
       "name": "_acpmux/goal/get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/history/read",
       "params": true,
       "result": true
     },
@@ -1127,6 +1179,18 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/github/read",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/github/write",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/worktree/report",
       "params": true,
       "result": true
@@ -1158,6 +1222,12 @@
     {
       "kind": "request",
       "name": "_acpmux/history_offload",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/lifecycle",
       "params": true,
       "result": true
     },
@@ -1278,6 +1348,20 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/undelete",
+      "params": {
+        "$ref": "#/types/UndeleteParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/deleted",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/side",
       "params": {
         "$ref": "#/types/SideParams"
@@ -1336,7 +1420,19 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/scorecard_replay",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/session_files",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/last_replies",
       "params": true,
       "result": true
     },
@@ -1460,13 +1556,61 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/team/navigator",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/team/pick",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/team/session_info",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/team/customization",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/team/customize",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/team/handoff",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/history",
       "params": true,
       "result": true
     },
     {
       "kind": "request",
+      "name": "_acpmux/last",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/session_search",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/session_resources",
       "params": true,
       "result": true
     },
@@ -1888,6 +2032,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/machine_ports_call",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/keys_mint",
       "params": true,
       "result": true
@@ -2076,6 +2226,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/chat_export",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chats_search",
       "params": true,
       "result": true
@@ -2176,6 +2332,12 @@
     {
       "kind": "request",
       "name": "_acpmux/transfer_preflight",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/transfer_interrupts",
       "params": true,
       "result": true
     },
@@ -2349,6 +2511,18 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/agent_login/status",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/agent_login/logout",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/agent_login/start",
       "params": {
         "$ref": "#/types/AgentLoginStartParams"
@@ -2358,6 +2532,22 @@
     {
       "kind": "request",
       "name": "_acpmux/agent_login/finish",
+      "params": {
+        "$ref": "#/types/AgentLoginFinishParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/agent_login/recover_start",
+      "params": {
+        "$ref": "#/types/AgentLoginStartParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/agent_login/recover_finish",
       "params": {
         "$ref": "#/types/AgentLoginFinishParams"
       },
@@ -2623,6 +2813,18 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/connections/secret.store",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/secret.delete",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/connections/chatgpt.begin",
       "params": true,
       "result": true
@@ -2636,6 +2838,48 @@
     {
       "kind": "request",
       "name": "_acpmux/connections/chatgpt.cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/chatgpt.device.begin",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/chatgpt.device.wait",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/chatgpt.device.cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/subscription.begin",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/subscription.wait",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/subscription.cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/connections/grok.hook",
       "params": true,
       "result": true
     },
@@ -2727,6 +2971,18 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/watchdog_hold",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/heap_profile",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/peers",
       "params": {
         "$ref": "#/types/PeersParams"
@@ -2747,7 +3003,7 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/host_overload",
+      "name": "_acpmux/wireguard_admit",
       "params": true,
       "result": true
     },
@@ -2808,6 +3064,12 @@
     {
       "kind": "request",
       "name": "_acpmux/place_chat",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/fork_merge",
       "params": true,
       "result": true
     },
@@ -2933,6 +3195,42 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/consent_remote_status",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/consent_remote_set",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/consent_grantor_trust",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/consent_account_set",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/consent_trust_refresh",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/consent_screen_auto",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/machine_routes",
       "params": true,
       "result": true
@@ -2940,6 +3238,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_route_probe",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_echo",
       "params": true,
       "result": true
     },
@@ -2982,6 +3286,12 @@
     {
       "kind": "request",
       "name": "_acpmux/device_hello",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/device_challenge",
       "params": true,
       "result": true
     },
@@ -3206,6 +3516,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/prompt_held",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/cancel_refused",
       "params": true
     },
@@ -3217,6 +3532,11 @@
     {
       "kind": "notification",
       "name": "_acpmux/lagged",
+      "params": true
+    },
+    {
+      "kind": "notification",
+      "name": "_acpmux/rewound",
       "params": true
     },
     {
@@ -3285,6 +3605,8 @@
     "AcpmuxRequestMeta": {
       "additionalProperties": false,
       "properties": {
+        "abi": true,
+        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -3294,6 +3616,7 @@
         "author": true,
         "autoPlace": true,
         "beforePromptId": true,
+        "build": true,
         "callerKind": true,
         "callerProtocol": true,
         "callerSession": true,
@@ -3301,6 +3624,7 @@
         "chunkDeltas": true,
         "class": true,
         "cliHost": true,
+        "cloudRegistryId": true,
         "compression": true,
         "context": true,
         "createKey": true,
@@ -3326,6 +3650,7 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
+        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,
@@ -3357,6 +3682,7 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -3377,6 +3703,7 @@
         "topic": true,
         "via": true,
         "vmBoundary": true,
+        "waitForLink": true,
         "waitStart": true,
         "workflowAllowedTools": true,
         "workspaceId": true,
@@ -3448,6 +3775,7 @@
         },
         "code": true,
         "loginId": true,
+        "recoverySession": true,
         "sessionId": true
       },
       "type": "object"
@@ -3459,6 +3787,8 @@
           "$ref": "#/types/RequestMeta"
         },
         "agent": true,
+        "recoverySession": true,
+        "reuseExisting": true,
         "sessionId": true
       },
       "type": "object"
@@ -3671,6 +4001,13 @@
         },
         "eventStream": {
           "description": "Send every matching record as `_acpmux/event`; else the agent's\nupdates arrive as ACP `session/update` and acpmux's own as\n`_acpmux/event`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hold": {
+          "description": "The hold of a chat whose rows come from the row store (`attach-hold-v1`,\n`server/requests.rs` `hold_attach_filter`): no page and no log read, only the exact\npage-state `kinds` streamed live; needs `eventStream: true`.",
           "type": [
             "boolean",
             "null"
@@ -4322,6 +4659,7 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "attachments": true,
         "sessionId": true
       },
       "type": "object"
@@ -4332,6 +4670,7 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "attachments": true,
         "sessionId": true,
         "text": true
       },
@@ -4492,6 +4831,13 @@
             "null"
           ]
         },
+        "cursor": {
+          "description": "With `turns`: the window before the one whose reply gave this cursor (opaque).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "inOrder": {
           "description": "True: answered in order, after every line already queued to this connection, as an attach\nis. A pane's stall check sets it: it compares the newest record with what the stream has\ndelivered, so an answer ahead of the records queued before it reads a healthy stream as\nstalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.",
           "type": [
@@ -4549,6 +4895,15 @@
             "string",
             "null"
           ]
+        },
+        "turns": {
+          "description": "A window of the chat's newest turns (1 to 200): the records from the prompt that opened\nthe `turns`-th newest turn on, read without walking the rest of the log\n(`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with\n`sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4563,6 +4918,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "cursor": {
+          "description": "With `turns`: the cursor of the window before this one; null when this one reaches the\nlog's start. Sent back as `cursor` with `turns`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "events": {
           "items": {
@@ -4586,6 +4948,15 @@
         },
         "seenSeq": {
           "description": "The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -5183,6 +5554,10 @@
       "additionalProperties": false,
       "description": "`_acpmux/here`.",
       "properties": {
+        "includeSync": {
+          "description": "Include acknowledgement state for peers this daemon has exchanged chat state with.",
+          "type": "boolean"
+        },
         "scope": {
           "description": "Only who shows this chat or workspace; agents match by session id.",
           "type": [
@@ -5201,6 +5576,27 @@
             "$ref": "#/types/HereMember"
           },
           "type": "array"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/types/HereSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the sidebar's status icon shows (RFD 0140), reduced here so no client re-derives it.\nPresent exactly when `sync` is."
+        },
+        "sync": {
+          "description": "Absent unless requested. Empty means no peer has exchanged yet, not globally synced.",
+          "items": {
+            "$ref": "#/types/HereSyncPeer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5216,6 +5612,92 @@
         "away"
       ],
       "type": "string"
+    },
+    "HereSummary": {
+      "description": "`HereResult::summary`: the one sync state, the edits it counts, and who else is here.",
+      "properties": {
+        "agents": {
+          "description": "Agents here, in a turn on this daemon or beating from elsewhere.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "others": {
+          "description": "People here besides this machine's own person.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingEdits": {
+          "description": "Offline: the most edits any peer is missing. Syncing: the most any connected peer is missing. Else 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sync": {
+          "$ref": "#/types/HereSyncState"
+        }
+      },
+      "required": [
+        "agents",
+        "others",
+        "pendingEdits",
+        "sync"
+      ],
+      "type": "object"
+    },
+    "HereSyncPeer": {
+      "description": "A peer's last acknowledged chat-state vector, separate from its current connectivity.",
+      "properties": {
+        "acknowledged": {
+          "description": "Both vectors were equal at this read. A disconnected peer can still have new offline edits.",
+          "type": "boolean"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "peer": {
+          "type": "string"
+        },
+        "unacknowledgedEdits": {
+          "description": "Local edit sequences not covered by the peer's last acknowledgement; not a chunk count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "acknowledged",
+        "connected",
+        "peer",
+        "unacknowledgedEdits"
+      ],
+      "type": "object"
+    },
+    "HereSyncState": {
+      "description": "The sync state the status icon draws, most urgent first.",
+      "oneOf": [
+        {
+          "const": "offline",
+          "description": "No peer is connected and some have edits they have not acknowledged: they queue and merge on reconnect.",
+          "type": "string"
+        },
+        {
+          "const": "syncing",
+          "description": "A connected peer has not acknowledged every local edit yet.",
+          "type": "string"
+        },
+        {
+          "const": "synced",
+          "description": "Every connected peer acknowledged every local edit. A disconnected one can still have unseen offline edits.",
+          "type": "string"
+        },
+        {
+          "const": "alone",
+          "description": "No peer has exchanged state yet: nothing to sync with.",
+          "type": "string"
+        }
+      ]
     },
     "InboxThreadParams": {
       "additionalProperties": false,
@@ -5283,6 +5765,7 @@
         "cancelFork": true,
         "cancelToken": true,
         "expectRevision": true,
+        "grace": true,
         "ifIdle": true,
         "purge": true,
         "sessionId": true
@@ -5505,6 +5988,73 @@
         "sequence",
         "source",
         "state"
+      ],
+      "type": "object"
+    },
+    "LinkTier": {
+      "description": "How an open link feels to a person typing or chatting over it (`quality`), as a game's ping\nbar says it: `good`, `slow` or `poor`, from its measured round trip and late pings, with\nhysteresis so it does not flap (`peer_link_quality.rs`). Null until the link measured a\nround trip, and while it is not up.",
+      "oneOf": [
+        {
+          "const": "good",
+          "description": "Within 200 ms and 5 % late pings: typing feels local.",
+          "type": "string"
+        },
+        {
+          "const": "slow",
+          "description": "Within 500 ms and 20 % late pings: each keystroke and send visibly waits a little.",
+          "type": "string"
+        },
+        {
+          "const": "poor",
+          "description": "Anything worse: the link is up, but slow enough that it can look stuck.",
+          "type": "string"
+        }
+      ]
+    },
+    "LiveListParams": {
+      "additionalProperties": false,
+      "description": "`_acpmux/live_list` takes no params.",
+      "type": "object"
+    },
+    "LiveListResult": {
+      "description": "`_acpmux/live_list`'s answer: the `cmux-presence` records of everyone Live here (none while\nthe owner is not Live).",
+      "properties": {
+        "live": {
+          "type": "boolean"
+        },
+        "people": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "live",
+        "people"
+      ],
+      "type": "object"
+    },
+    "LiveParams": {
+      "additionalProperties": false,
+      "description": "`_acpmux/live` (RFD 0141 phase 1): turns the owner's Live on or off; no `live` only reads it.",
+      "properties": {
+        "live": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LiveResult": {
+      "description": "`_acpmux/live`'s answer: Live now.",
+      "properties": {
+        "live": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "live"
       ],
       "type": "object"
     },
@@ -6223,7 +6773,7 @@
       "type": "object"
     },
     "PeerStateChanged": {
-      "description": "`_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's\nlink changes (`link`, `carrier`, `cause`, `reason`, `downReason` or `nextRetryAt`), never twice for the same one: a\npeer that is added sends its first state, and one that is removed a last `offline` with\n`error: \"removed\"`. Listed as the `peerStateEvents` feature.",
+      "description": "`_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's\nlink changes (`link`, `carrier`, `cause`, `reason`, `downReason`, `nextRetryAt` or `quality`), never twice for the same one: a\npeer that is added sends its first state, and one that is removed a last `offline` with\n`error: \"removed\"`. Listed as the `peerStateEvents` feature.",
       "properties": {
         "action": {
           "anyOf": [
@@ -6310,6 +6860,18 @@
           "description": "The peer's name, as in `_acpmux/peers`.",
           "type": "string"
         },
+        "quality": {
+          "anyOf": [
+            {
+              "$ref": "#/types/LinkTier"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the open link feels (`good`, `slow` or `poor`), the ping bar a surface draws beside\nit; null while the link is not up, before it measured a round trip, and from an older\nacpmux. A tier this build does not know reads as null."
+        },
         "reason": {
           "anyOf": [
             {
@@ -6356,6 +6918,7 @@
         "link",
         "nextRetryAt",
         "peer",
+        "quality",
         "reason",
         "since",
         "state",
@@ -6843,6 +7406,8 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "claudeMachineLogin": true,
+        "claudeTeamRoute": true,
         "credentials": true,
         "cwd": true,
         "harness": true,
@@ -6997,6 +7562,19 @@
     "ProtocolParams": {
       "additionalProperties": false,
       "description": "`_acpmux/protocol` takes no params.",
+      "type": "object"
+    },
+    "PullRequestActionParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "action": true,
+        "headSha": true,
+        "sessionId": true,
+        "url": true
+      },
       "type": "object"
     },
     "PurgedSession": {
@@ -8008,6 +8586,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -8051,6 +8633,14 @@
         },
         "harness": {
           "type": "string"
+        },
+        "harnessSandboxError": {
+          "default": null,
+          "description": "The refused operation, redacted and bounded; cleared on recovery.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "harnessSandboxFailed": {
           "default": null,
@@ -8240,6 +8830,13 @@
           "items": true,
           "type": "array"
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -8312,6 +8909,9 @@
             "integer",
             "null"
           ]
+        },
+        "residency": {
+          "description": "What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),\n`busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's\nperiod (`hub/residency.rs`, `acpmux_list_types::residency`). A cap counts every resident\nchat. Absent from a peer on an older acpmux: unknown, not idle."
         },
         "retiredAgentSessionIds": {
           "description": "The chat's earlier native ids, oldest first (`SessionMeta::retired_agent_session_ids`):\na Codex chat's earlier roots, which its older records still name, so a client folding\nthem never reads one as a subagent. Absent when none, and from a peer on an older acpmux.",
@@ -8450,6 +9050,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -8989,6 +9593,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -9032,6 +9640,14 @@
         },
         "harness": {
           "type": "string"
+        },
+        "harnessSandboxError": {
+          "default": null,
+          "description": "The refused operation, redacted and bounded; cleared on recovery.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "harnessSandboxFailed": {
           "default": null,
@@ -9212,6 +9828,13 @@
             "null"
           ]
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -9284,6 +9907,9 @@
             "integer",
             "null"
           ]
+        },
+        "residency": {
+          "description": "What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),\n`busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's\nperiod (`hub/residency.rs`, `acpmux_list_types::residency`). A cap counts every resident\nchat. Absent from a peer on an older acpmux: unknown, not idle."
         },
         "retiredAgentSessionIds": {
           "description": "The chat's earlier native ids, oldest first (`SessionMeta::retired_agent_session_ids`):\na Codex chat's earlier roots, which its older records still name, so a client folding\nthem never reads one as a subagent. Absent when none, and from a peer on an older acpmux.",
@@ -9419,6 +10045,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -10367,7 +10997,7 @@
           "type": "string"
         },
         "stalledSince": {
-          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more (`hub/activity.rs`);\nnull while it has not.",
+          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more, or a call in flight\n2 min past the bound it declared, from then (`hub/activity.rs`);\nnull while it has not.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10387,6 +11017,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "wchan": {
+          "anyOf": [
+            {
+              "$ref": "#/types/Wchan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is."
         }
       },
       "required": [
@@ -10397,7 +11039,8 @@
         "stalledSince",
         "startedAt",
         "turnId",
-        "turnSeq"
+        "turnSeq",
+        "wchan"
       ],
       "type": "object"
     },
@@ -10426,6 +11069,16 @@
         "sessionId",
         "on"
       ],
+      "type": "object"
+    },
+    "UndeleteParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "sessionId": true
+      },
       "type": "object"
     },
     "UsageParams": {
@@ -10806,6 +11459,43 @@
         "ifLive": true,
         "sessionId": true
       },
+      "type": "object"
+    },
+    "Wchan": {
+      "description": "A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).",
+      "properties": {
+        "boundMs": {
+          "description": "The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "description": "When acpmux first saw it, ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "Its title, masked (`secret_scan`) and cut; null while untitled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "boundMs",
+        "startedAt",
+        "title",
+        "toolCallId"
+      ],
       "type": "object"
     }
   },

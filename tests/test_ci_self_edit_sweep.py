@@ -19,6 +19,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -112,7 +119,9 @@ class TheGatedJourneys(unittest.TestCase):
                 cond = gate.get("if", "")
                 self.assertIn("github.event_name == 'pull_request'", cond)
                 self.assertIn(f"github.event.pull_request.changed_files >= {sweep.SWEEP_MIN_WORKFLOWS}", cond)
-                self.assertIn("!contains(github.event.pull_request.labels.*.name, 'full-ci')", cond)
+                # full-ci is one-shot into feat-cmux-next (#58290): the label skips the gate only on its own
+                # labeled event, off that base, or with CI_FULL_CI_ONE_SHOT=0.
+                self.assertIn("!(contains(github.event.pull_request.labels.*.name, 'full-ci') && ", cond)
 
     def test_every_root_heavy_job_runs_unless_the_gate_answers_false(self) -> None:
         for name, roots in GATED.items():
@@ -123,8 +132,9 @@ class TheGatedJourneys(unittest.TestCase):
                     needs = job.get("needs")
                     self.assertIn("self-edit", [needs] if isinstance(needs, str) else needs)
                     cond = job.get("if", "")
-                    self.assertTrue(cond.startswith("${{ !cancelled() && needs.self-edit.outputs.run != 'false' && ("),
-                                    cond)
+                    # The gate's answer is ANDed in ahead of the job's own conditions (a scope hit, the event);
+                    # a heavy-at-land event filter may wrap it (migrate-journey-pr.yml, #64396).
+                    self.assertIn("!cancelled() && needs.self-edit.outputs.run != 'false' && ", cond)
 
     def test_the_gate_workflow_is_call_only_and_reads_the_switch(self) -> None:
         doc = yaml.safe_load((WORKFLOWS / "self-edit-sweep.yml").read_text())

@@ -92,6 +92,7 @@ afterEach(async () => {
   root = undefined;
   host.replaceChildren();
   dom.window.localStorage.clear();
+  (await import("../src/agent-session/acpmux/newChatMode")).resetNewChatModesForTests();
   delete (dom.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions;
 });
 
@@ -165,9 +166,54 @@ test("a new chat that starts on this Mac names the mode this Mac's acpmux starts
   expect(chipText()).toBe("Bypass permissions");
 });
 
-test("with Cloud picked, a Claude chat's chip names Auto, the machine's start under full access", async () => {
+// cmux#57157: the mode last picked on This Mac is the next This Mac chat's (a new workspace, tab or split
+// opens a fresh page), and Cloud's is the next Cloud chat's; neither bucket touches the other.
+test("a new chat on this Mac names This Mac's last mode pick, not Cloud's", async () => {
+  const { rememberNewChatMode } = await import("../src/agent-session/acpmux/newChatMode");
+  rememberNewChatMode("local", "claude", "acceptEdits");
+  rememberNewChatMode("cloud", "claude", "plan");
+  await render(await newChat(false));
+  expect(chipText()).toBe("Accept edits");
+});
+
+test("a Cloud mode picked on one page is what a fresh page's Cloud chip names", async () => {
+  const { holdCloudModePick, clearCloudModePick, cloudModePickFor } =
+    await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  // The next page holds no pick of its own; App.tsx passes the bucket's as `cloudStartMode`.
+  clearCloudModePick();
+  const mode = cloudModePickFor(undefined, "claude");
+  expect(mode).toBe("bypassPermissions");
+  await render(await newChat(true, "claude", mode));
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+test("a mode picked on the chip is remembered in its bucket", async () => {
+  const { newChatModeFor } = await import("../src/agent-session/acpmux/newChatMode");
+  (dom.window as unknown as { cmuxAcpmuxActions?: Record<string, unknown> }).cmuxAcpmuxActions = {
+    "chat.mode": async () => undefined,
+    "chat.new": async () => undefined,
+  };
+  // A chat on this Mac that reports its modes (a new workspace's empty chat, say).
+  const chat = await newChat(false);
+  const modes = ["auto", "default", "acceptEdits", "plan", "bypassPermissions"].map((id) => ({ id }));
+  await render({
+    ...chat,
+    sessionId: "s1",
+    summary: { ...chat.summary, sessionId: "s1", modes: { currentModeId: "bypassPermissions", availableModes: modes } },
+  } as Snapshot);
+  const rows = await openModeMenu();
+  const row = [...dom.window.document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(
+    (item) => item.textContent === rows.find((text) => text.includes("Plan")),
+  )!;
+  await act(async () => row.click());
+  expect(newChatModeFor("local", "claude")).toBe("plan");
+  expect(newChatModeFor("cloud", "claude")).toBeUndefined();
+});
+
+test("with Cloud picked, a Claude chat's chip names Bypass permissions, the machine's start under full access", async () => {
   await render(await newChat(true));
-  expect(chipText()).toBe("Auto");
+  expect(chipText()).toBe("Bypass permissions");
 });
 
 test("with Cloud picked, an Auto pick is what the chip names", async () => {
@@ -267,7 +313,7 @@ test("with Cloud picked, the menu offers only the modes a Cloud start can run in
 // name that agent's modes, never a bare "Mode" (journey run 42975854214: every cell read "Mode").
 test("with Cloud picked and a harness cmux knows no Cloud mode for, the chip names Claude's start mode", async () => {
   await render(await newChat(true, "unii"));
-  expect(chipText()).toBe("Auto");
+  expect(chipText()).toBe("Bypass permissions");
 });
 
 test("with Cloud picked and such a harness, a Manual pick is what the chip names", async () => {
@@ -314,11 +360,12 @@ async function openModeMenu(): Promise<string[]> {
 test("both Cloud sends start the agent and mode the chip names, for every face harness", async () => {
   const { cloudStartAgent, CLOUD_DEFAULT_AGENT, remoteStartMode } =
     await import("../src/agent-session/acpmux/harnessModes");
-  const { cloudSendAgent, clearCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  const { cloudSendAgent, clearCloudModePick, cloudStartModePick } =
+    await import("../src/agent-session/acpmux/cloudModePick");
   const cases = [
-    { face: "claude", family: "claude", runs: "claude", starts: "Auto", asking: "Manual" },
+    { face: "claude", family: "claude", runs: "claude", starts: "Bypass permissions", asking: "Manual" },
     { face: "codex", family: "codex", runs: "codex", starts: "Full access", asking: "Ask" },
-    { face: "unii", family: "unii", runs: CLOUD_DEFAULT_AGENT, starts: "Auto", asking: "Manual" },
+    { face: "unii", family: "unii", runs: CLOUD_DEFAULT_AGENT, starts: "Bypass permissions", asking: "Manual" },
   ];
   // Another agent the person picked is the one the machine runs, never swapped for Claude.
   expect(cloudSendAgent("opencode", "opencode", "m")).toEqual({ harness: "opencode", model: "m" });
@@ -347,8 +394,10 @@ test("both Cloud sends start the agent and mode the chip names, for every face h
     // The chat composer's send names no harness (no switch): the machine starts its default unless
     // the face is an agent it runs, which acpmux also starts first for that face (cloudStartAgent).
     expect(cloudStartAgent(family, face).harness).toBe(runs);
-    // Both carry the picked mode, the asking mode of the agent that starts, named as the chip named it.
-    expect(newTab.mode).toBe(remoteStartMode(runs, runs)!.id);
+    // Both carry the picked mode, the asking mode of the agent that starts, named as the chip named it. The
+    // chips show (and hold the mode under) the agent the machine starts (model-picker-local-cloud-state:
+    // the chip and the send name one agent), so the send reads it there.
+    expect(cloudStartModePick(runs).mode).toBe(remoteStartMode(runs, runs)!.id);
     expect(picked).toContain(remoteStartMode(runs, runs)!.name);
     expect(chipText()).toBe(asking);
   }
@@ -383,7 +432,7 @@ for (const [face, modes] of [
   test(`with Cloud picked and a local ${face} session already open (${modes.length ? "with" : "no"} modes), the chip names the Cloud start's mode and a pick`, async () => {
     clearCloudModePickSync();
     await render(withLocalSession(await newChat(true, face), [...modes]));
-    expect(chipText()).toBe("Auto");
+    expect(chipText()).toBe("Bypass permissions");
     const rows = await openModeMenu();
     expect(rows.some((row) => row.includes("Manual"))).toBe(true);
     expect(rows.some((row) => row.includes("Accept edits"))).toBe(false);
@@ -395,7 +444,7 @@ for (const [face, modes] of [
 test("with Cloud picked and no harness listed yet, the chip names the machine's default agent's mode", async () => {
   const snapshot = await newChat(true);
   await render({ ...snapshot, summary: { ...snapshot.summary!, harness: undefined } as unknown as Summary });
-  expect(chipText()).toBe("Auto");
+  expect(chipText()).toBe("Bypass permissions");
 });
 
 test("the Cloud start request carries the picked mode to the host, and only a pick", async () => {
@@ -413,4 +462,68 @@ test("a start in another mode is another start; one with no pick keeps its key",
   const plain = cloudStartFingerprint({ task: "go", harness: "claude" });
   expect(cloudStartFingerprint({ task: "go", harness: "claude", mode: "bypassPermissions" })).not.toBe(plain);
   expect(cloudStartFingerprint({ task: "go", harness: "claude" })).toBe(plain);
+});
+
+// Austin, 2026-11-27: "We should store a state for the local models and a different state for the
+// cloud+autocloud so that we can remain consistent". A new page with Cloud picked and nothing held on it
+// shows Cloud's own last pick (cloudLastPick.ts), never the agent This Mac picked last; This Mac's page
+// still shows This Mac's.
+test("with Cloud picked and nothing held on the page, the chips show Cloud's last pick, not This Mac's", async () => {
+  const { rememberCloudPick } = await import("../src/agent-session/acpmux/cloudLastPick");
+  const { rememberPick, lastPick } = await import("../src/agent-session/acpmux/lastPick");
+  const sent: { method: string; params: Record<string, unknown> }[] = [];
+  const post = async (method: string, params: Record<string, unknown>) => void sent.push({ method, params });
+  rememberPick({ harness: "claude", model: "default" }, FOLDER, post);
+  rememberCloudPick({ harness: "codex" }, post);
+  await render(await newChat(true, "claude"));
+  expect(chipText()).toBe("Full access");
+  await render(await newChat(false, "claude"));
+  expect(chipText()).toBe("Bypass permissions");
+  expect(lastPick(FOLDER)?.harness).toBe("claude");
+  expect(sent.map((call) => call.params)).toEqual([
+    { agent: "claude", model: "default", folder: FOLDER },
+    { agent: "codex", place: "cloud" },
+  ]);
+});
+
+// After the first Cloud send the page holds the Cloud chat's session (`cloudPicked` ends, so no
+// `startsOnCloud`) while Claude still starts on the machine and has reported no modes: the chip read a
+// bare "Mode" until Claude started, though the send carried the picked mode (2026-12-01).
+async function startingCloudChat(sessionId: string, turnCount = 1): Promise<Snapshot> {
+  const chat = await newChat(false);
+  return {
+    ...chat,
+    origin: "remote",
+    sessionId,
+    summary: { ...chat.summary!, sessionId, hostKind: "cloud", host: "cloud-machine", turnCount } as Summary,
+  } as Snapshot;
+}
+
+test("a Cloud chat whose agent is still starting names the mode its send picked, not Mode", async () => {
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await startingCloudChat("cloud-new"));
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+test("a Cloud chat with no pick names the Cloud start default while its agent starts", async () => {
+  await render(await startingCloudChat("cloud-default"));
+  expect(chipText()).toBe("Bypass permissions");
+});
+
+test("a Cloud chat reopened while its machine connects names the mode it last reported", async () => {
+  const { rememberChatMode } = await import("../src/agent-session/acpmux/chatChipMemory");
+  rememberChatMode("cloud-old", { harness: "claude", mode: "default" });
+  // Cloud's last pick differs and the chat is past its first turn: the chat's own mode wins.
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await startingCloudChat("cloud-old", 4));
+  expect(chipText()).toBe("Manual");
+});
+
+test("an older Cloud chat never seen here keeps the placeholder, not Cloud's last pick", async () => {
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+  holdCloudModePick("claude", "bypassPermissions");
+  await render(await startingCloudChat("cloud-unknown", 4));
+  expect(chipText()).not.toBe("Bypass permissions");
 });

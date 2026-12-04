@@ -10,11 +10,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
   useId,
   useMemo,
 } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "./cx";
+import { Spinner } from "../agent-session/acpmux/conversation/Spinner";
 import { MenuCheckGlyph } from "./MenuCheckGlyph";
 import { useScrollEdges } from "./scrollEdges";
 import { hasNativeMenuPick, nativeMenu, pickedId, type NativeMenuRow } from "./nativeMenu";
@@ -31,6 +33,7 @@ import { useExperimentArm } from "../experiments/useExperimentArm";
 import { menuStyleV2 } from "./menuStyleV2.experiment";
 import { menuRowStates } from "./menuRowStates.experiment";
 import { arrangeMenuRows, isThenable, type ArrangedRow } from "./menuArrange";
+import { opensUp, popupSide } from "./contextMenuSide";
 
 /** An action in the standalone context menu. */
 export interface ContextMenuItem {
@@ -100,23 +103,6 @@ export interface ContextMenuProps {
   };
 }
 
-/** A row's height in the menu, for the room a menu of `rows` rows needs (an estimate: the host draws it). */
-const NATIVE_ROW_PX = 28;
-
-/**
- * Whether a menu of `rows` rows at pointer height `y` opens upward: there is no room below it in the
- * page and more above (a hat over the composer at the window's bottom edge).
- */
-/// The side the panel opens on: the page's flip applies only to the default "bottom"; a caller's own side stays.
-export function popupSide<S extends string>(callerSide: S, flipped: "top" | "bottom"): S | "top" {
-  return callerSide === "bottom" ? (flipped as S | "top") : callerSide;
-}
-
-export function opensUp(y: number, rows: number, viewportHeight = window.innerHeight): boolean {
-  const need = rows * NATIVE_ROW_PX + 8;
-  return viewportHeight - y < need && y > viewportHeight - y;
-}
-
 /** The control a closed menu gives focus back to. */
 const RETURN_FOCUS =
   "button, a[href], input, select, textarea, [contenteditable]:not([contenteditable='false']), [role='textbox'], [tabindex]:not([tabindex='-1'])";
@@ -158,18 +144,131 @@ function nativeRows(items: readonly ContextMenuItem[]): NativeMenuRow[] | null {
  * standard macOS menu the host draws (nativeMenu.ts); the page draws its own only without a host,
  * or when the host refuses.
  */
-export function ContextMenu({
+export function ContextMenu(props: ContextMenuProps) {
+  const { items, children, className, asChild, native } = props;
+  // A menu never opened draws only its host: its state, popups and subscriptions (the engine below)
+  // mount on the first right-click or Shift-F10, which the engine then opens as it would have. A
+  // settings search draws two menus per row; their engines cost its first key a few milliseconds.
+  // A `native` menu keeps its engine from the start: whether it opens reads the host's popup state.
+  const [awake, setAwake] = useState(native !== undefined);
+  const engine = useRef<MenuHandlers | null>(null);
+  const first = useRef<MenuOpening | null>(null);
+  const hostKeyDown = (event: KeyboardEvent<Element>) =>
+    engine.current ? engine.current.keyDown(event) : relayMenuKey(event, items, null);
+  const hostContextMenu = (event: ReactMouseEvent<Element>) => {
+    if (engine.current) return engine.current.contextMenu(event);
+    if (!opensOn(props, event)) return;
+    event.preventDefault();
+    first.current = {
+      defaultPrevented: false,
+      target: event.target,
+      currentTarget: event.currentTarget,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      buttons: event.buttons,
+      preventDefault: () => {},
+      approved: true,
+    };
+    setAwake(true);
+  };
+  const rest = awake ? <ContextMenuEngine {...props} handlers={engine} first={first} /> : null;
+  if (asChild && isValidElement(children)) {
+    const child = children as ReactElement<{
+      onKeyDown?(event: KeyboardEvent<Element>): void;
+      onContextMenu?(event: ReactMouseEvent<Element>): void;
+    }>;
+    return (
+      <>
+        {/* Before the child, so the child's next sibling stays its own. */}
+        {rest}
+        {cloneElement(child, {
+          onKeyDown: (event: KeyboardEvent<Element>) => {
+            child.props.onKeyDown?.(event);
+            hostKeyDown(event);
+          },
+          onContextMenu: (event: ReactMouseEvent<Element>) => {
+            child.props.onContextMenu?.(event);
+            hostContextMenu(event);
+          },
+        })}
+      </>
+    );
+  }
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div className={cx("ui-context-menu-host", className)} onKeyDown={hostKeyDown} onContextMenu={hostContextMenu}>
+      {children}
+      {rest}
+    </div>
+  );
+}
+
+/** The right-click a menu opens on, as its host saw it (a dormant host keeps it for its engine). */
+type MenuOpening = Pick<
+  ReactMouseEvent<Element>,
+  "defaultPrevented" | "target" | "currentTarget" | "clientX" | "clientY" | "buttons" | "preventDefault"
+> & {
+  /** The dormant host already took this right-click (it kept the browser's menu away): the engine
+   * opens on it without asking again, so the click never ends with no menu at all. */
+  approved?: boolean;
+};
+
+/** An engine's handlers for its host's right-click and keys. */
+type MenuHandlers = {
+  keyDown(event: KeyboardEvent<Element>): void;
+  contextMenu(event: MenuOpening): void;
+};
+
+/** Whether a right-click opens the menu, before the host's popup state is read. */
+function opensOn(
+  { items, targets, selection, ignore }: Pick<ContextMenuProps, "items" | "targets" | "selection" | "ignore">,
+  event: MenuOpening,
+): boolean {
+  // A menu inside this host already took the right-click (its own item's Hide, inside a
+  // row's Show); a host with no items keeps the default.
+  if (event.defaultPrevented || items.length === 0) return false;
+  if (targets === "own" && !(event.target instanceof Node && event.currentTarget.contains(event.target))) return false;
+  if (selection !== "menu" && window.getSelection()?.isCollapsed === false) return false;
+  if (ignore && event.target instanceof Element && event.target.closest(ignore)) return false;
+  return true;
+}
+
+/** The host has no role of its own: it relays Shift-F10 (and the context-menu key) from the focusable
+ * control inside it as a right-click at the control's bottom start corner. */
+function relayMenuKey(event: KeyboardEvent<Element>, items: readonly ContextMenuItem[], open: HTMLElement | null) {
+  if (event.defaultPrevented || items.length === 0) return;
+  if (!(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return;
+  const target = event.target instanceof Element ? event.target : null;
+  // A key in the open menu (a portal, so React passes it up here) is the menu's own.
+  if (!target || open?.contains(target)) return;
+  event.preventDefault();
+  // The same path as a right-click at the control's bottom start corner: a host that learns
+  // the menu's subject from its own contextmenu capture handler sees this open too, and the
+  // selection, `ignore` and `targets` rules apply alike.
+  const rect = target.getBoundingClientRect();
+  const rtl = getComputedStyle(target).direction === "rtl";
+  target.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rtl ? rect.right : rect.left,
+      clientY: rect.bottom,
+    }),
+  );
+}
+
+/** A context menu's state, popups and rows: mounted by its host on the first open, then kept. */
+function ContextMenuEngine({
   items,
-  children,
-  className,
   popupClassName,
   selection,
   onOpen,
   ignore,
   targets,
-  asChild,
   native,
-}: ContextMenuProps) {
+  handlers,
+  first,
+}: ContextMenuProps & { handlers: RefObject<MenuHandlers | null>; first: RefObject<MenuOpening | null> }) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const [nativeAnchor, setNativeAnchor] = useState<AnchorBox | null>(null);
   const [nativeOpen, setNativeOpen] = useState(false);
@@ -368,35 +467,9 @@ export function ContextMenu({
       run(enabled[active]);
     }
   };
-  // The host has no role of its own: it relays Shift-F10 from the focusable control inside it.
-  const hostKeyDown = (event: KeyboardEvent<Element>) => {
-    if (event.defaultPrevented || items.length === 0) return;
-    if (!(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return;
-    const target = event.target instanceof Element ? event.target : null;
-    // A key in the open menu (a portal, so React passes it up here) is the menu's own.
-    if (!target || menu.current?.contains(target)) return;
-    event.preventDefault();
-    // The same path as a right-click at the control's bottom start corner: a host that learns
-    // the menu's subject from its own contextmenu capture handler sees this open too, and the
-    // selection, `ignore` and `targets` rules apply alike.
-    const rect = target.getBoundingClientRect();
-    const rtl = getComputedStyle(target).direction === "rtl";
-    target.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: rtl ? rect.right : rect.left,
-        clientY: rect.bottom,
-      }),
-    );
-  };
-  const hostContextMenu = (event: ReactMouseEvent<Element>) => {
-    // A menu inside this host already took the right-click (its own item's Hide, inside a
-    // row's Show); a host with no items keeps the default.
-    if (event.defaultPrevented || items.length === 0) return;
-    if (targets === "own" && !(event.target instanceof Node && event.currentTarget.contains(event.target))) return;
-    if (selection !== "menu" && window.getSelection()?.isCollapsed === false) return;
-    if (ignore && event.target instanceof Element && event.target.closest(ignore)) return;
+  const hostKeyDown = (event: KeyboardEvent<Element>) => relayMenuKey(event, items, menu.current);
+  const hostContextMenu = (event: MenuOpening) => {
+    if (event.approved ? items.length === 0 : !opensOn({ items, targets, selection, ignore }, event)) return;
     const target = event.target instanceof Element ? event.target : null;
     // Find the invoking HTML surface even when the pointer is over a nested SVG. The
     // popup itself anchors at the pointer, preserving the context-menu gesture.
@@ -529,7 +602,7 @@ export function ContextMenu({
         {/* The async row's trailing slot, reserved from the start so its spinner moves nothing. */}
         {states !== "off" && item.async ? (
           <span className="ui-menu-async" aria-hidden="true">
-            {pending === item.id ? <span className="ui-menu-spinner" /> : null}
+            {pending === item.id ? <Spinner size={12} loading className="ui-menu-spinner" /> : null}
           </span>
         ) : null}
         {item.submenu ? <span className="ui-submenu-chevron" aria-hidden="true" /> : null}
@@ -667,35 +740,19 @@ export function ContextMenu({
         : null}
     </>
   );
-  if (asChild && isValidElement(children)) {
-    const child = children as ReactElement<{
-      onKeyDown?(event: KeyboardEvent<Element>): void;
-      onContextMenu?(event: ReactMouseEvent<Element>): void;
-    }>;
-    return (
-      <>
-        {/* Before the child, so the child's next sibling stays its own. */}
-        {rest}
-        {cloneElement(child, {
-          onKeyDown: (event: KeyboardEvent<Element>) => {
-            child.props.onKeyDown?.(event);
-            hostKeyDown(event);
-          },
-          onContextMenu: (event: ReactMouseEvent<Element>) => {
-            child.props.onContextMenu?.(event);
-            hostContextMenu(event);
-          },
-        })}
-      </>
-    );
-  }
-  return (
-    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div className={cx("ui-context-menu-host", className)} onKeyDown={hostKeyDown} onContextMenu={hostContextMenu}>
-      {children}
-      {rest}
-    </div>
-  );
+  // The host's handlers are this engine's while it is mounted; the right-click that woke it opens it.
+  useLayoutEffect(() => {
+    handlers.current = { keyDown: hostKeyDown, contextMenu: hostContextMenu };
+  });
+  useLayoutEffect(() => {
+    const opening = first.current;
+    first.current = null;
+    if (opening) handlers.current?.contextMenu(opening);
+    return () => {
+      handlers.current = null;
+    };
+  }, [first, handlers]);
+  return rest;
 }
 
 /// A submenu row's box, the containing block its submenu panel places itself in (popupSurface.css);

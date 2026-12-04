@@ -5,7 +5,10 @@ use crate::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
 use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
 
-async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
+#[path = "acpmux_mcp_budget_tests.rs"]
+mod budget;
+
+pub(super) async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut harnesses = BTreeMap::new();
     harnesses.insert(
@@ -36,7 +39,7 @@ async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestD
     (hub, client, dir)
 }
 
-async fn session(client: &Arc<Client>, name: &str) -> String {
+pub(super) async fn session(client: &Arc<Client>, name: &str) -> String {
     let s = client
         .request(
             method::SESSION_NEW,
@@ -90,6 +93,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "goal_set",
             "goal_update",
             "goal_get",
+            "chat_history",
             "watch_add",
             "watch_ls",
             "watch_rm",
@@ -105,7 +109,11 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "machine_read",
             "machine_edit",
             "machine_exec",
-            "machine_request"
+            "machine_request",
+            "machine_resize",
+            "machine_keep_warm",
+            "machine_preview",
+            "worktree_add"
         ]
     );
     let send = tools[0]["description"].as_str().unwrap();
@@ -1254,7 +1262,14 @@ async fn team_tools_use_the_shared_rpc_paths_and_preserve_receipts_and_refusals(
                 serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
             assert_eq!(request["method"], method, "{request}");
             if let Some(arguments) = arguments {
-                assert_eq!(request["params"], arguments, "{request}");
+                // team_send stamps a fresh idempotencyKey per call (#60515) so a retried send
+                // lands once; check it is there, then compare the rest exactly.
+                let mut params = request["params"].clone();
+                if method == "_acpmux/team/send" {
+                    let key = params.as_object_mut().and_then(|p| p.remove("idempotencyKey"));
+                    assert!(key.as_ref().is_some_and(Value::is_string), "{request}");
+                }
+                assert_eq!(params, arguments, "{request}");
             }
             let response = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
             write.write_all(format!("{response}\n").as_bytes()).await.unwrap();
@@ -1331,14 +1346,14 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == crate::github_status::TOOL));
 }
 
-/// Every chat's `acpmux` server lists `wrap_up` and tells the agent to end a turn with it; a Chief
+/// Every chat's `acpmux` server lists `wrap_up` and tells the agent when to end a turn with it; a Chief
 /// turn's allowlist leaves it out like any other tool.
 #[test]
 fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
     let text = instructions(&all).unwrap();
-    assert!(text.contains("call wrap_up as your last step"), "{text}");
+    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
@@ -1381,6 +1396,31 @@ fn goal_tools_are_listed_with_their_instruction() {
     assert!(text.contains("call goal_set with the objective and a checkable done-when"), "{text}");
 }
 
+/// `chat_history` is listed with its bounds stated, says when to use it, and builds one request
+/// from its arguments; a range with a seq is refused before the daemon.
+#[test]
+fn chat_history_is_listed_with_its_bounds_and_builds_its_request() {
+    let all = tools_with_artifacts(false);
+    assert!(crate::mcp_hint::names(&all).any(|n| n == "chat_history"));
+    let tool = super::history::tool();
+    let described = tool["description"].as_str().unwrap();
+    for bound in ["200 turns", "32 KiB", "64 KiB", "600 bytes", "first 160 bytes"] {
+        assert!(described.contains(bound), "{bound}: {described}");
+    }
+    assert!(instructions(&all).unwrap_or_default().contains("call chat_history with a range"));
+    let range = "s@3-9";
+    assert_eq!(
+        super::history::request("s", &json!({"range": range, "limit": null})).unwrap(),
+        json!({"sessionId": "s", "range": range})
+    );
+    assert_eq!(
+        super::history::request("s", &json!({"seq": 7, "offset": 100})).unwrap(),
+        json!({"sessionId": "s", "seq": 7, "offset": 100})
+    );
+    assert!(super::history::request("s", &json!({"range": range, "seq": 7})).is_err());
+    assert!(super::history::request("s", &json!("x")).is_err());
+}
+
 /// The watch tools are listed with their instruction and build the CLI's requests; a malformed
 /// call is refused before it reaches the daemon.
 #[test]
@@ -1409,6 +1449,49 @@ fn instructions_stay_short() {
     assert!(crate::offer_mcp::INSTRUCTIONS.len() <= 300);
     assert!(crate::subsession_mcp::instructions().len() <= 1_100);
     assert!(crate::computer_use::tools::INSTRUCTIONS.len() <= 900);
+}
+
+/// `inbox_read`'s list filters: `unread` keeps threads with unread messages, `from` the threads a
+/// sender (by shown name, HOST/NAME or session id) wrote, `limit` the first N, saying how many
+/// more match. None of them leaves the listing whole.
+#[test]
+fn an_inbox_listing_filters_by_unread_sender_and_limit() {
+    let listing = || {
+        json!({"threads": [
+            {"threadId": "a", "from": ["lane-a"], "unread": 2, "count": 2,
+             "sender": {"label": "lane-a", "session": "s-a", "machine": "host1"}},
+            {"threadId": "b", "from": ["lane-b"], "unread": 0, "count": 4,
+             "sender": {"label": "lane-b", "session": "s-b", "machine": null}},
+            {"threadId": "c", "from": ["lane-a"], "unread": 1, "count": 1,
+             "sender": {"label": "lane-a", "session": "s-a", "machine": "host1"}},
+            {"threadId": "d", "from": ["lane-c"], "unread": 5, "count": 5, "sender": {}}]})
+    };
+    let ids = |v: &Value| -> Vec<String> {
+        v["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["threadId"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let run = |args: Value| {
+        let mut v = listing();
+        let more = filter_threads(&mut v, &args);
+        (ids(&v), more, v)
+    };
+    assert_eq!(run(json!({})).0, ["a", "b", "c", "d"]);
+    assert_eq!(run(json!({"unread": true})).0, ["a", "c", "d"]);
+    assert_eq!(run(json!({"from": "lane-a"})).0, ["a", "c"]);
+    assert_eq!(run(json!({"from": "host1/lane-a"})).0, ["a", "c"]);
+    assert_eq!(run(json!({"from": "s-b"})).0, ["b"]);
+    assert_eq!(run(json!({"from": "nobody"})).0, Vec::<String>::new());
+    let (kept, more, v) = run(json!({"unread": true, "limit": 2}));
+    assert_eq!((kept, more), (vec!["a".to_owned(), "c".to_owned()], 1));
+    assert_eq!(v["moreThreads"], 1);
+    // A thread read is not a listing: left whole.
+    let mut read = json!({"threadId": "a", "messages": [{"text": "hi"}]});
+    assert_eq!(filter_threads(&mut read, &json!({"unread": true, "limit": 1})), 0);
+    assert_eq!(read, json!({"threadId": "a", "messages": [{"text": "hi"}]}));
 }
 
 /// A thread listing says each thread once: the id it is replied by, not that id again under
@@ -1483,6 +1566,31 @@ async fn inbox_reply_with_no_session_in_its_thread_sends_to_the_thread_sender_by
     // Neither thread nor to: refused as before.
     let r = inbox_tool(&client, &me, "inbox_reply", &json!({"text": "x"})).await;
     assert_eq!(r["isError"], true, "{r}");
+}
+
+/// 2026-11-27: lanes woken with the person's asks called inbox_read with the thread id's shape
+/// and every letter changed, read an empty thread with no error, and ended their turns. An id
+/// this inbox does not hold is read as its one thread of that shape, else refused naming them.
+#[test]
+fn an_unknown_thread_id_is_read_as_its_one_listed_thread_of_that_shape() {
+    let ids = ["from:one-host/main-ask-coord", "from:vm-host-2/asks-router", "pr:12"];
+    let like = |t: &str| thread_like(t, &ids);
+    assert_eq!(like("uegh:pew-yfka/jcoy-ufb-xrjkw"), Some("from:one-host/main-ask-coord"));
+    assert_eq!(like("from:one-host/main-ask-coord"), Some("from:one-host/main-ask-coord"));
+    assert_eq!(like("uegh:pew-yfka/jcoy-uf-xrjkw"), None, "a different shape is no match");
+    assert_eq!(like("pr:34"), None, "short ids share shapes too often to guess");
+    let twins = ["from:lane-aa/x-yy", "from:lane-bb/z-ww"];
+    assert_eq!(thread_like("qwer:asdf-gh/j-kl", &twins), None, "two of the shape: no guess");
+}
+
+#[tokio::test]
+async fn an_unknown_thread_read_is_an_error_not_an_empty_thread() {
+    let (_hub, client, _dir) = daemon().await;
+    let me = session(&client, "read-me").await;
+    let r =
+        inbox_tool(&client, &me, "inbox_read", &json!({"thread": "uegh:pewclu-yfka/jcoyso"})).await;
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(text(&r).contains("no thread uegh:pewclu-yfka/jcoyso here"), "{r}");
 }
 
 #[test]
@@ -1583,37 +1691,4 @@ fn only_the_always_loaded_tools_skip_toolsearch() {
     for name in ["wrap_up", "bg_start", "bg_output", "who_else", "inbox_read", "inbox_reply"] {
         assert!(list.iter().any(|t| t["name"] == name), "{name} is still listed");
     }
-}
-
-/// Why the bloat was possible: nothing measured what a tool costs, so a description, a field
-/// or a whole sub-schema could grow by a sentence per fix and nobody saw it. Codex sends every
-/// schema on every turn, and Claude reads a result's `structuredContent` whole, so these bytes
-/// are tokens. This fails when one tool's schema, or a server's whole list, goes past its
-/// budget; `--nocapture` prints every size. A tool that needs more says why in its own budget.
-#[test]
-fn every_tool_schema_fits_its_byte_budget() {
-    const PER_TOOL: usize = 3 * 1024;
-    let mut over = Vec::new();
-    for (server, list, budget) in [
-        // 28 KiB at #55308 (11-24); the tools added since earn the rest: settings_ask (#56129,
-        // #56432), look (#55387), team_listen (#53713), watch_add's time wakes (#55530) and
-        // wrap_up's customize answers (#54952), 31.1 KiB in all on 11-25.
-        ("acpmux", tools(), 32 * 1024),
-        ("cmux-subsessions", crate::subsession_mcp::tools(), 11 * 1024),
-    ] {
-        let mut total = 0;
-        for tool in list.as_array().into_iter().flatten() {
-            let bytes = tool.to_string().len();
-            total += bytes;
-            println!("SCHEMA {server} {} {bytes}", tool["name"].as_str().unwrap_or("?"));
-            if bytes > PER_TOOL {
-                over.push(format!("{server}/{}: {bytes} B > {PER_TOOL}", tool["name"]));
-            }
-        }
-        println!("SCHEMA {server} TOTAL {total}");
-        if total > budget {
-            over.push(format!("{server}: {total} B of schemas > {budget}"));
-        }
-    }
-    assert!(over.is_empty(), "tool schemas over budget (shorten them): {over:#?}");
 }

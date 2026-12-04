@@ -16,7 +16,8 @@ only leading indentation removed.
 After a run, the checks that count lines per source file see the move (cmux#43353): lower what
 check-no-raw-spawn.py and check-no-process-scan.py name, move tests/fleet-rule-allowlist.json rows to the new
 _tests.rs files, re-count acpmux's single_shot_list_tests tables, and keep a `serialized by NAME` static beside its
-hook (the test-hooks check wants both in one file).
+hook (the test-hooks check wants both in one file). --apply itself repoints tests/egress_seeded.json rows
+(FILE::fn) whose test moved to the new file (cmux#70041).
 
 usage: scripts/cmux-next/move-inline-tests.py [--apply] [--min-bytes N] FILE...   (prints one line per move and a total)
 """
@@ -113,10 +114,12 @@ def target_name(path, mod):
 
 
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+# `mod x;` declarations (with their attributes) hold no code the crash ratchet reads.
+MOD_DECLS = re.compile(r"^(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)\n]*\))?\s+)?mod \w+;[ \t]*$", re.M)
 
 
 def only_tests_after(text, end, spans):
-    """True when nothing but whitespace, comments and test blocks follows `end`: crash_ratchet.py scans a file only
+    """True when nothing but whitespace, comments, `mod x;` declarations and test blocks follows `end`: crash_ratchet.py scans a file only
     up to its first inline test module, so moving one with code after it would expose that code to the ratchet."""
     rest, cursor = [], end
     for s, e in spans:
@@ -124,7 +127,7 @@ def only_tests_after(text, end, spans):
             rest.append(text[cursor:s])
             cursor = e
     rest.append(text[cursor:])
-    return COMMENTS.sub("", "".join(rest)).strip() == ""
+    return MOD_DECLS.sub("", COMMENTS.sub("", "".join(rest))).strip() == ""
 
 
 def plan(path, min_bytes):
@@ -178,7 +181,7 @@ def main():
         min_bytes = int(args[k + 1])
         del args[k:k + 2]
     total = count = 0
-    written = []
+    written, pairs = [], []
     for path in args:
         text, moves = plan(path, min_bytes)
         if not moves:
@@ -196,9 +199,47 @@ def main():
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             written += [dest for _, _, _, dest, _, _ in moves]
+            pairs += [(path, dest) for _, _, _, dest, _, _ in moves]
     if written:
         rustfmt(written)
+        repoint_seeded(pairs)
     print(f"total {total} bytes in {count} moves")
+
+
+def repo_root(path):
+    d = os.path.dirname(os.path.abspath(path))
+    while not os.path.exists(os.path.join(d, ".git")):
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+    return d
+
+
+def repoint_seeded(pairs):
+    """tests/egress_seeded.json names each seeded-secret test FILE::fn, and test_egress_seeded.py fails when FILE
+    has no `fn NAME`: a row whose test just moved follows it to the new file (cmux#70041 went red on one)."""
+    root = repo_root(pairs[0][0]) if pairs else None
+    seeded = root and os.path.join(root, "tests", "egress_seeded.json")
+    if not seeded or not os.path.isfile(seeded):
+        return
+    with open(seeded, encoding="utf-8") as f:
+        text = f.read()
+    before = text
+    for src, dest in pairs:
+        rel_src = os.path.relpath(os.path.abspath(src), root)
+        rel_dest = os.path.relpath(os.path.abspath(dest), root)
+        with open(dest, encoding="utf-8") as f:
+            moved = f.read()
+
+        def follow(m):
+            return f'"{rel_dest}::{m.group(1)}"' if re.search(rf"\bfn {m.group(1)}\b", moved) else m.group(0)
+
+        text = re.sub(rf'"{re.escape(rel_src)}::(\w+)"', follow, text)
+    if text != before:
+        with open(seeded, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"repointed moved tests in {os.path.relpath(seeded, root)}")
 
 
 def crate_edition(path):

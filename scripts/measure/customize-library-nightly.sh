@@ -69,7 +69,7 @@ eval "$("$side" env "$name")"
 export CMUX_NEXT_CONFIG_FILE CMUX_CUSTOMIZE_DIR CMUX_WEB_OVERLAY_DIR CMUX_WEB_SLOT_STATE_DIR
 cli="$app/Contents/Resources/bin/cmux"
 web_dev="$(dirname "$CMUX_NEXT_CONFIG_FILE")/web-dev.json"
-"$side" launch "$name" >&2 || exit 3
+"$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 
 results=()
 step() { # step NAME ok|fail DETAIL

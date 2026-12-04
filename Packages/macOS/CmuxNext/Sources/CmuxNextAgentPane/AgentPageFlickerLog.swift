@@ -11,6 +11,8 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
 ///
 /// - `web-content-ended`: the page's WebContent process ended (``AgentPageTerminations``).
 /// - `navigation`: the pane's main frame committed a document (a load or a reload).
+/// - `reload`: a reload of the pane's page started, with its `cause` (``PageReloadCause``: `app.health`,
+///   `web-update`, `user`, `crash-retry`; `unknown` for one the page asked for itself) and whether it was `covered`.
 /// - `window-occlusion`: a window became visible or occluded.
 /// - From the page (`diag.flicker`, webviews `acpmux/flickerLog.ts`): `page-load` (its navigation
 ///   type), `visibility` (the document's visibility), `transcript-mount` (the transcript's root
@@ -19,8 +21,10 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
 ///   with a reply the followed view did not paint), `long-frame` (a frame over 100 ms while visible) and `frames`
 ///   (at most once a second while the page changes: its frame intervals' `p50`, `p95` and `max`, and
 ///   `miss120` and `miss60`, the frames a 120 Hz or a 60 Hz display would miss; `cmux perf record` reads them),
-///   `focus-lost`, and `first-load` (how a shown chat page loaded: whether a drawn copy showed first, when
-///   content and the final state first painted, and the frames that moved the composer or bottom row).
+///   `focus-lost`, `host-line` (a host line such as a failure with its Retry came on screen or
+///   went, and how long it showed), `first-load` (how a shown chat page loaded: whether a drawn copy showed first, when
+///   content and the final state first painted, and the frames that moved the composer or bottom row), and
+///   `fold-copy-orphan` (the transcript took out fold copies no playing fold owned: `n`, and `fold`).
 ///
 /// The file is a two-file ring under the app's state root:
 /// `<Application Support>/<bundle id>/diagnostics/agent-page-flicker.ndjson`, which becomes
@@ -49,7 +53,7 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
     /// here and never reached the file (Leo, 2026-11-15: "now there's just no response from you?").
     nonisolated static let pageKinds: Set<String> = [
         "page-load", "visibility", "transcript-mount", "transcript-replace", "remount", "reply-unpainted",
-        "long-frame", "frames", "focus-lost", "first-load",
+        "long-frame", "frames", "focus-lost", "first-load", "host-line", "fold-copy-orphan",
     ]
     nonisolated static let maximumPageEvents = 32
 
@@ -90,6 +94,11 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
     nonisolated func recordPage(_ params: [String: Any]?, page: String, pid: Int32) {
         let lines = Self.pageLines(params, page: page, pid: pid)
         if !lines.isEmpty { append(lines) }
+    }
+
+    /// Whether the page's events (`{events: [...]}`) hold a `long-frame`.
+    nonisolated static func hasLongFrame(_ params: [String: Any]?) -> Bool {
+        (params?["events"] as? [Any])?.contains { ($0 as? [String: Any])?["kind"] as? String == "long-frame" } ?? false
     }
 
     /// A pane's page name in a line: `chat:<session>`, or `new-tab`.

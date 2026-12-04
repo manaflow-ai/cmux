@@ -3,7 +3,8 @@
 // card, the card's own edge, the running tray, the queued prompts, an attachment tile and the pane's
 // menus all draw --acpmux-composer-edge, in light and dark, on an opaque window, over art and under
 // Reduce Transparency, resting and focused: a focused composer lifts the whole stack's edge at once,
-// never the card alone. The glass's light stays inside the edge (the band under the top and the sheen)
+// never the card alone. A glass menu's lit top hairline (design/glass-system.md rule 4, #48174) is its
+// light, not an edge. The glass's light stays inside the edge (the band under the top and the sheen)
 // and never paints a line on it, and where a hat joins the card only the hat is lit from above.
 //
 // Before: the card's specular top line sat on the seam under the banner (165 gray in the user's shot,
@@ -49,8 +50,17 @@ await requireBrowserLane("composer-one-edge.test.ts", async () => {
     await vite?.close();
   });
 
-  async function open(colorScheme: "light" | "dark", attributes: Record<string, string>): Promise<Page> {
-    const page = await browser!.newPage({ viewport: { width: 440, height: 640 }, deviceScaleFactor: 2, colorScheme });
+  async function open(
+    colorScheme: "light" | "dark",
+    attributes: Record<string, string>,
+    contrast: "more" | "no-preference" = "no-preference",
+  ): Promise<Page> {
+    const page = await browser!.newPage({
+      viewport: { width: 440, height: 640 },
+      deviceScaleFactor: 2,
+      colorScheme,
+      contrast,
+    });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}${HARNESS}`);
     await page.waitForFunction(() => document.documentElement.dataset.harnessReady === "1");
@@ -62,7 +72,20 @@ await requireBrowserLane("composer-one-edge.test.ts", async () => {
       },
       { attributes, colorScheme },
     );
+    await settle(page);
     return page;
+  }
+
+  /** Waits out the card's eased box-shadow (#51652 eases it), so a read sees the look a case rests in. */
+  async function settle(page: Page): Promise<void> {
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    );
   }
 
   type Edges = { id: string; edges: string[]; lights: string[] };
@@ -74,58 +97,79 @@ await requireBrowserLane("composer-one-edge.test.ts", async () => {
    * (blurred, inside the edge) by their geometry.
    */
   const edgesOf = (page: Page, ids: string[]): Promise<Edges[]> =>
-    page.evaluate((ids) => {
-      function layers(shadow: string): string[] {
-        if (!shadow || shadow === "none") return [];
-        const out: string[] = [];
-        let depth = 0;
-        let start = 0;
-        for (let i = 0; i < shadow.length; i++) {
-          const c = shadow[i];
-          if (c === "(") depth++;
-          else if (c === ")") depth--;
-          else if (c === "," && depth === 0) {
-            out.push(shadow.slice(start, i).trim());
-            start = i + 1;
+    settle(page).then(() =>
+      page.evaluate((ids) => {
+        function layers(shadow: string): string[] {
+          if (!shadow || shadow === "none") return [];
+          const out: string[] = [];
+          let depth = 0;
+          let start = 0;
+          for (let i = 0; i < shadow.length; i++) {
+            const c = shadow[i];
+            if (c === "(") depth++;
+            else if (c === ")") depth--;
+            else if (c === "," && depth === 0) {
+              out.push(shadow.slice(start, i).trim());
+              start = i + 1;
+            }
           }
+          out.push(shadow.slice(start).trim());
+          return out;
         }
-        out.push(shadow.slice(start).trim());
-        return out;
-      }
-      return ids.map((id) => {
-        const element = document.getElementById(id)!;
-        const edges: string[] = [];
-        const lights: string[] = [];
-        const before = getComputedStyle(element, "::before");
-        // A ::before with no content draws nothing.
-        const drawn = before.content === "none" || before.content === "normal" ? [] : [before];
-        for (const style of [getComputedStyle(element), ...drawn]) {
-          for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
-            const width = parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`));
-            const kind = style.getPropertyValue(`border-${side.toLowerCase()}-style`);
-            if (width > 0 && kind !== "none" && kind !== "hidden")
-              edges.push(style.getPropertyValue(`border-${side.toLowerCase()}-color`));
+        return ids.map((id) => {
+          const element = document.getElementById(id)!;
+          const edges: string[] = [];
+          const lights: string[] = [];
+          // A glass surface's lit top hairline (--glass-edge-top, design/glass-system.md rule 4, "one
+          // edge": the ring plus one lit hairline on top, #48174) is the glass's light, not a second
+          // edge color: resolve it here so the line it draws counts with the lights. Only a popup's:
+          // a lit line on the composer stack's seam is what this file catches.
+          let litTop = "";
+          if (element.matches(".ui-popup") && getComputedStyle(element).getPropertyValue("--glass-edge-top").trim()) {
+            const probe = document.createElement("span");
+            probe.style.color = "var(--glass-edge-top)";
+            element.appendChild(probe);
+            litTop = getComputedStyle(probe).color;
+            probe.remove();
           }
-          for (const layer of layers(style.boxShadow)) {
-            const color = layer.match(/(?:color|rgba?|oklab|oklch|lab|lch)\([^)]*\)/)?.[0] ?? "";
-            const rest = layer.replace(color, "");
-            const lengths = [...rest.matchAll(/(-?[\d.]+)px/g)].map((m) => Number(m[1]));
-            const [x = 0, y = 0, blur = 0, spread = 0] = lengths;
-            if (!rest.includes("inset")) continue;
-            const ring = x === 0 && y === 0 && blur === 0 && spread > 0 && spread <= 1;
-            const line =
-              blur === 0 &&
-              spread === 0 &&
-              ((x === 0 && y !== 0 && Math.abs(y) <= 1) || (y === 0 && x !== 0 && Math.abs(x) <= 1));
-            if (ring || line) edges.push(color);
-            else lights.push(`${x}px ${y}px ${blur}px ${spread}px`);
+          const before = getComputedStyle(element, "::before");
+          // A ::before with no content draws nothing.
+          const drawn = before.content === "none" || before.content === "normal" ? [] : [before];
+          for (const style of [getComputedStyle(element), ...drawn]) {
+            for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
+              const width = parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`));
+              const kind = style.getPropertyValue(`border-${side.toLowerCase()}-style`);
+              if (width > 0 && kind !== "none" && kind !== "hidden")
+                edges.push(style.getPropertyValue(`border-${side.toLowerCase()}-color`));
+            }
+            for (const layer of layers(style.boxShadow)) {
+              const color = layer.match(/(?:color|rgba?|oklab|oklch|lab|lch)\([^)]*\)/)?.[0] ?? "";
+              const rest = layer.replace(color, "");
+              const lengths = [...rest.matchAll(/(-?[\d.]+)px/g)].map((m) => Number(m[1]));
+              const [x = 0, y = 0, blur = 0, spread = 0] = lengths;
+              if (!rest.includes("inset")) continue;
+              const ring = x === 0 && y === 0 && blur === 0 && spread > 0 && spread <= 1;
+              const line =
+                blur === 0 &&
+                spread === 0 &&
+                ((x === 0 && y !== 0 && Math.abs(y) <= 1) || (y === 0 && x !== 0 && Math.abs(x) <= 1));
+              if (line && x === 0 && y > 0 && litTop && color === litTop) lights.push(`lit top ${y}px`);
+              else if (ring || line) edges.push(color);
+              else lights.push(`${x}px ${y}px ${blur}px ${spread}px`);
+            }
           }
-        }
-        return { id, edges, lights };
-      });
-    }, ids);
+          return { id, edges, lights };
+        });
+      }, ids),
+    );
 
   const STACK = ["goal", "goal-card", "tray", "tray-card", "queue", "bare-card", "attachment", "menu"];
+  /** The parts whose outline is the stack's, which the borderless composer drops (#60450). */
+  const OUTLINE = ["goal", "goal-card", "tray", "tray-card", "queue", "bare-card"];
+  const SPECULAR_BAND = "1px 1.5px 1px -1px";
+  const SHEEN = "0px 16px 20px -16px";
+  /** Whether an edge color draws nothing. */
+  const clear = (color: string) => /^rgba\(0, 0, 0, 0\)$|^transparent$|\/ 0\)$/.test(color);
   const windows: { name: string; attributes: Record<string, string> }[] = [
     { name: "an opaque window", attributes: {} },
     { name: "art under Plain glass", attributes: { "data-cmux-see-through": "", "data-glass": "plain" } },
@@ -145,17 +189,19 @@ await requireBrowserLane("composer-one-edge.test.ts", async () => {
 
   for (const colorScheme of ["light", "dark"] as const)
     for (const window of windows)
-      test(`${colorScheme}, ${window.name}: every edge in the stack is one color`, async () => {
-        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme });
+      test(`${colorScheme}, ${window.name}, Increase Contrast: every edge in the stack is one color`, async () => {
+        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme }, "more");
         const resting = oneColor(await edgesOf(page, STACK));
         expect(resting.drift, `resting edge ${resting.color}`).toEqual([]);
 
-        // Focus lifts the whole stack's edge, the banner's too, not the card's alone.
+        // Focus keeps the whole stack on one edge, the banner's too, not the card's alone. Under Increase
+        // Contrast the resting edge is already the full one, so focus keeps it (composerStates.css: a
+        // focus step there would dim it); the default contrast's stack is borderless (#60450, below).
         // A key moved focus: code focus shows no :focus-visible (support/focusByKey.ts).
         await focusByKey(page, "#goal-field");
         const focused = oneColor(await edgesOf(page, ["goal", "goal-card", "attachment"]));
         expect(focused.drift, `focused edge ${focused.color}`).toEqual([]);
-        expect(focused.color, "focus lifts the edge a step").not.toBe(resting.color);
+        expect(focused.color, "Increase Contrast's focus keeps the full edge").toBe(resting.color);
         // The other stacks rest.
         const others = oneColor(await edgesOf(page, ["tray", "tray-card", "queue", "bare-card"]));
         expect(others.drift).toEqual([]);
@@ -164,11 +210,9 @@ await requireBrowserLane("composer-one-edge.test.ts", async () => {
       });
 
   for (const colorScheme of ["light", "dark"] as const)
-    test(`${colorScheme}: under the Goal banner the card gives up its top light to the banner`, async () => {
-      const page = await open(colorScheme, { "data-theme": colorScheme });
+    test(`${colorScheme}, Increase Contrast: under the Goal banner the card gives up its top light to the banner`, async () => {
+      const page = await open(colorScheme, { "data-theme": colorScheme }, "more");
       const [goal, card, bare] = await edgesOf(page, ["goal", "goal-card", "bare-card"]);
-      const SPECULAR_BAND = "1px 1.5px 1px -1px";
-      const SHEEN = "0px 16px 20px -16px";
       expect(bare!.lights, "a bare card is lit from above").toContain(SPECULAR_BAND);
       expect(goal!.lights, "the banner takes the card's light").toContain(SPECULAR_BAND);
       expect(goal!.lights).toContain(SHEEN);
@@ -176,4 +220,34 @@ await requireBrowserLane("composer-one-edge.test.ts", async () => {
       expect(card!.lights).not.toContain(SHEEN);
       await page.close();
     });
+
+  // The borderless chat composer (#60450, Lucas 2026-11-26: "remove the border from the agent chat, and
+  // make it have a shadow instead"): outside Increase Contrast the stack's outline goes, from the card,
+  // the queue, the running tray and the Goal banner, resting and focused, and the card draws no light
+  // rim, only its depth. What draws a border inside the stack (an attachment tile) and the pane's menus
+  // keep the one edge color, and a joined banner keeps the stack's top light.
+  for (const colorScheme of ["light", "dark"] as const)
+    for (const window of windows)
+      test(`${colorScheme}, ${window.name}: the borderless stack draws no outline, and its tiles and menus one edge (#60450)`, async () => {
+        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme });
+        const outlined = (parts: Edges[]) =>
+          parts.flatMap((part) => part.edges.filter((edge) => !clear(edge)).map((edge) => `${part.id}: ${edge}`));
+        expect(outlined(await edgesOf(page, OUTLINE)), "resting outline").toEqual([]);
+        const [attachment, menu] = await edgesOf(page, ["attachment", "menu"]);
+        expect(attachment!.edges.length, "the attachment tile keeps its edge").toBeGreaterThan(0);
+        expect(clear(attachment!.edges[0]!), "the attachment tile's edge draws").toBe(false);
+        expect([...attachment!.edges, ...menu!.edges].filter((edge) => edge !== attachment!.edges[0])).toEqual([]);
+        const [goal, card, bare] = await edgesOf(page, ["goal", "goal-card", "bare-card"]);
+        expect(bare!.lights, "the bare card draws no light rim").not.toContain(SPECULAR_BAND);
+        expect(card!.lights, "no light across the seam").not.toContain(SPECULAR_BAND);
+        // Reduce Transparency draws no glass light at all.
+        if (!("data-reduce-transparency" in window.attributes)) {
+          expect(goal!.lights, "the banner keeps the stack's top light").toContain(SPECULAR_BAND);
+          expect(goal!.lights).toContain(SHEEN);
+        }
+        // Focus draws no outline either: Increase Contrast keeps the focus step.
+        await focusByKey(page, "#goal-field");
+        expect(outlined(await edgesOf(page, OUTLINE)), "focused outline").toEqual([]);
+        await page.close();
+      });
 });

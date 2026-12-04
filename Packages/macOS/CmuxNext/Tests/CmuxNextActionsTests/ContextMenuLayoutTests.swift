@@ -22,6 +22,14 @@ struct ContextMenuLayoutTests {
         }
     }
 
+    /// The rows of the workspace menu `registry` builds with no layout.
+    private func rows(plain registry: ActionRegistry) -> [String] {
+        let saved = registry.contextMenuLayouts[.workspaceRow]
+        registry.contextMenuLayouts[.workspaceRow] = nil
+        defer { registry.contextMenuLayouts[.workspaceRow] = saved }
+        return rows(registry.makeContextMenu(for: .workspaceRow, target: workspace))
+    }
+
     private func allActions(_ menu: NSMenu) -> [String] {
         menu.items.flatMap { item in
             (ActionRegistry.menuRun(of: item).map { [$0.id.rawValue] } ?? []) + (item.submenu.map(allActions) ?? [])
@@ -41,7 +49,8 @@ struct ContextMenuLayoutTests {
 
     private let workspace = ActionTargetRef(kind: .workspace, id: "ws")
     private var generated: [ContextMenuEntry] { ContextMenuCatalog.shared.entries(for: .workspaceRow) }
-    private var move: String { ContextMenuLayout.folderKey(.move) }
+    /// The one-row menu's top-level submenu (Copy ▸; #66977 took Move ▸ out of this menu).
+    private var copy: String { ContextMenuLayout.folderKey(.copy) }
 
     /// A row the built menu shows directly in More.
     private var rowInMore: String {
@@ -88,30 +97,30 @@ struct ContextMenuLayoutTests {
         let promoted = rowInMore
         var items = removing(promoted, from: ContextMenuLayout.generated(generated).items)
         items.insert(.item(promoted), at: 0)
-        // Rename goes into Move ▸, first.
-        items = inserting(.item("renameWorkspace"), into: move, in: removing("renameWorkspace", from: items))
-        registry.contextMenuLayouts[.workspaceRow] = ContextMenuLayout(items: items, hidden: ["workspace.duplicate"])
+        // Rename goes into Copy ▸, first.
+        items = inserting(.item("renameWorkspace"), into: copy, in: removing("renameWorkspace", from: items))
+        registry.contextMenuLayouts[.workspaceRow] = ContextMenuLayout(items: items, hidden: ["workspace.setIcon"])
         let menu = registry.makeContextMenu(for: .workspaceRow, target: workspace)
         #expect(rows(menu).first == promoted)
         #expect(allActions(menu).filter { $0 == promoted }.count == 1)
-        let moveMenu = try #require(submenu(MenuFolder.move.title, in: menu))
-        #expect(moveMenu.items.first.flatMap(ActionRegistry.menuRun(of:))?.id == "renameWorkspace")
+        let copyMenu = try #require(submenu(MenuFolder.copy.title, in: menu))
+        #expect(copyMenu.items.first.flatMap(ActionRegistry.menuRun(of:))?.id == "renameWorkspace")
         #expect(!rows(menu).contains("renameWorkspace"))
-        #expect(!allActions(menu).contains("workspace.duplicate"))
+        #expect(!allActions(menu).contains("workspace.setIcon"))
     }
 
     @Test func aSubmenuMovesIntoAnotherWithItsRows() throws {
-        // Move ▸ goes inside More ▸, at its top.
+        // Copy ▸ goes inside More ▸, at its top.
         let base = ContextMenuLayout.generated(generated).items
-        let moveNode = try #require(base.first { $0.key == move })
-        let items = inserting(moveNode, into: ContextMenuLayout.moreKey, in: removing(move, from: base))
+        let copyNode = try #require(base.first { $0.key == copy })
+        let items = inserting(copyNode, into: ContextMenuLayout.moreKey, in: removing(copy, from: base))
         let registry = registry()
         registry.contextMenuLayouts[.workspaceRow] = ContextMenuLayout(items: items)
         let menu = registry.makeContextMenu(for: .workspaceRow, target: workspace)
-        #expect(!rows(menu).contains(move))
+        #expect(!rows(menu).contains(copy))
         let more = try #require(submenu(MenuFolder.more.title, in: menu))
-        let nested = try #require(submenu(MenuFolder.move.title, in: more))
-        #expect(nested.items.compactMap(ActionRegistry.menuRun(of:)).map(\.id).contains("palette.moveWorkspaceToTop"))
+        let nested = try #require(submenu(MenuFolder.copy.title, in: more))
+        #expect(nested.items.compactMap(ActionRegistry.menuRun(of:)).map(\.id).contains("palette.copyWorkspaceLink"))
     }
 
     @Test func thePersonsOwnSubmenuHoldsAnyRowsAtAnyDepth() throws {
@@ -132,15 +141,15 @@ struct ContextMenuLayoutTests {
     }
 
     @Test func aRowTheAppAddsLaterShowsInItsSubmenuWhereverThatSubmenuWent() throws {
-        // Saved before Move to Top existed, with Move ▸ moved into More ▸.
+        // Saved before Copy Workspace Link existed, with Copy ▸ moved into More ▸.
         let base = ContextMenuLayout.generated(generated).items
-        let moveRows = try #require(folder(move, in: base))
-        let oldMove: Node = .folder(key: move, title: nil, items: moveRows.filter { $0.key != "palette.moveWorkspaceToTop" })
-        let saved = ContextMenuLayout(items: inserting(oldMove, into: ContextMenuLayout.moreKey, in: removing(move, from: base)))
+        let copyRows = try #require(folder(copy, in: base))
+        let oldCopy: Node = .folder(key: copy, title: nil, items: copyRows.filter { $0.key != "palette.copyWorkspaceLink" })
+        let saved = ContextMenuLayout(items: inserting(oldCopy, into: ContextMenuLayout.moreKey, in: removing(copy, from: base)))
         let normalized = saved.normalized(against: generated)
-        let moved = folder(ContextMenuLayout.moreKey, in: normalized.items).flatMap { folder(move, in: $0) }
-        #expect(moved?.first?.key == "palette.moveWorkspaceToTop", "the new row is first in Move ▸, as the app puts it")
-        #expect(!normalized.items.contains { $0.key == move }, "Move ▸ stays inside More ▸")
+        let moved = folder(ContextMenuLayout.moreKey, in: normalized.items).flatMap { folder(copy, in: $0) }
+        #expect(moved?.first?.key == "palette.copyWorkspaceLink", "the new row is first in Copy ▸, as the app puts it")
+        #expect(!normalized.items.contains { $0.key == copy }, "Copy ▸ stays inside More ▸")
         // A row the app no longer places, or a submenu it no longer makes, is dropped; a gone
         // submenu's rows stay where it was.
         var stale = ContextMenuLayout.generated(generated)
@@ -151,11 +160,12 @@ struct ContextMenuLayoutTests {
     @Test func aHiddenSubmenuTakesItsRowsWithIt() {
         let registry = registry()
         var layout = ContextMenuLayout.generated(generated)
-        layout.hidden = [move]
+        layout.hidden = [copy]
         registry.contextMenuLayouts[.workspaceRow] = layout
         let menu = registry.makeContextMenu(for: .workspaceRow, target: workspace)
-        #expect(!rows(menu).contains(move))
-        #expect(!allActions(menu).contains("palette.moveWorkspaceToTop"))
+        #expect(rows(plain: registry).contains(copy), "the generated menu has Copy ▸ to hide")
+        #expect(!rows(menu).contains(copy))
+        #expect(!allActions(menu).contains("palette.copyWorkspaceLink"))
     }
 
     @Test func aNewRowStaysInItsGeneratedSection() {

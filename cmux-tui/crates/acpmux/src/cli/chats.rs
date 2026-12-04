@@ -76,6 +76,18 @@ pub enum ChatsCmd {
         #[arg(long = "cwd-map", value_name = "FROM=TO")]
         cwd_map: Vec<String>,
     },
+    /// Export one or more chats, or every chat on this device, as one portable JSON bundle.
+    Export {
+        /// `<harness>:<session id>` keys from `chats list`; repeat for a selection.
+        #[arg(value_name = "KEY")]
+        keys: Vec<String>,
+        /// Export every chat on this device, including live acpmux sessions.
+        #[arg(long)]
+        all: bool,
+        /// Write the result to this file instead of stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// The folders the index reads, and the folders it refuses with the reason.
     Roots,
     /// Bring back every part of a chat that Compress Long Chats compressed, as plain files.
@@ -242,7 +254,7 @@ pub(crate) async fn run(cmd: ChatsCmd, json_out: bool) -> Result<()> {
                 query.as_deref(),
                 limit,
             );
-            let page = client.request("_acpmux/chats", params).await?;
+            let page = ready_page(&client, "_acpmux/chats", params).await?;
             if json_out {
                 print_json(&page);
             } else {
@@ -311,6 +323,27 @@ pub(crate) async fn run(cmd: ChatsCmd, json_out: bool) -> Result<()> {
                 }
             }
         }
+        ChatsCmd::Export { keys, all, output } => {
+            if !all && keys.is_empty() {
+                return Err(AppError::usage("provide at least one KEY or --all").into());
+            }
+            let params = json!({"keys": keys, "all": all});
+            let result = client.request("_acpmux/chat_export", params).await?;
+            let text = result.get("content").and_then(Value::as_str).unwrap_or("{}").to_owned();
+            if let Some(path) = output {
+                std::fs::write(&path, text)?;
+                if json_out {
+                    print_json(&json!({"path": path, "chatCount": result.get("chatCount")}));
+                } else {
+                    println!("{}", path.display());
+                }
+            } else if json_out {
+                print_json(&result);
+            } else {
+                print!("{text}");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -355,6 +388,40 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// How long `chats list` and `chats search` wait for the chat index to finish its scan.
+const INDEX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The answer to `m` once the chat index finished scanning (`ready`), asked again while it
+/// scans, up to [`INDEX_WAIT`]; past it, the last (partial) answer. A person never runs the
+/// command again just because the daemon had only now started.
+async fn ready_page(client: &Client, m: &str, params: Value) -> Result<Value> {
+    use cmux_tui_util::retry::{Attempt, Patience};
+    let answer = Patience::new("the chat index to finish scanning", INDEX_WAIT)
+        .spaced(std::time::Duration::from_millis(200), std::time::Duration::from_secs(2))
+        .run_async(
+            || Err(anyhow::anyhow!("{m}: the chat index did not answer in time")),
+            move || {
+                let params = params.clone();
+                async move {
+                    let page =
+                        client.request(m, params).await.map_err(|e| Attempt::Fail(Err(e)))?;
+                    if scanning(&page) { Err(Attempt::Retry(Ok(page))) } else { Ok(page) }
+                }
+            },
+        )
+        .await;
+    match answer {
+        Ok(page) | Err(Ok(page)) => Ok(page),
+        Err(Err(e)) => Err(e),
+    }
+}
+
+/// Whether `page` came from a chat index still scanning (and chats are on).
+fn scanning(page: &Value) -> bool {
+    page.get("ready").and_then(Value::as_bool) == Some(false)
+        && page.get("enabled").and_then(Value::as_bool) != Some(false)
+}
+
 /// The `list` table: key, harness, age, title, folder; one chat per line.
 pub fn list_text(page: &Value, now_ms: i64) -> String {
     let chats = page.get("chats").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -364,7 +431,7 @@ pub fn list_text(page: &Value, now_ms: i64) -> String {
         return out;
     }
     if page.get("ready").and_then(Value::as_bool) == Some(false) {
-        out.push_str("the chat index is still scanning; try again in a moment\n");
+        out.push_str("the chat index is still scanning: chats it has not reached are not listed\n");
     }
     if chats.is_empty() {
         out.push_str("no chats\n");
@@ -408,7 +475,7 @@ async fn search_all(client: &Client, mut params: Value, limit: usize) -> Result<
     let (mut unreadable, mut scanned) = (0_u64, 0_u64);
     loop {
         params.set("limit", json!(limit.saturating_sub(hits.len())));
-        let mut page = client.request("_acpmux/chats_search", params.clone()).await?;
+        let mut page = ready_page(client, "_acpmux/chats_search", params.clone()).await?;
         let next = page.get("nextCursor").and_then(Value::as_str).map(str::to_owned);
         if let Some(Value::Array(found)) = page.get_mut("hits").map(Value::take) {
             hits.extend(found);
@@ -442,7 +509,7 @@ pub fn search_text(found: &Value) -> String {
         return out;
     }
     if found.get("ready").and_then(Value::as_bool) == Some(false) {
-        out.push_str("the chat index is still scanning; try again in a moment\n");
+        out.push_str("the chat index is still scanning: no chat was searched yet\n");
         return out;
     }
     let hits = found.get("hits").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -553,6 +620,6 @@ fn outcome_text(outcome: &OpenOutcome) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "chats_tests.rs"]
 mod tests;

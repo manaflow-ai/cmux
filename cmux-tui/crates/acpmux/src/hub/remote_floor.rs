@@ -94,9 +94,22 @@ pub(crate) struct FloorState {
     /// in the sandbox (it started before the sandbox existed): Web control
     /// ends until the agent exits (`remote_sandbox.rs`).
     pub(super) unsandboxed: AtomicBool,
+    /// Its agent runs on a host an earlier daemon started, adopted when this one came up
+    /// (`hold_adopted_turn`): what its model said before is in no counter here, so
+    /// `last_model_at` 0 does not mean it never answered (`turn_retry.rs`). Cleared when this
+    /// daemon starts a host for it (`new_host_here`).
+    pub(super) adopted_host: AtomicBool,
 }
 
 impl FloorState {
+    /// A host this daemon started runs the session's agent: a host this build could not speak
+    /// to no longer counts (`unjudged_host`, #26337), and its agent is seen from its start
+    /// (`adopted_host`).
+    pub(super) fn new_host_here(&self) {
+        self.unjudged_host.store(false, Ordering::SeqCst);
+        self.adopted_host.store(false, Ordering::SeqCst);
+    }
+
     /// Who drove the last turn: whether it was a Web turn and, for one, the one paired device
     /// that sent every Web prompt and steer in it (`TurnInfo::device`). The device goes with the
     /// mark, so a Local turn or another client's never leaves an earlier phone's behind.
@@ -168,7 +181,11 @@ impl Hub {
     pub(super) fn floor_refusal_text(&self, session: &Session, reason: &str) -> String {
         let device = Self::floor_device(session);
         let own_phone = device.as_deref().is_some_and(|d| self.pairing.own_phone(d));
+        let cloud_mobile_owner = device.as_deref() == Some(crate::pairing::CLOUD_MOBILE_OWNER);
         match reason {
+            "remote.mode_not_asking" if cloud_mobile_owner => format!(
+                "{reason}: this chat runs in a mode that does not ask, and a chat from your phone runs only in a mode that asks. Set default or plan, or prompt it from the Mac."
+            ),
             "remote.mode_not_asking" if own_phone => format!(
                 "{reason}: this chat runs in a mode that does not ask, and Full access is off for this phone. Turn on Full access for it on the Mac (Settings > Mobile > Phones), or set an asking mode."
             ),
@@ -254,7 +271,7 @@ impl Hub {
             if s.turn().map(|t| t.turn_id) != Some(turn.turn_id) {
                 return;
             }
-            if let (Some(c), Some(sid)) = (child, s.meta().agent_session_id) {
+            if let (Some(c), Some(sid)) = (child, s.read_meta(|m| m.agent_session_id.clone())) {
                 let _ = c.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
             }
             drop(input_handoff);

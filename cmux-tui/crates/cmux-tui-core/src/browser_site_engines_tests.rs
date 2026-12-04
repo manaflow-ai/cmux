@@ -24,10 +24,21 @@ fn the_shared_cases_match_the_app() {
     }
 }
 
+/// A learned WebKit site opens in WebKit for an agent's tab too, under the rules the person set:
+/// a host a rule sends to Chromium stays there, and the configured rules still answer.
 #[test]
-fn the_schema_default_is_the_shared_default_list() {
-    let row = cmux_config::schema::Schema::embedded()
-        .row(SITE_ENGINES_SETTING)
-        .expect("browser.siteEngines is in the schema");
-    assert_eq!(row.default.as_ref(), Some(&fixture()["defaults"]));
+fn learned_webkit_sites_merge_under_the_rules() {
+    let rules: Map<String, Value> = serde_json::from_value(serde_json::json!({
+        "example.com": "chromium",
+        "spotify.com": "webkit",
+    }))
+    .unwrap();
+    let learned = ["tidal.com", "Listen.Example.com", "spotify.com", "", "a.b/path"];
+    let merged = with_learned(&rules, &learned);
+    assert_eq!(site_engine(&merged, "https://listen.tidal.com/album/1"), Some("webkit"));
+    assert_eq!(site_engine(&merged, "https://listen.example.com/"), Some("cef"));
+    assert_eq!(site_engine(&merged, "https://open.spotify.com/"), Some("webkit"));
+    assert_eq!(site_engine(&merged, "https://www.youtube.com/watch?v=1"), None);
+    assert!(!merged.contains_key("a.b/path"));
+    assert_eq!(merged.len(), 3);
 }

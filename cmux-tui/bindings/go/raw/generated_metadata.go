@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "6ca9835c2b5e897aea083c0a9ef5399cfceec848d825d37fd4bc0d69db6cfd89"
+	SDKIRSHA256        = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580"
 )
 
 type Authority string
@@ -197,7 +197,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"get-size-state":                     {Name: "get-size-state", GoMethod: "GetSizeState", Authority: AuthorityControl, Since: 12, Capability: "shared-sizing-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"history-search":                     {Name: "history-search", GoMethod: "HistorySearch", Authority: AuthorityLocalAdmin, Since: 12, Capability: "history-search-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"home-inbox":                         {Name: "home-inbox", GoMethod: "HomeInbox", Authority: AuthorityLocalAdmin, Since: 12, Capability: "home-inbox-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"identify":                           {Name: "identify", GoMethod: "Identify", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"machine_metadata": 12, "revisions": 12}, FieldCapabilities: map[string]string{"machine_metadata": "machine-identity-v1"}},
+	"identify":                           {Name: "identify", GoMethod: "Identify", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"machine_metadata": 12, "restore_progress": 12, "revisions": 12}, FieldCapabilities: map[string]string{"machine_metadata": "machine-identity-v1"}},
 	"ids":                                {Name: "ids", GoMethod: "IDs", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"import-bookmarks":                   {Name: "import-bookmarks", GoMethod: "ImportBookmarks", Authority: AuthorityControl, Since: 12, Capability: "bookmarks-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"import-session-organization":        {Name: "import-session-organization", GoMethod: "ImportSessionOrganization", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -214,6 +214,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-terminals":                     {Name: "list-terminals", GoMethod: "ListTerminals", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspace-groups":              {Name: "list-workspace-groups", GoMethod: "ListWorkspaceGroups", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1"}},
+	"live-auto":                          {Name: "live-auto", GoMethod: "LiveAuto", Authority: AuthorityLocalAdmin, Since: 12, Capability: "live-auto-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-listening-tcp":              {Name: "machine-listening-tcp", GoMethod: "MachineListeningTcp", Authority: AuthorityControl, Since: 12, Capability: "machine-listening-tcp-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-usage":                      {Name: "machine-usage", GoMethod: "MachineUsage", Authority: AuthorityControl, Since: 12, Capability: "machine-usage-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"mark-workspaces-provider-managed":   {Name: "mark-workspaces-provider-managed", GoMethod: "MarkWorkspacesProviderManaged", Authority: AuthorityProviderAuthority, Since: 9, Capability: "provider-managed-workspace-authority-v2", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -251,6 +252,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"new-workspace":                      {Name: "new-workspace", GoMethod: "NewWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"note-size-activity":                 {Name: "note-size-activity", GoMethod: "NoteSizeActivity", Authority: AuthorityControl, Since: 12, Capability: "shared-sizing-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"notify":                             {Name: "notify", GoMethod: "Notify", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"source": 12}, FieldCapabilities: map[string]string{"source": "notification-source-v1"}},
+	"offer-link-to-phone":                {Name: "offer-link-to-phone", GoMethod: "OfferLinkToPhone", Authority: AuthorityLocalAdmin, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"page-credential":                    {Name: "page-credential", GoMethod: "PageCredential", Authority: AuthorityLocalAdmin, Since: 12, Capability: "page-credential-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"pairing-response":                   {Name: "pairing-response", GoMethod: "PairingResponse", Authority: AuthorityLocalAdmin, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"pane-neighbor":                      {Name: "pane-neighbor", GoMethod: "PaneNeighbor", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -260,6 +262,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"ping":                               {Name: "ping", GoMethod: "Ping", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-census":                     {Name: "process-census", GoMethod: "ProcessCensus", Authority: AuthorityLocalAdmin, Since: 12, Capability: "process-census-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-info":                       {Name: "process-info", GoMethod: "ProcessInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"program-resume-records":             {Name: "program-resume-records", GoMethod: "ProgramResumeRecords", Authority: AuthorityControl, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-blob":                           {Name: "put-blob", GoMethod: "PutBlob", Authority: AuthorityControl, Since: 12, Capability: "icon-assets-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-frontend-projection":            {Name: "put-frontend-projection", GoMethod: "PutFrontendProjection", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-session":                        {Name: "put-session", GoMethod: "PutSession", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -267,6 +270,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"read-screen":                        {Name: "read-screen", GoMethod: "ReadScreen", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"read-scrollback":                    {Name: "read-scrollback", GoMethod: "ReadScrollback", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"reattach-view":                      {Name: "reattach-view", GoMethod: "ReattachView", Authority: AuthorityControl, Since: 12, Capability: "sizing-view-detach-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"record-notification-delivery":       {Name: "record-notification-delivery", GoMethod: "RecordNotificationDelivery", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"register-browser-provider":          {Name: "register-browser-provider", GoMethod: "RegisterBrowserProvider", Authority: AuthorityLocalAdmin, Since: 10, Capability: "browser-provider-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"hosting": "browser-provider-native-hosting-v1"}},
 	"release-attached-view-size":         {Name: "release-attached-view-size", GoMethod: "ReleaseAttachedViewSize", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-lease-v1", Stream: "", FieldSince: map[string]uint32{"view": 12}, FieldCapabilities: map[string]string{"view": "shared-sizing-v1"}},
 	"release-surface-size":               {Name: "release-surface-size", GoMethod: "ReleaseSurfaceSize", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -301,7 +305,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"select-workspace":                   {Name: "select-workspace", GoMethod: "SelectWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"send":                               {Name: "send", GoMethod: "Send", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"paste": 7}, FieldCapabilities: map[string]string{"expect_agent": "send-expect-agent-v1", "expect_foreground": "send-expect-foreground-v1", "key": "send-key-v1", "submit": "send-expect-agent-v1", "terminal_id": "terminal-input-while-creating-v1"}},
 	"send-key":                           {Name: "send-key", GoMethod: "SendKey", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"server-stats":                       {Name: "server-stats", GoMethod: "ServerStats", Authority: AuthorityLocalAdmin, Since: 12, Capability: "server-stats-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"server-stats":                       {Name: "server-stats", GoMethod: "ServerStats", Authority: AuthorityLocalAdmin, Since: 12, Capability: "server-stats-v1", Stream: "", FieldSince: map[string]uint32{"restore_progress": 12}, FieldCapabilities: nil},
 	"set-attach-visibility":              {Name: "set-attach-visibility", GoMethod: "SetAttachVisibility", Authority: AuthorityFrontend, Since: 12, Capability: "attach-visibility-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-cell-pixels":                    {Name: "set-cell-pixels", GoMethod: "SetCellPixels", Authority: AuthorityFrontend, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-client-info":                    {Name: "set-client-info", GoMethod: "SetClientInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"api_revision": 12, "api_version": 12, "device_id": 12, "device_kind": 12, "device_name": 12, "display_name": 12, "install": 12, "remote": 12, "user_id": 12, "version": 12}, FieldCapabilities: map[string]string{"device_id": "shared-sizing-v1", "device_kind": "shared-sizing-v1", "device_name": "shared-sizing-v1", "display_name": "shared-sizing-v1", "remote": "host-size-policy-v1", "user_id": "shared-sizing-v1"}},
@@ -372,6 +376,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"url-open-claim":                     {Name: "url-open-claim", GoMethod: "URLOpenClaim", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"url-open-result":                    {Name: "url-open-result", GoMethod: "URLOpenResult", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"url-open-subscribe":                 {Name: "url-open-subscribe", GoMethod: "URLOpenSubscribe", Authority: AuthorityFrontend, Since: 12, Capability: "", Stream: "subscribe", FieldSince: nil, FieldCapabilities: nil},
+	"vault-env":                          {Name: "vault-env", GoMethod: "VaultEnv", Authority: AuthorityLocalAdmin, Since: 12, Capability: "vault-env-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"vt-state":                           {Name: "vt-state", GoMethod: "VTState", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"wait-for":                           {Name: "wait-for", GoMethod: "WaitFor", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"ws-listen":                          {Name: "ws-listen", GoMethod: "WSListen", Authority: AuthorityLocalAdmin, Since: 12, Capability: "ws-listen-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -395,6 +400,7 @@ var eventMetadata = map[string]EventMetadata{
 	"client-attached":                   {Name: "client-attached", Since: 6, Capability: "", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"client-changed":                    {Name: "client-changed", Since: 6, Capability: "", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"client-detached":                   {Name: "client-detached", Since: 6, Capability: "", Streams: []string{"subscribe"}, Emission: "emitted"},
+	"client-disconnected-by":            {Name: "client-disconnected-by", Since: 12, Capability: "", Streams: []string{"control"}, Emission: "emitted"},
 	"client-list-invalidated":           {Name: "client-list-invalidated", Since: 9, Capability: "", Streams: []string{"subscribe"}, Emission: "serialized-never-emitted"},
 	"cloud-conversation-changed":        {Name: "cloud-conversation-changed", Since: 12, Capability: "cloud-conversations-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"cloud-conversation-live":           {Name: "cloud-conversation-live", Since: 12, Capability: "cloud-chief-live-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
@@ -440,6 +446,7 @@ var eventMetadata = map[string]EventMetadata{
 	"pane-closed":                       {Name: "pane-closed", Since: 7, Capability: "", Streams: []string{"subscribe-deltas"}, Emission: "emitted"},
 	"participant-avatar-changed":        {Name: "participant-avatar-changed", Since: 12, Capability: "participant-avatars-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"personal-changed":                  {Name: "personal-changed", Since: 12, Capability: "profiles-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
+	"phone-open-link":                   {Name: "phone-open-link", Since: 12, Capability: "", Streams: []string{"control"}, Emission: "emitted"},
 	"program-status-changed":            {Name: "program-status-changed", Since: 12, Capability: "", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"render-delta":                      {Name: "render-delta", Since: 7, Capability: "", Streams: []string{"attach-render"}, Emission: "emitted"},
 	"render-state":                      {Name: "render-state", Since: 7, Capability: "", Streams: []string{"attach-render"}, Emission: "emitted"},
@@ -524,7 +531,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 314)
+	result := make([]CommandMetadata, 0, 319)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -677,6 +684,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["list-terminals"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["list-workspace-groups"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["list-workspaces"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["live-auto"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["machine-listening-tcp"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["machine-usage"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["mark-workspaces-provider-managed"]))
@@ -714,6 +722,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["new-workspace"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["note-size-activity"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["notify"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["offer-link-to-phone"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["page-credential"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["pairing-response"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["pane-neighbor"]))
@@ -723,6 +732,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["ping"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-census"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-info"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["program-resume-records"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-blob"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-frontend-projection"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-session"]))
@@ -730,6 +740,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["read-screen"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["read-scrollback"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["reattach-view"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["record-notification-delivery"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["register-browser-provider"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["release-attached-view-size"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["release-surface-size"]))
@@ -835,6 +846,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-claim"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-result"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["url-open-subscribe"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["vault-env"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["vt-state"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["wait-for"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["ws-listen"]))
@@ -843,7 +855,7 @@ func AllCommandMetadata() []CommandMetadata {
 }
 
 func AllEventMetadata() []EventMetadata {
-	result := make([]EventMetadata, 0, 100)
+	result := make([]EventMetadata, 0, 102)
 	var metadata EventMetadata
 	metadata = eventMetadata["activity-changed"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
@@ -891,6 +903,9 @@ func AllEventMetadata() []EventMetadata {
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["client-detached"]
+	metadata.Streams = append([]string(nil), metadata.Streams...)
+	result = append(result, metadata)
+	metadata = eventMetadata["client-disconnected-by"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["client-list-invalidated"]
@@ -1026,6 +1041,9 @@ func AllEventMetadata() []EventMetadata {
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["personal-changed"]
+	metadata.Streams = append([]string(nil), metadata.Streams...)
+	result = append(result, metadata)
+	metadata = eventMetadata["phone-open-link"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["program-status-changed"]

@@ -374,6 +374,72 @@
       return;
     fn(json ? JSON.parse(json) : null);
   }
+  function streamWith(name, params, onItem, options, invocationGesture) {
+    if (state.knownOps && !state.knownOps.has(name)) {
+      return Promise.reject(new CmuxError("operation.unsupported", `${name} is not an operation of this cmux version`, { op: name }));
+    }
+    if (state.allowedOps && !state.allowedOps.has(name)) {
+      return Promise.reject(new CmuxError("scope.missing", `this app cannot call ${name}`, { op: name }));
+    }
+    const host = native();
+    if (!host.openStream)
+      return Promise.reject(new CmuxError("operation.unsupported", "this cmux cannot open streams for apps", { op: name }));
+    const { signal, ...rest } = options ?? {};
+    const gesture = invocationGesture ?? (typeof rest.gesture === "string" ? rest.gesture : undefined) ?? state.gesture ?? undefined;
+    delete rest.gesture;
+    if (gesture)
+      rest.gesture = gesture;
+    if (signal?.aborted)
+      return Promise.reject(aborted());
+    let settle = () => {};
+    const ended = new Promise((resolve) => settle = resolve);
+    let open = true;
+    const finish = (end) => {
+      if (!open)
+        return;
+      open = false;
+      state.subscriptions.delete(subId);
+      signal?.removeEventListener("abort", onAbort);
+      settle(end);
+    };
+    const cbId = state.nextCallback++;
+    const subId = host.openStream(name, JSON.stringify(params ?? {}), JSON.stringify(rest), cbId);
+    state.subscriptions.set(subId, (body) => {
+      const b = body ?? {};
+      if ("item" in b)
+        onItem(b.item);
+      else if (b.end)
+        finish(b.end);
+    });
+    const close = () => {
+      if (!open)
+        return;
+      finish({ reason: "canceled" });
+      state.native?.unsubscribe(subId);
+    };
+    let rejectOpen = () => {};
+    function onAbort() {
+      close();
+      if (state.pending.delete(cbId))
+        rejectOpen(aborted());
+    }
+    onCleanup(close);
+    return new Promise((resolve, reject) => {
+      rejectOpen = reject;
+      state.pending.set(cbId, {
+        resolve: (r) => resolve({ value: r.value, ended, close }),
+        reject: (e) => {
+          if (!open)
+            return resolve({ value: undefined, ended, close });
+          const error = e instanceof CmuxError ? { code: e.code, message: e.message } : { code: "operation.failed", message: String(e) };
+          finish({ reason: "error", error });
+          state.native?.unsubscribe(subId);
+          reject(e);
+        }
+      });
+      signal?.addEventListener("abort", onAbort);
+    });
+  }
   function live(op, params = {}, options = {}) {
     const name = typeof op === "string" ? op : op.opName;
     const family = name.slice(0, name.lastIndexOf("."));
@@ -439,6 +505,62 @@
     hover: "hover",
     selected: "selected"
   });
+  var kept = {
+    seed: {},
+    values: Object.create(null),
+    signals: new Map,
+    dirty: false
+  };
+  function seedKeptState(values) {
+    const seed = values && typeof values === "object" && !Array.isArray(values) ? values : {};
+    kept.seed = { ...seed };
+    kept.values = { ...kept.values, ...seed };
+    let restored = false;
+    for (const [name, entry] of kept.signals) {
+      if (Object.prototype.hasOwnProperty.call(seed, name)) {
+        entry.set(seed[name]);
+        restored = true;
+      }
+    }
+    if (restored)
+      kept.dirty = true;
+  }
+  onAfterFlush(() => {
+    if (!kept.dirty)
+      return;
+    kept.dirty = false;
+    const keep = state.native?.keepState;
+    if (!keep)
+      return;
+    let json;
+    try {
+      json = JSON.stringify(kept.values);
+    } catch (e) {
+      log("warn", `cmux.state: the values are not JSON (${e instanceof Error ? e.message : String(e)}); not kept`);
+      return;
+    }
+    keep.call(state.native, json);
+  });
+  function keptState(key, initial) {
+    const name = String(key);
+    const have = kept.signals.get(name);
+    if (have)
+      return have.pair;
+    const start = Object.prototype.hasOwnProperty.call(kept.seed, name) ? kept.seed[name] : initial;
+    const [read, write] = signal(start);
+    const keep = (next) => {
+      write(next);
+      const value = read.peek();
+      if (Object.prototype.hasOwnProperty.call(kept.values, name) && Object.is(kept.values[name], value))
+        return;
+      Object.defineProperty(kept.values, name, { value, writable: true, enumerable: true, configurable: true });
+      kept.dirty = true;
+      batch(() => {});
+    };
+    const pair = [read, keep];
+    kept.signals.set(name, { pair, set: write });
+    return pair;
+  }
   var sharedMembers = {};
   function createCmux(gesture) {
     const g = (name, params, options) => callWith(name, params ?? {}, options, gesture());
@@ -449,7 +571,7 @@
       return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: r.headers ?? {}, text: () => body, json: () => JSON.parse(body) };
     };
     const opFunction = (name) => {
-      const fn = (params, options) => c(name, params, options);
+      const fn = (params, second, third) => typeof second === "function" ? streamWith(name, params ?? {}, second, third, gesture()) : c(name, params, second);
       return Object.assign(fn, { opName: name, raw: (params, options) => g(name, params, options) });
     };
     const familyProxy = (prefix) => new Proxy(Object.create(null), {
@@ -471,6 +593,7 @@
     const builtins = {
       call: c,
       callRaw: g,
+      stream: (name, params, onItem, options) => streamWith(name, params ?? {}, onItem, options, gesture()),
       live,
       log: (...parts) => log("info", ...parts),
       CmuxError,
@@ -488,6 +611,7 @@
       }),
       timer: { after: (ms, fn) => setTimer(ms, false, fn), every: (ms, fn) => setTimer(ms, true, fn), clear: clearTimer },
       time: { zone: timeZone },
+      state: keptState,
       app: {
         get id() {
           return state.app.id;
@@ -786,6 +910,9 @@
     onTap(fn) {
       this.handlers.tap = fn;
       return this;
+    }
+    opens(target) {
+      return this.set("opens", target);
     }
     contextMenu(items) {
       this.menu = items;
@@ -3281,6 +3408,7 @@
       state.locale = init.locale ?? "en";
       state.strings = init.strings ?? {};
       setPaletteScopes(init.paletteScopes);
+      seedKeptState(init.state);
       state.settings[1](init.settings ?? {});
       return "";
     }, "init failed");

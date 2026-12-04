@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cmux_remote_protocol::REMOTE_PROTOCOL_VERSION;
+use cmux_remote_protocol::{ProtocolRange, REMOTE_PROTOCOL_VERSION};
 use flate2::Compression;
 use flate2::read::GzEncoder;
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,10 @@ impl SshBootstrapConfig {
     }
 }
 
+/// `remote-probe` capability: this daemon negotiates each link's CMXR version from the client's
+/// prelude range and frames at it, so any overlap of ranges links.
+pub const REMOTE_NEGOTIATED_FRAMES_CAPABILITY: &str = "remote-negotiated-frames";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteProbe {
     pub app: String,
@@ -146,6 +150,10 @@ pub struct RemoteProbe {
     #[serde(default)]
     pub build_identity: Option<String>,
     pub remote_protocol: u8,
+    /// The oldest CMXR version the remote decodes. Absent in builds before the probe named a
+    /// floor: those decode exactly `remote_protocol`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_protocol_min: Option<u8>,
     pub os: String,
     pub arch: String,
     /// Absent in builds before `remote-probe` advertised capabilities.
@@ -637,7 +645,16 @@ impl SshBootstrapper {
         if probe.app != "cmux-tui" {
             return Err(Incompatibility::WrongApp { app: probe.app.clone() });
         }
-        if probe.remote_protocol != REMOTE_PROTOCOL_VERSION {
+        // Graceful skew: a remote of another protocol version still links. One that negotiates
+        // the link's version (hq RFD 0224) links on any overlap; an older one frames at its
+        // newest, so each side must decode the other's newest.
+        let remote = ProtocolRange::of_peer(probe.remote_protocol, probe.remote_protocol_min);
+        let links = if probe.capabilities.iter().any(|c| c == REMOTE_NEGOTIATED_FRAMES_CAPABILITY) {
+            ProtocolRange::ours().common(remote).is_some()
+        } else {
+            ProtocolRange::ours().frames_interoperate(remote)
+        };
+        if !links {
             return Err(Incompatibility::RemoteProtocol {
                 remote: probe.remote_protocol,
                 local: REMOTE_PROTOCOL_VERSION,

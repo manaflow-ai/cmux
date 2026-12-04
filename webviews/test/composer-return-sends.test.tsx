@@ -10,17 +10,20 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import {
-  cmuxCommandRefusal,
-  type CmuxCommand,
-  type CmuxCommandResult,
-  mergedCommands,
-} from "../src/agent-session/acpmux/cmuxCommands";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
+  () => import("../src/agent-session/acpmux/cmuxCommands"),
+);
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+// These tests read a pending attachment's chip at its place in the text: the inline view. The strip
+// view (the default since #55723) draws no chip in the text's hidden nodes since #65738.
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -92,6 +95,7 @@ beforeAll(() => {
     },
   });
   host = window.document.getElementById("root")!;
+  setComposerSettings({ attachmentView: "inline" });
 });
 
 afterEach(() => {
@@ -102,6 +106,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -283,7 +288,6 @@ test("Return in the outcome field leaves multiline and IME input to the textarea
 const refuseCommand = (command: CmuxCommand, args?: string) => {
   const reason = cmuxCommandRefusal(command, args, {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,
@@ -300,7 +304,8 @@ test("a refused cmux-owned command keeps its draft and shows the inline reason",
   await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect(sent).toEqual([]);
   expect(field.textContent).toContain("/fork");
-  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Fork is unavailable");
+  // /fork is /side by another name (cmux#65863): it refuses with /side's reason.
+  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Use /side in a chat on this Mac");
 });
 
 test("a cmux-owned command with an invalid target keeps its draft and explains the refusal", async () => {
@@ -749,14 +754,16 @@ test("Return with the command menu closed sends the typed /word", async () => {
 // mark the row chosen, else Return sent the half-typed prompt.
 test("Return picks the $ row the arrows chose instead of sending the half-typed prompt", async () => {
   const commands = [
-    { name: "browser-use", insert: "@browser-use ", description: "Browser use", source: "extension" as const },
+    // A skill: since #65999 the `/` and `$` menus list no tool rows (those come after `@`).
+    { name: "browser-notes", description: "Browser notes", source: "skill" as const },
   ];
   const { field, sent } = await composer(chat({ commands }), "open it with $brow");
   expect(host.querySelector("#acpmux-slash-menu")).not.toBeNull();
   await dispatch(field, key({ key: "ArrowDown" }));
   const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect({ sent, proceeded }).toEqual({ sent: [], proceeded: false });
-  expect(field.textContent).toContain("@browser-use");
+  expect(field.textContent).toContain("browser-notes");
+  expect(field.textContent).not.toContain("$brow ");
 });
 
 test("Shift-Return adds a line and sends nothing", async () => {

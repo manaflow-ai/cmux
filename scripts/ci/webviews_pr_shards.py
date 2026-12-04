@@ -26,7 +26,9 @@ a pull request runs:
     over 11-13..19 were its checks: on a pull request Test webviews is continue-on-error and the job fails only on
     its gate steps (a test red is react-apps-base-check's), and it keeps every gate step;
   - every shard for a build or runner input (webviews_affected.EVERYTHING: package.json, bun.lock, vite configs, the
-    runner scripts, ci-web.yml, this file, the preload and what it imports). A test helper (test/support/) or
+    runner scripts, ci-web.yml, this file, the preload and what it imports). A path outside webviews/ that a webviews
+    file names as a quoted literal (a test reading a Swift source or fixture by path, web-bundle-key.py named_paths)
+    counts by those namers: the tests among them and the tests importing them. A test helper (test/support/) or
     webviews script (webviews/scripts/) counts as a source here: the tests that import it, or that are or import a
     module reading it as data. A deleted source counts by the files that still name it in an import;
   - shard 1 and two sampled shards when the change's only every-shard input is ci-web.yml or a selection script
@@ -57,6 +59,7 @@ import os
 import random
 import re
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -139,6 +142,29 @@ def read_beyond_imports(selector: "wa.Selector", f: str) -> tuple[str, set[str]]
     return "", readers
 
 
+WEB_BUNDLE_KEY = Path(__file__).resolve().parents[1] / "cmux-next" / "web-bundle-key.py"
+_READS: dict[int, dict[str, set[str]]] = {}
+
+
+def out_of_tree_reads(selector: "wa.Selector") -> dict[str, set[str]]:
+    """{path outside webviews/: the webviews files naming it} by web-bundle-key.py's named_paths, the rule that routes
+    react-apps-check on such a path (its --checked inputs), so the router and the pick agree. Raises when the key
+    script will not load: touched() then runs every shard."""
+    key = id(selector)
+    if key not in _READS:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cmux_web_bundle_key", WEB_BUNDLE_KEY)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tops = module.repo_tops(str(selector.root))
+        reads: dict[str, set[str]] = {}
+        for source, text in selector.text.items():
+            for target in module.named_paths(source, text, tops):
+                reads.setdefault(target, set()).add(source)
+        _READS[key] = reads
+    return _READS[key]
+
+
 def touched(selector: "wa.Selector", files: list[str]) -> tuple[set[str] | None, str]:
     """The tests the change touches directly (repo paths), or None for every shard, and why."""
     out: set[str] = set()
@@ -156,6 +182,16 @@ def touched(selector: "wa.Selector", files: list[str]) -> tuple[set[str] | None,
                 out |= {t for t in selector.graph.importers.get(source, ()) if t in selector.graph.tests}
             continue
         if not f.startswith(wa.WEB):
+            # A path outside webviews/ that a webviews file names (a test reading a Swift source, fixture or schema by
+            # path): those namers stand for it as a changed source would, one hop (the tests among them, and the tests
+            # importing them). #64614 deleted a Swift file heldMessage.test.tsx read by path and it went red on base
+            # unseen. Any other path outside webviews/ touches no test (shard 1's checks still run).
+            try:
+                namers = out_of_tree_reads(selector).get(f, set())
+            except Exception as error:  # noqa: BLE001  (the pick may only ever run more)
+                return None, f"the webviews reads of {f} are unknown ({error})"
+            out |= {t for t in namers if t in selector.graph.tests}
+            out |= {t for n in namers for t in selector.graph.importers.get(n, ()) if t in selector.graph.tests}
             continue
         if f in selector.graph.tests:
             out.add(f)
@@ -179,10 +215,22 @@ def shard_files(repo: Path, shard: int, count: int, selected: set[str] | None) -
     """SHARD's test files (repo paths), as run-webviews-tests.sh splits them with this environment."""
     env = dict(os.environ, CMUX_WEB_TEST_LIST_ONLY="1", CMUX_WEB_TEST_SHARD=str(shard), CMUX_WEB_TEST_SHARD_COUNT=str(count))
     env.pop("CMUX_WEB_TEST_FILES", None)
-    if selected is not None:
-        env["CMUX_WEB_TEST_FILES"] = "\n".join(sorted(f.removeprefix(wa.WEB) for f in selected))
-    out = subprocess.run(["bash", str(RUNNER)], cwd=repo / "webviews", env=env, capture_output=True, text=True,
-                         check=True).stdout
+    env.pop("CMUX_WEB_TEST_FILES_FROM", None)
+    with tempfile.NamedTemporaryFile("w", suffix=".files", delete=False) as listing:
+        if selected:  # an empty selection lists every file, as an empty CMUX_WEB_TEST_FILES did
+            # Through a file: a full-ci closure is past the 128 KiB one environment variable may hold (E2BIG),
+            # and that failed pick ran all 8 shards in place of the sampled 3.
+            listing.write("\n".join(sorted(f.removeprefix(wa.WEB) for f in selected)) + "\n")
+            env["CMUX_WEB_TEST_FILES_FROM"] = listing.name
+    try:
+        out = subprocess.run(["bash", str(RUNNER)], cwd=repo / "webviews", env=env, capture_output=True, text=True,
+                             check=True).stdout
+    except subprocess.CalledProcessError as err:
+        # The runner's own words, so a failed pick (which runs every shard) says why (run 45934349255 did not).
+        tail = (err.stderr or "").strip().splitlines()[-3:]
+        raise RuntimeError(f"run-webviews-tests.sh exit {err.returncode}: {' | '.join(tail)[-400:]}") from err
+    finally:
+        os.unlink(listing.name)
     return {wa.WEB + line for line in out.splitlines() if line}
 
 

@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 use crate::protocol::{AppInfo, FatalReason, FromHost};
 
+mod streams;
+
 /// The engine-neutral runtime, built from `js/src` by `js/build.ts`.
 pub static RUNTIME_JS: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../js/dist/cmux-app-runtime.js"));
@@ -144,6 +146,8 @@ struct Shared {
     subscriptions: BTreeSet<u64>,
     /// Live watches of the daemon's signals cache (`watch`), under the same cap.
     watches: BTreeSet<u64>,
+    /// Open streams (`openStream`, [`streams`]), under the same cap.
+    streams: BTreeSet<u64>,
     outbox_bytes: usize,
     /// The VM produced more messages, timers or subscriptions than allowed.
     flooded: bool,
@@ -442,6 +446,27 @@ impl AppVm {
     /// it may call, locale and strings are set before its first line runs, so a
     /// top-level `cmux.app.settings()` reads them, as a render does.
     pub fn init(&mut self, params: InitParams) -> Result<(), VmError> {
+        self.init_with_state(params, None)
+    }
+
+    /// [`Self::init`] with the values a previous host kept (`cmux.state`):
+    /// `init.state` seeds them. A value over the caps
+    /// ([`crate::protocol::kept_state_refusal`]) is dropped with a log line.
+    pub fn init_with_state(
+        &mut self,
+        params: InitParams,
+        state: Option<Value>,
+    ) -> Result<(), VmError> {
+        let state = state.filter(|values| {
+            let bytes = values.to_string().len();
+            match crate::protocol::kept_state_refusal(values, bytes) {
+                Some(why) => {
+                    self.shared.borrow_mut().log("warn", &why);
+                    false
+                }
+                None => true,
+            }
+        });
         let main = params.main;
         let mut options = rquickjs::context::EvalOptions::default();
         options.filename = params.main_name;
@@ -453,6 +478,7 @@ impl AppVm {
             "knownOps": params.known_ops,
             "locale": params.locale.unwrap_or_else(|| "en".to_string()),
             "strings": if params.strings.is_object() { params.strings } else { json!({}) },
+            "state": state.unwrap_or_else(|| json!({})),
         })
         .to_string();
         match self
@@ -519,8 +545,14 @@ impl AppVm {
     }
 
     pub fn event(&mut self, sub: u64, body: &Value) -> Result<(), VmError> {
+        let item = streams::before_event(&mut self.shared.borrow_mut(), sub, body);
         let args = (sub as f64, body.to_string());
-        self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args))
+        let outcome =
+            self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args));
+        if item && outcome.is_ok() {
+            streams::after_item(&mut self.shared.borrow_mut(), sub);
+        }
+        outcome
     }
 
     /// A daemon signals cache state for watch `watch` (`__cmuxAppWatch`).
@@ -862,8 +894,9 @@ fn install_native<'js>(
                 return;
             }
             let mut shared = s.borrow_mut();
-            if shared.subscriptions.remove(&(sub as u64)) {
-                shared.push(FromHost::Unsubscribe { sub: sub as u64 }, 16);
+            let sub = sub as u64;
+            if shared.subscriptions.remove(&sub) || shared.streams.remove(&sub) {
+                shared.push(FromHost::Unsubscribe { sub }, 16);
             }
         })?,
     )?;
@@ -995,6 +1028,25 @@ fn install_native<'js>(
     )?;
     let (s, g) = (shared.clone(), gate.clone());
     native.set(
+        "keepState",
+        Function::new(ctx.clone(), move |json: V<'js>| -> rquickjs::Result<()> {
+            if g.stopped() {
+                return Ok(());
+            }
+            let json = text(&json)?;
+            let bytes = json.len();
+            let values = parse(&json);
+            let mut shared = s.borrow_mut();
+            // Over a cap: a log line, and the supervisor keeps the last state it got.
+            match crate::protocol::kept_state_refusal(&values, bytes) {
+                Some(why) => shared.log("warn", &why),
+                None => shared.push(FromHost::State { values }, bytes),
+            }
+            Ok(())
+        })?,
+    )?;
+    let (s, g) = (shared.clone(), gate.clone());
+    native.set(
         "commandDone",
         Function::new(
             ctx.clone(),
@@ -1021,6 +1073,7 @@ fn install_native<'js>(
             Ok(zone_json(&text(&name)?, at))
         })?,
     )?;
+    streams::install(ctx, &native, shared, gate)?;
     ctx.globals().set("__cmuxAppNative", native)?;
     Ok(())
 }

@@ -22,8 +22,8 @@
 //!   (`taken_back`). The watch goes on asking, so a target that answers later still ends it.
 //!
 //! Its state is in the move's directory, so a daemon that restarts mid-move watches it again:
-//! `alive` (touched by begin and each read), `read` (each file read to its end), `to` and
-//! `to-ssh` and `to-host`, `undecided` (when its target first could not say), `offered`.
+//! `alive` (touched by begin and each read), `paged` (a page was read), `read` (each file read to
+//! its end), `to` and `to-ssh` and `to-host`, `undecided` (when its target first could not say), `offered`.
 
 use super::transfer_out::{bundle_files, names_a_move, transfer_epoch_marker, transfers_dir};
 use super::*;
@@ -31,6 +31,17 @@ use cmux_json::JsonSet as _;
 
 /// How long a move may go without its client before the source ends it.
 pub(super) const TRANSFER_LEASE: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// How long a move whose client hung up waits before it ends ([`Hub::watch_move_client`]): a
+/// client that lost only its connection opens another and reads on within it.
+pub(super) const CLIENT_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a move whose client hung up, and whose bundle was read to its end, sits idle before
+/// the source asks its target whether it took the chat ([`Hub::watch_move_client`]) instead of
+/// waiting out [`TRANSFER_LEASE`]. Safe at any time: the target's forget and finish take turns
+/// (`transfer_in.rs` `RECEIVES`), so its answer is the truth and a move it took is committed,
+/// never rolled back; a client still about to finish only finds the move dropped there.
+pub(super) const CLIENT_GONE_ASK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long the source waits for the target's answer to `transfer_forget`.
 const ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -132,6 +143,23 @@ pub(super) fn fully_read(dir: &Path) -> Option<bool> {
     Some(files.iter().all(|(path, size)| *size == 0 || read.contains(&path.as_str())))
 }
 
+/// The file that says a client read a page of the move: its copy began, so a client is driving it.
+const PAGED: &str = "paged";
+
+/// A client read a page of the move in `dir` (`transfer_read`): stamps [`PAGED`] once.
+pub(super) fn note_paged(dir: &Path) {
+    let path = dir.join(PAGED);
+    if !path.exists() {
+        let _ = crate::home_fs::write(&path, "");
+    }
+}
+
+/// Whether any page of the move in `dir` was read: a client began its copy.
+pub(super) fn was_paged(dir: &Path) -> bool {
+    dir.join(PAGED).exists()
+        || std::fs::read_to_string(dir.join("read")).is_ok_and(|r| !r.trim().is_empty())
+}
+
 /// How long ago the move last heard from its driver. A missing or malformed stamp is
 /// deliberately unknown: a takeover must never guess that a move is dead.
 pub(super) fn idle_for(dir: &Path) -> Option<std::time::Duration> {
@@ -193,6 +221,59 @@ fn move_target(dir: &Path) -> Option<String> {
         .find_map(|f| std::fs::read_to_string(dir.join(f)).ok())
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty())
+}
+
+/// The target a move's directory names: its socket (`to`), the host whose socket that is
+/// (`to-ssh`), or the daemon only the team hub reaches (`TO_HUB`). Read before an abort, which
+/// may remove the directory.
+pub(super) struct MoveTargetFiles {
+    socket: Option<String>,
+    ssh: Option<String>,
+    hub: Option<String>,
+}
+
+impl MoveTargetFiles {
+    fn read(dir: &Path) -> Self {
+        let file = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        Self { socket: file("to"), ssh: file("to-ssh"), hub: file(super::transfer_pull::TO_HUB) }
+    }
+
+    fn named(&self) -> bool {
+        self.socket.is_some() || self.hub.is_some()
+    }
+}
+
+impl Hub {
+    /// Asks the move's target to forget it (drop its receive, refuse a later one) and whether
+    /// the chat landed there.
+    async fn ask_move_target(
+        &self,
+        target: &MoveTargetFiles,
+        session_id: &str,
+        transfer_id: &str,
+    ) -> TargetSays {
+        match (&target.socket, &target.ssh) {
+            // A machine only the team hub reaches: asked with op `move_forget` there.
+            _ if target.hub.is_some() => {
+                let daemon = target.hub.as_deref().unwrap_or_default().trim();
+                self.ask_hub_forget(daemon, session_id, transfer_id).await
+            }
+            (Some(socket), None) => {
+                ask_target(Path::new(socket.trim()), session_id, transfer_id).await
+            }
+            // On another machine: asked through a forward of its socket, closed after.
+            (Some(socket), Some(host)) => {
+                match crate::ssh_forward::Forward::open(host.trim(), socket.trim()).await {
+                    Ok(fwd) => ask_target(&fwd.local, session_id, transfer_id).await,
+                    Err(e) => {
+                        tracing::warn!(session = %session_id, transfer_id, "reaching a stalled move's target: {e:#}");
+                        TargetSays::Unknown
+                    }
+                }
+            }
+            (None, _) => TargetSays::Unknown,
+        }
+    }
 }
 
 /// Asks the target at `socket` to drop its receive of the move and whether the chat landed
@@ -266,7 +347,7 @@ impl Hub {
                 // just after a restart, or a crash before the bundle was removed).
                 let mut moving = session.moving.lock().unwrap_or_else(|e| e.into_inner());
                 if moving.is_none()
-                    && session.meta().moved_to.is_none()
+                    && session.read_meta(|m| m.moved_to.clone()).is_none()
                     && session.transfer_blocked() != Some(false)
                 {
                     *moving = Some(transfer_id.clone());
@@ -288,11 +369,12 @@ impl Hub {
     }
 
     /// Watches the move `transfer_id` of `session`, which this daemon found at start, until it
-    /// ends, unless another holds its watch. A move whose bundle was not
-    /// read to its end cannot have landed anywhere, and its client's connection did not survive
-    /// the restart, so it ends now (the chat runs here again) rather than after a lease the chat
-    /// spends frozen (RFD 0063, "Nothing lives only on the VM"). A client still reading it gets
-    /// `transfer.unknown` and starts the move anew. A move read to its end waits for its lease.
+    /// ends, unless another holds its watch. A move nobody read a page of cannot have landed
+    /// anywhere and has no client copying it, so it ends now (the chat runs here again) rather
+    /// than after a lease the chat spends frozen (RFD 0063, "Nothing lives only on the VM"). A
+    /// move a client was midway through copying is kept for its lease: a take-over
+    /// (`acpmux daemon run --take-over`) leaves that client reading, and its copy goes on from
+    /// the offset it reached against the new daemon. A move read to its end waits for its lease.
     pub(super) fn watch_transfer_after_restart(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -307,6 +389,7 @@ impl Hub {
             let dir = transfers_dir().join(&watch.transfer_id);
             if dir.is_dir()
                 && fully_read(&dir) == Some(false)
+                && !was_paged(&dir)
                 && hub.end_stalled_move(&session, &watch.transfer_id, &dir).await
             {
                 return;
@@ -340,7 +423,8 @@ impl Hub {
         let dir = transfers_dir().join(transfer_id);
         // A commit marks where the chat went (its `moving` stays); an abort clears `moving`. A
         // stopped chat is closed for its whole move, so its status says nothing here.
-        while session.moving().as_deref() == Some(transfer_id) && session.meta().moved_to.is_none()
+        while session.moving().as_deref() == Some(transfer_id)
+            && session.read_meta(|m| m.moved_to.clone()).is_none()
         {
             // Enabled before the lease is read, so a change after the read is not missed.
             let changed = self.transfer_lease_changed.notified();
@@ -369,6 +453,94 @@ impl Hub {
                 () = changed => {}
             }
         }
+    }
+
+    /// The connection that began move `transfer_id` (`transfer_begin`) ends with `ended`. Once
+    /// it does, the move ends within seconds rather than after a whole lease the chat spends
+    /// frozen (a mover killed at its timeout froze the chat for minutes, 2026-11-28):
+    /// - after [`CLIENT_GONE_GRACE`], a move nothing read from since, and whose bundle was not
+    ///   read to its end, aborts (`client_gone`) and the chat runs here again;
+    /// - a bundle read to its end may have landed on its target: once nothing has read from
+    ///   the move for [`CLIENT_GONE_ASK_GRACE`], the target is asked (as the lease watch asks
+    ///   it), and the move commits if it took the chat, else aborts (`client_gone`). A target
+    ///   that cannot say leaves the move to its lease watch;
+    /// - while something reads on (a client that came back on a new connection, or a target
+    ///   pulling over the hub; each read stamps `alive`), the move goes on.
+    pub(crate) fn watch_move_client(
+        self: &Arc<Self>,
+        session_id: &str,
+        transfer_id: &str,
+        mut ended: tokio::sync::watch::Receiver<bool>,
+    ) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let Ok(session) = self.resolve(session_id) else { return };
+        let (hub, transfer_id) = (self.clone(), transfer_id.to_owned());
+        self.scope.spawn_until_cancelled("move-client-gone", async move {
+            // An error is a connection already dropped: it ended too.
+            let _ = ended.wait_for(|ended| *ended).await;
+            let gone_at = std::time::SystemTime::now();
+            tokio::time::sleep(CLIENT_GONE_GRACE).await;
+            while let Some(wait) =
+                hub.end_move_of_gone_client(&session, &transfer_id, gone_at).await
+            {
+                tokio::time::sleep(wait).await;
+            }
+        });
+    }
+
+    /// One look at a move whose client hung up at `gone_at` ([`Hub::watch_move_client`]):
+    /// how long to wait before the next look, or None once it ended or is the lease's to end.
+    async fn end_move_of_gone_client(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        transfer_id: &str,
+        gone_at: std::time::SystemTime,
+    ) -> Option<std::time::Duration> {
+        if session.moving().as_deref() != Some(transfer_id)
+            || session.read_meta(|m| m.moved_to.clone()).is_some()
+        {
+            return None;
+        }
+        let dir = transfers_dir().join(transfer_id);
+        let last = last_activity(&dir);
+        {
+            // Under `PAGES`: a read of a client that came back either stamped `alive` before
+            // this looks, or finds the move ended.
+            let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+            match fully_read(&dir) {
+                None => return None,
+                // Something reads on: looked at again once it may have read the rest.
+                Some(false) if last.is_some_and(|at| at > gone_at) => {
+                    return Some(CLIENT_GONE_ASK_GRACE);
+                }
+                Some(false) => {
+                    let epoch = Self::stalled_move_epoch(session, transfer_id, &dir)?;
+                    tracing::info!(session = %session.id, transfer_id, "the client of a move hung up before the bundle was read; the move ends and the chat runs here again");
+                    if let Err(e) = self.transfer_abort_with_epoch(
+                        session,
+                        transfer_id,
+                        Some("client_gone"),
+                        Some(epoch),
+                    ) {
+                        tracing::warn!(session = %session.id, transfer_id, "ending a move whose client hung up: {}", e.message);
+                    }
+                    return None;
+                }
+                Some(true) => {}
+            }
+        }
+        // Read whole: once nothing has read for the grace, the target is asked.
+        let idle = last.map_or(CLIENT_GONE_ASK_GRACE, |t| t.elapsed().unwrap_or_default());
+        if idle < CLIENT_GONE_ASK_GRACE {
+            return Some(CLIENT_GONE_ASK_GRACE - idle);
+        }
+        tracing::info!(session = %session.id, transfer_id, "the client of a move hung up after the bundle was read; its target is asked whether it took the chat");
+        if !self.end_stalled_move_as(session, transfer_id, &dir, "client_gone").await {
+            tracing::warn!(session = %session.id, transfer_id, "the target of a move whose client hung up cannot say whether it took the chat; its lease watch asks again");
+        }
+        None
     }
 
     /// The chat was offered back once (`transfer_undecided`): logged once per move, so a
@@ -448,6 +620,17 @@ impl Hub {
         transfer_id: &str,
         dir: &Path,
     ) -> bool {
+        self.end_stalled_move_as(session, transfer_id, dir, "stalled").await
+    }
+
+    /// [`Hub::end_stalled_move`], a move given back here logged with `reason`.
+    async fn end_stalled_move_as(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        transfer_id: &str,
+        dir: &Path,
+        reason: &'static str,
+    ) -> bool {
         let Some(epoch) = Self::stalled_move_epoch(session, transfer_id, dir) else {
             return false;
         };
@@ -465,43 +648,33 @@ impl Hub {
             }
             return true;
         }
-        {
+        // The bundle was not read to its end: no target can have finished the move, so it
+        // aborts here. The target named at begin may still hold the part of the bundle that
+        // reached it (a mover cut mid-copy): it is told to forget the move too, so no partial
+        // receive is left there and a late one is refused (duress test,
+        // `tests/hub_integration/transfer_duress.rs`). Its answer changes nothing here.
+        let partial = {
             let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
             if fully_read(dir) == Some(false) {
-                if let Err(e) = self.transfer_abort_with_epoch(
-                    session,
-                    transfer_id,
-                    Some("stalled"),
-                    Some(epoch),
-                ) {
+                let target = MoveTargetFiles::read(dir);
+                if let Err(e) =
+                    self.transfer_abort_with_epoch(session, transfer_id, Some(reason), Some(epoch))
+                {
                     tracing::warn!(session = %session.id, transfer_id, "ending a stalled move: {}", e.message);
                 }
-                return true;
+                Some(target)
+            } else {
+                None
             }
-        }
-        let ssh = std::fs::read_to_string(dir.join("to-ssh")).ok();
-        let hub = std::fs::read_to_string(dir.join(super::transfer_pull::TO_HUB)).ok();
-        let says = match (std::fs::read_to_string(dir.join("to")), ssh) {
-            // A machine only the team hub reaches: asked with op `move_forget` there.
-            _ if hub.is_some() => {
-                let daemon = hub.as_deref().unwrap_or_default().trim();
-                self.ask_hub_forget(daemon, &session.id, transfer_id).await
-            }
-            (Ok(socket), None) => {
-                ask_target(Path::new(socket.trim()), &session.id, transfer_id).await
-            }
-            // On another machine: asked through a forward of its socket, closed after.
-            (Ok(socket), Some(host)) => {
-                match crate::ssh_forward::Forward::open(host.trim(), socket.trim()).await {
-                    Ok(fwd) => ask_target(&fwd.local, &session.id, transfer_id).await,
-                    Err(e) => {
-                        tracing::warn!(session = %session.id, transfer_id, "reaching a stalled move's target: {e:#}");
-                        TargetSays::Unknown
-                    }
-                }
-            }
-            (Err(_), _) => TargetSays::Unknown,
         };
+        if let Some(target) = partial {
+            if target.named() {
+                let _ = self.ask_move_target(&target, &session.id, transfer_id).await;
+            }
+            return true;
+        }
+        let target = MoveTargetFiles::read(dir);
+        let says = self.ask_move_target(&target, &session.id, transfer_id).await;
         let says = test_seam::answer(transfer_id).unwrap_or(says);
         let ended = match says {
             TargetSays::Landed => {
@@ -515,7 +688,7 @@ impl Hub {
                     .map(|_| ())
             }
             TargetSays::NotLanded | TargetSays::Deleted => {
-                let reason = if says == TargetSays::Deleted { "target_deleted" } else { "stalled" };
+                let reason = if says == TargetSays::Deleted { "target_deleted" } else { reason };
                 let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
                 self.transfer_abort_with_epoch(session, transfer_id, Some(reason), Some(epoch))
                     .map(|_| ())
@@ -556,11 +729,11 @@ mod test_seam {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_watch_tests.rs"]
 mod deleted_target_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::{marker_is_uncommitted, takeover_allowed};
 

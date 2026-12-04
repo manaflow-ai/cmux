@@ -26,11 +26,39 @@ depth="${RELEASE_NOTES_FETCH_DEPTH:-300}"
 step="${RELEASE_NOTES_DEEPEN_STEP:-1000}"
 rounds="${RELEASE_NOTES_DEEPEN_ROUNDS:-4}"
 
+# The host's full git mirror, when it holds every commit named: the fleet Macs' glaeda mirror and the GCP hosts'
+# (cmuxterm-hq#37400). Fetching the span from it sends github.com nothing (Leo's checkout-429 order: a nightly makes
+# 0 github.com git fetches; nightly run 46207768934's notes span made 2). CMUX_NOTES_GIT_MIRRORS: colon-separated
+# bare repositories, or empty for none.
+host_mirror() {
+  local m sha
+  local IFS=:
+  for m in ${CMUX_NOTES_GIT_MIRRORS-/Users/Shared/cmux-build-fleet/git/cmux.git:/var/lib/cmux-git/cmux.git}; do
+    [[ -n "$m" && -d "$m/objects" && -f "$m/HEAD" ]] || continue
+    for sha in "$@"; do
+      git --git-dir="$m" cat-file -e "$sha^{commit}" 2>/dev/null || continue 2
+    done
+    printf '%s\n' "$m"
+    return 0
+  done
+  return 1
+}
+from_mirror=()
+filter=(--filter=blob:none)
 refspecs=("$head")
 if [[ -n "$since_sha" ]]; then
   [[ "$since_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: since must be a full commit sha: $since_sha" >&2; exit 64; }
   refspecs+=("$since_sha")
   tag=""
+  # Both ends are commits, so the mirror alone can serve the span (it keeps no tags, so a tag span still asks
+  # the remote). insteadOf keeps the remote's name, so the fetch stays on the partial clone's promisor remote.
+  if mirror="$(host_mirror "$head" "$since_sha")" && remote_url="$(git remote get-url "$remote" 2>/dev/null)"; then
+    from_mirror=(-c "url.file://$mirror.insteadOf=$remote_url")
+    # Every blob too: it is a local copy, and a blobless span would read its highlight files by lazy fetches
+    # from the remote, outside this rewrite.
+    filter=()
+    echo "the release notes span comes from the host's git mirror $mirror (github.com git fetches: 0)" >&2
+  fi
 elif git ls-remote --exit-code --tags "$remote" "refs/tags/$tag" >/dev/null 2>&1; then
   refspecs+=("+refs/tags/$tag:refs/tags/$tag")
 else
@@ -41,10 +69,10 @@ fi
 # and must stay full: --depth there writes .git/shallow and truncates history
 # for every worktree sharing it. Fetch without a depth and stop.
 if [[ "$(git rev-parse --is-shallow-repository)" != true ]]; then
-  net_retry "fetch the release notes span" git fetch --no-tags --filter=blob:none "$remote" "${refspecs[@]}"
+  net_retry "fetch the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} "$remote" "${refspecs[@]}"
   exit 0
 fi
-net_retry "fetch the release notes span" git fetch --no-tags --filter=blob:none --depth="$depth" "$remote" "${refspecs[@]}"
+net_retry "fetch the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --depth="$depth" "$remote" "${refspecs[@]}"
 if [[ -n "$since_sha" ]]; then
   since="$since_sha"
 else
@@ -61,12 +89,12 @@ span_complete() {
   shallow="$(git rev-parse --git-path shallow)"
   [[ -s "$shallow" ]] || return 0
   span="$(git rev-list "$since..$head")"  # whole, before grep: an early grep -q exit would SIGPIPE it under pipefail
-  ! grep -qxFf "$shallow" <<< "$span"
+  ! grep -qxFf "$shallow" < <(printf '%s\n' "$span")
 }
 for ((i = 0; i < rounds; i++)); do
   span_complete && exit 0
-  net_retry "deepen the release notes span" git fetch --no-tags --filter=blob:none --deepen="$step" "$remote" "${refspecs[@]}"
+  net_retry "deepen the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --deepen="$step" "$remote" "${refspecs[@]}"
 done
 span_complete && exit 0
 echo "the span from ${tag:-$since_sha} to $head is not whole within the bounded depth; unshallowing the head" >&2
-net_retry "unshallow the release notes head" git fetch --no-tags --filter=blob:none --unshallow "$remote" "${refspecs[@]}"
+net_retry "unshallow the release notes head" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --unshallow "$remote" "${refspecs[@]}"

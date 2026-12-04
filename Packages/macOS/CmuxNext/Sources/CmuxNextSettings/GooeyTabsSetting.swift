@@ -10,15 +10,9 @@ public import CmuxNextDesign
 public nonisolated struct GooeyTabsSetting: Sendable {
     public init() {}
 
+    /// Rust's `chrome_placement.parse` (cmux-config `app_ops/chrome_theme.rs`) reads it.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> GooeyTabs {
-        guard let value = root.value(at: configPath) else { return fallback }
-        guard let text = value.stringValue, let level = GooeyTabs(rawValue: text) else {
-            let choices = GooeyTabs.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
-            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: configPath.joined(separator: "."),
-                                                  message: "expected one of \(choices)"))
-            return fallback
-        }
-        return level
+        chromePlacementRead(root, configPath, &diagnostics)?.stringValue.flatMap(GooeyTabs.init(rawValue:)) ?? fallback
     }
 
     /// The level `snapshot` asks for.

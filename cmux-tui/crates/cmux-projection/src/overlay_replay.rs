@@ -195,6 +195,16 @@ impl Overlay {
         self.replay.as_ref().is_none_or(|replay| replay.read_ahead(index))
     }
 
+    /// The files of the last session's list and every file read this mount (empty with no
+    /// replay): the sync status's working set takes them.
+    pub(super) fn replay_files(&self) -> HashSet<u32> {
+        let Some(replay) = &self.replay else { return HashSet::new() };
+        let mut files = replay.listed.clone();
+        let recorder = replay.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+        files.extend(recorder.seen.iter().copied());
+        files
+    }
+
     /// The last session's paths (empty with no list or no replay).
     #[must_use]
     pub fn replay_list(&self) -> Vec<String> {
@@ -244,7 +254,21 @@ impl Overlay {
 
     /// Fetches `batch` (the files no other thread fetches now) and caches what lands; false when
     /// the Mac was away.
-    pub(super) fn replay_batch(&self, mut batch: Vec<u32>, report: &mut ReplayReport) -> bool {
+    pub(super) fn replay_batch(&self, batch: Vec<u32>, report: &mut ReplayReport) -> bool {
+        self.replay_batch_with(batch, report, &|key, bytes, generation| {
+            self.store(key, bytes, generation);
+            true
+        })
+    }
+
+    /// [`Overlay::replay_batch`], keeping each file that lands with `keep` (key, bytes,
+    /// generation), which says whether it was kept: a file it does not keep is not counted.
+    pub(super) fn replay_batch_with(
+        &self,
+        mut batch: Vec<u32>,
+        report: &mut ReplayReport,
+        keep: &dyn Fn(Key, &[u8], u64) -> bool,
+    ) -> bool {
         let mut claim = Claim { overlay: self, keys: Vec::new() };
         {
             let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -259,17 +283,19 @@ impl Overlay {
         batch.sort_unstable();
         report.batches += 1;
         report.asked += batch.len() as u64;
+        let generations: Vec<u64> = batch.iter().map(|index| self.generation_of(*index)).collect();
         let answers = self.fetch.batch(&batch);
         let mut away = !answers.is_empty();
-        for (index, answer) in batch.iter().zip(answers) {
-            let expected = self.manifest.entry(*index).map_or(0, |entry| entry.size);
+        for ((index, answer), generation) in batch.iter().zip(answers).zip(generations) {
+            let expected = self.stat_of(*index).map_or(0, |(stat, _)| stat.size);
             match answer {
                 Ok(bytes) if bytes.len() as u64 == expected => {
                     away = false;
                     self.count(expected);
-                    self.store((*index, WHOLE), &bytes);
-                    report.fetched += 1;
-                    report.bytes += expected;
+                    if keep((*index, WHOLE), &bytes, generation) {
+                        report.fetched += 1;
+                        report.bytes += expected;
+                    }
                 }
                 Err(FetchError::Away) => {}
                 _ => away = false,

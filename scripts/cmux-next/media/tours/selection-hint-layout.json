@@ -57,213 +57,6 @@
    "shot": false
   },
   {
-   "title": "Appearance dark",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "dark"
-    }
-   },
-   "wait": 1,
-   "shot": false
-  },
-  {
-   "title": "Gallery plain dark",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set",
-     "key": "toast.buttonRow",
-     "value": "plain"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
-   "title": "Plain (before): the buttons follow the message as text (dark)",
-   "rpc": {
-    "method": "debug.toast",
-    "params": {
-     "show": {
-      "id": "terminal.selectionHint",
-      "message": "Option or Shift + drag selects text",
-      "seconds": 120
-     }
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Gallery divider dark",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set",
-     "key": "toast.buttonRow",
-     "value": "divider"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
-   "title": "Divider: a hairline between the message and the buttons (dark)",
-   "rpc": {
-    "method": "debug.toast",
-    "params": {
-     "show": {
-      "id": "terminal.selectionHint",
-      "message": "Option or Shift + drag selects text",
-      "seconds": 120
-     }
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Gallery chips dark",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set",
-     "key": "toast.buttonRow",
-     "value": "chips"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
-   "title": "Chips: Don't Show Again on a faint fill (dark)",
-   "rpc": {
-    "method": "debug.toast",
-    "params": {
-     "show": {
-      "id": "terminal.selectionHint",
-      "message": "Option or Shift + drag selects text",
-      "seconds": 120
-     }
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Appearance light",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "light"
-    }
-   },
-   "wait": 1,
-   "shot": false
-  },
-  {
-   "title": "Gallery plain light",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set",
-     "key": "toast.buttonRow",
-     "value": "plain"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
-   "title": "Plain (before): the buttons follow the message as text (light)",
-   "rpc": {
-    "method": "debug.toast",
-    "params": {
-     "show": {
-      "id": "terminal.selectionHint",
-      "message": "Option or Shift + drag selects text",
-      "seconds": 120
-     }
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Gallery divider light",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set",
-     "key": "toast.buttonRow",
-     "value": "divider"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
-   "title": "Divider: a hairline between the message and the buttons (light)",
-   "rpc": {
-    "method": "debug.toast",
-    "params": {
-     "show": {
-      "id": "terminal.selectionHint",
-      "message": "Option or Shift + drag selects text",
-      "seconds": 120
-     }
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Gallery chips light",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set",
-     "key": "toast.buttonRow",
-     "value": "chips"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
-   "title": "Chips: Don't Show Again on a faint fill (light)",
-   "rpc": {
-    "method": "debug.toast",
-    "params": {
-     "show": {
-      "id": "terminal.selectionHint",
-      "message": "Option or Shift + drag selects text",
-      "seconds": 120
-     }
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Back to the system appearance",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "system"
-    }
-   },
-   "wait": 1,
-   "shot": false
-  },
-  {
-   "title": "Default buttons look",
-   "rpc": {
-    "method": "debug.tunables",
-    "params": {
-     "action": "set", "value": null,
-     "key": "toast.buttonRow"
-    }
-   },
-   "shot": false,
-   "optional": "debug.tunables is DEBUG only"
-  },
-  {
    "title": "The hint over the terminal, panes split evenly",
    "rpc": {
     "method": "debug.toast",
@@ -276,6 +69,14 @@
     }
    },
    "wait": 2
+  },
+  {
+   "title": "Read back where the hint rests and every avoided view (the hint over the terminal, panes split evenly)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
   },
   {
    "title": "Drag the divider right: the terminal grows under the hint",
@@ -292,6 +93,14 @@
    "optional": "debug.mouse is DEBUG only"
   },
   {
+   "title": "Read back where the hint rests and every avoided view (drag the divider right)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
+  },
+  {
    "title": "Drag the divider left: the chat's composer slides under the hint",
    "rpc": {
     "method": "debug.mouse",
@@ -306,6 +115,14 @@
    "optional": "debug.mouse is DEBUG only"
   },
   {
+   "title": "Read back where the hint rests and every avoided view (drag the divider left)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
+  },
+  {
    "title": "Hide the sidebar",
    "cmux": [
     "action",
@@ -315,6 +132,14 @@
    "wait": 2
   },
   {
+   "title": "Read back where the hint rests and every avoided view (hide the sidebar)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
+  },
+  {
    "title": "Show the sidebar again",
    "cmux": [
     "action",
@@ -322,6 +147,14 @@
     "toggleSidebar"
    ],
    "wait": 2
+  },
+  {
+   "title": "Read back where the hint rests and every avoided view (show the sidebar again)",
+   "rpc": {
+    "method": "debug.toast",
+    "params": {}
+   },
+   "shot": false
   }
  ]
 }

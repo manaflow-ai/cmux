@@ -32,6 +32,7 @@ extension CEFPaneHost {
         runtime.register(tab, browser: browser)
         // The fork copied the opener's WebAuthn refusal (InheritWebAuthnMode): the person's input takes it back.
         tab.webAuthnRefused = opener?.webAuthnRefused ?? false
+        tab.historyActorMarked = opener?.historyActorMarked ?? false // the fork copies it too (API 37)
         // Opened by a page: past a new tab's first paint (PageBackground), and
         // Chromium, not us, drives its document, so its page area is its own.
         tab.reachedFirstRealPage(settled: true)
@@ -48,7 +49,7 @@ extension CEFPaneHost {
     func reactivateVisibleTab() {
         guard let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID else { return }
         lastActivated = browser
-        _ = runtime.shim?.tabActivate(browser)
+        hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
     }
 
     /// The panel shows a popup that is still in its opener's window: create
@@ -110,9 +111,10 @@ extension CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID {
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             // The shown popup names the page window now: its placeholder closes below.
             hostView.layerHosting.pageShown(browser: browser)
+            hostView.inTree.pageShown(browser: browser)
             hostView.postGeometryChange()
         }
         if let blank = placeholder, tabs.contains(where: { $0 !== blank && !$0.awaitsWindowMove && $0.browserID != nil }) {

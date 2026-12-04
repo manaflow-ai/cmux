@@ -196,6 +196,38 @@ export const connectionsDomain: Domain<ConnectionsState> = {
         return { ok: true, state: { ...state, connections: { ...state.connections, [c.id]: clean } }, value: clean, outbox: [outbox(clean)] }
       }
 
+      case "connection.github.discovered": {
+        type Discovered = { connection: string; created_by: string; account: { key: string; name: string; url?: string }; scopes_granted: Array<string>; resources?: { repos: Array<string> | null; linked_by_github_id?: number } }
+        const d = decodeParams<Discovered>(internalByName.get(op)!, params)
+        if (!d.ok) return d
+        if (!state.owner) return reject("validation.invalid", "this team has no connections")
+        if (!providerAllowed(policyOf(state), "github")) return reject("policy.denied", "the team policy does not allow github")
+        // One connection per person and installation: one they already hold (in any live status) is the answer, and so
+        // is one they disconnected (their disconnect stands until they Connect again).
+        const held = Object.values(state.connections).find((c) =>
+          c.provider === "github" && c.created_by === d.value.created_by && c.account?.key === d.value.account.key && (c.status === "active" || c.status === "needs_reauth" || c.status === "error" || c.status === "revoked"))
+        if (held) return { ok: true, state, value: held, changed: false }
+        if (state.connections[d.value.connection]) return reject("validation.invalid", "connection id in use")
+        if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length >= MAX_CONNECTIONS) {
+          return reject("integration.limit", `at most ${MAX_CONNECTIONS} connections per team`)
+        }
+        const c: Connection = {
+          id: d.value.connection,
+          owner: state.owner,
+          created_by: d.value.created_by,
+          provider: "github",
+          account: d.value.account,
+          scopes_requested: [],
+          scopes_granted: d.value.scopes_granted,
+          status: "active",
+          sharing: "private",
+          ...(d.value.resources ? { resources: d.value.resources } : {}),
+          created_at: ctx.now,
+          updated_at: ctx.now
+        }
+        return { ok: true, state: { ...state, connections: { ...state.connections, [c.id]: c } }, value: c, outbox: [outbox(c)] }
+      }
+
       case "connection.status": {
         const d = decodeParams<{ connection: string; status: "active" | "needs_reauth" | "error"; detail?: string }>(internalByName.get(op)!, params)
         if (!d.ok) return d

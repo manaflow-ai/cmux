@@ -15,8 +15,8 @@ workspace = true
 test-support = []
 
 [dependencies]
-cmux-cloud-environment.workspace = true
 cmux-egress.workspace = true
+cmux-cloud-environment.workspace = true
 cmux-json.workspace = true
 cmux-relay-snapshot.workspace = true
 hex.workspace = true
@@ -25,6 +25,7 @@ base64.workspace = true
 cmux-cloud-wire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 url.workspace = true
 zeroize.workspace = true
 

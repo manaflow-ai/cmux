@@ -36,8 +36,10 @@ public nonisolated enum WorkspaceRowElement: String, CaseIterable, Hashable, Sen
     /// `sidebar.showNotificationMessage`); nothing once it is read.
     case notification
 
-    /// The elements that make up the second line, in their default order.
-    public static let secondLine: [Self] = [.notification, .directory, .branch, .process, .agentStatus, .ports, .lastActivity]
+    /// The elements that make up the second line, in their default order: Rust's list
+    /// (cmux-design-core `tokens.layout_row_second_line`), read once.
+    public static let secondLine: [Self] = DesignCore.value("tokens.layout_row_second_line", as: [String].self, else: [])
+        .compactMap(Self.init(rawValue:))
 
     public var isSecondLine: Bool { Self.secondLine.contains(self) }
 }

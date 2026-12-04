@@ -40,6 +40,9 @@
 //!   a watch's wake, a cross-host message). What stays immediate: a block, a question, a fire
 //!   notice, the person's own prompt (a Cloud trigger's too), a chat's first work, a cut turn's
 //!   continuation and a goal's continuation (each runs alone, right after its turn, warm).
+//!   A time watch's wake (`watch_timers.rs`) is an alarm the chat set for that time, so it keeps
+//!   only the burst window ([`due_wake`]): held for a 300 s batch, four alarms due 13:40Z to
+//!   15:05Z fired at 17:54:43 when their machine came back and started their turn at 17:59:47.
 //! - **Outside producers** (a forum or Slack bridge, a CI notifier run from a timer) join it with
 //!   `acpmux send SESSION --gather --from NAME` (or `--notice ... --sender NAME`), which sends
 //!   [`GATHER_META`]: a named sender's message that waits for the chat's batch. The daemon
@@ -56,6 +59,37 @@ use super::*;
 /// `_meta.acpmux.gather` (`acpmux send --gather`, module docs): an outside producer's message
 /// that waits for the chat's batch instead of waking it at once.
 pub const GATHER_META: &str = "gather";
+
+/// `_meta.acpmux.watchDueAt` of a time watch's wake (`watch_timers.rs` `fire_timers`), kept in
+/// its provenance as [`DUE_AT`]: the time the chat asked to be woken at.
+pub(crate) const WATCH_DUE_AT_META: &str = "watchDueAt";
+
+/// The provenance key a time watch's wake carries ([`stamp_due`]).
+pub(crate) const DUE_AT: &str = "dueAt";
+
+/// `provenance` with the due time of the time watch whose wake `params` is ([`DUE_AT`]); as it
+/// was for every other prompt.
+pub(crate) fn stamp_due(provenance: Option<Value>, params: &Value) -> Option<Value> {
+    let due = params.pointer("/_meta/acpmux/watchDueAt").and_then(Value::as_u64);
+    match (provenance, due) {
+        (Some(Value::Object(mut p)), Some(due)) => {
+            p.insert(DUE_AT.into(), json!(due));
+            Some(Value::Object(p))
+        }
+        (p, _) => p,
+    }
+}
+
+/// Whether a prompt is a time watch's wake ([`stamp_due`]): it never waits for a cold batch
+/// (module docs), only the burst window every agent message waits.
+pub(crate) fn due_wake(provenance: Option<&Value>) -> bool {
+    provenance.and_then(|p| p.get(DUE_AT)).and_then(Value::as_u64).is_some()
+}
+
+/// The explicit batch request kept with the sender's provenance in the inbox journal.
+pub(super) fn requested(provenance: Option<&Value>) -> bool {
+    provenance.and_then(|p| p.get(GATHER_META)) == Some(&Value::Bool(true))
+}
 
 /// What a `--gather` send would do that a batch cannot wait for, as the refusal the daemon
 /// answers it with; None when it joins the window. `agent` is whether it names another sender
@@ -227,18 +261,28 @@ pub(crate) const NO_EXPIRY_TTL_MS: u64 = 5 * 60_000;
 /// under [`MIN_BATCH_TOKENS`].
 pub(crate) fn coldness(meta: &SessionMeta, now: u64) -> Option<(u64, u64)> {
     let usage = meta.usage.as_ref();
-    let expires =
-        usage.and_then(|u| u.pointer("/_meta/acpmux/cacheExpiresAt")).and_then(Value::as_u64);
-    let ended = meta.last_turn.as_ref().and_then(|t| t.get("endedAt")).and_then(Value::as_u64);
-    // The later of the two: a turn that ended after the usage that named the expiry (one that
-    // reported none) still warmed the cache.
-    let expires = match (expires, ended.map(|e| e.saturating_add(NO_EXPIRY_TTL_MS))) {
-        (Some(a), Some(b)) => a.max(b),
-        (a, b) => a.or(b)?,
-    };
+    let expires = cache_expires_at(meta)?;
     let cold = now.checked_sub(expires).filter(|c| *c > 0)?;
     let tokens = usage.and_then(|u| u.get("used")).and_then(Value::as_u64).unwrap_or(0);
     (tokens >= MIN_BATCH_TOKENS).then_some((cold, tokens))
+}
+
+/// When the chat's prompt cache lapses: its last `usage_update`'s `cacheExpiresAt`, or
+/// [`NO_EXPIRY_TTL_MS`] after its last turn ended, the later of the two; None when neither is
+/// known. The inbox's warm hold (`inbox.rs` `WARM_HOLD_MS`) ends by it.
+pub(crate) fn cache_expires_at(meta: &SessionMeta) -> Option<u64> {
+    let expires = meta
+        .usage
+        .as_ref()
+        .and_then(|u| u.pointer("/_meta/acpmux/cacheExpiresAt"))
+        .and_then(Value::as_u64);
+    let ended = meta.last_turn.as_ref().and_then(|t| t.get("endedAt")).and_then(Value::as_u64);
+    // The later of the two: a turn that ended after the usage that named the expiry (one that
+    // reported none) still warmed the cache.
+    match (expires, ended.map(|e| e.saturating_add(NO_EXPIRY_TTL_MS))) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// The batch window of a chat `cold_ms` cold with `tokens` of context (module docs).
@@ -301,6 +345,24 @@ pub(crate) struct Batch {
     pub due: u64,
 }
 
+impl Session {
+    /// Restore under the batch lock on first use, before either scheduling or consuming it.
+    /// An urgent first turn after restart must clear the saved deadline even if no inbox
+    /// review has hydrated the batch yet. Read current metadata, not an admission snapshot.
+    fn restored_cold_batch(&self) -> std::sync::MutexGuard<'_, Option<Batch>> {
+        let mut batch = self.cold_batch.lock().unwrap_or_else(|e| e.into_inner());
+        if batch.is_none() {
+            *batch = self
+                .meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .cold_batch_due
+                .map(|due| Batch { due });
+        }
+        batch
+    }
+}
+
 impl Hub {
     /// The deadline of `session`'s cold batch at `now` (unix ms): the open one, else one opened
     /// now when the chat is cold (and its compaction started, module docs). None while warm.
@@ -311,13 +373,16 @@ impl Hub {
         meta: &SessionMeta,
         now: u64,
     ) -> Option<u64> {
-        let mut batch = session.cold_batch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut batch = session.restored_cold_batch();
         // A batch no turn took for a whole window past its deadline (its messages left) is over.
         if let Some(b) = *batch {
             if b.due.saturating_add(MAX_WINDOW_MS) >= now {
                 return Some(b.due);
             }
             *batch = None;
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold_batch_due = None;
+            // Save the clear even if the newly warm metadata cannot open another batch.
+            self.save_meta(session);
         }
         let (cold, tokens) = coldness(meta, now)?;
         // Read once per batch opened, not per message: a cold chat opens one per idle stretch.
@@ -328,6 +393,10 @@ impl Hub {
         let window = window_ms(cold, tokens);
         let due = now.saturating_add(window);
         *batch = Some(Batch { due });
+        session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold_batch_due = Some(due);
+        // Persist before spawning compaction: it can finish with usage below the batching
+        // threshold, and a restart then has no way to reconstruct this original deadline.
+        self.save_meta(session);
         drop(batch);
         tracing::info!(session = %session.id, window_ms = window, tokens, cold_ms = cold, "cold wake batch opened");
         let line = knobs.compact_above;
@@ -341,11 +410,38 @@ impl Hub {
         Some(due)
     }
 
+    /// How long another agent's message (`provenance`) about to gather in idle `session` waits
+    /// for the chat's cold batch at `now`, before the burst window (`queue.rs`): to the batch's
+    /// deadline, opening one when the chat is cold; nothing for a warm chat or a time watch's
+    /// wake ([`due_wake`]), which opens none either.
+    pub(super) fn cold_batch_wait(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        provenance: Option<&Value>,
+        now: u64,
+    ) -> u64 {
+        if due_wake(provenance) {
+            return 0;
+        }
+        self.cold_batch_due(session, &session.meta(), now).map_or(0, |due| due.saturating_sub(now))
+    }
+
     /// A turn started in `session`: its batch went in with it, unless it is the batch's own
     /// compaction, which the batch waits behind.
     pub(super) fn cold_batch_turn_started(&self, session: &Session) {
-        let taken = !compaction_runs(session)
-            && session.cold_batch.lock().unwrap_or_else(|e| e.into_inner()).take().is_some();
+        let taken = if compaction_runs(session) {
+            false
+        } else {
+            let mut batch = session.restored_cold_batch();
+            let taken = batch.take().is_some();
+            if taken {
+                session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold_batch_due = None;
+                // inbox_turn_started runs before writing the prompt to the agent. Keep that
+                // ordering durable too: restarting after delivery must not resurrect a batch.
+                self.save_meta(session);
+            }
+            taken
+        };
         session.cold_batch_turn.store(taken, Ordering::SeqCst);
     }
 
@@ -357,7 +453,10 @@ impl Hub {
         if !self.can_compact(session).await {
             return;
         }
-        let last = session.meta().last_turn.as_ref().and_then(|t| t.get("turnId").cloned());
+        let last = session
+            .read_meta(|m| m.last_turn.clone())
+            .as_ref()
+            .and_then(|t| t.get("turnId").cloned());
         let Some(last) = last.and_then(|t| t.as_str().map(str::to_owned)) else { return };
         if session.turn().is_some() || !self.cold_compact_ready(session) {
             tracing::info!(session = %session.id, tokens, "cold wake compaction skipped: chat busy");
@@ -417,6 +516,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "cold_wake_tests.rs"]
 mod tests;

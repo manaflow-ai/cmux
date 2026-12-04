@@ -39,6 +39,10 @@ name: cmux-next tab switch (advisory)
 # would start within QUEUE_WAIT_S); otherwise it records "not measured: the display queue is busy" and ends in
 # seconds, and the verdict reads not measured. An unreadable table submits anyway (fail open), and QUEUE_WAIT_S
 # bounds the wait.
+# That skip left the check measuring nothing: 20 of 20 sampled frames jobs in the 25 h to 2026-11-28 09:53Z skipped
+# with 43-108 exclusive steps queued. Now a busy queue gets one detached step per WINDOW_H-hour window (the frames
+# job's env): it waits its turn on the fleet, not on this runner, and the display Mac posts its verdict as check run
+# REPORT_CHECK on the measured commit. At most 24/WINDOW_H steps a day; vars.CI_TAB_SWITCH_WINDOW_H=0 turns it off.
 # In the 24 hours to 2026-11-17 08:27Z the frames job ran 354 times at p50 60.2 min: 220 "successes" were the client
 # waiting out --queue-timeout 3600 with 60 exclusive steps ahead and returning no report, and none of 354 returned
 # one. Each wait held one of its mini's two gateway tokens (glaeda docs/CMUX_MINI_RUNNER.md, gatewayRunners), which
@@ -76,7 +80,7 @@ on:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/**"
       - "cmux-tui/crates/cmux-tui-core/src/server/cmd_panes.rs"
       - "cmux-tui/crates/cmux-tui-core/src/server/cmd_tabs.rs"
-      - "cmux-tui/crates/cmux-tui-core/src/server/raw_tab.rs"
+      - "cmux-tui/crates/cmux-tui-core/src/tree_wire/raw_tab.rs"
       - "cmux-tui/crates/cmux-tui-core/src/state/conversation_tabs.rs"
       - "cmux-tui/crates/cmux-tui-core/src/state/kept_tabs.rs"
       - "cmux-tui/crates/cmux-tui-core/src/state/tabs.rs"
@@ -118,8 +122,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # enforce: a budget miss or a failed frames job fails the check. report: it warns, and the check stays green.
   # Either way a run that measured nothing (scope cancelled, no report, queue busy) reads "not measured", green.
   GATE_MODE: report
@@ -134,6 +138,8 @@ env:
   # The longest the frames job waits for its background step to leave the fleet queue (cmux-ci --queue-timeout). The
   # step is submitted only when the queue says it would start by then (ADMIT in the frames job).
   QUEUE_WAIT_S: "1200"
+  # The check run a detached window step's display Mac posts on the measured commit (the frames job's WINDOW_H).
+  REPORT_CHECK: cmux-next tab switch (measured, report-only)
 
 jobs:
   scope:
@@ -177,7 +183,7 @@ jobs:
     if: >-
       needs.scope.outputs.in_scope == 'true' && github.repository == 'manaflow-ai/cmux'
       && github.event_name != 'pull_request' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-gateway-xcode-26.6' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
     # The job holds one of the gateway runner's two tokens while it waits, so it waits only when the queue is short
     # (ADMIT), at most QUEUE_WAIT_S (20 min) for a display worker, and an hour for the build and the measure. Past
     # QUEUE_WAIT_S in the queue the client stops waiting (exit 75), the job cancels the step and the verdict reads not measured
@@ -192,7 +198,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE_SHA: ${{ needs.scope.outputs.base_sha }}
           PR: ${{ github.event.pull_request.number || 'push' }}
+          EVENT: ${{ github.event_name }}
           FLEET_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          # A busy display queue skipped every idle-priority run: 20 of 20 sampled frames jobs in the 25 h to
+          # 2026-11-28 09:53Z read "skip: 43-108 exclusive steps queued", so nothing was ever measured. Then the
+          # job submits one detached step per WINDOW_H-hour window instead. The key reserves the window for the
+          # first accepted commit; different commits or arguments are refused, not measured by that step. The display
+          # Mac posts its verdict as check run REPORT_CHECK on the measured commit (cmux-ci run --report-check
+          # --detach, report_check.go), so no runner waits. At most 24/WINDOW_H steps a day. 0 turns it off.
+          WINDOW_H: ${{ vars.CI_TAB_SWITCH_WINDOW_H || '6' }}
         run: |
           set -uo pipefail
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
@@ -238,6 +252,36 @@ jobs:
           fi
           echo "tab-switch $admit"
           if [[ "$admit" == skip:* ]]; then
+            # The window's step (WINDOW_H above): detached, so it may wait its turn without holding this runner.
+            # tab-switch.sh exits 1 on a budget miss and 3 when it cannot measure; the check run shows which.
+            # Only a busy queue: with no display host online there is nothing to wait for.
+            if [[ "$admit" == *"exclusive steps queued"* && "$WINDOW_H" =~ ^[1-9][0-9]?$ && "$WINDOW_H" -le 24 ]] &&
+              [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
+              hour="$(date -u +%H)"
+              window="$(date -u +%Y%m%d)-w$(( 10#$hour / WINDOW_H ))"
+              # A push's commit is on feat-cmux-next, so the harness may run at it and the check lands on it; a
+              # dispatched ref may not be protected, so it runs the base's harness as the admitted path does.
+              ref="$BASE_SHA"
+              [[ "$EVENT" == push ]] && ref="$HEAD_SHA"
+              dlog="$RUNNER_TEMP/tab-switch/detach.log"
+              "$client" run --class exclusive --measurement --display \
+                --script scripts/measure/tab-switch.sh --ref "$ref" --repo manaflow-ai/cmux \
+                --key "tab-switch-window-$window" --deadline "${WINDOW_H}h" \
+                --report-check "$REPORT_CHECK" --detach \
+                --arg="build=$HEAD_SHA" --arg="rounds=$ROUNDS" --arg="load=$LOADS" \
+                --artifact "$REPORT_PATH" --timeout 3600 --queue-timeout "$(( WINDOW_H * 3600 ))" 2>&1 | tee "$dlog" || true
+              if grep -q ') detached; check run' "$dlog"; then
+                line="$(grep ') detached; check run' "$dlog" | head -1)"
+                echo "${line#cmux-ci: }" > "$RUNNER_TEMP/tab-switch/detached"
+                echo detached > "$RUNNER_TEMP/tab-switch/step-exit"
+                echo "::notice title=Tab switch::the queue is busy (${admit#skip: }); window $window's step: ${line#cmux-ci: }"
+                exit 0
+              fi
+              admit="skip: detached submission was not confirmed for window $window; see detach.log"
+              if grep -q 'step_key already names a different step' "$dlog"; then
+                admit="skip: window $window is reserved for a different commit or arguments; this request was not measured"
+              fi
+            fi
             echo "${admit#skip: }" > "$RUNNER_TEMP/tab-switch/skipped"
             echo skipped > "$RUNNER_TEMP/tab-switch/step-exit"
             echo "::notice title=Tab switch::not measured: ${admit#skip: }"
@@ -252,7 +296,7 @@ jobs:
             --key "tab-switch-pr$PR-$HEAD_SHA-$GITHUB_RUN_ATTEMPT" \
             --arg="build=$HEAD_SHA" --arg="rounds=$ROUNDS" --arg="load=$LOADS" \
             --artifact "$REPORT_PATH" --timeout 3600 --queue-timeout "$QUEUE_WAIT_S" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
-          step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2)"
+          step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" == 75 && -n "$step" ]]; then
             # Not started within QUEUE_WAIT_S: a non-background step stays queued after the client stops waiting.
             "$client" cancel "$step" --reason "tab switch: not started within ${QUEUE_WAIT_S}s" || true
@@ -267,11 +311,14 @@ jobs:
           exit 0
       - name: Upload the report
         if: always()
+        # An upload timeout (CreateArtifact ETIMEDOUT, run 46316755388) is not a measurement: the verdict job reads a
+        # missing report as "not measured", so the frames job stays green on it.
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: tab-switch-${{ github.event.pull_request.number || 'push' }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tab-switch
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
   verdict:
@@ -341,9 +388,16 @@ jobs:
           fi
           report="$RUNNER_TEMP/tab-switch/$(basename "$REPORT_PATH")"
           step_exit="$(cat "$RUNNER_TEMP/tab-switch/step-exit" 2>/dev/null || echo none)"
+          if [[ "$step_exit" == detached ]]; then
+            what="$(cat "$RUNNER_TEMP/tab-switch/detached" 2>/dev/null || echo "a detached step")"
+            printf '### %s: measurement queued, result pending\n\nThe display queue was busy, so this window'"'"'s one step waits its turn there: %s. Its verdict arrives as check run "%s"; submission alone is not a measurement result.\n' \
+              "$title" "$what" "$REPORT_CHECK" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=$title::measurement queued, result pending: $what"
+            exit 0
+          fi
           if [[ "$step_exit" == skipped ]]; then
             why="$(cat "$RUNNER_TEMP/tab-switch/skipped" 2>/dev/null || echo "the display queue was busy")"
-            unmeasured "The display Macs could not start this step within the queue wait, so the frames job did not submit it: $why."
+            unmeasured "No measurement result is available for this request: $why."
           fi
           if [[ "$step_exit" == "$CANNOT_MEASURE_EXIT" ]]; then
             unmeasured "The harness could not measure on its worker (exit $step_exit, for example no Screen Recording grant): see the frames job."

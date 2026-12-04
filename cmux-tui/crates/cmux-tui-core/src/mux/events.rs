@@ -155,6 +155,10 @@ pub enum MuxEvent {
     GitHubChanged {
         live: Option<bool>,
     },
+    /// An app window's record (`window_record.put|delete`, state/window_records.rs) changed: what it
+    /// shows, its selected tab per pane, its focused pane, its order. Apps hear it as
+    /// `window_record.changed`; no subscribe event carries it (the app wrote it).
+    WindowRecordsChanged,
     /// The settings file or a managed layer changed (`settings-v1`;
     /// mux/settings.rs).
     SettingsChanged(cmux_config::Change),
@@ -256,6 +260,11 @@ pub enum MuxEvent {
     /// [`MuxEvent::ComputerUseActivity`]: the person's own local connections
     /// only.
     ComputerUsePreview(Arc<Value>),
+    /// One save `cmux live auto` routed (live_auto.rs): `{event: "swap.done",
+    /// worktree, layer, ms, trigger_ms, state_kept, paths, error?, reason?,
+    /// daemons?, outcome?}`. Delivered like [`MuxEvent::ComputerUseActivity`]:
+    /// the person's own local connections only.
+    SwapDone(Arc<Value>),
     /// The chats `chat.list` answers changed (`chat_index.rs`): the index's
     /// new revision. Apps hear it as `chat.changed` (apps/routing.rs); raw
     /// `subscribe` clients do not get it.

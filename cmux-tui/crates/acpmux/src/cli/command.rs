@@ -3,12 +3,13 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
+pub use crate::cli::command_daemon::DaemonCmd;
 pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    InboxArgs, InboxCmd, ListenCmd, SendNotice, SendRelay, SendThread, SessionCmd,
-    SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
+    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -155,6 +156,9 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
+    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
+    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
+    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
@@ -176,7 +180,7 @@ pub fn owns_word(word: &str) -> bool {
     Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod agent_front_door_tests {
     use super::owns_word;
 
@@ -227,6 +231,7 @@ pub(super) mod aliases {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)] // parsed once per process and matched at once; boxing buys nothing
 pub enum Command {
     /// Run a task on several models in separate worktrees and compare the reviewer's winner.
     #[command(subcommand)]
@@ -246,6 +251,26 @@ pub enum Command {
     /// timeout, 4 head moved off --sha (`cli/pr_wait.rs`).
     #[command(name = "pr-wait")]
     PrWait(crate::cli::pr_wait::PrWaitArgs),
+    /// One GitHub read of a repos/OWNER/REPO/... path through this machine's one poller: a kept
+    /// answer while it is fresh, a conditional read (a 304 costs no quota) when not, the kept
+    /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
+    #[command(name = "gh-read")]
+    GhRead(crate::cli::gh_read::GhReadArgs),
+    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
+    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
+    /// gh's output and exits with its code (`cli/gh_write.rs`).
+    #[command(name = "gh-write")]
+    GhWrite(crate::cli::gh_write::GhWriteArgs),
+    /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
+    /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
+    /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
+    #[command(name = "gh-content")]
+    GhContent(crate::cli::gh_content::GhContentArgs),
+    /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
+    /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
+    /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
+    #[command(name = "gh-merged")]
+    GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -257,7 +282,7 @@ pub enum Command {
     /// Send a local brief to another harness on a machine (or the least-loaded
     /// allowed machine with `--machine auto`) and record its identity.
     Dispatch(DispatchArgs),
-    /// Start and inspect background tasks owned by this agent session.
+    /// Start, list, read and stop the background tasks this agent session started.
     #[command(subcommand)]
     Bg(crate::cli::bg::BgCmd),
     /// Read the current session's inbox notices and message threads.
@@ -421,12 +446,48 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
+    /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
+    #[command(name = "fork-merge", hide = true)]
+    ForkMerge(crate::cli::fork_merge::ForkMergeArgs),
+    /// A run-elsewhere task's runner for a Cloud or AutoCloud machine: writes the run's script
+    /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
+    #[command(name = "run-elsewhere-carrier", hide = true)]
+    RunElsewhereCarrier(crate::cli::run_elsewhere_carrier::RunElsewhereCarrierArgs),
     /// Run a heavy build or test on a fork of this Cloud machine (RFD 0144 piece 3,
     /// `placement/run_vm.rs`): its output streams here, its file changes come back. Runs here
     /// when AutoCloud is off, this is no Cloud machine, or the command is not a heavy class.
     #[command(name = "run-vm", hide = true)]
     RunVm {
-        /// The shell command, after `--`.
+        /// The program an exec router shim stands in for (`placement/exec_router.rs`): the
+        /// words after `--` are then its arguments, not a shell command.
+        #[arg(long, value_name = "PROGRAM")]
+        shim: Option<String>,
+        /// The shell command (or, with `--shim`, the program's arguments), after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// This person's AutoCloud usage against their plan's caps (RFD 0172 step 4,
+    /// `placement/tier_gate.rs`): active RAM, machines and disk, each against its cap, as JSON.
+    #[command(name = "vm-usage")]
+    VmUsage,
+    /// The exec router (`placement/exec_router.rs`): where each heavy command an agent, a
+    /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
+    #[command(name = "exec-router", subcommand)]
+    Exec(ExecCmd),
+    /// A `gh run view` log, served from or kept in this machine's shared cache of finished CI
+    /// logs (harness magic `sharedCache`, `ci_log_cache.rs`); the Bash hook puts it before `gh`.
+    #[command(name = "ci-log-cache", hide = true)]
+    CiLogCache {
+        /// The `gh` command, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
+    /// A check served from the run the daemon made of it ahead of the lane, while the tree is as
+    /// it was then, or run as asked (harness magic `speculative`, `spec_exec.rs`).
+    #[command(name = "spec-serve", hide = true)]
+    SpecServe {
+        /// The check's command line, after `--`.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
@@ -447,6 +508,14 @@ pub enum Command {
     /// holds any provider login. Names and verdicts only, never a value. Needs no daemon.
     #[command(name = "machine-auth")]
     MachineAuth,
+    /// Break glass: sign this machine out of Claude, Codex or Gemini (the CLI's own logout, its
+    /// login files removed) and read back that no login stays. Paths only, never a value.
+    #[command(name = "machine-logout")]
+    MachineLogout {
+        /// claude, codex, gemini or all (the default).
+        #[arg(long)]
+        provider: Option<String>,
+    },
     /// Show or set presets: `preset`, `preset deepseek harness=opencode model=opencode-go/deepseek-v4-pro effort=low`,
     /// `preset omx harness=codex 'env.CODEX_HOME=${cwd}/.codex'`. `key=` clears one key; `--clear` removes the preset.
     #[command(aliases = aliases::PRESET)]
@@ -468,6 +537,8 @@ pub enum Command {
         #[arg(long)]
         clear: bool,
     },
+    #[command(hide = true)]
+    LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
@@ -592,6 +663,12 @@ pub enum Command {
         /// 60 for an FYI (a block or a question wakes it at once). This only tightens that.
         #[arg(long, value_name = "DURATION", value_parser = crate::prompt_class::parse_within)]
         within: Option<u64>,
+        /// Send the same text to more than 8 sessions on other machines from outside any chat
+        /// on purpose. Without it, a script's ninth such send of one text in 10 minutes is
+        /// refused: that is a loop over `acpmux ls --json`, which lists every machine, when
+        /// `--machine local` was meant (`server/script_fanout.rs`). `--tag` sends pass it.
+        #[arg(long)]
+        fanout_ok: bool,
     },
     /// Team-scoped durable messages. Needs a team hub (`meshRelay`); on there by default.
     #[command(aliases = aliases::INBOX)]
@@ -628,11 +705,21 @@ pub enum Command {
         #[arg(required = true)]
         sessions: Vec<String>,
     },
+    /// Export the audit log (approvals, reviews) as JSON lines on stdout, oldest first, for an
+    /// org's bucket or SIEM (RFD 0211); resume with the `next-cursor` it prints on stderr.
+    AuditExport(crate::cli::audit_export::ExportArgs),
     /// Bring archived chats back to the lists. One that is not archived is left as it is.
     Unarchive {
         /// Session names or ids (`host/name` for a peer's).
         #[arg(required = true)]
         sessions: Vec<String>,
+    },
+    /// Bring a chat the lifecycle pass (or anyone) archived back in one step: unarchived,
+    /// undeleted when deleted, and its log back on this disk, fetched from cloud history when it
+    /// was offloaded there.
+    Restore {
+        /// The chat's id or name.
+        session: String,
     },
     /// Open the TUI on a session, or on the session list.
     #[command(aliases = aliases::ATTACH)]
@@ -797,6 +884,10 @@ pub enum Command {
     /// archives.
     #[command(subcommand, aliases = aliases::WORKTREE)]
     Worktree(crate::cli::worktree::WorktreeCmd),
+    /// Keep this machine's disk under budget: status, clean, why, tick (the headless pass a
+    /// timer runs), install-timer. `cmux care ...` is the same.
+    #[command(subcommand)]
+    Care(crate::cli::care::CareCmd),
     /// Download one large file over parallel range requests (16 by default), for a path where
     /// one stream is slow (a Cloud VM's IPv4 from GitHub). Follows redirects; checks the length
     /// and, with --sha256, the hash before the file appears at -o.
@@ -825,9 +916,6 @@ pub enum Command {
     /// The daemon: run, status, start, restart, shutdown (also stop), config, harnesses, reload, models, schema.
     #[command(subcommand, aliases = aliases::DAEMON)]
     Daemon(DaemonCmd),
-    /// Serve the local CodeRouter in a separate process.
-    #[command(subcommand)]
-    Router(RouterCmd),
     /// cmux Computer Use for one agent session: an MCP stdio server
     /// (agent_tools.rs registers it; not for people; see `cmux computer-use`).
     #[command(hide = true)]
@@ -896,6 +984,8 @@ pub enum Command {
         ttl: Option<u64>,
     },
     #[command(hide = true)]
+    UnsettleCmd { session: String },
+    #[command(hide = true)]
     SessionSearch(crate::cli::session_search::SearchArgs),
     #[command(hide = true)]
     RulesCmd {
@@ -936,15 +1026,7 @@ pub enum Command {
     /// A Cloud machine: make the reserved folder of its first home chat and warm an agent in it
     /// (`hub/pool/reserved.rs`). The Cloud app runs it right after keying a spare machine.
     #[command(name = "warm-home", hide = true)]
-    WarmHome {
-        /// Answer once the agent is ready, not when it starts.
-        #[arg(long)]
-        wait: bool,
-        /// A harness and model the person set up, `HARNESS[:MODEL]`, warmed beside the default
-        /// (personal spares; repeat for each, at most 4).
-        #[arg(long = "shape", value_name = "HARNESS[:MODEL]")]
-        shapes: Vec<String>,
-    },
+    WarmHome(crate::cli::warm_home::WarmHomeArgs),
     /// The harnesses and models this machine's person used in the last week (newest first, at
     /// most 4), as `warm-home --shape` takes them: the Cloud app reads them on the Mac and warms
     /// a spare of each on the person's Cloud machine.
@@ -963,16 +1045,30 @@ pub enum Command {
         session: String,
         #[arg(long)]
         purge: bool,
+        /// With `--purge`: delete now, with no grace to restore it.
+        #[arg(long, requires = "purge")]
+        now: bool,
         /// Set from `session stop --if-idle`; the hidden spelling takes no condition.
         #[arg(skip)]
         condition: StopIf,
         #[command(flatten)]
         close: CloseArgs,
     },
+    /// `session undelete`.
+    #[command(hide = true)]
+    Undelete { session: String },
+    /// `session deleted`.
+    #[command(hide = true)]
+    Deleted,
     #[command(hide = true)]
     RestartAgent { session: String },
     #[command(hide = true)]
-    RouteDeath { facts: PathBuf },
+    RouteDeath {
+        session: Option<String>,
+        facts: Option<PathBuf>,
+        #[arg(long)]
+        show_facts: bool,
+    },
     #[command(hide = true)]
     PauseAgent { session: String },
     #[command(hide = true)]
@@ -991,6 +1087,7 @@ pub enum Command {
         reason: Option<String>,
         status: bool,
         hold_for: Option<String>,
+        thaw_order: Option<Vec<String>>,
     },
     #[command(hide = true)]
     ResumeQueue {
@@ -1024,6 +1121,24 @@ pub enum Command {
         after_help = "Examples:\n  acpmux icon @ 🥭\n  acpmux icon @ sf:leaf.fill\n  acpmux icon @ ./mark.svg\n  acpmux icon @ https://github.com\n  acpmux rename @ Mango --handle --icon 🥭\n  acpmux icon @ none"
     )]
     Icon { session: String, icon: Option<String> },
+    /// A frame of the chat's page now, kept in its running turn's frames strip (cmuxterm-hq RFD
+    /// 0152): `--built SOURCE` says a `cmux live` loop's build is in place (`rust`, `swift`,
+    /// `chromium`, `web`), so the frame shows the swapped build, not the save before it. `@` is the
+    /// chat this shell runs in. `--tree PATH`: the loop's checkout; every chat whose running turn
+    /// worked in it gets the frame too, and outside a chat (`@` with no `ACPMUX_SESSION_ID`) only
+    /// they do. No running turn: nothing is taken.
+    #[command(
+        hide = true,
+        after_help = "Examples:\n  acpmux frame @ --built rust\n  acpmux frame @ --built swift --tree ~/src/cmux"
+    )]
+    Frame {
+        #[arg(default_value = "@")]
+        session: String,
+        #[arg(long, value_name = "SOURCE")]
+        built: String,
+        #[arg(long, value_name = "PATH")]
+        tree: Option<std::path::PathBuf>,
+    },
     /// Make a session the successor of sessions that died or moved (a rotation, a restart under a
     /// new name, a move): a message to one of them reaches it, here and through the mesh hub.
     /// Each name it takes over keeps the names that one answered to.
@@ -1044,41 +1159,13 @@ pub enum Command {
         #[command(subcommand)]
         cmd: RoleCmd,
     },
-    /// Give the session this shell runs in a stable name every machine that peers this one sends
-    /// to: a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
-    /// terminal `claude`). Run it from that session's own Bash tool: it delivers a one-time code
-    /// into the session's inbox, and the session finishes with `acpmux register NAME --code CODE`
-    /// (macOS: the daemon checks the process is Claude Code by its signature). A Codex desktop
-    /// thread does not register (nothing ties a shell to its thread); start Codex with acpmux. Then `acpmux send NAME ...` reaches it through the outbox (queued and tried again
-    /// while it is not running, `send --status`), and its own `acpmux send` goes out under NAME.
-    /// Run it again after the session restarts (a new process gets a new token). A brand-new
-    /// session registers after its first turn, once it has a transcript. Such a session's own
-    /// `acpmux send` takes the first step itself, as claude-desktop-<first 8 of its session id>,
-    /// so a chat that messages an agent gets the code without asking
+    /// Give a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
+    /// terminal `claude`) a stable name others send to: `cli/register.rs` has the whole help.
     #[command(
-        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait cosmic-gray/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
+        long_about = crate::cli::register::LONG_ABOUT,
+        after_help = crate::cli::register::EXAMPLES
     )]
-    Register {
-        /// The name, e.g. desktop-zoe.
-        #[arg(required_unless_present = "renew")]
-        name: Option<String>,
-        /// The one-time code acpmux delivered into this session's inbox after a first
-        /// `acpmux register NAME`: the second step, run by the session that received it.
-        #[arg(long, conflicts_with = "renew")]
-        code: Option<String>,
-        /// For a Claude Code hook (SessionStart, Stop): hand a registered chat's new token to
-        /// acpmux after Claude Code restarted with `--resume`, so its name reaches it again with
-        /// no one running `register`. Silent, never fails, and delivers nothing to a chat that
-        /// never registered.
-        #[arg(long)]
-        renew: bool,
-        /// For cmux's own Claude Code hook (`cmux-tui-hook`, UserPromptSubmit): the first step
-        /// with no person's step, under NAME unless the chat has a name already. Nothing when
-        /// the chat is registered with this process; else a one-time code goes to the chat's
-        /// inbox, as from a send. Starts no daemon, never fails (`cli/hook_register.rs`).
-        #[arg(long, hide = true, conflicts_with_all = ["code", "renew"], requires = "name")]
-        auto: bool,
-    },
+    Register(crate::cli::register::RegisterArgs),
     #[command(hide = true)]
     DetachParent { session: String },
     #[command(hide = true)]
@@ -1095,8 +1182,9 @@ pub enum Command {
         /// conversation with its first prompt.
         #[arg(long)]
         harness: Option<String>,
-        /// The model the fork starts on (with --harness).
-        #[arg(long, short, requires = "harness")]
+        /// The model the fork runs, on --harness or the chat's own harness (MODEL or
+        /// HARNESS/MODEL). A model the harness does not list fails the fork.
+        #[arg(long, short)]
         model: Option<String>,
     },
     #[command(hide = true)]
@@ -1123,6 +1211,8 @@ pub enum Command {
         on: String,
         #[arg(long)]
         reason: Option<String>,
+        #[arg(long)]
+        wait: bool,
     },
     #[command(hide = true)]
     Export {
@@ -1168,6 +1258,8 @@ pub enum Command {
     #[command(hide = true)]
     HistoryOffload(HistoryOffloadArgs),
     #[command(hide = true)]
+    Lifecycle(LifecycleArgs),
+    #[command(hide = true)]
     TranscriptOffload(TranscriptOffloadArgs),
     #[command(hide = true)]
     Status {
@@ -1187,19 +1279,36 @@ pub enum Command {
     DaemonEnroll { person_key_fd: i32 },
     #[command(hide = true)]
     DaemonRestart,
+    #[command(hide = true)]
+    DaemonExpectRelaunch { within: u64, reason: String },
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
         top: usize,
     },
+    /// `daemon heap-dump`: the running daemon's sampled heap profile.
+    #[command(hide = true)]
+    DaemonHeapDump {
+        #[arg(long)]
+        start: Option<usize>,
+        #[arg(long)]
+        stop: bool,
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+    },
     /// `daemon felt`: the felt-latency histograms (the net graph).
     #[command(hide = true)]
     DaemonFelt,
+    /// `daemon watchdog-hold`: hold the daemon's systemd watchdog for a pause.
+    #[command(hide = true)]
+    DaemonWatchdogHold,
     /// `daemon placement`: one tailnet placement update.
     #[command(hide = true)]
     DaemonPlacement { message: String },
@@ -1291,7 +1400,22 @@ pub enum Command {
         /// then exits 1, never 75, so the unit keeps retrying.
         #[arg(long)]
         take_over: bool,
+        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
+        #[arg(long, hide = true)]
+        handoff_lock_fd: Option<i32>,
+        /// A restart's exec in place: the inherited unix socket listener.
+        #[arg(long, hide = true)]
+        handoff_unix_fd: Option<i32>,
+        /// A restart's exec in place: the inherited WebSocket listener.
+        #[arg(long, hide = true)]
+        handoff_ws_fd: Option<i32>,
+        /// A restart's exec in place: how many restarts this process came through.
+        #[arg(long, hide = true)]
+        handoff_count: Option<u32>,
     },
+    /// `daemon handoff-check`: the build and the restart handoff this binary takes.
+    #[command(hide = true)]
+    DaemonHandoffCheck,
 }
 
 #[derive(Args)]
@@ -1336,179 +1460,6 @@ pub enum RoleCmd {
     },
     /// Every role and successor entry the sessions here hold.
     Ls,
-}
-
-#[derive(Subcommand)]
-pub enum DaemonCmd {
-    /// Run the daemon in the foreground.
-    Run {
-        /// Also serve WebSocket clients, e.g. 127.0.0.1:47811
-        #[arg(long)]
-        listen: Option<String>,
-        /// Bearer token WebSocket clients must present.
-        #[arg(long)]
-        token: Option<String>,
-        /// Allow a network (non-loopback) --listen or websocket.listen address.
-        /// The listener speaks plain ws://, so its token crosses that network
-        /// in clear; prefer loopback reached through ssh or a TLS proxy.
-        #[arg(long)]
-        insecure_network_listen: bool,
-        /// Keep everything in memory. Nothing survives restart.
-        #[arg(long)]
-        memory: bool,
-        /// Log level filter, e.g. debug or acpmux=trace
-        #[arg(long, default_value = "info")]
-        log: String,
-        /// Write one JSON line ({"ready":true,"pid","socket","listen","webUrl"}) to this
-        /// inherited file descriptor once the socket and listen address are bound.
-        #[arg(long)]
-        ready_fd: Option<i32>,
-        /// Read this launch's person key (64 hex characters) from this
-        /// inherited file descriptor, then close it. Only the cmux app passes
-        /// it, and only an unsigned daemon takes it (`hub/person.rs`).
-        #[arg(long)]
-        person_key_fd: Option<i32>,
-        /// A loopback page dev server origin the web listener also accepts
-        /// (`http://127.0.0.1:<port>` or `http://localhost:<port>`). Only a
-        /// Debug app passes it, for its agent pane dev server; it is not saved.
-        #[arg(long = "allow-dev-origin")]
-        allow_dev_origin: Vec<String>,
-        /// A development launch: `--allow-dev-origin` is honored only with it
-        /// (or in a debug build). Release launchers never pass it.
-        #[arg(long)]
-        dev: bool,
-        /// This daemon is the home's supervised owner (the systemd unit passes it): when another
-        /// daemon of this home holds the lock and serves this same socket, ask it to hand over
-        /// (its agents keep running for this daemon to adopt) instead of exiting. A lock refusal
-        /// then exits 1, never 75, so the unit keeps retrying.
-        #[arg(long)]
-        take_over: bool,
-    },
-    /// Daemon status, hosts, and the web URL (without its token).
-    Status {
-        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
-        #[arg(long)]
-        show_token: bool,
-    },
-    /// Start the daemon unless one runs, wait until it accepts clients, and print its status.
-    Start {
-        /// Read this launch's person key (64 hex characters, one line) from
-        /// this descriptor (0: stdin) and hand it to the daemon it starts,
-        /// once that daemon is not dumpable. Only the cmux app's own ssh exec
-        /// or VM provisioning passes it; refused while a daemon runs.
-        #[arg(long)]
-        person_key_fd: Option<i32>,
-        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
-        #[arg(long)]
-        show_token: bool,
-    },
-    /// Give the daemon that runs the person key (64 hex characters, one line) from this
-    /// descriptor, and print its status. Only the VM provisioning exec runs it, as root: the
-    /// daemon takes the key only from a root peer, and only when it is not root itself
-    /// (`daemon/provision.rs`). It never starts a daemon.
-    #[command(hide = true)]
-    Enroll {
-        /// The descriptor to read the key from (0: stdin).
-        #[arg(long)]
-        person_key_fd: i32,
-    },
-    /// The busiest callers of the running daemon over a recent window (at most the last 10
-    /// minutes): requests, bytes in and out, and each caller's client name, origin, pid and
-    /// session, so a client that asks too often can be found. A daemon without per-caller stats
-    /// shows its list replies by client instead.
-    Stats {
-        /// One row per caller (with its busiest methods) or per method.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
-        by: crate::cli::daemon_stats::By,
-        /// The window, e.g. 60s, 5m or 10m (at most 10m).
-        #[arg(long, default_value = "60s")]
-        since: String,
-        /// How many rows.
-        #[arg(long, default_value_t = 20)]
-        top: usize,
-    },
-    /// The felt-latency histograms of the running daemon (the net graph): p50, p90 and p99 of what a
-    /// person feels (a prompt's send to ack, a typed key's echo) over the last minute and since
-    /// start. Numbers and names only.
-    Felt,
-    /// Tell the stable tailnet node's front where a workspace runs now: one placement message as
-    /// JSON (`{"kind":"moved","workspace":"default","placement":{"ssh":"10.0.0.5:22"}}`; kinds
-    /// set, moved, removed). Open connections keep their target; new ones go to the new place.
-    Placement {
-        /// The placement message (JSON).
-        message: String,
-    },
-    /// Restart the daemon, preserving hosted sessions so they resume on startup.
-    Restart,
-    /// Clear what dead daemons left: for the shared home and each per-build home, the socket and
-    /// pid file of a daemon whose lock nobody holds and whose pid is gone. A running daemon is
-    /// never stopped from outside: one whose executable is gone stops itself once unused for 5
-    /// minutes. A dry run that lists every home, what it would clear and why each other is left,
-    /// unless --apply. A daemon on the person's own homes runs this by itself every 10 minutes
-    /// (`ACPMUX_DAEMON_PRUNE=0` turns that and the retired stop off).
-    Prune {
-        /// Stop the retired daemons (SIGTERM: their hosted agents keep running for the next
-        /// daemon of that home), each logged with pid, build, age and reason.
-        #[arg(long)]
-        apply: bool,
-    },
-    /// The service that keeps this machine's daemon running: the LaunchAgent on macOS, the
-    /// user systemd unit on Linux (the files `host setup` writes on an ssh host).
-    Service {
-        #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
-    },
-    /// Stop the daemon. Hosted agents keep running for the next daemon to
-    /// adopt (a restart or an update); pooled hosts end. `--end-agents` ends
-    /// every agent process too, agent hosts included, returns once they all
-    /// exited, and fails naming any host left.
-    #[command(visible_alias = "stop", alias = "kill-server")]
-    Shutdown {
-        /// Accepted for callers of older builds, where a plain shutdown ended
-        /// the agents; hosted agents keep running anyway.
-        #[arg(long, hide = true, conflicts_with = "end_agents")]
-        keep_agents: bool,
-        /// Signal service restart to clients while stopping for an external updater.
-        #[arg(long, conflicts_with = "end_agents")]
-        restart: bool,
-        /// End every agent process too, hosted agents and their hosts included.
-        #[arg(long)]
-        end_agents: bool,
-    },
-    /// Print the config path and contents (without its tokens).
-    Config {
-        /// Print the bearer tokens too (`--json` always has them).
-        #[arg(long)]
-        show_token: bool,
-        /// Set a host-wide session resource setting as KEY=VALUE.
-        #[arg(long, value_name = "KEY=VALUE")]
-        set: Option<String>,
-    },
-    /// Show configured harnesses with their family and defaults.
-    Harnesses,
-    /// Reload catalog configuration without stopping sessions.
-    Reload,
-    /// Compact the event logs of chats closed for longer than `store.closedLogDays` (default
-    /// 14): their raw harness lines and long tool output go, their messages stay.
-    Retention(RetentionArgs),
-    /// Delete the history of chats unchanged for longer than `agents.chats.deleteHistoryAfterDays`
-    /// (or --older-than-days): closed or archived, not pinned, nothing using them. --dry-run
-    /// previews them; --export copies each one first.
-    HistoryDelete(HistoryDeleteArgs),
-    /// Move old cold-archived chats to cloud history (`agents.chats.cloudOffload`), keeping a stub
-    /// that fetches them back on open. --dry-run lists them.
-    HistoryOffload(HistoryOffloadArgs),
-    /// Copy Claude's and Codex's transcripts to cloud history, read-only (setting
-    /// `agents.chats.transcriptOffload`, off by default).
-    TranscriptOffload(TranscriptOffloadArgs),
-    /// Print the RPC schema (methods, notifications, types, exit codes) as JSON.
-    Schema,
-    /// Every model id each harness declares or reports (`provider/model` for OpenCode and pi).
-    Models {
-        /// Forget the reported catalogs and probe every harness again now.
-        #[arg(long)]
-        refresh: bool,
-    },
 }
 
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
@@ -1569,6 +1520,13 @@ pub struct HistoryDeleteArgs {
 }
 
 #[derive(Args, Clone, Debug)]
+pub struct LifecycleArgs {
+    /// Only list the chats a pass would take, and why the rest stay.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Args, Clone, Debug)]
 pub struct HistoryOffloadArgs {
     /// Only list the chats a pass would offload.
     #[arg(long)]
@@ -1612,26 +1570,38 @@ pub fn flatten(c: Command) -> Command {
         Command::Session(sc) => match sc {
             SessionCmd::Info { session, fields } => Command::Info { session, fields },
             SessionCmd::Cancel { session } => Command::Cancel { session },
-            SessionCmd::Stop { session, purge, mesh, condition, close } if !mesh.mesh => {
-                Command::Kill { session, purge, condition, close }
+            SessionCmd::Stop { session, purge, now, mesh, condition, close } if !mesh.mesh => {
+                Command::Kill { session, purge, now, condition, close }
             }
+            SessionCmd::Undelete { session } => Command::Undelete { session },
+            SessionCmd::Deleted => Command::Deleted,
             SessionCmd::Restart { session } => Command::RestartAgent { session },
-            SessionCmd::Route { facts } => Command::RouteDeath { facts },
+            SessionCmd::Route { session, facts, show_facts } => {
+                Command::RouteDeath { session, facts, show_facts }
+            }
             SessionCmd::Pause { session } => Command::PauseAgent { session },
             SessionCmd::Wake { session } => Command::WakeAgent { session },
             SessionCmd::PlaceSet(args) => Command::PlaceSession(args),
-            SessionCmd::Hold { session, fleet, allow, set_allow, reason, status, hold_for } => {
-                Command::SessionHold {
-                    session,
-                    held: true,
-                    fleet,
-                    allow,
-                    set_allow,
-                    reason,
-                    status,
-                    hold_for,
-                }
-            }
+            SessionCmd::Hold {
+                session,
+                fleet,
+                allow,
+                set_allow,
+                reason,
+                status,
+                hold_for,
+                thaw_order,
+            } => Command::SessionHold {
+                session,
+                held: true,
+                fleet,
+                allow,
+                set_allow,
+                reason,
+                status,
+                hold_for,
+                thaw_order,
+            },
             SessionCmd::Release { session, fleet } => Command::SessionHold {
                 session,
                 held: false,
@@ -1641,6 +1611,7 @@ pub fn flatten(c: Command) -> Command {
                 reason: None,
                 status: false,
                 hold_for: None,
+                thaw_order: None,
             },
             SessionCmd::Icon { session, icon } => Command::Icon { session, icon },
             SessionCmd::Rename { session, new_name, handle, icon } => {
@@ -1671,7 +1642,9 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Deny { session } => Command::Deny { session },
             SessionCmd::Answer { session, answer } => Command::Answer { session, answer },
-            SessionCmd::Place { session, on, reason } => Command::Place { session, on, reason },
+            SessionCmd::Place { session, on, reason, wait } => {
+                Command::Place { session, on, reason, wait }
+            }
             SessionCmd::Export { session, dest } => Command::Export { session, dest },
             SessionCmd::Import { path, name } => Command::Import { path, name },
             SessionCmd::Transfer { session, to, cwd, name, interrupt, after_turn } => {
@@ -1679,12 +1652,42 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
+            SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
                 Command::Tail { session, last, follow, since }
             }
             SessionCmd::Tag { session, assignments, remove, ttl } => {
                 Command::TagCmd { session, assignments, remove, ttl }
             }
+            // The tags `hub/auto_settle.rs` reads: archived with a reason, and the override.
+            SessionCmd::Settle { session } => Command::TagCmd {
+                session,
+                assignments: vec![
+                    format!("archived={}", crate::store::now_ms()),
+                    format!(
+                        "{}={}",
+                        crate::hub::auto_settle::SETTLED_TAG,
+                        crate::hub::auto_settle::Reason::Manual.as_str()
+                    ),
+                ],
+                remove: vec!["unsettled".into()],
+                ttl: None,
+            },
+            SessionCmd::Unsettle { session } => Command::UnsettleCmd { session },
+            SessionCmd::AutoSettle { session, mode } => match mode {
+                AutoSettleMode::Never => Command::TagCmd {
+                    session,
+                    assignments: vec!["autoSettle=never".into()],
+                    remove: vec![],
+                    ttl: None,
+                },
+                AutoSettleMode::Follow => Command::TagCmd {
+                    session,
+                    assignments: vec![],
+                    remove: vec!["autoSettle".into()],
+                    ttl: None,
+                },
+            },
             SessionCmd::Limits { session, max, clear } => {
                 Command::LimitsCmd { session, max, clear }
             }
@@ -1720,6 +1723,10 @@ pub fn flatten(c: Command) -> Command {
                 allow_dev_origin,
                 dev,
                 take_over,
+                handoff_lock_fd,
+                handoff_unix_fd,
+                handoff_ws_fd,
+                handoff_count,
             } => Command::DaemonRun {
                 listen,
                 token,
@@ -1731,7 +1738,12 @@ pub fn flatten(c: Command) -> Command {
                 allow_dev_origin,
                 dev,
                 take_over,
+                handoff_lock_fd,
+                handoff_unix_fd,
+                handoff_ws_fd,
+                handoff_count,
             },
+            DaemonCmd::HandoffCheck => Command::DaemonHandoffCheck,
             DaemonCmd::Status { show_token } => Command::Status { show_token },
             DaemonCmd::Start { person_key_fd, show_token } => {
                 Command::DaemonStart { person_key_fd, show_token }
@@ -1741,8 +1753,17 @@ pub fn flatten(c: Command) -> Command {
                 Command::Shutdown { keep_agents, end_agents, restart }
             }
             DaemonCmd::Restart => Command::DaemonRestart,
-            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
+            DaemonCmd::ExpectRelaunch { within, reason } => {
+                Command::DaemonExpectRelaunch { within, reason }
+            }
+            DaemonCmd::Stats { by, sort, since, top } => {
+                Command::DaemonStats { by, sort, since, top }
+            }
+            DaemonCmd::HeapDump { start, stop, top } => {
+                Command::DaemonHeapDump { start, stop, top }
+            }
             DaemonCmd::Felt => Command::DaemonFelt,
+            DaemonCmd::WatchdogHold => Command::DaemonWatchdogHold,
             DaemonCmd::Placement { message } => Command::DaemonPlacement { message },
             DaemonCmd::Prune { apply } => Command::DaemonPrune { apply },
             DaemonCmd::Service { action } => Command::DaemonService { action },
@@ -1752,93 +1773,55 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::Retention(args) => Command::Retention(args),
             DaemonCmd::HistoryDelete(args) => Command::HistoryDelete(args),
             DaemonCmd::HistoryOffload(args) => Command::HistoryOffload(args),
+            DaemonCmd::Lifecycle(args) => Command::Lifecycle(args),
             DaemonCmd::TranscriptOffload(args) => Command::TranscriptOffload(args),
             DaemonCmd::Schema => Command::Schema,
             DaemonCmd::Models { refresh } => Command::Models { refresh },
         },
         Command::Host(pc) => Command::Host(pc),
-        Command::Router(RouterCmd::Serve) => Command::Router(RouterCmd::Serve),
         other => other,
     }
 }
 
-#[derive(Subcommand)]
-pub enum RouterCmd {
-    /// Start the phase-one local router listeners.
-    Serve,
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "intent_tests.rs"]
 mod intent_tests;
 
-#[cfg(test)]
-mod config_set_tests {
-    use super::{Cli, Command};
-    use clap::Parser;
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "command_parse_tests.rs"]
+mod parse_tests;
 
-    #[test]
-    fn config_set_accepts_session_resource_assignment() {
-        let cli =
-            Cli::try_parse_from(["acpmux", "config", "--set", "session.memory_mb=6144"]).unwrap();
-        match cli.command {
-            Some(Command::Config { set: Some(value), .. }) => {
-                assert_eq!(value, "session.memory_mb=6144")
-            }
-            _ => panic!("unexpected command"),
-        }
-    }
-}
-
-#[cfg(test)]
-mod deadline_defaults_tests {
-    use super::{Cli, Command};
-    use clap::Parser;
-
-    #[test]
-    fn send_waits_for_a_live_peer_by_default() {
-        let cli = Cli::try_parse_from(["acpmux", "send", "session", "slow reply"]).unwrap();
-        match cli.command {
-            Some(Command::Send { stall, .. }) => assert_eq!(stall, 0),
-            _ => panic!("expected send command"),
-        }
-    }
-
-    #[test]
-    fn explicit_stall_remains_a_caller_choice() {
-        let cli = Cli::try_parse_from(["acpmux", "send", "session", "--stall", "7"]).unwrap();
-        match cli.command {
-            Some(Command::Send { stall, .. }) => assert_eq!(stall, 7),
-            _ => panic!("expected send command"),
-        }
-    }
-
-    /// `acpmux send --gather` (`hub/cold_wake.rs`): a named sender's message or notice that waits
-    /// for the chat's batch, and so never waits for its reply.
-    #[test]
-    fn a_gather_send_parses_and_never_waits_for_a_reply() {
-        let parse = |argv: &[&str]| Cli::try_parse_from(argv);
-        assert!(parse(&["acpmux", "send", "c", "hi", "--gather", "--from", "forum"]).is_ok());
-        let notice = [
-            "acpmux",
-            "send",
-            "c",
-            "--notice",
-            "--severity",
-            "info",
-            "--title",
-            "T",
-            "--sender",
-            "slack",
-            "--gather",
-        ];
-        assert!(parse(&notice).is_ok());
-        for clash in ["--wait", "--quiet"] {
-            assert!(parse(&["acpmux", "send", "c", "hi", "--gather", clash]).is_err(), "{clash}");
-        }
-    }
+/// `acpmux exec-router ...`.
+#[derive(Debug, clap::Subcommand)]
+pub enum ExecCmd {
+    /// Each routing decision, newest last: where it ran (fork or here), what sent it (hook,
+    /// shim), the program, wall time, exit, bytes back, and the cause when it ran here.
+    Trace {
+        /// How many of the newest decisions.
+        #[arg(long, default_value_t = 20)]
+        last: usize,
+    },
+    /// The identical-result rule (`placement/exec_conformance.rs`): run a fixed corpus of
+    /// commands (a tiny cargo build and test, file writes, a failing exit, stdout and stderr
+    /// order, creates, deletes, renames and a symlink, ...) in fresh copies of a fixture
+    /// checkout, once with CMUX_EXEC_ROUTE=local and once routed, and compare exit code, output
+    /// and the resulting file tree. One row per case, then `identical N/M`; exits 1 unless every
+    /// case was routed and none differed beyond its documented divergence. Run it in a Cloud
+    /// machine session with run VMs on: elsewhere the routed side runs here and proves nothing.
+    Conformance {
+        /// Only these cases (repeatable); default every case.
+        #[arg(long = "case", value_name = "NAME")]
+        cases: Vec<String>,
+        /// Where the work copies go (default `$ACPMUX_HOME/exec-conformance/run-*`, removed
+        /// after a passing run). Must be on the disk a fork copies.
+        #[arg(long, value_name = "DIR")]
+        dir: Option<std::path::PathBuf>,
+        /// Keep the work copies after a passing run too.
+        #[arg(long)]
+        keep: bool,
+    },
 }

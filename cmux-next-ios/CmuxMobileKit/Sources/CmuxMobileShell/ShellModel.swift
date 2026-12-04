@@ -60,24 +60,12 @@ final class ShellModel {
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
-            if let workspace = workspacesPath.last {
-                let id = store.resolvedWorkspaceID(workspace.id)
-                lastWorkspace.save(id)
-                if lastWorkspaceID != id { lastWorkspaceID = id }
-            }
             updateInteractiveOpen()
             updateShownMacs()
         }
     }
-    /// The Workspaces list shows a Mac's panel (its recovery, or every Mac offline).
-    var workspacesMacPanelShown = false
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
-    /// Taps on the selected tab at its root, per tab: each one asks that tab's list to scroll to
-    /// its top (`TabRetapScroll`; the Feed takes its own).
-    private(set) var topRequests: [RootTab: Int] = [:]
-    /// Every tap on the selected tab (the selection haptic's trigger, as a tab change is).
-    private(set) var tabRetaps = 0
 
     var toast: CmuxMobileToast?
     var editingTeam: Team?
@@ -116,13 +104,6 @@ final class ShellModel {
     var sendingToChief = false
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team?
-    /// The email invite alert's address: kept until the invitation is sent, so a refusal or a
-    /// dropped connection never loses what was typed.
-    var inviteEmailDraft = ""
-    /// The team `inviteEmailDraft` was typed for: inviting to another team starts empty.
-    private var inviteEmailDraftTeamID: String?
-    /// The pasted invite link (Join with invite link): kept until the join succeeds.
-    var inviteLinkDraft = ""
     var isFetchingInvite = false
     var shareURL: ShareItem?
     /// Connected Devices for the terminal on screen (its title menu).
@@ -135,27 +116,11 @@ final class ShellModel {
     struct CloudChatsPresentation: Identifiable {
         let id = UUID()
         let attention: CloudChatAttention?
-        /// A New Task on a Cloud machine: its chat starts with this first message.
-        var task: CloudChatTask? = nil
-    }
-    /// A Mac screen link being opened: Screen Sharing as a sheet, that device's share asked for.
-    var macScreenLink: MacScreenLinkPresentation?
-    /// The ``macScreenLink`` Screen Sharing already opened: the sheet's page appears again when
-    /// the viewer's full-screen cover closes, and that must not ask the Mac again.
-    @ObservationIgnored var macScreenLinkOpened: UUID?
-
-    struct MacScreenLinkPresentation: Identifiable {
-        let id = UUID()
-        let link: CmuxLink.MacScreenLink
     }
     /// Debug-driven scroll target for the Settings list.
     var settingsScrollTarget: String?
     /// Where the user was, kept across launches (design/terminal P10).
     @ObservationIgnored let lastOpen: LastOpenMemory
-    /// The workspace last visited, kept when the user backs out to the list.
-    @ObservationIgnored let lastWorkspace: LastWorkspaceMemory
-    /// The same id, observed: the list's mark follows it the moment a visit saves it.
-    private(set) var lastWorkspaceID: String?
     /// A launch restore still waiting for its workspace to be listed.
     @ObservationIgnored private var pendingRestore: LastOpenLocation?
     /// One launch restore per model.
@@ -176,11 +141,8 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel,
-         lastOpen: LastOpenMemory = .standard, lastWorkspace: LastWorkspaceMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard) {
         self.lastOpen = lastOpen
-        self.lastWorkspace = lastWorkspace
-        self.lastWorkspaceID = lastWorkspace.load()
         self.store = store
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
@@ -188,8 +150,6 @@ final class ShellModel {
         self.settings = settings
         self.sidebar = sidebar
         terminalTabs.accountUserIDProvider = { [weak auth] in auth?.user?.id }
-        // Every tab card's last-known picture is this account's alone.
-        TabCardSnapshots.shared.accountID = { [weak auth] in auth?.user?.id }
         // Mock content only in DEBUG mock mode (mock auth); a live account
         // never falls back to it.
         // The review demo (a DEBUG test forces it on the mock account too) has its own content.
@@ -201,6 +161,8 @@ final class ShellModel {
         // the list's pending row can be seen (verify/record-wsdesign.sh).
         let delay = UserDefaults.standard.double(forKey: "cmux-mobile-mock-create-delay")
         let mock = delay > 0 ? MockWorkspaceCreationBackend(latency: .seconds(delay)) : MockWorkspaceCreationBackend()
+        // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
+        mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
@@ -279,8 +241,16 @@ final class ShellModel {
         offlineCreation = UnavailableWorkspaceCreationBackend()
         #endif
         // New Task's drafts: on disk for a signed-in account, in memory on sample data.
-        creator = WorkspaceCreator(store: store, backend: offlineCreation,
-                                   taskDrafts: TaskDraftStore(directory: mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)))
+        #if DEBUG
+        // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
+        // captures and memory checks with thousands of drafts; at most a window of them in memory).
+        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
+            .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
+            ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
+        #else
+        let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
+        #endif
+        creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in
@@ -329,7 +299,6 @@ final class ShellModel {
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)
         }
-        wireCloudTasks()
         creator.onManageFailure = { [weak self] _, what, message in
             self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
             theme.haptics.error()
@@ -485,7 +454,6 @@ final class ShellModel {
             terminalTabs.macLinkUp = { [weak store] macID in store?.macConnection[macID].map { $0 == .connected } ?? true }
             terminalTabs.artifactSourceProvider = { [weak live] tab, macID in live?.terminalArtifactSource(tabID: tab.id, macID: macID) }
             terminalTabs.uploaderProvider = { [weak live] tab, macID in live?.terminalUploader(tabID: tab.id, macID: macID) }
-            terminalTabs.uploaderDirectoryProvider = { [weak live] tab, macID in live?.terminalDirectory(tabID: tab.id, macID: macID) }
             terminalTabs.screenTextProvider = { [weak live] tab, macID in await live?.terminalScreenText(tabID: tab.id, macID: macID) }
             // Grid cards and the close prompt's programs follow the Mac's output, not a timer.
             live.onTerminalOutput = { [weak terminalTabs] tab, macID in terminalTabs?.macOutput(tabID: tab, macID: macID) }
@@ -548,7 +516,6 @@ final class ShellModel {
             terminalTabs.macLinkUp = nil
             terminalTabs.artifactSourceProvider = nil
             terminalTabs.uploaderProvider = nil
-            terminalTabs.uploaderDirectoryProvider = nil
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
         }
@@ -728,10 +695,6 @@ final class ShellModel {
         // The user left the restored workspace: no late link for it.
         if let macID = restoreLinkMac, location.macID != macID { restoreLinkMac = nil }
         lastOpen.save(location)
-        // The Rust last place (`LastPlaceMemory`): the same move, with the reading place kept
-        // for the tab it names.
-        let tab = location.workspaceID.flatMap { store.workspace(id: $0) }?.tabs.first { $0.id == location.tabID }
-        LastPlaceMemory.shared.noteLocation(workspaceID: location.workspaceID, tabID: location.tabID, isChat: tab?.kind == .agent)
     }
 
     /// How many screens are pushed on `tab`'s stack.
@@ -758,22 +721,6 @@ final class ShellModel {
     /// (a conversation still loading) showed it in the others.
     func showsTabBar(on tab: RootTab) -> Bool {
         tab == .settings || depth(of: tab) == 0
-    }
-
-    /// A tap on the tab that is already selected (the iOS Mail pattern): a pushed screen pops
-    /// back to the tab's root; at the root, the tab's list scrolls to its top.
-    func retapped(_ tab: RootTab) {
-        tabRetaps += 1
-        guard depth(of: tab) > 0 else {
-            topRequests[tab, default: 0] += 1
-            return
-        }
-        switch tab {
-        case .home: homePath = NavigationPath()
-        case .workspaces: workspacesPath = []
-        case .feed: feedPath = []
-        case .settings: settingsPath = []
-        }
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).
@@ -810,10 +757,11 @@ final class ShellModel {
     /// The banner over Workspaces: no network first, then the live link (SPEC 7.4).
     var banner: ConnectionBannerState? {
         #if DEBUG
-        // Layout captures only: `-cmux-mobile-banner-demo offline|pairing|pairing-reset|signed-out`.
+        // Layout captures only: `-cmux-mobile-banner-demo pairing|pairing-reset|reconnecting|signed-out`.
         switch Self.bannerDemo {
+        case "connected"?: return .connected
+        case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
-        case "no-network"?: return .offline
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
         case "pairing-reset"?: return .waitingForPairingAfterNewKeys(on: "Mac Studio")
         case "signed-out"?: return .signedOut
@@ -874,21 +822,15 @@ final class ShellModel {
     func sendInvite(email: String, to team: Team) {
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let live, !address.isEmpty else { return }
-        guard InviteEmail.isPlausible(address) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: InviteEmail.invalidMessage)
-            theme.haptics.error()
-            return
-        }
         isFetchingInvite = true
         Task {
             defer { isFetchingInvite = false }
             do {
                 try await live.invite(email: address, teamID: team.id)
-                if inviteEmailDraft.trimmingCharacters(in: .whitespacesAndNewlines) == address { inviteEmailDraft = "" }
                 toast = CmuxMobileToast(symbol: "envelope", text: "Invitation sent to \(address)")
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: Self.sendInviteFailureText(error))
+                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't send the invitation")
                 theme.haptics.error()
             }
         }
@@ -961,8 +903,6 @@ final class ShellModel {
             if team.id.hasPrefix("personal-") {
                 toast = CmuxMobileToast(symbol: "person.2", text: "Create a team to invite people")
             } else {
-                if inviteEmailDraftTeamID != team.id { inviteEmailDraft = "" }
-                inviteEmailDraftTeamID = team.id
                 invitingTeam = team
             }
             return
@@ -975,10 +915,9 @@ final class ShellModel {
                 let url = try await auth.inviteLink(teamID: team.id)
                 shareURL = ShareItem(url: url)
             } catch CmuxMobileAuthModel.InviteError.serviceUnavailable {
-                toast = CmuxMobileToast(symbol: "link", text: "Invite links aren't available right now.")
+                toast = CmuxMobileToast(symbol: "link", text: "Invite links need the cmux service")
             } catch {
-                let text = TeamInviteFailure(error).message(fallback: "Couldn't create an invite link")
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't create an invite link")
                 theme.haptics.error()
             }
         }
@@ -990,8 +929,15 @@ final class ShellModel {
         Task {
             do {
                 let team = try await auth.createTeam(named: trimmed)
+                var teams = store.teams.map { AppStore.AccountTeam(id: $0.id, name: $0.name) }
+                if !teams.contains(where: { $0.id == team.id }) { teams.append(team) }
+                if let live {
+                    live.applyAccountTeams(teams.filter { !$0.id.hasPrefix("personal-") }, selectedID: team.id)
+                } else {
+                    store.applyAccountTeams(teams, selectedID: store.activeTeamID)
+                }
                 theme.haptics.success()
-                adopt(team)
+                switchTeam(to: team.id)
             } catch ServiceTeamCreation.Failure.unavailable {
                 toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Your account can't create teams")
                 theme.haptics.error()
@@ -1005,73 +951,17 @@ final class ShellModel {
         }
     }
 
-    /// A team this account just gained (created or joined): into the team list now, before
-    /// the account's list publishes it, then shown.
-    private func adopt(_ team: AppStore.AccountTeam) {
-        var teams = store.teams.map { AppStore.AccountTeam(id: $0.id, name: $0.name) }
-        if !teams.contains(where: { $0.id == team.id }) { teams.append(team) }
-        if let live {
-            live.applyAccountTeams(teams.filter { !$0.id.hasPrefix("personal-") }, selectedID: team.id)
-        } else {
-            store.applyAccountTeams(teams, selectedID: store.activeTeamID)
-        }
-        switchTeam(to: team.id)
-    }
-
-    /// Joins from a pasted invite link; the pasted text stays in ``inviteLinkDraft`` unless it worked.
     func joinTeam(inviteLink: String) {
         Task {
             do {
-                let joined = try await auth.joinTeam(inviteLink: inviteLink)
-                if inviteLinkDraft == inviteLink { inviteLinkDraft = "" }
-                toast = CmuxMobileToast(symbol: "checkmark", text: Self.joinedText(joined))
+                try await auth.joinTeam(inviteLink: inviteLink)
+                toast = CmuxMobileToast(symbol: "checkmark", text: "Joined the team")
                 theme.haptics.success()
-                if let joined { adopt(joined) }
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: Self.joinFailureText(error))
+                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That invite link didn't work")
                 theme.haptics.error()
             }
         }
-    }
-
-    static func joinedText(_ team: AppStore.AccountTeam?) -> String {
-        guard let name = team?.name, !name.isEmpty else { return "Joined the team" }
-        return "Joined \(name)"
-    }
-
-    /// What a failed join says: Stack's reason when it named one (TeamInviteFailure).
-    static func joinFailureText(_ error: any Error) -> String {
-        TeamInviteFailure(error).message(fallback: "That invite link didn't work")
-    }
-
-    /// What a failed email invite says. The service answers `rate_limited` (429) past its
-    /// per-account limit and `bad_request` (400) for an address it rejects.
-    static func sendInviteFailureText(_ error: any Error) -> String {
-        if let failure = error as? LiveAPI.Failure {
-            switch failure.code {
-            case "rate_limited": return "Too many invitations. Try again in a minute."
-            case "bad_request": return InviteEmail.invalidMessage
-            default: break
-            }
-        }
-        return TeamInviteFailure(error).message(fallback: "Couldn't send the invitation")
-    }
-}
-
-/// The shape an invite address must have before Send: the service's own check
-/// (`EMAIL` in cmux-next-ios/backend/src/index.ts), plus a dotted domain.
-enum InviteEmail {
-    static let invalidMessage = "Enter an email address like name@example.com."
-
-    static func isPlausible(_ text: String) -> Bool {
-        let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return false }
-        let local = parts[0], domain = parts[1]
-        guard (1...64).contains(local.count), (1...255).contains(domain.count),
-              !address.contains(where: \.isWhitespace) else { return false }
-        let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
-        return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty }
     }
 }
 
@@ -1119,27 +1009,8 @@ extension ShellModel {
             buildSpace: hubSpace
         )
         let service = ScreenSharingService(configuration: configuration)
-        // The Share <Mac> tap's carrier (cmuxterm-hq#18912): the device hub's share-approval route.
-        service.shareCarrier = { approval, target, hub in
-            try await hub.sendShareApproval(target: target.id, approvalJSON: approval)
-        }
-        // Mac Screen over Link: the Macs this phone holds a link to, by name, with what their hosts
-        // list in `version` (a Mac listing `mac-display-v1` can show its screen on the link).
-        service.linkedMacs = { [weak self] in
-            guard let self, let live = self.live else { return [] }
-            let names = Dictionary(self.store.teams.flatMap(\.macs).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            return live.linkedMacIDs.compactMap { macID in
-                names[macID].map { ScreenSharingLinkedMac(macID: macID, name: $0, capabilities: self.store.macCapabilities[macID]) }
-            }
-        }
         #if DEBUG
-        if let demo = ScreenSharingService.demoMode() {
-            service.useDemo(demo)
-        } else if live == nil, mockMode {
-            // Mock mode has no account token for the hub: list the mock account's Macs, the ones
-            // Settings › Devices shows (`MockDeviceDirectory`), so both pages say the same.
-            service.useMock { [weak store] in MockDeviceDirectory.hubDevices(store?.teams.flatMap(\.macs) ?? []) }
-        }
+        if let demo = ScreenSharingService.demoMode() { service.useDemo(demo) }
         #endif
         screenSharing = service
         ScreenSharingService.current = service

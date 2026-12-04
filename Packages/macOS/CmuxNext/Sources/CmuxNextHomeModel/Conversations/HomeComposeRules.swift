@@ -93,9 +93,19 @@ package nonisolated struct HomeComposeRules: Sendable {
     }
 
     /// A group outcome (`group::Outcome`, tagged by `kind`).
-    package nonisolated struct Outcome: Decodable, Sendable {
+    package nonisolated struct Outcome: Codable, Sendable {
         package var kind: String
         package var name: String?
         package var reason: String?
+
+        package init(kind: String, name: String? = nil, reason: String? = nil) {
+            self.kind = kind
+            self.name = name
+            self.reason = reason
+        }
+
+        package static let done = Outcome(kind: "done")
+        /// Refused with no reason (a failure that is no ``HomeRejection``).
+        package static let refused = Outcome(kind: "refused", reason: "")
     }
 }

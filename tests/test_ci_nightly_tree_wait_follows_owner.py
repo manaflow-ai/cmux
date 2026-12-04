@@ -89,6 +89,74 @@ def test_the_wait_reads_the_publishers_jobs_and_bounds_a_stall() -> None:
         "the runner stall bound must end the wait well before its limit")
 
 
+def _bundle_await_tree(bundle: str) -> str:
+    # Every tree wait in the signer step goes through await_tree(), which sets the step's limits: the
+    # no-fallback wait and the wait after a refused fallback once used await-tree-client.sh's own
+    # 2700 s bound plus its rebuild grace (NIGHTLY 46157002388 held a signing Mac past 50 min, 2026-11-28).
+    body = re.search(r"^await_tree\(\) \{\n(.*?)^\}", bundle, re.S | re.M)
+    assert body, "the bundle step must define await_tree()"
+    calls = [line for line in bundle.splitlines()
+             if "scripts/cmux-next/await-tree-client.sh" in line and not line.lstrip().startswith("#")]
+    assert len(calls) == 1 and calls[0] in body.group(1), (
+        "only await_tree() may call await-tree-client.sh, so no wait runs on its default bound")
+    assert 'CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$left"' in body.group(1) and "wait_budget - (SECONDS - wait_started)" in body.group(1), (
+        "each wait must get at most what is left of the step's one budget")
+    return body.group(1)
+
+
+def _bundle_fallback_wait(bundle: str) -> str:
+    # The wait with a fallback tree in hand: the one call that passes the fallback bound (wait_now).
+    lines = [line for line in bundle.splitlines() if 'await_tree "$wait_now"' in line]
+    assert len(lines) == 1, "the bundle step must have one fallback-capable wait, through await_tree"
+    return lines[0]
+
+
+def test_the_signer_bundle_step_bounds_an_unreadable_runs_list() -> None:
+    # The bundle step runs inside nightly-next-one on the one signing Mac; with a fallback tree in
+    # hand an unreadable runs list must not hold that Mac for the whole bound (2026-11-28, NIGHTLY
+    # 46105117438 held it 1568 s on five "could not all be read" checks).
+    bundle = (ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh").read_text()
+    await_tree = _bundle_await_tree(bundle)
+    assert 'CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS="$unreadable_checks"' in await_tree, (
+        "every tree wait in the signer step must set an unreadable-checks limit")
+    limit = re.search(r'CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-(\d+)', bundle)
+    assert limit and 0 < int(limit.group(1)) <= 2, "the signer step's unreadable-checks limit must be 1 or 2"
+    wait = AWAIT.read_text()
+    assert "unreadable_checks >= unreadable_limit" in wait, "the wait must count unreadable checks in a row"
+
+
+def test_the_signer_bundle_step_does_not_wait_out_a_macos_rebuild() -> None:
+    # A publisher rebuilding its failed primary macOS leg lands the tree about 30 min late; with a
+    # fallback tree in hand the signer step must not hold the one signing Mac for it (2026-11-28,
+    # NIGHTLY 46123570780 held it 1869 s, then bundled the fallback tree anyway).
+    bundle = (ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh").read_text()
+    _bundle_await_tree(bundle)
+    assert 'CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends"' in _bundle_fallback_wait(bundle), (
+        "the fallback-capable wait must end on a rebuilding publisher")
+    assert re.search(r'CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-1\}', bundle), "the signer step must default it on"
+    wait = AWAIT.read_text()
+    assert '"$rebuilding" == true && "$rebuild_ends" == 1' in wait, "the wait must end on a rebuild when asked"
+
+
+def test_the_signer_bundle_step_does_not_look_twice_at_a_failed_publisher() -> None:
+    # NIGHTLY 46146914237 (2026-11-28) read "failed build-linux" twice, 254 s apart, on the signing Mac,
+    # then bundled the fallback tree anyway.
+    bundle = (ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh").read_text()
+    _bundle_await_tree(bundle)
+    assert 'CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends"' in _bundle_fallback_wait(bundle), (
+        "the fallback-capable wait must end on a failed publisher")
+    assert re.search(r'CMUX_TUI_TREE_CLIENT_FAILED_ENDS:-1\}', bundle), "the signer step must default it on"
+    assert '"$failed_ends" == 1 && "$stuck" == *" is failed "*' in AWAIT.read_text()
+
+
+def test_the_signer_bundle_step_does_not_wait_on_a_compiling_publisher() -> None:
+    # NIGHTLY 46207768934 held the signing Mac 256 s on tree 78556a30, whose artifacts run was still compiling.
+    bundle = (ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh").read_text()
+    assert 'CMUX_TUI_TREE_CLIENT_COMPILING_ENDS="$compiling_ends"' in bundle
+    assert re.search(r'CMUX_TUI_TREE_CLIENT_COMPILING_ENDS:-1\}', bundle), "the signer step must default it on"
+    assert 'CMUX_TUI_TREE_REPORT_COMPILING="$compiling_ends"' in AWAIT.read_text()
+
+
 def test_the_wait_cases_pass_against_fake_runs() -> None:
     missing = [tool for tool in ("bash", "git", "sha256sum") if shutil.which(tool) is None]
     if missing:
@@ -101,7 +169,15 @@ def test_the_wait_cases_pass_against_fake_runs() -> None:
                  "the fallback rebuilds it) keeps the wait", "holds no tree back keeps the wait",
                  "failed owner is passed over", "a preflight with no runner past the stall bound fails fast",
                  "a terminal preflight failure fails fast", "a preflight failure with active retry grace",
-                 "a preflight queued under the stall bound keeps the wait"):
+                 "a preflight queued under the stall bound keeps the wait",
+                 "unreadable runs keep waiting when no limit is set", "unreadable runs end the wait at the set limit",
+                 "a malformed unreadable-checks limit is a usage error",
+                 "a failed publisher ends the wait at its first check", "a failed publisher takes two checks without",
+                 "a malformed failed-ends switch is a usage error",
+                 "a compiling publisher ends the wait at its first check",
+                 "a compiling publisher keeps the plain limit without",
+                 "a publishing publisher keeps the wait under",
+                 "a malformed compiling-ends switch is a usage error"):
         assert any(line.startswith("ok   ") and case in line for line in result.stdout.splitlines()), (case, result.stdout)
 
 

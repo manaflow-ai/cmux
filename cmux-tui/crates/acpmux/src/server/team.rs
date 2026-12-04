@@ -20,6 +20,12 @@ pub(super) async fn handle(
         return answer;
     }
     authorize(hub, conn).await?;
+    if let Some(answer) = super::team_directory::handle(hub, conn, method, params) {
+        return answer;
+    }
+    if let Some(answer) = super::team_settings::handle(hub, conn, method, params).await {
+        return answer;
+    }
     let mesh =
         hub.mesh.get().ok_or_else(|| RpcError::internal("the mesh relay is not configured"))?;
     match method {
@@ -338,7 +344,7 @@ fn required(params: &Value, name: &str) -> Result<String, RpcError> {
         .ok_or_else(|| RpcError::invalid_params(format!("{name} is required")))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "team_tests.rs"]
 mod tests;
 

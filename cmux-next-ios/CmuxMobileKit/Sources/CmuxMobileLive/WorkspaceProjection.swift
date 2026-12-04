@@ -80,6 +80,8 @@ public actor WorkspaceProjection {
     /// (`list-workspaces-known-v1`): the identity and revisions of the last
     /// whole list that carried a `tree_revision`. Nil until one did.
     public private(set) var known: KnownTree?
+    /// Rosters written (`updateAgents`; tests: which line wrote to this projection).
+    private(set) var rosterWrites = 0
 
     public init() {}
 
@@ -175,6 +177,7 @@ public actor WorkspaceProjection {
     /// Updates all rows touched by an agent roster or pending-question change.
     /// This lets setPending and list-agents update only the affected rows.
     public func updateAgents(agents: AgentStates, activity: [Int: Date]) throws -> Update? {
+        rosterWrites += 1
         let old = self.agents
         self.agents = agents
         self.activity = activity

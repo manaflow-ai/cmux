@@ -41,6 +41,17 @@ struct CMTime {
 const K_CM_TIME_FLAGS_VALID: u32 = 1;
 const INVALID_TIME: CMTime = CMTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
 const CODEC_H264: u32 = u32::from_be_bytes(*b"avc1");
+const CODEC_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
+
+/// HEVC instead of H.264, for a measurement only (`CMUX_RD_VT_CODEC=hevc`, read once): the
+/// encode self-test's cost of the other codec on the same hardware. Unset (or anything else)
+/// keeps H.264, the only codec the viewer decodes.
+fn hevc_requested() -> bool {
+    static HEVC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HEVC.get_or_init(|| {
+        std::env::var("CMUX_RD_VT_CODEC").is_ok_and(|v| v.trim().eq_ignore_ascii_case("hevc"))
+    })
+}
 const PIXEL_420V: u32 = u32::from_be_bytes(*b"420v");
 const CF_NUMBER_SINT32: c_long = 3;
 const CF_NUMBER_FLOAT64: c_long = 6;
@@ -117,6 +128,14 @@ crate::framework! {
 }
 use cm_sys::*;
 
+// HEVC's parameter sets, bound apart from `cm_sys` so an OS without the call keeps H.264 as
+// before; only a `CMUX_RD_VT_CODEC=hevc` measurement uses it.
+crate::framework! {
+    mod cm_hevc_sys = "/System/Library/Frameworks/CoreMedia.framework/CoreMedia" {
+        fn CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(d: CMFormatDescriptionRef, i: usize, ptr: *mut *const u8, size: *mut usize, count: *mut usize, nal_header_len: *mut c_int) -> OSStatus;
+    }
+}
+
 crate::framework! {
     mod vt_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
         static kVTVideoEncoderSpecification_EnableLowLatencyRateControl: CFStringRef;
@@ -159,6 +178,14 @@ crate::framework! {
     mod vt_speed_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
         static kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: CFStringRef;
         static kVTCompressionPropertyKey_MaxFrameDelayCount: CFStringRef;
+    }
+}
+
+// The power-efficiency key (macOS 14+), bound apart like the speed keys: without it the session
+// keeps VideoToolbox's default.
+crate::framework! {
+    mod vt_power_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
+        static kVTCompressionPropertyKey_MaximizePowerEfficiency: CFStringRef;
     }
 }
 
@@ -256,6 +283,39 @@ fn floor_under_ceiling(floor: i32, ceiling: Option<u8>) -> i32 {
 }
 
 /// Whether a profile runs the frame-size guard: on unless its env var says `off` (a sweep).
+/// The power-efficiency hint `CMUX_RD_VT_POWER_EFFICIENT` asks for: `1` on, `0` off, anything
+/// else (or unset) none, which leaves VideoToolbox's default.
+fn power_efficiency(env: Option<&str>) -> Option<bool> {
+    match env.map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
+}
+
+/// How many throwaway frames `CMUX_RD_VT_KEEPWARM` asks [`VideoToolbox::prepare`] to encode:
+/// `1` the default warm-up, a number that many (capped), anything else (or unset) none.
+fn keepwarm_frames(env: Option<&str>) -> u32 {
+    match env.map(str::trim) {
+        Some("1") => KEEPWARM_FRAMES,
+        Some(n) => n.parse::<u32>().map_or(0, |n| n.min(KEEPWARM_MAX_FRAMES)),
+        None => 0,
+    }
+}
+
+/// The idle threshold `CMUX_RD_VT_REWARM_IDLE_MS` asks [`H264Encoder::rewarm_if_idle`] to keep
+/// (ms, 1 to [`REWARM_IDLE_MAX_MS`]); anything else (or unset) none, which leaves it off.
+fn rewarm_idle_ms(env: Option<&str>) -> Option<u32> {
+    env.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|ms| (1..=REWARM_IDLE_MAX_MS).contains(ms))
+}
+
+const REWARM_IDLE_MAX_MS: u32 = 10_000;
+
+/// The warm-up's length: the r12 pair runs settled about 10 frames after a keyframe.
+const KEEPWARM_FRAMES: u32 = 12;
+const KEEPWARM_MAX_FRAMES: u32 = 60;
+
 fn guard_enabled(env: Option<&str>) -> bool {
     env.map(str::trim) != Some("off")
 }
@@ -343,6 +403,16 @@ pub struct VideoToolbox {
     session_low_latency: bool,
     /// Why the last frame was an IDR nobody asked for (see [`H264Encoder::idr_cause`]).
     idr_cause: Option<&'static str>,
+    /// The warm-up in [`VideoToolbox::prepare`] encoded frames nobody saw: the next real frame
+    /// is an IDR, so the viewer's stream starts on a keyframe as before.
+    idr_after_warmup: bool,
+    /// Re-warm after an idle gap (`CMUX_RD_VT_REWARM_IDLE_MS`): the threshold, `None` off.
+    rewarm_idle: Option<std::time::Duration>,
+    /// When the last frame was encoded and its pts, for [`H264Encoder::rewarm_if_idle`].
+    last_encode: Option<(std::time::Instant, i64)>,
+    /// The last frame came from `pixel_buffer` (the I420 path), so a repeat of it is the same
+    /// picture; a surface frame's picture is not kept, so it is not repeated.
+    last_from_pixel_buffer: bool,
 }
 
 // SAFETY: the session and buffer are used from one thread at a time (the media loop).
@@ -390,8 +460,14 @@ fn ultra_frame_budget(kbps: u32, fps: u32, pixels: usize, budgets: u64) -> (i32,
 /// frame budget for ultra) and the fixed settings.
 fn session_name(baseline: bool, ultra: bool) -> String {
     format!(
-        "videotoolbox h264 {} {} realtime no-reordering gop=inf{}",
-        if baseline { "constrained-baseline" } else { "high" },
+        "videotoolbox {} {} realtime no-reordering gop=inf{}",
+        if hevc_requested() {
+            "hevc main"
+        } else if baseline {
+            "h264 constrained-baseline"
+        } else {
+            "h264 high"
+        },
         if ultra { "frame-budget-rc" } else { "low-latency-rc" },
         if ultra { " ultra" } else { "" },
     )
@@ -474,15 +550,26 @@ extern "C" fn on_output(
             loop {
                 let mut ptr: *const u8 = null();
                 let mut size = 0usize;
-                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    desc,
-                    i,
-                    &mut ptr,
-                    &mut size,
-                    &mut count,
-                    &mut header,
-                ) != 0
-                {
+                let got = if hevc_requested() && cm_hevc_sys::available().is_ok() {
+                    cm_hevc_sys::CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                        desc,
+                        i,
+                        &mut ptr,
+                        &mut size,
+                        &mut count,
+                        &mut header,
+                    )
+                } else {
+                    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                        desc,
+                        i,
+                        &mut ptr,
+                        &mut size,
+                        &mut count,
+                        &mut header,
+                    )
+                };
+                if got != 0 {
                     break;
                 }
                 out.annexb.extend_from_slice(&[0, 0, 0, 1]);
@@ -529,6 +616,7 @@ fn create_session(
     out: &Mutex<Output>,
 ) -> Res<VTCompressionSessionRef> {
     let mut session: VTCompressionSessionRef = null_mut();
+    let hevc = hevc_requested() && cm_hevc_sys::available().is_ok();
     // SAFETY: CF statics from the frameworks; the dictionary is released after use.
     let status = unsafe {
         let low_latency = if low_latency { kCFBooleanTrue() } else { kCFBooleanFalse() };
@@ -543,7 +631,7 @@ fn create_session(
             null(),
             width as i32,
             height as i32,
-            CODEC_H264,
+            if hevc { CODEC_HEVC } else { CODEC_H264 },
             spec,
             null(),
             null(),
@@ -565,12 +653,15 @@ fn create_session(
         }
         set(kVTCompressionPropertyKey_RealTime(), kCFBooleanTrue());
         set(kVTCompressionPropertyKey_AllowFrameReordering(), kCFBooleanFalse());
-        let profile = if baseline {
-            kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel()
-        } else {
-            kVTProfileLevel_H264_High_AutoLevel()
-        };
-        set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+        // HEVC (a measurement) keeps VideoToolbox's default profile, Main.
+        if !hevc {
+            let profile = if baseline {
+                kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel()
+            } else {
+                kVTProfileLevel_H264_High_AutoLevel()
+            };
+            set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+        }
         let gop = number_i32(i32::MAX);
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval(), gop);
         CFRelease(gop);
@@ -588,6 +679,17 @@ fn create_session(
             let no_delay = number_i32(0);
             set(vt_speed_sys::kVTCompressionPropertyKey_MaxFrameDelayCount(), no_delay);
             CFRelease(no_delay);
+        }
+        // Power efficiency, for a measurement only: CMUX_RD_VT_POWER_EFFICIENT=1 asks for it, 0
+        // asks against it, unset leaves VideoToolbox's default (the session as before). A screen
+        // share encodes a frame per change, often hundreds of ms apart, so the encoder idles
+        // between frames; the encode self-test's gap-ms measures what each setting costs then.
+        let power = power_efficiency(std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok().as_deref());
+        if let Some(efficient) = power.filter(|_| vt_power_sys::available().is_ok()) {
+            set(
+                vt_power_sys::kVTCompressionPropertyKey_MaximizePowerEfficiency(),
+                if efficient { kCFBooleanTrue() } else { kCFBooleanFalse() },
+            );
         }
     }
     Ok(session)
@@ -674,6 +776,11 @@ impl VideoToolbox {
             applied_min_qp: NO_MIN_QP,
             last_guarded_pts: None,
             session_low_latency: true,
+            idr_after_warmup: false,
+            rewarm_idle: rewarm_idle_ms(std::env::var("CMUX_RD_VT_REWARM_IDLE_MS").ok().as_deref())
+                .map(|ms| std::time::Duration::from_millis(u64::from(ms))),
+            last_encode: None,
+            last_from_pixel_buffer: false,
         };
         this.apply_bitrate(this.kbps);
         Ok(this)
@@ -724,7 +831,32 @@ impl VideoToolbox {
         self.ensure_session(self.width, self.height)?;
         // SAFETY: preparing our live session; it has no frame in flight.
         let _ = unsafe { VTCompressionSessionPrepareToEncodeFrames(self.session) };
+        self.warm_up(keepwarm_frames(std::env::var("CMUX_RD_VT_KEEPWARM").ok().as_deref()));
         Ok(())
+    }
+
+    /// Keep-warm, for a measurement only (`CMUX_RD_VT_KEEPWARM`): encodes `frames` throwaway
+    /// frames, a keyframe and the frames after it, before the viewer's first frame, and drops
+    /// their output. The r12 pair runs' encode tail is the ~10 frames after a keyframe (10-11 ms
+    /// against 6-7 ms); this pays that settling during the handshake instead of on the first key
+    /// presses. The next real frame is an IDR. It moves the settling off the presses, it does not
+    /// remove it: a keyframe the viewer asks for mid-stream still settles.
+    fn warm_up(&mut self, frames: u32) {
+        if frames == 0 {
+            return;
+        }
+        let interval_us = 1_000_000 / i64::from(self.fps.max(1));
+        let pb = self.pixel_buffer;
+        let mut scratch = Vec::new();
+        for i in 0..frames {
+            // Before any capture time (µs since boot), so the real frames' pts stay increasing.
+            let pts = i64::from(i) * interval_us;
+            if self.encode_buffer_at(pb, i == 0, pts, &mut scratch).is_err() {
+                break;
+            }
+        }
+        self.ltr_token = None;
+        self.idr_after_warmup = true;
     }
 
     /// Encodes captured surfaces scaled down to `size` (the resolution ladder's picture,
@@ -1004,7 +1136,29 @@ impl H264Encoder for VideoToolbox {
         self.fill(pic)?;
         let pb = self.pixel_buffer;
         self.idr_cause = (resized && !force_idr).then_some("resize");
-        self.encode_buffer(pb, force_idr || resized, pts, out)
+        let r = self.encode_buffer(pb, force_idr || resized, pts, out);
+        self.last_from_pixel_buffer = true;
+        r
+    }
+
+    /// The idle-gap tail (r12k: 3024x1964 at a 150 ms gap, p95 47 ms unset, 24 ms with the
+    /// keep-warm, against 14 ms back to back) is the encoder idling between presses. This keeps
+    /// it from idling: while no picture comes, a repeat of the last picture every threshold, no
+    /// damage, so it is a small P-frame the caller sends. The press then lands on an encoder that
+    /// encoded within the threshold.
+    fn rewarm_if_idle(&mut self, out: &mut Vec<u8>) -> Res<bool> {
+        let (Some(idle), Some((at, pts))) = (self.rewarm_idle, self.last_encode) else {
+            return Ok(false);
+        };
+        if !self.last_from_pixel_buffer || at.elapsed() < idle {
+            return Ok(false);
+        }
+        // Just after the last frame, so the next real frame's pts stays increasing.
+        let pb = self.pixel_buffer;
+        self.changed_next = Some(0);
+        self.encode_buffer(pb, false, pts + 1, out)?;
+        self.idr_cause = None;
+        Ok(!out.is_empty())
     }
 
     fn set_bitrate(&mut self, kbps: u32) {
@@ -1053,6 +1207,11 @@ impl VideoToolbox {
         self.ltr_token = None;
         if let Ok(mut o) = self.out.lock() {
             *o = Output::default();
+        }
+        // The first real frame after a keep-warm warm-up is the viewer's keyframe.
+        if std::mem::take(&mut self.idr_after_warmup) && !force_idr {
+            self.idr_cause = Some("warmup");
+            return self.encode_buffer(pixel_buffer, true, pts, out);
         }
         // Ultra's keyframe: this frame alone with a high floor, then back. VideoToolbox does not
         // hold an IDR to DataRateLimits (the fleet sweep's 1080p keyframes ran 2.4 MB on text and
@@ -1105,6 +1264,9 @@ impl VideoToolbox {
             self.apply_min_qp(floor);
         }
         let result = self.encode_buffer_at(pixel_buffer, force_idr, pts, out);
+        if result.is_ok() {
+            self.last_encode = Some((std::time::Instant::now(), pts));
+        }
         if refine {
             self.apply_bitrate(self.kbps);
         }

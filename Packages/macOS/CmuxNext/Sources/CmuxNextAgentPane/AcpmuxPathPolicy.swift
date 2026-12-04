@@ -14,6 +14,11 @@ nonisolated enum AcpmuxPathPolicy {
     /// list of paths. Every one of them must be a directory, except `path`, which may be a file.
     /// The reason of a `transport.path_invalid` whose folder is gone (``Refusal/missingPath``).
     public static let missingReason = "path.missing"
+    /// The reason of a local new chat with no folder to start in: the workspace's folder is none, gone
+    /// or the home folder, and no workspace's agent-home is known for the chat.
+    public static let noStartFolderReason = "path.no_start_folder"
+    /// As ``noStartFolderReason``, with the workspace's agent-home known but not made on disk.
+    public static let agentHomeUnmadeReason = "path.agent_home_unmade"
 
     /// The extra folders a new chat sees beside its cwd: one that is gone (a temporary folder a
     /// reboot wiped, a removed worktree) is dropped from the start, never a refusal of it.
@@ -39,9 +44,11 @@ nonisolated enum AcpmuxPathPolicy {
         /// The folder the person named that no longer exists (reason ``missingReason``): the page
         /// says "The folder X no longer exists. Pick another folder." with it.
         public var missingPath: String?
+        /// Which rule refused, in words the page shows after the code (``AgentHome/Unmade``); nil for most.
+        public var detail: String?
 
         public init(error: AgentPaneTransportError, requestID: String?, method: String?, outsidePath: String? = nil,
-                    outsideIsHomeOrAbove: Bool = false, reason: String? = nil, missingPath: String? = nil) {
+                    outsideIsHomeOrAbove: Bool = false, reason: String? = nil, missingPath: String? = nil, detail: String? = nil) {
             self.error = error
             self.requestID = requestID
             self.method = method
@@ -49,6 +56,7 @@ nonisolated enum AcpmuxPathPolicy {
             self.outsideIsHomeOrAbove = outsideIsHomeOrAbove
             self.reason = reason
             self.missingPath = missingPath
+            self.detail = detail
         }
 
         public static func == (lhs: Refusal, rhs: Refusal) -> Bool {
@@ -148,6 +156,15 @@ nonisolated enum AcpmuxPathPolicy {
                 }
                 peerCwd = cwd
                 params = fields
+            } else if method == "acp.trust.get", let cwd = fields["cwd"] as? String {
+                // A read of a folder's trust answer reaches nothing in it, so it is not held to the
+                // pane's roots: a chat opened from the CLI (`cmux agents chat new --cwd`) lands in a
+                // workspace whose roots need not hold its folder, and a refused read left the pane
+                // with a stale question it could not clear (cmux#66062). Shape only, as named.
+                guard isPeerFolder(cwd) else { return .failure(Refusal(error: .pathInvalid, requestID: id, method: method)) }
+                fields.removeValue(forKey: "cwd")
+                peerCwd = cwd
+                params = fields
             }
         }
         // Product rule 1: session/new (adopt too) without a cwd gets the pane's workspace root;
@@ -158,7 +175,7 @@ nonisolated enum AcpmuxPathPolicy {
         if method == "session/new" {
             var fields = params as? [String: Any] ?? [:]
             // A GitHub repository with no folder (`github:owner/name`): only a Cloud start clones one.
-            if let cwd = fields["cwd"] as? String, AgentPaneGitHubFolder.isGitHub(cwd) {
+            if let cwd = fields["cwd"] as? String, AgentPaneGitHubFolder.isRepository(cwd) {
                 return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: AgentPaneGitHubFolder.cloudOnlyReason))
             }
             var meta = fields["_meta"] as? [String: Any]
@@ -176,10 +193,13 @@ nonisolated enum AcpmuxPathPolicy {
             }
             // A folder that no longer exists on this Mac (a reboot wiped a temporary folder, a
             // worktree was removed): one the host handed the page re-resolves as no folder; an
-            // extra folder is dropped; only a cwd the person named is refused, naming it.
+            // extra folder is dropped; only a cwd the person named is refused, naming it. A cwd in
+            // the agent-home folders is "No folder", never the person's pick, so a missing one is made
+            // again rather than refused (persona walk P1 step 0a082d21: a fresh New Tab on "No folder"
+            // showed "That folder no longer exists").
             if !onPeer {
                 if let cwd = fields["cwd"] as? String, canonical(cwd) == nil {
-                    guard scope.inheritedCwds.contains(cwd) else {
+                    guard scope.inheritedCwds.contains(cwd) || scope.agentHome?.home.contains(cwd) == true else {
                         logger.error("agent pane start refused: folder \(cwd, privacy: .public) no longer exists")
                         return .failure(Refusal(error: .pathInvalid, requestID: id, method: method,
                                                 reason: missingReason, missingPath: cwd))
@@ -206,11 +226,32 @@ nonisolated enum AcpmuxPathPolicy {
                 // A workspace root that is gone (after a reboot) fills nothing: agent-home does.
                 if !noProject, let fill = scope.fillCwd, let real = canonical(fill), !homeOrAbove(real) {
                     fields["cwd"] = fill
-                } else if let agentHome = scope.agentHome, let path = agentHome.home.ensure(agentHome.workspace) {
+                } else if let agentHome = scope.agentHome, case .success(let path) = agentHome.home.made(agentHome.workspace) {
                     fields["cwd"] = path
                     if !context.roots.contains(path) { context.roots.append(path) }
                 } else {
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
+                    // Named, so the page and `chat.composer.get`'s start_refused say which fill failed
+                    // (feature-flows walk 46238585289: a Customize chat at launch read only
+                    // "transport.path_invalid", naming neither).
+                    let reason = scope.agentHome == nil ? noStartFolderReason : agentHomeUnmadeReason
+                    var workspaceFolder = "none"
+                    if let fill = scope.fillCwd {
+                        if noProject {
+                            workspaceFolder = fill + " (no project asked)"
+                        } else if let real = canonical(fill) {
+                            workspaceFolder = homeOrAbove(real) ? real + " (the home folder or above)" : real
+                        } else {
+                            workspaceFolder = fill + " (gone)"
+                        }
+                    }
+                    var agentHomeText = "unknown (no workspace holds the chat)"
+                    var detail: String?
+                    if let agentHome = scope.agentHome, case .failure(let unmade) = agentHome.home.made(agentHome.workspace) {
+                        agentHomeText = agentHome.workspace + " not made: " + unmade.why
+                        detail = "agent-home not made: " + unmade.why
+                    }
+                    logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)")
+                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason, detail: detail))
                 }
                 context.changed = true
             } else if onPeer, fields["cwd"] != nil {
@@ -245,7 +286,7 @@ nonisolated enum AcpmuxPathPolicy {
         } catch let refusal as Refusal {
             return .failure(Refusal(error: refusal.error, requestID: id, method: method, outsidePath: refusal.outsidePath,
                                     outsideIsHomeOrAbove: refusal.outsideIsHomeOrAbove, reason: refusal.reason,
-                                    missingPath: refusal.missingPath))
+                                    missingPath: refusal.missingPath, detail: refusal.detail))
         } catch {
             return .failure(Refusal(error: .invalidFrame, requestID: id, method: method))
         }

@@ -14,6 +14,8 @@ mod ancestor_answer;
 mod answer_link_down;
 #[path = "durable_agents/bg_caller_restart.rs"]
 mod bg_caller_restart;
+#[path = "durable_agents/bg_cli_stop.rs"]
+mod bg_cli_stop;
 #[cfg(target_os = "linux")]
 #[path = "durable_agents/bg_replaced_binary.rs"]
 mod bg_replaced_binary;
@@ -23,11 +25,22 @@ mod caller_identity_restart;
 mod carried_overload;
 #[path = "durable_agents/carried_restart.rs"]
 mod carried_restart;
+#[path = "durable_agents/claude_launch_auth.rs"]
+mod claude_launch_auth;
+#[cfg(debug_assertions)]
+#[path = "durable_agents/claude_recovery.rs"]
+mod claude_recovery;
 #[cfg(target_os = "linux")]
 #[path = "durable_agents/credential_restart.rs"]
 mod credential_restart;
+#[cfg(debug_assertions)]
+#[path = "durable_agents/credential_withdrawal.rs"]
+mod credential_withdrawal;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[cfg(target_os = "linux")]
+#[path = "durable_agents/daemon_turn_scope.rs"]
+mod daemon_turn_scope;
 #[path = "durable_agents/grant_cleared.rs"]
 mod grant_cleared;
 #[path = "durable_agents/handoff_gap.rs"]

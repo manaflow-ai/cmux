@@ -7,7 +7,11 @@ https://ci-cache-next.cmux.com/v1/any/pinned/<sha256> first and its origin URL a
 about 100 KB/s into the builder on 2026-11-23 and hit the guest's 5-minute exec cap
 (rolls 45109809346, 45113664312, 45126299464).
 
-A pinned file is any JSON object in the lock with a `url` and a 64-hex `sha256`. For
+A pinned file is any JSON object in the lock with a `url` and a 64-hex `sha256`, and
+every locked Ubuntu .deb in apt.ubuntu.debs (its `path` on the dated snapshot `apt.ubuntu.uri`):
+the bake asks the edge for each .deb by sha256 before Ubuntu's mirrors (lock.ts
+aptDebFetchCommand), since archive.ubuntu.com stopped answering the builder on 2026-11-29
+(rolls 46240902473, 46242423982). For
 each one the edge lacks, this downloads the origin, checks size and sha256, and uploads
 it with curl's SigV4 (the same writer git-mirror-bundle.yml uses). The key is the
 content hash, so a copy never changes, and r2_cache_prune.py prunes only
@@ -59,6 +63,14 @@ def pinned_files(node: object) -> list[dict]:
                 walk(child)
 
     walk(node)
+    ubuntu = node.get("apt", {}).get("ubuntu", {}) if isinstance(node, dict) else {}
+    uri, debs = ubuntu.get("uri"), ubuntu.get("debs")
+    if isinstance(uri, str) and uri.startswith("https://") and isinstance(debs, dict):
+        base = uri if uri.endswith("/") else uri + "/"
+        for deb in debs.values():
+            if isinstance(deb, dict) and isinstance(deb.get("path"), str) and isinstance(deb.get("sha256"), str) and SHA256.match(deb["sha256"]):
+                size = deb.get("size")
+                found.setdefault(deb["sha256"], {"sha256": deb["sha256"], "url": base + deb["path"], "size": size if isinstance(size, int) else None})
     return list(found.values())
 
 

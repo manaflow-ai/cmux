@@ -8,13 +8,13 @@ import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextWorkspaceRepair
+import CmuxNextSettings; import CmuxNextWorkspaceRepair
 import Foundation
 
 /// Move to Cloud (cmuxterm-hq#1874 slice 3): the one action behind the palette's
 /// "Move to Cloud", the tab and chat right-click menus and `cmux cloud move`.
-/// For a chat tab of this Mac it reuses a Cloud machine (the named one, else a
-/// connected one, else any, else a new one), copies the chat's folder there
+/// For a chat tab of this Mac it takes the named Cloud machine, else makes a new
+/// one (never another of the person's machines), copies the chat's folder there
 /// (`cmux link seed push`), moves the chat (`cmux link agent move`), and shows
 /// it on that machine: a Cloud workspace whose only tab is the chat, bound to
 /// the moved session through the machine's store, so the tab attaches through
@@ -201,7 +201,6 @@ struct CloudMove {
     private func run(tab: TabModel, in pane: PaneModel, record: AgentSessionRef, session: String, cli: CloudMoveCLI,
                      invocation: ActionInvocation, progress: CloudMoveProgress) async throws -> String {
         let workspace = services.machines.local.store.workspace(containing: pane.handle)
-        // The flow the chat's header draws (``CloudPlaceFlows``): each step below reports itself.
         let place = services.cloud.place
         var cargo = CloudPlaceFlows.Cargo.read(tab: tab, session: session, services: services, invocation: invocation)
         cargo.dirtyFiles = await CloudPlaceFlows.dirtyFiles(in: tab.cwd)
@@ -210,9 +209,9 @@ struct CloudMove {
               let folder = CloudMoveFolder(chat: chat) else { throw Failure(message: CloudMoveStrings.noFolder) }
         guard !folder.isTooBroad else { throw Failure(message: CloudMoveStrings.homeFolder) }
         progress.enter(.folder) // the toast names a step from here on, not just its headline
-        _ = await cli.startChatPreflight(local: folder.root) // the copy's estimate and decision (whole, first pass, seed) before any machine is picked or made; never refuses (cmux-tui sync_cli/estimate.rs)
+        // No folder walk: the push projects it (seed_cli.rs project_first); the old preflight listed all of it for nothing (15.7 s, 2026-12-03).
         try place.advance(session, "machine")
-        let machine = try await self.machine(invocation, progress: progress) { await CloudChatPick(services: services).read(folder: chat, tab: tab) }
+        let machine = try await self.machine(invocation, folder: folder.root, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
         services.cloud.chatMoves.reach(tab: tab.id, machine: machine.machineID) // its sidebar row goes there now
         let name = machine.machine.title, again = CloudMoveRetries.Retry.move(machineID: machine.machineID)
         place.target(session, to: name)
@@ -223,8 +222,9 @@ struct CloudMove {
               let localSocket = await services.daemon.connection?.endpoint?.socketPath else {
             throw Failure(message: CloudMoveStrings.notConnected(name), retry: again)
         }
-        // Only the person's move updates the machine first: their "Update Machine", or their move that
-        // found the machine too old (``updatingFirst(_:_:)``).
+        let owner = await Self.ownerAnswer(machine) // first, the machine's refusal before any update, copy or freeze (Leo's 40+ s, 2026-12-03)
+        if let refusal = await cli.refusalBeforeMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, vmKind: owner.vmKind) { throw Failure(message: CloudMoveStrings.moveFailed(refusal)) }
+        // Only the person's move updates the machine first: their "Update Machine", or a too-old machine (``updatingFirst(_:_:)``).
         if CloudMachineUpdate.requested(invocation) {
             // The chat's card says the move (``perform``): then no update toast, and any toast up goes.
             let carded = services.cloud.moveAsks.hasCard(tab.id)
@@ -237,31 +237,31 @@ struct CloudMove {
         }
         try place.advance(session, "sync")
         progress.enter(.copy, name: name)
+        let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID, CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0, policyOff: carry.3) }()
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress)
         try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
-        let owner = await Self.ownerAnswer(machine)
-        // The owner's agent login goes with the move, as a plain Cloud start's (a moved chat answered "Claude is not signed in here").
+        let credentials = services.agentTabs.cloudCredentials
         let credential: CloudAgentCredential?
-        do { credential = try await services.agentTabs.cloudCredentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }
+        do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }
+        catch CloudAgentCredentials.Failure.refused(reason: "connections.move_unsupported") { throw Failure(message: CloudMoveStrings.loginUnsupported, retry: again) }
         catch { throw Failure(message: CloudMoveStrings.loginFailed(name, CloudStrings.errorText(error)), retry: again) }
         progress.enter(.agent, name: name)
-        // The one agent move call freezes the chat, carries it with its frozen sync, then commits; it streams no phases, so
-        // `carry` is the call and `commit` its answer: every one of the reducer's steps is reported, in order.
         place.step(session, "carry")
         let moved: CloudMoveCLI.Answer
         do {
-            // A running turn goes on on the machine, with what it wrote since the sync above.
             let sync = CloudMoveCLI.FrozenSync(pull: false, socket: machineSocket, local: folder.root, remote: remote.folder)
             moved = try await cli.agentMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, cwd: remote.chat, sync: sync,
-                                            vmKind: owner.vmKind, toPID: owner.toPID, login: credential?.env)
+                                            vmKind: owner.vmKind, toPID: owner.toPID, login: credential,
+                                            loginConnection: credential.flatMap { $0.kind == "claude-token" || $0.kind == "api-key" ? credentials?.credentialBinding($0) : nil },
+                                            loginSocket: credential == nil ? nil : QuitAgents.environment(services)?.socketPath)
         } catch {
             // Timed out or didn't run to its answer: the move may have committed, and a rerun resolves it.
             services.cloud.logger.error("cloud move: link agent move: \(String(describing: error), privacy: .public)")
             throw Failure(message: CloudMoveStrings.unresolved, retry: again)
         }
         guard moved.ok, let movedSession = moved.sessionID else { throw CloudMoveFailure.moving(moved, machine: name, retry: again) }
-        place.step(session, "commit")
-        // Bring Back Local merges into this folder, and offers itself only for chats recorded here.
+        place.step(session, "commit", kept: ("carry", moved.phases))
+        if credential?.kind == "claude-token" || credential?.kind == "api-key" { credentials?.credentialConnectionsChanged() }
         if let host = AgentTabStore.registryHost(of: machine.daemon) {
             let local = folder.subpath.isEmpty ? folder.root : folder.root + "/" + folder.subpath
             services.cloud.movedChats.record(CloudMovedChats.Entry(machineID: machine.machineID, host: host, session: movedSession, harness: record.harness,
@@ -270,11 +270,9 @@ struct CloudMove {
             services.cloud.place.forgetMachine(of: session) // the ledger names its machine now
             services.cloud.accessAsks.start(services: services)
         }
-        // The move committed: from here Retry only opens the chat's tab on the machine.
         let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
                                            name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
-        // A quit or a crash before the tab opens leaves the relaunched app only opening it.
-        services.cloud.moveRetries[tab.id] = .show(shown)
+        services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub
         try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
         return name
     }
@@ -284,8 +282,8 @@ struct CloudMove {
         let retry = CloudMoveRetries.Retry.show(shown)
         services.cloud.place.begin(session: shown.session, toCloud: true, trigger: invocation["trigger"]?.stringValue, from: CloudPlaceFlows.thisMac,
                                    to: services.machines.machineName(shown.machineID) ?? "", cargo: .init())
-        guard let session = services.machines.session(shown.machineID) else {
-            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
+        guard let session = try await services.cloud.confirm.session(shown.machineID, unread: { Failure(message: $0, retry: retry) }) else {
+            // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(shown.machineID), retry: retry)
         }
@@ -312,7 +310,6 @@ struct CloudMove {
             throw Failure(message: CloudMoveStrings.tabFailed(machine.machine.title, CloudStrings.errorText(error)), retry: .show(shown))
         }
         services.cloud.place.step(shown.session, "release")
-        // Reopen Closed never offers it.
         do {
             try await services.daemon.connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
         } catch {
@@ -353,28 +350,26 @@ struct CloudMove {
         return (chats + tabs).lazy.compactMap(\.cwd).first { $0.hasPrefix("/") }
     }
 
-    /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`).
-    /// `progress` says which it reaches.
-    func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
+    /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`)
+    /// and named after the chat's repo or `folder`. `progress` says which it reaches.
+    func machine(_ invocation: ActionInvocation, except: String? = nil, folder: String? = nil, progress: CloudMoveProgress? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
-        let machines = services.machines, others = machines.cloud.filter { $0.machineID != except }
+        let machines = services.machines
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
         if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
             let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
-            guard let session = machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
+            guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: .move(machineID: id)) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
         }
-        if invocation["newMachine"]?.boolValue != true, let live = others.first(where: { $0.daemon.connection != nil }) ?? others.first { // newMachine: the chat's own VM (``CloudPlaceDriver``)
-            progress?.reaching(live.machine)
-            return try await Self.connected(live, invocation)
-        }
+        // No machine named: a new one, never one of the person's others (an old paused one may run an image the
+        // carrier refuses, 409 cloud.carrier.image_unsupported, and its resume alone takes about 70 s).
         progress?.reaching(nil)
         let created: CloudMachineSession
         do {
             created = try await services.cloud.createMachine(name: nil, startedByPerson: invocation.origin == .user, askedBy: invocation.callerAgentSession,
-                                                             request: CloudChatPick.request(sizedFor: await pick()))
+                                                             folder: folder, request: CloudChatPick.request(sizedFor: await pick()))
         } catch let error where !(error is CancellationError || error is CloudMachineCap.RunHere || error is Failure) {
             // This chat's own VM did not start: say so with its cause when known, never as a shared pool with none free.
             var upgrade = false

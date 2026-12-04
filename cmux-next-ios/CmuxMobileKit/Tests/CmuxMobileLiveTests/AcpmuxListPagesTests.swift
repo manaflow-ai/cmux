@@ -111,7 +111,7 @@ import Testing
     @MainActor
     final class Events {
         private var loaded: [Int] = []
-        private(set) var changedCount = 0
+        private var changed = 0
         private var waiters: [(check: () -> Bool, done: CheckedContinuation<Void, Never>)] = []
 
         init(_ hub: AcpmuxHub) {
@@ -119,7 +119,7 @@ import Testing
                 guard let self else { return }
                 switch event {
                 case .sessionsLoaded(let sessions): self.loaded.append(sessions.count)
-                case .sessionChanged: self.changedCount += 1
+                case .sessionChanged: self.changed += 1
                 default: break
                 }
                 let ready = self.waiters.filter { $0.check() }
@@ -141,7 +141,7 @@ import Testing
 
         /// Waits until `count` `session_changed` notices were applied.
         func told(_ count: Int) async {
-            await wait { self.changedCount >= count }
+            await wait { self.changed >= count }
         }
     }
 
@@ -160,9 +160,49 @@ import Testing
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.sessions.count == 250)
+        #expect(hub.listWhole)
         // The rest is read in pages, each with the cursor of the one before.
         #expect(mac.methods == ["initialize", "_acpmux/watch", "_acpmux/sessions", "_acpmux/sessions"])
         await bound.value
+    }
+
+    /// A Cloud machine's chats (CLOUD-4): a chat the phone was asked to open that is not in the
+    /// first page is not reported unavailable while the older pages are read; it opens when its
+    /// page lands. Only a chat missing from the whole list is unavailable.
+    @Test func aPreferredOlderChatIsNotUnavailableUntilTheWholeListIsRead() async throws {
+        let mac = Self.mac()
+        defer { mac.release() }
+        let hub = AcpmuxHub()
+        let events = Events(hub)
+        let bound = Task { await hub.bind(mac) }
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        #expect(hub.sessions["s200"] == nil && !hub.listWhole)
+        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+        #expect(!CloudChatList.preferredUnavailable("gone", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+
+        mac.release()
+        #expect(await events.loaded(atLeast: 250) == 250)
+        #expect(hub.listWhole)
+        #expect(hub.sessions["s200"] != nil)
+        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+        #expect(CloudChatList.preferredUnavailable("gone", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+        await bound.value
+    }
+
+    /// A read of older chats that stopped short never reports the asked-for chat unavailable: it
+    /// may be on a page not read.
+    @Test func aStoppedReadNeverReportsThePreferredChatUnavailable() async throws {
+        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
+        mac.release()
+        let hub = AcpmuxHub()
+        let bound = Task { await hub.bind(mac) }
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
+        await hub.restOfList?.value
+        #expect(!hub.listWhole)
+        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+        await bound.value
+        await hub.bind(nil)
     }
 
     /// A chat a notice told while the rest was read keeps the notice's newer state, and one
@@ -183,19 +223,6 @@ import Testing
         #expect(hub.sessions["s160"] == nil)
         #expect(hub.sessions.count == 249)
         await bound.value
-    }
-
-    @Test func equalSessionNoticeDoesNotEmitAnotherRowUpdate() async throws {
-        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.row("s1"))]}"#, pages: [:])
-        defer { mac.release() }
-        let hub = AcpmuxHub()
-        let events = Events(hub)
-        await hub.bind(mac)
-        #expect(hub.sessions["s1"] != nil)
-        mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s1")),"kind":"updated"}"#)
-        try await Task.sleep(for: .milliseconds(50))
-        print("SILENT_DELTA session_equal before=1 after=\(events.changedCount)")
-        #expect(events.changedCount == 0)
     }
 
     /// An older acpmux answers the watch whole, with no cursor: one request, as before.

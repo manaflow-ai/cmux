@@ -11,7 +11,8 @@
 //! in one condensed call (`pr_state`, `acpmux_mcp_pr.rs`), and ends a turn with the next-step
 //! box the person sees under the answer (`wrap_up`, `acpmux_mcp_wrap_up.rs`), and keeps the chat's
 //! goal and its done-when on any harness (`goal_set`, `goal_update`, `goal_get`,
-//! `acpmux_mcp_goal.rs`), and wakes it when other sessions are done or blocked (`watch_add`,
+//! `acpmux_mcp_goal.rs`), reads its own packed history after a compaction (`chat_history`,
+//! `acpmux_mcp_history.rs`), and wakes it when other sessions are done or blocked (`watch_add`,
 //! `watch_ls`, `watch_rm`, `acpmux_mcp_watch.rs`), and waits on or stops another session's turn,
 //! any session, not only its own sub-sessions (`wait`, `cancel`, `acpmux_mcp_control.rs`).
 //! `github_status` names the GitHub account cmux can see, never a token (`github_status.rs`). With a cmux sign-in it also saves,
@@ -50,14 +51,14 @@ const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// unified exec background terminals end when the agent hibernates, and only the whole feature
 /// can be turned off), and Claude Code's, behind the PreToolUse hook (`bg_hook.rs`).
 const BG_STEER: &str = "Start long-running commands (dev servers, watchers, long builds or tests) \
-with bg_start, not a background shell of your own, which ends when this chat's agent hibernates \
-after 2 idle minutes; bg_output reads it later.";
+with bg_start, not your own background shell, which ends when this chat hibernates after 2 idle \
+minutes; bg_output reads it later.";
 /// How every chat with the background tools is asked to pace its work: the reads and searches a
 /// task already needs go out as one batch, and a bg_start task runs while the agent goes on.
 /// Some chats did read early and concurrently and others went one call at a time on the same
 /// model (Leo, 2026-11-04); the harness prompts allow both, so cmux says which it wants.
-const PARALLEL_STEER: &str = "Run the reads and searches you already know you need as one batch \
-of independent tool calls, and keep working while a bg_start task runs.";
+const PARALLEL_STEER: &str = "Run the reads and searches you know you need as one batch of \
+independent tool calls, and keep working while a bg_start task runs.";
 /// Most replies `last` returns.
 const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
@@ -85,18 +86,26 @@ pub(crate) mod bridge;
 mod goal;
 #[path = "acpmux_mcp_guest.rs"]
 mod guest;
+#[path = "acpmux_mcp_history.rs"]
+mod history;
 #[path = "acpmux_mcp_pr.rs"]
 pub(crate) mod pr;
 /// `pr_state`'s parse of a pull request, which the daemon's poller reads too (`pr_poller.rs`).
 pub(crate) use pr::pr_state;
 #[path = "acpmux_mcp_control.rs"]
 mod control;
+#[path = "acpmux_mcp_keep_warm.rs"]
+mod keep_warm;
 #[path = "acpmux_mcp_look.rs"]
 mod look;
 #[path = "acpmux_mcp_machine.rs"]
 mod machine;
+#[path = "acpmux_mcp_machine_preview.rs"]
+mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
+#[path = "acpmux_mcp_machine_resize.rs"]
+mod machine_resize;
 #[path = "acpmux_mcp_race.rs"]
 mod race;
 #[path = "acpmux_mcp_send.rs"]
@@ -111,8 +120,13 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_worktree.rs"]
+mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
+/// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
+/// folded call's `shown`; the call's answer echoes none of it).
+pub use wrap_up::box_of as wrap_up_box;
 /// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
 pub(crate) use wrap_up::{MAX_FACT as WRAP_UP_MAX_FACT, MAX_LEARNED as WRAP_UP_MAX_LEARNED};
 
@@ -127,6 +141,7 @@ pub(crate) fn tools() -> Value {
         list.push(who_else::tool());
         list.push(look::tool());
         list.extend(goal::tools());
+        list.push(history::tool());
         list.extend(watch::tools());
         list.extend(race::tools());
         list.push(send_status::tool());
@@ -134,6 +149,10 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(machine_resize::tool());
+        list.push(keep_warm::tool());
+        list.push(machine_preview::tool());
+        list.push(worktree::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -170,10 +189,15 @@ fn base_tools() -> Value {
     let mut all = json!([
         {
             "name": "inbox_read",
-            "description": "List inbox threads with unread counts. Pass thread to read its messages newest first and mark them read. Notices arrive at the next tool step and can wait.",
+            "description": "Inbox threads with unread counts; thread reads one's messages newest first and marks them read. Notices arrive at the next tool step and can wait.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"thread": {"type": "string", "description": "threadId from a notice or the thread list."}}
+                "properties": {
+                    "thread": {"type": "string", "description": "threadId from a notice or the thread list."},
+                    "unread": {"type": "boolean", "description": "Only threads with unread messages."},
+                    "from": {"type": "string", "description": "Only threads from this sender (name, HOST/NAME or id)."},
+                    "limit": {"type": "integer", "minimum": 1, "description": "At most this many threads, newest first; the answer counts the rest."}
+                }
             }
         },
         {
@@ -190,20 +214,20 @@ fn base_tools() -> Value {
         },
         {
             "name": "ls",
-            "description": "List the agent sessions on this machine and its peers, one line each: name, state and title, newest first. Closed sessions only with status closed; stops at limit and says how many more match.",
+            "description": "List agent sessions here and on peers, one line each: name, state and title, newest first. Closed ones only with status closed; stops at limit and says how many more match.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "status": {"type": "string", "description": "Only sessions in this state: running, ready, idle, waiting, disconnected or closed."},
-                    "query": {"type": "string", "description": "Only sessions whose name, title or peer contains this text (any case)."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions to list (default 50)."},
+                    "status": {"type": "string", "description": "Only this state: running, ready, idle, waiting, disconnected or closed."},
+                    "query": {"type": "string", "description": "Only sessions whose name, title or peer has this text (any case)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions listed (default 50)."},
                     "detail": {"type": "boolean", "description": "Also each session's folder and last update."}
                 }
             }
         },
         {
             "name": "last",
-            "description": "Read another session's last replies, newest last: what a lane said after your message.",
+            "description": "Another session's last replies, newest last: what a lane said after your message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -224,7 +248,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repository, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing capabilities name the next step.",
+            "description": "What this machine can do: identity (Cloud: size, idle pause), repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -232,7 +256,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (for example @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
+            "description": "Send an info message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; it never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -244,18 +268,18 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_inbox",
-            "description": "List durable messages addressed to this agent's team address. Messages are information by default and are delivered when the agent reaches its next turn boundary.",
+            "description": "List durable messages to this agent's team address: information by default, delivered at its next turn boundary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "unreadOnly": {"type": "boolean", "description": "Only messages that have not been read or acknowledged (default true)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous response's next cursor."}
+                    "unreadOnly": {"type": "boolean", "description": "Only unread, unacknowledged messages (default true)."},
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous answer's next cursor."}
                 }
             }
         },
         {
             "name": "team_ack",
-            "description": "Acknowledge a team message after reading it. The acknowledgement is recorded by the team hub.",
+            "description": "Acknowledge a team message after reading it; the team hub records it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -266,7 +290,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts a listen (ttlSeconds 60..604800, the hub's default without it), ls lists yours and others' on your addresses, close ends one by id, read pages the messages the address received (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) once its owner granted your user. op open starts one (ttlSeconds 60..604800), ls lists them, close ends one by id, read pages its messages (newest first; before continues from next).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -274,14 +298,14 @@ fn base_tools() -> Value {
                     "to": {"type": "string", "description": "The address, @member/agent (open, read)."},
                     "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 604800, "description": "How long the listen stays open (open)."},
                     "id": {"type": "string", "description": "The listen id, lsn_... (close)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous read's next cursor (read)."}
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous read's next cursor (read)."}
                 },
                 "required": ["op"]
             }
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index: use it instead of grepping a transcript. Searches your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote earlier.",
+            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -337,6 +361,9 @@ fn instructions(tools: &Value) -> Option<String> {
     }
     if crate::mcp_hint::names(tools).any(|n| goal::TOOLS.contains(&n)) {
         parts.push(goal::STEER);
+    }
+    if crate::mcp_hint::names(tools).any(|n| n == history::NAME) {
+        parts.push(history::STEER);
     }
     if crate::mcp_hint::names(tools).any(|n| n == "watch_add") {
         parts.push(watch::STEER);
@@ -440,6 +467,9 @@ fn served_with(
                 if name == pr::NAME {
                     return pr::call(&daemon, &session, &args).await;
                 }
+                if name == worktree::NAME {
+                    return worktree::call(&daemon, &session, &args).await;
+                }
                 if name == pr::WAIT_NAME {
                     return pr::wait(&daemon, &session, &args).await;
                 }
@@ -461,6 +491,9 @@ fn served_with(
                 if goal::TOOLS.contains(&name) {
                     return goal::call(&daemon, &session, name, &args).await;
                 }
+                if name == history::NAME {
+                    return history::call(&daemon, &session, &args).await;
+                }
                 if name == crate::github_status::TOOL {
                     let sources = crate::github_status::Sources::current();
                     let status = crate::github_status::resolve(&sources).await;
@@ -476,7 +509,7 @@ fn served_with(
                     return start::call(&daemon, name, &args).await;
                 }
                 if name == "machine_info" {
-                    return machine_info(&daemon, &session).await;
+                    return machine_request::machine_info(&daemon, &session).await;
                 }
                 if control::TOOLS.contains(&name) {
                     return control::call(&daemon, &session, name, &args).await;
@@ -485,15 +518,6 @@ fn served_with(
             }
         },
     )
-}
-
-async fn machine_info(daemon: &Arc<Client>, session: &str) -> Value {
-    match daemon.request(method::MUX_MACHINE_INFO, json!({"sessionId": session})).await {
-        Ok(result) => {
-            ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()), result)
-        }
-        Err(error) => refusal(error),
-    }
 }
 
 fn ok(text: String, structured: Value) -> Value {
@@ -531,6 +555,9 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        machine_resize::NAME => machine_resize::call(daemon, &args).await,
+        keep_warm::NAME => keep_warm::call(&args).await,
+        machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {
             let Some(name) = arg(&args, "name") else {
                 return error_result("name is required".to_owned());
@@ -568,6 +595,9 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
 
 /// Send a team-scoped message through the daemon's hub client. The daemon owns the
 /// caller token and team-messaging gate, so this MCP surface cannot bypass either one.
+/// How long `team_send` waits for the next daemon through an update or restart.
+const TEAM_SEND_RESTART_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     let (Some(to), Some(body)) = (arg(args, "to"), args.get("body").and_then(Value::as_str)) else {
         return error_result("to and body are required".to_owned());
@@ -575,7 +605,17 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     if body.trim().is_empty() {
         return error_result("body is empty".to_owned());
     }
-    match daemon.request(method::MUX_TEAM_SEND, json!({"to": to, "body": body})).await {
+    // One key for every attempt: sent again to the next daemon after an update or restart, the
+    // mesh hub keeps the first (`server/team.rs` `idempotencyKey`), so it lands once.
+    let params =
+        json!({"to": to, "body": body, "idempotencyKey": uuid::Uuid::now_v7().to_string()});
+    let deadline = tokio::time::Instant::now() + TEAM_SEND_RESTART_WAIT;
+    let sent = crate::cli::output::through_restart(daemon, deadline, |daemon, _resend| {
+        let params = params.clone();
+        async move { daemon.request(method::MUX_TEAM_SEND, params).await }
+    })
+    .await;
+    match sent.map(|(_, result)| result) {
         Ok(result) => ok(team_result_text(&result), result),
         Err(e) => refusal(e),
     }
@@ -586,8 +626,10 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
 async fn team_inbox(daemon: &Arc<Client>, args: &Value) -> Value {
     let unread_only = args.get("unreadOnly").and_then(Value::as_bool).unwrap_or(true);
     let mut params = json!({"unreadOnly": unread_only});
-    if let Some(before) = args.get("before").and_then(Value::as_u64) {
-        params["before"] = json!(before);
+    if let Some(before) = args.get("before").and_then(Value::as_u64)
+        && let Some(object) = params.as_object_mut()
+    {
+        object.insert("before".to_owned(), json!(before));
     }
     match daemon.request(method::MUX_TEAM_INBOX, params).await {
         Ok(result) => ok(team_result_text(&result), result),
@@ -705,21 +747,136 @@ async fn inbox_tool(daemon: &Arc<Client>, session: &str, name: &str, args: &Valu
             return said(result, "inbox_reply named no thread; sent with send to `to`");
         }
         ("inbox_reply", None) => return error_result("thread and text are required".to_owned()),
-        (_, Some(thread)) => {
-            let params = json!({"sessionId": session, "threadId": thread, "markRead": true});
-            daemon.request(method::MUX_INBOX_THREAD, params).await
-        }
+        (_, Some(thread)) => return read_thread(daemon, session, thread, args).await,
         (_, None) => daemon.request(method::MUX_INBOX_THREADS, json!({"sessionId": session})).await,
     };
     match reply {
         Ok(mut v) => {
             // The text line is written from the whole answer, then the answer drops what it said.
-            let text = crate::cli::session_inbox::describe(&v);
+            let more = filter_threads(&mut v, args);
+            let mut text = crate::cli::session_inbox::describe(&v);
+            if more > 0 {
+                text.push_str(&format!("\n{more} more threads match; raise limit to see them."));
+            }
             trim_threads(&mut v);
             ok(text, v)
         }
         Err(e) => refusal(e),
     }
+}
+
+/// `inbox_read` of one thread. The daemon answers a thread id it does not hold with no messages
+/// and no error, so a mistyped id read as an empty thread: on 2026-11-27 seven lanes woken with
+/// the person's asks called it with ids of the right shape and every letter changed
+/// (`uegh:pew-yfka/jcoy-uf6-xrjkw` for `from:one-host/main-ask-coord`), read nothing,
+/// and ended their turns. An id this inbox does not list is read as its one listed thread of the
+/// same shape (`thread_like`), and said; with none, the answer is an error naming the threads.
+async fn read_thread(daemon: &Arc<Client>, session: &str, thread: &str, args: &Value) -> Value {
+    let read = |t: &str| {
+        let params = json!({"sessionId": session, "threadId": t, "markRead": true});
+        daemon.request(method::MUX_INBOX_THREAD, params)
+    };
+    let answer = |reply: anyhow::Result<Value>| match reply {
+        Ok(mut v) => {
+            filter_threads(&mut v, args);
+            let text = crate::cli::session_inbox::describe(&v);
+            trim_threads(&mut v);
+            ok(text, v)
+        }
+        Err(e) => refusal(e),
+    };
+    let first = read(thread).await;
+    let empty = matches!(&first, Ok(v) if v.get("messages").and_then(Value::as_array).is_none_or(Vec::is_empty));
+    if !empty {
+        return answer(first);
+    }
+    let listing = daemon.request(method::MUX_INBOX_THREADS, json!({"sessionId": session})).await;
+    let Ok(listing) = listing else { return answer(first) };
+    let ids: Vec<&str> = listing
+        .get("threads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.get("threadId").and_then(Value::as_str))
+        .collect();
+    if ids.contains(&thread) {
+        return answer(first);
+    }
+    if let Some(real) = thread_like(thread, &ids) {
+        let why = format!(
+            "no thread {thread} here; read as {real}, this inbox's one thread of its shape"
+        );
+        return said(answer(read(real).await), &why);
+    }
+    let shown: Vec<&str> = ids.iter().take(20).copied().collect();
+    let more = match ids.len() - shown.len() {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    };
+    error_result(match shown.is_empty() {
+        true => format!("no thread {thread} here: this inbox has no threads"),
+        false => format!(
+            "no thread {thread} here; copy a threadId exactly from: {}{more}",
+            shown.join(", ")
+        ),
+    })
+}
+
+/// The one id of `ids` with `thread`'s shape (letters, digits, everything else kept, each in its
+/// place), or None when none or several have it. Short ids (`pr:12` and `pr:34` share a shape)
+/// never match: under 12 characters an unknown id is an error, not a guess.
+fn thread_like<'a>(thread: &str, ids: &[&'a str]) -> Option<&'a str> {
+    let shape = |s: &str| -> String {
+        s.chars()
+            .map(|c| match c {
+                c if c.is_ascii_alphabetic() => 'a',
+                c if c.is_ascii_digit() => '0',
+                c => c,
+            })
+            .collect()
+    };
+    if thread.chars().count() < 12 {
+        return None;
+    }
+    let want = shape(thread);
+    let mut same = ids.iter().copied().filter(|id| shape(id) == want);
+    match (same.next(), same.next()) {
+        (Some(one), None) => Some(one),
+        _ => None,
+    }
+}
+
+/// Keep the threads of a listing that `inbox_read`'s `unread`, `from` and `limit` ask for, and say
+/// how many more match past the limit (also as `moreThreads`). A coordinator's whole inbox was
+/// about 80 threads and tens of KB per call with no way to ask for less (2026-11-27). A thread
+/// read (no `threads`) is left whole; a listing with none of the three is too.
+fn filter_threads(answer: &mut Value, args: &Value) -> usize {
+    let unread_only = args.get("unread").and_then(Value::as_bool) == Some(true);
+    let from = arg(args, "from").map(str::trim).filter(|f| !f.is_empty());
+    let limit = args.get("limit").and_then(Value::as_u64).filter(|n| *n > 0);
+    let Some(threads) = answer.get_mut("threads").and_then(Value::as_array_mut) else { return 0 };
+    let sent_by = |t: &Value, who: &str| {
+        let names = t["from"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let sender = ["label", "session", "machine"].map(|k| t["sender"][k].as_str());
+        let host_name = match (t["sender"]["machine"].as_str(), t["sender"]["label"].as_str()) {
+            (Some(m), Some(l)) => Some(format!("{m}/{l}")),
+            _ => None,
+        };
+        names
+            .chain(sender.into_iter().flatten())
+            .any(|n| n.eq_ignore_ascii_case(who) || n.rsplit('/').next() == Some(who))
+            || host_name.is_some_and(|h| h.eq_ignore_ascii_case(who))
+    };
+    threads.retain(|t| {
+        (!unread_only || t["unread"].as_u64().unwrap_or(0) > 0)
+            && from.is_none_or(|who| sent_by(t, who))
+    });
+    let more = limit.map_or(0, |n| threads.len().saturating_sub(n as usize));
+    if more > 0 {
+        threads.truncate(threads.len() - more);
+        answer["moreThreads"] = json!(more);
+    }
+    more
 }
 
 /// What a thread listing says twice, dropped before the reader pays for it. The daemon's
@@ -987,6 +1144,10 @@ fn ls_result(all: &Value, args: &Value) -> Value {
     ok(lines.join("\n"), json!({"sessions": slim, "more": more}))
 }
 
-#[cfg(test)]
+// The proxy stands in front of the daemon on a unix socket.
+#[cfg(all(test, acpmux_tests_rest, unix))]
+#[path = "acpmux_mcp_restart_tests.rs"]
+mod restart_tests;
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_tests.rs"]
 mod tests;

@@ -33,8 +33,18 @@ impl Hub {
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
-        if session.meta().status == SessionStatus::Closed {
-            return None;
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
+            // A closed chat restores no queue, so what its point carries is none: it waits for
+            // nothing and holds nothing (the point is then saved at the first load, and the
+            // next start does not fold its log). A partial read says nothing.
+            if only.is_some() {
+                return None;
+            }
+            return Some(QueueCarry {
+                git_branch: session.read_meta(|m| m.git_branch.clone()),
+                order: serde_json::to_value(queue_waiting::Order::default()).unwrap_or_default(),
+                ..Default::default()
+            });
         }
         let after = from.map_or(0, |(seq, _)| seq);
         let carried = from.map(|(_, carry)| carry);
@@ -61,7 +71,7 @@ impl Hub {
         let mut digests = queue_waiting::Digests::default();
         let mut branch = match carried {
             Some(c) => c.git_branch.clone(),
-            None => session.meta().git_branch,
+            None => session.read_meta(|m| m.git_branch.clone()),
         };
         // Past the restore point, and what was changed here but is not in the journal yet
         // (`kept_unstored`).
@@ -76,15 +86,15 @@ impl Hub {
                 let turn_id = e.msg.get("turnId");
                 // Queued or run again under another turn id (a daemon that had not restored it
                 // took its id as new): that copy is the prompt's, so this one does not run too.
-                if matches!(e.kind.as_str(), "queued" | "user_message" | "turn_started") {
-                    if let Some(id) = e.msg.get("promptId") {
-                        waiting.remove_other_turns(id, turn_id);
-                    }
+                if matches!(e.kind.as_str(), "queued" | "user_message" | "turn_started")
+                    && let Some(id) = e.msg.get("promptId")
+                {
+                    waiting.remove_other_turns(id, turn_id);
                 }
-                if matches!(e.kind.as_str(), "queued" | "user_message") {
-                    if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
-                        recorded.insert(id.to_owned());
-                    }
+                if matches!(e.kind.as_str(), "queued" | "user_message")
+                    && let Some(id) = e.msg.get("promptId").and_then(Value::as_str)
+                {
+                    recorded.insert(id.to_owned());
                 }
                 match e.kind.as_str() {
                     "git" if e.dir == "mux" => {
@@ -96,25 +106,24 @@ impl Hub {
                         // `queue_order` (`restart_resume.rs`); a later reorder still holds.
                         if super::auto_resume::Cut::queued(
                             e.msg.pointer("/_meta/provenance/reason").and_then(Value::as_str),
-                        ) {
-                            if let Some(id) = e.msg.get("promptId") {
-                                order.prioritize_restart(id);
-                            }
+                        ) && let Some(id) = e.msg.get("promptId")
+                        {
+                            order.prioritize_restart(id);
                         }
                         // An accepted prompt a restart put back (`unstarted_prompt.rs`) stays at
                         // the head across a second restart before it ran.
-                        if e.msg.get("restored").and_then(Value::as_str) == Some("unstarted") {
-                            if let Some(id) = e.msg.get("promptId") {
-                                order.prioritize_restart(id);
-                            }
+                        if e.msg.get("restored").and_then(Value::as_str) == Some("unstarted")
+                            && let Some(id) = e.msg.get("promptId")
+                        {
+                            order.prioritize_restart(id);
                         }
                         // An inbox digest holds the queue's order with it in it, as its
                         // `queue_order` record does.
-                        if super::digest::inbox_digest::is_digest_record(&e.msg) {
-                            if let Some(ids) = e.msg.get("order").and_then(Value::as_array) {
-                                order.set(ids.iter());
-                                unstarted.lead(&mut order);
-                            }
+                        if super::digest::inbox_digest::is_digest_record(&e.msg)
+                            && let Some(ids) = e.msg.get("order").and_then(Value::as_array)
+                        {
+                            order.set(ids.iter());
+                            unstarted.lead(&mut order);
                         }
                         // Put back after a failed turn (`requeue_joined`): this copy replaces
                         // the one the turn took (an inbox digest's message is still waiting).
@@ -224,10 +233,10 @@ impl Hub {
                     },
                     "queue_order" => {
                         // Sent now (`put_next`): no longer held.
-                        if e.msg.get("next") == Some(&Value::Bool(true)) {
-                            if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
-                                held.remove(id);
-                            }
+                        if e.msg.get("next") == Some(&Value::Bool(true))
+                            && let Some(id) = e.msg.get("promptId").and_then(Value::as_str)
+                        {
+                            held.remove(id);
                         }
                         let ids = e.msg.get("order").and_then(Value::as_array);
                         order.set(ids.into_iter().flatten());
@@ -384,6 +393,7 @@ impl Hub {
                 resume: true,
                 steer: false,
                 steer_on_start: false,
+                agent_steer: e.msg.get("agentSteer") == Some(&Value::Bool(true)),
                 retries: if waits_for_resume { PERSON_RETRIES } else { 0 },
                 held: held.contains(&prompt_id),
                 awaiting_owner,

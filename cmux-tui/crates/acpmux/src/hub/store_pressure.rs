@@ -28,6 +28,8 @@ use super::*;
 
 /// How often the worker measures the store when nothing woke it.
 pub(super) const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// The least time between two measurements a wake (a chat closed) asks for.
+pub(super) const WAKE_GAP: std::time::Duration = std::time::Duration::from_secs(60);
 /// A pass ends once the store is under this fraction of its cap (numerator over 10).
 const RELIEF: u64 = 9;
 /// A pass ends once the disk has this many percent more free than the floor.
@@ -78,6 +80,48 @@ impl Pressure {
     fn json(&self) -> Value {
         json!({"freeBytes": self.free, "totalBytes": self.total, "storeBytes": self.store_bytes,
                "capBytes": self.cap, "minFreePercent": self.floor_percent})
+    }
+}
+
+/// When the retention worker measures the store next. A wake measures at once, but never sooner
+/// than [`WAKE_GAP`] after the last measurement; after a pass that left the store still over
+/// (nothing more acpmux may take), only [`CHECK_EVERY`] brings the next one.
+///
+/// Lawrence's laptop, 2026-12-02: its 4 TB disk had 478 GB free, under the 15% floor because of
+/// files acpmux does not hold (its store was 22.8 GB). Every chat that closed (one every few
+/// seconds with short-lived agent sessions) woke the worker, and each wake ran a whole pass:
+/// three walks of all 4,096 chat folders that freed nothing. 1,269 passes in 3 days, one every
+/// 2-3 s at the end, and the daemon at 120-240% CPU.
+#[derive(Debug, Default)]
+pub(super) struct PressureClock {
+    last: Option<std::time::Instant>,
+    still_over: bool,
+}
+
+impl PressureClock {
+    fn gap(&self) -> std::time::Duration {
+        if self.still_over { CHECK_EVERY } else { WAKE_GAP }
+    }
+
+    /// Whether a measurement may run at `now`.
+    pub(super) fn due(&self, now: std::time::Instant) -> bool {
+        self.last.is_none_or(|at| now.saturating_duration_since(at) >= self.gap())
+    }
+
+    /// A measurement ran at `now`; `still_over` when its pass left the store over, or the pass
+    /// failed (a panic): either way, another pass before [`CHECK_EVERY`] would only walk again.
+    pub(super) fn measured(&mut self, now: std::time::Instant, still_over: bool) {
+        self.last = Some(now);
+        self.still_over = still_over;
+    }
+
+    /// How long the worker waits for a wake: until the next measurement is due when a wake
+    /// came too soon (`deferred`), else [`CHECK_EVERY`].
+    pub(super) fn wait(&self, now: std::time::Instant, deferred: bool) -> std::time::Duration {
+        match self.last {
+            Some(at) if deferred => self.gap().saturating_sub(now.saturating_duration_since(at)),
+            _ => CHECK_EVERY,
+        }
     }
 }
 
@@ -167,16 +211,21 @@ impl Hub {
             let mut sessions: Vec<_> = self
                 .sessions()
                 .into_iter()
-                .filter(|s| s.meta().status == SessionStatus::Closed)
+                .filter(|s| s.read_meta(|m| m.status) == SessionStatus::Closed)
                 .collect();
-            sessions.sort_by_key(|s| s.meta().updated_at);
+            sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
             let mut since_measure = 0u64;
             for session in sessions {
                 if self.shutting_down() || now.relieved() {
                     break;
                 }
                 // `cold_archive_chat` takes Idle chats too: only closed ones go here.
-                if session.meta().status != SessionStatus::Closed {
+                if session.read_meta(|m| m.status) != SessionStatus::Closed {
+                    continue;
+                }
+                // Brought back lately: a read wants it; archiving it again only churns
+                // (`cold_archive.rs` `Recent`).
+                if self.rehydrated_lately(&session) {
                     continue;
                 }
                 let Ok(preview) = self.cold_archive_chat(&session, None, &hosted) else {
@@ -227,6 +276,6 @@ impl Drop for PressureRelease {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "store_pressure_tests.rs"]
 mod tests;

@@ -1,155 +1,92 @@
 //! `cmux link agent move --from-socket LOCAL --surface ID --to-socket MACHINE
-//! --cwd FOLDER [--interrupt] [--ask-first] [--vm-kind KIND]`: moves the agent chat of tab `ID` of the
-//! daemon at `LOCAL` to the machine daemon at `MACHINE` (Move to Cloud,
-//! cmuxterm-hq#1874 slice 1c), over `agent-transfer-v1` (spec/commands.md,
-//! "Agent chat transfer"). `FOLDER` is where the chat runs there. Neither
-//! daemon reaches the other: this pump copies the bundle between them.
+//! --cwd FOLDER [--interrupt] [--ask-first] [--vm-kind KIND]`: moves tab `ID`'s
+//! agent chat from daemon `LOCAL` to machine daemon `MACHINE` (Move to Cloud,
+//! cmuxterm-hq#1874 slice 1c) over `agent-transfer-v1` (spec/commands.md,
+//! "Agent chat transfer"); it runs in `FOLDER` there. The daemons never talk:
+//! this pump copies the bundle.
 //!
-//! `MACHINE` is the `local_socket` that `cmux-tui remote connect --headless
-//! --json` names in its first `connection-snapshot` event (the app's Cloud
-//! link runs it). cmux-remote's mux-control service carries that socket to
-//! the VM daemon's own Unix socket, where the pump is a trusted local client
-//! (`agent-transfer-*` ride its bulk lane). It is NOT the machine link's
-//! socket that `cmux link sync push` uses: the link's remote entry admits
-//! only the `fs-v1` ops.
+//! `MACHINE` is the `local_socket` of `cmux-tui remote connect --headless
+//! --json`'s first `connection-snapshot`; mux-control carries it to the VM
+//! daemon's Unix socket as a trusted client (bulk lane). Not the `cmux link
+//! sync push` socket, which admits only `fs-v1`.
 //!
-//! 1. begin on the source (the chat freezes there); with `--ask-first` the
-//!    source first narrows the chat to an asking policy, rules and mode
-//!    (Bring Back Local's "Ask first, then bring back" after a Mac's guard
-//!    refused it, cx-rppd.10);
-//! 2. receive on the target with the begin manifest;
-//! 3. every bundle file, page by page, read from the source and written to
-//!    the target;
-//! 4. finish on the target (the chat runs there);
-//! 5. commit on the source (the chat closes here).
+//! Steps: begin on source (freeze; `--ask-first` first narrows it to an
+//! asking policy, cx-rppd.10); receive on target; copy each bundle file by
+//! page; finish on target; commit on source.
 //!
-//! The source gives the chat back (abort) only when the target provably
-//! lacks it. Before the finish is sent it cannot have it: the receive is
-//! dropped there and the source aborts. Once the finish is sent, a failed
-//! or lost finish is settled by asking the target (`agent-transfer-
-//! receive-abort` of the receive, which also forgets the move there so a
-//! late finish can never land it): landed commits, not landed aborts, no
-//! answer leaves the chat frozen and reports `move_unresolved`. "Cannot say
-//! yet" (the target's finish of that receive still runs) is asked again until
-//! the finish's own bound has passed.
+//! The source aborts only when the target provably lacks the chat: before
+//! the finish is sent, always. After, a failed finish is settled by
+//! `agent-transfer-receive-abort` (which also blocks a late finish): landed
+//! commits, not landed aborts, no answer leaves it frozen (`move_unresolved`);
+//! "cannot say yet" is re-asked until the finish's bound passes.
 //!
-//! A Mac source names no target acpmux could ask on its own, so the move is
-//! recorded under the state folder until it ends ([`record`]); running the
-//! same command again resolves a recorded move first (asks the target, then
-//! commits or aborts), and after an abort moves the chat anew.
+//! The move is recorded under the state folder until it ends ([`record`]);
+//! a rerun resolves it first, then moves anew after an abort. The pump ends
+//! only moves its record holds, while the tab still shows the recorded chat
+//! (`agent-transfer-source`, no attach). Other moves (`transfer.moving`) get
+//! `move_unresolved` with their id and `retry_after_seconds` (the source's
+//! lease aborts unread moves). Exception, with `agent-transfer-begin-token-v1`:
+//! the pump records a random `begin_token` before the begin; a rerun refused
+//! with that token knows no receive was asked, so it aborts and begins anew.
 //!
-//! The pump commits or aborts only a move whose id its own record holds, and
-//! only while the tab still shows the chat the record names (the source's
-//! `agent-transfer-source` read of the tab's store record, which does not
-//! attach the chat). Any other move the chat is in (a begin
-//! whose answer was lost, another client's move) is left alone: the source
-//! refuses the begin as `transfer.moving` with that move's id, and the pump
-//! answers `move_unresolved` with it and `retry_after_seconds` (the source's
-//! lease: a move nobody reads is aborted by the source on its own).
+//! `--vm-kind KIND`: target is a Cloud machine with that Cloud API `vmKind`
+//! (`owner` or `none`). A Cloud daemon takes a chat only on `owner`, sent as
+//! `vm_kind` on receive and finish to `agent-transfer-vm-kind-v1` daemons;
+//! older ones get only `owner`, else `agent_session.host_unverified` before
+//! the freeze. Target adverts never count: a guest can hide being a Cloud VM.
+//! No flag: not Cloud (Bring Back Local); a Cloud daemon then refuses.
 //!
-//! A begin whose answer is lost is this command's own, though, when the
-//! source lists `agent-transfer-begin-token-v1`: the pump records a fresh
-//! random `begin_token` (and the chat the tab shows) before it sends the
-//! begin with it, and acpmux keeps the token with the move, across a restart.
-//! A rerun whose begin is refused as `transfer.moving` with that same token
-//! learned no transfer id, so no receive was asked and no target can have the
-//! chat: it aborts that move at the source (while the tab still shows the
-//! recorded chat) and begins anew, instead of leaving the chat frozen for the
-//! lease. No token handed back, or another one: left alone, as above.
-//!
-//! `--vm-kind KIND`: the caller says the target is a Cloud machine and gives
-//! the Cloud API's `vmKind` for it on its link (Move to Cloud passes `owner`
-//! or `none`). A Cloud VM's daemon takes a chat only on `owner`, never on its
-//! own record: the pump sends it as `vm_kind` on the receive and the finish to
-//! a daemon with `agent-transfer-vm-kind-v1`. An older daemon would trust its
-//! own record, so there the pump refuses any kind but `owner` before the chat
-//! freezes (`agent_session.host_unverified`). Nothing the target advertises
-//! changes that: a guest can hide any sign of being a Cloud VM. Without the
-//! flag the caller says the target is not a Cloud machine (Bring Back
-//! Local's Mac); a current Cloud daemon still refuses a chat with no word.
-//!
-//! `--to-pid PID`: the process the caller read that answer from, which
-//! listens on `--to-socket` (the Cloud link's `cmux-tui remote connect`).
-//! The receive and the finish go over one connection, and with this flag the
-//! pump sends them only when that connection's peer is that process (Linux
-//! `SO_PEERCRED`, macOS `LOCAL_PEERPID`); otherwise the link was replaced
-//! after the caller asked, and the pump refuses before the receive
-//! (`agent_session.host_unverified`) and gives the chat back. A replacement
-//! link keeps the socket path, so a rerun still resolves an unresolved move.
+//! `--to-pid PID`: the `--to-socket` listener the caller asked. Receive and
+//! finish share one connection, sent only if its peer is PID (`SO_PEERCRED`,
+//! `LOCAL_PEERPID`); else the link was replaced: `agent_session.host_unverified`
+//! and the chat goes back. A rerun on the same path still resolves.
 //!
 //! `--sync push|pull|seed --sync-socket LINK --sync-local LOCAL --sync-remote
-//! REMOTE`: once the chat is frozen (after the begin, before the receive), the
-//! pump copies its folder's last changes, `cmux link sync push LOCAL REMOTE`
-//! (Move to Cloud), `cmux link seed push --since-last LOCAL REMOTE` (Move to
-//! Cloud of a folder `cmux link seed push` put there: a delta bundle, or a
-//! re-push of its copy) or `cmux link seed pull --or-copy LOCAL REMOTE` (Bring
-//! Back Local: a seeded folder's diff, else `cmux link sync pull`) over the
-//! machine link socket `LINK`. A chat moved mid-turn
-//! (`--interrupt`) made changes up to the freeze, after the caller's own sync; this takes
-//! them along, so the turn goes on there with them (acpmux queues its
-//! continuation, cmuxterm-hq#5846 item 1). A sync that fails, or a pull that
-//! conflicts (`sync_conflict` with `conflicts`), gives the chat back. It runs
-//! `--sync relay --sync-from-socket SOURCE_LINK` (Move to another Cloud
-//! machine): both ends are machines, `--sync-local` is the folder on the
-//! source machine, and the copy is `cmux link sync relay`, pumped through
-//! this process. The relay runs twice: its bulk before the begin (the chat
-//! still runs), then once frozen, which sends only what changed since. It runs
-//! inside the source's lease (an unread move is aborted after
-//! `SOURCE_LEASE_SECONDS`), so the caller syncs the bulk before the move and
-//! this copies only what changed since.
+//! REMOTE`: once frozen, before the receive, copy the folder's last changes
+//! over link `LINK`: `cmux link sync push`, `cmux link seed push --since-last`
+//! or `cmux link seed pull --or-copy`. Catches `--interrupt` changes so the
+//! turn continues there (cmuxterm-hq#5846 item 1). Failure or `sync_conflict`
+//! (`conflicts`) gives the chat back. `--sync relay --sync-from-socket
+//! SOURCE_LINK` (machine to machine, `cmux link sync relay` through this
+//! process) runs bulk before the begin and the delta once frozen, inside the
+//! `SOURCE_LEASE_SECONDS` lease. Repeatable, in order; the first failure gives
+//! the chat back ([`super::seed_cli::hop_bulk`]).
 //!
-//! `--sync` may be given more than once, each with its own `--sync-socket`,
-//! `--sync-local` and `--sync-remote`; the copies run in that order, and the
-//! first that fails gives the chat back. Move to Another Machine passes one
-//! `--sync relay`: machine to machine, never through this Mac's folder (as git
-//! when this Mac seeded the folder, [`super::seed_cli::hop_bulk`]), so the chat
-//! lands with every change the old machine made up to the freeze.
+//! `--login-stdin`: `{"env":{"NAME":"VALUE"}}` (cmux-cloud-start-core
+//! `moves::login`) goes with the finish so the agent starts signed in (else
+//! "Claude is not signed in here"). Read before freezing; only with `--vm-kind
+//! owner` (else `agent_session.owner_only`), to `agent-transfer-credentials-v1`
+//! (else `machine_outdated`, side `target`); bad stdin is
+//! `agent_session.login_unreadable`. Never in argv, record, phases or errors.
 //!
-//! `--login-stdin`: the owner's agent login, `{"env":{"NAME":"VALUE"}}` on stdin
-//! (cmux-cloud-start-core `moves::login`), goes to the target with the finish, so the moved
-//! chat's agent starts signed in before it resumes or runs the continuation turn (a chat moved to
-//! a new machine answered "Claude is not signed in here"). Read before the chat freezes; sent only
-//! with `--vm-kind owner` (else `agent_session.owner_only`) to a target that serves
-//! `agent-transfer-credentials-v1` (else `machine_outdated`, side `target`), and refused there off
-//! the owner's own Cloud VM. Unreadable stdin is `agent_session.login_unreadable`. The value never
-//! reaches argv, the move's record, a phase or an error text.
+//! `--interrupt` needs `agent-transfer-continues-v1` on the source; else a
+//! running turn refuses the move.
 //!
-//! `--interrupt` stops a running turn only on a source whose `identify` lists
-//! `agent-transfer-continues-v1` (its acpmux continues the turn where the
-//! chat lands); an older source refuses the move while the turn runs.
+//! `--tool-wait SECS` (`CMUX_MOVE_TOOL_WAIT`; off): with
+//! `agent-transfer-tool-boundary-v1`, begin asks `at_tool_boundary`, refused
+//! as `transfer.tool_in_flight` while a call runs; retried every 500 ms up to
+//! SECS (phase `tool_wait`), then sent plain.
 //!
-//! Output: one JSON line on stdout, `{"ok":true,"session_id":...,
-//! "transfer_id":...,"bytes":N,"pages":N,"resolved":bool,"phases":{...},
-//! "frozen_ms"?:N,"total_ms":N}` (exit 0), or
-//! `{"ok":false,"error":...,"error_code":...,"transfer_id"?:...,
-//! "retry_after_seconds"?:N,"side"?:"source"|"target","phases":{...},
-//! "total_ms":N}` (exit 1); bad usage exits 64. `side` names the daemon a
-//! `machine_outdated` is about. `phases` is each step's wall time in whole
-//! milliseconds (monotonic clock), only the steps this run reached: `state`
-//! (the move record), `gate` (both daemons' capabilities and the target's
-//! kind), `bulk_sync` (a relay's bulk, chat still running), `connect` (the
-//! source connection and its capability check), `begin` (the chat freezes),
-//! `abort_own` (a rerun giving back the move a lost begin answer left),
-//! `frozen_sync` (`--sync` once frozen), `receive` (target connection and
-//! receive), `copy` (every bundle page), `finish`, `commit`, or `resolve` (a
-//! rerun ending an earlier move). `frozen_ms`: the begin's start to the
-//! commit's end, how long the chat could not run (a fresh move that landed).
-//! `frozen_sync_phases` (a move that ran `--sync`): where `frozen_sync` went
-//! ([`super::spans`]): `spans`, each machine request, git run, fixed wait and
-//! sync step summed by name as `{"ms":N,"n":N}`, and `remote`, the machine
-//! jobs' own `timings`.
+//! Output: one JSON line, `{"ok":true,"session_id","transfer_id","bytes",
+//! "pages","resolved","phases","frozen_ms"?,"total_ms"}` (exit 0) or
+//! `{"ok":false,"error","error_code","transfer_id"?,"retry_after_seconds"?,
+//! "side"?,"phases","total_ms"}` (exit 1); usage exits 64. `side`: which daemon
+//! is `machine_outdated`. `phases`: ms per reached step: `state`, `gate`,
+//! `bulk_sync`, `connect`, `begin`, `abort_own`, `frozen_sync`, `receive`,
+//! `copy`, `finish`, `commit`, `resolve`. `frozen_ms`: begin to commit.
+//! `frozen_sync_phases` ([`super::spans`]): `spans` summed by name as
+//! `{"ms":N,"n":N}`, and `remote` machine job `timings`.
 //!
-//! `--history-later TURNS` (or `ACPMUX_MOVE_HISTORY_LATER=TURNS`): only the
-//! chat's last turns go before it runs on the machine, staged there while it
-//! still runs here (phase `prepare`); its packed history follows after the
-//! commit (phase `history`), see [`history_later`]. The line then adds
-//! `live_ms` (start to commit: the chat runs there), `history_ms` and
-//! `history_records`, or `history_error` with the history left on the source.
+//! `--history-later TURNS` (`ACPMUX_MOVE_HISTORY_LATER`): only the last turns
+//! go first (phase `prepare`), packed history after commit (phase `history`,
+//! [`history_later`]); adds `live_ms`, `history_ms`, `history_records` or
+//! `history_error`.
 
 use cmux_json::JsonSet as _;
 
 mod daemon;
 mod history_later;
+mod preflight;
 mod record;
 
 use std::path::PathBuf;
@@ -166,7 +103,7 @@ use record::{Record, Records};
 const USAGE: &str = "usage: cmux link agent move --from-socket LOCAL_DAEMON_SOCKET \
 --surface SURFACE_ID --to-socket REMOTE_CONNECT_SOCKET --cwd REMOTE_FOLDER [--interrupt] \
 [--ask-first] [--vm-kind KIND [--to-pid PID]] [--login-stdin] [--state-dir DIR] \
-[--history-later TURNS] \
+[--history-later TURNS] [--tool-wait SECS] \
 [--sync push|pull|seed --sync-socket LINK_SOCKET --sync-local LOCAL --sync-remote REMOTE]... \
 [--sync relay --sync-from-socket SOURCE_LINK --sync-socket TARGET_LINK --sync-local SOURCE_FOLDER --sync-remote TARGET_FOLDER [--sync-seed-local LOCAL]]
   --to-socket: the local_socket of `cmux-tui remote connect --headless --json` for the \
@@ -196,6 +133,8 @@ struct Args {
     login_stdin: bool,
     /// `--history-later TURNS` ([`history_later`]); `ACPMUX_MOVE_HISTORY_LATER` when absent.
     history_later: Option<u64>,
+    /// `--tool-wait SECS` (module docs); `CMUX_MOVE_TOOL_WAIT` when absent.
+    tool_wait: Option<Duration>,
 }
 
 /// `--sync push|pull|seed --sync-socket --sync-local --sync-remote` (module docs), or
@@ -286,6 +225,13 @@ impl Failed {
 
     fn bad_answer(error: impl Into<String>) -> Self {
         Self::new("bad_answer", error)
+    }
+
+    fn move_connection(code: &'static str) -> Self {
+        Self::new(
+            code,
+            crate::localization::catalog().cli_connection.cloud_move_connection_unavailable,
+        )
     }
 
     fn state(error: &anyhow::Error) -> Self {
@@ -383,6 +329,10 @@ impl Clock {
 }
 
 pub(super) fn run(args: &[String]) -> i32 {
+    // `preflight`: whether the machine would take the chat, asked before anything moves.
+    if args.first().map(String::as_str) == Some("preflight") {
+        return preflight::run(&args[1..]);
+    }
     let help = args.first().map(String::as_str) == Some("help")
         || args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help"));
     if help {
@@ -395,9 +345,14 @@ pub(super) fn run(args: &[String]) -> i32 {
     };
     let env = std::env::var("ACPMUX_MOVE_HISTORY_LATER").ok();
     args.history_later = history_later::turns(args.history_later, env.as_deref());
+    let env = std::env::var("CMUX_MOVE_TOOL_WAIT").ok();
+    args.tool_wait = tool_wait(args.tool_wait, env.as_deref());
     let mut clock = Clock::new();
+    // Each daemon's `identify` is read once for the whole move (`machine_gate::Memo`).
+    let _memo = super::machine_gate::Memo::open();
     match move_chat(&args, &mut clock) {
         Ok(moved) => {
+            live_after_move(&args, &moved.session_id);
             let mut line = json!({"ok": true, "session_id": moved.session_id,
                               "transfer_id": moved.transfer_id, "bytes": moved.bytes,
                               "pages": clock.pages, "resolved": moved.resolved});
@@ -426,6 +381,27 @@ pub(super) fn run(args: &[String]) -> i32 {
     }
 }
 
+/// Live two-way sync follows the chat (Leo: "we need to be able to toggle a chat on and off of
+/// autocloud"): a committed move stops the chat's live sync wherever it ran, and a move onto a
+/// machine (`--sync push|seed`, the folder copied to it) starts it there. A move home
+/// (`--sync pull`) leaves it off. The start runs on its own ([`super::sync_cli::live`]): its first
+/// catch-up never holds the move's answer, and a machine that cannot sync live is posted.
+fn live_after_move(args: &Args, session: &str) {
+    use super::sync_cli::live;
+    let stop = |what: &str, stopped: anyhow::Result<bool>| {
+        if let Err(error) = stopped {
+            eprintln!("cmux link agent move: stopping live sync ({what}): {error:#}");
+        }
+    };
+    stop(session, live::stop_chat(session));
+    for sync in &args.syncs {
+        stop(&sync.remote, live::stop_at(&sync.remote));
+    }
+    for sync in args.syncs.iter().filter(|s| matches!(s.way, Way::Push | Way::Seed)) {
+        live::start_detached(&sync.socket, &sync.local, &sync.remote, session);
+    }
+}
+
 fn parse(args: &[String]) -> Option<Args> {
     let [action, rest @ ..] = args else { return None };
     if action != "move" {
@@ -436,7 +412,7 @@ fn parse(args: &[String]) -> Option<Args> {
     // Each `--sync` group's flags, in any order: a flag its group has already starts the next group.
     let mut groups: Vec<SyncFlags> = Vec::new();
     let (mut interrupt, mut ask_first, mut login_stdin) = (false, false, false);
-    let mut history_later = None;
+    let (mut history_later, mut tool_wait) = (None, None);
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -448,6 +424,9 @@ fn parse(args: &[String]) -> Option<Args> {
             "--vm-kind" => vm_kind = Some(rest.next()?.clone()),
             "--to-pid" => to_pid = Some(rest.next()?.parse::<u32>().ok()?),
             "--history-later" => history_later = Some(rest.next()?.parse::<u64>().ok()?),
+            "--tool-wait" => {
+                tool_wait = Some(Duration::from_secs(rest.next()?.parse::<u64>().ok()?));
+            }
             "--interrupt" => interrupt = true,
             "--ask-first" => ask_first = true,
             LOGIN_FLAG => login_stdin = true,
@@ -503,7 +482,56 @@ fn parse(args: &[String]) -> Option<Args> {
         syncs,
         login_stdin,
         history_later,
+        tool_wait,
     })
+}
+
+/// `--tool-wait`, else `CMUX_MOVE_TOOL_WAIT` in seconds; 0 or a word is off.
+fn tool_wait(flag: Option<Duration>, env: Option<&str>) -> Option<Duration> {
+    flag.or_else(|| Some(Duration::from_secs(env?.trim().parse().ok()?)))
+        .filter(|wait| !wait.is_zero())
+}
+
+/// How often a tool-boundary begin asks again while a tool call runs (acpmux's `TOOL_POLL`).
+const TOOL_POLL: Duration = Duration::from_millis(500);
+
+/// Whether the source refused a tool-boundary begin only until the running turn reaches a point
+/// it can stop at: a tool call in flight, or a compaction (acpmux `waits_for_turn`).
+fn waits_for_turn(message: &str) -> bool {
+    message.contains("transfer.tool_in_flight")
+        || message.contains("transfer.busy: the chat is compacting")
+}
+
+/// `params` as a begin sends them: before `late`, cut only at a tool boundary.
+fn boundary_params(params: &Value, late: bool) -> Value {
+    let mut sent = params.clone();
+    if !late {
+        sent.set("interrupt", json!(false));
+        sent.set("at_tool_boundary", json!(true));
+    }
+    sent
+}
+
+/// `agent-transfer-begin`, asked again while a tool call runs until `until` ([`waits_for_turn`]);
+/// with no `until` (or past it) the begin is `params` as given. The chat runs unfrozen between
+/// asks, so the freeze starts at each ask and only the last one counts.
+fn begin_at_boundary(
+    source: &mut Daemon,
+    params: &Value,
+    until: Option<Instant>,
+    clock: &mut Clock,
+) -> Result<Value, CallError> {
+    loop {
+        let late = until.is_none_or(|until| Instant::now() >= until);
+        clock.freeze();
+        match source.call("agent-transfer-begin", boundary_params(params, late), BEGIN_TIMEOUT) {
+            Err(CallError::Refused { message, .. }) if !late && waits_for_turn(&message) => {
+                std::thread::sleep(TOOL_POLL);
+                clock.lap("tool_wait");
+            }
+            other => return other,
+        }
+    }
 }
 
 /// One `--sync` group's flags as `parse` reads them.
@@ -550,11 +578,14 @@ impl SyncFlags {
 }
 
 fn move_chat(args: &Args, clock: &mut Clock) -> Result<Moved, Failed> {
-    let records = Records::open(args.state_dir.clone(), &args.from, args.surface).map_err(|e| {
-        match e.downcast_ref::<record::Busy>() {
-            Some(busy) => Failed::new("move_in_progress", busy.to_string()),
-            None => Failed::state(&e),
-        }
+    // The record is filed by the tab's public id: a source daemon restart gives the tab a new
+    // surface slot, and a rerun by that slot must still find this chat's move.
+    let restoring = record::any_unended(args.state_dir.clone(), &args.from);
+    let tab = slot_tab(&args.from, args.surface, restoring);
+    let records = Records::open(args.state_dir.clone(), &args.from, args.surface, tab.as_deref())
+        .map_err(|e| match e.downcast_ref::<record::Busy>() {
+        Some(busy) => Failed::new("move_in_progress", busy.to_string()),
+        None => Failed::state(&e),
     })?;
     let earlier = records.load().map_err(|e| Failed::state(&e))?;
     clock.lap("state");
@@ -651,8 +682,9 @@ fn fresh(
             return Err(failed);
         }
     }
-    let vm_kind = target_vm_kind(args)
-        .and_then(|kind| login.as_ref().map_or(Ok(()), |_| login_gate(args)).map(|()| kind));
+    let vm_kind = target_vm_kind(args).and_then(|kind| {
+        login.as_ref().map_or(Ok(()), |(login, _)| login_gate(args, login)).map(|()| kind)
+    });
     clock.lap("gate");
     let vm_kind = vm_kind?;
     // A relay makes its bulk copy before the chat freezes, so the frozen pass below sends only
@@ -665,9 +697,11 @@ fn fresh(
     let source = Daemon::connect(&args.from).map_err(|e| Failed::call("source", &e));
     // A running turn stops for the move only where it goes on afterwards: an older source would
     // stop it for good, so there the move is refused while it runs, as before `--interrupt`.
-    let (continues, keeps_token) =
-        if source.is_ok() { source_serves(&args.from) } else { (false, false) };
+    let (continues, keeps_token, at_boundary) =
+        if source.is_ok() { source_serves(&args.from) } else { (false, false, false) };
     let interrupt = args.interrupt && continues;
+    // Asked for: a running tool call ends before the turn moves (module docs).
+    let tool_wait = args.tool_wait.filter(|_| continues && at_boundary);
     clock.lap("connect");
     let mut source = source?;
     // Recorded before the begin: a run whose begin answer is lost knows the move it began by
@@ -683,6 +717,7 @@ fn fresh(
         Some(tab) => json!({"tab": tab, "interrupt": interrupt}),
         None => json!({"surface": args.surface, "interrupt": interrupt}),
     };
+    params.set("checks_shares", json!(true));
     if args.ask_first {
         params.set("ask_first", json!(true));
     }
@@ -693,14 +728,14 @@ fn fresh(
     if let Some(staged) = &staged {
         staged_params.set("prepare_id", json!(staged.prepare_id));
     }
-    clock.freeze();
-    let mut begun = source.call("agent-transfer-begin", staged_params, BEGIN_TIMEOUT);
+    let until = tool_wait.map(|wait| Instant::now() + wait);
+    let mut begun = begin_at_boundary(&mut source, &staged_params, until, clock);
     // A prefix the source no longer holds as it was: the chat moves whole.
     if staged.is_some()
         && matches!(&begun, Err(CallError::Refused { message, .. })
             if message.contains("transfer.diverged"))
     {
-        begun = source.call("agent-transfer-begin", params.clone(), BEGIN_TIMEOUT);
+        begun = begin_at_boundary(&mut source, &params, until, clock);
     }
     clock.lap("begin");
     if let (Some(pinned), Err(CallError::Refused { details, .. })) = (&pinned, &begun)
@@ -721,12 +756,15 @@ fn fresh(
         give_back(args, records, &mut own)?;
         clock.lap("abort_own");
         let _ = records.save(pinned);
-        begun = source.call("agent-transfer-begin", params, BEGIN_TIMEOUT);
+        begun = begin_at_boundary(&mut source, &params, until, clock);
         clock.lap("begin");
     }
     let begun = match begun {
         Ok(begun) => begun,
         Err(CallError::Refused { code, message, details }) => {
+            if message.contains("transfer.account:") {
+                return Err(Failed::move_connection("connections.move_unsupported"));
+            }
             let Some(moving) = details["transfer_id"].as_str().filter(|id| !id.is_empty()) else {
                 return Err(Failed::new(code, message));
             };
@@ -763,7 +801,7 @@ fn fresh(
         cwd: args.cwd.clone(),
         source_tab: begun
             .get("tab")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .map(str::to_owned)
             .or_else(|| pinned.as_ref().and_then(|pinned| pinned.source_tab.clone())),
         begin_token: pinned.and_then(|pinned| pinned.begin_token),
@@ -793,7 +831,7 @@ fn fresh(
     let staged = staged.filter(|_| begun["staged"] == json!(true));
     let stage_id = staged.as_ref().map(|staged| staged.stage_id.as_str());
     let owes_history = staged.is_some() && begun["history_later"] == json!(true);
-    let (mut target, bytes) = match up_to_finish(
+    let (mut target, bytes, consent_guard) = match up_to_finish(
         args,
         &mut source,
         records,
@@ -801,7 +839,12 @@ fn fresh(
         (manifest, stage_id),
         &vm_kind,
         clock,
-    ) {
+    )
+    .and_then(|(target, bytes)| {
+        let consent = login.as_ref().and_then(|(_, consent)| consent.as_ref());
+        let guard = consent.map(MoveConsent::recheck).transpose()?;
+        Ok((target, bytes, guard))
+    }) {
         Ok(copied) => copied,
         Err(failed) => {
             // No finish was sent: the target cannot have the chat.
@@ -820,10 +863,11 @@ fn fresh(
         finish.set("vm_kind", json!(kind));
     }
     // Only the finish carries the login; the record and every phase never do.
-    if let Some(login) = &login {
+    if let Some((login, _)) = &login {
         finish.set("credentials", login.wire());
     }
-    let finished = target.call("agent-transfer-finish", finish, FINISH_TIMEOUT);
+    let finished =
+        target.call_with_send_guard("agent-transfer-finish", finish, FINISH_TIMEOUT, consent_guard);
     clock.lap("finish");
     let (landed, finish_error) = match finished {
         Ok(answer) => {
@@ -1024,17 +1068,20 @@ fn sync_frozen(sync: &Sync) -> Result<(), Failed> {
 }
 
 /// What the source daemon's `identify` lists that the move uses: whether its acpmux continues a
-/// turn the move stops, and whether it keeps a begin token. False for what it does not say, or
+/// turn the move stops, whether it keeps a begin token, and whether it cuts a turn at a tool
+/// boundary (`--tool-wait`). False for what it does not say, or
 /// when it does not answer.
-fn source_serves(socket: &std::path::Path) -> (bool, bool) {
+fn source_serves(socket: &std::path::Path) -> (bool, bool, bool) {
     use cmux_tui_core::server::agent_transfer::{
         AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY, AGENT_TRANSFER_CONTINUES_CAPABILITY,
+        AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY,
     };
     let identity = super::machine_gate::reach(socket).ok();
     let served = identity.as_ref().and_then(super::machine_gate::served).unwrap_or_default();
     (
         served.contains(&AGENT_TRANSFER_CONTINUES_CAPABILITY),
         served.contains(&AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY),
+        served.contains(&AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY),
     )
 }
 
@@ -1045,8 +1092,46 @@ fn new_begin_token() -> Option<String> {
     Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// `--login-stdin`'s login, read before the chat freezes; none without the flag.
-fn read_login(args: &Args, stdin: &mut dyn std::io::Read) -> Result<Option<Login>, Failed> {
+/// The saved connection the Mac app selected. Only the local daemon sees this check.
+#[derive(serde::Deserialize)]
+struct MoveConsent {
+    socket: PathBuf,
+    id: String,
+    instance: Option<String>,
+}
+
+impl MoveConsent {
+    fn recheck(&self) -> Result<cmux_file_lock::FileLock, Failed> {
+        let failed = || Failed::move_connection("connections.not_cloud");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| failed())?;
+        let route = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let daemon = acpmux::client::Client::connect_without_caller(&self.socket).await?;
+                daemon.request(acpmux::rpc::method::MUX_ROUTE_SHOW, json!({"id": self.id})).await
+            })
+            .await
+        });
+        let route = route.map_err(|_| failed())?.map_err(|_| failed())?;
+        let path = route["path"].as_str().map(std::path::Path::new).ok_or_else(failed)?;
+        acpmux::routes::lock_cloud_move_connection(path, &self.id, self.instance.as_deref())
+            .map_err(|_| failed())
+    }
+}
+
+/// `--login-stdin`'s login and optional saved connection, read before the chat freezes.
+fn read_login(
+    args: &Args,
+    stdin: &mut dyn std::io::Read,
+) -> Result<Option<(Login, Option<MoveConsent>)>, Failed> {
+    #[derive(serde::Deserialize)]
+    struct Selection {
+        consent: Option<MoveConsent>,
+        connection: Option<String>,
+    }
+
     use std::io::Read as _;
     if !args.login_stdin {
         return Ok(None);
@@ -1054,16 +1139,33 @@ fn read_login(args: &Args, stdin: &mut dyn std::io::Read) -> Result<Option<Login
     let mut bytes = Vec::new();
     let limit = u64::try_from(login::MAX_STDIN_BYTES).unwrap_or(u64::MAX).saturating_add(1);
     let read = stdin.take(limit).read_to_end(&mut bytes);
-    let login = read.map_err(|_| login::Refusal::Unreadable).and_then(|_| login::read(&bytes));
-    login.map(Some).map_err(refused_login)
+    let unreadable = || refused_login(login::Refusal::Unreadable);
+    read.map_err(|_| unreadable())?;
+    let login = login::read(&bytes).map_err(refused_login)?;
+    let selection: Selection = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
+    if let Some(binding) = &selection.connection
+        && !selection.consent.as_ref().is_some_and(|consent| {
+            consent.instance.is_some()
+                && binding.split_once(':').is_some_and(|(id, _)| id == consent.id)
+        })
+    {
+        return Err(unreadable());
+    }
+    Ok(Some((login, selection.consent)))
 }
 
 /// Whether the target takes the login (module docs): the Cloud API said `owner`, and its daemon
 /// serves `agent-transfer-credentials-v1`.
-fn login_gate(args: &Args) -> Result<(), Failed> {
+fn login_gate(args: &Args, login: &Login) -> Result<(), Failed> {
     let identity = super::machine_gate::reach(&args.to).ok();
     let served = identity.as_ref().and_then(super::machine_gate::served);
-    login::gate(args.vm_kind.as_deref(), served.as_deref()).map_err(refused_login)
+    login::gate(args.vm_kind.as_deref(), served.as_deref()).map_err(refused_login)?;
+    if login.is_bound()
+        && !served.is_some_and(|served| served.contains(&login::WITHDRAWAL_CAPABILITY))
+    {
+        return Err(refused_login(login::Refusal::Outdated));
+    }
+    Ok(())
 }
 
 fn refused_login(refusal: login::Refusal) -> Failed {
@@ -1116,6 +1218,22 @@ fn up_to_finish(
         failed.side = Some("target");
         return Err(failed);
     }
+    use cmux_tui_core::server::agent_transfer::{
+        AGENT_TRANSFER_SHARES_CAPABILITY, SHARE_MANIFEST_FIELD,
+    };
+    if manifest.get(SHARE_MANIFEST_FIELD).is_some() {
+        let identity = target.call("identify", json!({}), CALL_TIMEOUT).map_err(target_failed)?;
+        if !super::machine_gate::served(&identity)
+            .is_some_and(|capabilities| capabilities.contains(&AGENT_TRANSFER_SHARES_CAPABILITY))
+        {
+            let mut failed = Failed::new(
+                "agent_transfer.shares_unsupported",
+                "update the receiving machine to move a shared chat",
+            );
+            failed.side = Some("target");
+            return Err(failed);
+        }
+    }
     let manifest = &taken_by_target(args, manifest, &record.transfer_id);
     let mut params = json!({"manifest": manifest, "cwd": args.cwd});
     if let Some(kind) = vm_kind {
@@ -1137,26 +1255,20 @@ fn up_to_finish(
     let files = manifest["files"]
         .as_array()
         .ok_or_else(|| Failed::bad_answer("the begin manifest lists no files"))?;
-    let mut bytes = 0;
+    let mut listed = Vec::with_capacity(files.len());
     for file in files {
         let (Some(path), Some(size)) = (file["path"].as_str(), file["size"].as_u64()) else {
             return Err(Failed::bad_answer("the begin manifest lists a file without path or size"));
         };
-        let receive_id = record.receive_id.as_deref().unwrap_or_default();
-        let copied = copy_file(
-            source,
-            &mut target,
-            &record.transfer_id,
-            receive_id,
-            path,
-            size,
-            &mut clock.pages,
-        );
-        if copied.is_err() {
-            clock.lap("copy");
-        }
-        bytes += copied?;
+        listed.push((path.to_owned(), size));
     }
+    let receive_id = record.receive_id.clone().unwrap_or_default();
+    let ids = (record.transfer_id.as_str(), receive_id.as_str());
+    let copied = copy_files(args, source, &mut target, ids, listed, &mut clock.pages);
+    if copied.is_err() {
+        clock.lap("copy");
+    }
+    let bytes = copied?;
     record.finish_sent = true;
     let saved = records.save(record);
     clock.lap("copy");
@@ -1184,6 +1296,87 @@ fn taken_by_target(args: &Args, manifest: &Value, transfer_id: &str) -> Value {
         eprintln!("{warning}");
     }
     manifest
+}
+
+/// How many files of a move's bundle are copied at once, each lane on its own pair of
+/// connections. A Cloud link answers a call in about 0.2 to 0.7 s, and a chat's bundle is many
+/// small files (its event log, session, composers, the agent's own session and its
+/// subagents'), so copying them one call after another made the copy most of a move's carry
+/// (5.8 s of a 13.3 s Bring Back Local, measured on a NIGHTLY on 2026-12-03). Pages of one file
+/// still go in order: the receive appends each at the size written so far.
+const COPY_LANES: usize = 6;
+
+/// Copies the bundle `files` (path, size) from the source's move to the machine's receive
+/// (`ids`: transfer id, receive id), up to [`COPY_LANES`] files at once, largest first. The
+/// first lane uses `source` and `target`; each other lane opens its own pair and is skipped
+/// when it cannot (or when the target's pid is not the verified one), so a move never fails for
+/// a lane it did not need. The first failure stops every lane and is the answer.
+fn copy_files(
+    args: &Args,
+    source: &mut Daemon,
+    target: &mut Daemon,
+    (transfer_id, receive_id): (&str, &str),
+    mut files: Vec<(String, u64)>,
+    pages: &mut u64,
+) -> Result<u64, Failed> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+    let lanes = COPY_LANES.min(files.len());
+    if lanes <= 1 {
+        let mut bytes = 0;
+        for (path, size) in &files {
+            bytes += copy_file(source, target, transfer_id, receive_id, path, *size, pages)?;
+        }
+        return Ok(bytes);
+    }
+    let queue = Mutex::new(files.into_iter());
+    let stop = AtomicBool::new(false);
+    let (bytes, counted) = (AtomicU64::new(0), AtomicU64::new(0));
+    let failure: Mutex<Option<Failed>> = Mutex::new(None);
+    let lane = |source: &mut Daemon, target: &mut Daemon| {
+        let mut mine = 0u64;
+        while !stop.load(Ordering::Relaxed) {
+            let Some((path, size)) = queue.lock().ok().and_then(|mut q| q.next()) else { break };
+            match copy_file(source, target, transfer_id, receive_id, &path, size, &mut mine) {
+                Ok(n) => {
+                    bytes.fetch_add(n, Ordering::Relaxed);
+                }
+                Err(failed) => {
+                    stop.store(true, Ordering::Relaxed);
+                    if let Ok(mut first) = failure.lock() {
+                        first.get_or_insert(failed);
+                    }
+                    break;
+                }
+            }
+        }
+        counted.fetch_add(mine, Ordering::Relaxed);
+    };
+    let open_pair = || -> Option<(Daemon, Daemon)> {
+        let source = Daemon::connect(&args.from).ok()?;
+        let target = Daemon::connect(&args.to).ok()?;
+        if args.to_pid.is_some_and(|pid| target.peer_pid() != Some(pid)) {
+            return None;
+        }
+        Some((source, target))
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..lanes {
+            let (lane, open_pair) = (&lane, &open_pair);
+            scope.spawn(move || {
+                if let Some((mut source, mut target)) = open_pair() {
+                    lane(&mut source, &mut target);
+                }
+            });
+        }
+        lane(source, target);
+    });
+    *pages += counted.load(Ordering::Relaxed);
+    match failure.into_inner().ok().flatten() {
+        Some(failed) => Err(failed),
+        None => Ok(bytes.load(Ordering::Relaxed)),
+    }
 }
 
 /// Copies one file page by page, read from the source's move (or prepare)
@@ -1436,7 +1629,7 @@ fn pin_begin(
     let session = answer["session"].as_str().filter(|id| !id.is_empty())?;
     let record = Record {
         source_session_id: Some(session.to_owned()),
-        source_tab: answer.get("tab").and_then(serde_json::Value::as_str).map(str::to_owned),
+        source_tab: answer.get("tab").and_then(Value::as_str).map(str::to_owned),
         to_socket: args.to.clone(),
         cwd: args.cwd.clone(),
         begin_token: Some(token.or_else(new_begin_token)?),
@@ -1444,6 +1637,32 @@ fn pin_begin(
     };
     records.save(&record).ok()?;
     Some(record)
+}
+
+/// The public id of the tab in `surface` of the source (its `agent-transfer-source` read, which
+/// never attaches the chat); None from a source too old to answer one or that cannot be asked.
+///
+/// `restoring`: a move of this source is unended here, so "not an agent tab" may be a source
+/// that restarted and lists the tab in its new slot before it has restored the tab's chat
+/// record; that is waited out as [`SOURCE_TAB_RESTORE_WAIT`] is for a tab named by its id. A
+/// rerun that read None here found no record of the landed chat's move, began a second one,
+/// and the chat stayed open in two places (kill-mid-move drill off-src, run 46223036523).
+fn slot_tab(from: &std::path::Path, surface: u64, restoring: bool) -> Option<String> {
+    let start = Instant::now();
+    let answer = loop {
+        match call_source(from, "agent-transfer-source", json!({"surface": surface})) {
+            Ok(answer) => break answer,
+            Err(CallError::Refused { code, .. })
+                if restoring
+                    && code == "agent_transfer.unknown_tab"
+                    && start.elapsed() < SOURCE_TAB_RESTORE_WAIT =>
+            {
+                std::thread::sleep(FINISHING_PAUSE);
+            }
+            Err(_) => return None,
+        }
+    };
+    answer.get("tab").and_then(Value::as_str).filter(|tab| !tab.is_empty()).map(str::to_owned)
 }
 
 /// Whether the tab still shows the chat `record`'s move took (the source's

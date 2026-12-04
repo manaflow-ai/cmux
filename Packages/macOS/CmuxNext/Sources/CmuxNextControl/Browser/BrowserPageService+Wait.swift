@@ -17,6 +17,7 @@ extension BrowserPageService {
     func waitAndCaptureMethods() -> [ControlMethod] {
         let engine = engine
         let allowsUnsafeCapture = allowsUnsafeCapture
+        let allowsLoopbackCapture = allowsLoopbackCapture
         return [
             .async("browser.page.wait") { call in
                 let tab = try Self.tab(call)
@@ -33,18 +34,20 @@ extension BrowserPageService {
                 let selector = params["selector"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
                 let fullPage = params["full_page"]?.boolValue == true
                 let capture: BrowserPageCapture
+                var allowed = allowsUnsafeCapture
+                if !allowed, allowsLoopbackCapture { allowed = try await Self.servesLoopbackPage(engine, tab) }
                 switch (selector, fullPage) {
                 case (.some, true):
                     throw ControlError.invalidParams(ControlStrings.text("control.error.screenshotSelectorOrFullPage",
                                                                          "browser.page.screenshot takes params.selector or params.full_page, not both"))
                 case (.some(let selector), false):
-                    guard allowsUnsafeCapture else { throw Self.unguardedCaptureRefusal() }
+                    guard allowed else { throw Self.unguardedCaptureRefusal() }
                     capture = .clip(try await Self.clip(engine, tab, selector))
                 case (nil, true):
-                    guard allowsUnsafeCapture else { throw Self.unguardedCaptureRefusal() }
+                    guard allowed else { throw Self.unguardedCaptureRefusal() }
                     capture = .fullPage
                 case (nil, false):
-                    guard allowsUnsafeCapture else { throw Self.unguardedCaptureRefusal() }
+                    guard allowed else { throw Self.unguardedCaptureRefusal() }
                     capture = .viewport
                 }
                 let shot = try await Self.run(engine, .screenshot(capture), tab)
@@ -59,7 +62,22 @@ extension BrowserPageService {
     /// The app control plane does not know the browser host's vault, TOTP or per-tab typed-secret
     /// values, so a raw pixel capture cannot reproduce its fail-closed mask.
     static func unguardedCaptureRefusal() -> ControlError {
-        ControlError(code: "unavailable", message: ControlStrings.text("control.error.personOnly", "Only a person in cmux can run this action"))
+        .personOnly()
+    }
+
+    /// Whether the tab shows a page served from this machine's loopback address (`http` or `https`
+    /// on 127.0.0.1, ::1 or localhost), read from the page engine itself, so a CI test build's
+    /// gallery pages can be captured and nothing else. Any other URL, or none, is not.
+    static func servesLoopbackPage(_ engine: any BrowserPageEngine, _ tab: Tab) async throws -> Bool {
+        let state = try await run(engine, .state, tab)
+        return isLoopbackPageURL(state["url"]?.stringValue)
+    }
+
+    static func isLoopbackPageURL(_ url: String?) -> Bool {
+        guard let url, let parts = URLComponents(string: url), parts.user == nil, parts.password == nil,
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parts.host?.lowercased() else { return false }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
     }
 
     static func waitCondition(_ call: ControlCall) throws -> BrowserPageScripts.WaitCondition {

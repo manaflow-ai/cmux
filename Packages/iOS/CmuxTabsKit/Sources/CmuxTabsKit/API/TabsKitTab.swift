@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// One tab as the kit shows it: a card in the grid, a page behind the
 /// toolbar, and the toolbar's address capsule. The client builds these from
@@ -28,11 +28,23 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
     /// appearance). For a web page use `TabsKitStatusBarStyle(over:)` with
     /// the page's top color.
     public var statusBarStyle: TabsKitStatusBarStyle?
+    /// The page's own background at its top edge (a terminal's theme background, a chat's
+    /// backdrop). The paged strip's band under the top bar takes it, so the page runs up under
+    /// the bar to the top of the screen with no seam. Nil: the page draws no band (it runs
+    /// under the bar as it is, as with the strip off).
+    public var pageColor: Color?
+    /// The identity of the tab's views (its page, its row above the toolbar, its chip): `id`
+    /// unless the tab took over another's views. A tab opened on this device before its backend
+    /// made it shows at once under a local id; when the backend's tab arrives with its own id it
+    /// keeps the local one here, so the page on screen stays the same view and nothing moves.
+    public var viewID: ID
 
     public init(id: ID, kind: TabsKitTabKind, title: String, subtitle: String = "", systemImage: String = "globe",
                 address: TabsKitAddress, navigation: TabsKitNavigationState = TabsKitNavigationState(),
-                features: TabsKitTabFeatures = .web, statusBarStyle: TabsKitStatusBarStyle? = nil) {
+                features: TabsKitTabFeatures = .web, statusBarStyle: TabsKitStatusBarStyle? = nil, pageColor: Color? = nil,
+                viewID: ID? = nil) {
         self.id = id
+        self.viewID = viewID ?? id
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
@@ -41,6 +53,7 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
         self.navigation = navigation
         self.features = features
         self.statusBarStyle = statusBarStyle
+        self.pageColor = pageColor
     }
 }
 
@@ -88,8 +101,13 @@ public struct TabsKitNavigationState: Hashable, Sendable {
     /// The content is zoomed in past its minimum zoom. A slow pinch-in then
     /// zooms the content instead of opening the tab grid.
     public var isZoomedIn: Bool
+    /// The page itself has back history (`canGoBack` may also mean Back leaves the tab).
+    /// The history-style prototypes (`TabsKitHistoryStyle`) read it.
+    public var canGoBackInPage: Bool
 
-    public init(canGoBack: Bool = false, canGoForward: Bool = false, isLoading: Bool = false, progress: Double = 1, isZoomedIn: Bool = false) {
+    public init(canGoBack: Bool = false, canGoForward: Bool = false, isLoading: Bool = false, progress: Double = 1, isZoomedIn: Bool = false,
+                canGoBackInPage: Bool? = nil) {
+        self.canGoBackInPage = canGoBackInPage ?? canGoBack
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         self.isLoading = isLoading
@@ -146,20 +164,16 @@ public struct TabsKitMenuItem: Identifiable {
     public var id: String
     public var title: String
     public var systemImage: String
-    /// Nil: `systemImage` is an SF Symbol. Set: `systemImage` names a custom symbol in this
-    /// bundle's asset catalog (a drawing of the app's own, e.g. its fork glyph).
-    public var symbolBundle: Bundle?
     public var isEnabled: Bool
     public var isDestructive: Bool
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
 
-    public init(id: String? = nil, title: String, systemImage: String, symbolBundle: Bundle? = nil, isEnabled: Bool = true,
-                isDestructive: Bool = false, action: @escaping @MainActor () -> Void) {
+    public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
+                action: @escaping @MainActor () -> Void) {
         self.id = id ?? title
         self.title = title
         self.systemImage = systemImage
-        self.symbolBundle = symbolBundle
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
         self.action = action

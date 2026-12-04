@@ -287,6 +287,25 @@ or an invalid setting. The script then prints an empty runner, and every
 job's own expression resolves exactly as before.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
@@ -490,6 +509,20 @@ SNAPSHOT_BRANCH = "main"
 CI_WORKFLOW = "ci.yml"
 MAX_SNAPSHOT_MINUTES = 45
 PAGE_SIZE = 100
+# A live runner listing (GitHub.runner_pages, read only while the CI_RUNNER_STATE census is stale) pages until the
+# listing's total_count, up to this many pages. GitHub lists registrations oldest first, and the old stop at 5 pages
+# (500) read none of the online runners of the ~3,700 cmux-fleet-linux registrations (cmux#62792, run 46049698131):
+# every reader then saw "no online fleet runner" and took Blacksmith. 50 pages is 5,000 registrations, the
+# simple_pool_picker org fallback's bound; the request cost is total_count / 100 and stays inside the caller's
+# deadline and _keep_reserve. The repository variable/env CI_RUNNER_LIST_MAX_PAGES=5 restores the old stop.
+RUNNER_LIST_MAX_PAGES = 50
+RUNNER_LIST_PAGES_VARIABLE = "CI_RUNNER_LIST_MAX_PAGES"
+
+
+def runner_list_max_pages(env: Mapping[str, str] | None = None) -> int:
+    """The page bound of a live runner listing: CI_RUNNER_LIST_MAX_PAGES when a positive whole number, else 50."""
+    raw = str((os.environ if env is None else env).get(RUNNER_LIST_PAGES_VARIABLE) or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else RUNNER_LIST_MAX_PAGES
 # The marker ci.yml's changes job uploads when it puts a run on an owned pool.
 # Its name is ...-<jobs>p<placed>-<pool> (queue_janitor.py reads <placed>); the
 # E2E and iOS markers, and older ones, omit p<placed>.
@@ -1190,7 +1223,65 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"{SLOTS_VARIABLE} names owned pools only for Xcode {', '.join(versions)}, but "
+                            f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, so no owned pool routes; "
+                            "move the pin back or give the pin's labels their machines")
+        # The media tour needs a session or gui runner (cmux_next_media_runner.py), so a pin whose version
+        # has only plain slots leaves it none: runs 46407060369 and 46409970234 (2026-11-30) had one
+        # glaeda-std-xcode-27.2 slot for the 27.2 pin, every gui label on xcode-26.6, and no tour.
+        # Slots naming no gui or session label at all predate those roles and say nothing about them.
+        elif not any(label.endswith(suffix) and _role_name(label) in ("gui", "session") for label in counted) \
+                and (versions := sorted({label.rsplit("-xcode-", 1)[1] for label in counted
+                                         if "-xcode-" in label and _role_name(label) in ("gui", "session")})):
+            where = f"only for Xcode {', '.join(versions)}"
+            problems.append(f"{SLOTS_VARIABLE} names session or gui runners {where}, but {PR_XCODE_VARIABLE} "
+                            f"pins Xcode {match.group(1)}, so the media tour takes another Xcode or none; give "
+                            f"the pin's gui labels their minis (cmuxterm-hq build-fleet/mini-ops/set-owned-slots.sh)")
     return counted, problems
+
+
+def _xcode_key(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def routable_xcode_app(pr_xcode_app: str | None, raw_slots: str | None) -> tuple[str, str]:
+    """The Xcode pin the pickers route on, and a warning when it differs from vars.CMUX_CI_XCODE_APP_PR.
+
+    The pin names the owned pools' label version (owned_pools()), but the pools' labels follow the
+    fleet's accepted Xcode, and only a token holder can move the variable. When CI_OWNED_POOL_SLOTS
+    names full labels and none carries the pin's version, the version the slots give the most machines
+    (the newest on a tie) wins, so a stale pin never leaves every owned pool unroutable
+    (2026-11-28 23:18Z on: pin Xcode_27.2, every slot xcode-26.6, owned PR capacity 0).
+    check_repo_variables.py still fails on the mismatch (slot_problems()), so it is fixed at the source.
+    """
+    pin = (pr_xcode_app or "").strip()
+    match = XCODE_APP.search(pin)
+    if not match:
+        return pin, ""
+    counted, _ = _slots(raw_slots, pin)
+    machines: dict[str, int] = {}
+    for label, count in counted.items():
+        if persistent(label) and "-xcode-" in label:
+            version = label.rsplit("-xcode-", 1)[1]
+            machines[version] = machines.get(version, 0) + count
+    if not machines or any(_xcode_key(version) == _xcode_key(match.group(1)) for version in machines):
+        return pin, ""
+    version = max(machines, key=lambda item: (machines[item], _xcode_key(item)))
+    routed = f"/Applications/Xcode_{version}.app"
+    return routed, (f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, but {SLOTS_VARIABLE} names owned pools "
+                    f"only for Xcode {', '.join(sorted(machines, key=_xcode_key))}; routing on {routed} "
+                    "(the pools' labels) until the variable is moved")
 
 
 def pool(snapshot: Mapping[str, Any], label: str, owned_slots: Mapping[str, int] | None = None) -> Mapping[str, int]:
@@ -2504,7 +2595,7 @@ class GitHub:
                       + (f"; retrying once in {wait:.0f} s" if wait is not None else ""), file=sys.stderr)
                 if wait is None:
                     raise
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
         raise AssertionError("unreachable")
 
     def _note_remaining(self, headers: Any) -> None:
@@ -2724,12 +2815,27 @@ class GitHub:
         return list(found.values())
 
     def _runner_pages(self, path: str) -> list[Mapping[str, Any]]:
+        """Every registration of a runner listing: pages until its total_count (see RUNNER_LIST_MAX_PAGES).
+
+        A listing longer than the bound is read to the bound and named in a warning, never silently cut."""
         found: list[Mapping[str, Any]] = []
-        for page in range(1, 6):
-            batch = self.get_api(f"{path}?per_page={PAGE_SIZE}&page={page}").get("runners") or []
+        limit = runner_list_max_pages()
+        total: int | None = None
+        for page in range(1, limit + 1):
+            if page > 1:
+                self._keep_reserve()
+            listing = self.get_api(f"{path}?per_page={PAGE_SIZE}&page={page}") or {}
+            batch = listing.get("runners") or []
             found.extend(runner for runner in batch if isinstance(runner, Mapping))
-            if len(batch) < PAGE_SIZE:
+            if type(listing.get("total_count")) is int:
+                total = listing["total_count"]
+            if len(batch) < PAGE_SIZE or (total is not None and len(found) >= total):
                 break
+        else:
+            if total is None or len(found) < total:
+                print(f"::warning title=live runner listing::{path.split('?')[0]}: read {len(found)} of "
+                      f"{total if total is not None else 'more'} registrations ({limit} pages, "
+                      f"{RUNNER_LIST_PAGES_VARIABLE}); the newest are unread", file=sys.stderr)
         return found
 
     def pull_request_runs_since(self, since: str, *, exclude_run_id: int | None) -> int:
@@ -2782,6 +2888,12 @@ def summary(choice: Choice, snapshot: Mapping[str, Any] | None, *, now: dt.datet
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
+    routed, drift = routable_xcode_app(env.get(PR_XCODE_VARIABLE), env.get("OWNED_SLOTS"))
+    if drift:
+        # A warning, not the slot check's error: routing goes on on the pools' Xcode, and
+        # ci-repo-variables.yml still fails until the variable is moved.
+        print(f"::warning title={PR_XCODE_VARIABLE}::{drift}")
+        env = {**env, PR_XCODE_VARIABLE: routed}
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--snapshot", help="read the snapshot from this file instead of the API")
     args = parser.parse_args(argv)

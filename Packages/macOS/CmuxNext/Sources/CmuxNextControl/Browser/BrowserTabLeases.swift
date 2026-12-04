@@ -34,6 +34,13 @@ actor BrowserTabLeases {
         return tab
     }
 
+    /// The tab of `tabs` that is `agent`'s own: the one it opened, else one it holds a live lease on.
+    /// A new tab of the agent's opens right after it.
+    func ownTab(of agent: String, among tabs: [String]) -> String? {
+        if let tab = opened[agent], tabs.contains(tab) { return tab }
+        return heldTab(of: agent, among: tabs)
+    }
+
     /// A tab of `tabs` on which `agent` holds a live lease (the first in `tabs` order).
     func heldTab(of agent: String, among tabs: [String]) -> String? {
         let instant = now()
@@ -69,11 +76,12 @@ actor BrowserTabLeases {
         return homeMirrors[agent]
     }
 
-    /// Drops every lease `agent` holds and forgets its tab; returns the tabs it held.
-    func release(_ agent: String) -> [String] {
+    /// Drops every lease `agent` holds and forgets its tab; returns the tabs it held and the tab it
+    /// opened itself (its own, which `release` closes; a tab of the person's it held is only handed back).
+    func release(_ agent: String) -> (held: [String], opened: String?) {
         let held = leases.filter { $0.value.agent == agent }.map(\.key).sorted()
         for tab in held { leases[tab] = nil }
-        opened[agent] = nil
-        return held
+        let own = opened.removeValue(forKey: agent)
+        return (held, own)
     }
 }

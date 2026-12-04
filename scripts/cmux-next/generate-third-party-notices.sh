@@ -33,15 +33,26 @@
 #                           (its own workspace; the herdr-derived part has the
 #                           hand-written section "herdr agent-detection plugin")
 #   rust-cmux-cloud         bin/cmux-cloud                   first-party-apps/cloud/server
-#   rust-cmux-diff-sidecar  bin/cmux-diff-sidecar            Native/DiffSidecar/Cargo.lock (this tree)
-#   rust-optchat-chief      bin/optchat-chief (nightly-next) Native/OptChat/optchat-chief/Cargo.lock (this tree)
-#   rust-mobile-host          bin/cmux-mobile-host                    cmux-next-ios/rust/Cargo.lock (this tree)
+#   rust-cmux-diff-sidecar  bin/cmux-diff-sidecar            Native/DiffSidecar/Cargo.lock
+#   rust-optchat-chief      bin/optchat-chief (nightly-next) Native/OptChat/optchat-chief/Cargo.lock
+#   rust-mobile-host        bin/cmux-mobile-host             cmux-next-ios/rust/Cargo.lock
+#                           (these three local-lock sections: this tree in tree mode;
+#                           in pin mode the tree of the local-src pin's commit,
+#                           scripts/cmux-next/notices/local-src.pin)
 #   rust-cmux-remote-browser-host  Helpers/cmux-remote-browser-host.app
 #                           cmux-tui/crates/cmux-remote-browser-host/Cargo.lock at the
 #                           pinned binary's source_commit (remote-browser-host.pin.json)
 #
-# In pin mode first-party crates point at the permanent tag
-# cmux-tui-src-<pin, 11 characters>, which must exist.
+# In pin mode first-party crates point at permanent tags of the commit each
+# section reads, which must be on origin at that commit:
+# cmux-tui-src-<cmux-tui pin, 11 characters> for the cmux-tui sections,
+# cmux-notices-src-<local-src pin, 11 characters> for the local-lock sections and
+# cmux-rbh-src-<source_commit, 11 characters> for the remote browser host.
+# Bump the local-src pin: set commit= in scripts/cmux-next/notices/local-src.pin
+# to a feat-cmux-next commit, push its tag
+# (git tag -a cmux-notices-src-<first 11> <commit> -m "source for the committed notice's local-lock sections";
+# git push origin refs/tags/cmux-notices-src-<first 11>), then regenerate and
+# commit THIRD_PARTY_LICENSES.md (and REVIEW.md when it changes).
 #
 # Crate sources come from crates.io and git into a CARGO_HOME-shaped cache
 # (CMUX_NOTICES_CACHE, default ~/.cache/cmux-notices; fetch_crates.py checks
@@ -104,7 +115,7 @@ if [[ "$TUI_SOURCE" == pin ]]; then
   # only when the pin has them. A cache made before they were archived (no
   # .archived-v2 stamp) is made again.
   if [[ ! -f "$tui_src/.archived-v2" ]]; then
-    git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null || net_retry "fetch the cmux-tui pin $pin" git -C "$ROOT" fetch --quiet origin "$pin"
+    git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null || net_retry "fetch the cmux-tui pin $pin" git -C "$ROOT" fetch --no-recurse-submodules --quiet origin "$pin"
     tui_paths=(cmux-tui first-party-apps/cloud/server)
     if git -C "$ROOT" cat-file -e "$pin:workers/cmux-vm/cli" 2>/dev/null; then tui_paths+=(workers/cmux-vm/cli); fi
     rm -rf "$tui_src" "$tui_src.partial" && mkdir -p "$tui_src.partial"
@@ -137,7 +148,7 @@ rbh_crate=cmux-tui/crates/cmux-remote-browser-host
 # pushes it), as cmux-tui-src-<pin> does for the cmux-tui pin; the first-party links name the tag.
 rbh_ref="cmux-rbh-src-${rbh_rev:0:11}"
 rbh_tag_lines="$(remote_refs "$ROOT" origin "refs/tags/$rbh_ref^{}" "refs/tags/$rbh_ref")" || exit 1
-if ! grep -q "^$rbh_rev" <<<"$rbh_tag_lines"; then
+if ! grep -q "^$rbh_rev" < <(printf '%s\n' "$rbh_tag_lines"); then
   echo "error: source tag $rbh_ref (the remote browser host pin's source_commit) is not on origin at $rbh_rev; push it: git push origin $rbh_rev:refs/tags/$rbh_ref" >&2
   exit 1
 fi
@@ -151,6 +162,36 @@ if [[ ! -d "$rbh_src" ]]; then
   git -C "$rbh_src.git" archive FETCH_HEAD cmux-tui/Cargo.toml cmux-tui/crates | tar -x -C "$rbh_src.partial"
   rm -rf "$rbh_src.git"
   mv "$rbh_src.partial" "$rbh_src"
+fi
+
+# The local-lock sections (diff sidecar, Home Chief brain host, iPhone connection host) build from
+# this repository's own Cargo.lock files, not from the cmux-tui pin. Tree mode reads this tree. Pin
+# mode reads the tree of the local-src pin's commit (a feat-cmux-next commit), so the committed file
+# describes one commit; a permanent tag holds it, as cmux-tui-src-<pin> does for the cmux-tui pin,
+# and the first-party links name the tag. The archive holds all of cmux-tui, so its workspace scan
+# and cargo tree answer what this tree's would at that commit. Bump: set commit=, push the tag,
+# regenerate (header).
+if [[ "$TUI_SOURCE" == pin ]]; then
+  local_pin="$ROOT/scripts/cmux-next/notices/local-src.pin"
+  local_rev="$(sed -n 's/^commit=//p' "$local_pin")"
+  [[ "$local_rev" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit= line in scripts/cmux-next/notices/local-src.pin" >&2; exit 1; }
+  local_ref="cmux-notices-src-${local_rev:0:11}"
+  local_tag_lines="$(remote_refs "$ROOT" origin "refs/tags/$local_ref^{}" "refs/tags/$local_ref")" || exit 1
+  if ! grep -q "^$local_rev" < <(printf '%s\n' "$local_tag_lines"); then
+    echo "error: source tag $local_ref (the local-src pin) is not on origin at $local_rev; push it: git push origin $local_rev:refs/tags/$local_ref" >&2
+    exit 1
+  fi
+  local_src="$CACHE/cmux-notices-src-$local_rev"
+  if [[ ! -f "$local_src/.archived-v1" ]]; then
+    git -C "$ROOT" cat-file -e "$local_rev^{commit}" 2>/dev/null || net_retry "fetch the local-src pin $local_rev" git -C "$ROOT" fetch --no-recurse-submodules --quiet origin "$local_rev"
+    rm -rf "$local_src" "$local_src.partial" && mkdir -p "$local_src.partial"
+    git -C "$ROOT" archive "$local_rev" Native/DiffSidecar Native/OptChat cmux-next-ios/rust cmux-tui | tar -x -C "$local_src.partial"
+    touch "$local_src.partial/.archived-v1"
+    mv "$local_src.partial" "$local_src"
+  fi
+  local_label=" at ${local_rev:0:11} (local-src pin)"
+else
+  local_src="$ROOT" local_ref="$ref" local_label=""
 fi
 
 if [[ "$WRITE_TREES" == 1 ]]; then
@@ -170,9 +211,9 @@ if [[ "$WRITE_TREES" == 1 ]]; then
   cargo_tree rust-cmux-browser-host "$tui_src/cmux-tui" cmux-browser-host
   cargo_tree rust-cmux-agent-screen-detection "$asd_src" cmux-agent-screen-detection
   cargo_tree rust-cmux-cloud "$tui_src/first-party-apps/cloud/server" cmux-cloud
-  cargo_tree rust-cmux-diff-sidecar "$ROOT/Native/DiffSidecar" cmux-diff-sidecar
-  cargo_tree rust-optchat-chief "$ROOT/Native/OptChat/optchat-chief" optchat-chief
-  cargo_tree rust-mobile-host "$ROOT/cmux-next-ios/rust" cmux-mobile-host
+  cargo_tree rust-cmux-diff-sidecar "$local_src/Native/DiffSidecar" cmux-diff-sidecar
+  cargo_tree rust-optchat-chief "$local_src/Native/OptChat/optchat-chief" optchat-chief
+  cargo_tree rust-mobile-host "$local_src/cmux-next-ios/rust" cmux-mobile-host
   cargo_tree rust-cmux-remote-browser-host "$rbh_src/$rbh_crate" cmux-remote-browser-host
 fi
 
@@ -180,9 +221,9 @@ python3 "$NOTICES/fetch_crates.py" --cache "$CACHE" \
   --lock "$tui_src/cmux-tui/Cargo.lock" \
   --lock "$tui_src/first-party-apps/cloud/server/Cargo.lock" \
   --lock "$asd_src/Cargo.lock" \
-  --lock "$ROOT/Native/DiffSidecar/Cargo.lock" \
-  --lock "$ROOT/Native/OptChat/optchat-chief/Cargo.lock" \
-  --lock "$ROOT/cmux-next-ios/rust/Cargo.lock" \
+  --lock "$local_src/Native/DiffSidecar/Cargo.lock" \
+  --lock "$local_src/Native/OptChat/optchat-chief/Cargo.lock" \
+  --lock "$local_src/cmux-next-ios/rust/Cargo.lock" \
   --lock "$rbh_src/$rbh_crate/Cargo.lock"
 
 work="$(mktemp -d)"
@@ -208,7 +249,8 @@ fi
 section rust-cmux-cli "Rust crates: cmux CLI and daemon (bin/cmux)" \
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock $tui_label" \
   --root cmux-tui --root acpmux --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
-  --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' ${vm_cli_args[@]+"${vm_cli_args[@]}"}
+  --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' --first-party 'cmux-tui/bindings/examples/*' \
+  --first-party 'first-party-apps/cloud/server' ${vm_cli_args[@]+"${vm_cli_args[@]}"}
 section rust-cmux-app-host "Rust crates: app host (bin/cmux-app-host)" \
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock $tui_label" \
   --root cmux-app-host --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
@@ -226,17 +268,20 @@ section rust-cmux-cloud "Rust crates: Cloud app server (bin/cmux-cloud)" \
   --root cmux-cloud --workspace "$tui_src/first-party-apps/cloud/server" --workspace "$tui_src/cmux-tui" --repo-root "$tui_src" \
   --first-party 'first-party-apps/cloud/server' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
 section rust-cmux-diff-sidecar "Rust crates: diff viewer sidecar (bin/cmux-diff-sidecar)" \
-  --lock "$ROOT/Native/DiffSidecar/Cargo.lock" --lock-label "Native/DiffSidecar/Cargo.lock" \
-  --root cmux-diff-sidecar --workspace "$ROOT/Native/DiffSidecar" --repo-root "$ROOT" \
-  --first-party 'Native/DiffSidecar' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
+  --lock "$local_src/Native/DiffSidecar/Cargo.lock" --lock-label "Native/DiffSidecar/Cargo.lock$local_label" \
+  --root cmux-diff-sidecar --workspace "$local_src/Native/DiffSidecar" --repo-root "$local_src" \
+  --first-party 'Native/DiffSidecar' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
+  --source-tag "$local_ref"
 section rust-optchat-chief "Rust crates: Home Chief brain host (bin/optchat-chief, cmux-next nightly)" \
-  --lock "$ROOT/Native/OptChat/optchat-chief/Cargo.lock" --lock-label "Native/OptChat/optchat-chief/Cargo.lock" \
-  --root optchat-chief --workspace "$ROOT/Native/OptChat/optchat-chief" --workspace "$ROOT/Native/OptChat/optchat-core" --workspace "$ROOT/Native/OptChat/optchat-host" --workspace "$ROOT/cmux-tui" --repo-root "$ROOT" \
-  --first-party 'Native/OptChat/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
+  --lock "$local_src/Native/OptChat/optchat-chief/Cargo.lock" --lock-label "Native/OptChat/optchat-chief/Cargo.lock$local_label" \
+  --root optchat-chief --workspace "$local_src/Native/OptChat/optchat-chief" --workspace "$local_src/Native/OptChat/optchat-core" --workspace "$local_src/Native/OptChat/optchat-host" --workspace "$local_src/cmux-tui" --repo-root "$local_src" \
+  --first-party 'Native/OptChat/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
+  --source-tag "$local_ref"
 section rust-mobile-host "Rust crates: iPhone connection host (bin/cmux-mobile-host)" \
-  --lock "$ROOT/cmux-next-ios/rust/Cargo.lock" --lock-label "cmux-next-ios/rust/Cargo.lock" \
-  --root cmux-mobile-host --workspace "$ROOT/cmux-next-ios/rust" --workspace "$ROOT/cmux-tui" --repo-root "$ROOT" \
-  --first-party 'cmux-next-ios/rust/crates/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
+  --lock "$local_src/cmux-next-ios/rust/Cargo.lock" --lock-label "cmux-next-ios/rust/Cargo.lock$local_label" \
+  --root cmux-mobile-host --workspace "$local_src/cmux-next-ios/rust" --workspace "$local_src/cmux-tui" --repo-root "$local_src" \
+  --first-party 'cmux-next-ios/rust/crates/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
+  --source-tag "$local_ref"
 section rust-cmux-remote-browser-host "Rust crates: remote browser host (Helpers/cmux-remote-browser-host.app)" \
   --lock "$rbh_src/$rbh_crate/Cargo.lock" --lock-label "$rbh_crate/Cargo.lock at ${rbh_rev:0:11} (the pinned binary's source)" \
   --root cmux-remote-browser-host --workspace "$rbh_src/$rbh_crate" --repo-root "$rbh_src" \
@@ -259,8 +304,8 @@ compose=(python3 "$ROOT/scripts/cmux-next/notices/compose_notices.py"
   --out "$OUT_FILE")
 review=(python3 "$NOTICES/review_list.py" --cache "$CACHE"
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock "$tui_src/first-party-apps/cloud/server/Cargo.lock" --lock "$asd_src/Cargo.lock"
-  --lock "$ROOT/Native/DiffSidecar/Cargo.lock" --lock "$ROOT/Native/OptChat/optchat-chief/Cargo.lock"
-  --lock "$ROOT/cmux-next-ios/rust/Cargo.lock" --lock "$rbh_src/$rbh_crate/Cargo.lock")
+  --lock "$local_src/Native/DiffSidecar/Cargo.lock" --lock "$local_src/Native/OptChat/optchat-chief/Cargo.lock"
+  --lock "$local_src/cmux-next-ios/rust/Cargo.lock" --lock "$rbh_src/$rbh_crate/Cargo.lock")
 if [[ "$TUI_SOURCE" == tree ]]; then
   "${compose[@]}"
   echo "wrote $OUT_FILE for this tree (${ref:0:11}; $(wc -c < "$OUT_FILE" | tr -d ' ') bytes)"

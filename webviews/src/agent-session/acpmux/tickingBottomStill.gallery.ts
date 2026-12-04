@@ -15,7 +15,7 @@ import { activity, assistant, chat, tool, user } from "../../gallery/fixtures/ac
 import type { PlayContext } from "../../gallery/play";
 import { startHeldTracker } from "../../gallery/shift";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { TRANSCRIPT_ROW } from "./transcriptSelectors";
+import { JUMP_LATEST_SHOWN, TRANSCRIPT_ROW } from "./transcriptSelectors";
 
 const SUBMIT = "cmux-ci submit --kind cmux --label macos-26 --request-key kit-macos-build-43360-31";
 const BACKGROUND = "wt new cmux leo/checkout --topic build";
@@ -65,6 +65,10 @@ function tickingChat(): AcpmuxSnapshot {
   });
 }
 
+/// How long the last row stays put before the hold starts: past the pane's quiet wait for held room
+/// (roomUnder.ts HELD_ROOM_QUIET_MS, 600 ms) and the glide that gives it back.
+const REST_MS = 1200;
+
 /// Holds 10 s at the bottom, re-sending the chat every `resendMs` when given, and throws when a
 /// transcript row drifts or Jump to latest shows.
 async function holdStill(ctx: PlayContext, resendMs?: number) {
@@ -84,6 +88,23 @@ async function holdStill(ctx: PlayContext, resendMs?: number) {
   }
   await ctx.waitFor(() => doc.querySelectorAll(TRANSCRIPT_ROW).length > 4, { capMs: 10_000 });
   const win = doc.defaultView!;
+  // The hold starts from rows at rest. Opening this chat leaves blank room under its last row (the
+  // running turn's rows measured shorter than drawn), and the pane gives it back once the view is still
+  // (VirtualTranscript `giveHeldRoomBack`, HELD_ROOM_QUIET_MS): the open's last move, not a tick's. Batch
+  // run 46553659118 judged it as one: "the transcript moved 24 px at the bottom (… frame 25; 599 frames off)".
+  let last = Number.NaN;
+  let since = win.performance.now();
+  await ctx.waitFor(
+    () => {
+      const bottom = [...doc.querySelectorAll(TRANSCRIPT_ROW)].at(-1)?.getBoundingClientRect().bottom ?? Number.NaN;
+      if (bottom !== last) {
+        last = bottom;
+        since = win.performance.now();
+      }
+      return win.performance.now() - since >= REST_MS;
+    },
+    { capMs: 8_000 },
+  );
   const bridge = (win as unknown as { cmuxAcpmuxBridge?: { receive(snapshot: AcpmuxSnapshot): void } })
     .cmuxAcpmuxBridge;
   const snapshot = tickingChat();
@@ -94,7 +115,7 @@ async function holdStill(ctx: PlayContext, resendMs?: number) {
   try {
     await ctx.waitFor(
       () => {
-        if (doc.querySelector(".acpmux-jump-latest[data-shown]")) jump = true;
+        if (doc.querySelector(JUMP_LATEST_SHOWN)) jump = true;
         return win.performance.now() - start >= 10_000;
       },
       { capMs: 12_000 },

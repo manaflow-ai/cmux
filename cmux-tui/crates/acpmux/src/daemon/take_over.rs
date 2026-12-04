@@ -3,11 +3,31 @@ use super::*;
 /// A systemd-owned daemon stays active while a previous daemon hands over this home.
 /// This keeps `RestartPreventExitStatus=75` as a guard for detached starts without
 /// making the supervised unit inactive during the ordinary handover window.
+///
+/// Only the unit's own main process is the unit's daemon, not every process in its cgroup. The
+/// unit runs with `KillMode=process`, so whatever the daemon spawned outlives each restart in
+/// that cgroup, and a `daemon run` any of them starts on demand (a CLI that dialed during a
+/// restart's gap) inherited the cgroup. Read as the unit's, such a start never yielded and asked
+/// the unit's real daemon to hand over, and systemd then restarted the unit, which asked again:
+/// one update was three daemons in 12 s on a lane VM, 2026-11-30 21:35:43Z-21:35:56Z (229 chats
+/// mid-turn at each), and on cosmic-gray three daemons ran at once, two started in the same
+/// second each taking over from the others (Leo, ask-ef274e60dd). systemd names the pid it
+/// started in `SYSTEMD_EXEC_PID` (systemd 248+); a child inherits the variable with its parent's
+/// pid in it, so only the main process matches its own pid. Older systemd sets none: the cgroup
+/// alone decides there, as before.
 #[cfg(target_os = "linux")]
 pub(super) fn managed_by_acpmux_unit() -> bool {
-    std::fs::read_to_string("/proc/self/cgroup")
-        .ok()
-        .is_some_and(|cgroup| cgroup.lines().any(|line| line.ends_with("/acpmux.service")))
+    std::fs::read_to_string("/proc/self/cgroup").ok().is_some_and(|cgroup| {
+        is_unit_main(&cgroup, std::env::var("SYSTEMD_EXEC_PID").ok().as_deref(), std::process::id())
+    })
+}
+
+/// Whether a process with this `/proc/self/cgroup` text, `SYSTEMD_EXEC_PID` and pid is
+/// `acpmux.service`'s main process ([`managed_by_acpmux_unit`]).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_unit_main(cgroup: &str, exec_pid: Option<&str>, pid: u32) -> bool {
+    cgroup.lines().any(|line| line.ends_with("/acpmux.service"))
+        && exec_pid.is_none_or(|exec| exec.trim().parse::<u32>().is_ok_and(|exec| exec == pid))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -52,6 +72,14 @@ fn launchd_job(xpc_service_name: Option<&str>) -> bool {
 /// (`exe_swap.rs`) and the installer starts another. Asking only the first holder left the
 /// later start waiting forever on the one that won (`take_over_under_load`, 2026-11-20).
 ///
+/// A holder that never answers is replaced, not waited on forever (`hung_holder.rs`). Each ask's
+/// connect and status are bounded by the probe bound, and once no ask reached the holder and its
+/// beat stopped, both past its phase's bound ([`hung_holder::stalled`]), this start replaces it
+/// ([`hung_holder::replace`], which proves the pid is this home's daemon first). Lane VMs,
+/// 2026-11-28: a detached daemon a CLI started in the unit's restart window hung, and each start
+/// of `acpmux.service` sat for hours on "the daemon has not answered the connection's hello",
+/// restarted every few minutes by its repair, while the machine served no hub carrier.
+///
 /// launchd's own start of the LaunchAgent (`unready`: no `--ready-fd`, so not a child that
 /// inherited the job's environment and reports to its starter) waits too, without asking
 /// ([`launchd_job`]).
@@ -71,6 +99,26 @@ pub(super) async fn acquire_daemon_lock(
     // it must own the home, or the unit is left failed while a detached daemon serves it.
     let yields_since = (!unit).then(crate::store::now_ms);
     let stands_by = !unit && launchd_standby::this_start_stands_by(take_over);
+    // The build a standby runs: once an update replaces it, the standby exits instead of standing
+    // by on (or later taking the home with) the old build (`launchd_standby::Build`).
+    let standby_build = stands_by.then(launchd_standby::Build::now).flatten();
+    let superseded = || {
+        standby_build
+            .as_ref()
+            .and_then(launchd_standby::Build::superseded)
+            .map(launchd_standby::SupersededStandby)
+    };
+    #[cfg(unix)]
+    let bounds = hung_holder::Bounds::current();
+    #[cfg(not(unix))]
+    let probe = Duration::from_secs(20);
+    #[cfg(unix)]
+    let probe = bounds.probe;
+    // The holder whose answers this start counts, and since when no ask reached it.
+    #[cfg(unix)]
+    let mut watched: Option<u32> = None;
+    #[cfg(unix)]
+    let mut unanswered_since = tokio::time::Instant::now();
     loop {
         match acquire_lock(path) {
             Ok(lock) => return Ok(lock),
@@ -79,9 +127,15 @@ pub(super) async fn acquire_daemon_lock(
                 // respawn loop on a home the app's daemon serves. Stand by until it is free.
                 tracing::info!("{error} launchd started this daemon: standing by until it ends");
                 while lock_has_live_holder(path) {
+                    if let Some(old) = superseded() {
+                        return Err(old.into());
+                    }
                     tokio::time::sleep(launchd_standby::STANDBY_LOOK).await;
                 }
                 tokio::time::sleep(launchd_standby::STANDBY_GRACE).await;
+                if let Some(old) = superseded() {
+                    return Err(old.into());
+                }
             }
             Err(error) if waits && error.downcast_ref::<LockHeld>().is_some() => {
                 #[cfg(unix)]
@@ -104,19 +158,69 @@ pub(super) async fn acquire_daemon_lock(
                 let holder = live_holder_pid(path);
                 #[cfg(not(unix))]
                 let holder = None;
-                if asked != Some(holder)
-                    && let Some(answered) = take_over_holder(&socket_path(), yields_since).await?
+                #[cfg(unix)]
+                if holder != watched {
+                    // Another holder (a successor, or the first look): its own clock.
+                    watched = holder;
+                    unanswered_since = tokio::time::Instant::now();
+                }
+                if asked != Some(holder) {
+                    let answer = take_over_holder(&socket_path(), yields_since, probe).await?;
+                    #[cfg(unix)]
+                    if answer.is_some() {
+                        unanswered_since = tokio::time::Instant::now();
+                    }
                     // What answered is the holder (or the lock named none): asked. Another
                     // daemon answering for a holder still starting is not; ask again.
-                    && (holder.is_none() || answered == holder)
+                    if let Some(answered) = answer
+                        && (holder.is_none() || answered == holder)
+                    {
+                        asked = Some(holder);
+                    }
+                }
+                #[cfg(unix)]
+                if asked != Some(holder)
+                    && let Some(pid) = holder
                 {
-                    asked = Some(holder);
+                    let unanswered = unanswered_since.elapsed();
+                    let beat = hung_holder::beat_of(&home(), pid);
+                    if hung_holder::stalled(unanswered, beat, bounds) {
+                        replace_hung(pid, unanswered, beat).await;
+                        // Its clock starts again: one replace (or refusal) a bound, not a look.
+                        unanswered_since = tokio::time::Instant::now();
+                        continue;
+                    }
                 }
                 // Still no wall-clock cutoff: the wait only looks again at who holds the lock.
                 wait_for_lock_release_with_budget(path.to_owned(), Some(HOLDER_LOOK)).await;
             }
             Err(error) => return Err(error),
         }
+    }
+}
+
+/// Replaces the hung holder `pid` as the home's one standing waiter (`hung_holder::stand`): when
+/// another start already stands, that one replaces it and this start keeps waiting for the lock.
+#[cfg(unix)]
+async fn replace_hung(
+    pid: u32,
+    unanswered: Duration,
+    beat: Option<(hung_holder::Phase, Duration)>,
+) {
+    let why = format!(
+        "daemon {pid} holds the lock but answered no hand-over ask for {}s and its beat is {} old",
+        unanswered.as_secs(),
+        beat.map_or("missing".to_owned(), |(_, age)| format!("{}s", age.as_secs()))
+    );
+    let _standing = match hung_holder::stand(&home()) {
+        Ok(standing) => standing,
+        Err(waiter) => {
+            tracing::info!("{why}; start {waiter} stands as this home's waiter and replaces it");
+            return;
+        }
+    };
+    if let Err(refusal) = hung_holder::replace(&home(), &why).await {
+        tracing::warn!("{why}; not replacing it: {refusal}");
     }
 }
 
@@ -128,19 +232,26 @@ const HOLDER_LOOK: Duration = Duration::from_secs(1);
 /// Ask the daemon at `socket` to hand this home over: `_acpmux/shutdown` with its agents kept,
 /// as `acpmux daemon shutdown` sends it, once its status names this home and socket. Best
 /// effort: a holder that does not answer, or one that is already stopping, is waited out by the
-/// caller. The pid that answered its status, or `None` when nothing answered (a holder still
-/// starting has no socket yet): the caller asks again. With `yields_since` (when a start that may
+/// caller. The pid that answered its status, or `None` when nothing answered within `probe` (a
+/// holder still starting has no socket yet; a hung one never answers its hello): the caller asks
+/// again, and replaces a holder hung past its bound. With `yields_since` (when a start that may
 /// yield began waiting), a holder of this home that runs this build and started since is not asked:
 /// the error [`take_over_yield::ServedByThisBuild`] says so.
 async fn take_over_holder(
     socket: &std::path::Path,
     yields_since: Option<u64>,
+    probe: Duration,
 ) -> Result<Option<Option<u32>>> {
-    // Client::connect and request finish promptly on a closed socket. If the
-    // peer is alive but busy, keep the handover request alive until it answers.
-    let Ok(client) = crate::client::Client::connect(socket).await else { return Ok(None) };
-    let Ok(status) = client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await
-    else {
+    // Bounded: a connect into a queue nobody accepts from, or a hello nobody answers, waits
+    // forever otherwise. A holder that answered its status and took the hand-over request is
+    // stopping; that request is not cut.
+    let asked = async {
+        let client = crate::client::Client::connect(socket).await.ok()?;
+        let status =
+            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await.ok()?;
+        Some((client, status))
+    };
+    let Ok(Some((client, status))) = tokio::time::timeout(probe, asked).await else {
         return Ok(None);
     };
     let same = |key: &str, want: &std::path::Path| {
@@ -162,6 +273,10 @@ async fn take_over_holder(
         .into());
     }
     tracing::info!(pid, "another daemon of this home serves its socket; asking it to hand over");
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        listener_handover::note_took_over_from(pid);
+    }
     // Its listeners too, by descriptor, so the listen queue never closes
     // (`daemon/listener_handover.rs`). A daemon from before this ignores the key and stops.
     #[cfg(unix)]
@@ -190,24 +305,6 @@ async fn take_over_holder(
     Ok(Some(pid))
 }
 
-#[cfg(test)]
-mod launchd_job_tests {
-    /// Only this user's `com.acpmux.daemon` job waits for the lock, and only on macOS.
-    #[test]
-    fn only_the_acpmux_launch_agent_waits_for_the_home() {
-        assert_eq!(super::launchd_job(Some("com.acpmux.daemon")), cfg!(target_os = "macos"));
-        assert!(!super::launchd_job(Some("com.cmuxterm.app.nightly.keepalive")));
-        assert!(!super::launchd_job(Some("application.com.cmuxterm.app.nightly.1.2")));
-        assert!(!super::launchd_job(None));
-    }
-
-    /// The per-home job a command starts waits too, so a `KeepAlive` copy of it never loops on
-    /// exit 75 while a take-over start serves the home (cmuxterm-hq #22842).
-    #[test]
-    fn the_per_home_job_waits_for_the_home() {
-        let mac = cfg!(target_os = "macos");
-        assert_eq!(super::launchd_job(Some("com.cmux.acpmux.daemon.077f602dcb3c3936")), mac);
-        assert!(!super::launchd_job(Some("com.cmux.acpmux.daemon.")));
-        assert!(!super::launchd_job(Some("com.cmux.acpmux.daemonx")));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "take_over_launchd_job_tests.rs"]
+mod launchd_job_tests;

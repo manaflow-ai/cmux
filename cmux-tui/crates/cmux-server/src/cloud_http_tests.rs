@@ -460,3 +460,133 @@ fn attach_harness_request() {
         took.as_secs_f64()
     );
 }
+
+/// A keep-alive server that counts its dials, answers each request at once, and also notes each connection the
+/// client closed (the guest's FIN reaching the far end before the pause, not the far end's after it).
+fn counting_keep_alive() -> (
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/test", listener.local_addr().unwrap());
+    let dials = std::sync::Arc::new(AtomicUsize::new(0));
+    let closed = std::sync::Arc::new(AtomicUsize::new(0));
+    let (d, c) = (dials.clone(), closed.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            d.fetch_add(1, Ordering::SeqCst);
+            let c = c.clone();
+            std::thread::spawn(move || {
+                let mut request = Vec::new();
+                let mut byte = [0u8; 1];
+                while stream.read_exact(&mut byte).is_ok() {
+                    request.push(byte[0]);
+                    if request.ends_with(b"\r\n\r\n") {
+                        request.clear();
+                        let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+                        if stream.write_all(ok).is_err() {
+                            break;
+                        }
+                    }
+                }
+                c.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+    });
+    (url, dials, closed)
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_pause_closes_every_idle_pool_and_no_request_dials_until_the_resume() {
+    // paused-vm-wake: an idle pooled keep-alive whose far end closes it mid-pause wakes the guest. Told a pause is
+    // coming, the guest closes it itself, while it still runs, and dials nothing until the resume.
+    use std::sync::atomic::Ordering;
+    static GATE: super::Gate = super::Gate::new();
+    let (url, dials, closed) = counting_keep_alive();
+    let network = tokio::sync::watch::Sender::new(0u64);
+    let a = JsonPoster::allowing_http_gated(&network, &GATE).unwrap();
+    let b = JsonPoster::allowing_http_gated(&network, &GATE).unwrap();
+    let get = |http: &JsonPoster| {
+        http.request_until(&url, None, None, Instant::now() + Duration::from_secs(2))
+    };
+    assert_eq!(get(&a).unwrap().0, 200);
+    assert_eq!(get(&b).unwrap().0, 200);
+    assert_eq!(dials.load(Ordering::SeqCst), 2, "each poster pools one connection");
+    assert_eq!(closed.load(Ordering::SeqCst), 0);
+
+    assert_eq!(GATE.pausing(&network, Duration::from_secs(30)), 2, "both idle pools closed");
+    wait_for("the far end saw both connections closed before the pause", || {
+        closed.load(Ordering::SeqCst) == 2
+    });
+
+    let refused = get(&a).unwrap_err();
+    assert!(refused.contains("pausing"), "{refused}");
+    assert!(get(&b).is_err());
+    assert_eq!(dials.load(Ordering::SeqCst), 2, "no request dialed during the quiet");
+
+    GATE.resumed();
+    assert_eq!(get(&a).unwrap().0, 200);
+    assert_eq!(
+        dials.load(Ordering::SeqCst),
+        3,
+        "after the resume the next request dials a fresh connection"
+    );
+}
+
+#[test]
+fn a_pause_fails_a_held_request_in_flight_at_once() {
+    // A held long-poll (the carrier ticket ask's 25 s wait, Auto mode's assignments) answered mid-pause wakes the
+    // guest: the pause fails it now, and its connection closes before the pause.
+    static GATE: super::Gate = super::Gate::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/test", listener.local_addr().unwrap());
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // Holds the answer back, as a long-poll does, until the client hangs up.
+        let _ = stream.read_to_end(&mut Vec::new());
+        let _ = closed_tx.send(());
+    });
+    let network = tokio::sync::watch::Sender::new(0u64);
+    let http = JsonPoster::allowing_http_gated(&network, &GATE).unwrap();
+    let pause = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let closed = GATE.pausing(&network, Duration::from_secs(30));
+        (closed, network)
+    });
+    let started = Instant::now();
+    assert!(
+        http.request_until(&url, None, None, Instant::now() + Duration::from_secs(20)).is_err()
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the pause failed the held request at once"
+    );
+    let (closed, _network) = pause.join().unwrap();
+    assert_eq!(closed, 0, "the pool was in use, so the request closed it itself");
+    closed_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the held connection closed before the pause");
+    GATE.resumed();
+}
+
+#[test]
+fn a_pause_that_never_lands_ends_its_quiet_at_the_bound() {
+    static GATE: super::Gate = super::Gate::new();
+    let network = tokio::sync::watch::Sender::new(0u64);
+    GATE.pausing(&network, Duration::from_millis(100));
+    assert!(GATE.quiet());
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!GATE.quiet(), "the host is not left offline by a pause that did not come");
+}

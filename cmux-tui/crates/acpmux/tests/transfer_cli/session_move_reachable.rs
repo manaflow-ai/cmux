@@ -58,6 +58,19 @@ import json, os, pathlib, signal, socket as net, sys, threading
 home = {home}
 socket = {socket}
 args = sys.argv[1:]
+{master}
+# session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
+# other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
+PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
+# The host's master (`peer_ssh_channel.rs`): a login (`-f -N`) leaves its socket at `-S` and
+# exits; a forward over it (`-O forward`) is refused, so a stream falls back to `-W` (as on a
+# master that refuses forwards).
+if '-f' in args and '-N' in args:
+    if '-S' in args:
+        open(args[args.index('-S') + 1], 'a').close()
+    sys.exit(0)
+if '-O' in args and args[args.index('-O') + 1] == 'forward':
+    sys.exit(255)
 if '-W' in args:
     host, port = args[args.index('-W') + 1].rsplit(':', 1)
     s = net.create_connection((host, int(port)))
@@ -86,7 +99,7 @@ if 'acpmux daemon status --json' in command:
     print(home)
     print(json.dumps({{'socket': socket}}))
     print(500000000)
-elif 'mkdir -p' in command and 'read -r d' in command:
+elif PLAIN in command:
     folder = pathlib.Path(sys.stdin.readline().strip())
     assert str(folder).startswith(home + '/')
     folder.mkdir(parents=True, exist_ok=True)
@@ -97,6 +110,7 @@ elif 'peer.token' in command:
 else:
     sys.exit(1)
 "#,
+        master = super::session_move::FAKE_SSH_MASTER,
         home = serde_json::to_string(&target.home.to_string_lossy()).unwrap(),
         socket = serde_json::to_string(&target.socket.to_string_lossy()).unwrap(),
     );
@@ -254,6 +268,35 @@ async fn a_move_ends_as_soon_as_the_source_lists_the_chat_on_the_target() {
         after_commit < Duration::from_secs(3),
         "the receipt came {after_commit:?} after the commit ({took:?} in all): {stderr}"
     );
+}
+
+/// A last-reply read through the original id follows the moved chat. The source's local
+/// transcript ends before the new reply, so reading its tombstone would return stale text.
+#[tokio::test]
+async fn last_reply_through_the_original_id_reads_the_moved_destination() {
+    let (target, source, mut src) = linked("mrlast").await;
+    let (id, to) = chat(&source, &target, &mut src).await;
+    let before = src.call("_acpmux/last", json!({"sessionId": id, "count": 1})).await;
+    assert_eq!(before["replies"], json!(["echo: hi"]), "{before}");
+
+    let out =
+        tokio::time::timeout(Duration::from_secs(45), move_command(&source, &id, &to).output())
+            .await
+            .expect("session move completed")
+            .expect("run session move");
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    committed(&mut src, &id).await;
+
+    // Write on the destination directly: the source's old transcript cannot contain it.
+    let mut dst = Rpc::connect(&target.socket).await;
+    dst.call("session/prompt", text_prompt(&id, "p-after-move", "only on the destination")).await;
+    let expected = dst.call("_acpmux/last", json!({"sessionId": id, "count": 1})).await;
+    assert_eq!(expected["replies"], json!(["echo: only on the destination"]), "{expected}");
+
+    let forwarded = src.call("_acpmux/last", json!({"sessionId": id, "count": 1})).await;
+    assert_eq!(forwarded["replies"], expected["replies"], "{forwarded}");
+    assert_eq!(forwarded["peer"], "target", "the read must reach the peer: {forwarded}");
+    assert_eq!(forwarded["truncated"], false, "{forwarded}");
 }
 
 /// A prompt sent through the source the moment the move commits starts a turn on the target:

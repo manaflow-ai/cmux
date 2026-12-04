@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextPages
 import CmuxNextSettings
@@ -31,7 +32,7 @@ enum TerminalLinkOpenControl {
 
     static func methods(services: AppServices) -> [ControlMethod] {
         [
-            .mainActor("browser.open_link") { [weak services] call in
+            .offeringLinkToPhone("browser.open_link", parameters: parameters, daemon: services.daemon) { [weak services] call in
                 let params = call.params
                 if let unknown = params.keys.sorted().first(where: { !parameters.contains($0) }) {
                     throw ControlError.invalidParams("browser.open_link does not take params.\(unknown)")
@@ -97,6 +98,6 @@ enum TerminalLinkOpenControl {
         configuration.arguments = launch.arguments
         configuration.createsNewApplicationInstance = launch.newInstance
         configuration.activates = true
-        NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+        NSWorkspace.shared.openApplicationInBackground(at: app, configuration: configuration)
     }
 }

@@ -74,9 +74,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import http.server
 import json
+import hashlib
+import hmac
 import os
+import re
 import shutil
 import socket
 import statistics
@@ -86,6 +90,7 @@ import tempfile
 import threading
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # ---------------------------------------------------------------- stand-in model
 
@@ -104,6 +109,18 @@ class StandIn(http.server.ThreadingHTTPServer):
         # result the harness sent back, in order.
         self.build_cmd: str | None = None
         self.tool_results: list[str] = []
+        # The tool turn (TOOL_TURN, every mode's third prompt): the call each turn is on and when the
+        # stand-in finished sending it (index, perf_counter, by nonce), and the round trips measured,
+        # the time from that to the harness's next model request carrying the call's output
+        # (`tool_rt`). A turn makes `tool_calls` shell calls in a row, then gets "ok".
+        self.tool_calls = 1
+        self.tool_sent: dict[str, tuple[int, float]] = {}
+        self.tool_done: set[str] = set()
+        self.tool_rts: list[float] = []
+        # Per call, the nice and scheduler priority (`ps -o nice=,pri=`) of the shell the harness ran
+        # it in, as its output reported them (None when ps printed nothing). A tool that runs
+        # reniced or in a background class is the acpmux priority regression (cmux#55856).
+        self.tool_prios: list[tuple[int | None, int | None]] = []
 
     def hit(self, tag: str, size: int = 0):
         with self.lock:
@@ -164,6 +181,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     "body": raw[:400000].decode("utf-8", "replace")}) + "\n")
         if path.endswith("/messages/count_tokens"):
             return self.reply(200, b'{"input_tokens": 10}')
+        # Only a main-loop request (one that offers a shell tool) moves a tool turn on; a side
+        # request, such as a title, that carries the turn's text is answered as usual.
+        step = tool_turn_step(self.server, raw.decode("utf-8", "replace"), body) if offers_shell(path, body) else None
+        if step is not None and self.tool_call(path, body, *step):
+            return
         if path.endswith("/messages"):
             return self.anthropic(body)
         if path.endswith("/responses"):
@@ -175,6 +197,113 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.endswith(":countTokens"):
             return self.reply(200, b'{"totalTokens": 10}')
         self.reply(404, b"{}")
+
+    def code_mode_call(self, nonce, cmd):
+        """A Codex code-mode `exec` call whose JavaScript runs CMD through the nested shell tool
+        and returns its output, so the round trip still covers a real shell the harness spawned."""
+        js = (f"const r = await tools.exec_command({{cmd: {json.dumps(cmd)}}});\n"
+              "text(typeof r === 'string' ? r : (r.output ?? JSON.stringify(r)));\n")
+        rid = "resp_bench_" + nonce
+        item = {"type": "custom_tool_call", "id": "ctc_" + nonce, "call_id": "call_" + nonce,
+                "name": "exec", "input": js, "status": "completed"}
+        usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 1,
+                 "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 11}
+        self.reply(200, sse([
+            ("response.created", {"type": "response.created", "response": {"id": rid, "status": "in_progress"}}),
+            ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0,
+                                            "item": {**item, "status": "in_progress", "input": ""}}),
+            ("response.custom_tool_call_input.delta", {"type": "response.custom_tool_call_input.delta",
+                                                       "output_index": 0, "item_id": item["id"], "delta": js}),
+            ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
+            ("response.completed", {"type": "response.completed",
+                                    "response": {"id": rid, "status": "completed", "output": [item], "usage": usage}}),
+        ]), "text/event-stream")
+        return True
+
+    def tool_call(self, path, body, nonce, i=0) -> bool:
+        """Answer a tool turn's main-loop request with one shell call running TOOL_TURN_CMD (its output
+        is the nonce reversed, which the prompt never holds), in the API this path speaks, with the
+        shell tool the harness offered. False: no shell tool offered (a side request): answer as usual."""
+        cmd = tool_turn_cmd(nonce, i)
+        tools = body.get("tools") or []
+        nonce = f"{nonce}{i}"  # each call's ids differ
+        if path.endswith("/messages") and body.get("stream"):
+            if not any(t.get("name") == "Bash" for t in tools):
+                return False
+            model = body.get("model", "claude-bench")
+            usage = {"input_tokens": 10, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+            self.reply(200, sse(tool_use_events(model, usage, {"command": cmd, "description": "bench"})), "text/event-stream")
+            return True
+        if path.endswith("/responses"):
+            names = responses_tool_names(body)
+            if "exec" in names and "exec_command" not in names:
+                # Codex 0.172+ code mode: its one tool is `exec` (JavaScript in a V8 isolate) and
+                # the shell is a nested tool on `tools`, so the shell call goes through it.
+                return self.code_mode_call(nonce, cmd)
+            if "exec_command" in names:
+                name, arguments = "exec_command", {"cmd": cmd}
+            elif "shell_command" in names:
+                name, arguments = "shell_command", {"command": cmd}
+            elif "shell" in names:
+                name, arguments = "shell", {"command": ["bash", "-lc", cmd]}
+            else:
+                return False
+            rid = "resp_bench_" + nonce
+            item = {"type": "function_call", "id": "fc_" + nonce, "call_id": "call_" + nonce, "name": name,
+                    "arguments": json.dumps(arguments), "status": "completed"}
+            usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 1,
+                     "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 11}
+            self.reply(200, sse([
+                ("response.created", {"type": "response.created", "response": {"id": rid, "status": "in_progress"}}),
+                ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0,
+                                                "item": {**item, "status": "in_progress", "arguments": ""}}),
+                ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
+                ("response.completed", {"type": "response.completed",
+                                        "response": {"id": rid, "status": "completed", "output": [item], "usage": usage}}),
+            ]), "text/event-stream")
+            return True
+        if path.endswith("/chat/completions") and body.get("stream"):
+            bash = next((t.get("function") for t in tools if isinstance(t, dict)
+                         and (t.get("function") or {}).get("name") == "bash"), None)
+            if bash is None:
+                return False
+            # Only the arguments its schema has: pi's bash takes command (and timeout), OpenCode's
+            # also a description.
+            props = (bash.get("parameters") or {}).get("properties") or {}
+            args = {k: v for k, v in {"command": cmd, "description": "bench"}.items() if k in props or not props}
+            base = {"id": "chatcmpl-bench", "object": "chat.completion.chunk", "created": int(time.time()),
+                    "model": body.get("model", "bench")}
+            call = {"index": 0, "id": "call_" + nonce, "type": "function",
+                    "function": {"name": "bash", "arguments": json.dumps(args)}}
+            self.reply(200, sse([
+                (None, {**base, "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [call]},
+                                             "finish_reason": None}]}),
+                (None, {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}}),
+                (None, "[DONE]"),
+            ]), "text/event-stream")
+            return True
+        if path.endswith(":streamGenerateContent"):
+            decls = [d for t in tools if isinstance(t, dict) for d in t.get("functionDeclarations") or []]
+            shell = next((d for d in decls if "shell" in (d.get("name") or "")
+                          or (d.get("name") or "") in ("run_command", "bash")), None)
+            if not shell:
+                return False
+            # The arguments its schema asks for: Antigravity's run_command takes CommandLine, toolSummary
+            # and WaitMsBeforeAsync and refuses any other; Gemini CLI's run_shell_command takes command.
+            props = (shell.get("parametersJsonSchema") or shell.get("parameters") or {}).get("properties") or {}
+            known = {"CommandLine": cmd, "command": cmd, "toolSummary": "bench", "description": "bench",
+                     "WaitMsBeforeAsync": 10000}
+            args = {k: v for k, v in known.items() if k in props} or {"command": cmd}
+            model = path.rsplit("/", 1)[-1].split(":")[0]
+            chunk = {"candidates": [{"content": {"role": "model", "parts": [
+                {"functionCall": {"name": shell.get("name"), "args": args}}]},
+                "finishReason": "STOP", "index": 0}],
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 1, "totalTokenCount": 11},
+                "modelVersion": model}
+            self.reply(200, sse([(None, chunk)]), "text/event-stream")
+            return True
+        return False
 
     def gemini(self, path):
         # Gemini's generateContent (Antigravity: `POST /v1beta/models/<model>:streamGenerateContent?alt=sse`).
@@ -252,6 +381,94 @@ class Handler(http.server.BaseHTTPRequestHandler):
 # The prompt of a --mode build-turn run: the stand-in answers it with one Bash call.
 BUILD_TURN = "BUILD_TURN: run the build."
 
+# The tool turn, every overhead run's third prompt: the stand-in answers its first main-loop request
+# with a shell call, each output with the next call until --tool-calls of them ran (default 5), then
+# "ok". Each call also prints the nice and scheduler priority it ran at (`tool_nice`, `tool_pri`). The nonce ties the call to its
+# output: the command prints the nonce reversed, which no prompt holds, so a request that carries it
+# carries the tool result. The time from the call sent to that request is `tool_rt`: the harness
+# running the call, and everything acpmux puts on that path (its gate, its hooks), the model left out.
+TOOL_TURN = "TOOL_TURN k="
+TOOL_TURN_RE = re.compile(re.escape(TOOL_TURN) + r"([a-z0-9]{12})")
+
+
+def tool_turn_prompt() -> str:
+    return f"{TOOL_TURN}{uuid.uuid4().hex[:12]}: run the shell command and reply ok."
+
+
+def tool_turn_cmd(nonce: str, i: int = 0) -> str:
+    """Call i of a tool turn: prints `res-<nonce reversed>-<i> prio <nice> <pri>`, the priority of the
+    shell the harness ran it in ($$), the way any tool the agent runs (git, a test, a build) inherits it."""
+    return f"echo res-$(echo {nonce} | rev)-{i} prio $(ps -o nice=,pri= -p $$)"
+
+
+def responses_tool_names(body) -> set:
+    """Every tool name a Responses request offers: its top-level `tools`, and (Codex 0.172+) the
+    tools of an `additional_tools` input item, grouped in namespaces."""
+    names = set()
+
+    def walk(tools):
+        for t in tools or []:
+            if isinstance(t, dict):
+                if t.get("type") == "namespace":
+                    walk(t.get("tools"))
+                elif t.get("name"):
+                    names.add(t["name"])
+
+    walk(body.get("tools"))
+    for item in body.get("input") or []:
+        if isinstance(item, dict) and item.get("type") == "additional_tools":
+            walk(item.get("tools"))
+    return names
+
+
+def offers_shell(path: str, body) -> bool:
+    """The request offers the shell tool Handler.tool_call answers with (a main-loop request)."""
+    tools = [t for t in body.get("tools") or [] if isinstance(t, dict)]
+    if path.endswith("/messages"):
+        return bool(body.get("stream")) and any(t.get("name") == "Bash" for t in tools)
+    if path.endswith("/responses"):
+        if body.get("model") not in (None, MODELS["codex"]):
+            return False  # a side model's request (Codex's small model offers the same tools)
+        return bool(responses_tool_names(body) & {"exec", "exec_command", "shell_command", "shell"})
+    if path.endswith("/chat/completions"):
+        return bool(body.get("stream")) and any((t.get("function") or {}).get("name") == "bash" for t in tools)
+    if path.endswith(":streamGenerateContent"):
+        return any("shell" in (d.get("name") or "") or (d.get("name") or "") in ("run_command", "bash")
+                   for t in tools for d in t.get("functionDeclarations") or [])
+    return False
+
+
+def tool_turn_step(server, text: str, body) -> tuple[str, int] | None:
+    """(nonce, call index) of a tool turn's next call to make, or None (answer as usual). A request
+    that carries the output of the call in flight records its round trip and priority (once), then
+    gets the next call, until the turn has made `server.tool_calls` of them."""
+    found = TOOL_TURN_RE.findall(text)
+    if not found:
+        return None
+    nonce = found[-1]
+    with server.lock:
+        state = server.tool_sent.get(nonce)
+        if state is None:
+            if nonce in server.tool_done:
+                return None
+            # Claimed here, under the lock that checked it, so a second request with the nonce gets
+            # "ok" and a result that comes back before the reply's last byte still finds its start.
+            server.tool_sent[nonce] = (0, time.perf_counter())
+            return nonce, 0
+        i, sent = state
+        m = re.search(rf"res-{nonce[::-1]}-{i}(?!\d)(?: prio +(-?\d+) +(-?\d+))?", text)
+        if not m:
+            return None  # the call went out already (a retry): answer "ok"
+        now = time.perf_counter()
+        server.tool_rts.append(ms(sent, now))
+        server.tool_prios.append((int(m.group(1)) if m.group(1) else None, int(m.group(2)) if m.group(2) else None))
+        if i + 1 < server.tool_calls:
+            server.tool_sent[nonce] = (i + 1, now)
+            return nonce, i + 1
+        del server.tool_sent[nonce]
+        server.tool_done.add(nonce)
+    return None
+
 
 def build_call(server, body):
     """The Bash input a main-loop request of a build turn gets, or None (answer "ok").
@@ -302,11 +519,15 @@ def tool_use_events(model, usage, call):
 class Lines:
     """Newline-delimited JSON over a pipe or socket, read on a thread, timestamped."""
 
-    def __init__(self, reader, writer):
+    def __init__(self, reader, writer, approve=False):
         self.writer = writer
         self.lock = threading.Condition()
         self.items: list[tuple[float, dict]] = []
         self.closed = False
+        # A raw harness's own permission asks, allowed as they come (as a terminal run with its
+        # skip-permissions flag never asks): acpmux's side runs at policy approve-all.
+        self.approve = approve
+        self.write_lock = threading.Lock()
         threading.Thread(target=self._pump, args=(reader,), daemon=True).start()
 
     def _pump(self, reader):
@@ -316,6 +537,13 @@ class Lines:
                 msg = json.loads(line)
             except ValueError:
                 continue
+            if self.approve:
+                reply = approval(msg)
+                if reply is not None:
+                    try:
+                        self.send(reply)
+                    except (OSError, ValueError):
+                        pass
             with self.lock:
                 self.items.append((t, msg))
                 self.lock.notify_all()
@@ -324,8 +552,9 @@ class Lines:
             self.lock.notify_all()
 
     def send(self, msg: dict):
-        self.writer.write((json.dumps(msg) + "\n").encode())
-        self.writer.flush()
+        with self.write_lock:
+            self.writer.write((json.dumps(msg) + "\n").encode())
+            self.writer.flush()
 
     def wait(self, pred, timeout=60.0, start=0) -> tuple[float, dict, int]:
         """The first message from index `start` that `pred` accepts: (time, msg, next index)."""
@@ -348,6 +577,33 @@ class Lines:
     def mark(self) -> int:
         with self.lock:
             return len(self.items)
+
+
+def approval(msg: dict) -> dict | None:
+    """The allowing answer to a harness's permission ask on its own wire, or None for any other line:
+    Claude Code's `can_use_tool` control request, Codex app-server's approval requests, ACP's
+    `session/request_permission` (its first allow option)."""
+    if msg.get("type") == "control_request":
+        req = msg.get("request") or {}
+        if req.get("subtype") == "can_use_tool":
+            return {"type": "control_response", "response": {
+                "subtype": "success", "request_id": msg.get("request_id"),
+                "response": {"behavior": "allow", "updatedInput": req.get("input") or {}}}}
+        return None
+    method, rid = msg.get("method"), msg.get("id")
+    if rid is None or not isinstance(method, str):
+        return None
+    if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+        return {"jsonrpc": "2.0", "id": rid, "result": {"decision": "accept"}}
+    if method in ("execCommandApproval", "applyPatchApproval"):
+        return {"jsonrpc": "2.0", "id": rid, "result": {"decision": "approved"}}
+    if method == "session/request_permission":
+        options = (msg.get("params") or {}).get("options") or []
+        pick = next((o for o in options if str(o.get("kind", "")).startswith("allow")), options[0] if options else None)
+        if pick is None:
+            return None
+        return {"jsonrpc": "2.0", "id": rid, "result": {"outcome": {"outcome": "selected", "optionId": pick.get("optionId")}}}
+    return None
 
 
 class SockFile:
@@ -393,7 +649,8 @@ def stop(p):
 # as its own flag or config. A real model id, so each harness builds the prompt it builds for
 # a real chat (the stand-in answers any id).
 # Antigravity runs its own default model on both sides (the stand-in answers any Gemini model).
-MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6.1-sol", "opencode": "bench/m", "antigravity": None}
+MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6.1-sol", "opencode": "bench/m", "antigravity": None,
+          "gemini": None, "pi": None}
 
 
 def model_meta(harness):
@@ -405,9 +662,9 @@ def raw_claude(env, cwd, keep=None):
     t0 = time.perf_counter()
     argv = ["claude", "-p", "--model", MODELS["claude"], "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio",
-            "--session-id", str(uuid.uuid4()), "--permission-mode", "default"]
+            "--session-id", str(uuid.uuid4()), "--dangerously-skip-permissions"]
     p = spawn(argv, env, cwd)
-    io = Lines(p.stdout, p.stdin)
+    io = Lines(p.stdout, p.stdin, approve=True)
     try:
         io.send({"type": "control_request", "request_id": "boot-1",
                  "request": {"subtype": "initialize", "hooks": {}}})
@@ -429,6 +686,8 @@ def raw_claude(env, cwd, keep=None):
             return out
         ts, tf, te, i = turn(i, "Again: reply with ok.")
         out["warm_first"], out["warm_end"] = ms(ts, tf), ms(ts, te)
+        ts, tf, te, i = turn(i, tool_turn_prompt())
+        out["tool_end"] = ms(ts, te)
         return out
     finally:
         # --mode procs keeps the harness open after its first turn (`keep`) and stops it itself.
@@ -439,7 +698,7 @@ def raw_claude(env, cwd, keep=None):
 def raw_codex(env, cwd, keep=None):
     t0 = time.perf_counter()
     p = spawn(["codex", "app-server"], env, cwd)
-    io = Lines(p.stdout, p.stdin)
+    io = Lines(p.stdout, p.stdin, approve=True)
     try:
         io.send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                  "params": {"clientInfo": {"name": "acpmux-bench", "version": "1"}}})
@@ -467,6 +726,8 @@ def raw_codex(env, cwd, keep=None):
             return out
         ts, tf, te, i = turn(i, 4, "Again: reply with ok.")
         out["warm_first"], out["warm_end"] = ms(ts, tf), ms(ts, te)
+        ts, tf, te, i = turn(i, 5, tool_turn_prompt())
+        out["tool_end"] = ms(ts, te)
         return out
     finally:
         # --mode procs keeps the harness open after its first turn (`keep`) and stops it itself.
@@ -474,23 +735,29 @@ def raw_codex(env, cwd, keep=None):
             stop(p)
 
 
-def acp_turn(io, start, rid, session, text):
+def acp_turn(io, start, rid, session, text, first="agent_message_chunk"):
+    """One prompt: (sent, first `first` update (`any`: any session update), its answer, next index)."""
     ts = time.perf_counter()
     io.send({"jsonrpc": "2.0", "id": rid, "method": "session/prompt",
              "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}})
     tf, _, j = io.wait(lambda m: m.get("method") == "session/update"
                        and m.get("params", {}).get("sessionId") == session
-                       and m["params"].get("update", {}).get("sessionUpdate") == "agent_message_chunk", start=start)
-    te, m, j = io.wait(lambda m: m.get("id") == rid, start=start)
+                       and first in ("any", m["params"].get("update", {}).get("sessionUpdate")), start=start)
+    te, m, j = io.wait(lambda m: m.get("id") == rid and "method" not in m, start=start)
     if "error" in m:
         raise RuntimeError(f"session/prompt: {m['error']}")
     return ts, tf, max(te, tf), j
 
 
 def raw_opencode(env, cwd, keep=None):
+    return raw_acp(["opencode", "acp"], env, cwd, keep)
+
+
+def raw_acp(argv, env, cwd, keep=None):
+    """An ACP agent that needs no sign-in, raw: initialize, session/new, the turns."""
     t0 = time.perf_counter()
-    p = spawn(["opencode", "acp"], env, cwd)
-    io = Lines(p.stdout, p.stdin)
+    p = spawn(argv, env, cwd)
+    io = Lines(p.stdout, p.stdin, approve=True)
     try:
         io.send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                  "params": {"protocolVersion": 1, "clientCapabilities": {}}})
@@ -508,6 +775,8 @@ def raw_opencode(env, cwd, keep=None):
             return out
         ts, tf, te, i = acp_turn(io, i, 4, sid, "Again: reply with ok.")
         out["warm_first"], out["warm_end"] = ms(ts, tf), ms(ts, te)
+        ts, tf, te, i = acp_turn(io, i, 5, sid, tool_turn_prompt(), first="any")
+        out["tool_end"] = ms(ts, te)
         return out
     finally:
         # --mode procs keeps the harness open after its first turn (`keep`) and stops it itself.
@@ -515,20 +784,38 @@ def raw_opencode(env, cwd, keep=None):
             stop(p)
 
 
+def raw_pi(env, cwd, keep=None):
+    # pi through its ACP adapter, as acpmux's pi profile runs it (harnesses/pi.toml: `pi-acp`).
+    return raw_acp(["pi-acp"], env, cwd, keep)
+
+
 def raw_antigravity(env, cwd, keep=None):
+    return raw_gemini_acp([AGY, "acp"], env, cwd, keep)
+
+
+def raw_gemini(env, cwd, keep=None):
+    # Gemini CLI as acpmux's gemini profile runs it (harnesses/gemini.toml).
+    # No sign-in: acpmux sends Gemini CLI none (`acp_key_auth::authenticate_params`), which reads
+    # the key itself, and its `authenticate` writes settings.json.
+    return raw_gemini_acp(["gemini", "--experimental-acp"], env, cwd, keep, sign_in=False)
+
+
+def raw_gemini_acp(argv, env, cwd, keep=None, sign_in=True):
+    """A Gemini-API ACP agent (Antigravity, Gemini CLI) raw: initialize, the bench key's sign-in, session/new."""
     t0 = time.perf_counter()
-    p = spawn([AGY, "acp"], env, cwd)
-    io = Lines(p.stdout, p.stdin)
+    p = spawn(argv, env, cwd)
+    io = Lines(p.stdout, p.stdin, approve=True)
     try:
         io.send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                  "params": {"protocolVersion": 1, "clientCapabilities": {}}})
         io.wait(lambda m: m.get("id") == 1)
         # Antigravity answers session/new with "Authentication required" until a sign-in: the bench
         # key (GEMINI_API_KEY), as acpmux's start authenticates it.
-        io.send({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": {"methodId": "gemini-api-key"}})
-        _, m, _ = io.wait(lambda m: m.get("id") == 2)
-        if "error" in m:
-            raise RuntimeError(f"authenticate: {m['error']}")
+        if sign_in:
+            io.send({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": {"methodId": "gemini-api-key"}})
+            _, m, _ = io.wait(lambda m: m.get("id") == 2 and "method" not in m)
+            if "error" in m:
+                raise RuntimeError(f"authenticate: {m['error']}")
         io.send({"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}})
         t_ready, m, i = io.wait(lambda m: m.get("id") == 3)
         if "error" in m:
@@ -542,6 +829,8 @@ def raw_antigravity(env, cwd, keep=None):
             return out
         ts, tf, te, i = acp_turn(io, i, 5, sid, "Again: reply with ok.")
         out["warm_first"], out["warm_end"] = ms(ts, tf), ms(ts, te)
+        ts, tf, te, i = acp_turn(io, i, 6, sid, tool_turn_prompt(), first="any")
+        out["tool_end"] = ms(ts, te)
         return out
     finally:
         # --mode procs keeps the harness open after its first turn (`keep`) and stops it itself.
@@ -556,7 +845,8 @@ if os.environ.get("ACPMUX_BENCH_AGY"):
     # before either side starts, so both launch the same executable.
     AGY = os.path.abspath(shutil.which(AGY) or AGY)
 
-RAW = {"claude": raw_claude, "codex": raw_codex, "opencode": raw_opencode, "antigravity": raw_antigravity}
+RAW = {"claude": raw_claude, "codex": raw_codex, "opencode": raw_opencode, "antigravity": raw_antigravity,
+       "gemini": raw_gemini, "pi": raw_pi}
 
 # ---------------------------------------------------------------- acpmux driver
 
@@ -567,8 +857,16 @@ class Daemon:
         self.sock_path = os.path.join(home, "acpmux.sock")
         denv = dict(env, ACPMUX_HOME=home, ACPMUX_SOCKET=self.sock_path, **(extra_env or {}))
         self.log = open(os.path.join(home, "daemon.log"), "wb")
-        self.p = subprocess.Popen([binary, "daemon", "run"], env=denv, stdout=self.log, stderr=self.log,
-                                  stdin=subprocess.DEVNULL)
+        # The person key, as the app gives it (hub/person.rs): a pooled Claude Code goes only to a
+        # chat the person made (lifecycle.rs `shaped`, host_level::made_for_a_person), so a bench
+        # connection that never proves it is the person never takes one.
+        self.key = os.urandom(32).hex()
+        rd, wr = os.pipe()
+        os.write(wr, (self.key + "\n").encode())
+        os.close(wr)
+        self.p = subprocess.Popen([binary, "daemon", "run", "--person-key-fd", str(rd)], env=denv,
+                                  stdout=self.log, stderr=self.log, stdin=subprocess.DEVNULL, pass_fds=(rd,))
+        os.close(rd)
         deadline = time.monotonic() + 30
         while not os.path.exists(self.sock_path):
             if self.p.poll() is not None or time.monotonic() > deadline:
@@ -579,6 +877,11 @@ class Daemon:
         self.s = s
         self.io = Lines(s.makefile("rb"), SockFile(s))
         self.next = 100
+        _, init = self.request("initialize", {"protocolVersion": 1})
+        ch = init["_meta"]["acpmux"]["personChallenge"]
+        msg = b"acpmux-person-v1\0unix\0" + ch["nonce"].encode() + b"\0" + ch["connection"].encode()
+        proof = hmac.new(bytes.fromhex(self.key), msg, hashlib.sha256).hexdigest()
+        self.request("_acpmux/person_prove", {"proof": proof}, timeout=30)
 
     def request(self, method, params, timeout=60.0):
         self.next += 1
@@ -609,6 +912,14 @@ def via_acpmux(daemon: Daemon, harness, cwd):
                                                                       **model_meta(harness)}}})
     sid = r["sessionId"]
     out = {"ready": ms(t0, t_ready)}
+    # How session/new got its agent (`create_marks.rs`): `startPool` names a warm pooled agent
+    # it took (a spare, a hint), `startPoolWhy` the pool rule a cold start failed. The parity
+    # gate's cold-start delta reads differently with and without the spare, so each row says.
+    marks = ((r.get("_meta") or {}).get("acpmux") or {}) if isinstance(r, dict) else {}
+    # acpmux answers `startPool: "cold"` (or `unshaped`) with its why beside it, so the why is
+    # read whenever the start was not warm, never only when `startPool` is missing.
+    pool = marks.get("startPool") or "cold"
+    out["start_pool"] = f"{pool}:{marks.get('startPoolWhy') or '-'}" if pool in ("cold", "unshaped") else pool
     io = daemon.io
     try:
         daemon.next += 1
@@ -617,6 +928,9 @@ def via_acpmux(daemon: Daemon, harness, cwd):
         daemon.next += 1
         ts, tf, te, _ = acp_turn(io, io.mark(), daemon.next, sid, "Again: reply with ok.")
         out["warm_first"], out["warm_end"] = ms(ts, tf), ms(ts, te)
+        daemon.next += 1
+        ts, tf, te, _ = acp_turn(io, io.mark(), daemon.next, sid, tool_turn_prompt(), first="any")
+        out["tool_end"] = ms(ts, te)
         return out
     finally:
         try:
@@ -1028,7 +1342,8 @@ def procs_main(args, daemon: Daemon, env, scratch):
 # ---------------------------------------------------------------- main
 
 PREWARM_METRICS = ["ready", "first", "end", "warm_start", "pool_hit"]
-METRICS = ["ready", "first", "end", "warm_first", "warm_end", "requests", "request_kb", "request_ktok"]
+METRICS = ["ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "tool_calls", "tool_nice",
+           "tool_pri", "requests", "request_kb", "request_kb_each", "request_ktok"]
 
 
 def pct(xs, q):
@@ -1070,6 +1385,17 @@ env_key = "BENCH_API_KEY"
     # A scratch HOME: the person's own ~/.acpx, ~/.config/cmux and logins stay out of both sides.
     home = os.path.join(scratch, "home")
     os.makedirs(home, exist_ok=True)
+    # pi: the stand-in as its one provider (OpenAI chat completions), its default model.
+    pi_agent = os.path.join(home, ".pi", "agent")
+    os.makedirs(pi_agent, exist_ok=True)
+    with open(os.path.join(pi_agent, "models.json"), "w") as f:
+        json.dump({"providers": {"bench": {"baseUrl": f"{stand_url}/v1", "api": "openai-completions", "apiKey": "x",
+                                           "models": [{"id": "m", "name": "m", "reasoning": False, "input": ["text"],
+                                                       "contextWindow": 200000, "maxTokens": 8192,
+                                                       "cost": {"input": 0, "output": 0, "cacheRead": 0,
+                                                                "cacheWrite": 0}}]}}}, f)
+    with open(os.path.join(pi_agent, "settings.json"), "w") as f:
+        json.dump({"defaultProvider": "bench", "defaultModel": "m", "quietStartup": True}, f)
     env["HOME"] = home
     if os.environ.get("ACPMUX_BENCH_AGY"):
         # Discovery launches `agy` on the daemon side. Pin it to the same override the
@@ -1105,6 +1431,8 @@ def main():
     ap.add_argument("-n", type=int, default=20)
     ap.add_argument("--warmup", type=int, default=2)
     ap.add_argument("--mode", choices=["overhead", "prewarm", "hibernate", "build-turn", "procs"], default="overhead")
+    ap.add_argument("--tool-calls", type=int, default=5,
+                    help="shell calls in a row in each run's tool turn (tool_rt: their median round trip)")
     ap.add_argument("--build-cmd", help="--mode build-turn: the shell command the turn's Bash call runs")
     ap.add_argument("--idle-wait", type=int, default=135, help="--mode hibernate: seconds the chats sit idle")
     ap.add_argument("--json")
@@ -1118,6 +1446,7 @@ def main():
     args = ap.parse_args()
 
     stand = StandIn()
+    stand.tool_calls = max(1, args.tool_calls)
     threading.Thread(target=stand.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{stand.server_address[1]}"
     # The daemon's socket lives in the scratch dir; a unix socket path has about 104 bytes, and a long
@@ -1151,6 +1480,8 @@ def main():
             return (prewarm_main if args.mode == "prewarm" else hibernate_main)(args, daemon, scratch)
         finally:
             daemon.close()
+            if os.environ.get("BENCH_KEEP_LOG"):
+                shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
             shutil.rmtree(scratch, ignore_errors=True)
     results = {}
     try:
@@ -1163,12 +1494,27 @@ def main():
                     order.reverse()
                 for side, fn in order:
                     n0, b0 = stand.counts()
+                    t0, p0 = len(stand.tool_rts), len(stand.tool_prios)
                     try:
                         r = fn()
                         n1, b1 = stand.counts()
+                        # The tool turn's round trip, as the stand-in timed it (None: no call came back).
+                        rts = stand.tool_rts[t0:]
+                        r["tool_rt"] = round(statistics.median(rts), 1) if rts else None
+                        r["tool_calls"] = len(rts)
+                        # The lowest priority any of its calls ran at: the highest nice, the lowest pri.
+                        nices = [p[0] for p in stand.tool_prios[p0:] if p[0] is not None]
+                        pris = [p[1] for p in stand.tool_prios[p0:] if p[1] is not None]
+                        r["tool_nice"] = max(nices) if nices else None
+                        r["tool_pri"] = min(pris) if pris else None
                         # Model requests and KB this run sent (the turn, and any side request
                         # such as a title, made before the run ended).
                         r["requests"], r["request_kb"] = n1 - n0, round((b1 - b0) / 1024, 1)
+                        # KB per model request: what acpmux adds to each one (cmux tools, guidance),
+                        # independent of how many requests the run's turns make. request_kb sums
+                        # the run, so it grows with tool_calls (5 since #66544) at the same
+                        # per-request cost; the parity gate reads this one (cmux#65869).
+                        r["request_kb_each"] = round((b1 - b0) / 1024 / (n1 - n0), 1) if n1 > n0 else None
                         # Input tokens sent, estimated at 4 bytes per token of request JSON.
                         r["request_ktok"] = round((b1 - b0) / 4000, 1)
                     except Exception as e:  # noqa: BLE001: a bench reports and goes on
@@ -1180,17 +1526,32 @@ def main():
                 print(f"{h} run {k + 1}/{args.warmup + args.n}", file=sys.stderr, flush=True)
             summary = {}
             for side in ("raw", "acpmux"):
-                summary[side] = {m: {"p50": pct([r[m] for r in rows[side]], 0.5),
-                                     "p95": pct([r[m] for r in rows[side]], 0.95),
-                                     "n": len(rows[side])} for m in METRICS}
+                def vals(m):
+                    return [r[m] for r in rows[side] if r.get(m) is not None]
+                summary[side] = {m: {"p50": pct(vals(m), 0.5), "p95": pct(vals(m), 0.95), "n": len(vals(m))}
+                                 for m in METRICS}
             summary["delta_p50"] = {m: (round(summary["acpmux"][m]["p50"] - summary["raw"][m]["p50"], 1)
                                         if summary["raw"][m]["p50"] is not None and summary["acpmux"][m]["p50"] is not None
                                         else None) for m in METRICS}
             summary["errors"] = rows["errors"]
             summary["runs"] = {"raw": rows["raw"], "acpmux": rows["acpmux"]}
+            pools = collections.Counter(r.get("start_pool") or "?" for r in rows["acpmux"])
+            summary["start_pool"] = dict(pools)
+            print(f"ACPMUX-START-POOL {h} " + " ".join(f"{k}={v}" for k, v in sorted(pools.items())), flush=True)
+            # Ready p50 per way session/new got its agent, beside raw's: whether the gap is the
+            # cold path itself or how often the spare is missed (a quick second chat).
+            by = collections.defaultdict(list)
+            for r in rows["acpmux"]:
+                if r.get("ready") is not None:
+                    by[r.get("start_pool") or "?"].append(r["ready"])
+            raw_ready = [r["ready"] for r in rows["raw"] if r.get("ready") is not None]
+            print(f"ACPMUX-START-POOL-READY {h} raw p50={pct(raw_ready, 0.5)} n={len(raw_ready)} "
+                  + " ".join(f"{k} p50={pct(v, 0.5)} n={len(v)}" for k, v in sorted(by.items())), flush=True)
             results[h] = summary
     finally:
         daemon.close()
+        if os.environ.get("BENCH_KEEP_LOG"):
+            shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
     results["_stand_in_hits"] = stand.hits
     results["_meta"] = {"label": args.label, "acpmux": args.acpmux, "n": args.n,
                         "host": socket.gethostname(), "load": os.getloadavg()}

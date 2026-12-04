@@ -67,9 +67,27 @@ class ReadTest(unittest.TestCase):
 
     def test_a_running_record_is_waited_for_past_the_no_record_bound(self):
         word, why, _, t = run([(200, rec("running"))], wait=1500, no_record=60)
-        self.assertEqual(word, "none")
+        self.assertEqual(word, "pending")
         self.assertIn("no verdict in 1500", why)
         self.assertGreaterEqual(t, 1490)
+
+    def test_a_deadline_after_a_lost_record_is_none_not_pending(self):
+        # cmux#67148 read "none (... (tip check running))" at the deadline and went red: running is pending, but a
+        # deadline whose newest read found no record (or no service) still has no verdict.
+        word, _, _, _ = run([(200, rec("running")), (404, None)], wait=600, no_record=60)
+        self.assertEqual(word, "none")
+
+    def test_a_record_that_goes_away_ends_at_the_no_record_bound(self):
+        # hosted#1534: a record seen once, then 404 on every read, held fleet/test-compile its whole 3600 s.
+        word, why, _, t = run([(200, rec("running")), (404, None)], wait=3600, no_record=120)
+        self.assertEqual(word, "none")
+        self.assertIn("went away", why)
+        self.assertLess(t, 300)
+
+    def test_a_record_that_comes_back_is_still_waited_for(self):
+        answers = [(200, rec("running")), (404, None), (404, None), (200, rec("running")), (200, rec("pass"))]
+        word, _, _, _ = run(answers, wait=3600, no_record=120)
+        self.assertEqual(word, "pass")
 
     def test_service_down_two_minutes_hands_back(self):
         word, why, _, t = run([(530, None)])
@@ -279,3 +297,36 @@ class WorkflowCallsIt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LandTierTest(unittest.TestCase):
+    """--tier (app-compile-fleet): an unlabeled pull request head is deferred to land and the job ends at once."""
+
+    def read(self, answers, tier):
+        clock, urls = Clock(), []
+
+        def fetch(url, timeout):
+            urls.append(url)
+            clock.t += 1
+            return answers[min(len(urls) - 1, len(answers) - 1)]
+
+        word, why = f.read(SHA, REPO, "12", 2400, 300, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                           phase="app-debug", tier=tier)
+        return word, why, urls, clock.t
+
+    def test_tier_asks_for_the_land_tier_and_ends_on_awaiting_land_in_one_read(self):
+        deferred = rec("awaiting_land", configuration="debug", reason="no ready-to-land or full-ci label")
+        word, why, urls, took = self.read([(200, deferred, None)], tier=True)
+        self.assertEqual((word, len(urls)), ("awaiting_land", 1))
+        self.assertIn("tier=1", urls[0])
+        self.assertIn("no ready-to-land", why)
+        self.assertLess(took, 5)
+
+    def test_a_labeled_head_is_still_waited_for(self):
+        running, done = rec("running", configuration="debug"), rec("pass", configuration="debug")
+        self.assertEqual(self.read([(200, running, None), (200, done, None)], tier=True)[0], "pass")
+
+    def test_without_tier_nothing_changes(self):
+        word, _why, urls, _took = self.read([(200, rec("pass", configuration="debug"), None)], tier=False)
+        self.assertEqual(word, "pass")
+        self.assertNotIn("tier=", urls[0])

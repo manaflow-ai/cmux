@@ -6,6 +6,9 @@
 .chief-web button,.chief-web a{touch-action:manipulation}
 .chief-web__connection button,.chief-web__pending button{border:0;background:none;color:inherit;font:inherit;min-height:var(--chief-touch-target);padding:0 8px;text-decoration:underline}
 .chief-web__connection a,.chief-web__action{color:var(--agent-text)}
+/* The Sign in button keep their 44px hit area but take only the header's content height, so the header is
+   56px in every connection state (it grew 4px when one showed). */
+.chief-web__connection button{margin-block:calc((var(--chief-header-height) - 16px - var(--chief-touch-target)) / 2)}
 .chief-web__transcript{position:relative;display:flex;flex-direction:column;flex:1;min-height:0;--cv-inset:max(16px,calc((100% - 760px)/2))}
 .chief-web__transcript .cv{--cv-font-size:var(--chief-type);--cv-line-height:calc(var(--chief-type)*1.6);font-size:var(--chief-type)}
 .chief-web__transcript a{overflow-wrap:anywhere}
@@ -38,7 +41,7 @@
 .chief-machine-login__heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 .chief-machine-login p {
   margin: 0;
@@ -55,13 +58,13 @@
 .chief-machine-login label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 .chief-machine-login input {
   min-height: var(--chief-touch-target);
   box-sizing: border-box;
   width: 100%;
-  padding: 8px 12px;
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
   border: 1px solid var(--agent-border);
   border-radius: 8px;
   background: var(--agent-page-bg);
@@ -73,7 +76,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 .chief-machine-login__device code {
   overflow-wrap: anywhere;
@@ -81,7 +84,7 @@
 }
 .chief-machine-login button {
   min-height: var(--chief-touch-target);
-  padding: 8px 12px;
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
   font: inherit;
   color: inherit;
   background: transparent;

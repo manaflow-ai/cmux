@@ -1,9 +1,9 @@
 import { Effect } from "effect";
 import { getStackServerApp } from "../../app/lib/stack";
-import { authorizedSubrouterTeams } from "../subrouter/routeHelpers";
+import { authorizedModelPoolTeams } from "../modelPool/routeHelpers";
 import {
   deadlineGatedStackCall,
-  SubrouterAuthorizationUnavailableError,
+  ModelPoolAuthorizationUnavailableError,
   type AuthedUser,
 } from "../vms/auth";
 
@@ -22,7 +22,7 @@ export async function canManageCoderouterApiKeys(userId: string, teamId: string)
     if (!user || !team) return false;
     return user.hasPermission(team, "$manage_api_keys");
   }).pipe(Effect.timeout("10 seconds"), Effect.either));
-  if (result._tag === "Left") throw new SubrouterAuthorizationUnavailableError("CodeRouter API key authorization unavailable");
+  if (result._tag === "Left") throw new ModelPoolAuthorizationUnavailableError("CodeRouter API key authorization unavailable");
   return result.right;
 }
 
@@ -31,7 +31,7 @@ export async function canManageCoderouterApiKeys(userId: string, teamId: string)
  * once for all teams (the per-team form fetched it N times), and every call
  * goes through the deadline gate so nothing new starts after the 503. */
 export async function authorizedCoderouterTeams(user: AuthedUser, signal: AbortSignal) {
-  const teams = authorizedSubrouterTeams(user);
+  const teams = authorizedModelPoolTeams(user);
   const memberTeamIds = teams.map(team => team.teamId).filter(teamId => teamId !== user.id);
   const grants = await apiKeyAdministrationGrants(user.id, memberTeamIds, signal);
   return teams.map(team => ({ ...team,
@@ -102,7 +102,7 @@ export async function apiKeyAdministrationRefusal(
   try {
     allowed = await canManage(userId, teamId);
   } catch (error) {
-    if (!(error instanceof SubrouterAuthorizationUnavailableError)) throw error;
+    if (!(error instanceof ModelPoolAuthorizationUnavailableError)) throw error;
     return Response.json(
       { error: "authorization_unavailable", retryable: true },
       { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } },

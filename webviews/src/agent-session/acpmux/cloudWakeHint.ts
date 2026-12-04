@@ -4,7 +4,7 @@
  *
  * The page only forwards the raw signal (`cloudMachine.wakeHint {v, id, signal}`). Whether it
  * counts, the debounce, the per-machine cap, the hidden setting (`cloud.wakeOnIntent`, default
- * off) and the re-pause of an unused wake are the host's Rust rules (cmux-cloud-handlers
+ * on, CloudTunables.swift) and the re-pause of an unused wake are the host's Rust rules (cmux-cloud-handlers
  * `wake_hint`). A host without the method answers unsupported: this page stops sending, and the
  * typing prewarm (cloudTypingPrewarm.ts) works as before.
  */
@@ -12,7 +12,7 @@
 export const CLOUD_WAKE_HINT_VERSION = 1;
 
 /** The raw signals a page can see. The phone's unlock and the Mac's terminal open come from their shells. */
-export type CloudWakeSignal = "focus";
+export type CloudWakeSignal = "focus" | "composerFocus";
 
 export type CloudWakeHintPort = {
   call(method: "cloudMachine.wakeHint", params: { v: number; id: string; signal: CloudWakeSignal }): Promise<unknown>;
@@ -42,4 +42,26 @@ export class CloudWakeHint {
       if (unsupported(error)) this.hostLacksIt = true;
     });
   }
+}
+
+/**
+ * The machine a wake hint names: the draft's picked machine, else the handshake's bound identity,
+ * else the app's paused link for this pane (cloudSleep.ts `cloudSleepingMachine`). A chat opened
+ * while its machine already slept never handshakes, so without the paused link its open, focus and
+ * keys name no machine and nothing warms it before Send (Leo, c-0104192178).
+ */
+export function cloudWakeHintTarget(machines: {
+  picked: string | null | undefined;
+  bound: string | undefined;
+  sleeping: string | undefined;
+}): string | undefined {
+  return machines.picked || machines.bound || machines.sleeping || undefined;
+}
+
+/** What the page can read of itself: shown and focused means the person is looking at this chat. */
+export type CloudWakeView = { visibilityState: DocumentVisibilityState | string; hasFocus(): boolean };
+
+/** Whether a newly known machine hints now: only while the page is in front of the person. */
+export function cloudWakeShown(view: CloudWakeView): boolean {
+  return view.visibilityState === "visible" && view.hasFocus();
 }

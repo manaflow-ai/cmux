@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 
@@ -222,6 +223,16 @@ public final class PanePaintHold {
         incoming = nil
     }
 
+    /// Ends the hold when the view waiting to show is an agent page opening on a subagent of its chat, and says true:
+    /// the chat it keeps moves to its dock beside the subagent at once (main pane layout). Held, the chat showed in the
+    /// subagent's pane, at the subagent's width, while its dock waited for it (Lucas 2026-11-30: the parent's page in
+    /// the subagent pane, then a shift). The subagent shows its own loading state until its page paints.
+    public func endForSubagentPage() -> Bool {
+        guard holding, (incoming as? AgentPaneView)?.model.opensOnSubagent == true else { return false }
+        end()
+        return true
+    }
+
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
     /// and the incoming one shows, in one frame.
     public func end(_ token: UInt64? = nil) {
@@ -289,17 +300,6 @@ public final class PanePaintHold {
     }
 }
 
-/// A page in a workspace that draws its own frames (a chat's web page). Parked with its workspace,
-/// it draws nothing, and shown again it shows the last frame it drew, at the size it drew it, until
-/// it lays out again.
-@MainActor
-public protocol WorkspacePageRedrawing: AnyObject {
-    /// It drew before. One that has not covers itself with its own loading state.
-    var hasDrawnFrame: Bool { get }
-    /// Runs `body` once it drew at the size it shows at after the next layout.
-    func whenRedrawn(_ body: @escaping () -> Void)
-}
-
 extension AgentPaneView: WorkspacePageRedrawing {
     public var hasDrawnFrame: Bool { model.hasPainted }
     public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
@@ -337,6 +337,11 @@ public struct DrawnPages {
                 if left == 0 { body() }
             }
         }
+    }
+
+    /// The layout ``whenRedrawn(_:)`` was asked before is done.
+    public func layoutDone() {
+        for page in pages { page.revealLayoutDone() }
     }
 }
 

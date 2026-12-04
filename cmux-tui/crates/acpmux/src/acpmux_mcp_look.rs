@@ -15,7 +15,7 @@ pub(super) const NAME: &str = "look";
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "See the page you are building, now: a picture (at most 512 px) of this chat's agent-driven browser page (a dev server or file you opened beside the chat with the browser or open tools), else of the booted iOS Simulator, else of the cmux window, plus how far it moved since the turn's first frame. The person already sees frames of it live in the chat as you edit, at no cost to you; call this only when you need to check the result yourself. To click or type in it, use the browser or computer-use tools on the same tab.",
+        "description": "See the page you are building, now: a picture (at most 512 px) of this chat's agent-driven browser page, else the booted iOS Simulator, else the front window of a Mac app you ran this turn (via Computer Use, when its mode looks without asking), else the cmux window, and how far it moved since the turn's first frame. The person sees it live; call this only to check the result yourself. To click or type, use the browser or computer-use tools.",
         "inputSchema": {"type": "object", "properties": {}}
     })
 }
@@ -30,12 +30,13 @@ pub(super) fn answer(reply: &Value) -> Value {
     };
     let moved = reply.get("movedBits").and_then(Value::as_u64).unwrap_or(0);
     let tab = reply.get("tab").and_then(Value::as_str).unwrap_or("?");
+    let location = reply.get("url").and_then(Value::as_str).unwrap_or(tab);
     let kept = match reply.get("kept").and_then(Value::as_u64) {
         Some(i) => format!("kept as frame {i} in the chat's strip"),
         None => "same picture as the last frame".to_owned(),
     };
     let line = format!(
-        "tab {tab}, {}x{} px; {moved}/64 bits moved since the turn's first frame; {kept}.",
+        "tab {tab} ({location}), {}x{} px; {moved}/64 bits moved since the turn's first frame; {kept}.",
         reply["width"], reply["height"]
     );
     json!({
@@ -58,23 +59,6 @@ pub(super) async fn call(daemon: &Arc<Client>, session: &str) -> Value {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_look_hands_back_one_picture_and_one_line() {
-        let reply = json!({"image": {"mimeType": "image/png", "data": "AAAA"}, "width": 512, "height": 320, "tab": "t1", "movedBits": 12, "kept": 3});
-        let out = answer(&reply);
-        assert_eq!(out["content"][0]["type"], "image");
-        assert_eq!(out["content"][0]["data"], "AAAA");
-        let line = out["content"][1]["text"].as_str().unwrap();
-        assert!(line.contains("12/64") && line.contains("frame 3"), "{line}");
-    }
-
-    #[test]
-    fn no_page_is_said_plainly() {
-        let out = answer(&json!({"error": "no agent-driven page"}));
-        assert_eq!(out["isError"], true);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "acpmux_mcp_look_tests.rs"]
+mod tests;

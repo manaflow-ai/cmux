@@ -421,9 +421,10 @@ const BACKGROUND_ICON = "terminal";
 /// The `line` header (the default; Leo, 2026-11-25: "like claude code just has this and they tuck it at
 /// the very bottom of the transcript after the latest message"): one muted sentence in plain words,
 /// "10 subagents working, 2 background commands running", as Claude Code's line reads. Each part is
-/// left out at 0; what waits on the person and what failed follow, since they need a look. With
-/// nothing running, what just ended says so ("2 background commands finished"): the hat is where a
-/// background task's completion shows, not the transcript, and it leaves with the lines (trayLinger.ts).
+/// left out at 0; what waits on the person and what failed follow, since they need a look. What just
+/// ended says how it ended ("1 subagent finished" or "1 subagent stopped"), running or not, as long
+/// as its line lingers: the hat is where a background task's completion shows, not the transcript,
+/// and it leaves with the lines (trayLinger.ts).
 /// Empty when there is nothing to say. Computed when the tray's lists change, never per tick.
 export function trayHeadLine(
   t: Translate,
@@ -453,6 +454,8 @@ export function trayHeadLine(
   let failed = 0;
   let agentsDone = 0;
   let commandsDone = 0;
+  let agentsStopped = 0;
+  let commandsStopped = 0;
   for (const item of finished) {
     if (item.kind === "turn") continue;
     const state =
@@ -464,15 +467,23 @@ export function trayHeadLine(
             : "done"
           : commandStatus(item.command);
     if (state === "failed") failed += 1;
-    else if (item.kind === "command") commandsDone += 1;
+    else if (state === "stopped") {
+      if (item.kind === "command") commandsStopped += 1;
+      else agentsStopped += 1;
+    } else if (item.kind === "command") commandsDone += 1;
     else agentsDone += 1;
   }
-  const running = agents + commands + waits > 0;
   const parts = [
     agents > 0 && t("tray.line.subagents", { n: agents }),
     commands > 0 && t("tray.line.commands", { n: commands }),
-    !running && agentsDone > 0 && t("tray.line.subagentsDone", { n: agentsDone }),
-    !running && commandsDone > 0 && t("tray.line.commandsDone", { n: commandsDone }),
+    // What ended counts while something still runs too: its line is still listed under the header,
+    // so the header's counts and the hat's lines agree (cmux#65782: "4 background commands running"
+    // over five lines, the fifth a finished subagent). Cancelled or disconnected items say stopped,
+    // never finished, matching the crown's stopped glyph (SubagentTray.tsx).
+    agentsDone > 0 && t("tray.line.subagentsDone", { n: agentsDone }),
+    commandsDone > 0 && t("tray.line.commandsDone", { n: commandsDone }),
+    agentsStopped > 0 && t("tray.line.subagentsStopped", { n: agentsStopped }),
+    commandsStopped > 0 && t("tray.line.commandsStopped", { n: commandsStopped }),
     waits > 0 && t("summary.subagents.waiting", { n: waits }),
     failed > 0 && t("summary.subagents.failed", { n: failed }),
   ].filter((part): part is string => Boolean(part));

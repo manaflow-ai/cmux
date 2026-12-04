@@ -106,7 +106,18 @@ public final class CloudAuth {
     /// What the launch's sign-in does (Rust's `LaunchLogin`).
     struct LaunchLogin: Decodable {
         struct Credentials: Decodable { var email: String, password: String }
+        /// The explicit file's session when it has no password (Rust's `LaunchSession`), adopted into the launch's
+        /// own token store when it is empty (``launchSessionStore(_:session:)``); never logged.
+        struct Session: Decodable, Sendable {
+            var accessToken: String?
+            var refreshToken: String
+            init(accessToken: String?, refreshToken: String) {
+                self.accessToken = accessToken
+                self.refreshToken = refreshToken
+            }
+        }
         var credentials: Credentials?
+        var session: Session?
         var replaceSession: Bool
         var allowsEnvironmentAutoLogin: Bool
         var refusalLog: String?
@@ -137,8 +148,8 @@ public final class CloudAuth {
         }
         let login = CloudStartCore().call("cloud_auth_launch_login", Request(signIn: signIn, reads: reads), as: LaunchLogin.self)
         if let reads, let explicit = reads.environment["CMUX_AUTH_CREDENTIALS_FILE"], !explicit.isEmpty,
-           reads.files[explicit] != nil, login?.credentials == nil, login?.refusalLog == nil {
-            fileLog.notice("credentials file sign-in off: no CMUX_DOGFOOD_STACK_ or CMUX_UITEST_STACK_ email and password pair in it")
+           reads.files[explicit] != nil, login?.credentials == nil, login?.session == nil, login?.refusalLog == nil {
+            fileLog.notice("credentials file sign-in off: no CMUX_DOGFOOD_STACK_ or CMUX_UITEST_STACK_ email and password pair, nor a CMUX_UITEST_STACK_REFRESH_TOKEN, in it")
         }
         return login
     }
@@ -198,6 +209,7 @@ public final class CloudAuth {
         let launch = useCaptureFixture ? (signIn: LaunchSignIn.noSignIn, paths: [String]())
             : Self.launchSignIn(configuration: configuration, environment: environment)
         let signIn = launch.signIn
+        let login = signIn.autoLogin ? Self.launchLogin(signIn, paths: launch.paths, environment: environment) : nil
         let tokenStore: any StackAuthTokenStoreProtocol
         let client: any AuthClient
         let authDefaults: any CMUXAuthKeyValueStore
@@ -209,8 +221,10 @@ public final class CloudAuth {
             // A capture must not inherit or persist this machine's auth state.
             authDefaults = CaptureFixtureKeyValueStore()
         } else {
-            let productionStore = Self.tokenStore(configuration: configuration, consentSession: consentSession,
-                                                  autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly)
+            let productionStore = Self.launchSessionStore(
+                Self.tokenStore(configuration: configuration, consentSession: consentSession,
+                                autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly),
+                session: login?.session)
             let fencedStore = CaptureFencedTokenStore(base: productionStore)
             captureTokenStore = fencedStore
             tokenStore = fencedStore
@@ -218,8 +232,10 @@ public final class CloudAuth {
             client = Self.stackClient(configuration: configuration, tokenStore: fencedStore)
         }
         #else
-        let productionStore = Self.tokenStore(configuration: configuration, consentSession: consentSession,
-                                              autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly)
+        let productionStore = Self.launchSessionStore(
+            Self.tokenStore(configuration: configuration, consentSession: consentSession,
+                            autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly),
+            session: login?.session)
         let fencedStore = CaptureFencedTokenStore(base: productionStore)
         captureTokenStore = fencedStore
         tokenStore = fencedStore
@@ -240,7 +256,6 @@ public final class CloudAuth {
         // The variables are read from the process environment, so pass them per launch with
         // `open --env`; an exported one would replace a production session signed in by browser.
         var launchEnvironment = environment
-        let login = signIn.autoLogin ? Self.launchLogin(signIn, paths: launch.paths, environment: environment) : nil
         if let refusal = login?.refusalLog {
             Logger(subsystem: "com.cmuxterm.app.next", category: "auth").notice("\(refusal, privacy: .public)")
         }
@@ -292,6 +307,16 @@ public final class CloudAuth {
         )
     }
 
+    /// `store`, adopting the explicit file's session when it holds none (Rust's `LaunchSession` decides): the
+    /// coordinator then restores it like a stored session, with no password sign-in. It is this app's own, so a
+    /// sign-out revokes it.
+    nonisolated static func launchSessionStore(_ store: any StackAuthTokenStoreProtocol,
+                                               session: LaunchLogin.Session?) -> any StackAuthTokenStoreProtocol {
+        guard let pair = session.flatMap({ ImportedTokenPair(accessToken: $0.accessToken, refreshToken: $0.refreshToken) })
+        else { return store }
+        return ImportingTokenStore(primary: store, sources: [{ pair }], sharesSessions: false)
+    }
+
     /// This build's own Keychain store with its file fallback; an empty legacy default adopts, once, a session
     /// from the namespaced store its update used (``CloudConfiguration/namespacedLegacyStorage(homeDirectory:)``).
     /// Every build keeps its own session and none reads another build's: a dev build never takes cmux NIGHTLY's
@@ -308,6 +333,18 @@ public final class CloudAuth {
     static func tokenStore(configuration: CloudConfiguration, consentSession: ConsentSession? = nil,
                            autoLogin: Bool = false, memoryOnly: Bool = false) -> any StackAuthTokenStoreProtocol {
         if memoryOnly { return MemoryStackTokenStore() }
+        let own = ownTokenStore(configuration: configuration, consentSession: consentSession, autoLogin: autoLogin,
+                                memoryOnly: memoryOnly)
+        guard let shared = configuration.sharedSession.map({
+            KeychainStackTokenStore(service: $0.keychainService, accessGroup: $0.accessGroup)
+        }) else { return own }
+        return SharedSessionTokenStore(own: own, shared: shared)
+    }
+
+    /// This build's own Keychain store with its file fallback, adopting once from the namespaced store its
+    /// update used.
+    static func ownTokenStore(configuration: CloudConfiguration, consentSession: ConsentSession? = nil,
+                              autoLogin: Bool = false, memoryOnly: Bool = false) -> any StackAuthTokenStoreProtocol {
         let own = FallbackTokenStore(
             primary: KeychainStackTokenStore(service: configuration.keychainService),
             fallback: FileStackTokenStore(directory: configuration.credentialsDirectory)
@@ -370,8 +407,18 @@ public final class CloudAuth {
             magicLinkCallbackURL: configuration.authWebOrigin.appendingPathComponent("auth/callback").absoluteString,
             apiBaseURL: configuration.apiBaseURL.absoluteString
         )
+        // A session adopted from cmux NIGHTLY, or imported from the shared item, is the other build's own: a
+        // sign-out here leaves it alive on the server.
+        var keepsServerSession: (@Sendable (String) async -> Bool)?
+        let base: any StackAuthTokenStoreProtocol = (tokenStore as? CaptureFencedTokenStore)?.base ?? tokenStore
+        if let sharing = base as? any KeepsSharedSessions {
+            keepsServerSession = { (refreshToken: String) async -> Bool in
+                await sharing.isShared(refreshToken: refreshToken)
+            }
+        }
         return StackAuthClient(config: config, tokenStore: .custom(tokenStore),
-                               baseURL: configuration.stackBaseURL.absoluteString, noAutomaticPrefetch: true)
+                               baseURL: configuration.stackBaseURL.absoluteString, noAutomaticPrefetch: true,
+                               keepsServerSession: keepsServerSession)
     }
 
     /// Starts restoring the stored session (and dev auto sign-in).
@@ -527,5 +574,149 @@ public final class CloudAuth {
         let waiters = captureCleanupWaiters
         captureCleanupWaiters.removeAll()
         for waiter in waiters { waiter.resume() }
+    }
+}
+
+/// A token store that can say a refresh token is another app's session, which a sign-out here must leave
+/// alive on the server (`StackAuthClient`'s `keepsServerSession`).
+protocol KeepsSharedSessions: Sendable {
+    func isShared(refreshToken: String) async -> Bool
+}
+
+extension ImportingTokenStore: KeepsSharedSessions {}
+
+/// The token store of a Team-signed production build that shares its session with the others (Rust's
+/// `shared_session`): this build's own store, plus the one shared item in the Keychain access group every
+/// such build carries. Its rules are Rust's (cmux-cloud-config `shared_session_store`, with their tests:
+/// own session wins, a signed-out launch imports the item read-only in memory, only its own session is
+/// written to or withdrawn from the item); this actor keeps Rust's state and does the Keychain I/O each
+/// answer names. A build signed without the access group gets `errSecMissingEntitlement` from every query
+/// on the item: nothing is imported and nothing written.
+actor SharedSessionTokenStore: StackAuthTokenStoreProtocol, KeepsSharedSessions {
+    private struct Pair: Codable { var access: String?; var refresh: String? }
+    private struct State: Codable { var settled = false; var usesImported = false; var importedTokens: [String] = [] }
+    private struct Event: Encodable {
+        var event: String
+        var skipImport: Bool?, ownRefresh: String?, pair: Pair?, op: String?, refresh: String?
+        var store: String?, compare: String?, before: Pair?, now: Pair?
+    }
+    private struct Effect: Decodable { let kind: String; let store: String?; let access: String?; let refresh: String? }
+    private struct Reply: Decodable { let state: State; let effects: [Effect]; let shared: Bool }
+    private struct Request: Encodable { let state: State; let event: Event }
+    private typealias Apply = (any StackAuthTokenStoreProtocol) async -> Bool
+
+    private let own: any StackAuthTokenStoreProtocol
+    private let shared: any StackAuthTokenStoreProtocol
+    private let imported = MemoryStackTokenStore()
+    private var state = State()
+    private var settling: Task<Void, Never>?
+    private let log = AuthDebugLog()
+
+    /// - Parameters:
+    ///   - own: This build's store; every session it signs in to is written here.
+    ///   - shared: The shared item's store (its Keychain service and access group).
+    init(own: any StackAuthTokenStoreProtocol, shared: any StackAuthTokenStoreProtocol) {
+        self.own = own
+        self.shared = shared
+    }
+
+    func isShared(refreshToken: String) async -> Bool { await run(Event(event: "is_shared", refresh: refreshToken)) }
+    func tokenReadFailureCount() async -> UInt64 { await own.tokenReadFailureCount() }
+    func captureAwaitIdle() async { await own.captureAwaitIdle() }
+
+    func getStoredAccessToken() async -> String? {
+        await settle()
+        return await (state.usesImported ? imported : own).getStoredAccessToken()
+    }
+
+    func getStoredRefreshToken() async -> String? {
+        await settle()
+        return await (state.usesImported ? imported : own).getStoredRefreshToken()
+    }
+
+    func setTokens(accessToken: String?, refreshToken: String?) async {
+        await settle(skippingImport: true)
+        await run(Event(event: "call", op: "set_tokens", refresh: refreshToken)) {
+            await $0.setTokens(accessToken: accessToken, refreshToken: refreshToken); return false
+        }
+    }
+
+    func compareAndSet(compareRefreshToken: String, newRefreshToken: String?, newAccessToken: String?) async {
+        await settle()
+        await run(Event(event: "call", op: "compare_and_set", refresh: compareRefreshToken)) {
+            await $0.compareAndSet(compareRefreshToken: compareRefreshToken, newRefreshToken: newRefreshToken,
+                                   newAccessToken: newAccessToken)
+            return false
+        }
+    }
+
+    func clearTokens() async {
+        await settle(skippingImport: true)
+        await run(Event(event: "call", op: "clear")) { await $0.clearTokens(); return false }
+    }
+
+    @discardableResult
+    func clearTokensIfCurrent(accessToken: String?, refreshToken: String?) async -> Bool {
+        await settle(skippingImport: true)
+        return await run(Event(event: "call", op: "clear_if_current")) {
+            await $0.clearTokensIfCurrent(accessToken: accessToken, refreshToken: refreshToken)
+        }
+    }
+
+    /// The launch import, once per process (none after an earlier write); later calls wait for it.
+    private func settle(skippingImport: Bool = false) async {
+        if settling == nil {
+            settling = Task {
+                let mine = skippingImport ? nil : await own.getStoredRefreshToken()
+                await run(Event(event: "settle", skipImport: skippingImport, ownRefresh: mine))
+            }
+        }
+        await settling?.value
+    }
+
+    private func store(_ name: String?) -> any StackAuthTokenStoreProtocol { name == "imported" ? imported : own }
+
+    private func pair(_ store: any StackAuthTokenStoreProtocol) async -> Pair {
+        Pair(access: await store.getStoredAccessToken(), refresh: await store.getStoredRefreshToken())
+    }
+
+    /// Asks Rust for `event`'s next state and effects and performs them; `apply` is the call an `apply`
+    /// effect makes on the store it names. Returns `apply`'s answer, or Rust's `shared`.
+    @discardableResult
+    private func run(_ event: Event, apply: Apply? = nil) async -> Bool {
+        let request = Request(state: state, event: event)
+        guard let reply = CloudStartCore().call("cloud_auth_shared_session_next", request, as: Reply.self) else {
+            // No answer: this build's own store only, nothing shared.
+            log.log("shared.store: no answer for \(event.event)")
+            return await apply?(own) ?? false
+        }
+        state = reply.state
+        var answer = reply.shared
+        for effect in reply.effects {
+            switch effect.kind {
+            case "read_shared":
+                await run(Event(event: "shared_read", pair: await pair(shared)))
+            case "seed_imported":
+                await imported.setTokens(accessToken: effect.access, refreshToken: effect.refresh)
+                log.log("shared.store: imported the shared session hasAccess=\(effect.access != nil)")
+            case "apply":
+                guard let apply else { continue }
+                let target = store(effect.store)
+                let before = await pair(target)
+                answer = await apply(target)
+                await run(Event(event: "applied", store: effect.store, compare: event.refresh, before: before,
+                                now: await pair(target)))
+            case "clear":
+                await store(effect.store).clearTokens()
+            case "write_shared":
+                await shared.setTokens(accessToken: effect.access, refreshToken: effect.refresh)
+            case "withdraw_shared":
+                guard let refresh = effect.refresh else { continue }
+                await shared.clearTokensIfCurrent(accessToken: nil, refreshToken: refresh)
+            default:
+                log.log("shared.store: unknown effect \(effect.kind)")
+            }
+        }
+        return answer
     }
 }

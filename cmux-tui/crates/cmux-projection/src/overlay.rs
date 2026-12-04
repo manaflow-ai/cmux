@@ -1,63 +1,64 @@
-//! The machine's view of a projected folder: the manifest's tree (the lower layer, read only, its
-//! bytes fetched from the Mac on first read) under an upper folder on the machine's disk that holds
-//! everything the agent writes. Every `stat` and listing of the lower layer is answered from the
-//! manifest. The mount ([`crate::mount`], Linux) calls these ops; they are plain `&self` methods,
-//! safe from many threads, and never hold a lock across a fetch.
+//! The machine's view of a projected folder: the manifest's read-only tree (bytes fetched from
+//! the Mac on first read; `stat` and listings from the manifest) under an upper folder on disk
+//! holding the agent's writes. [`crate::mount`] (Linux) calls these `&self` ops from many
+//! threads; no lock is held across a fetch.
 //!
-//! The upper layer is a plain folder and keeps every POSIX property of what lands there: owner,
-//! group, permission bits (set-id and sticky included), the three times, hard links, fifos,
-//! sockets and device nodes. Its calls go through [`Upper`], one name at a time, so a path of any
-//! length works. An open file is read and written through its own descriptor ([`Overlay::open_handle`]),
-//! so it keeps working after it is renamed or deleted, as on any disk.
+//! Upper keeps every POSIX property (owner, mode with set-id/sticky, times, hard links, special
+//! files). [`Upper`] walks one name at a time, so any path length works. Open files keep their
+//! descriptor ([`Overlay::open_handle`]), surviving rename or delete.
 //!
-//! The state folder holds:
-//! - `upper/`: every file or folder the agent made or changed, at its relative path;
-//! - `whiteouts`: lower paths the agent deleted or renamed away, each ended by a NUL (a name may
-//!   hold a newline; an older file of newline-ended lines still reads). A new one is appended; the
-//!   file is rewritten only when one goes away, so deleting a big lower tree is linear in its
-//!   size, not quadratic, and a path without its end (a crash inside an append) is no whiteout;
-//! - `cache/`: lower bytes fetched from the Mac, whole files as `cache/<entry>` and the chunks of a
-//!   big file as `cache/<entry>.<chunk>`, with `cache/manifest-id` naming the manifest they belong
-//!   to (a new manifest starts a fresh cache). The cache holds only clean copies of the Mac's
-//!   bytes, so it is capped ([`DEFAULT_CACHE_MAX_BYTES`], [`Overlay::with_cache_max`]): before a
-//!   new blob is admitted the least recently used ones go, and a later read fetches them again.
-//!   A pinned folder's bytes ([`Overlay::pin`], the `pins` file) are kept apart: fetched whole,
-//!   never evicted and not counted against the cap, so they read with the Mac away.
-//!   Each cached blob is a hard link into `content/` ([`content`], RFD 0065 piece 5): every
-//!   fetched blob by the hash of its bytes, sized to the free disk and kept across listings, so a
-//!   blob the cap let go or a new listing forgot is read off the disk again, not fetched.
-//!   The upper layer is never evicted; it goes only once its edits are safe ([`crate::state`],
-//!   [`crate::reap`]).
+//! State folder:
+//! - `upper/`: what the agent made or changed;
+//! - `whiteouts`: append-only log of removed lower paths and tombstones ([`crate::whiteouts`]),
+//!   so remaking a big tree is linear; a torn last entry is ignored;
+//! - `cache/`: fetched bytes (`<entry>`, chunks `<entry>.<chunk>`) for `manifest-id`, LRU-capped
+//!   ([`DEFAULT_CACHE_MAX_BYTES`], [`Overlay::with_cache_max`]). Pinned folders ([`Overlay::pin`],
+//!   `pins`) are fetched whole, never evicted or counted, so they read with the Mac away. Blobs
+//!   hard-link into `content/` by hash ([`content`], RFD 0065 piece 5), sized to free disk and
+//!   kept across listings, so evicted bytes reread from disk. Upper is never evicted; it goes
+//!   once its edits are safe ([`crate::state`], [`crate::reap`]).
 
 use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::lower::Lower;
 use crate::manifest::{Entry, Kind, Manifest, ROOT};
 use crate::upper::{RENAME_EXCHANGE, RENAME_NOREPLACE, SetTime, Stat, Upper, fmt};
-use crate::{Fetch, FetchError};
+use crate::whiteouts::{parse_whiteouts, whiteouts_due};
+use crate::wire::Restat;
+use crate::{Fetch, FetchError, Fetched};
+
+/// Not an `errno`: re-listed mid-read; restart.
+const RETRY: i32 = -1;
+/// Read restarts after the file changes, then EIO.
+const RETRIES: u32 = 2;
+/// The file in `cache/` that keeps the re-listed stats (RFD 0007, hard case 7).
+const RESTATED_FILE: &str = "restated";
 
 #[path = "overlay_room.rs"]
 mod room;
+#[path = "overlay_whiteouts.rs"]
+mod whiteouts_log;
 
 /// The size of a chunk of a big file, and the largest file fetched whole.
 pub const CHUNK: u64 = 4 * 1024 * 1024;
 
-/// What one uncached read of a big git pack fetches at least ([`Overlay::pack_range`]).
+/// Min fetch of [`Overlay::pack_range`].
 pub const PACK_BLOCK: u64 = 128 * 1024;
 
 /// The first cache part of a pack's blocks (chunk numbers stay far below it).
 const PACK_BLOCKS: u32 = 1 << 31;
 
-/// A git pack (`.git/objects/pack/*.pack`, the folder's own repository or a nested one).
+/// `.git/objects/pack/*.pack`, nested too.
 fn is_git_pack(path: &str) -> bool {
     path.ends_with(".pack")
         && path.rsplit_once('/').is_some_and(|(dir, _)| {
@@ -65,24 +66,16 @@ fn is_git_pack(path: &str) -> bool {
         })
 }
 
-/// The most files one readahead batch asks for.
-const BATCH_FILES: usize = 256;
-/// The most bytes one readahead batch asks for.
-const BATCH_BYTES: u64 = 16 * 1024 * 1024;
-/// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
-/// big folder for nothing.
+/// Max entries one readahead pick scans, skips included.
 const BATCH_SCAN: usize = 4096;
-/// The files that mark a project's folder: a fault's read-ahead takes the files of the marked
-/// folders beside its own (see [`read_ahead`]).
+/// Project markers; [`read_ahead`] takes marked sibling folders' files.
 const MARKERS: [&str; 2] = ["Cargo.toml", "package.json"];
-/// The most bytes of the Mac's files one projection keeps cached on the machine's disk (RFD 0007,
-/// hard case 8).
+/// Cache cap per projection (RFD 0007, hard case 8).
 pub const DEFAULT_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// The cache's own file naming the manifest it belongs to (never evicted).
 pub const CACHE_ID_FILE: &str = "manifest-id";
 
-/// `errno` values, the system's own numbers (Linux's under the FUSE mount, macOS's under the NFS
-/// one).
+/// System `errno`s (Linux FUSE, macOS NFS).
 pub mod errno {
     pub const EPERM: i32 = libc::EPERM;
     pub const ENOENT: i32 = libc::ENOENT;
@@ -105,7 +98,7 @@ use errno::{
 /// The longest name a folder holds, in bytes (Linux's `NAME_MAX`).
 const NAME_MAX: usize = 255;
 
-/// Which file (entry) and which part of it: a chunk number, or [`WHOLE`] / [`COPY_UP`].
+/// (entry, chunk or [`WHOLE`]/[`COPY_UP`]).
 type Key = (u32, u32);
 const WHOLE: u32 = u32::MAX;
 const COPY_UP: u32 = u32::MAX - 1;
@@ -146,6 +139,19 @@ impl Type {
     }
 }
 
+/// Sizes of the overlay's growing tables ([`Overlay::retained`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Retained {
+    pub names: usize,
+    pub paths: usize,
+    pub disk_numbers: usize,
+    pub dead: usize,
+    pub whiteouts: usize,
+    pub handles: usize,
+    pub to_invalidate: usize,
+}
+
 /// One path's attributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attr {
@@ -163,23 +169,20 @@ pub struct Attr {
     pub uid: u32,
     pub gid: u32,
     pub rdev: u64,
-    /// Whether the path is in the upper folder (the machine's disk), not only in the manifest.
+    /// Present in upper, not only the manifest.
     pub upper: bool,
 }
 
-/// What a file's bytes are at one moment. A lower file is its manifest entry (fixed for the life
-/// of an [`Overlay`]: a new manifest is a new mount); an upper file is its inode on the machine's
-/// disk with its size and times, which every write moves (with multigrain timestamps a write after
-/// a `stat` always gets a new `ctime`). Equal versions mean the same bytes, so the mount lets the
-/// kernel keep the pages it cached since the earlier open (`FOPEN_KEEP_CACHE`) and drops them on
-/// any other.
+/// A file's bytes at a moment: a lower manifest entry (fixed per [`Overlay`]), or an upper
+/// inode with size and times (multigrain `ctime` moves on each write). Equal versions keep
+/// the kernel's pages (`FOPEN_KEEP_CACHE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Version {
     Lower { entry: u32, size: u64, mtime_ns: i64 },
     Upper { dev: u64, ino: u64, size: u64, mtime_ns: i64, ctime_ns: i64 },
 }
 
-/// Who asks: the caller's file system user and group (what a new path is owned by).
+/// Caller's uid/gid; owns new paths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Who {
     pub uid: u32,
@@ -197,7 +200,7 @@ pub struct Set {
     pub mtime: Option<SetTime>,
 }
 
-/// How many reads went to the Mac, how many bytes came back, and how many reads the cache served.
+/// Remote reads, bytes fetched, cache hits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub remote_reads: u64,
@@ -205,7 +208,7 @@ pub struct Stats {
     pub cache_hits: u64,
 }
 
-/// The cached blobs, least recently used first, and their bytes; a pinned file's blobs apart.
+/// Cached blobs by LRU, sizes; pins apart.
 #[derive(Default)]
 struct CacheIndex {
     /// Each blob's bytes and the tick it was last used at.
@@ -318,6 +321,31 @@ fn cache_on_disk(cache: &Path) -> CacheIndex {
     index
 }
 
+/// `cache/restated` lines (`entry size mtime_ns mode`), own generation each; bad ones dropped.
+fn load_restated(file: &Path) -> HashMap<u32, (Restat, u64)> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split(' ');
+            let entry = words.next()?.parse().ok()?;
+            let size = words.next()?.parse().ok()?;
+            let mtime_ns = words.next()?.parse().ok()?;
+            let mode = words.next()?.parse().ok()?;
+            Some((entry, Restat { size, mtime_ns, mode }))
+        })
+        .zip(1u64..)
+        .map(|((entry, stat), generation)| (entry, (stat, generation)))
+        .collect()
+}
+
+/// `inos` names under `prefix`, by one sorted range walk.
+fn names_below(inos: &BTreeMap<String, u64>, prefix: &str) -> Vec<(String, u64)> {
+    inos.range::<str, _>((std::ops::Bound::Included(prefix), std::ops::Bound::Unbounded))
+        .take_while(|(path, _)| path.starts_with(prefix))
+        .map(|(path, ino)| (path.clone(), *ino))
+        .collect()
+}
+
 /// Where a path lives now.
 enum Node {
     Upper(Stat),
@@ -327,39 +355,164 @@ enum Node {
 #[derive(Default)]
 struct Inner {
     whiteouts: BTreeSet<String>,
-    /// Numbers whose path is not the manifest's own: upper-only paths, lower paths moved by a
-    /// rename, and a hard-linked file's surviving name.
+    /// Off-manifest paths: upper-only, renamed, surviving hard links.
     paths: HashMap<u64, String>,
-    inos: HashMap<String, u64>,
-    /// The number of each upper file (by device and inode), so every name of a hard-linked file
-    /// and a lower file copied up keep one number.
+    /// Ordered so a rename is one range walk ([`names_below`]), not all 100k build names.
+    inos: BTreeMap<String, u64>,
+    /// Number per upper (dev, inode): hard links and copy-ups keep one.
     by_upper: HashMap<(u64, u64), u64>,
-    /// Numbers of paths deleted: never given out again (the kernel may still hold one for an open
-    /// file, and must never see a new file under an old number).
+    /// Dead numbers, never reused: the kernel may still hold one.
     dead: HashSet<u64>,
     next: u64,
-    /// Lower folders a swap put a link in place of ([`Overlay::swap_to_link`]), by their old
-    /// number: a process that already holds one goes on reading the manifest's tree below it.
+    /// Folders [`Overlay::swap_to_link`] replaced, by old number; holders keep the old tree.
     retired: HashMap<u64, u32>,
 }
 
-/// An open file: its number, and the upper file's descriptor when it has one (a lower file
-/// opened for reading has none until a write copies it up).
+/// Open file: number and upper descriptor (none for an unwritten lower file).
 struct Handle {
     ino: u64,
     file: Option<Arc<fs::File>>,
-    /// The manifest entry a read-only handle of a lower file was opened on: it keeps reading
-    /// those bytes after the path is deleted, as an open file on a disk does.
+    /// Entry a read-only lower handle opened; readable after delete, as on disk.
     lower: Option<u32>,
 }
 
-/// One folder entry: inode, type, name, and its attributes when the manifest alone answers them.
+struct MutationGate {
+    state: Mutex<MutationState>,
+    drained: Condvar,
+    #[cfg(test)]
+    pause: Mutex<Option<TestMutationPause>>,
+}
+
+struct MutationState {
+    sealed: bool,
+    active: usize,
+    /// Writes may span FUSE requests; after one, replacing a dir can strand them.
+    admitted: bool,
+    replacing: bool,
+}
+
+#[cfg(test)]
+struct TestMutationPause {
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+struct MutationGuard<'a> {
+    gate: &'a MutationGate,
+    replacing: bool,
+}
+
+impl MutationGuard<'_> {
+    fn replacement_committed(&self) {
+        debug_assert!(self.replacing);
+        self.gate.state.lock().unwrap_or_else(PoisonError::into_inner).admitted = true;
+    }
+}
+
+impl Drop for MutationGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.active -= 1;
+        if self.replacing {
+            state.replacing = false;
+        }
+        if state.active == 0 {
+            self.gate.drained.notify_all();
+        }
+    }
+}
+
+impl MutationGate {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(MutationState {
+                sealed: false,
+                active: 0,
+                admitted: false,
+                replacing: false,
+            }),
+            drained: Condvar::new(),
+            #[cfg(test)]
+            pause: Mutex::new(None),
+        }
+    }
+
+    fn enter(&self) -> Result<MutationGuard<'_>, i32> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while state.replacing && !state.sealed {
+            state = self.drained.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        if state.sealed {
+            return Err(libc::EROFS);
+        }
+        state.admitted = true;
+        state.active += 1;
+        let admitted = MutationGuard { gate: self, replacing: false };
+        drop(state);
+        #[cfg(test)]
+        let pause = { self.pause.lock().unwrap_or_else(PoisonError::into_inner).take() };
+        #[cfg(test)]
+        if let Some(pause) = pause {
+            let _ = pause.entered.send(());
+            let _ = pause.release.recv();
+        }
+        Ok(admitted)
+    }
+
+    /// Replace dir only pre-mutation. Guard bars admissions without holding the mutex (bounded
+    /// seal wait); fingerprints miss open temps, Git txns.
+    fn replace_pristine(&self) -> Result<MutationGuard<'_>, i32> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.sealed {
+            return Err(libc::EROFS);
+        }
+        if state.admitted || state.replacing {
+            return Err(libc::EBUSY);
+        }
+        state.replacing = true;
+        state.active += 1;
+        Ok(MutationGuard { gate: self, replacing: true })
+    }
+
+    fn seal(&self, timeout: Duration) -> bool {
+        let started = Instant::now();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        // Sticky: detach never reopens admission.
+        state.sealed = true;
+        self.drained.notify_all();
+        while state.active != 0 {
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (next, _) =
+                self.drained.wait_timeout(state, remaining).unwrap_or_else(PoisonError::into_inner);
+            state = next;
+        }
+        true
+    }
+
+    fn is_sealed(&self) -> bool {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).sealed
+    }
+
+    #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn pause_next(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel();
+        *self.pause.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(TestMutationPause { entered, release });
+        (entered_rx, release_tx)
+    }
+}
+
+/// (inode, type, name, manifest-only attrs).
 pub type Listed = (u64, Type, String, Option<Attr>);
 
 /// A projected folder as the machine sees it.
 pub struct Overlay {
-    /// The lower layer: the manifest the overlay opened on, and the fuller one after
-    /// [`Overlay::extend`] (ids stay the same, [`crate::lower`]).
+    /// Manifest, grown by [`Overlay::extend`] (same ids, [`crate::lower`]).
     manifest: Lower,
     fetch: Arc<dyn Fetch>,
     owner: (u32, u32),
@@ -367,9 +520,10 @@ pub struct Overlay {
     cache: PathBuf,
     scratch: PathBuf,
     whiteouts_file: PathBuf,
-    /// The whiteouts file may end in a torn entry (an append and both its repairs failed): the
-    /// next change writes the whole file, not one more entry.
+    /// Log may end torn (append and repairs failed): next change rewrites it.
     whiteouts_stale: AtomicBool,
+    /// Log entry count, for compaction.
+    whiteouts_logged: AtomicUsize,
     inner: Mutex<Inner>,
     handles: Mutex<HashMap<u64, Handle>>,
     next_handle: AtomicU64,
@@ -381,30 +535,36 @@ pub struct Overlay {
     remote_reads: AtomicU64,
     remote_bytes: AtomicU64,
     cache_hits: AtomicU64,
-    /// Files kept on the Mac whose refusal was logged already (once each, not once per open).
+    /// Mac-kept files whose refusal was logged.
     told: Mutex<HashSet<u32>>,
     /// Told of every read the agent asked for that failed because the Mac is away.
     away: Option<Arc<crate::away::Away>>,
     cache_index: Mutex<CacheIndex>,
     cache_max: u64,
-    /// Every fetched blob by the hash of its bytes, kept across listings ([`content`]); `None`
-    /// for a source that is not cached, or a store that could not be made.
+    /// Blobs by hash, kept ([`content`]); `None` if uncached or unmade.
     content: Option<content::Content>,
     cache_evicted: AtomicU64,
-    /// A failed cache store means readahead would repeatedly fetch bytes it cannot retain.
+    /// Store failed: skip readahead refetches.
     cache_failing: AtomicBool,
     /// The pinned paths, written to `pins_file` (one per NUL) on every change.
     pins: Mutex<BTreeSet<String>>,
     pins_file: PathBuf,
     /// The free disk a pin leaves untouched ([`pin::DEFAULT_PIN_RESERVE`]).
     pin_reserve: u64,
-    /// Held for reading while a top-level name is looked up, and for writing while a swap
-    /// replaces one ([`Overlay::swap_to_link`]), so no lookup pairs the old kind with the new
-    /// number.
+    /// Read: lookups; write: [`Overlay::swap_to_link`]; no old kind with new number.
     swap: RwLock<()>,
-    /// The access list this overlay records and replays ([`replay`]); `None` unless
-    /// [`Overlay::with_replay`] asked for it.
+    mutation: MutationGate,
+    /// [`replay`] list, if [`Overlay::with_replay`].
     replay: Option<replay::Replay>,
+    /// Mac re-listed files: stat and generation (bytes of older ones aren't cached).
+    restated: Mutex<HashMap<u32, (Restat, u64)>>,
+    generation: AtomicU64,
+    /// Empty files a fault at open found unchanged (they have no bytes to cache).
+    checked_empty: Mutex<HashSet<u32>>,
+    /// Inodes re-listed since the mount last asked, for it to tell the kernel.
+    to_invalidate: Mutex<Vec<u64>>,
+    /// For [`sync`]: warmed files, bulk copy.
+    sync: crate::sync_status::Tracker,
 }
 
 /// Keys this thread is fetching; dropping it lets others waiting on them go on.
@@ -444,38 +604,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn check(ret: libc::c_int) -> Result<(), i32> {
-    if ret < 0 {
-        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(EIO))
-    } else {
-        Ok(())
-    }
-}
-
-fn fd_chmod(file: &fs::File, mode: u32) -> Result<(), i32> {
-    // SAFETY: the descriptor is open for the call.
-    check(unsafe { libc::fchmod(file.as_raw_fd(), crate::upper::mode_t(mode & 0o7777)) })
-}
-
-fn fd_chown(file: &fs::File, uid: u32, gid: u32) -> Result<(), i32> {
-    // SAFETY: the descriptor is open for the call.
-    check(unsafe { libc::fchown(file.as_raw_fd(), uid, gid) })
-}
-
-fn fd_utimes(file: &fs::File, atime: Option<SetTime>, mtime: Option<SetTime>) -> Result<(), i32> {
-    let spec = |time: Option<SetTime>| match time {
-        None => libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
-        Some(SetTime::Now) => libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_NOW },
-        Some(SetTime::At(ns)) => libc::timespec {
-            tv_sec: ns.div_euclid(1_000_000_000),
-            tv_nsec: ns.rem_euclid(1_000_000_000),
-        },
-    };
-    let times = [spec(atime), spec(mtime)];
-    // SAFETY: the descriptor is open and `times` has the two elements futimens reads.
-    check(unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) })
-}
-
 /// Reads up to `size` bytes at `offset`, fewer at the end of the file.
 fn read_at(file: &fs::File, offset: u64, size: u32) -> Result<Vec<u8>, i32> {
     let mut bytes = vec![0u8; size as usize];
@@ -492,7 +620,7 @@ fn read_at(file: &fs::File, offset: u64, size: u32) -> Result<Vec<u8>, i32> {
     Ok(bytes)
 }
 
-/// `len` bytes of `file` at `offset`, or `None` when it has fewer (a damaged cache file).
+/// `None` if short (damaged cache file).
 fn read_range(file: &fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
     let mut bytes = vec![0u8; len];
     let mut filled = 0;
@@ -507,43 +635,6 @@ fn read_range(file: &fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The whole whiteouts of `bytes` (each ended by a NUL, or by a newline in an older file); a last
-/// one without its end is a torn append, cut off as bytes (a crash can tear a name inside a
-/// multi-byte character). Each entry is decoded alone: one that is not UTF-8 is skipped, never
-/// the file with it. Says too whether the file must be written again (a torn tail to cut, an
-/// entry skipped, or the older format, so the next append starts an entry of its own).
-fn parse_whiteouts(bytes: &[u8]) -> (BTreeSet<String>, bool) {
-    let ends = if bytes.contains(&0) { 0 } else { b'\n' };
-    let mut skipped = false;
-    let whole = bytes
-        .split_inclusive(|byte| *byte == ends)
-        .filter_map(|path| path.strip_suffix(&[ends]))
-        .filter(|path| !path.is_empty())
-        .filter_map(|path| {
-            let path = String::from_utf8(path.to_vec()).ok();
-            skipped |= path.is_none();
-            path
-        })
-        .collect();
-    (whole, !bytes.is_empty() && (ends != 0 || bytes.last() != Some(&0) || skipped))
-}
-
-/// Appends `bytes` to `file` through `write`; when that fails part way (a full disk), cuts the
-/// file back to where it was, so no unterminated entry is left for the next append to glue onto.
-fn append_entry(
-    file: &mut fs::File,
-    bytes: &[u8],
-    write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let len = file.metadata()?.len();
-    let written = write(file, bytes);
-    if written.is_err() {
-        // A cut that fails too leaves the caller's full rewrite to end the torn entry.
-        file.set_len(len)?;
-    }
-    written
-}
-
 /// Whether `folder` holds a [`MARKERS`] file (a project's folder).
 fn marked(manifest: &Lower, folder: u32) -> bool {
     MARKERS.iter().any(|name| {
@@ -554,17 +645,14 @@ fn marked(manifest: &Lower, folder: u32) -> bool {
     })
 }
 
-/// The small files a fault on file `index` reads ahead with it, in the order to ask for them: the
-/// other files of its own folder, then the files (not the subfolders) of each folder beside its
-/// own, in name order, that holds a [`MARKERS`] file. A build reads one project folder after
-/// another (cargo reads every workspace member's `Cargo.toml`, a resolver every package's
-/// `package.json`), one round trip each when only the own folder is read ahead; the folders under
-/// a project (its sources) are left for their own faults, as most are never read.
+/// Small files a fault on `index` reads ahead, in order: its folder's other files, then the
+/// files (not subfolders) of each sibling folder holding a [`MARKERS`] file, by name. Builds
+/// read project after project (each `Cargo.toml`, `package.json`); sources are left to their
+/// own faults, as most are never read.
 ///
-/// `skip` names what is not to be read (a hidden path, and for a file a cached one); a skipped
-/// folder is not looked into. The faulting file's size counts against [`BATCH_BYTES`], the batch
-/// holds at most [`BATCH_FILES`] files with the faulting one, and a pick looks at most
-/// [`BATCH_SCAN`] entries. Each folder is looked into once, so no file is picked twice.
+/// `skip` excludes hidden or cached paths; skipped folders aren't entered. Bounded by
+/// [`crate::tune::readahead_bytes`] (faulting file counted), [`crate::tune::readahead_files`],
+/// and [`BATCH_SCAN`]; each folder is visited once.
 fn read_ahead(manifest: &Lower, index: u32, skip: impl Fn(u32, &Entry) -> bool) -> Vec<u32> {
     let Some(faulting) = manifest.entry(index) else { return Vec::new() };
     let own = faulting.parent;
@@ -604,7 +692,7 @@ struct Pick<'a, F> {
 
 impl<F: Fn(u32, &Entry) -> bool> Pick<'_, F> {
     fn full(&self) -> bool {
-        self.picked.len() + 1 >= BATCH_FILES || self.scanned >= BATCH_SCAN
+        self.picked.len() + 1 >= crate::tune::readahead_files() || self.scanned >= BATCH_SCAN
     }
 
     /// Looks at the children of `folder` in name order and takes its small files.
@@ -620,7 +708,7 @@ impl<F: Fn(u32, &Entry) -> bool> Pick<'_, F> {
             if child.kind == Kind::File
                 && other != self.index
                 && child.size <= CHUNK
-                && self.bytes + child.size <= BATCH_BYTES
+                && self.bytes + child.size <= crate::tune::readahead_bytes()
             {
                 self.bytes += child.size;
                 self.picked.push(other);
@@ -630,8 +718,7 @@ impl<F: Fn(u32, &Entry) -> bool> Pick<'_, F> {
 }
 
 impl Overlay {
-    /// The overlay of `manifest` with its state in `state`, fetching bytes through `fetch`, every
-    /// lower path owned by `owner` (uid, gid).
+    /// Opens `manifest` with `state`, `fetch`; lower owned by `owner`.
     pub fn open(
         manifest: Arc<Manifest>,
         state: &Path,
@@ -655,13 +742,13 @@ impl Overlay {
             fs::remove_dir_all(&scratch)?;
         }
         fs::create_dir_all(&scratch)?;
-        // Only a file not there is no whiteouts: one that cannot be read fails the open, never
-        // shows every deleted lower path again.
+        // Only a missing file means none; unreadable fails the open.
         let bytes = match fs::read(&whiteouts_file) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             read => read.with_context(|| format!("reading {}", whiteouts_file.display()))?,
         };
-        let (whiteouts, rewrite) = parse_whiteouts(&bytes);
+        let (whiteouts, logged, rewrite) = parse_whiteouts(&bytes);
+        let rewrite = rewrite || whiteouts_due(logged, whiteouts.len());
         let next = manifest.len() as u64 + 2;
         let cache_index = Mutex::new(cache_on_disk(&cache));
         let content =
@@ -670,6 +757,8 @@ impl Overlay {
         let content = content.map(|content| content.with_shared(shared::from_env()));
         let pins_file = state.join(pin::PINS_FILE);
         let pins = pin::read_pins(&pins_file)?;
+        let restated = load_restated(&cache.join(RESTATED_FILE));
+        let generation = AtomicU64::new(restated.len() as u64 + 1);
         let overlay = Self {
             manifest: Lower::new(manifest),
             fetch,
@@ -679,6 +768,7 @@ impl Overlay {
             scratch,
             whiteouts_file,
             whiteouts_stale: AtomicBool::new(false),
+            whiteouts_logged: AtomicUsize::new(logged),
             inner: Mutex::new(Inner { whiteouts, next, ..Inner::default() }),
             handles: Mutex::new(HashMap::new()),
             next_handle: AtomicU64::new(1),
@@ -710,14 +800,18 @@ impl Overlay {
             pins_file,
             pin_reserve: pin::DEFAULT_PIN_RESERVE,
             swap: RwLock::new(()),
+            mutation: MutationGate::new(),
             replay: None,
+            restated: Mutex::new(restated),
+            generation,
+            checked_empty: Mutex::new(HashSet::new()),
+            to_invalidate: Mutex::new(Vec::new()),
+            sync: crate::sync_status::Tracker::default(),
         };
-        // Pins an earlier daemon recorded hold before anything is evicted (their paths are
-        // resolved in this manifest; one it no longer has pins nothing).
+        // Restore pins before any eviction; paths not in this manifest pin nothing.
         overlay.restore_pins(pins);
         if rewrite {
-            // Cut a torn tail off now (or end an older file's entries with NULs), or the next
-            // append would glue a path onto it.
+            // Cut a torn tail (NUL-end old entries) lest appends glue; compact a bloated log.
             let inner = overlay.lock();
             overlay.write_whiteouts(&inner).map_err(std::io::Error::from_raw_os_error)?;
         }
@@ -726,15 +820,14 @@ impl Overlay {
         Ok(overlay)
     }
 
-    /// Tells `away` of each read of a file that failed because the Mac is away (a file read ahead
-    /// beside it is no read of the agent's, and is not told).
+    /// Tells `away` of agent reads failed by an away Mac (not read-ahead).
     #[must_use]
     pub fn with_away(mut self, away: Arc<crate::away::Away>) -> Self {
         self.away = Some(away);
         self
     }
 
-    /// `errno` of a fetch of file `index` that failed; an away one is told to [`Self::with_away`]'s.
+    /// `errno`; Away told to [`Self::with_away`].
     fn fetch_failed(&self, index: u32, error: FetchError) -> i32 {
         if error == FetchError::Away
             && let Some(away) = &self.away
@@ -752,8 +845,7 @@ impl Overlay {
         self
     }
 
-    /// This overlay with its content store leaving `bytes` of its disk free
-    /// ([`content::DEFAULT_CONTENT_FLOOR`] by default); `u64::MAX` keeps nothing in it.
+    /// Free floor ([`content::DEFAULT_CONTENT_FLOOR`]); `u64::MAX` stores none.
     #[must_use]
     pub fn with_content_floor(self, bytes: u64) -> Self {
         if let Some(content) = &self.content {
@@ -768,8 +860,7 @@ impl Overlay {
         self.content.as_ref().map_or(0, content::Content::bytes)
     }
 
-    /// What the content store read through from the shared store (RFD 0065 piece 12; all zero
-    /// while `CMUX_PROJECTION_SHARED_STORE` is off, the default).
+    /// Shared reads, RFD 0065 piece 12; 0 unless `CMUX_PROJECTION_SHARED_STORE`.
     #[must_use]
     pub fn shared_transfer(&self) -> shared::Transfer {
         self.content.as_ref().map(content::Content::transfer).unwrap_or_default()
@@ -791,7 +882,7 @@ impl Overlay {
         self.cache_index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Drops the least recently used blobs until `incoming` more bytes fit under the cap.
+    /// LRU-evicts until `incoming` fits.
     fn evict_to_fit(&self, index: &mut CacheIndex, incoming: u64) {
         while index.bytes.saturating_add(incoming) > self.cache_max {
             let Some(oldest) = index.oldest() else { break };
@@ -802,8 +893,7 @@ impl Overlay {
         }
     }
 
-    /// Whether reads leave access times as they are (the mount's `noatime`, the default), or let
-    /// the machine's disk keep them as its own mount says (`relatime`).
+    /// `noatime` (default) or the disk's own mount atime (`relatime`).
     pub fn keep_atime(&self, keep: bool) {
         self.upper.set_keep_atime(keep);
     }
@@ -838,319 +928,15 @@ impl Overlay {
         self.handles.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    // MARK: Paths and numbers
-
-    fn path_of(&self, ino: u64) -> Result<String, i32> {
-        let inner = self.lock();
-        if let Some(path) = inner.paths.get(&ino) {
-            return Ok(path.clone());
-        }
-        if inner.dead.contains(&ino) {
-            return Err(ENOENT);
-        }
-        drop(inner);
-        let index = ino.checked_sub(1).and_then(|index| u32::try_from(index).ok()).ok_or(ENOENT)?;
-        // Only a head path's number is its index + 1; the rest were handed out from the counter.
-        if (index as usize) < self.manifest.head_len() {
-            Ok(self.manifest.path_of(index))
-        } else {
-            Err(ENOENT)
-        }
-    }
-
-    /// The number of `path` by its name alone: one it already has, else the manifest's when no
-    /// other path or deleted file holds that one, else a new one.
-    fn name_ino(&self, inner: &mut Inner, path: &str) -> u64 {
-        if let Some(ino) = inner.inos.get(path) {
-            return *ino;
-        }
-        if let Some(index) =
-            self.manifest.resolve(path).filter(|index| (*index as usize) < self.manifest.head_len())
-        {
-            let ino = u64::from(index) + 1;
-            if !inner.paths.contains_key(&ino) && !inner.dead.contains(&ino) {
-                return ino;
-            }
-        }
-        let ino = inner.next;
-        inner.next += 1;
-        inner.paths.insert(ino, path.to_owned());
-        inner.inos.insert(path.to_owned(), ino);
-        ino
-    }
-
-    /// The number of `path`, which is `node`.
-    fn ino_of(&self, path: &str, node: &Node) -> u64 {
-        let mut inner = self.lock();
-        let Node::Upper(stat) = node else { return self.name_ino(&mut inner, path) };
-        Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino))
-    }
-
-    fn upper_ino(&self, inner: &mut Inner, path: &str, key: (u64, u64)) -> u64 {
-        if let Some(ino) = inner.by_upper.get(&key).copied() {
-            // Another name of a hard-linked file: remember it under this name too.
-            if inner.inos.get(path) != Some(&ino) {
-                inner.inos.insert(path.to_owned(), ino);
-            }
-            return ino;
-        }
-        let ino = self.name_ino(inner, path);
-        inner.by_upper.insert(key, ino);
-        ino
-    }
-
-    /// The path the number of `ino` now answers to, when `gone` was its name.
-    fn repoint(&self, inner: &mut Inner, ino: u64, gone: &str) {
-        let primary = inner.paths.get(&ino).cloned().or_else(|| {
-            ino.checked_sub(1)
-                .and_then(|index| u32::try_from(index).ok())
-                .filter(|index| (*index as usize) < self.manifest.head_len())
-                .map(|index| self.manifest.path_of(index))
-        });
-        if primary.as_deref() != Some(gone) {
-            return;
-        }
-        let other = inner.inos.iter().find(|(path, at)| **at == ino && *path != gone);
-        if let Some((other, _)) = other {
-            let other = other.clone();
-            inner.paths.insert(ino, other);
-        }
-    }
-
-    /// Forgets `path`'s name; `last` says it was the file's last name, so its number dies.
-    fn forget_name(&self, path: &str, ino: u64, upper: Option<(u64, u64)>, last: bool) {
-        let mut inner = self.lock();
-        inner.inos.remove(path);
-        if last {
-            inner.paths.remove(&ino);
-            // A number from the counter is never handed out twice; only a manifest path's own
-            // number could be, so only those are kept (at most one per manifest entry).
-            if ino <= self.manifest.head_len() as u64 {
-                inner.dead.insert(ino);
-            }
-            if let Some(key) = upper {
-                inner.by_upper.remove(&key);
-            }
-        } else {
-            self.repoint(&mut inner, ino, path);
-        }
-    }
-
-    /// Whether `path` or a folder above it is whited out.
-    fn hidden(inner: &Inner, path: &str) -> bool {
-        let mut at = path;
-        loop {
-            if inner.whiteouts.contains(at) {
-                return true;
-            }
-            match at.rfind('/') {
-                Some(cut) => at = at.get(..cut).unwrap_or_default(),
-                None => return false,
-            }
-        }
-    }
-
-    /// The lower entry at `path`, when the agent has not hidden it.
-    fn lower(&self, path: &str) -> Option<u32> {
-        if !path.is_empty() && Self::hidden(&self.lock(), path) {
-            return None;
-        }
-        self.manifest.resolve(path)
-    }
-
-    fn node(&self, path: &str) -> Option<Node> {
-        if let Ok(stat) = self.upper.stat(path) {
-            return Some(Node::Upper(stat));
-        }
-        self.lower(path).map(Node::Lower)
-    }
-
-    fn attr_of(&self, ino: u64, node: &Node) -> Attr {
-        let (uid, gid) = self.owner;
-        match node {
-            Node::Upper(stat) => Self::upper_attr(ino, stat),
-            Node::Lower(index) => {
-                let entry = self.manifest.entry(*index);
-                let kind = entry.map_or(Type::Dir, |entry| Type::of_kind(entry.kind));
-                let size = entry.map_or(0, |entry| entry.size);
-                let mtime = entry.map_or(0, |entry| entry.mtime_ns);
-                Attr {
-                    ino,
-                    kind,
-                    size,
-                    blocks: size.div_ceil(512),
-                    mode: entry.map_or(0o755, |entry| entry.mode),
-                    atime_ns: mtime,
-                    mtime_ns: mtime,
-                    ctime_ns: mtime,
-                    nlink: if kind == Type::Dir { 2 } else { 1 },
-                    uid,
-                    gid,
-                    rdev: 0,
-                    upper: false,
-                }
-            }
-        }
-    }
-
-    fn upper_attr(ino: u64, stat: &Stat) -> Attr {
-        Attr {
-            ino,
-            kind: Type::of_mode(stat.mode),
-            size: stat.size,
-            blocks: stat.blocks,
-            mode: stat.mode & 0o7777,
-            atime_ns: stat.atime_ns,
-            mtime_ns: stat.mtime_ns,
-            ctime_ns: stat.ctime_ns,
-            nlink: stat.nlink,
-            uid: stat.uid,
-            gid: stat.gid,
-            rdev: stat.rdev,
-            upper: true,
-        }
-    }
-
-    /// The version of file `ino`'s bytes now ([`Version`]); `None` for anything but a file.
-    pub fn version(&self, ino: u64) -> Result<Option<Version>, i32> {
-        let path = self.path_of(ino)?;
-        Ok(match self.node(&path).ok_or(ENOENT)? {
-            Node::Upper(stat) if stat.format() == fmt::S_IFREG => Some(Version::Upper {
-                dev: stat.dev,
-                ino: stat.ino,
-                size: stat.size,
-                mtime_ns: stat.mtime_ns,
-                ctime_ns: stat.ctime_ns,
-            }),
-            Node::Upper(_) => None,
-            Node::Lower(index) => {
-                self.manifest.entry(index).filter(|entry| entry.kind == Kind::File).map(|entry| {
-                    Version::Lower { entry: index, size: entry.size, mtime_ns: entry.mtime_ns }
-                })
-            }
-        })
-    }
-
-    fn attr(&self, path: &str, node: &Node) -> Attr {
-        let ino = self.ino_of(path, node);
-        self.attr_of(ino, node)
-    }
-
-    fn kind(node: &Node, manifest: &Lower) -> Type {
-        match node {
-            Node::Upper(stat) => Type::of_mode(stat.mode),
-            Node::Lower(index) => {
-                manifest.entry(*index).map_or(Type::Dir, |entry| Type::of_kind(entry.kind))
-            }
-        }
-    }
-
-    fn child(&self, parent: u64, name: &str) -> Result<(String, String), i32> {
-        if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-            return Err(EINVAL);
-        }
-        // The kernel passes a longer name through to a FUSE file system; a disk refuses it.
-        if name.len() > NAME_MAX {
-            return Err(ENAMETOOLONG);
-        }
-        let parent = self.path_of(parent)?;
-        let node = self.node(&parent).ok_or(ENOENT)?;
-        if Self::kind(&node, &self.manifest) != Type::Dir {
-            return Err(ENOTDIR);
-        }
-        let child = join(&parent, name);
-        Ok((parent, child))
-    }
-
-    fn write_whiteouts(&self, inner: &Inner) -> Result<(), i32> {
-        let mut text = String::new();
-        for path in &inner.whiteouts {
-            text.push_str(path);
-            text.push('\0');
-        }
-        let temp = self.scratch_path();
-        let written = fs::write(&temp, text).and_then(|()| fs::rename(&temp, &self.whiteouts_file));
-        if written.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        self.whiteouts_stale.store(written.is_err(), Ordering::Relaxed);
-        written.map_err(|error| io_errno(&error))
-    }
-
-    fn set_whiteout(&self, path: &str, on: bool) -> Result<(), i32> {
-        let mut inner = self.lock();
-        let changed =
-            if on { inner.whiteouts.insert(path.to_owned()) } else { inner.whiteouts.remove(path) };
-        if !changed {
-            return Ok(());
-        }
-        if on && !self.whiteouts_stale.load(Ordering::Relaxed) {
-            // A new whiteout is one appended entry (one write: a crash leaves it whole or not
-            // there), not a rewrite of every whiteout so far.
-            let entry = format!("{path}\0");
-            let appended = fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(&self.whiteouts_file)
-                .and_then(|mut file| {
-                    append_entry(&mut file, entry.as_bytes(), |file, bytes| file.write_all(bytes))
-                });
-            if appended.is_ok() {
-                return Ok(());
-            }
-        }
-        let saved = self.write_whiteouts(&inner);
-        if saved.is_err() {
-            // A full disk means the on-disk whiteout did not change. Keep memory aligned with
-            // the state a reopen would observe.
-            if on {
-                inner.whiteouts.remove(path);
-            } else {
-                inner.whiteouts.insert(path.to_owned());
-            }
-        }
-        saved
-    }
-
-    /// Readies whited-out `path` for something new there: the whiteout goes, and when a lower
-    /// folder was there its names stay hidden (the new path is opaque, as overlayfs makes it), so
-    /// a folder deleted and made again comes back empty.
-    fn unhide(&self, path: &str) -> Result<(), i32> {
-        let mut inner = self.lock();
-        if !inner.whiteouts.contains(path) {
-            return Ok(());
-        }
-        let before = inner.whiteouts.clone();
-        inner.whiteouts.remove(path);
-        if let Some(index) = self.manifest.resolve(path) {
-            for (_, entry) in self.manifest.children(index) {
-                inner.whiteouts.insert(join(path, &entry.name));
-            }
-        }
-        let written = self.write_whiteouts(&inner);
-        if written.is_err() {
-            // What the file on disk still says: the path stays deleted.
-            inner.whiteouts = before;
-        }
-        written
-    }
-
-    fn scratch_path(&self) -> PathBuf {
-        // The overlay's own prefix: an old overlay's thread still landing a fetch after a remount
-        // reopened this state never shares a scratch name with the new one.
-        let n = self.temp.fetch_add(1, Ordering::Relaxed);
-        self.scratch.join(format!("t{:x}-{n}", self.temp_prefix))
-    }
-
     // MARK: Reads
 
     pub fn lookup(&self, parent: u64, name: &str) -> Result<Attr, i32> {
+        // One view from retirement check to resolved child (.git/index too).
+        let _swap = self.swap.read().unwrap_or_else(PoisonError::into_inner);
         if let Some(found) = self.lookup_retired(parent, name) {
             return found;
         }
         let (_, child) = self.child(parent, name)?;
-        let _swap = (!child.contains('/'))
-            .then(|| self.swap.read().unwrap_or_else(PoisonError::into_inner));
         let node = self.node(&child).ok_or(ENOENT)?;
         Ok(self.attr(&child, &node))
     }
@@ -1163,7 +949,7 @@ impl Overlay {
             .find_map(|handle| handle.file.clone())
     }
 
-    /// The lower entry an open read-only handle of `ino` reads (a path deleted while open).
+    /// Lower entry an open deleted `ino` reads.
     fn open_lower_of(&self, ino: u64) -> Option<u32> {
         self.handles().values().filter(|handle| handle.ino == ino).find_map(|handle| handle.lower)
     }
@@ -1176,8 +962,7 @@ impl Overlay {
         (self.ino_of(&path, &node) == ino).then_some((path, node))
     }
 
-    /// The number of the folder that holds `ino` (the folder itself for the root): what an NFS
-    /// client's lookup of `..` answers, which a FUSE kernel answers by itself.
+    /// Folder holding `ino` (root: itself): NFS `..` lookup; FUSE kernels answer it.
     pub fn parent(&self, ino: u64) -> Result<u64, i32> {
         let path = self.path_of(ino)?;
         if path.is_empty() {
@@ -1186,10 +971,17 @@ impl Overlay {
         Ok(self.lookup_path(Self::parent_of(&path))?.ino)
     }
 
-    /// Whether folder `ino` is only in the manifest (no upper folder under it): its names change
-    /// only through the mount, which the kernel sees, so the kernel may keep its listing.
+    /// Manifest-only folder: its names change only via the mount; kernel may cache it.
     pub fn lower_only(&self, ino: u64) -> bool {
         matches!(self.named(ino), Some((_, Node::Lower(_))))
+    }
+
+    /// Has local bytes, even if unlinked open.
+    pub fn is_upper(&self, ino: u64) -> bool {
+        match self.named(ino) {
+            Some((_, node)) => matches!(node, Node::Upper(_)),
+            None => self.open_file_of(ino).is_some(),
+        }
     }
 
     pub fn getattr(&self, ino: u64) -> Result<Attr, i32> {
@@ -1208,7 +1000,7 @@ impl Overlay {
         Ok(attr)
     }
 
-    /// The merged listing of folder `ino`: upper names, then lower names not hidden or shadowed.
+    /// Upper names, then visible lower names.
     pub fn readdir(&self, ino: u64) -> Result<Vec<(u64, Type, String)>, i32> {
         if let Some(index) = self.retired_index(ino) {
             return Ok(self.readdir_retired(index));
@@ -1220,10 +1012,8 @@ impl Overlay {
             .collect())
     }
 
-    /// [`Self::readdir`] with each entry's attributes where the manifest alone answers them (a
-    /// folder only in the manifest: no upper file can shadow a child), the ones [`Self::lookup`]
-    /// would give; `None` for an entry that needs a lookup. One pass, no `stat` of the disk per
-    /// name: what `READDIRPLUS` hands the kernel for a whole folder.
+    /// [`Self::readdir`] with [`Self::lookup`] attributes where the manifest answers
+    /// (manifest-only folder), else `None`. No per-name `stat`: `READDIRPLUS`.
     pub fn readdir_plus(&self, ino: u64) -> Result<Vec<Listed>, i32> {
         if let Some(index) = self.retired_index(ino) {
             let entries = self.readdir_retired(index);
@@ -1241,7 +1031,7 @@ impl Overlay {
         if Self::kind(&node, &self.manifest) != Type::Dir {
             return Err(ENOTDIR);
         }
-        // The value: kind, the upper inode (an upper name), the manifest index (a lower name).
+        // Kind, upper inode, manifest index.
         let mut names: BTreeMap<String, (Type, Option<u64>, Option<u32>)> = BTreeMap::new();
         if let Some(index) = self.lower(&path) {
             let inner = self.lock();
@@ -1269,7 +1059,10 @@ impl Overlay {
             .map(|(name, (kind, inode, index))| {
                 let child = join(&path, &name);
                 let ino = match inode {
-                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode)),
+                    // A listing does not know the link count, so a disk number another name
+                    // holds is never taken for a hard link here (it may be a deleted file's
+                    // the disk gave out again); `lookup` makes that link when it sees one.
+                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode), 1),
                     None => self.name_ino(&mut inner, &child),
                 };
                 let attr = index
@@ -1308,8 +1101,7 @@ impl Overlay {
         }
     }
 
-    /// `EACCES` for a file the Mac keeps home (listed with its stat, its bytes never sent), with
-    /// why in this machine's log, once per file.
+    /// `EACCES` for a Mac-kept file; logs why once per file.
     fn refuse_kept(&self, index: u32) -> Result<(), i32> {
         let Some(reason) = self.manifest.kept(index) else { return Ok(()) };
         if self.told.lock().unwrap_or_else(PoisonError::into_inner).insert(index) {
@@ -1331,7 +1123,21 @@ impl Overlay {
             Kind::File => {}
         }
         self.replay_touch(index);
-        let total = entry.size;
+        let mut retries = 0;
+        loop {
+            match self.read_version(index, offset, size) {
+                // Re-listed under the read: again at the new version.
+                Err(RETRY) if retries < RETRIES => retries += 1,
+                Err(RETRY) => return Err(EIO),
+                done => return done,
+            }
+        }
+    }
+
+    /// [`Overlay::read_lower`]; changed: [`RETRY`].
+    fn read_version(&self, index: u32, offset: u64, size: u32) -> Result<Vec<u8>, i32> {
+        let (stat, _) = self.stat_of(index).ok_or(ENOENT)?;
+        let total = stat.size;
         let end = total.min(offset.saturating_add(u64::from(size)));
         if offset >= end {
             return Ok(Vec::new());
@@ -1342,9 +1148,12 @@ impl Overlay {
             if let Some(bytes) = self.cached_range((index, WHOLE), offset, len) {
                 return Ok(bytes);
             }
+            // The whole file at the version it was fetched at: sliced by its own length.
             let whole = self.whole(index)?;
-            let from = usize::try_from(offset).unwrap_or(usize::MAX);
-            let to = usize::try_from(end).unwrap_or(usize::MAX);
+            let have = whole.len() as u64;
+            let from = usize::try_from(offset.min(have)).unwrap_or(usize::MAX);
+            let to = usize::try_from(offset.saturating_add(u64::from(size)).min(have))
+                .unwrap_or(usize::MAX);
             return Ok(whole.get(from..to).unwrap_or_default().to_vec());
         }
         let mut out = Vec::with_capacity(len);
@@ -1360,13 +1169,131 @@ impl Overlay {
             } else if pack {
                 out.extend_from_slice(&self.pack_range(index, base + start, base + stop)?);
             } else {
-                let bytes = self.chunk(index, chunk, total)?;
+                let bytes = self.chunk(index, chunk)?;
                 let stop = (stop as usize).min(bytes.len());
                 out.extend_from_slice(bytes.get(start as usize..stop).ok_or(EIO)?);
             }
             at = base + CHUNK;
         }
         Ok(out)
+    }
+
+    /// Current stat (manifest or Mac re-list), its generation (0: manifest).
+    fn stat_of(&self, index: u32) -> Option<(Restat, u64)> {
+        let entry = self.manifest.entry(index)?;
+        let restated = self.restated.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(restated.get(&index).copied().unwrap_or((
+            Restat { size: entry.size, mtime_ns: entry.mtime_ns, mode: entry.mode },
+            0,
+        )))
+    }
+
+    fn generation_of(&self, index: u32) -> u64 {
+        self.stat_of(index).map_or(0, |(_, generation)| generation)
+    }
+
+    fn is_restated(&self, index: u32) -> bool {
+        self.restated.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&index)
+    }
+
+    /// Mac re-listing (hard case 7): new stat, old bytes dropped, inode queued.
+    /// False if unchanged.
+    fn restat(&self, index: u32, stat: Restat) -> bool {
+        {
+            let mut restated = self.restated.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.manifest.entry(index).is_none()
+                || restated.get(&index).map(|(old, _)| *old) == Some(stat)
+            {
+                return false;
+            }
+            let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+            restated.insert(index, (stat, generation));
+            self.keep_restated(&restated);
+        }
+        self.checked_empty.lock().unwrap_or_else(PoisonError::into_inner).remove(&index);
+        // Every blob of the old version, whatever its part (whole, chunk, pack block).
+        let mut cache = self.cache_lock();
+        let keys: Vec<Key> = cache
+            .blobs
+            .keys()
+            .chain(cache.kept.keys())
+            .filter(|key| key.0 == index)
+            .copied()
+            .collect();
+        for key in keys {
+            cache.remove(key);
+            let _ = fs::remove_file(self.cache_path(key));
+        }
+        // One the index lost track of (a store mid-rename) goes too.
+        let _ = fs::remove_file(self.cache_path((index, WHOLE)));
+        drop(cache);
+        let path = self.manifest.path_of(index);
+        let ino = {
+            let mut inner = self.lock();
+            self.name_ino(&mut inner, &path)
+        };
+        self.to_invalidate.lock().unwrap_or_else(PoisonError::into_inner).push(ino);
+        true
+    }
+
+    /// Saves re-listed stats to `cache/restated` for restarts.
+    fn keep_restated(&self, restated: &HashMap<u32, (Restat, u64)>) {
+        let mut text = String::new();
+        for (entry, (stat, _)) in restated {
+            text.push_str(&format!("{entry} {} {} {}\n", stat.size, stat.mtime_ns, stat.mode));
+        }
+        let temp = self.scratch_path();
+        if fs::write(&temp, text).is_err()
+            || fs::rename(&temp, self.cache.join(RESTATED_FILE)).is_err()
+        {
+            let _ = fs::remove_file(&temp);
+        }
+    }
+
+    /// Re-listed inodes since last call, for kernel invalidation.
+    pub fn take_restated(&self) -> Vec<u64> {
+        std::mem::take(&mut *self.to_invalidate.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Fetches an unfetched lower file's first bytes at `open`, so a Mac change re-lists
+    /// before `fstat`; true if so. Cached files are the base.
+    pub fn open_lower(&self, ino: u64) -> bool {
+        if !self.fetch.cache() {
+            return false;
+        }
+        let Ok(path) = self.path_of(ino) else { return false };
+        let Some(Node::Lower(index)) = self.node(&path) else { return false };
+        if self.manifest.entry(index).map(|entry| entry.kind) != Some(Kind::File)
+            || self.manifest.kept(index).is_some()
+        {
+            return false;
+        }
+        let Some((stat, generation)) = self.stat_of(index) else { return false };
+        if stat.size == 0 {
+            // No bytes to cache: one ask, remembered, says whether it is still empty.
+            if self.checked_empty.lock().unwrap_or_else(PoisonError::into_inner).contains(&index) {
+                return false;
+            }
+            match self.fetch.read_fresh(index, 0, 0) {
+                Ok(Fetched::Restated(stat, _)) => return self.restat(index, stat),
+                Ok(Fetched::Same(_)) => {
+                    self.checked_empty.lock().unwrap_or_else(PoisonError::into_inner).insert(index);
+                }
+                Err(_) => {}
+            }
+            return false;
+        }
+        let key = if stat.size <= CHUNK { (index, WHOLE) } else { (index, 0) };
+        if self.cache_lock().has(key) || self.cache_path(key).exists() || self.in_content(key) {
+            return false;
+        }
+        let _ = self.read_lower(index, 0, 1);
+        self.generation_of(index) != generation
+    }
+
+    /// `key`'s cached bytes when they are the `len` its file's version now has.
+    fn cached_of(&self, key: Key, len: u64) -> Option<Vec<u8>> {
+        self.cached(key).filter(|bytes| bytes.len() as u64 == len)
     }
 
     fn cache_path(&self, (index, part): Key) -> PathBuf {
@@ -1390,7 +1317,7 @@ impl Overlay {
         Some(bytes)
     }
 
-    /// `len` bytes at `offset` of cached `key`, read off the disk without the rest of it.
+    /// `len` at `offset` of cached `key` only.
     fn cached_range(&self, key: Key, offset: u64, len: usize) -> Option<Vec<u8>> {
         if !self.fetch.cache() {
             return None;
@@ -1410,10 +1337,12 @@ impl Overlay {
     /// What the listing says of `key`'s blob: the content store's name for it.
     fn content_name(&self, (index, part): Key) -> Option<content::Name> {
         let entry = self.manifest.entry(index)?;
+        // A re-listed file is named by its stat now, not the listing's.
+        let (stat, _) = self.stat_of(index)?;
         (entry.kind == Kind::File).then(|| content::Name {
             path: self.manifest.path_of(index),
-            size: entry.size,
-            mtime_ns: entry.mtime_ns,
+            size: stat.size,
+            mtime_ns: stat.mtime_ns,
             part,
         })
     }
@@ -1425,17 +1354,16 @@ impl Overlay {
             || self.content_name(key).is_some_and(|name| content.has(&name))
     }
 
-    /// The hash the listing gives a whole file's bytes (RFD 0065, piece 6): with it the store
-    /// answers by content, whatever the path or mtime.
+    /// Listed whole-file hash (RFD 0065 piece 6), for content lookup.
     fn listed_hash(&self, (index, part): Key) -> Option<[u8; 32]> {
-        if part != WHOLE {
+        // A re-listed file's bytes are no longer the ones the listing hashed.
+        if part != WHOLE || self.is_restated(index) {
             return None;
         }
         self.manifest.hash(index).copied()
     }
 
-    /// `key`'s bytes from the content store (an earlier listing, or a blob the cap let go),
-    /// put back in the cache; a hit, never a fetch.
+    /// `key` from the content store, re-cached; never fetches.
     fn content_read(&self, key: Key) -> Option<Vec<u8>> {
         let content = self.content.as_ref()?;
         let listed = self
@@ -1455,7 +1383,8 @@ impl Overlay {
         Some(bytes)
     }
 
-    fn store(&self, key: Key, bytes: &[u8]) {
+    /// Caches `bytes` unless re-listed since `generation`.
+    fn store(&self, key: Key, bytes: &[u8], generation: u64) {
         if !self.fetch.cache() {
             return;
         }
@@ -1464,7 +1393,7 @@ impl Overlay {
             return;
         }
         let temp = self.scratch_path();
-        // The content store keeps the bytes once, by hash; the cache's file is a hard link to it.
+        // Cache file: hard link to the store's copy.
         let linked = self
             .content
             .as_ref()
@@ -1476,16 +1405,24 @@ impl Overlay {
             self.cache_failing.store(true, Ordering::Relaxed);
             return;
         }
-        self.admit(key, &temp, bytes.len() as u64);
+        self.admit_at(key, &temp, bytes.len() as u64, Some(generation));
         self.cache_failing.store(false, Ordering::Relaxed);
     }
 
     /// Lands scratch file `temp` (`size` bytes) as cached `key`, under the cap.
     fn admit(&self, key: Key, temp: &Path, size: u64) {
-        // Room first, then the blob lands and is counted, under one lock: the cache never holds
-        // more than its cap, and no eviction races a blob landing. A pinned file's blob is kept
-        // apart and makes no room.
+        self.admit_at(key, temp, size, None);
+    }
+
+    /// [`Overlay::admit`] unless re-listed since `generation` (checked under cache lock).
+    fn admit_at(&self, key: Key, temp: &Path, size: u64, generation: Option<u64>) {
+        // Room, landing, count under one lock: never over cap, no eviction race. Pins make no room.
         let mut index = self.cache_lock();
+        if generation.is_some_and(|generation| self.generation_of(key.0) != generation) {
+            drop(index);
+            let _ = fs::remove_file(temp);
+            return;
+        }
         let pinned = index.pinned.contains(&key.0);
         if !pinned && size > self.cache_max {
             // Never fits: it is served, not kept.
@@ -1523,21 +1460,25 @@ impl Overlay {
         self.remote_bytes.fetch_add(bytes, Ordering::Relaxed);
     }
 
-    /// A small file's bytes: from the cache, else fetched with the other uncached small files
-    /// [`read_ahead`] picks for it, in one batch (readahead).
+    /// Small file: cached, else batch-fetched with [`read_ahead`]'s picks.
     fn whole(&self, index: u32) -> Result<Vec<u8>, i32> {
         let key = (index, WHOLE);
-        if let Some(bytes) = self.cached(key) {
+        let (stat, _) = self.stat_of(index).ok_or(ENOENT)?;
+        if let Some(bytes) = self.cached_of(key, stat.size) {
             return Ok(bytes);
         }
         let mut claim = self.claim(key);
-        if let Some(bytes) = self.cached(key) {
+        let (stat, generation) = self.stat_of(index).ok_or(ENOENT)?;
+        if let Some(bytes) = self.cached_of(key, stat.size) {
             return Ok(bytes);
         }
-        let mut batch = vec![index];
-        // A source with no cache answers one file at a time: read ahead would be thrown away. With
-        // a replayed access list, the folder is read ahead only during a scan ([`replay`]).
-        // The replay check runs first: it counts the misses that detect a scan.
+        if stat.size > CHUNK {
+            // Re-listed bigger since the caller looked: read in chunks.
+            return Err(RETRY);
+        }
+        // Each file asked, with its size and generation when asked.
+        let mut batch = vec![(index, stat.size, generation)];
+        // No cache: no read ahead. Replay: only in a scan ([`replay`]); checked first, counting misses.
         if self.fetch.cache()
             && self.replay_read_ahead(index)
             && !self.cache_failing.load(Ordering::Relaxed)
@@ -1558,26 +1499,42 @@ impl Overlay {
                 if inflight.contains(&(other, WHOLE)) || self.upper.stat(&path).is_ok() {
                     continue;
                 }
+                // Read ahead by its stat now: one re-listed big is left to its own read.
+                let Some((stat, generation)) = self.stat_of(other) else { continue };
+                if stat.size > CHUNK {
+                    continue;
+                }
                 inflight.insert((other, WHOLE));
                 claim.keys.push((other, WHOLE));
-                batch.push(other);
+                batch.push((other, stat.size, generation));
             }
         }
-        let answers = self.fetch.batch(&batch);
+        let entries: Vec<u32> = batch.iter().map(|(other, _, _)| *other).collect();
+        let answers = self.fetch.batch_fresh(&entries);
         let mut mine = Err(EIO);
-        for (other, answer) in batch.iter().zip(answers) {
-            let expected = self.manifest.entry(*other).map_or(0, |entry| entry.size);
+        for ((other, expected, generation), answer) in batch.into_iter().zip(answers) {
             let answer = match answer {
-                Ok(bytes) if bytes.len() as u64 == expected => Ok(bytes),
-                Ok(_) => Err(EIO),
-                Err(error) if *other == index => Err(self.fetch_failed(index, error)),
+                Err(error) if other == index => Err(self.fetch_failed(index, error)),
                 Err(error) => Err(error.errno()),
+                Ok(Fetched::Same(bytes)) if bytes.len() as u64 == expected => {
+                    self.count(expected);
+                    self.store((other, WHOLE), &bytes, generation);
+                    Ok(bytes)
+                }
+                Ok(Fetched::Same(_)) => Err(EIO),
+                Ok(Fetched::Restated(stat, bytes)) => {
+                    self.restat(other, stat);
+                    if stat.size <= CHUNK && bytes.len() as u64 == stat.size {
+                        self.count(stat.size);
+                        self.store((other, WHOLE), &bytes, self.generation_of(other));
+                        Ok(bytes)
+                    } else {
+                        // Now a big file, or its bytes did not fit the answer: asked again.
+                        Err(RETRY)
+                    }
+                }
             };
-            if let Ok(bytes) = &answer {
-                self.count(bytes.len() as u64);
-                self.store((*other, WHOLE), bytes);
-            }
-            if *other == index {
+            if other == index {
                 mine = answer;
             }
         }
@@ -1585,11 +1542,8 @@ impl Overlay {
         mine
     }
 
-    /// Bytes `from..to` of git pack `index` (inside one chunk), by [`PACK_BLOCK`]: git reads a
-    /// pack at random (an object's header, a delta chain's bases), a few KiB per object across
-    /// the whole file, so a 4 MiB chunk per touch fetched the whole pack for a few objects. Each
-    /// block is cached as part [`PACK_BLOCKS`] + its number; a chunk already cached (a pin's)
-    /// answers first.
+    /// Pack `index` bytes `from..to` by [`PACK_BLOCK`]: git reads packs at random, so 4 MiB
+    /// chunks fetched whole packs. Block = part [`PACK_BLOCKS`] + n; a cached chunk wins.
     fn pack_range(&self, index: u32, from: u64, to: u64) -> Result<Vec<u8>, i32> {
         let total = self.manifest.entry(index).map_or(0, |entry| entry.size);
         let mut out = Vec::with_capacity((to - from) as usize);
@@ -1609,6 +1563,7 @@ impl Overlay {
                     Some(bytes) => bytes,
                     None => {
                         let size = PACK_BLOCK.min(total.saturating_sub(base));
+                        let generation = self.generation_of(index);
                         let bytes = self
                             .fetch
                             .read(index, base, u32::try_from(size).map_err(|_| EIO)?)
@@ -1617,7 +1572,7 @@ impl Overlay {
                             return Err(EIO);
                         }
                         self.count(size);
-                        self.store(key, &bytes);
+                        self.store(key, &bytes, generation);
                         bytes
                     }
                 };
@@ -1629,35 +1584,50 @@ impl Overlay {
         Ok(out)
     }
 
-    /// Chunk `chunk` of big file `index` (`total` bytes): from the cache, else fetched.
-    fn chunk(&self, index: u32, chunk: u32, total: u64) -> Result<Vec<u8>, i32> {
+    /// Big-file chunk, cached or fetched; [`RETRY`] if the Mac re-listed it.
+    fn chunk(&self, index: u32, chunk: u32) -> Result<Vec<u8>, i32> {
         let key = (index, chunk);
-        if let Some(bytes) = self.cached(key) {
+        let start = u64::from(chunk) * CHUNK;
+        let (stat, _) = self.stat_of(index).ok_or(ENOENT)?;
+        if let Some(bytes) = self.cached_of(key, CHUNK.min(stat.size.saturating_sub(start))) {
             return Ok(bytes);
         }
         let _claim = self.claim(key);
-        if let Some(bytes) = self.cached(key) {
+        let (stat, generation) = self.stat_of(index).ok_or(ENOENT)?;
+        let len = CHUNK.min(stat.size.saturating_sub(start));
+        if let Some(bytes) = self.cached_of(key, len) {
             return Ok(bytes);
         }
-        let start = u64::from(chunk) * CHUNK;
-        let len = CHUNK.min(total.saturating_sub(start));
-        let bytes = self
+        match self
             .fetch
-            .read(index, start, u32::try_from(len).map_err(|_| EIO)?)
-            .map_err(|error| self.fetch_failed(index, error))?;
-        if bytes.len() as u64 != len {
-            return Err(EIO);
+            .read_fresh(index, start, u32::try_from(len).map_err(|_| EIO)?)
+            .map_err(|error| self.fetch_failed(index, error))?
+        {
+            Fetched::Same(bytes) if bytes.len() as u64 == len => {
+                self.count(len);
+                self.store(key, &bytes, generation);
+                Ok(bytes)
+            }
+            Fetched::Same(_) => Err(EIO),
+            Fetched::Restated(stat, bytes) => {
+                let new = self.restat(index, stat);
+                // This chunk at the new version, when the answer carried all of it.
+                let whole = stat.size > CHUNK
+                    && bytes.len() as u64 == CHUNK.min(stat.size.saturating_sub(start));
+                if whole {
+                    self.count(bytes.len() as u64);
+                    self.store(key, &bytes, self.generation_of(index));
+                }
+                // Already at this version: the chunk is the answer.
+                if whole && !new && len == bytes.len() as u64 { Ok(bytes) } else { Err(RETRY) }
+            }
         }
-        self.count(len);
-        self.store(key, &bytes);
-        Ok(bytes)
     }
 
     // MARK: Writes
 
-    /// Runs `make` in upper folder `dir`, lifting the owner's write and search bits for it when
-    /// the folder's own mode lacks them (a lower folder made read only, copied up: the kernel
-    /// already allowed the change, and the machine's user must still be able to land it).
+    /// Runs `make` in upper `dir`, adding owner w/x bits if lacking (a read-only lower folder
+    /// copied up: the kernel allowed it).
     fn in_folder<T>(&self, dir: &str, make: impl Fn() -> Result<T, i32>) -> Result<T, i32> {
         match make() {
             Err(libc::EACCES) => {}
@@ -1670,8 +1640,7 @@ impl Overlay {
         made
     }
 
-    /// Makes `path` (a folder) in the upper layer, and every folder above it, with the lower
-    /// folders' modes and times.
+    /// Upper `path` and its parents, with lower modes and times.
     fn upper_folder(&self, path: &str) -> Result<(), i32> {
         if path.is_empty() {
             return Ok(());
@@ -1703,14 +1672,13 @@ impl Overlay {
         path.rfind('/').map_or("", |cut| path.get(..cut).unwrap_or_default())
     }
 
-    /// Copies lower `path` (entry `index`) into the upper layer, unless it is there already.
+    /// Copies lower `path` up if not there yet.
     fn copy_up(&self, path: &str, index: u32) -> Result<(), i32> {
         self.refuse_kept(index)?;
         self.copy_up_keeping(path, index, true)
     }
 
-    /// Copies `path` up; with `bytes` false a file lands empty, never fetched: an open that
-    /// truncates throws the old bytes away, so it must not fail because the Mac changed them.
+    /// `bytes` false lands it empty: a truncating open can't fail on Mac changes.
     fn copy_up_keeping(&self, path: &str, index: u32, bytes: bool) -> Result<(), i32> {
         let _claim = self.claim((index, COPY_UP));
         if self.upper.stat(path).is_ok() {
@@ -1730,41 +1698,48 @@ impl Overlay {
             }
             Kind::File => {}
         }
-        let temp = self.scratch_path();
-        // A fill that fails half way (a full disk, a fetch that failed) must not leave its
-        // scratch file behind holding the space until the next mount.
-        let landed = self.fill_scratch(&temp, index, &entry, bytes).and_then(|()| {
-            let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(entry.mode));
-            self.in_folder(parent, || self.upper.adopt(&temp, path))
-        });
-        if landed.is_err() {
-            let _ = fs::remove_file(&temp);
+        let mut retries = 0;
+        loop {
+            let temp = self.scratch_path();
+            // A failed fill (full disk, fetch) must not leave its scratch file.
+            let landed = self.fill_scratch(&temp, index, bytes).and_then(|mode| {
+                let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(mode));
+                self.in_folder(parent, || self.upper.adopt(&temp, path))
+            });
+            if landed.is_err() {
+                let _ = fs::remove_file(&temp);
+            }
+            match landed {
+                // Re-listed under the copy: again at the new version.
+                Err(RETRY) if retries < RETRIES => retries += 1,
+                Err(RETRY) => return Err(EIO),
+                done => return done,
+            }
         }
-        landed
     }
 
-    /// Writes the lower file `entry` (its bytes when `bytes`) into the new scratch file `temp`.
-    fn fill_scratch(
-        &self,
-        temp: &Path,
-        index: u32,
-        entry: &crate::manifest::Entry,
-        bytes: bool,
-    ) -> Result<(), i32> {
+    /// Fills `temp` with `index` now (bytes if `bytes`), mtime too; mode, or [`RETRY`] if
+    /// re-listed.
+    fn fill_scratch(&self, temp: &Path, index: u32, bytes: bool) -> Result<u32, i32> {
+        let (stat, generation) = self.stat_of(index).ok_or(ENOENT)?;
         let mut file = fs::File::create(temp).map_err(|error| io_errno(&error))?;
-        if bytes && entry.size <= CHUNK {
+        if bytes && stat.size <= CHUNK {
             file.write_all(&self.whole(index)?).map_err(|error| io_errno(&error))?;
         } else if bytes {
-            let chunks = entry.size.div_ceil(CHUNK);
+            let chunks = stat.size.div_ceil(CHUNK);
             for chunk in 0..chunks {
                 let chunk = u32::try_from(chunk).map_err(|_| EIO)?;
-                let bytes = self.chunk(index, chunk, entry.size)?;
+                let bytes = self.chunk(index, chunk)?;
                 file.write_all(&bytes).map_err(|error| io_errno(&error))?;
             }
         }
-        let at = SetTime::At(entry.mtime_ns);
+        if self.generation_of(index) != generation {
+            // Fetched at the new version: its stat goes with it.
+            return Err(RETRY);
+        }
+        let at = SetTime::At(stat.mtime_ns);
         let _ = fd_utimes(&file, Some(at), Some(at));
-        Ok(())
+        Ok(stat.mode)
     }
 
     /// Brings `path` into the upper layer when it is only in the lower one.
@@ -1775,9 +1750,11 @@ impl Overlay {
         }
     }
 
-    /// Opens `ino` with open(2) `flags`. A write open copies a lower file up first; the handle
-    /// then reads and writes the upper file's own descriptor.
+    /// Opens `ino`; a write copies up first, then uses the upper descriptor.
     pub fn open_handle(&self, ino: u64, flags: i32) -> Result<u64, i32> {
+        let write = flags & libc::O_ACCMODE != libc::O_RDONLY || flags & libc::O_TRUNC != 0;
+        // Admit before resolving: a winning directory swap may retire the inode.
+        let _mutation = write.then(|| self.mutation.enter()).transpose()?;
         if let Some(index) = self.retired_index(ino) {
             if flags & libc::O_ACCMODE != libc::O_RDONLY {
                 return Err(EISDIR);
@@ -1789,7 +1766,6 @@ impl Overlay {
         if let Some(Node::Lower(index)) = self.node(&path) {
             self.refuse_kept(index)?;
         }
-        let write = flags & libc::O_ACCMODE != libc::O_RDONLY || flags & libc::O_TRUNC != 0;
         if write {
             match self.node(&path).ok_or(ENOENT)? {
                 Node::Lower(index) if flags & libc::O_TRUNC != 0 => {
@@ -1807,8 +1783,7 @@ impl Overlay {
                 }
                 (Some(Arc::new(file)), None)
             }
-            // An open folder keeps its attributes after it is deleted or renamed over (the
-            // descriptor's fstat); one this daemon may not open still lists by its path.
+            // fstat keeps a deleted folder's attributes; unopenable ones list by path.
             Node::Upper(stat) if stat.is_dir() => {
                 let opened = self.upper.open_file(&path, libc::O_RDONLY | libc::O_DIRECTORY, 0);
                 (opened.ok().map(Arc::new), None)
@@ -1829,6 +1804,57 @@ impl Overlay {
         self.handles().get(&handle).and_then(|handle| handle.file.clone())
     }
 
+    /// Seals changes (`EROFS`); true once admitted mutations drain within `timeout`, safe to
+    /// unmount. On timeout stays sealed: keep mount, retry. Reads work.
+    #[must_use]
+    pub fn seal(&self, timeout: Duration) -> bool {
+        self.mutation.seal(timeout)
+    }
+
+    /// How many entries each of the overlay's growing tables holds, for a test that runs it for
+    /// a long time and checks that deleted files leave nothing behind.
+    #[doc(hidden)]
+    pub fn retained(&self) -> Retained {
+        let inner = self.lock();
+        Retained {
+            names: inner.inos.len(),
+            paths: inner.paths.len(),
+            disk_numbers: inner.by_upper.len(),
+            dead: inner.dead.len(),
+            whiteouts: inner.whiteouts.len(),
+            handles: self.handles().len(),
+            to_invalidate: self.to_invalidate.lock().unwrap_or_else(PoisonError::into_inner).len(),
+        }
+    }
+
+    /// What the tables say about `ino` and `path`, for a test that finds them disagreeing.
+    #[doc(hidden)]
+    pub fn explain(&self, ino: u64, path: &str) -> String {
+        let inner = self.lock();
+        let disk: Vec<_> = inner.by_upper.iter().filter(|(_, at)| **at == ino).collect();
+        format!(
+            "paths[ino]={:?} inos[path]={:?} dead={} disk={disk:?} head_len={}",
+            inner.paths.get(&ino),
+            inner.inos.get(path),
+            inner.dead.contains(&ino),
+            self.manifest.head_len()
+        )
+    }
+
+    /// Whether [`Overlay::seal`] was called.
+    #[must_use]
+    pub fn is_sealed(&self) -> bool {
+        self.mutation.is_sealed()
+    }
+
+    #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn pause_next_mutation(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        self.mutation.pause_next()
+    }
+
     /// Ends open handle `handle`.
     pub fn release(&self, handle: u64) {
         self.handles().remove(&handle);
@@ -1845,8 +1871,7 @@ impl Overlay {
         if let Some(file) = self.handle_file(handle) {
             return read_at(&file, offset, size);
         }
-        // A lower file read only: its current bytes (an upper copy once another open wrote it),
-        // else, its name gone, the bytes it was opened on.
+        // Current bytes, else (name gone) the ones opened on.
         if self.named(ino).is_some() {
             return self.read(ino, offset, size);
         }
@@ -1865,18 +1890,24 @@ impl Overlay {
         offset: u64,
         data: &[u8],
     ) -> Result<u32, i32> {
+        let _mutation = self.mutation.enter()?;
         match self.handle_file(handle) {
             Some(file) => self.with_room(|| {
                 file.write_all_at(data, offset).map_err(|error| io_errno(&error))?;
                 u32::try_from(data.len()).map_err(|_| EINVAL)
             }),
             None if self.handles().contains_key(&handle) => Err(EBADF),
-            None => self.write(ino, offset, data),
+            None => self.write_inner(ino, offset, data),
         }
     }
 
     /// Writes `ino` by its path (no open handle), copying a lower file up first.
     pub fn write(&self, ino: u64, offset: u64, data: &[u8]) -> Result<u32, i32> {
+        let _mutation = self.mutation.enter()?;
+        self.write_inner(ino, offset, data)
+    }
+
+    fn write_inner(&self, ino: u64, offset: u64, data: &[u8]) -> Result<u32, i32> {
         self.with_room(|| {
             let path = self.path_of(ino)?;
             self.ensure_upper(&path)?;
@@ -1889,12 +1920,13 @@ impl Overlay {
     /// `fallocate(2)` through open handle `handle` (Linux).
     #[cfg(target_os = "linux")]
     pub fn fallocate(&self, handle: u64, offset: i64, length: i64, mode: i32) -> Result<(), i32> {
+        let _mutation = self.mutation.enter()?;
         let file = self.handle_file(handle).ok_or(EBADF)?;
         // SAFETY: the descriptor is open for the call.
         check(unsafe { libc::fallocate(file.as_raw_fd(), mode, offset, length) })
     }
 
-    /// Readies `child` (in folder `parent`) for a new path: nothing there, its folder in upper.
+    /// Readies `child`: empty, its folder in upper.
     fn make_room(&self, parent: &str, child: &str) -> Result<(), i32> {
         if self.node(child).is_some() {
             return Err(EEXIST);
@@ -1903,8 +1935,7 @@ impl Overlay {
         self.unhide(child)
     }
 
-    /// Gives a path just made the caller's owner and group (the group of a set-group-id folder
-    /// instead, whose new folders are set-group-id too) and its mode, as the kernel does on a disk.
+    /// New path gets caller's owner, group (a set-gid parent's, inherited), mode, as on disk.
     fn adopt_new(&self, parent: &str, child: &str, who: Who, mode: Option<u32>) -> Result<(), i32> {
         let parent_attr = self.node(parent).map(|node| self.attr(parent, &node));
         let set_gid = parent_attr.is_some_and(|attr| attr.mode & fmt::S_ISGID != 0);
@@ -1914,8 +1945,7 @@ impl Overlay {
         };
         let stat = self.upper.stat(child)?;
         if stat.uid != who.uid || stat.gid != gid {
-            // Refused for a caller other than this machine's user unless it runs as root: the
-            // only callers a non-root mount lets in are its own user's.
+            // Fails for others unless root; a non-root mount admits only its user.
             let _ = self.upper.chown(child, who.uid, gid);
         }
         if let Some(mut mode) = mode {
@@ -1927,12 +1957,10 @@ impl Overlay {
         Ok(())
     }
 
-    /// Makes file `name` in `parent` for `who` and opens it (read and write: the kernel enforces
-    /// the caller's own access mode on its descriptor).
-    /// The upper folder is made only when the first try finds it missing (one `stat` per folder
-    /// level saved on every create after the first in a folder); an upper path already there is
-    /// the disk's own `EEXIST`.
+    /// Creates `name` in `parent` for `who`, opened read-write (kernel enforces access mode).
+    /// Upper folder made only if the first try misses it; an existing path: disk's `EEXIST`.
     pub fn create(&self, parent: u64, name: &str, mode: u32, who: Who) -> Result<(Attr, u64), i32> {
+        let _mutation = self.mutation.enter()?;
         self.with_room(|| self.create_once(parent, name, mode, who))
     }
 
@@ -1956,8 +1984,7 @@ impl Overlay {
             }
             opened => opened?,
         };
-        // After the file is there: a failed create leaves a deleted lower path deleted, and no
-        // new upper file to show through it.
+        // Unhide last: a failure keeps the whiteout, no upper file.
         if let Err(error) = self.unhide(&child) {
             drop(file);
             let _ = self.in_folder(&parent, || self.upper.unlink(&child));
@@ -1971,6 +1998,7 @@ impl Overlay {
     }
 
     pub fn mkdir(&self, parent: u64, name: &str, mode: u32, who: Who) -> Result<Attr, i32> {
+        let _mutation = self.mutation.enter()?;
         let (parent, child) = self.child(parent, name)?;
         self.make_room(&parent, &child)?;
         self.with_room(|| self.in_folder(&parent, || self.upper.mkdir(&child, 0o700)))?;
@@ -1978,7 +2006,7 @@ impl Overlay {
         self.lookup_path(&child)
     }
 
-    /// A fifo, socket, device node or empty file (`mode` carries the type), as mknod(2).
+    /// mknod(2); `mode` carries the type.
     pub fn mknod(
         &self,
         parent: u64,
@@ -1987,6 +2015,7 @@ impl Overlay {
         rdev: u64,
         who: Who,
     ) -> Result<Attr, i32> {
+        let _mutation = self.mutation.enter()?;
         let (parent, child) = self.child(parent, name)?;
         self.make_room(&parent, &child)?;
         let format = mode & fmt::S_IFMT;
@@ -2010,6 +2039,7 @@ impl Overlay {
     }
 
     pub fn symlink(&self, parent: u64, name: &str, target: &Path, who: Who) -> Result<Attr, i32> {
+        let _mutation = self.mutation.enter()?;
         let (parent, child) = self.child(parent, name)?;
         self.make_room(&parent, &child)?;
         let target = target.as_os_str().as_encoded_bytes();
@@ -2020,6 +2050,7 @@ impl Overlay {
 
     /// A new name `new_name` in `new_parent` for file `ino` (a hard link).
     pub fn link(&self, ino: u64, new_parent: u64, new_name: &str) -> Result<Attr, i32> {
+        let _mutation = self.mutation.enter()?;
         let from = self.path_of(ino)?;
         let node = self.node(&from).ok_or(ENOENT)?;
         if Self::kind(&node, &self.manifest) == Type::Dir {
@@ -2030,7 +2061,7 @@ impl Overlay {
             return Err(EEXIST);
         }
         self.ensure_upper(&from)?;
-        // The copy-up keeps the file's number for its upper inode before the second name.
+        // Copy up (keeps number), then link.
         let _ = self.lookup_path(&from)?;
         self.make_room(&to_parent, &to)?;
         self.in_folder(&to_parent, || self.upper.link(&from, &to))?;
@@ -2047,18 +2078,36 @@ impl Overlay {
         if self.lower(path).is_some() { self.set_whiteout(path, true) } else { Ok(()) }
     }
 
-    /// Removes the upper path at `path` (a file, link or node; `dir` for a folder) and forgets
-    /// its name; a lower path there is whited out.
+    /// Removes upper `path` (`dir`: folder), forgets it; whites out lower.
     fn remove(&self, path: &str, node: &Node, dir: bool) -> Result<(), i32> {
         let ino = self.ino_of(path, node);
         let parent = Self::parent_of(path);
         if let Node::Upper(stat) = node {
+            // The numbers lock stays held from the delete to the forgetting: the disk gives a
+            // freed inode number to the next new file at once, and a thread numbering that file
+            // between the two would take the deleted file's number.
+            let mut inner = self.lock();
+            // What is there now, not what the caller saw: another thread may have replaced it.
+            let (ino, stat) = match self.upper.stat(path) {
+                Ok(now) => {
+                    let found = Self::number_now(&inner, path, (now.dev, now.ino));
+                    (found.unwrap_or(ino), now)
+                }
+                Err(_) => (ino, *stat),
+            };
             if dir {
                 self.in_folder(parent, || self.upper.rmdir(path))?;
             } else {
                 self.in_folder(parent, || self.upper.unlink(path))?;
             }
-            self.forget_name(path, ino, Some((stat.dev, stat.ino)), dir || stat.nlink <= 1);
+            self.forget_in(
+                &mut inner,
+                path,
+                ino,
+                Some((stat.dev, stat.ino)),
+                dir || stat.nlink <= 1,
+            );
+            drop(inner);
         } else {
             self.forget_name(path, ino, None, true);
         }
@@ -2066,9 +2115,9 @@ impl Overlay {
     }
 
     pub fn unlink(&self, parent: u64, name: &str) -> Result<(), i32> {
+        let _mutation = self.mutation.enter()?;
         let (_, child) = self.child(parent, name)?;
-        // The upper path first: the manifest is asked only when the disk has nothing there, and
-        // the disk's refusal (EPERM in a sticky folder and the rest) is the answer as it said it.
+        // Disk first; manifest only on ENOENT. Disk refusals (sticky EPERM) pass as-is.
         let node = match self.upper.stat(&child) {
             Ok(stat) => Node::Upper(stat),
             Err(ENOENT) => Node::Lower(self.lower(&child).ok_or(ENOENT)?),
@@ -2081,9 +2130,10 @@ impl Overlay {
     }
 
     pub fn rmdir(&self, parent: u64, name: &str) -> Result<(), i32> {
+        let _mutation = self.mutation.enter()?;
         let (_, child) = self.child(parent, name)?;
         if self.lower(&child).is_none() {
-            // Only in the upper layer: one rmdir, the disk checks that it is a folder and empty.
+            // Upper only: rmdir; disk checks empty.
             let stat = self.upper.stat(&child)?;
             if !stat.is_dir() {
                 return Err(ENOTDIR);
@@ -2100,147 +2150,15 @@ impl Overlay {
         self.remove(&child, &node, true)
     }
 
-    /// rename(2), with `RENAME_NOREPLACE` or `RENAME_EXCHANGE` in `flags`.
-    pub fn rename(
-        &self,
-        parent: u64,
-        name: &str,
-        new_parent: u64,
-        new_name: &str,
-        flags: u32,
-    ) -> Result<(), i32> {
-        let (_, from) = self.child(parent, name)?;
-        let (to_parent, to) = self.child(new_parent, new_name)?;
-        let exchange = flags & RENAME_EXCHANGE != 0;
-        let noreplace = flags & RENAME_NOREPLACE != 0;
-        if flags & !(RENAME_EXCHANGE | RENAME_NOREPLACE) != 0 || (exchange && noreplace) {
-            return Err(EINVAL);
-        }
-        let node = self.node(&from).ok_or(ENOENT)?;
-        let target = self.node(&to);
-        if exchange && target.is_none() {
-            return Err(ENOENT);
-        }
-        if noreplace && target.is_some() {
-            return Err(EEXIST);
-        }
-        if from == to {
-            return Ok(());
-        }
-        // A folder can never move below itself.
-        if to.starts_with(&format!("{from}/")) || (exchange && from.starts_with(&format!("{to}/")))
-        {
-            return Err(EINVAL);
-        }
-        let is_dir = Self::kind(&node, &self.manifest) == Type::Dir;
-        // A lower folder would need every path below it moved: refused, so tools copy instead.
-        if is_dir && self.lower(&from).is_some() {
-            return Err(EXDEV);
-        }
-        if exchange {
-            return self.exchange(&from, &to, &to_parent, node, target);
-        }
-        let mut replaced = None;
-        if let Some(target) = target {
-            let target_dir = Self::kind(&target, &self.manifest) == Type::Dir;
-            match (is_dir, target_dir) {
-                (false, true) => return Err(EISDIR),
-                (true, false) => return Err(ENOTDIR),
-                (true, true) => {
-                    if !self.readdir(self.ino_of(&to, &target))?.is_empty() {
-                        return Err(ENOTEMPTY);
-                    }
-                    if self.lower(&to).is_some() {
-                        return Err(EXDEV);
-                    }
-                }
-                (false, false) => {}
-            }
-            // Two names of one file: rename does nothing.
-            if let (Node::Upper(a), Node::Upper(b)) = (&node, &target)
-                && (a.dev, a.ino) == (b.dev, b.ino)
-            {
-                return Ok(());
-            }
-            replaced = Some((self.ino_of(&to, &target), target));
-        }
-        self.ensure_upper(&from)?;
-        let moved_node = self.node(&from).ok_or(ENOENT)?;
-        let moved = self.ino_of(&from, &moved_node);
-        self.upper_folder(&to_parent)?;
-        let from_parent = Self::parent_of(&from).to_owned();
-        self.in_folder(&from_parent, || {
-            self.in_folder(&to_parent, || self.upper.rename(&from, &to, 0))
-        })?;
-        if let Some((ino, target)) = replaced {
-            let (key, last) = match &target {
-                Node::Upper(stat) => (Some((stat.dev, stat.ino)), stat.is_dir() || stat.nlink <= 1),
-                Node::Lower(_) => (None, true),
-            };
-            self.forget_name(&to, ino, key, last);
-        }
-        self.hide_lower(&from)?;
-        self.unhide(&to)?;
-        self.move_names(&from, &to, moved);
-        Ok(())
-    }
-
-    /// The moved path keeps its number under its new name, and so does everything below it.
-    fn move_names(&self, from: &str, to: &str, moved: u64) {
-        let mut inner = self.lock();
-        let prefix = format!("{from}/");
-        let below: Vec<(String, u64)> = inner
-            .inos
-            .iter()
-            .filter(|(path, _)| path.starts_with(&prefix))
-            .map(|(path, ino)| (path.clone(), *ino))
-            .collect();
-        inner.inos.remove(from);
-        inner.paths.insert(moved, to.to_owned());
-        inner.inos.insert(to.to_owned(), moved);
-        for (path, ino) in below {
-            let renamed = format!("{to}/{}", path.get(prefix.len()..).unwrap_or_default());
-            inner.inos.remove(&path);
-            inner.paths.insert(ino, renamed.clone());
-            inner.inos.insert(renamed, ino);
-        }
-    }
-
-    fn exchange(
-        &self,
-        from: &str,
-        to: &str,
-        to_parent: &str,
-        node: Node,
-        target: Option<Node>,
-    ) -> Result<(), i32> {
-        let target = target.ok_or(ENOENT)?;
-        if Self::kind(&target, &self.manifest) == Type::Dir && self.lower(to).is_some() {
-            return Err(EXDEV);
-        }
-        let a = self.ino_of(from, &node);
-        let b = self.ino_of(to, &target);
-        self.ensure_upper(from)?;
-        self.ensure_upper(to)?;
-        self.upper_folder(to_parent)?;
-        self.upper.rename(from, to, RENAME_EXCHANGE)?;
-        // Swap the two names' numbers (and everything below each).
-        let temp = format!("\0exchange\0{a}");
-        self.move_names(from, &temp, a);
-        self.move_names(to, from, b);
-        self.move_names(&temp, to, a);
-        Ok(())
-    }
-
-    /// setattr(2)-family changes to `ino`, through open handle `handle` when the kernel names one
-    /// (an `ftruncate` of a file deleted while open).
+    /// setattr(2) on `ino`, via `handle` if any (deleted-file `ftruncate`).
     pub fn setattr(&self, ino: u64, handle: Option<u64>, set: Set) -> Result<Attr, i32> {
+        let _mutation = (set != Set::default()).then(|| self.mutation.enter()).transpose()?;
         self.with_room(|| self.setattr_once(ino, handle, set))
     }
 
     fn setattr_once(&self, ino: u64, handle: Option<u64>, set: Set) -> Result<Attr, i32> {
         let by_handle = handle.and_then(|handle| self.handle_file(handle));
-        // A change through an open handle goes to the file it holds: no lookup, no open.
+        // Via handle: its file, no lookup.
         if let Some(file) = &by_handle
             && set != Set::default()
         {
@@ -2302,9 +2220,8 @@ impl Overlay {
         self.getattr(ino)
     }
 
-    /// [`Self::setattr`] through `file`, the upper file a handle of `ino` holds open: every field
-    /// of `set` on that descriptor, and its attributes from it (the path may name another file by
-    /// now, a save by rename, or none).
+    /// [`Self::setattr`] on `ino`'s open upper `file`, attrs from it: the path may since name
+    /// another file, or none.
     fn setattr_open(ino: u64, file: &fs::File, set: Set) -> Result<Attr, i32> {
         if let Some(size) = set.size {
             file.set_len(size).map_err(|error| io_errno(&error))?;
@@ -2354,6 +2271,12 @@ impl Overlay {
 #[path = "pin.rs"]
 pub mod pin;
 
+#[path = "overlay_names.rs"]
+mod names;
+
+#[path = "overlay_rename.rs"]
+mod rename;
+
 #[path = "overlay_swap.rs"]
 mod swap;
 
@@ -2368,14 +2291,32 @@ pub mod shared;
 
 #[path = "overlay_age.rs"]
 mod age;
+pub use age::age_unmounted;
 
 #[path = "overlay_bulk.rs"]
 pub mod bulk;
 
 #[path = "overlay_extend.rs"]
 mod extend;
+
+#[path = "overlay_fd.rs"]
+mod fd;
+#[cfg(target_os = "linux")]
+use fd::check;
+use fd::{fd_chmod, fd_chown, fd_utimes};
+
+#[path = "overlay_sync_status.rs"]
+mod sync;
 pub use extend::Extended;
 
 #[cfg(test)]
 #[path = "overlay_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "overlay_names_tests.rs"]
+mod names_tests;
+
+#[cfg(test)]
+#[path = "remanifest_tests.rs"]
+mod remanifest_tests;

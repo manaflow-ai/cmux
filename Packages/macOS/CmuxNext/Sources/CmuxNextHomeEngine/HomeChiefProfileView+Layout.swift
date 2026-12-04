@@ -154,6 +154,8 @@ extension HomeChiefProfileView {
         switch shownGate {
         case .paywall: onUpgrade()
         case .notSetUp, .noComputer: provision()
+        // No button: the plan is read again on its own (``followPlanRead(_:)``); a stray press moves nothing.
+        case .planUnreadable: break
         default: onMoveToCloud()
         }
     }

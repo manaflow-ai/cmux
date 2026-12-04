@@ -4,8 +4,32 @@ use super::Hub;
 use super::watches::{Watch, summary};
 use crate::rpc::{RpcError, method};
 use crate::server::wait::Until;
+use cmux_json::{JsonGet as _, JsonSet as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// Which text of a turn a watch's `match` is looked for in. A coordinator's "wake me on the
+/// helper's DONE reply" watch was spent four times in a day by an interim reply that only
+/// promised the marker, or by text in the turn before a tool call (2026-11-27): `reply` and
+/// `replyStart` keep it armed until the turn's final reply says it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MatchIn {
+    /// Any reply text of the turn, before or after its tool calls: what a match always was.
+    #[default]
+    Turn,
+    /// Only the turn's final reply: the text after its last tool call, thought or plan.
+    Reply,
+    /// The turn's final reply begins with the text (leading whitespace aside).
+    ReplyStart,
+}
+impl MatchIn {
+    pub fn is_turn(&self) -> bool {
+        *self == MatchIn::Turn
+    }
+}
+/// A watch's `match` and where it is looked for; `None` for a watch without a match.
+type Filter<'a> = Option<(&'a str, MatchIn)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +48,16 @@ pub struct Cursor {
     pub await_fresh: bool,
 }
 impl Cursor {
+    /// Whether the turn read so far satisfies the filter.
+    fn hit(&self, filter: Filter) -> bool {
+        match filter {
+            None => true,
+            Some((_, MatchIn::Turn | MatchIn::Reply)) => self.matched,
+            Some((pattern, MatchIn::ReplyStart)) => {
+                self.reply_open && self.reply.trim_start().starts_with(pattern)
+            }
+        }
+    }
     pub(super) fn text(&mut self, text: &str, pattern: Option<&str>) {
         if let Some(pattern) = pattern {
             let joined = format!("{}{text}", self.tail);
@@ -67,6 +101,10 @@ pub const WATCH_KINDS: &[&str] = &[
     "permission_reissued",
     "permission_decision",
     "turn_result",
+    "auto_resume_exhausted",
+    "auto_resume_settled",
+    "harness_sandbox_failed",
+    "remote_sandbox",
     "status",
 ];
 
@@ -85,11 +123,24 @@ pub fn remote_page(id: &str, after: u64, pattern: Option<&str>) -> Value {
 
 pub fn seed(hub: &Hub, key: &str, _pattern: Option<&str>) -> Cursor {
     let s = summary(hub, key);
-    let await_fresh = s["stale"] == true || s["status"] == "unreachable";
+    let await_fresh =
+        s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable");
     Cursor { initial: Some(s), await_fresh, ..Default::default() }
 }
+/// The state a watch wakes with when its session's turn failed. Before it, a watch with a
+/// `match` never woke for one: the turn had no reply to match, so its watcher waited on, told
+/// nothing. On one lane host on 2026-11-29, 49 of its 50 live watches had a `match` (a final
+/// report's first word), and two lanes' turns that failed on a refused model route woke none.
+/// A turn the hub retries by itself wakes only once its retries are over.
+pub(crate) const FAILED: &str = "failed";
+
+/// Whether a watch waits for a turn's end (`ready` or `done`), so a failed turn wakes it.
+fn ends_turns(until: &[String]) -> bool {
+    until.iter().any(|u| u == "ready" || u == "done")
+}
+
 fn selected(until: &[String], s: &Value) -> Option<&'static str> {
-    if s["stale"] == true || s["status"] == "unreachable" {
+    if s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable") {
         return None;
     }
     ["permission", "closed", "done", "ready"].into_iter().find(|state| {
@@ -99,7 +150,14 @@ fn selected(until: &[String], s: &Value) -> Option<&'static str> {
 /// Each candidate is journal-backed. Two turns ending between handler runs
 /// yield two entries; a later turn cannot hide an earlier permission/resolve.
 pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>, bool), RpcError> {
-    let s = summary(hub, key);
+    let mut s = summary(hub, key);
+    // A start's reply can beat the linked peer's inventory notification. The watch
+    // already holds the returned exact id: ask its journal before calling it closed.
+    let linked = hub.resolve_remote(key).map(|(peer, id, _)| (peer, id)).or_else(|| {
+        let (host, id) = key.split_once('/')?;
+        Some((hub.peer(host)?, id.to_owned()))
+    });
+    let filter: Filter = w.match_text.as_deref().map(|p| (p, w.match_in));
     let c = w
         .cursors
         .get_mut(key)
@@ -112,23 +170,54 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
     {
         let events: Vec<crate::store::EventRecord> = if let Ok(local) = hub.resolve(key) {
             hub.events(&local.id, c.seq, 256).map_err(|e| RpcError::internal(e.to_string()))?
-        } else if let Some((peer, id, _)) = hub.resolve_remote(key) {
-            let page = tokio::time::timeout(
+        } else if let Some((peer, id)) = linked {
+            let answer = tokio::time::timeout(
                 std::time::Duration::from_millis(250),
                 peer.request(method::MUX_EVENTS, remote_page(&id, c.seq, w.match_text.as_deref())),
             )
             .await
-            .map_err(|_| RpcError::internal("peer watch page timed out"))??;
-            end = page["lastSeq"].as_u64();
-            more = page["hasMore"] == true;
+            .map_err(|_| RpcError::internal("peer watch page timed out"))?;
+            let page = match answer {
+                Ok(page) => {
+                    s.set("missing", json!(false));
+                    page
+                }
+                Err(error)
+                    if error.code == RpcError::not_found("").code
+                        && s.get_bool("missing") == Some(true) =>
+                {
+                    json!({"events": []})
+                }
+                Err(error) => return Err(error),
+            };
+            end = page.get_u64("lastSeq");
+            more = page.get_bool("hasMore") == Some(true);
             let events: Vec<crate::store::EventRecord> =
-                serde_json::from_value(page["events"].clone())
+                serde_json::from_value(page.get("events").cloned().unwrap_or_default())
                     .map_err(|e| RpcError::internal(format!("watch events: {e}")))?;
             // The page holds only the kinds read below: the records it passed over (a prompt
             // and its images, tool output) are read all the same, so the cursor moves past
             // them and the next page never asks for them again.
             through = page.get("pageThrough").and_then(Value::as_u64);
             events
+        } else if let Some(row) = hub.mesh_book_row(key)
+            && let Some(mesh) = hub.mesh.get()
+            && hub.mesh_may_route(key)
+        {
+            let id = &row.receipt.mux_session_id;
+            let page = crate::server::mesh_relay::read::read(
+                mesh.as_ref(),
+                &row.peer,
+                id,
+                method::MUX_EVENTS,
+                &remote_page(id, c.seq, w.match_text.as_deref()),
+            )
+            .await?;
+            end = page.get_u64("lastSeq");
+            more = page.get_bool("hasMore") == Some(true);
+            through = page.get("pageThrough").and_then(Value::as_u64);
+            serde_json::from_value(page.get("events").cloned().unwrap_or_default())
+                .map_err(|e| RpcError::internal(format!("hub watch events: {e}")))?
         } else {
             Vec::new()
         };
@@ -139,7 +228,7 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                 continue;
             }
             if c.initial.as_ref().is_some_and(|i| e.seq > i["lastSeq"].as_u64().unwrap_or(0)) {
-                initial(&w.until, w.match_text.is_some(), key, c, &mut found);
+                initial(&w.until, filter, key, c, &mut found);
             }
             c.seq = e.seq;
             match (e.dir.as_str(), e.kind.as_str()) {
@@ -156,6 +245,12 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                     if !c.reply_open {
                         c.reply.clear();
                         c.reply_open = true;
+                        if !w.match_in.is_turn() {
+                            // A new reply segment: text before the tool call it follows is not
+                            // the final reply, so it no longer counts.
+                            c.matched = false;
+                            c.tail.clear();
+                        }
                     }
                     if let Some(omitted) = e.msg.pointer("/_meta/acpmux/omitted") {
                         c.stub_text(omitted, w.match_text.as_deref());
@@ -170,21 +265,71 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                     }
                 }
                 ("in", "tool_call" | "tool_call_update" | "agent_thought_chunk" | "plan") => {
-                    c.reply_open = false
+                    c.reply_open = false;
+                    if !w.match_in.is_turn() {
+                        // A turn that ends on this has no final reply text to match.
+                        c.matched = false;
+                        c.tail.clear();
+                    }
                 }
                 ("mux", "permission_request" | "permission_reissued")
                     if w.until.iter().any(|u| u == "permission") =>
                 {
-                    candidates
-                        .push(("permission", format!("permission:{}", e.msg["permissionId"])));
+                    candidates.push((
+                        "permission",
+                        format!("permission:{}", e.msg.get("permissionId").unwrap_or(&Value::Null)),
+                    ));
                 }
                 ("mux", "permission_decision") => {
-                    c.permission_wakes.remove(&format!("permission:{}", e.msg["permissionId"]));
+                    c.permission_wakes.remove(&format!(
+                        "permission:{}",
+                        e.msg.get("permissionId").unwrap_or(&Value::Null)
+                    ));
+                }
+                ("mux", "harness_sandbox_failed" | "remote_sandbox")
+                    if w.until.iter().any(|u| u == "blocked") =>
+                {
+                    if let Some(error) =
+                        e.msg.get("error").or_else(|| e.msg.get("refused")).and_then(Value::as_str)
+                    {
+                        c.reply = format!(
+                            "{error}\nCheck the chat's permission level on its machine; restart it with Full access only when authorized, or choose a folder and tools its sandbox permits."
+                        );
+                        candidates.push(("blocked", format!("sandbox:{}", e.seq)));
+                    }
                 }
                 ("mux", "turn_result") => {
-                    c.turn_mark = format!("turn:{}", e.msg["turnId"]);
-                    c.unread = e.msg.get("unread").unwrap_or(&s["unread"]) == &Value::Bool(true);
-                    let status = if e.msg["pendingPermissions"].as_u64().unwrap_or(0) > 0 {
+                    c.turn_mark = format!("turn:{}", e.msg.get("turnId").unwrap_or(&Value::Null));
+                    c.unread =
+                        e.msg.get("unread").or_else(|| s.get("unread")) == Some(&Value::Bool(true));
+                    let blocked = w.until.iter().any(|u| u == "blocked")
+                        && (e.msg.get_str("status") == Some("failed")
+                            || crate::session_liveness::blocked_reply(&c.reply).is_some());
+                    if blocked {
+                        if let Some(error) = e.msg.get_str("errorText") {
+                            c.reply = error.to_owned();
+                        }
+                        candidates.push(("blocked", c.turn_mark.clone()));
+                    }
+                    // A failed turn wakes a watch that waits for a turn's end, `match` or not
+                    // (`FAILED`), once nothing retries it: at once, or when its retries end.
+                    let error =
+                        (!blocked && e.msg.get_str("status") == Some("failed")).then(|| {
+                            e.msg
+                                .get_str("errorText")
+                                .or_else(|| e.msg.get_str("error"))
+                                .unwrap_or("")
+                        });
+                    let failed = error.is_some_and(|error| {
+                        c.reply =
+                            if error.is_empty() { "the turn failed" } else { error }.to_owned();
+                        ends_turns(&w.until)
+                            && crate::turn_errors::resume_cause(error, error).is_none()
+                    });
+                    if failed {
+                        candidates.push((FAILED, c.turn_mark.clone()));
+                    }
+                    let status = if e.msg.get_u64("pendingPermissions").unwrap_or(0) > 0 {
                         "waiting"
                     } else {
                         "ready"
@@ -193,29 +338,43 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                         selected(&w.until, &json!({"status": status, "unread": c.unread}))
                     {
                         // Permission wakes have their own journal identity.
-                        if state != "permission" {
+                        if state != "permission" && !blocked && !failed {
                             candidates.push((state, c.turn_mark.clone()));
                         }
                     }
                 }
-                ("mux", "status") if e.msg["status"] == "closed" => {
+                // The retries of a failed turn are over and it stays failed (`hub/auto_resume.rs`).
+                // A person's Stop ends them too: that is no failure to tell anyone of.
+                ("mux", "auto_resume_exhausted" | "auto_resume_settled")
+                    if ends_turns(&w.until) && e.msg.get_str("why") != Some("stopped") =>
+                {
+                    let attempts = e
+                        .msg
+                        .get_u64("attempts")
+                        .map_or(String::new(), |n| format!(" after {n} tries"));
+                    c.reply = format!("Its retries gave up{attempts}. Last error: {}", c.reply);
+                    let turn = e.msg.get("turnId").unwrap_or(&Value::Null);
+                    candidates.push((FAILED, format!("retries:{turn}")));
+                }
+                ("mux", "status") if e.msg.get_str("status") == Some("closed") => {
                     if let Some(state) = selected(&w.until, &json!({"status": "closed"})) {
                         candidates.push((state, "closed".into()));
                     }
                 }
                 ("mux", "status") if !c.turn_mark.is_empty() => {
-                    if let Some(state) =
-                        selected(&w.until, &json!({"status": e.msg["status"], "unread": c.unread}))
-                        && state != "permission"
+                    if let Some(state) = selected(
+                        &w.until,
+                        &json!({"status": e.msg.get("status"), "unread": c.unread}),
+                    ) && state != "permission"
                     {
                         candidates.push((state, c.turn_mark.clone()));
                     }
                 }
                 _ => {}
             }
-            emit(w.match_text.is_some(), key, &s, c, &mut candidates, &mut found);
+            emit(filter, key, &s, c, &mut candidates, &mut found);
         }
-        emit(w.match_text.is_some(), key, &s, c, &mut candidates, &mut found);
+        emit(filter, key, &s, c, &mut candidates, &mut found);
         // `pageThrough` never passes a record the page held back for its byte bound (the page
         // then ends on its own last record), so nothing the watch reads is skipped.
         if let Some(through) = through.filter(|t| *t > c.seq && end.is_none_or(|end| *t <= end)) {
@@ -231,32 +390,50 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
         c.initial = Some(s.clone());
         c.await_fresh = false;
     }
-    initial(&w.until, w.match_text.is_some(), key, c, &mut found);
-    if s["missing"] == true
+    initial(&w.until, filter, key, c, &mut found);
+    if s.get_bool("missing") == Some(true)
         && let Some(state) = selected(&w.until, &s)
     {
-        emit(w.match_text.is_some(), key, &s, c, &mut vec![(state, "closed".into())], &mut found);
+        emit(filter, key, &s, c, &mut vec![(state, "closed".into())], &mut found);
     }
     Ok((found, false))
 }
-fn initial(until: &[String], filtered: bool, key: &str, c: &mut Cursor, found: &mut Vec<String>) {
+fn initial(until: &[String], filter: Filter, key: &str, c: &mut Cursor, found: &mut Vec<String>) {
     if let Some(s) = c.initial.take()
         && let Some(state) = selected(until, &s)
     {
+        // A match watch looks for its text in turns that end after it was armed: the turn that
+        // had already ended (the journal read from its start) is no news. Without this a watch
+        // armed on a helper whose last reply held the text fired at once and was spent.
+        // It stays no news: that turn is spent, so a later status record that names it again
+        // (the agent hibernating to idle, or resuming to ready) does not wake the watch either.
+        // Without this, a one-shot `match` watch armed on a ready helper whose last reply held
+        // the text fired minutes later, at the helper's hibernation, on that old turn.
+        if filter.is_some() && matches!(state, "ready" | "done") {
+            c.last_resolve = if c.turn_mark.is_empty() {
+                let turn = s.pointer("/lastTurn/turnId").unwrap_or(&Value::Null);
+                format!("turn:{turn}")
+            } else {
+                c.turn_mark.clone()
+            };
+            return;
+        }
         let mark = if state == "closed" {
             "closed".into()
-        } else if matches!(state, "ready" | "done") && !s["lastTurn"]["turnId"].is_null() {
-            format!("turn:{}", s["lastTurn"]["turnId"])
+        } else if matches!(state, "ready" | "done")
+            && s.pointer("/lastTurn/turnId").is_some_and(|t| !t.is_null())
+        {
+            format!("turn:{}", s.pointer("/lastTurn/turnId").unwrap_or(&Value::Null))
         } else if !c.last_candidate.is_empty() {
             c.last_candidate.clone()
         } else {
             format!("initial:{}", c.seq)
         };
-        emit(filtered, key, &s, c, &mut vec![(state, mark)], found);
+        emit(filter, key, &s, c, &mut vec![(state, mark)], found);
     }
 }
 fn emit(
-    filtered: bool,
+    filter: Filter,
     key: &str,
     s: &Value,
     c: &mut Cursor,
@@ -268,7 +445,7 @@ fn emit(
         if c.initial.is_some() {
             continue;
         }
-        if c.last_resolve == mark || (filtered && !c.matched) {
+        if c.last_resolve == mark || (state != FAILED && !c.hit(filter)) {
             continue;
         }
         if state == "permission" && !c.permission_wakes.insert(mark.clone()) {
@@ -277,10 +454,17 @@ fn emit(
         c.last_resolve = mark;
         let name = s["name"].as_str().unwrap_or(key);
         let reply: String = crate::secret_scan::mask(&c.reply).chars().take(400).collect();
-        found.push(format!("{name} ({key}) is {state}. Last reply: {reply}\nacpmux last {key}\nacpmux history {key}\nacpmux pending"));
+        let next = if state == "blocked" {
+            // retry-prompt-ok: the person chooses Full access or a narrower folder; retrying unchanged repeats the refusal
+            // retry-prompt-ok: the sandbox refused this folder and tools, so the person must pick different ones or authorize Full access; the same request again cannot pass.
+            "\nIf the remote sandbox refused the work, choose Full access on the starting machine only when authorized, or retry with a folder and tools that sandbox permits."
+        } else {
+            ""
+        };
+        found.push(format!("{name} ({key}) is {state}. Last reply: {reply}{next}\nacpmux last {key}\nacpmux history {key}\nacpmux pending"));
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_events_tests.rs"]
 mod tests;

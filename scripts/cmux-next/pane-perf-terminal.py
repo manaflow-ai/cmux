@@ -51,6 +51,9 @@ pump counters (pump_runs, pump_ms, pump_long, pump_now_req, pump_delayed_req), i
 trk_occl_reads, trk_clip_builds, trk_clip_hits, trk_clip_ms, trk_posts, trk_skips; None on builds without them), of the page's own animation
 frames (page_frames), of `debug.layers` divider catcher panel updates and child window reorders (catcher_updates, reorders), and
 the fork geometry posts per moving frame (posts_per_frame). A layout whose page never runs fails one row and is skipped.
+The report's `in_tree` is the app's page mode (`debug.cef` `in_tree`, in_tree_mode.py), read once the first Chromium
+page runs: `on` (in-tree pages, the default), `off`, or `unsupported_fork: ...` (an engine before fork API 39 keeps
+child-window pages). This script keeps the mode the app was launched with.
 
 Usage: pane-perf-terminal.py --tag <tag> --app PATH [--layouts 1x2,4x2,6x5] [--browser]
        [--browser-engine chromium|webkit]
@@ -58,6 +61,7 @@ Usage: pane-perf-terminal.py --tag <tag> --app PATH [--layouts 1x2,4x2,6x5] [--b
        [--record] [--json PATH] [--out DIR] [--gate] [--missed-budget N]
 """
 import argparse, glob, json, math, os, pathlib, signal, subprocess, sys, tempfile, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -107,6 +111,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import BenchApp, LaunchError  # noqa: E402  the shared GUI launch (session check, failure report)
 import bench_background  # noqa: E402  background daemon CPU per round (a reader drops a round over its limit)
 from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402  the page mode the report records
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def load_stress():
@@ -194,7 +210,7 @@ CEF_DELTAS = [("pump_runs", "pump", "work_runs"), ("pump_ms", "pump", "work_ms")
               ("trk_clip_ms", "tracker", "clip_ms"),
               ("trk_posts", "tracker", "geometry_posts"), ("trk_skips", "tracker", "geometry_skips"),
               ("trk_fence_joined", "tracker", "fence_joined"), ("trk_fence_ms", "tracker", "fence_join_ms"),
-              # A page that drew ahead for a commit with no fence (CEFCommitPageWait): how its wait ended.
+              # A page that drew ahead for a commit (CEFCommitPageWait; no commit waits for it): how it laid out.
               ("trk_commit_answered", "tracker", "commit_answered"), ("trk_commit_bound", "tracker", "commit_at_bound"),
               ("trk_commit_left", "tracker", "commit_left"), ("trk_answer_late", "tracker", "commit_answer_late"),
               ("trk_answer_failed", "tracker", "commit_answer_failed"), ("trk_answer_ms", "tracker", "commit_answer_ms")]
@@ -752,7 +768,7 @@ def measure(label, name):
                  f"posts {result['trk_posts']} ({result['posts_per_frame']}/frame) skips {result['trk_skips']}  "
                  f"catchers {result['catcher_updates']} reorders {result['reorders']}  page rAF {result['page_frames']}  "
                  f"gap {result['gap_frames']} frames (delay {result['gap_delay_frames']}, lag {result['gap_layout_lag']})  "
-                 f"commit wait answered {result['trk_commit_answered']} at bound {result['trk_commit_bound']} left {result['trk_commit_left']}"
+                 f"commit layout answered {result['trk_commit_answered']} at bound {result['trk_commit_bound']} left {result['trk_commit_left']}"
                  f" (answers late {result['trk_answer_late']} failed {result['trk_answer_failed']} {result['trk_answer_ms']} ms)")
     print(f"  {label:<22} moved {moving:>3}  frame p50 {result['frames_p50_ms']} p95 {result['frames_p95_ms']} "
           f"p99 {result['frames_p99_ms']} max {result['frames_max_ms']} ms  missed {result['missed']} "
@@ -835,7 +851,7 @@ def profile(name, label):
     deadline = time.monotonic() + 10
     attached = False
     while not attached and time.monotonic() < deadline and sampler.poll() is None:
-        ready, _, _ = select.select([sampler.stdout], [], [], max(0.0, deadline - time.monotonic()))
+        ready, _, _ = (_readable([sampler.stdout], max(0.0, deadline - time.monotonic())), [], [])
         line = sampler.stdout.readline() if ready else ""
         attached = line.startswith("Sampling process")
     if not attached:
@@ -994,6 +1010,8 @@ def main():
             row(f"{name}: the layout was built" if name == "stress" else f"{name}: the Chromium page runs (--browser)", "the STRESS shape" if name == "stress" else "window.__frames counting", problem, False)
             UNMEASURED.append(name)
             continue
+        if opts.browser and opts.browser_engine == "chromium" and "in_tree" not in report:
+            report["in_tree"] = in_tree_mode.read(rpc)  # the page ran, so the engine has said whether pages are in tree
         state = window_state()
         if not state["window_key"]:
             state = activate(APP)  # another app took the front since the last layout

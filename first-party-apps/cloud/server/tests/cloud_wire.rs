@@ -729,6 +729,35 @@ fn snapshots_plan_billing_migration_and_upgrade() {
     ));
     assert!(restored.is_ok(), "{restored:?}");
     assert!(s.projection().get(&vm(6)).is_some(), "the restored machine is projected");
+    // The composer's Cloud options send their picked size with a snapshot, and it reaches the platform
+    // (RED before: `unknown argument size`).
+    let made = restored.as_ref().map(|v| v["machine"].clone()).unwrap_or_default();
+    let params = json!({ "snapshot": snap(1), "size": "lg" });
+    s.control_plane_mut().answer(
+        "cloud.snapshot.restore",
+        params.clone(),
+        Some("key-restore-sized-1"),
+        json!({ "machine": made }),
+    );
+    let sized = s.handle(&mutation(
+        "cloud.snapshot.restore",
+        json!({ "snapshot": snap(1), "size": "lg" }),
+        "key-restore-sized-1",
+    ));
+    assert!(sized.is_ok(), "{sized:?}");
+    assert!(
+        s.control_plane_mut()
+            .calls
+            .iter()
+            .any(|c| c.op == "cloud.snapshot.restore" && c.params == params),
+        "the size is forwarded"
+    );
+    let bad = err_json(s.handle(&mutation(
+        "cloud.snapshot.restore",
+        json!({ "snapshot": snap(1), "size": "huge" }),
+        "key-restore-sized-2",
+    )));
+    assert_eq!(bad["code"], "cmux.cloud.invalid_args", "{bad}");
     let deleted = s.handle(&mutation(
         "cloud.snapshot.delete",
         json!({ "snapshot": snap(1) }),
@@ -787,6 +816,49 @@ fn snapshots_plan_billing_migration_and_upgrade() {
         "key-upgrade-fail",
     )));
     assert_eq!(failed["code"], "cmux.cloud.upgrade_failed", "{failed}");
+}
+
+#[test]
+fn allotment_set_passes_only_the_person_hold() {
+    let mut s = server();
+    let held = s.handle(&mutation(
+        "cloud.allotment.set",
+        json!({ "person_hold_seconds": 900 }),
+        "key-allot-hold-1",
+    ));
+    assert!(held.is_ok(), "{held:?}");
+    let held = held.unwrap();
+    assert_eq!(held["allotment"]["person_hold_seconds"].as_f64(), Some(900.0));
+    assert_eq!(held["allotment"]["mode"], "ask", "the platform's stored setting comes back");
+    let cleared = s.handle(&mutation(
+        "cloud.allotment.set",
+        json!({ "person_hold_seconds": null }),
+        "key-allot-hold-clear",
+    ));
+    assert!(cleared.is_ok(), "{cleared:?}");
+    assert!(cleared.unwrap()["allotment"]["person_hold_seconds"].is_null(), "null clears the hold");
+    let sent: Vec<Value> = s.control_plane().calls.iter().map(|c| c.params.clone()).collect();
+    assert_eq!(
+        sent,
+        [json!({ "person_hold_seconds": 900 }), json!({ "person_hold_seconds": null })]
+    );
+
+    // The keys that move the monthly commit (money), a missing hold, or a hold
+    // the platform does not offer never reach the wire.
+    for bad in [
+        json!({ "action": "up" }),
+        json!({ "auto": true }),
+        json!({ "person_hold_seconds": 900, "auto_max_micros": 0 }),
+        json!({ "person_hold_seconds": 900, "action": "hold" }),
+        json!({}),
+        json!({ "person_hold_seconds": 600 }),
+        json!({ "person_hold_seconds": 900.5 }),
+        json!({ "person_hold_seconds": "900" }),
+    ] {
+        let out = s.handle(&mutation("cloud.allotment.set", bad.clone(), "key-allot-bad"));
+        assert_eq!(err_json(out)["code"], "cmux.cloud.invalid_args", "{bad}");
+    }
+    assert_eq!(s.control_plane().count("cloud.allotment.set"), 2, "nothing refused is sent");
 }
 
 #[test]

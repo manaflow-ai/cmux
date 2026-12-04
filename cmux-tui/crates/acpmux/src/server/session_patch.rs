@@ -48,9 +48,24 @@ pub const CAPABILITY_V2: &str = "session-changed-delta-v2";
 /// What a client that also reads version 2 sends as `sessionChangedDelta`.
 pub const VERSION: u64 = 2;
 
-/// The chats whose last row one connection keeps the shape of; past it, one is let go and its
-/// next change goes out whole.
+/// The chats whose last row a peer daemon's link keeps the shape of; past it, the one sent
+/// longest ago is let go and its next change goes out whole. A link holds as many
+/// (`peer_row_patch.rs`), so the two sides let the same rows go.
 pub(crate) const MAX_ROWS: usize = 256;
+
+/// The same bound for a connection on this machine (the app's agent pane, the phone host, a
+/// script): it holds every row it hears, so this daemon keeps the shapes of up to this many.
+/// With 256 a watcher of a busy fleet never settled: one idle app's 370 chats that changed within two
+/// minutes let a row go on almost every change, and the row it let went out whole on its next
+/// change, so an idle app's two pane sockets took about 53 KB/s each of `session_changed`
+/// (2026-11-27, `wsbucket.py`: 254 whole rows and 309 patches in 30 s). A shape is a few KB of
+/// hashes (`Shape`), so 4096 rows cost a connection on the order of 10 MB, bounded.
+pub(crate) const LOCAL_MAX_ROWS: usize = 4096;
+
+/// The bound for a connection that reads text raw (this machine's) or masked (a peer's link).
+pub(crate) fn bound(raw_text: bool) -> usize {
+    if raw_text { LOCAL_MAX_ROWS } else { MAX_ROWS }
+}
 
 /// The row field a change row leaves out when it has not changed (`views::CENSUS_LEAVES_OUT`,
 /// the time breakdown): left out, the reader keeps what it holds, so a patch never removes it.
@@ -166,12 +181,17 @@ struct Sent {
     shape: Shape,
     /// The client asked for it whole (`resync`): the next change goes whole, numbered on.
     resend: bool,
+    /// When it was last sent, in [`SentRows::stamps`]: the row sent longest ago goes first.
+    used: u64,
 }
 
 /// Per connection: whether it asked for patches, and the shape of each chat's last row it heard.
 #[derive(Debug, Default)]
 pub(crate) struct SentRows {
     rows: HashMap<String, Sent>,
+    /// The most rows it keeps ([`bound`]); 0 is [`MAX_ROWS`].
+    bound: usize,
+    stamps: u64,
 }
 
 /// What one row change sends a connection.
@@ -183,10 +203,21 @@ pub(crate) enum Change {
 }
 
 impl SentRows {
+    /// Keeps up to `bound` chats' rows ([`bound`]).
+    pub(crate) fn bounded(bound: usize) -> Self {
+        Self { bound, ..Self::default() }
+    }
+
+    fn limit(&self) -> usize {
+        if self.bound == 0 { MAX_ROWS } else { self.bound }
+    }
+
     /// The change of `session`'s row to `row` (`full`: the row with its tools), and what this
     /// connection holds of it from now on.
     pub(crate) fn change(&mut self, session: &str, full: bool, row: &Value) -> Change {
         let shape = shape_of(row);
+        self.stamps += 1;
+        let used = self.stamps;
         if let Some(sent) = self.rows.get_mut(session)
             && sent.full == full
             && !sent.resend
@@ -207,6 +238,7 @@ impl SentRows {
                 now.insert(KEPT_WHEN_LEFT_OUT.to_owned(), chart);
                 sent.row_seq += 1;
                 sent.shape = shape;
+                sent.used = used;
                 return Change::Patch {
                     patch: patch.unwrap_or_else(|| json!({})),
                     row_seq: sent.row_seq,
@@ -215,16 +247,21 @@ impl SentRows {
             let patch = diff(&sent.shape, row).unwrap_or_else(|| json!({}));
             sent.row_seq += 1;
             sent.shape = shape;
+            sent.used = used;
             return Change::Patch { patch, row_seq: sent.row_seq };
         }
         let row_seq = self.rows.get(session).map_or(1, |sent| sent.row_seq + 1);
-        if self.rows.len() >= MAX_ROWS
+        // The row sent longest ago goes, never any row: a HashMap's first key let go a row that
+        // was just sent as often as an idle one, so a watcher past the bound kept hearing busy
+        // chats whole. A scan, only when a chat past the bound is first heard.
+        if self.rows.len() >= self.limit()
             && !self.rows.contains_key(session)
-            && let Some(gone) = self.rows.keys().next().cloned()
+            && let Some(gone) =
+                self.rows.iter().min_by_key(|(_, sent)| sent.used).map(|(k, _)| k.clone())
         {
             self.rows.remove(&gone);
         }
-        self.rows.insert(session.to_owned(), Sent { full, row_seq, shape, resend: false });
+        self.rows.insert(session.to_owned(), Sent { full, row_seq, shape, resend: false, used });
         Change::Whole { row_seq }
     }
 
@@ -246,7 +283,14 @@ impl SentRows {
 /// patches: the whole row as `session_changed` with its `rowSeq`, or `session_patch`. `notice` is
 /// the notification's other fields. False, with nothing sent, for a connection that did not ask:
 /// the caller sends the whole row as before.
-pub(super) fn send_row(conn: &Conn, key: &str, full: bool, row: &Value, notice: Value) -> bool {
+pub(super) fn send_row(
+    conn: &Conn,
+    key: &str,
+    full: bool,
+    attached: bool,
+    row: &Value,
+    notice: Value,
+) -> bool {
     if !conn.session_delta.load(Ordering::SeqCst) {
         return false;
     }
@@ -259,17 +303,24 @@ pub(super) fn send_row(conn: &Conn, key: &str, full: bool, row: &Value, notice: 
     // Held while it is queued: a resync (`resync`) and the fan-out send rows of one chat from
     // two tasks, and the client applies them in `rowSeq` order.
     let mut rows = conn.sent_rows.lock_or_recover();
+    let kind = if attached { super::outbound::Row::Attached } else { super::outbound::Row::None };
     match rows.change(key, full, row) {
         Change::Whole { row_seq } => {
             params.insert("session".into(), row.clone());
             params.insert("rowSeq".into(), json!(row_seq));
-            conn.send(&Message::notification(method::MUX_SESSION_CHANGED, Value::Object(params)));
+            conn.send_row(
+                &Message::notification(method::MUX_SESSION_CHANGED, Value::Object(params)),
+                kind,
+            );
         }
         Change::Patch { patch, row_seq } => {
             params.insert("patch".into(), patch);
             params.insert("rowSeq".into(), json!(row_seq));
             params.insert("baseRowSeq".into(), json!(row_seq - 1));
-            conn.send(&Message::notification(method::MUX_SESSION_PATCH, Value::Object(params)));
+            conn.send_row(
+                &Message::notification(method::MUX_SESSION_PATCH, Value::Object(params)),
+                kind,
+            );
         }
     }
     drop(rows);
@@ -296,8 +347,8 @@ pub(super) fn resync(
     let s = hub.resolve(id)?;
     let full = conn.sub_opts(id).is_some() || conn.watch_tools.load(Ordering::SeqCst);
     let row = if full { hub.session_summary(&s) } else { hub.session_list_summary(&s) };
-    let notice = json!({"sessionId": id, "kind": "status", "recordKind": "resync", "seq": s.meta().last_seq});
-    Ok(json!({"sent": send_row(conn, id, full, &row, notice)}))
+    let notice = json!({"sessionId": id, "kind": "status", "recordKind": "resync", "seq": s.read_meta(|m| m.last_seq)});
+    Ok(json!({"sent": send_row(conn, id, full, true, &row, notice)}))
 }
 
 /// `key`'s chat is gone from `conn`'s view: its next row goes out whole.
@@ -362,6 +413,6 @@ pub(crate) fn apply(target: &mut Value, patch: &Value) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "session_patch_tests.rs"]
 mod tests;

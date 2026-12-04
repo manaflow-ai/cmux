@@ -186,6 +186,7 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
         configuration.websiteDataStore = .nonPersistent()
         // No scripts in a thumbnail: a static first paint is enough.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // width-allow: an offscreen web view only snapshotted to `pixelSize`, never on screen
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 390), configuration: configuration)
         web.navigationDelegate = self
         let loaded = await withTaskCancellationHandler {
