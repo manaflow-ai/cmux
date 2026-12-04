@@ -106,6 +106,9 @@ public struct WorkspaceScreen: View {
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
             .tabsKitTheme(tabsTheme)
+            // From and to the Workspaces list, Back and Tabs morph out of the list's bar buttons
+            // and stay in place while the page slides (WorkspaceNavMorph).
+            .modifier(WorkspaceNavMorphHost())
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {
