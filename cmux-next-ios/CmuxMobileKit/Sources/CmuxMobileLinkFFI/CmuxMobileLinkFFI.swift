@@ -8210,7 +8210,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_apply_doc_batch() != 56771) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_clear() != 53529) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_clear() != 61196) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_current() != 46248) {
@@ -8219,7 +8219,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_flush() != 55244) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_fold() != 5860) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_fold() != 49882) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_load_doc() != 2826) {
