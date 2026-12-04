@@ -32,7 +32,14 @@ macos-matrix-nightly job, and the signing job's wait for that job), in one place
   macos_matrix_gate.py await-job --job macos-matrix-nightly --marker STEP --hold-minutes N
       The signing job's wait. Exit 0 only when the job finished with success and its STEP (the pass marker)
       ran; a failure, a cancelled or skipped job, a job that is not in the run, no answer within N minutes,
-      or an unreadable API exit 1. It fails closed: a build is published only on a pass.
+      or an unreadable API exit 1. It fails closed: a build is published only on a pass. With --daily: a job
+      this run skipped because the matrix already ran today (`due` says not due) is not a hold either.
+  macos_matrix_gate.py due --job macos-matrix-nightly [--github-output FILE]
+      Print `due WHY` or `not-due WHY`: the matrix runs once a day (Leo, 2026-12-04: "we can just put those like
+      in daily or so instead of e ery nightly run"), on the first nightly-next publish run of each UTC day. Not
+      due when another nightly.yml run since 00:00Z has a JOB that is running or finished with success or
+      failure. vars.MACOS_MATRIX_EVERY_RUN (any value) makes every run due; an unreadable API is due (the check
+      runs, it never holds a publish while vars.MACOS_MATRIX_BLOCKS is unset).
 
 The GitHub reads use GH_TOKEN, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
 """
@@ -57,6 +64,48 @@ from github_refusal import describe  # noqa: E402
 CLONE_GB = 8
 # A job not listed yet right after the run queued it is given this long to appear.
 MISSING_GRACE_S = 300
+# `due` reads at most this many of today's nightly.yml runs, newest first.
+DUE_MAX_RUNS = 60
+
+
+def matrix_ran(job: Mapping[str, Any] | None) -> bool:
+    """A matrix job that checked (or is checking) a build: running, or finished with success or failure."""
+    if job is None:
+        return False
+    return job.get("status") == "in_progress" or (job.get("status") == "completed"
+                                                  and job.get("conclusion") in ("success", "failure"))
+
+
+def due(runs: Iterable[Mapping[str, Any]], jobs_of: Callable[[Any], list], job_name: str,
+        this_run: str) -> tuple[bool, str]:
+    """(due, why): due unless another of today's runs (RUNS, newest first) has a JOB_NAME that ran."""
+    for index, run in enumerate(runs):
+        if index >= DUE_MAX_RUNS:
+            break
+        if str(run.get("id")) == str(this_run):
+            continue
+        if matrix_ran(newest(jobs_of(run.get("id")), job_name)):
+            return False, f"{job_name} already ran today in run {run.get('id')}"
+    return True, f"no {job_name} ran today yet"
+
+
+def todays_runs(repo: str, token: str, now: float | None = None) -> list:
+    day = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() if now is None else now))
+    data = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?created=%3E%3D{day}&per_page=100", token)
+    runs = data.get("workflow_runs") if isinstance(data, dict) else None
+    if not isinstance(runs, list):
+        raise RuntimeError("the runs response has no `workflow_runs` list")
+    return runs
+
+
+def latest_jobs(repo: str, token: str) -> Callable[[Any], list]:
+    def read(run_id: Any) -> list:
+        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", token)
+        batch = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(batch, list):
+            raise RuntimeError("the jobs response has no `jobs` list")
+        return batch
+    return read
 
 
 def majors(images: Path, host_os: str, cached: list[str] | None) -> tuple[list[str], list[str]]:
@@ -341,7 +390,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("need-gb")
     p.add_argument("--images", type=Path, required=True)
     p.add_argument("--major", required=True)
-    for command in ("await-artifact", "download-artifact", "job-done", "await-job"):
+    for command in ("await-artifact", "download-artifact", "job-done", "await-job", "due"):
         p = sub.add_parser(command)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
@@ -359,6 +408,9 @@ def main(argv: list[str]) -> int:
         if command == "await-job":
             p.add_argument("--marker", required=True)
             p.add_argument("--hold-minutes", type=float, required=True)
+            p.add_argument("--daily", action="store_true", help="a job skipped as not due today is no hold")
+        if command == "due":
+            p.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
     token = os.environ.get("GH_TOKEN", "")
     if args.command == "majors":
@@ -390,9 +442,30 @@ def main(argv: list[str]) -> int:
         except Exception:  # noqa: BLE001 - unknown: the matrix goes on
             return 1
         return 0 if job is not None and job.get("status") == "completed" else 1
+    elif args.command == "due":
+        if os.environ.get("MACOS_MATRIX_EVERY_RUN"):
+            is_due, why = True, "vars.MACOS_MATRIX_EVERY_RUN is set"
+        else:
+            try:
+                is_due, why = due(todays_runs(args.repo, token), latest_jobs(args.repo, token), args.job,
+                                  args.run_id)
+            except Exception as err:  # noqa: BLE001 - unknown: the matrix runs (it never holds a publish)
+                is_due, why = True, f"today's runs could not be read ({read_failure(err)[0]}); running it"
+        print(("due " if is_due else "not-due ") + why)
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as out:
+                out.write(f"due={'true' if is_due else 'false'}\n")
     elif args.command == "await-job":
         passed, why = await_job(run_jobs(args.repo, token, args.run_id, args.attempt), args.job, args.marker,
                                 args.hold_minutes * 60)
+        if not passed and args.daily and why.endswith("finished: skipped"):
+            try:
+                is_due, due_why = due(todays_runs(args.repo, token), latest_jobs(args.repo, token), args.job,
+                                      args.run_id)
+            except Exception as err:  # noqa: BLE001 - unknown: the skip holds the build, as before
+                is_due, due_why = True, f"today's runs could not be read ({read_failure(err)[0]})"
+            if not is_due:
+                passed, why = True, f"{args.job} is not due in this run: {due_why}"
         if passed:
             print(f"::notice title=nightly-next macOS matrix::{why}")
             return 0
