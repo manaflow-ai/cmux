@@ -3,8 +3,9 @@ import AppKit
 import Testing
 
 /// u5402 (Oct 20): "Make sure we can send messages in the iMessage UI via right clicking." The
-/// right-click on a workspace, a tab and an agent chat offers Send Message… (the Chief's chat,
-/// about it); selected text in a terminal or a page offers Send To… (Send to Chief is gone,
+/// right-click on a workspace and a tab offers Send Message… (the Chief's chat, about it; now
+/// "Ask Chief About This…"). The agent chat's menu dropped it (Lawrence 2026-12-03,
+/// chat_menu_no_ask_chief.rs); selected text in a terminal or a page offers Send To… (Send to Chief is gone,
 /// Lawrence 2026-12-01: Send To… reaches Chief too); the palette and `cmux chat send` (and so
 /// MCP) offer Send Message To…. Each row runs its catalog
 /// action through the registry, with the right-clicked object as its target.
