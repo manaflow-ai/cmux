@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::hook_helper::session_ledger::{self, AGENT_CLIS, agent_cli, usable_session_id};
+use crate::hook_helper::session_ledger::{
+    self, AGENT_CLIS, SessionModel, agent_cli, usable_session_id,
+};
 
 const USAGE: &str =
     "usage: cmux sessions list [--live|--ended] [--since 2h|30m|7d] [--harness NAME] [--json]
@@ -113,8 +115,10 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
             let id = positional.ok_or_else(|| anyhow::anyhow!("{USAGE}"))?;
             let row = find(id)?;
             // The argv comes from cmux's own list of agent CLIs, never from a
-            // ledger line (any file in the folder can hold one), and only a
-            // session of this machine runs here.
+            // ledger line (any file in the folder can hold one): of the line
+            // only the model, effort and permission flag pass, each checked
+            // again (session_model.rs). Only a session of this machine runs
+            // here.
             let machine = field(&row, "machine").as_str().unwrap_or_default();
             if machine != session_ledger::machine() {
                 anyhow::bail!("session {id} ran on {machine}: resume it there");
@@ -123,7 +127,9 @@ fn run_inner(args: &[String]) -> anyhow::Result<()> {
                 .as_str()
                 .and_then(agent_cli)
                 .zip(field(&row, "session").as_str())
-                .and_then(|(cli, session)| cli.resume_argv(session))
+                .and_then(|(cli, session)| {
+                    cli.resume_argv(session, &SessionModel::from_ledger_line(cli.id, &row))
+                })
                 .unwrap_or_default();
             let Some((program, args)) = argv.split_first() else {
                 anyhow::bail!("session {id} has no resume command");
@@ -230,7 +236,8 @@ fn rows() -> anyhow::Result<Vec<Value>> {
         let row = folded.entry(key).or_insert_with(|| {
             json!({"session": session, "harness": harness, "machine": machine, "started_at": null,
                    "ended_at": null, "end_reason": null, "pid": null, "cwd": null, "tty": null,
-                   "cmux": null, "resume": null, "source": field(line, "source")})
+                   "cmux": null, "resume": null, "model": null, "effort": null,
+                   "permission": null, "source": field(line, "source")})
         });
         let at = field(line, "at_ms").as_u64();
         match field(line, "event").as_str() {
@@ -241,7 +248,8 @@ fn rows() -> anyhow::Result<Vec<Value>> {
                 if earlier {
                     set(row, "started_at", json!(at));
                 }
-                for key in ["pid", "cwd", "tty", "cmux", "resume"] {
+                for key in ["pid", "cwd", "tty", "cmux", "resume", "model", "effort", "permission"]
+                {
                     if !field(line, key).is_null() {
                         set(row, key, field(line, key).clone());
                     }
@@ -347,7 +355,8 @@ fn backfill() -> anyhow::Result<usize> {
         if known.contains(&(harness.to_string(), session.clone())) || !usable_session_id(&session) {
             continue;
         }
-        let resume = agent_cli(harness).and_then(|cli| cli.resume_argv(&session));
+        let resume =
+            agent_cli(harness).and_then(|cli| cli.resume_argv(&session, &SessionModel::default()));
         session_ledger::append(&json!({
             "v": 1, "event": "seen", "harness": harness, "session": session, "at_ms": first,
             "last_at_ms": last, "pid": null, "cwd": cwd, "tty": null, "machine": machine,

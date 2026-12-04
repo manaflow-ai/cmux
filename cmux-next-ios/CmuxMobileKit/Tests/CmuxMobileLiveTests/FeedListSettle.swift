@@ -23,5 +23,25 @@ enum FeedListSettle {
         }
         #expect(shown == rows, "the list settled showing \(shown) event rows, not \(rows)", sourceLocation: sourceLocation)
     }
+
+    /// Event `e<index>`, its body one to four lines (plus `extra`), so rows differ in height.
+    static func item(_ index: Int, extra: Int = 0) -> FeedItem {
+        let lines = (0 ... (index % 4) + extra).map { "Line \($0) of event \(index): the agent finished a step." }
+        var item = FeedListPlanTests.item("e\(index)", lines.joined(separator: "\n"), ago: Double(index))
+        item.tabID = "t\(index)"
+        return item
+    }
+
+    /// Rows on screen whose height is not their layout's at the table's width.
+    static func staleRows(_ list: FeedListController) -> [String] {
+        guard let table = list.collectionView else { return ["no table"] }
+        let width = Int(table.bounds.width.rounded())
+        return (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.compactMap { (indexPath: IndexPath) -> String? in
+            guard let cell = table.cellForRow(at: indexPath) as? FeedRowCell, let layout = cell.layout else { return "e\(indexPath.row):no cell" }
+            let height = table.rectForRow(at: indexPath).height
+            guard layout.key.width != width || abs(height - layout.height) > 0.5 else { return nil }
+            return "e\(indexPath.row):\(Int(height))/\(Int(layout.height))@\(layout.key.width)"
+        }
+    }
 }
 #endif

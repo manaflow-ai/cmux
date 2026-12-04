@@ -68,8 +68,11 @@ except ImportError:
                 except ValueError:
                     pass
             ledger = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait" / "deadline"
+            # A past deadline in the file is an earlier job's on a reused runner (job_deadline.py).
             try:
-                found.append(float(ledger.read_text().strip()))
+                kept = float(ledger.read_text().strip())
+                if kept > time.time():
+                    found.append(kept)
             except (OSError, ValueError):
                 pass
             found = [at for at in found if at > 0]
