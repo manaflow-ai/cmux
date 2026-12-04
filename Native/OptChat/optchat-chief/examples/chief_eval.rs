@@ -1520,7 +1520,7 @@ fn run_case(case: &Case, opts: &Opts, root: &Path) -> Value {
                 item: Item {
                     kind: "user".into(),
                     text: format!(
-                        "[no reply] These messages of the user got no reply:\n- line {id} \"{preview}\" (the turn ended without a reply; retry 1 of 3)\nReply to each now, in words (send, reply, or your final text). NO_REPLY and a stop with nothing sent are not allowed for a person's message in this chat. If you cannot do what it asks, say so and why."
+                        "[no reply] These messages of the user got no reply:\n- line {id} \"{preview}\" (the turn ended without a reply; retry 1 of 3)\nReply to each now, in words (send, reply, or your final text), or with a like reaction (react) to one that only acknowledges. NO_REPLY and a stop with nothing sent are not allowed for a person's message in this chat. If you cannot do what it asks, say so and why."
                     ),
                     ..Item::default()
                 },
