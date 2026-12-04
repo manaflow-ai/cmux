@@ -52,9 +52,8 @@ pub(crate) fn wrap(argv: &[String], env: &[(String, String)]) -> Option<Vec<Stri
 fn login_argv(argv: &[String]) -> Option<Vec<String>> {
     // Bash's `exec -l` supplies the login argv[0] without shell-specific
     // flags; `-p` prevents the bootstrap from sourcing BASH_ENV.
-    let mut wrapped = ["/bin/bash", "--noprofile", "--norc", "-p", "-c", SCRIPT]
-        .map(String::from)
-        .to_vec();
+    let mut wrapped =
+        ["/bin/bash", "--noprofile", "--norc", "-p", "-c", SCRIPT].map(String::from).to_vec();
     wrapped.extend(argv.iter().cloned());
     Some(wrapped)
 }
