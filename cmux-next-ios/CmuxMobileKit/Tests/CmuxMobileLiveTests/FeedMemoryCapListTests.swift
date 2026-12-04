@@ -95,6 +95,36 @@ import UIKit
         #expect(rig.control.newAbove + rig.store.unseenNewIDs.count == 0, "the pill's count stayed after the jump")
     }
 
+    /// DIAG: the window after a jump from deep, frame by frame.
+    @Test func diagWindowAfterTheJump() async throws {
+        let rig = try await Rig.deep()
+        defer { rig.close() }
+        for index in 3000..<3005 { rig.store.insert(FeedReadBackPillTests.item(index), atTop: true) }
+        rig.update()
+        await rig.quiet()
+        var trace: [String] = ["deep items=\(rig.store.items.count) old=\(rig.store.olderOnDisk) new=\(rig.store.newerOnDisk)"]
+        rig.control.scrollToTop()
+        trace.append("tap items=\(rig.store.items.count)")
+        var last = -1
+        for frame in 0..<300 {
+            try? await Task.sleep(for: .milliseconds(16))
+            rig.window.layoutIfNeeded()
+            rig.update()
+            let n = rig.store.items.count
+            if n != last {
+                trace.append("f\(frame) items=\(n) old=\(rig.store.olderOnDisk) new=\(rig.store.newerOnDisk) head=\(rig.store.showsHead) lo=\(rig.store.isLoadingOlder) ln=\(rig.store.isLoadingNewer) y=\(Int(rig.table.contentOffset.y + rig.table.adjustedContentInset.top)) rows=\(rig.table.numberOfSections > 1 ? rig.table.numberOfRows(inSection: 1) : -1)")
+                last = n
+            }
+        }
+        await rig.quiet()
+        trace.append("end items=\(rig.store.items.count) edges: \(rig.list.edgeLog.suffix(20))")
+        #expect(rig.store.items.count == FeedStore.memoryLimit, "\(trace.joined(separator: " | "))")
+        rig.store.filter = .finished
+        rig.update()
+        await rig.quiet()
+        #expect(rig.store.visibleItems.count == FeedStore.memoryLimit, "filtered \(rig.store.visibleItems.count) last \(rig.store.visibleItems.last?.id ?? "-")")
+    }
+
     /// A list over a store of `events`, and what a reader sees of it.
     @MainActor struct Rig {
         let store: FeedStore
