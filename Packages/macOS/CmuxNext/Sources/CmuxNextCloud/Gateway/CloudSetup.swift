@@ -574,7 +574,8 @@ public final class CloudSetup {
     /// left out: "not served" needs both this Mac's connections and the team's keys read (a team key read that was
     /// still loading must not show Connect for a family the team serves). With no reader the answer is empty, and
     /// the picker shows nothing (`cloud.setup.state`).
-    public func served(machine: String? = nil, environment: String? = nil) async -> Readiness {
+    /// `machineLogins` (``serving()``): a Claude login on any of the person's machines counts with no `machine` named (#70380).
+    public func served(machine: String? = nil, environment: String? = nil, machineLogins: Bool = false) async -> Readiness {
         var initial = Readiness()
         if let machine, let environment {
             await loadCloudMachines?()
@@ -583,7 +584,7 @@ public final class CloudSetup {
         }
         guard let read else { return initial }
         let snapshot = routed(await read())
-        let nativeClaude = machine != nil && snapshot.serves("claude") != true
+        let nativeClaude = (machine != nil || machineLogins) && snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
         var nativeGoogleLogins: Set<String> = []
         for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
@@ -688,7 +689,7 @@ public final class CloudSetup {
     /// a Claude login on one of the person's machines or the team's gateway counts here as it does there.
     public func serving() async -> [String: Bool]? {
         guard read != nil else { return nil }
-        return await served().families.filter { Self.families.contains($0.key) }
+        return await served(machineLogins: true).families.filter { Self.families.contains($0.key) }
     }
 
     /// The connections changed: every wait checks again.
