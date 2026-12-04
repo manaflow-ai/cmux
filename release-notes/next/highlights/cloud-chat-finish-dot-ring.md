@@ -1,6 +1,6 @@
-title: A Cloud chat that finishes shows its dot and ring
+title: A finished Cloud chat keeps its dot until you look
 category: fixed
 docs: https://cmux.com/docs/next/notifications
 
-When a Cloud chat finishes or needs input while you are in another workspace, its tab, its pane and its workspace's
-sidebar row show the unread dot and ring, as a chat on this Mac does, and its workspace moves to the top when that is on.
+A Cloud chat that finishes or needs input while you are elsewhere shows its dot and ring at once, until you open it.
+A chat's finish now also waits for its background commands and queued messages.

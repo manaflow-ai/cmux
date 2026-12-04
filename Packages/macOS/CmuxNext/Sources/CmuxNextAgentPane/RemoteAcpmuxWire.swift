@@ -919,7 +919,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     // MARK: Helpers
 
     /// Marks the wire closed; false when it already was. A wire that noted its chat tells the store it detached, so a
-    /// Cloud chat's turn state never outlives the last live wire (a dropped link leaves no spinner); a late note is dropped.
+    /// Cloud chat's running turn never outlives the last live wire (no stale spinner; an unseen finish stays); a late note is dropped.
     private func close() -> Bool {
         let notedAt: [(host: String, session: String)]? = state.withLock { state in
             guard !state.closed else { return nil }

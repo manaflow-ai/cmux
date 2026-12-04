@@ -120,6 +120,37 @@ import Testing
         #expect(!fixture.spins)
     }
 
+    /// cmux#74413 (Austin, NIGHTLY): a Cloud chat finished in a workspace he was not looking at; its dot showed, then went
+    /// though he never opened it. The chat's hidden page is given back seconds after the chat goes idle (HiddenChatPages),
+    /// and its wire's detach cleared the chat's state, the unseen finish with it. Only a running turn goes with the last
+    /// wire; the finish stays until a wire says the person saw it.
+    @Test func anUnseenCloudFinishKeepsItsDotWhenThePageGoes() throws {
+        let fixture = try Self.fixture(host: Self.cloudHost, session: "acp_cloud")
+        let ref = AgentSessionRef(host: Self.cloudHost, session: "acp_cloud")
+        let note = { (indicator: String, unread: Bool, wire: String) in
+            fixture.turns.noteRemote(["sessionId": "acp_cloud", RemoteWire.key: wire, "indicator": indicator, "unread": unread],
+                                     host: Self.cloudHost, machine: "vm")
+        }
+        let detach = { (wire: String) in
+            fixture.turns.noteRemote(["sessionId": "acp_cloud", RemoteWire.key: wire, RemoteWire.detached: true], host: Self.cloudHost, machine: "vm")
+        }
+        note("working", false, "w1")
+        note("done", true, "w1")
+        #expect(fixture.turns.state(for: ref) == .done)
+        detach("w1")
+        #expect(fixture.turns.state(for: ref) == .done, "the page going wiped the unseen finish's dot")
+        // The person opens the chat: its new page's wire reads it seen, and the dot goes.
+        note("done", false, "w2")
+        #expect(fixture.turns.state(for: ref) == nil)
+        // A wait on the person stays too; a running turn does not (no spinner outlives its link).
+        note("input", false, "w2")
+        detach("w2")
+        #expect(fixture.turns.state(for: ref) == .needsInput)
+        note("working", false, "w3")
+        detach("w3")
+        #expect(fixture.turns.state(for: ref) == nil)
+    }
+
     /// A remote summary's indicator is untrusted: only acpmux's own words read as a state.
     @Test func anUnknownRemoteIndicatorIsNoState() throws {
         let fixture = try Self.fixture(host: Self.cloudHost, session: "acp_cloud")
