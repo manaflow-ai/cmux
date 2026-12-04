@@ -31,7 +31,9 @@ struct ChipMenuAnchor: UIViewRepresentable {
         button.onPresented = onPresented
         if request != button.lastRequest {
             button.lastRequest = request
-            button.present()
+            // After this update: UIKit presents nothing reliably from inside SwiftUI's view update,
+            // and `onPresented` sets the strip's state, which SwiftUI drops during an update.
+            DispatchQueue.main.async { button.present() }
         }
     }
 
