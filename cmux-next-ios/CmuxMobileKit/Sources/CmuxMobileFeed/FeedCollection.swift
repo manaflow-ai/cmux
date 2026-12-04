@@ -1019,7 +1019,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         spareScheduled = false
         guard let view = collectionView, view.window != nil, !view.isTracking, !view.isDecelerating,
               CACurrentMediaTime() - lastScroll >= Self.spareStillness, !jumpingToTop, !rowAnimating(in: view) else {
-            trace("spare deferred window=\(collectionView?.window != nil) still=\(Int((CACurrentMediaTime() - lastScroll) * 1000)) animating=\(collectionView.map(rowAnimating(in:)) ?? false)")
+            if !jumpingToTop { trace("spare deferred window=\(collectionView?.window != nil) still=\(Int((CACurrentMediaTime() - lastScroll) * 1000)) animating=\(collectionView.map(rowAnimating(in:)) ?? false)") }
             scheduleSpare()
             return
         }
@@ -1673,7 +1673,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     #if DEBUG
     private var jumpTrace: [String] = []
-    private var traceCap = 40
+    private var traceCap = 600
     private var lastTracedOffset: CGFloat = 0
     private var shownLink: CADisplayLink?
     private var lastShown = ""
