@@ -236,6 +236,9 @@
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"
   },
+  "cmux_relay::wake": {
+   "none": "one signed POST of the slot name and the client's already-verified Connect ticket to the operator-named CMUX_RELAY_WAKE_URL (cmux_egress::allow_named): the ticket is the payload by design, signed with the relay's own ticket key; no cookie, token, prompt or person text"
+  },
   "cmux_weft::client::relay_pool": {
    "test": "cmux-tui/crates/cmux-weft/src/client/relay_pool_seeded_tests.rs::the_ticket_never_rides_in_the_upgrade"
   }
