@@ -1569,6 +1569,10 @@ export type AcpmuxSnapshot = {
   /// machine (the handshake named one). Until its agent reports modes, the Mode chip names the mode
   /// the start carried (ComposerPickers `cloudAttached`), never the bare "Mode" placeholder.
   cloudChat?: true;
+  /// Composer only, with `cloudChat`: this page sent that Cloud start (its card shows), so the start carried this
+  /// Mac's Cloud mode pick. Without it a Cloud chat's chip never names this Mac's pick: a chat started on the
+  /// machine page starts in the machine daemon's own start mode.
+  cloudStartSent?: true;
   /// acpmux reconnects a failed Claude Code MCP server: `initialize` lists
   /// `_acpmux/mcp/reconnect` (older acpmux lacks it), so Session Info's Connectors offer Reconnect.
   reconnectsMcp?: boolean;

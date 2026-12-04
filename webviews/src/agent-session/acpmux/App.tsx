@@ -8131,6 +8131,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // perms properly").
       ...(!cloudPicked && (cloudStartShown || cloudMachineID !== undefined) && { cloudChat: true as const }),
       ...(!cloudPicked && cloudStartShown && cloudStartPickShown?.mode && { cloudStartMode: cloudStartPickShown.mode }),
+      // Only a start this page sent carried this Mac's Cloud pick; a chat started on the machine page itself keeps
+      // its daemon's start mode (review of #73716).
+      ...(!cloudPicked && cloudStartShown && { cloudStartSent: true as const }),
     };
     // Prompts awaiting a new chat follow acpmux's queue, then the folder-trust holds (trustHeld.ts).
     // The first is the transcript's row (`withStartingPrompt`).

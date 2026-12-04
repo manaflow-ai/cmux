@@ -536,7 +536,13 @@ test("an older Cloud chat never seen here keeps the placeholder, not Cloud's las
 // `cloudStartMode`; the chip names it at every step.
 async function cloudStartCard(origin: "local" | "remote", cloudStartMode?: string): Promise<Snapshot> {
   const chat = await newChat(false);
-  return { ...chat, origin, cloudChat: true, ...(cloudStartMode ? { cloudStartMode } : {}) } as Snapshot;
+  return {
+    ...chat,
+    origin,
+    cloudChat: true,
+    cloudStartSent: true,
+    ...(cloudStartMode ? { cloudStartMode } : {}),
+  } as Snapshot;
 }
 
 test("the start's card on this Mac's page names the mode the start carried, not this Mac's", async () => {
@@ -569,6 +575,7 @@ test("the start's card on the machine with no pick names the Cloud start default
 
 // The chat's session is there but Claude hasn't reported its modes; the page is on the machine (the handshake named
 // it), and the session's summary carries no Cloud host kind (the machine's acpmux runs it as its own).
+// With `cloudStartMode`, this page sent the start and its card still shows (`cloudStartSent`).
 async function machinePageChat(sessionId: string, turnCount = 1, cloudStartMode?: string): Promise<Snapshot> {
   const chat = await newChat(false);
   return {
@@ -576,7 +583,7 @@ async function machinePageChat(sessionId: string, turnCount = 1, cloudStartMode?
     origin: "remote",
     sessionId,
     cloudChat: true,
-    ...(cloudStartMode ? { cloudStartMode } : {}),
+    ...(cloudStartMode ? { cloudStartMode, cloudStartSent: true } : {}),
     summary: { ...chat.summary!, sessionId, turnCount } as Summary,
   } as Snapshot;
 }
@@ -586,18 +593,14 @@ test("a session on the machine page before its modes names the start's mode, not
   expect(chipText()).toBe("Manual");
 });
 
-test("a session on the machine page with its card gone names Cloud's pick, then the Cloud default", async () => {
-  const { holdCloudModePick, clearCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
+test("a chat this page did not send (started on the machine page) never names this Mac's Cloud pick", async () => {
+  // Review of #73716: a held Cloud pick of Manual made a machine-page chat read "Manual" while the machine started it
+  // in its own start level (Bypass permissions), and the guess was kept for the chat.
+  const { holdCloudModePick } = await import("../src/agent-session/acpmux/cloudModePick");
   holdCloudModePick("claude", "default");
   await render(await machinePageChat("machine-2"));
-  expect(chipText()).toBe("Manual");
-  clearCloudModePick();
-  dom.window.localStorage.clear();
-  (await import("../src/agent-session/acpmux/newChatMode")).resetNewChatModesForTests();
-  act(() => root?.unmount());
-  root = undefined;
-  await render(await machinePageChat("machine-3"));
   expect(chipText()).toBe("Bypass permissions");
+  expect((await import("../src/agent-session/acpmux/chatChipMemory")).loadChatMode("machine-2")).toBeUndefined();
 });
 
 // Cmd+D split, a reopened tab or a reload: the chat's first render named the start's mode, which is kept for the

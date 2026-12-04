@@ -1248,10 +1248,12 @@ export function ComposerPickers({
       ? keptMode.mode
       : undefined;
   const cloudSentPick = useCloudModePick(cloudHarness);
+  // This Mac's Cloud pick is what the start carried only when this page sent it (its card shows); any other Cloud
+  // chat (one started on the machine page) starts in the machine's own start level (review of #73716).
+  const cloudSentHere = snapshot.cloudChat === true && snapshot.cloudStartSent === true;
   const cloudFirstTurn = cloudAttached && (summary?.turnCount ?? 0) <= 1 && cloudKnown;
   const cloudSentId = cloudFirstTurn
-    ? ((snapshot.cloudChat === true ? snapshot.cloudStartMode : undefined) ??
-      cloudSentPick ??
+    ? ((cloudSentHere ? (snapshot.cloudStartMode ?? cloudSentPick) : undefined) ??
       cloudStartMode(cloudFamily, cloudHarness, levelAnswer)?.id)
     : undefined;
   const attachedId = keptModeId ?? cloudSentId;
@@ -1264,7 +1266,9 @@ export function ComposerPickers({
   // Kept for this chat: what it reports, else the mode its Cloud send started it in, so a reopen while
   // its machine connects names it too.
   const reportedModeId = summary?.modes?.currentModeId;
-  const modeToKeep = reportedModeId && !switching ? reportedModeId : keptModeId ? undefined : cloudSentId;
+  // A guess is never kept: only the mode a start this page sent carried, or what the agent reports.
+  const modeToKeep =
+    reportedModeId && !switching ? reportedModeId : keptModeId || !cloudSentHere ? undefined : cloudSentId;
   useEffect(() => {
     if (summary?.sessionId && harness && modeToKeep) rememberChatMode(summary.sessionId, { harness, mode: modeToKeep });
   }, [summary?.sessionId, harness, modeToKeep]);
@@ -1368,6 +1372,7 @@ export function ComposerPickers({
       startsOnCloud: snapshot.startsOnCloud === true,
       cloudChat: snapshot.cloudChat === true,
       cloudAttached,
+      cloudStartSent: cloudSentHere,
       cloudStartMode: snapshot.cloudStartMode ?? null,
       switchingPhase: snapshot.switching?.phase ?? null,
       opening,
