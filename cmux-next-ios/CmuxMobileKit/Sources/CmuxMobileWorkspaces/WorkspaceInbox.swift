@@ -379,7 +379,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// row inside its list: a busy Mac changes a few rows a frame, and a whole build ran for each.
     /// False (and `self` part-changed: patch a copy) when a change needs a whole build: a row of
     /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order, a
-    /// change of a row's workspace group. `order`: each workspace's first position in the list, by id, as `init` reads it.
+    /// change of a row's workspace group (its fold, name or color too).
+    /// `order`: each workspace's first position in the list, by id, as `init` reads it.
     /// What an update did beyond changing rows in place.
     struct PatchResult: Equatable {
         /// A row moved within its list or changed lists.

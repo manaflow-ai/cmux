@@ -210,10 +210,6 @@ extension AppStore {
         return workspace
     }
 
-    /// Mac-style public ids for the samples, so cmux links resolve in mock mode
-    /// (CmuxLink): workspace `n` is `ws_` + n in 32 hex digits, its tab `m` is
-    /// `tab_` + n·16+m, all of a workspace's tabs share pane `pane_` + n (the first
-    /// selected), and an agent tab's harness session is `mock-<tab id>`.
     /// The Mac's two workspace groups in mock mode: "Ship" (open) holds cmux.com, cmux-next-ios and
     /// fleet; "Docs" (folded) holds design system and blog. The Mac Studio's rows take its sidebar
     /// order (their list order), so the Workspaces list shows them in runs under the headers.
@@ -234,6 +230,10 @@ extension AppStore {
         }
     }
 
+    /// Mac-style public ids for the samples, so cmux links resolve in mock mode
+    /// (CmuxLink): workspace `n` is `ws_` + n in 32 hex digits, its tab `m` is
+    /// `tab_` + n·16+m, all of a workspace's tabs share pane `pane_` + n (the first
+    /// selected), and an agent tab's harness session is `mock-<tab id>`.
     static func mockLinkIDs(_ workspace: Workspace, index: Int) -> Workspace {
         func id(_ prefix: String, _ number: Int) -> String { prefix + String(format: "%032x", number) }
         var workspace = workspace
