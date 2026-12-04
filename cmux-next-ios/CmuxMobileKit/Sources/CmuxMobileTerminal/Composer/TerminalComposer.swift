@@ -208,15 +208,16 @@ struct TerminalComposer: View {
                 }
             }
             .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
-            // ↑ (send) is the primary action: glass tinted with the
-            // monochrome accent, never blue (design/ios.md); empty, plain glass.
-            // Empty (disabled): plain glass that does not react to a touch.
-            .glassEffect(failed ? .regular.tint(.red).interactive()
-                         : canSend || model.isUploading ? .regular.tint(Color.cmuxMobileAccent).interactive()
-                         : .regular, in: .circle)
+            // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
+            // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
+            // send button should not be liquid glass, just a normal material"); the field's glass
+            // around it stays. Empty (disabled): the plain fill of a control with nothing to do.
+            .cmuxMobilePressBackground(failed ? Color.red
+                                       : canSend || model.isUploading ? Color.cmuxMobileAccent
+                                       : Color.cmuxMobileFill, in: .circle)
             .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFillInLabel)
         .disabled(model.isUploading || !canSend)
         .contextMenu {
             Button("Send without Return", systemImage: "arrow.up.to.line") {
