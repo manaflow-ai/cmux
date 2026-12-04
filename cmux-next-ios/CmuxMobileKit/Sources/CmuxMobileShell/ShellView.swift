@@ -92,6 +92,10 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed path report for Settings → Transport → Connection and the DEV link overlay.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                LinkOverlayHost.applyLaunchDemo(demo, to: store)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -116,6 +120,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))
@@ -366,12 +371,12 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
-    /// Calls are hidden for v1 (UnfinishedFeature.chiefCalls). Voice mode is a call to an agent on
-    /// the same OpenAI key page, so it goes with them: no composer voice button while hidden.
-    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var callsSwitch = ""
+    /// Voice mode is hidden for v1 (UnfinishedFeature.voice): with no account installed there is no
+    /// voice button in either composer and nothing starts the voice bar. A flip installs or removes it.
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
 
     private var voiceAccountID: String? {
-        guard UnfinishedFeature.chiefCalls.isEnabled(stored: callsSwitch), shell.auth.isSignedIn else { return nil }
+        guard UnfinishedFeature.voice.isEnabled(stored: voiceSwitch), shell.auth.isSignedIn else { return nil }
         return shell.auth.user?.id
     }
 
