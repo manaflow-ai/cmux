@@ -42,6 +42,8 @@ struct ChatComposer: View {
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
+    /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
+    @Environment(\.chatPromptSent) private var promptSent
     @State private var planMode = false
     #if DEBUG
     @State private var ranOfflineSendDemo = false
@@ -617,6 +619,7 @@ struct ChatComposer: View {
         text = ""
         attachments = []
         sendCount += 1
+        promptSent.run()
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
 
@@ -988,3 +991,13 @@ extension ComposerVoiceStyle {
     }
 }
 #endif
+
+/// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
+/// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
+struct ChatPromptSentAction {
+    let run: @MainActor () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+}
