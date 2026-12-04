@@ -14,23 +14,57 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
     private static func openPageMenuItem(_ app: XCUIApplication, _ title: String) -> String? {
         C.steps([
             { C.tap(app.buttons["workspace.row.ws-cmux"].firstMatch, "workspace row ws-cmux") },
-            { C.pause(2); return nil },
-            { C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") },
+            { openPageMenu(app) },
             { menuItem(app, title) },
         ])
+    }
+
+    /// The workspace's Page Menu: the hittable one (a list behind may hold another), tapped as an element.
+    @MainActor
+    private static func openPageMenu(_ app: XCUIApplication) -> String? {
+        let menus = app.buttons.matching(NSPredicate(format: "label == 'Page Menu' OR identifier == 'Page Menu'"))
+        let end = Date().addingTimeInterval(12)
+        while Date() < end {
+            if let menu = menus.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                C.pause(1)
+                menu.tap()
+                C.pause(1.2)
+                return nil
+            }
+            C.pause(0.5)
+        }
+        tree(app, "no-page-menu")
+        return "no hittable Page Menu (\(menus.count) found)"
+    }
+
+    /// The screen's accessibility tree as an attachment (why a scene missed).
+    @MainActor
+    private static func tree(_ app: XCUIApplication, _ name: String) {
+        XCTContext.runActivity(named: "tree \(name)") { activity in
+            let text = XCTAttachment(string: app.debugDescription)
+            text.name = "tree~~\(name)"
+            text.lifetime = .keepAlways
+            activity.add(text)
+        }
     }
 
     /// Taps a menu row by its title's start, scrolling the open menu up to reach it.
     @MainActor
     private static func menuItem(_ app: XCUIApplication, _ title: String) -> String? {
         let item = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        guard item.waitForExistence(timeout: 6) else { return "no menu item \(title)" }
+        guard item.waitForExistence(timeout: 6) else {
+            tree(app, "no-\(title)")
+            return "no menu item \(title)"
+        }
         for _ in 0..<6 where !item.isHittable {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
             C.pause(0.5)
         }
-        guard item.isHittable else { return "menu item \(title) is not hittable" }
+        guard item.isHittable else {
+            tree(app, "unhittable-\(title)")
+            return "menu item \(title) is not hittable"
+        }
         item.tap()
         return nil
     }

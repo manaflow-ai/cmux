@@ -23,6 +23,9 @@ private let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 @MainActor
 @Observable
 public final class WorkspaceTabsSource: TabsDataSource {
+    #if DEBUG
+    @ObservationIgnored nonisolated(unsafe) static var captureSheetOpened = false
+    #endif
     public let workspaceID: String
     /// The tab chosen on this screen. When it disappears (a new workspace
     /// whose placeholder tab became the Mac's real tab), the active tab
@@ -949,6 +952,19 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// A page appeared: in a workspace this phone just created, its active
     /// agent chat or terminal opens with the keyboard up.
     func pageAppeared(_ tabID: String) {
+        #if DEBUG
+        // Capture vehicle only (never merge): CMUX_CAPTURE_SHEET=movetab|agentchats opens that
+        // sheet once, over the first page that appears, so every ref is captured the same way.
+        if !Self.captureSheetOpened, let sheet = ProcessInfo.processInfo.environment["CMUX_CAPTURE_SHEET"] {
+            Self.captureSheetOpened = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self else { return }
+                if sheet == "movetab" { self.movingTab = self.workspaceTab(tabID) }
+                if sheet == "agentchats" { self.showsAgentChats = true }
+            }
+        }
+        #endif
         guard focusOnOpen, tabID == activeTabID, let workspace, let tab = workspaceTab(tabID) else { return }
         switch tab.kind {
         case .agent:
