@@ -385,11 +385,7 @@
   --ui-switch-w: calc(var(--ds-control-icon) * 1.8);
 }
 
-/* An off switch shows a light knob on a grey track, as the system switch and Aside's do; the dark
-   surface knob sank into the track. The on switch keeps the shared accent track and knob. */
-:root[data-settings-look="refined"] .settings .ui-switch:not([data-checked]) .ui-switch-thumb {
-  background: light-dark(var(--polish-base), color-mix(in srgb, var(--polish-ink) 90%, var(--polish-base)));
-}
+
 
 /* The glass cards (Chief) are their group's container already: match the standard card fill, border,
    and radius so they inherit the same surface as every other Settings card while keeping opaque
@@ -1231,52 +1227,58 @@
   background: transparent;
 }
 
-/* macOS Tahoe pill toggle switch (measured: 44x20 track, 26x16 pill thumb, 2px inset, hsl(212.3 96.7% 52.2%) / #dfebff) */
+/* macOS Tahoe pill toggle switch (measured: 44x20 track, 26x16 pill thumb, 2px inset, hsl(212.3 96.7% 52.2%) / #dfebff).
+   The on track and knob are the shared switch's fade-in layers (ui/controls.css: ::before, ::after), so
+   the toggle stays one composited motion; only their colours are the look's. */
 :root[data-settings-look="refined"] .settings .ui-switch {
   --ui-switch-w: 44px;
   --ui-switch-h: 20px;
   --ui-switch-inset: 2px;
+  --ui-switch-duration: var(--cmux-motion-standard);
+  --ui-switch-ease: var(--look-ease-switch);
   border-radius: var(--ds-radius-full, 999px);
   background: var(--look-bg-1);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch {
   box-shadow: var(--look-shadow-2);
 }
 
-:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  width: 26px;
-  height: var(--look-px-16);
-  border-radius: var(--ds-radius-full, 999px);
-  background: var(--look-bg-3);
-  transition:
-    translate var(--cmux-motion-standard) var(--look-ease-switch),
-    width var(--cmux-motion-micro) var(--look-ease),
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  box-shadow: var(--look-thumb-shadow);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
-  width: 28px;
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch[data-checked] {
+:root[data-settings-look="refined"] .settings .ui-switch::before {
   background: var(--look-bg-4);
   box-shadow: var(--look-shadow-5);
 }
 
-:root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
+/* An off switch shows a light knob on a grey track, as the system switch and Aside's do; the dark
+   surface knob sank into the track. The on knob is the look's pale blue (its ::after). */
+:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
+  width: 26px;
+  height: var(--look-px-16);
+  border-radius: var(--ds-radius-full, 999px);
+  background: light-dark(var(--polish-base), color-mix(in srgb, var(--polish-ink) 90%, var(--polish-base)));
+  box-shadow: var(--look-thumb-shadow);
+  transition:
+    translate var(--ui-switch-duration) var(--ui-switch-ease),
+    scale var(--ui-switch-duration) var(--ui-switch-ease);
+}
+
+:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb::after {
   background: var(--look-bg-6);
+}
+
+:root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
   translate: 14px 0;
+}
+
+/* The Tahoe thumb elongates while pressed, from 26 to 28 px toward the track's middle: a scale with a
+   1 px shift, not a width, so the press stays on the compositor too. */
+:root[data-settings-look="refined"] .settings .ui-switch:active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  translate: 1px 0;
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  scale: calc(28 / 26) 1;
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked]:active .ui-switch-thumb {
   /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
-  translate: 12px 0;
+  translate: 13px 0;
 }
 
 /* Refined sliders closer to the Lab (4px track, 15px crisp elevated thumb) */

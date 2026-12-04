@@ -55,9 +55,11 @@
   /* one-material-allow: the opt-in glass knob's lens over its own track (Glass Controls, off by default), a control's few pixels, not a surface's material */
   -webkit-backdrop-filter: var(--glass-knob-lens);
   backdrop-filter: var(--glass-knob-lens);
-  transition:
-    translate var(--cmux-motion-quick) var(--cmux-ease-out),
-    scale var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+/* The glass knob has no on colour of its own: the track's fading fill tints it. */
+:root[data-settings-look="refined"] .settings[data-glass-controls] .ui-switch .ui-switch-thumb::after {
+  display: none;
 }
 
 /* SLIDER. The system slider's 16 px knob, drawn as glass over the filled track. */
