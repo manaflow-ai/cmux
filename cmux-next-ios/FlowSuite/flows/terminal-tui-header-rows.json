@@ -2,7 +2,7 @@
   "id": "terminal-tui-header-rows",
   "title": "With the keyboard up over a full-screen app (Claude Code), the pinned header ends on a row boundary of the transcript under it: no row is drawn half hidden under the header, also while the transcript streams",
   "source": [
-    "regression:34"
+    "pr:74483"
   ],
   "kit": [
     "CmuxMobileTerminalTests/TerminalGridSizingTests",
