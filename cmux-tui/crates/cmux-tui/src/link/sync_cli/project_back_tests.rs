@@ -63,6 +63,7 @@ fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
         name: name.to_owned(),
         remote: "/remote/shared".into(),
         local: "/local/shared".into(),
+        machine: None,
     };
     let manual = record("manual");
     assert_eq!(detach_record([manual.clone()].into_iter(), None).unwrap(), manual);
@@ -124,6 +125,7 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
         name: name.to_owned(),
         remote: "/remote/probe".into(),
         local: "/local/probe".into(),
+        machine: None,
     };
     // A move whose machine was deleted before Bring Back left its record (oldest first here).
     let stale = record("chat-move-p153e26cb1e2512a6-18ecb371360a72a0");

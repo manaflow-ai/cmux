@@ -239,7 +239,7 @@ struct CloudBringBack {
         var target = pending
         // A stop while a new target connects names this run's Retry, never that machine: nothing was copied there yet.
         if toMachine, target == nil {
-            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, progress: progress) { nil } } catch let failure as Failure {
+            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, folder: entry.localChat, progress: progress) { nil } } catch let failure as Failure {
                 throw Failure(message: failure.message, retry: again)
             }
         }

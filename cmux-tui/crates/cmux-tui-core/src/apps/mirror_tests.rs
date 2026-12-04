@@ -101,17 +101,23 @@ fn a_confirmed_local_install_grants_what_its_card_listed() {
     assert!(!local.grants_on_install("terminal:backend"), "elevated: its own sheet");
 }
 
-/// A local app installed with no card digest (an older client, `cmux apps set`) keeps the tier
-/// defaults, read scopes and sandboxed: its manifest is the maker's file, and no card showed it.
-/// A store app with no digest still gets its card's scopes (its manifest is the catalog's).
+/// Any app installed with no card digest (an older client, `cmux apps set`, a script) keeps the
+/// tier defaults, read scopes and sandboxed: no card showed its scopes, so the person confirmed
+/// none of them. A store app is no exception (base red: a store app with no digest got every
+/// scope it asks for, `net:` included, unsandboxed).
 #[test]
-fn a_local_app_installed_without_a_card_keeps_the_tier_defaults() {
+fn an_app_installed_without_a_card_keeps_the_tier_defaults() {
     let record = install_with(&facts(Tier::Unverified, Source::Local), true, None).unwrap();
     assert_eq!(names(&record.grants), ["workspace:read"]);
     assert!(record.sandboxed);
     assert_eq!(record.source, Source::Local);
     let store = install_with(&facts(Tier::Unverified, Source::Bundled), false, None).unwrap();
-    assert_eq!(names(&store.grants), ["net:api.open-meteo.com", "workspace:read"]);
+    assert_eq!(names(&store.grants), ["workspace:read"], "no card: read scopes only");
+    assert!(store.sandboxed);
+    let card = facts(Tier::Unverified, Source::Bundled);
+    let shown = install_with(&card, false, Some(card.scopes_digest())).unwrap();
+    assert_eq!(names(&shown.grants), ["net:api.open-meteo.com", "workspace:read"]);
+    assert!(!shown.sandboxed, "the card granted the network");
 }
 
 /// The card's digest names the tier and both scope lists: a scope added (or a tier changed)
@@ -140,4 +146,42 @@ fn an_install_from_a_card_the_app_changed_since_is_refused() {
     let card = store.scopes_digest();
     store.requested.insert("workspace:write".into());
     assert_eq!(install_with(&store, false, Some(card)).unwrap_err(), Reject::ScopesChanged);
+}
+
+/// One click installs an app only when the install grants read scopes alone and nothing past the
+/// tier defaults (read scopes, the tier's sandbox), for every tier: then no scope goes undisclosed.
+/// Anything more (a write scope, a `net:` host, a read scope that turns the sandbox off) needs the
+/// native consent sheet, which lists it (base red: no rule; every App Store click installed with
+/// the card's full scopes).
+#[test]
+fn an_app_installs_in_one_click_only_when_its_card_grants_no_more_than_the_defaults() {
+    let with = |tier: Tier, scopes: &[&str], optional: &[&str]| Facts {
+        tier,
+        source: Source::Bundled,
+        requested: scopes.iter().map(|s| s.to_string()).collect(),
+        optional: optional.iter().map(|s| s.to_string()).collect(),
+    };
+    assert!(with(Tier::Unverified, &["workspace:read"], &[]).installs_in_one_click());
+    assert!(
+        !with(Tier::Unverified, &["workspace:read", "net:api.open-meteo.com"], &[])
+            .installs_in_one_click()
+    );
+    assert!(
+        !with(Tier::Unverified, &["effect:write"], &[]).installs_in_one_click(),
+        "a write scope"
+    );
+    assert!(
+        !with(Tier::Unverified, &["integration:github:read"], &[]).installs_in_one_click(),
+        "a read scope that reaches out turns the sandbox off: the sheet says so"
+    );
+    let optional = with(Tier::Unverified, &["workspace:read"], &["effect:write", "net:x"]);
+    assert!(optional.installs_in_one_click(), "one click never grants the optional scopes");
+    assert_eq!(optional.confirmed_install(false).0, ["workspace:read".to_string()].into());
+    assert!(with(Tier::Verified, &["workspace:read"], &[]).installs_in_one_click());
+    assert!(
+        !with(Tier::Verified, &["workspace:read", "net:api.open-meteo.com"], &[])
+            .installs_in_one_click(),
+        "a verified app that asks for more than read scopes gets the sheet too"
+    );
+    assert!(!with(Tier::Verified, &["effect:write"], &[]).installs_in_one_click());
 }

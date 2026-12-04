@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sessions.askAgentResume.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "عندما يبدأ وكيل بدون دعم الاستئناف في طرفية، يسأل cmux مرة واحدة عن تشغيله."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kada se agent bez podrške za nastavak pokrene u terminalu, cmux jednom pita da ga uključi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Når en agent uden understøttelse af genoptagelse starter i en terminal, spørger cmux én gang, om den skal slås til."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wenn ein Agent ohne Fortsetzen-Unterstützung in einem Terminal startet, fragt cmux einmal, ob es eingeschaltet werden soll."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cuando un agente sin reanudación se inicia en un terminal, cmux pregunta una vez si quieres activarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quand un agent sans prise en charge de la reprise démarre dans un terminal, cmux propose une fois de l’activer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quando un agente senza ripresa si avvia in un terminale, cmux chiede una volta se attivarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "再開に対応していないエージェントがターミナルで起動すると、cmux がオンにするか一度だけ尋ねます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "នៅពេលភ្នាក់ងារដែលគ្មានការគាំទ្រការបន្តចាប់ផ្តើមក្នុងទែមីណាល់ cmux សួរម្តងដើម្បីបើកវា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "재개를 지원하지 않는 에이전트가 터미널에서 시작되면 cmux가 켤지 한 번 묻습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Når en agent uten støtte for gjenopptakelse starter i en terminal, spør cmux én gang om den skal slås på."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gdy w terminalu uruchomi się agent bez obsługi wznawiania, cmux raz zapyta, czy ją włączyć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quando um agente sem suporte a retomada inicia em um terminal, o cmux pergunta uma vez se deve ativá-la."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Когда в терминале запускается агент без поддержки возобновления, cmux один раз предлагает её включить."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เมื่อเอเจนต์ที่ไม่รองรับการทำต่อเริ่มในเทอร์มินัล cmux จะถามหนึ่งครั้งว่าจะเปิดหรือไม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Devam etme desteği olmayan bir ajan terminalde başladığında cmux bunu açmayı bir kez sorar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Коли в терміналі запускається агент без підтримки відновлення, cmux один раз пропонує її ввімкнути."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Khi một tác tử chưa hỗ trợ tiếp tục khởi động trong terminal, cmux hỏi một lần để bật tính năng này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "当不支持恢复的智能体在终端中启动时，cmux 会询问一次是否开启。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "當不支援恢復的代理在終端機中啟動時，cmux 會詢問一次是否開啟。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
