@@ -52,6 +52,8 @@ extension PaneCommitMotionTests {
         let host = try #require(harness.root.context.hosts["p4"], "SETUP: the zoomed pane has no host")
         let content = try #require(harness.provider.contents["p4"], "SETUP: the zoomed pane has no content")
         let picture = Picture(frame: content.bounds)
+        // As the terminal's host, the giver in the app, it has a layer of its own: the motion hides that layer under the last frame.
+        picture.wantsLayer = true
         if gives {
             let area = PaneContentAreaView(frame: content.bounds)
             area.autoresizingMask = [.width, .height]
