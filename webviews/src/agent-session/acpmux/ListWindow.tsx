@@ -38,6 +38,14 @@ const FIRST_VIEWPORT = 640;
 const laidOutHeight = (scroller: HTMLElement) =>
   scroller.clientHeight || (scroller.ownerDocument.defaultView?.innerHeight ?? 0);
 
+/** The least scroll from `top` that shows entry `active` whole (its nearest edge). */
+function followedTop(view: View, starts: readonly number[], active: number, top: number): number {
+  const at = view.margin + starts[active]!;
+  const size = starts[active + 1]! - starts[active]!;
+  if (at < top) return at;
+  return at + size > top + view.height ? at + size - view.height : top;
+}
+
 /** Scrolls `element` to `top` and gives where it landed (it clamps to its scroll range). */
 function scrollElement(element: HTMLElement, top: number): number {
   element.scrollTop = top;
@@ -113,9 +121,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   if (view && followed !== activeKey) {
     setFollowed(activeKey);
     if (activeKey !== undefined) {
-      const at = view.margin + starts[active]!;
-      const size = starts[active + 1]! - starts[active]!;
-      const next = at < top ? at : at + size > top + view.height ? at + size - view.height : top;
+      const next = followedTop(view, starts, active, top);
       if (next !== top) {
         setTop(next);
         setScrollTo({ top: next });
