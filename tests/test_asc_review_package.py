@@ -214,7 +214,7 @@ class NotesTests(FakeAscCase):
             "demoAccountName": "reviewer@example.com",
             "notes": "old notes: https://www.mailinator.com/v4/public/inboxes.jsp?to=reviewer.",
         }, LIVE_ENV)
-        self.assertIn("https://www.mailinator.com/v4/public/inboxes.jsp?to=reviewer (no", notes)
+        self.assertIn("https://www.mailinator.com/v4/public/inboxes.jsp?to=reviewer in Safari", notes)
 
     def test_a_new_mailinator_demo_account_gets_its_own_inbox(self):
         notes = pkg.render_notes(self.TEMPLATE, {

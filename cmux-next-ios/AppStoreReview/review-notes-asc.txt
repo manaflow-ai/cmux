@@ -10,7 +10,7 @@ Prior review resolutions:
 - Guideline 1.5: the Support URL is https://cmux.com/support.
 
 Submission a334b604-3956-4911-bd57-ee9eba14753b:
-- 2.1(b), 3.1.2(c): this version has no in-app purchases; no plans screen, no StoreKit, no subscription submitted. Every localization's description links the Terms of Use.
+- 2.1(b), 3.1.2(c): this version sells nothing: no plans screen, no StoreKit, no subscription submitted. Every localization's description links the Terms of Use.
 - 5.1.1(v): account deletion is in the app (steps below); a screen recording on a physical iPhone is attached.
 
 Delete your account (please try it last):
