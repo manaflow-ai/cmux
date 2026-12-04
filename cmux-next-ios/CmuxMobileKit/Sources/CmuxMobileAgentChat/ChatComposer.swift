@@ -853,15 +853,20 @@ struct QueuedPromptsView: View {
     /// The Mac's note over a paused queue (ComposerQueue.tsx): why it waits, and Resume, which
     /// lets acpmux run the held messages (`_acpmux/queue_edit {op: resume}`).
     /// At an accessibility size the reason wraps in a rounded rect, as the queued rows under it do,
-    /// instead of being cut to its first words in a capsule.
+    /// and Resume goes under it: side by side at AX5 the reason read "Pause d aft…" and the button
+    /// "Re-su-me", one syllable a line.
     private var pausedNote: some View {
         let large = typeSize.isAccessibilitySize
-        return HStack(spacing: 8) {
-            Image(systemName: "pause.circle.fill").font(.footnote).foregroundStyle(Color.cmuxMobileWarning)
-            Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
-            Spacer(minLength: 4)
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 8) {
+                Image(systemName: "pause.circle.fill").font(.footnote).foregroundStyle(Color.cmuxMobileWarning)
+                Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
+            }
+            if !large { Spacer(minLength: 4) }
             Button("Resume", systemImage: "play.fill") { store.resumeQueue() }
                 .font(.footnote.weight(.semibold))
+                .lineLimit(1)
                 .buttonStyle(.cmuxPressFill)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("chat.queue.resume")
