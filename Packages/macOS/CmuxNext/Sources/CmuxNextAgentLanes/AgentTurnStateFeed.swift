@@ -30,7 +30,7 @@ public final class AgentTurnStateFeed {
         params["kind"] as? String == "purged" && params["peer"] == nil && params["replaced"] as? Bool != true
     }
 
-    private let socket: String
+    let socket: String
     private let turns: AgentTurnStateStore
     /// The store's source of this watch (``AgentTurnStateStore/localSource`` for the app's
     /// own acpmux, else the mirrored host).
@@ -41,9 +41,14 @@ public final class AgentTurnStateFeed {
     /// and when it drops. The app offers a peer that connects later to the daemon update
     /// (`DaemonUpdates.peerSessionChanged`). Called once per such change: keep it O(1).
     private let peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)?
-    private var subscription: AgentActivityLineConnection?
-    private var directoryWatch: (any DispatchSourceFileSystemObject)?
-    private var watchedDirectory: String?
+    var subscription: AgentActivityLineConnection?
+    var directoryWatch: (any DispatchSourceFileSystemObject)?
+    var watchedDirectory: String?
+    /// Where the socket checks run (the disk can block), one at a time: their answers reach the main
+    /// thread in the order they were asked (``AgentTurnStateFeed+Socket``).
+    let socketChecks = DispatchQueue(label: "com.cmuxterm.app.next.agent-turn-states.socket", qos: .utility)
+    /// Reads the socket's path; tests replace it.
+    let socketCheck: @Sendable (String) -> AgentSocketCheck
     private var reconnect: Task<Void, Never>?
     private var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
     /// This connection's usage read (``usageRequest(cursor:)``): its numbers until the watch's page
@@ -72,7 +77,7 @@ public final class AgentTurnStateFeed {
     /// opened): a follow then lays only the rows it changed (``applyPage(_:keeping:keepingPeers:only:)``).
     /// A closed watch clears the live states (``lost(_:)``), so its first follow lays every row.
     private var storeWhole = false
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
 
     /// - Parameters:
     ///   - socketPath: The acpmux socket to watch.
@@ -82,9 +87,12 @@ public final class AgentTurnStateFeed {
     ///   - mirroring: Nil for this Mac's own acpmux; else the host (`chief:<id>`) of another
     ///     acpmux on this Mac whose chats the store also mirrors.
     ///   - peerSessionChanged: each change of an acpmux peer's session on this Mac's own acpmux.
+    ///   - socketCheck: reads the socket's path, off the main thread (tests replace it).
     public init(socketPath: String, turns: AgentTurnStateStore = .shared, lanes: AgentLaneStore = .shared,
-                mirroring host: String? = nil, peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)? = nil) {
+                mirroring host: String? = nil, peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)? = nil,
+                socketCheck: @escaping @Sendable (String) -> AgentSocketCheck = AgentSocketCheck.read) {
         socket = socketPath
+        self.socketCheck = socketCheck
         self.turns = turns
         self.lanes = lanes
         self.peerSessionChanged = peerSessionChanged
@@ -123,9 +131,14 @@ public final class AgentTurnStateFeed {
 
     // MARK: Watch
 
-    private func connect() {
+    /// Checks for the socket off the main thread; ``openWatch()`` runs when it is there.
+    func connect() {
         reconnect = nil
-        guard FileManager.default.fileExists(atPath: socket) else { return watchForSocket() }
+        checkSocket()
+    }
+
+    /// Opens the watch on the socket a check found.
+    func openWatch() {
         directoryWatch?.cancel()
         directoryWatch = nil
         watchedDirectory = nil
@@ -487,29 +500,5 @@ public final class AgentTurnStateFeed {
             self?.backoff = backoff
             self?.connect()
         }
-    }
-
-    /// Waits for the socket to appear: watches the nearest directory on its
-    /// path that exists (the daemon's home, else the folder it will be made
-    /// in) and connects on each change there. An event, not a poll.
-    private func watchForSocket() {
-        var directory = (socket as NSString).deletingLastPathComponent
-        while !FileManager.default.fileExists(atPath: directory), directory != "/" {
-            directory = (directory as NSString).deletingLastPathComponent
-        }
-        guard directory != watchedDirectory else { return }
-        logger.info("agent turn states: waiting for the socket in \(directory, privacy: .public)")
-        directoryWatch?.cancel()
-        directoryWatch = nil
-        let fd = open(directory, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler { [weak self] in
-            Task { @MainActor in self?.connect() }
-        }
-        source.setCancelHandler { close(fd) }
-        directoryWatch = source
-        watchedDirectory = directory
-        source.resume()
     }
 }

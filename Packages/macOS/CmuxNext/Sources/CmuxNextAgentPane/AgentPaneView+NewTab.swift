@@ -48,20 +48,27 @@ extension AgentPaneView {
         shownPushes.flush(self)
     }
 
-    /// The open tabs and workspaces changed while this page shows (Leo 2026-10-11: rows for New
-    /// Tab pages and workspaces gone since stayed listed). The page's bar takes the new places in
-    /// place, as an `acpmux-newtab-places` event, with no remount: what is typed stays.
+    /// The open tabs and workspaces changed while this page is a New Tab page (Leo 2026-10-11: rows for New
+    /// Tab pages and workspaces gone since stayed listed). The model takes them now; the page's bar takes them in
+    /// place, as an `acpmux-newtab-places` event when someone can see it, with no remount: what is typed stays.
     public func refreshNewTabPlaces(tabs: [AgentPaneOmnibar.Tab], workspaces: [AgentPaneOmnibar.Workspace]) {
         guard model.sessionId == nil, var page = model.newTab,
               page.omnibar.tabs != tabs || page.omnibar.workspaces != workspaces else { return }
         page.omnibar.tabs = tabs
         page.omnibar.workspaces = workspaces
         model.adoptNewTab(page)
-        // Only the two lists that changed: the page takes `tabs` and `workspaces` from this event and keeps the
-        // rest of its bar (webviews newtab/adoption.ts `useNewTabPlaces`). The whole bar (every palette action,
-        // recent pages, commands) was 32 of the 37 ms after Ctrl-`'s handler: each tab change runs this before
-        // the key's commit (NewTabPlacesFeed, SHORTCUT LATENCY 2026-11-02).
-        guard let data = try? JSONEncoder().encode(PlacesEvent(tabs: tabs, workspaces: workspaces)),
+        // The page gets the lists once someone can see it (``AgentPaneShownPushes``), the newest then: a New Tab
+        // page behind another tab, parked or reserved costs no encode and no script per tab change.
+        shownPushes.push("newTabPlaces", to: self, newTabOnly: true) { $0.sendNewTabPlaces() }
+    }
+
+    /// Sends the page's open tabs and workspaces as they are now. Only the two lists: the page takes `tabs` and
+    /// `workspaces` from this event and keeps the rest of its bar (webviews newtab/adoption.ts `useNewTabPlaces`).
+    /// The whole bar (every palette action, recent pages, commands) was 32 of the 37 ms after Ctrl-`'s handler:
+    /// each tab change ran this before the key's commit (NewTabPlacesFeed, SHORTCUT LATENCY 2026-11-02).
+    private func sendNewTabPlaces() {
+        guard model.sessionId == nil, let page = model.newTab,
+              let data = try? JSONEncoder().encode(PlacesEvent(tabs: page.omnibar.tabs, workspaces: page.omnibar.workspaces)),
               let json = String(data: data, encoding: .utf8) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-places', {detail: \(json)}))")
     }

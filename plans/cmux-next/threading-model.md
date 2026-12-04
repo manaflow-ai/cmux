@@ -168,6 +168,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   writer's O(1) batch swap; at most 8,192 lines wait to be taken, more are dropped and counted in a `log_dropped` line)
 - Daemon: `cmux-tui reader <path>`, `com.cmuxterm.next.daemon.write`, `com.cmuxterm.next.daemon.slow-log`, `com.cmuxterm.next.daemon.path.<machine>`,
   `com.cmuxterm.next.daemon.exit.<pid>`, `com.cmuxterm.next.retry-wake`, `com.cmuxterm.next.process-progress`
+- Agent turn states: `com.cmuxterm.app.next.agent-turn-states.socket` (AgentTurnStateFeed's socket checks and its
+  folder watch, utility, serial: it blocks only on the existence checks of the acpmux socket's path and its parent
+  folders; one check per connect and per change of the folder it waits in; the answers reach the main actor through
+  MainDelivery in the order asked)
 - Control: `com.cmuxterm.next.control.accept`, `com.cmuxterm.next.control.<id>`
 - Cloud credentials: `cmux.cloud.link-credential`, `cmux.cloud.hands.stdin` (the hands engine's JSON lines into
   the bundled `cmux cloud hands` child's stdin, user-initiated, serial: its pipe writes block only it and keep
