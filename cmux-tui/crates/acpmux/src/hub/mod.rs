@@ -441,6 +441,7 @@ mod startup;
 #[cfg(test)]
 mod startup_wait_tests;
 mod steer_end;
+pub(crate) mod steer_handover;
 #[cfg(test)]
 mod steer_on_start_tests;
 pub(crate) mod stop_condition;
@@ -2522,6 +2523,10 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // An Antigravity, OpenCode or Gemini CLI chat saved while acpmux took it for one that
+        // cannot steer steers too (`steer_handover.rs`).
+        let takes = steer_handover::takes(meta.agent_info.as_ref());
+        meta.steering |= takes != steer_handover::Takes::Not;
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
@@ -2655,6 +2660,12 @@ impl Hub {
             inbound: std::sync::OnceLock::new(),
             closed: tokio::sync::watch::channel(false).0,
             steering: AtomicBool::new(steering),
+            steer_handover: AtomicBool::new(matches!(
+                takes,
+                steer_handover::Takes::HandsOver | steer_handover::Takes::HandsOverBetweenTools
+            )),
+            steer_between_tools: AtomicBool::new(takes == steer_handover::Takes::HandsOverBetweenTools),
+            steer_answered: Notify::new(),
             backgrounds_work: AtomicBool::new(backgrounds_work),
             person: AtomicBool::new(false),
             wait_start: AtomicBool::new(wait_start),
