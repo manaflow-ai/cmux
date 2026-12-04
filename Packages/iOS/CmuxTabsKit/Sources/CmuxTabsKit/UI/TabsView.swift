@@ -1114,16 +1114,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 chrome.swiping = false
             }
         case .newTab where newTabIsPage:
-            // As a roll onto the chip does: the tab on screen stays and the chip's menu opens. Not in
-            // the no-animation transaction: the strip glides to the chip and opens the menu when it
-            // arrives (`PagedTabStrip.toNewTab`).
+            // As a roll onto the chip does: the tab on screen stays and the chip's menu opens.
             withTransaction(t) {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                parkedOnNewTab = true
+                newTabMenuOpen = true
             }
-            parkedOnNewTab = true
-            newTabMenuOpen = true
         case .newTab:
             guard let option = source.newTabOptions.first else { return }
             Task {

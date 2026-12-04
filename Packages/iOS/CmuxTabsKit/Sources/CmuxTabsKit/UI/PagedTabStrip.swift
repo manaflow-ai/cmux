@@ -473,10 +473,10 @@ struct NewTabChipMenu: ViewModifier {
     var options: [TabsKitNewTabOption]?
     var onPick: (TabsKitNewTabOption) -> Void
     var onDismiss: () -> Void
-
-    @Environment(\.tabsKitTheme) private var theme
     /// The row rests on the chip (`PagedTabStrip.menuArrived`): it is not gliding to it.
     @Environment(\.tabsKitNewTabMenuArrived) private var arrived
+
+    @Environment(\.tabsKitTheme) private var theme
 
     func body(content: Content) -> some View {
         if isNewTab {
