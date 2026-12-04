@@ -74,7 +74,10 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
             // keyboard, and the row rides it.
             app = launch(kind: "html", choice: "phone", placement: placement)
             waitForRow(app)
-            pause(1.5)
+            // Loaded: the row's trailing control is Reload again, not Stop.
+            let loaded = app.buttons.matching(NSPredicate(format: "identifier == 'browser.reload' AND label == 'Reload'")).firstMatch
+            XCTAssertTrue(loaded.waitForExistence(timeout: 15), "\(name): the page never finished loading")
+            pause(0.8)
             attach("\(name)-phone-1-keyboard-down")
             checkRow(app, keyboardToggle: false, label: nil, "\(name) phone")
             let field = app.webViews.descendants(matching: .any)
@@ -156,7 +159,9 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
     private func launch(kind: String, choice: String, placement: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-placement", kind, "-cmuxMobile.settings.browserOpenDefault", choice,
-                                "-cmuxMobile.settings.horizontalTabs", "YES", "-devswitch.shell.toolbarPlacement", placement]
+                                "-cmuxMobile.settings.horizontalTabs", "YES", "-devswitch.shell.toolbarPlacement", placement,
+                                // The shipped key bar: an earlier suite on this simulator may have left another variant.
+                                "-devswitch.browser.keybar", "groups"]
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app
