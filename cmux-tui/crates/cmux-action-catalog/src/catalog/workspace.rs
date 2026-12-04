@@ -520,7 +520,7 @@ pub static ACTIONS: &[Action] = &[
         id: "palette.toggleWorkspacePin",
         group: GROUP,
         title: t("ActionCatalog", "action.palette.toggleWorkspacePin", "Pin/Unpin Workspace"),
-        keywords: &["pin", "unpin", "favorite"],
+        keywords: &["pin", "unpin", "favorite", "keep", "stick"],
         category: "workspace",
         symbol: "pin",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,

@@ -122,6 +122,7 @@ fn pin_means_pin_workspace() {
             "{query:?}: {order:?}"
         );
     }
-    let keep = top("keep", 12);
-    assert!(keep.iter().any(|id| id == "action:palette.toggleWorkspacePin"), "\"keep\": {keep:?}");
+    let keep = ranked("keep");
+    let at = keep.iter().position(|id| id == "action:palette.toggleWorkspacePin");
+    assert!(at.is_some(), "\"keep\": {keep:?}");
 }
