@@ -331,6 +331,8 @@ mod tests {
             ("mod.rs", 2, 1),
             // The gated background raise and its raise back.
             ("uncover.rs", 2, 0),
+            // An action name matched, not performed.
+            ("roles.rs", 1, 0),
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/platform/macos");
         for entry in std::fs::read_dir(&dir).expect("macos sources") {
