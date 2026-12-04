@@ -407,6 +407,72 @@ import Testing
         #expect(connection.windowsByID[staged]?.layout.height == 23)
     }
 
+    /// Answers queued commands for windows 1 and 2, with every rects reply reporting a top title
+    /// row, and returns how many rects fetches it answered for each window.
+    private func drainWithTopTitleRows(_ connection: RemoteTmuxControlConnection) -> [Int: Int] {
+        var fetches: [Int: Int] = [:]
+        var guardCount = 0
+        while let kind = connection.pendingCommandKindsForTesting.first, guardCount < 100 {
+            guardCount += 1
+            switch kind {
+            case .listWindows:
+                reply(connection, lines: [windowLine(1), windowLine(2)])
+            case let .paneRects(windowId, _):
+                fetches[windowId, default: 0] += 1
+                reply(connection, lines: ["%\(paneId(windowId)) 0 1 80 23 1 top :shell"])
+            default:
+                reply(connection, lines: [])
+            }
+        }
+        return fetches
+    }
+
+    /// A staged window's first push that agrees with its rects reply is not a change, so the
+    /// next window list fetches nothing for it.
+    @Test func borderStatusPushAgreeingWithAStagedWindowsReplyFetchesNoRects() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+
+        reply(connection, lines: [windowLine(1), windowLine(2)])
+        answerUntilPaneRectsAtHead(connection)
+        guard case let .paneRects(staged, _)? = connection.pendingCommandKindsForTesting.first else {
+            Issue.record("the window list queued no rects fetch")
+            return
+        }
+        reply(connection, lines: ["%\(paneId(staged)) 0 1 80 23 1 top :shell"])
+        #expect(connection.initialBatchStaged[staged] != nil)
+
+        connection.handleMessageForTesting(.subscriptionChanged(
+            name: RemoteTmuxControlConnection.borderStatusSubscriptionPrefix + "\(staged)", value: "top"
+        ))
+        // Only the other window's first fetch runs; nothing is queued again for the staged one.
+        let other = staged == 1 ? 2 : 1
+        #expect(drainWithTopTitleRows(connection) == [other: 1])
+        #expect(connection.windowsByID.keys.sorted() == [1, 2])
+
+        connection.requestWindows()
+        #expect(drainWithTopTitleRows(connection).isEmpty)
+    }
+
+    /// tmux can push a window's border status before that window's first rects reply lands. The
+    /// reply is at least as new as the push, so the push is a baseline and costs no extra fetch.
+    @Test func borderStatusPushBeforeAWindowsFirstRectsReplyFetchesNoExtraRects() {
+        let (connection, writer, pipe) = attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+
+        reply(connection, lines: [windowLine(1), windowLine(2)])
+        #expect(connection.pendingLayouts[1] != nil)
+        #expect(connection.initialBatchStaged[1] == nil)
+        connection.handleMessageForTesting(.subscriptionChanged(
+            name: RemoteTmuxControlConnection.borderStatusSubscriptionPrefix + "1", value: "top"
+        ))
+
+        #expect(drainWithTopTitleRows(connection) == [1: 1, 2: 1])
+        #expect(connection.windowTitleRowPlacements[1] == .top)
+        connection.requestWindows()
+        #expect(drainWithTopTitleRows(connection).isEmpty)
+    }
+
     /// tmux reports `%layout-change` for every window when one window's size changes. A window
     /// whose layout did not change needs no rects fetch.
     @Test func identicalLayoutChangeFetchesNoRects() {
