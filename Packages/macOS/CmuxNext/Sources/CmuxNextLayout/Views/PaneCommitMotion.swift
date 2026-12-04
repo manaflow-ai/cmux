@@ -245,7 +245,7 @@ final class PaneCommitMotion {
             riders.append(host)
             // A floating pane shows at its place at once: it has no move of its own.
             guard screen.baseGeometry.floatingCards[host.pane] == nil, let new = host.layer?.frame else { continue }
-            changes.append(Change(host: host, old: Self.start(of: new, among: staying), new: new, comes: true))
+            changes.append(Change(host: host, old: start(of: host, in: new, among: staying), new: new, comes: true))
         }
         // A camera that moves in this pass (the strip's or a row column's reveal of a new column or row past the screen's
         // edge) moves on the `scroll` spring. A split's panes then take that spring too: the camera and the panes are one

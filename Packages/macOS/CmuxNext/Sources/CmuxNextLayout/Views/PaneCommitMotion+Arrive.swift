@@ -112,6 +112,7 @@ extension PaneCommitMotion {
                 move(layer, spring, origin: change.origin, size: change.size)
                 moveRing(of: change, spring)
                 moveClip(of: change, spring, showsOldPicture: unzooms === change.host)
+                followOnRingAndClip(of: change)
                 // After the clip's move: a clip that moves takes the ground strips in, under its content.
                 showGround(beside: change)
             }
@@ -156,5 +157,179 @@ extension PaneCommitMotion {
         let time = Motion.panes.spring(.scroll).settlingTime(within: Self.rest)
         remaining = max(remaining, time)
         MotionTrace.note("layout.commit: split moves on the camera's spring, which starts in its turn (spring: scroll, time: \(time))")
+    }
+}
+
+/// A pane that comes beside a neighbour that still moves from an earlier act: the model frames say where that neighbour
+/// rests, not where it shows. Each edge of the coming pane takes the in-flight move of the neighbour's edge that faces it,
+/// so it shows on that edge in every frame, until that act's spring ends.
+extension PaneCommitMotion {
+    /// ``start(of:among:)`` for `host`, which comes into `rect`, with the moves still in flight on its neighbours put on
+    /// its layer (``edgesInFlight(of:among:current:)``). In the act's pass before `cut`: a hole under a pane reads the
+    /// moves on it when it is cut.
+    func start(of host: PaneHostView, in rect: CGRect, among staying: [Change]) -> CGRect {
+        if let layer = host.layer {
+            for edges in Self.edgesInFlight(of: rect, among: staying, current: serial + 1) {
+                follow(edges, on: layer, origin: edges.lead, size: edges.size)
+            }
+        }
+        return Self.start(of: rect, among: staying)
+    }
+
+    /// The in-flight move of one earlier act on a coming pane's edges: how far its leading (left, top) and trailing
+    /// (right, bottom) edges show from their places at that act's start, and one animation of that act, for its spring
+    /// and its begin time on `layer`.
+    struct InFlightEdges {
+        /// The act's key prefix, `pane.commit.<serial>.`.
+        var act: String
+        var source: CASpringAnimation
+        var layer: CALayer
+        var lead = CGPoint.zero, trail = CGPoint.zero
+        var size: CGSize { CGSize(width: trail.x - lead.x, height: trail.y - lead.y) }
+    }
+
+    /// Each earlier act whose moves are still on a neighbour of `rect`, with the move of the edge of each neighbour that
+    /// faces `rect`: the neighbours before and after it give its x edges, the ones above and below its y edges. A move of
+    /// a neighbour on the other axis is not on an edge that it shares with `rect`, and gives nothing; an axis with one
+    /// neighbour moves that edge only, and the far edge rests. One act has one spring and one begin time, so the edges
+    /// of two neighbours in one act add up; should two of them differ, only the first neighbour's edge (before, then
+    /// above) is taken. Acts of different serials have keys of their own.
+    static func edgesInFlight(of rect: CGRect, among staying: [Change], current: Int) -> [InFlightEdges] {
+        var acts: [String: InFlightEdges] = [:]
+        for side in [Side.leading, .top, .trailing, .bottom] {
+            guard let layer = neighbour(of: rect, on: side, among: staying)?.host.layer else { continue }
+            for (act, moves) in inFlight(on: layer, current: current) {
+                var edges = acts[act] ?? InFlightEdges(act: act, source: moves.source, layer: layer)
+                guard sameTiming(edges, moves.source, on: layer) else {
+                    MotionTrace.note("layout.commit: \(act) moves two neighbours of a new pane on two springs; one edge rests")
+                    continue
+                }
+                let anchor = layer.anchorPoint, p = moves.position, s = moves.size
+                switch side {
+                case .leading: edges.lead.x = p.x + (1 - anchor.x) * s.width
+                case .top: edges.lead.y = p.y + (1 - anchor.y) * s.height
+                case .trailing: edges.trail.x = p.x - anchor.x * s.width
+                case .bottom: edges.trail.y = p.y - anchor.y * s.height
+                }
+                acts[act] = edges
+            }
+        }
+        return acts.keys.sorted().compactMap { acts[$0] }
+    }
+
+    /// Whether `animation` on `layer` has the spring and the begin time of `edges`' act (within a millisecond: two acts
+    /// are a frame apart).
+    private static func sameTiming(_ edges: InFlightEdges, _ animation: CASpringAnimation, on layer: CALayer) -> Bool {
+        let a = edges.source, begin = { (time: CFTimeInterval, on: CALayer) -> CFTimeInterval in time == 0 ? 0 : on.convertTime(time, to: nil) }
+        return a.mass == animation.mass && a.stiffness == animation.stiffness && a.damping == animation.damping
+            && a.initialVelocity == animation.initialVelocity && abs(begin(a.beginTime, edges.layer) - begin(animation.beginTime, layer)) < 0.001
+    }
+
+    /// The moves on `layer` of each act before act `current`, by its key prefix: the start values of its position and of
+    /// its size, and one of its animations. A move's key is `pane.commit.<serial>.<key path>` (``add(_:from:to:on:_:)``).
+    static func inFlight(on layer: CALayer, current: Int) -> [String: (position: CGPoint, size: CGSize, source: CASpringAnimation)] {
+        var acts: [String: (position: CGPoint, size: CGSize, source: CASpringAnimation)] = [:]
+        for key in layer.animationKeys() ?? [] where key.hasPrefix("pane.commit.") && !key.hasPrefix("pane.commit.\(current).") {
+            guard let animation = layer.animation(forKey: key) as? CASpringAnimation, animation.isAdditive, let path = animation.keyPath,
+                  path == "position" || path == "bounds.size", key.hasSuffix("." + path), let from = animation.fromValue as? NSValue else { continue }
+            let act = String(key.dropLast(path.count))
+            var moves = acts[act] ?? (position: .zero, size: .zero, source: animation)
+            if path == "position" { moves.position = from.pointValue } else { moves.size = from.sizeValue }
+            acts[act] = moves
+        }
+        return acts
+    }
+
+    /// Puts `edges` on `layer` of a coming pane: `origin` and `size` away from its place and size at that act's start,
+    /// under that act's key, on its spring from its begin time. The act's moves on the neighbour and these end together,
+    /// ``finish()`` takes both away, and a hole under the pane reads them as that act's move. A begin time of 0: the act
+    /// is not committed yet, and the copy starts with it.
+    func follow(_ edges: InFlightEdges, on layer: CALayer, origin: CGPoint, size: CGSize) {
+        let anchor = layer.anchorPoint
+        let point = CGPoint(x: origin.x + anchor.x * size.width, y: origin.y + anchor.y * size.height)
+        let moves: [(String, NSValue, NSValue)] = [("position", NSValue(point: point), NSValue(point: .zero)), ("bounds.size", NSValue(size: size), NSValue(size: .zero))]
+        for (path, from, to) in moves where path == "position" ? point != .zero : size != .zero {
+            guard let animation = edges.source.copy() as? CASpringAnimation else { continue }
+            animation.keyPath = path
+            animation.fromValue = from
+            animation.toValue = to
+            animation.isAdditive = true
+            if edges.source.beginTime != 0 {
+                animation.beginTime = layer.convertTime(edges.layer.convertTime(edges.source.beginTime, to: nil), from: nil)
+            }
+            layer.add(animation, forKey: edges.act + path)
+            moved.append((layer: layer, key: edges.act + path))
+        }
+    }
+
+    /// A coming pane's ring and moving clip take the in-flight moves that its layer took (``start(of:in:among:)``), as
+    /// they take its own move: the ring its origin and size, the ring's layers and the clip their size. Each of those
+    /// layers that the moves together make narrower than nothing hides until it has room. After the clip's own move.
+    func followOnRingAndClip(of change: Change) {
+        guard change.comes, let layer = change.host.layer else { return }
+        let acts = Self.inFlight(on: layer, current: serial)
+        guard !acts.isEmpty else { return }
+        let ring = change.host.chrome.layer
+        let clip = change.host.clipView.layer.flatMap { clip in moved.contains { $0.layer === clip } ? clip : nil }
+        for act in acts.keys.sorted() {
+            guard let moves = acts[act] else { continue }
+            let edges = InFlightEdges(act: act, source: moves.source, layer: layer)
+            let origin = CGPoint(x: moves.position.x - layer.anchorPoint.x * moves.size.width, y: moves.position.y - layer.anchorPoint.y * moves.size.height)
+            if let ring { follow(edges, on: ring, origin: origin, size: moves.size) }
+            for each in (ring?.sublayers ?? []) + (clip.map { [$0] } ?? []) { follow(edges, on: each, origin: .zero, size: moves.size) }
+        }
+        for each in [layer] + (ring.map { [$0] + ($0.sublayers ?? []) } ?? []) + (clip.map { [$0] } ?? []) { hideWhileNarrowerThanNothing(each) }
+    }
+
+    /// Hides `layer` while the size moves on it (this act's and the in-flight ones that it took) together make it narrower
+    /// than nothing: a frame with a size below zero is no frame. The moves of two acts have two springs and two begin
+    /// times, and their sum has no closed form for its zero: the last time on a 240 Hz grid at which the layer is
+    /// narrower than nothing, then the time after it at which it has room, to a tenth of a millisecond.
+    func hideWhileNarrowerThanNothing(_ layer: CALayer) {
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil), rest = layer.bounds.size
+        let sizes = (layer.animationKeys() ?? []).compactMap { key -> (spring: CASpringAnimation, from: CGSize, past: Double)? in
+            guard key.hasPrefix("pane.commit."), key.hasSuffix(".bounds.size"), let spring = layer.animation(forKey: key) as? CASpringAnimation,
+                  spring.isAdditive, let from = spring.fromValue as? NSValue else { return nil }
+            return (spring, from.sizeValue, spring.beginTime == 0 ? 0 : now - spring.beginTime)
+        }
+        let end = sizes.map { $0.spring.duration - $0.past }.max() ?? 0
+        func narrower(at t: Double) -> Bool {
+            let shown = sizes.reduce(rest) { size, move in
+                let left = Self.left(of: move.spring, at: t + move.past)
+                return CGSize(width: size.width + move.from.width * left, height: size.height + move.from.height * left)
+            }
+            return shown.width < -0.5 || shown.height < -0.5
+        }
+        guard end > 0, var low = stride(from: 0, through: end, by: 1.0 / 240).filter(narrower).last else { return }
+        var hidden = min(end, low + 1.0 / 240)
+        while hidden - low > 0.0001 {
+            let mid = (low + hidden) / 2
+            if narrower(at: mid) { low = mid } else { hidden = mid }
+        }
+        let gate = CAKeyframeAnimation(keyPath: "opacity")
+        gate.calculationMode = .discrete
+        gate.isAdditive = true
+        gate.values = [NSNumber(value: Float(-1)), NSNumber(value: Float(0))]
+        gate.keyTimes = [0, NSNumber(value: hidden / end), 1]
+        gate.duration = end
+        let key = "pane.commit.\(serial).follow"
+        layer.add(gate, forKey: key)
+        moved.append((layer: layer, key: key))
+    }
+
+    /// The part of its way (from 1 to 0) that `spring` has left `t` seconds after its begin; 0 from its
+    /// duration on, when Core Animation takes it away.
+    static func left(of spring: CASpringAnimation, at t: Double) -> Double {
+        guard t > 0 else { return 1 }
+        guard t < spring.duration else { return 0 }
+        let w = (spring.stiffness / spring.mass).squareRoot(), z = spring.damping / (2 * (spring.stiffness * spring.mass).squareRoot())
+        let v = spring.initialVelocity
+        if abs(z - 1) < 1e-3 { return (1 + (w - v) * t) * exp(-w * t) }
+        if z > 1 {
+            let s = w * (z * z - 1).squareRoot(), fast = -z * w - s, slow = -z * w + s, part = (-v - fast) / (slow - fast)
+            return part * exp(slow * t) + (1 - part) * exp(fast * t)
+        }
+        let d = w * (1 - z * z).squareRoot()
+        return exp(-z * w * t) * (cos(d * t) + (z * w - v) / d * sin(d * t))
     }
 }
