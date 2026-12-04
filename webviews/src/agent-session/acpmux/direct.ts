@@ -17745,7 +17745,7 @@ export class AcpmuxDirectClient {
   private sealedEvents(
     ask: SealedPageAsk & { kinds: string[] },
     deadline?: number,
-    sent: Record<string, unknown> = ask,
+    sent: SealedPageAsk & { kinds: string[] } = ask,
   ): Promise<any> {
     const kept = this.sealedPages.get(ask);
     if (kept) return Promise.resolve(kept);
