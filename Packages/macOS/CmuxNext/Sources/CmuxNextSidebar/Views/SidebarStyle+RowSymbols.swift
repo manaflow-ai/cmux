@@ -40,10 +40,12 @@ extension SidebarStyle {
         let tabSized = (rowGlyphOpticalSide * Metrics.tabIconSize / max(1, glyphInk) * 2).rounded() / 2
         return min(tabSized, (iconColumnBox * 2).rounded(.down) / 2)
     }
-    /// ``rowGlyphOptics`` at the favicon's side, its raster box grown by the same share, so a favicon's bitmap holds
-    /// the pixels its larger frame draws (a margined app icon draws past its ink's square).
+    /// ``rowGlyphOptics`` at the favicon's side. Its raster box is the tab's (grown by the tab size's share, before the
+    /// column clamp), so a favicon's bitmap holds the pixels its frame draws (a margined app icon draws past its ink's
+    /// square), and the bitmap never shrinks as the text size grows: the clamp scales only the drawing down.
     static var rowFaviconOptics: SidebarOpticalGlyph {
-        let grow = rowFaviconOpticalSide / max(1, rowGlyphOpticalSide)
+        let glyphInk = Metrics.densityToken("sidebarGlyphInk") ?? Metrics.tabIconSize * 11 / 16
+        let grow = max(rowFaviconOpticalSide, Metrics.tabIconSize / max(1, glyphInk) * rowGlyphOpticalSide) / max(1, rowGlyphOpticalSide)
         // A favicon is a picture: its larger side fills the square, never past it into the title's gap.
         return SidebarOpticalGlyph(target: rowFaviconOpticalSide, box: rowGlyphOptics.box.map { ($0 * grow * 2).rounded(.up) / 2 },
                                    fit: .picture)
