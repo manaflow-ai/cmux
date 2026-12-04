@@ -87,6 +87,10 @@ struct KeyBarScrollerKeys: View {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
                 ForEach(KeyBarKey.row, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
+                        // Paste's system control overhangs its cap into the
+                        // gaps; it draws above its neighbours so their glass
+                        // never covers it (a covered paste control draws nothing).
+                        .zIndex(key == .paste ? 1 : 0)
                 }
             }
             .padding(.trailing, TerminalDockMetrics.horizontalInset)
@@ -105,13 +109,16 @@ struct KeyBarScrollerKey: View {
         Group {
             if key == .paste {
                 // The system paste control: no "Allow Paste" prompt (Codex QA F14).
-                // Its glass is a key-shaped sibling behind it, not a glass
-                // effect around it: wrapped in the glass's own layers, the
-                // control (drawn by iOS itself) came out as a black slab on a
-                // phone. Its size is the key's, never its own larger one.
-                PasteKeyCap(model: model)
+                // The key is a glyph key's glass cap; the control sits on it,
+                // centred, at its own size. That size is its minimum: forced
+                // to the key's 32 x 28 pt, iOS drew nothing in it and a tap
+                // pasted nothing. Its background is clear, so only its glyph
+                // shows on the cap. The cap is a sibling under it, never a
+                // glass effect around it: inside the glass's own layers the
+                // control came out as a black slab on a phone.
+                KeyGlassCap()
                     .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
-                    .background { KeyGlassCap() }
+                    .overlay { PasteKeyCap(model: model) }
             } else {
                 KeyCap(key: key, model: model)
             }
@@ -279,19 +286,16 @@ struct PasteKeyCap: UIViewRepresentable {
         let control = UIPasteControl(configuration: configuration)
         control.target = model.controller?.surface
         control.accessibilityIdentifier = "terminal.key.paste"
-        // The key's frame wins over the control's own size.
-        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
-            control.setContentCompressionResistancePriority(.defaultLow, for: axis)
-            control.setContentHuggingPriority(.defaultLow, for: axis)
-        }
         return control
     }
 
-    /// A key's size, whatever the control asks for: on a phone its own size
-    /// was taller than the row (the slab over the row's glass).
+    /// The control's own size, whatever the key's: smaller than that, iOS
+    /// draws nothing in it and ignores its taps. It overhangs the 32 x 28 pt
+    /// cap by a few points into the gaps and the row's lift room, unseen.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPasteControl, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? TerminalDockMetrics.minKeyWidth,
-               height: proposal.height ?? TerminalDockMetrics.keyRowHeight)
+        let size = uiView.intrinsicContentSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        return size
     }
 
     func updateUIView(_ control: UIPasteControl, context: Context) {

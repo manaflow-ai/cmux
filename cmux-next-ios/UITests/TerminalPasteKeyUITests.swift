@@ -47,15 +47,24 @@ final class TerminalPasteKeyUITests: XCTestCase {
         UIPasteboard.general.string = "echo \(Self.marker)"
         Thread.sleep(forTimeInterval: 2)
 
-        // A glyph key's size and line: no taller cap, nothing over the row.
-        let key = paste.frame, neighbour = shift.frame
-        let numbers = XCTAttachment(string: "\(look) paste=\(key) shift=\(neighbour)")
+        // A glyph key's slot and line. The control itself is centred on a
+        // 32 x 28 pt glass cap at its own (minimum) size, so the cap is
+        // read from the control's centre: Shift's width plus one 4 pt gap
+        // after Shift's centre, and Tab's left edge one gap after the cap.
+        let control = paste.frame, neighbour = shift.frame
+        let tab = app.buttons["terminal.key.tab"].frame
+        let key = CGRect(x: control.midX - neighbour.width / 2, y: control.midY - neighbour.height / 2,
+                         width: neighbour.width, height: neighbour.height)
+        let numbers = XCTAttachment(string: "\(look) paste control=\(control) cap=\(key) shift=\(neighbour) tab=\(tab)")
         numbers.name = "\(look)-paste-frames"
         numbers.lifetime = .keepAlways
         add(numbers)
-        XCTAssertEqual(key.height, neighbour.height, accuracy: 0.5, "\(look): Paste is as tall as Shift")
-        XCTAssertEqual(key.width, neighbour.width, accuracy: 0.5, "\(look): Paste is as wide as Shift")
-        XCTAssertEqual(key.midY, neighbour.midY, accuracy: 0.5, "\(look): Paste sits on the row's line")
+        XCTAssertEqual(control.midY, neighbour.midY, accuracy: 0.5, "\(look): Paste sits on the row's line")
+        XCTAssertEqual(key.minX - neighbour.maxX, 4, accuracy: 0.5, "\(look): Paste's cap is one gap after Shift")
+        XCTAssertEqual(tab.minX - key.maxX, 4, accuracy: 0.5, "\(look): Paste's slot is a glyph key wide")
+        // The control overhangs its cap only into the gaps and the row's lift room.
+        XCTAssertLessThanOrEqual(control.width, neighbour.width + 2 * 4 + 1, "\(look): Paste's control stays within its gaps")
+        XCTAssertLessThanOrEqual(control.height, neighbour.height + 2 * 8, "\(look): Paste's control stays within the row's lift room")
 
         let before = app.screenshot()
         shoot(before, "\(look)-screen")
