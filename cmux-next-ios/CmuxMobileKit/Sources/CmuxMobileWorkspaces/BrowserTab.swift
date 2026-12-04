@@ -202,7 +202,7 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
         // The page's own top color (its theme-color, else its top background, iOS 15's
-        // `underPageBackgroundColor`): the horizontal tabs' band under the top bar takes it.
+        // `underPageBackgroundColor`): the top bar reads it for its own light or dark.
         watch(\.themeColor) { model, value in model.themeColor = value }
         watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
@@ -423,6 +423,18 @@ struct BrowserPage: UIViewRepresentable {
         // And it keeps the place it was read at, which its card's picture shows.
         if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
+        // The page runs up under the top bar and fades into it through the web view's own scroll
+        // edge effect, as Safari's does: the strip of the container under the bar is the edge's
+        // element container (no drawn band; Aziz, 2026-12-03).
+        web.scrollView.topEdgeEffect.style = .soft
+        context.coordinator.shelf.isUserInteractionEnabled = false
+        context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
+        container.addSubview(context.coordinator.shelf)
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = web.scrollView
+        edge.edge = .top
+        context.coordinator.shelf.addInteraction(edge)
         return container
     }
 
@@ -437,11 +449,15 @@ struct BrowserPage: UIViewRepresentable {
         }
         scroll.pinchGestureRecognizer?.isEnabled = !isZoomGestureActive
         context.coordinator.report = reportScroll
+        let shelf = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
+        if context.coordinator.shelf.frame != shelf { context.coordinator.shelf.frame = shelf }
     }
 
     @MainActor
     final class Coordinator {
         var report: (@MainActor (CGFloat) -> Void)?
+        /// The area under the top bar: the web view's top scroll edge element container.
+        let shelf = UIView()
         private var observation: NSKeyValueObservation?
         private var last: CGFloat = 0
 

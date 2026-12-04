@@ -1,5 +1,6 @@
 import CmuxMobileTransport
 import enum CmuxMobileModel.UserFacingError
+import CoreGraphics
 import Foundation
 import Observation
 import os
@@ -106,6 +107,10 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// The page's color at its top edge, from the frames it shows (`BrowserVideoDecoder.topEdge`
+    /// fills the screen above the page with it, frame by frame); here only when it changes, for
+    /// the toolbar's own light or dark. Nil before the first picture.
+    public private(set) var topColor: CGColor?
     /// The page drew a picture of its own (not held by a freeze). Until it does,
     /// a tab opening with a frozen frame keeps that frame over the page
     /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
@@ -260,6 +265,10 @@ public final class StreamedBrowserModel: BrowserTabState {
         let decoder = decoder
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
+        }
+        decoder.topColorChanged = { [weak self] color in
+            let color = UncheckedColor(color)
+            Task { @MainActor in self?.topColor = color.value }
         }
     }
 
@@ -1087,3 +1096,9 @@ enum LinkErrorText {
 }
 
 import VideoToolbox
+
+/// A `CGColor` handed from the decode queue to the main actor (it is immutable).
+private struct UncheckedColor: @unchecked Sendable {
+    let value: CGColor
+    init(_ value: CGColor) { self.value = value }
+}

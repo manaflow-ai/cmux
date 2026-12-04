@@ -555,6 +555,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 features: .web,
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
+                    // A streamed page's, sampled from its frames.
+                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.

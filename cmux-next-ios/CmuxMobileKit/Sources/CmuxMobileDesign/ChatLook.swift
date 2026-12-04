@@ -72,9 +72,12 @@ extension Color {
 public struct CmuxMobileChatBackdrop: View {
     public init(macTheme: CmuxMobileMacTheme = .shared) {}
 
-    /// The backdrop's color at the page's top edge, for the top bar's band; nil over a picture.
-    public static func topColor(macTheme: CmuxMobileMacTheme = .shared) -> Color? {
-        guard let look = macTheme.chatLook else { return .cmuxMobileBackground }
+    /// The backdrop's color at the page's top edge (the top bar reads it for its light or dark);
+    /// nil over a picture. It is the color the chat draws: ``CmuxMobileChatLook/current``, not the
+    /// Mac theme's chat look, which the chat does not apply yet (Aziz, 2026-12-03: a grey band
+    /// over a black chat came from reading the Mac theme's background here).
+    public static func topColor(look: CmuxMobileChatLook? = CmuxMobileChatLook.current) -> Color? {
+        guard let look else { return .cmuxMobileBackground }
         return look.picture == nil ? Color(uiColor: look.background.uiColor) : nil
     }
 
