@@ -5,6 +5,7 @@
 // `cmux.settings.managed`). Native ops (live preview, sound) are served by the app.
 // Hand-written until the cmux-pane-protocol schemars macro generates the client.
 
+import type { YouTubeWallpaper } from "./youtubeWallpaper";
 import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
@@ -288,6 +289,9 @@ export type HostLists = {
    * title. `video: true` is a moving wallpaper; a macOS still (`apple`) says whether macOS
    * downloaded the full picture.
    */
+  /** Whether the picker offers Add YouTube Video…: only when true (absent or false: hidden).
+   * YouTube choices already in use show either way. */
+  youtube_wallpapers?: boolean;
   backdrops?: Array<{
     id: string;
     title: string;
@@ -299,6 +303,9 @@ export type HostLists = {
     downloaded?: boolean;
     /** macOS dynamic wallpaper (frames by sun or clock): Switch Automatically's Sun. */
     dynamic?: boolean;
+    /** A YouTube wallpaper (`id` is its canonical `youtube:` id, `video: true`, collection `video`):
+     * its parts, and a remove button like the person's own images (`backdrop.image.remove`). */
+    youtube?: YouTubeWallpaper;
   }>;
   /** Slider position of an unset number row when the app resolves it (theme window opacity). */
   derived?: Record<string, number>;
