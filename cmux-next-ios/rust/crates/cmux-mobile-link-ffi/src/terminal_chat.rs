@@ -106,6 +106,13 @@ fn route(facts: &TerminalChatFacts) -> TerminalChatToggle {
         running: facts.running,
         // The phone has no `acpmux resume-here`: a chat no terminal runs is only a chat.
         cannot_start_terminal: true,
+        // The phone ends no program on the Mac: a terminal whose chat would have to take the
+        // conversation over (Antigravity) is only a terminal here. The Mac's own Switch to Chat
+        // hands it over.
+        cannot_end_agent: true,
+        // The phone starts no terminal, so it has nothing better than the terminal that reports
+        // the session: it shows that one, as before, for a chat its terminal holds or not.
+        held: facts.running,
         ..ToggleFacts::default()
     })
 }
@@ -129,7 +136,7 @@ pub fn terminal_chat_faces(facts: TerminalChatFacts) -> TerminalChatFaces {
         // Both faces work: the terminal's chat is a View Only chat of its session, a chat's
         // terminal is the live terminal running its session.
         TerminalChatToggle::ToChat { .. } if facts.chat_refused => none,
-        TerminalChatToggle::ToChat { harness, session }
+        TerminalChatToggle::ToChat { harness, session, .. }
         | TerminalChatToggle::ToTerminal { harness, session } => TerminalChatFaces {
             offered: true,
             default_face: own,
