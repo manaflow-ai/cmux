@@ -64,11 +64,14 @@ final class SubagentWindowCaptureUITests: UIStateCaptureCase {
         return Int(digits)
     }
 
-    /// Fast swipes until the end's footer is on screen, then rest.
+    /// Fast swipes until the end's footer is on screen, then one more, then rest. The footer shows
+    /// while the list is still up to ~55 pt short of its end, where a fling that runs out of speed
+    /// can stop (Pro Max, base side, 2026-12-04: 23 pt short); the last fling lands on the end.
     @MainActor
     static func toEnd(_ app: XCUIApplication) -> String? {
         for _ in 0..<200 where !onScreen(app, footer(app)) { app.swipeUp(velocity: .fast) }
         guard onScreen(app, footer(app)) else { return "the footer never showed" }
+        app.swipeUp(velocity: .fast)
         _ = settledSteps(app)
         C.pause(1.5)
         return nil
@@ -85,7 +88,8 @@ final class SubagentWindowCaptureUITests: UIStateCaptureCase {
         return nil
     }
 
-    /// Fast swipes down until the parent pill (the transcript's first row) is on screen.
+    /// Fast swipes down until the parent pill (the transcript's first row) is on screen, then one
+    /// more, so the list rests on its start (as `toEnd`).
     @MainActor
     static func toStart(_ app: XCUIApplication) -> String? {
         for _ in 0..<300 where !onScreen(app, pill(app)) {
@@ -93,6 +97,7 @@ final class SubagentWindowCaptureUITests: UIStateCaptureCase {
             if !pill(app).exists { C.pause(0.3) }
         }
         guard onScreen(app, pill(app)) else { return "the parent pill never showed" }
+        app.swipeDown(velocity: .fast)
         _ = settledSteps(app)
         C.pause(1.5)
         return nil
