@@ -366,9 +366,11 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         Arc::new(AtomicUsize::new(0)),
     );
     let stop = Arc::new(AtomicBool::new(false));
+    // Owns the Ctrl-C watcher and every turn; closed when the run ends.
+    let scope = cmux_scope::Scope::new("stress-mock");
     {
         let stop = stop.clone();
-        tokio::spawn(async move {
+        scope.spawn_named("stress-mock-ctrl-c", async move {
             let _ = tokio::signal::ctrl_c().await;
             stop.store(true, Ordering::SeqCst);
         });
@@ -399,7 +401,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
             let text = plan::prompt(&mut rng);
             let (client, busy, started, ended, failed) =
                 (client.clone(), busy.clone(), started.clone(), ended.clone(), failed.clone());
-            tokio::spawn(async move {
+            scope.spawn_named("stress-mock-turn", async move {
                 let ok = one_turn(&client, &session, &text).await;
                 started.fetch_add(1, Ordering::SeqCst);
                 if ok {
@@ -426,6 +428,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
             );
         }
     }
+    let _ = scope.close(Duration::from_secs(5)).await;
     let say = format!(
         "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start",
         began.elapsed().as_secs_f64(),

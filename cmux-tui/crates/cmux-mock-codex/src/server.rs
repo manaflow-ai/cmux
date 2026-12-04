@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -35,6 +36,8 @@ pub struct Server<W: Write + Send + 'static> {
     threads: Mutex<HashMap<String, Thread>>,
     asks: Arc<Mutex<HashMap<String, Sender<Value>>>>,
     next: AtomicU64,
+    /// The turn threads: the server owns them and joins them when its input ends.
+    turns: Mutex<Vec<JoinHandle<()>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -49,6 +52,7 @@ impl<W: Write + Send + 'static> Server<W> {
             threads: Mutex::new(HashMap::new()),
             asks: Arc::new(Mutex::new(HashMap::new())),
             next: AtomicU64::new(1),
+            turns: Mutex::new(Vec::new()),
         })
     }
 
@@ -67,12 +71,27 @@ impl<W: Write + Send + 'static> Server<W> {
         self.write(&json!({"id": id, "error": {"code": code, "message": message}}));
     }
 
-    /// Reads lines until EOF.
+    /// Reads lines until EOF, then stops every turn still playing and joins its thread.
     pub fn serve(self: &Arc<Self>, input: impl BufRead) {
         for line in input.lines() {
             let Ok(line) = line else { break };
             let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
             self.handle(&msg);
+        }
+        self.stop_turns();
+    }
+
+    /// Cancels every turn, ends the approvals they wait on, and joins their threads.
+    pub fn stop_turns(&self) {
+        for t in lock(&self.threads).values() {
+            if let Some(cancel) = &t.cancel {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        }
+        lock(&self.asks).clear();
+        let turns = std::mem::take(&mut *lock(&self.turns));
+        for turn in turns {
+            let _ = turn.join();
         }
     }
 
@@ -170,7 +189,22 @@ impl<W: Write + Send + 'static> Server<W> {
         let turn_id = format!("{tid}-turn-{n}");
         self.ok(id, json!({"turn": {"id": turn_id, "status": "inProgress", "items": []}}));
         let me = Arc::clone(self);
-        std::thread::spawn(move || me.play(&tid, &turn_id, &cwd, &text, ephemeral, &cancel));
+        let started = std::thread::Builder::new()
+            .name(format!("mock-turn-{n}"))
+            .spawn(move || me.play(&tid, &turn_id, &cwd, &text, ephemeral, &cancel));
+        let mut turns = lock(&self.turns);
+        // Finished turns are joined as new ones start, so the list stays as long as the running ones.
+        let (done, running): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *turns).into_iter().partition(JoinHandle::is_finished);
+        *turns = running;
+        drop(turns);
+        for turn in done {
+            let _ = turn.join();
+        }
+        match started {
+            Ok(handle) => lock(&self.turns).push(handle),
+            Err(e) => eprintln!("cmux-mock-codex: could not start a turn: {e}"),
+        }
     }
 
     fn play(

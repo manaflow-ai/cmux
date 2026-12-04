@@ -8,8 +8,6 @@ use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, tag_slug}
 
 use super::plan::PROFILE;
 
-/// The shared debug socket of an untagged DEV app; never a target.
-const SHARED_DEBUG_SOCKET: &str = "/tmp/cmux-debug.sock";
 /// acpmux's limit for a socket path under its home (`acpmux::config::socket_path`).
 const SOCKET_PATH_MAX: usize = 96;
 
@@ -43,15 +41,14 @@ impl Target {
         if ["nightly", "rc", "staging", "cmux-next", "release", "stable"].contains(&slug.as_str()) {
             return Err(format!("{tag} names a shipped build's channel; pick a DEV tag"));
         }
+        // A tagged DEV build has its own control socket (never the untagged build's) and its own
+        // acpmux home under `builds/<key>`: the resolver gives it no shared root.
+        if build.keeps_shared_roots() {
+            return Err(format!("{tag} keeps the shared roots; pick a DEV tag"));
+        }
         let app_socket =
             build.control_socket(user_home).ok_or("the build has no control socket")?;
-        if app_socket == Path::new(SHARED_DEBUG_SOCKET) {
-            return Err(format!("refusing {SHARED_DEBUG_SOCKET}: it is the shared debug socket"));
-        }
         let acpmux_home = build.acpmux_home(user_home);
-        if acpmux_home == user_home.join(".acpmux") {
-            return Err("refusing the shared acpmux home (~/.acpmux)".into());
-        }
         let acpmux_socket = acpmux_home.join("acpmux.sock");
         if acpmux_socket.as_os_str().len() >= SOCKET_PATH_MAX {
             return Err(format!(

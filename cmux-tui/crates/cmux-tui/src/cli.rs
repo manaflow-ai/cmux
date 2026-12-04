@@ -1021,11 +1021,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = dev::run_if_requested(args, surface) {
         return code;
     }
-    // `cmux dev stress-mock`: hundreds of mock Codex chats in a tagged DEV app (stress_mock.rs).
-    #[cfg(unix)]
-    if let Some(code) = stress_mock::run_if_requested(args, surface) {
-        return code;
-    }
     let lifecycle_args;
     let args = match machine_server::run_if_requested(args, surface) {
         Some(machine_server::Mount::Exit(code)) => return code,
