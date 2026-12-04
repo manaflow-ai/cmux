@@ -107,6 +107,24 @@ TART_BIN=${TART_BIN:-$(command -v tart || ls -d "$WORK"/tools/tart-*/tart.app/Co
 [[ -x "$TART_BIN" ]] || { echo "no tart binary (see images.json)" >&2; exit 2; }
 LOCK=${FUZZ_HOST_LOCK:-/Users/Shared/cmux-build-fleet/host.lock}
 [[ "$LOCK" == none || -e "$LOCK" ]] || LOCK=none
+# macOS runs at most 2 VMs at once, across every TART_HOME and work dir: a third boot fails ("The number of
+# VMs exceeds the system limit"). Each VM takes one of FUZZ_VM_SLOTS lock files in a host-wide folder
+# before it boots, so two sweeps or a sweep and a one-off run on one host wait instead of failing. The tart
+# child inherits the locked fd, so a VM that outlives this script still holds its slot.
+VM_SLOTS=${FUZZ_VM_SLOTS:-2}
+VM_SLOT_DIR=${FUZZ_VM_SLOT_DIR:-/tmp/cmux-fuzz-vm-slots}
+take_vm_slot() {
+  mkdir -p "$VM_SLOT_DIR"
+  local i
+  for ((i = 0; i < VM_SLOTS; i++)); do
+    exec 8>>"$VM_SLOT_DIR/slot-$i"
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX | LOCK_NB) or exit 1' && return 0
+    exec 8>&-
+  done
+  exec 8>>"$VM_SLOT_DIR/slot-$((RANDOM % VM_SLOTS))"   # every slot busy: wait for one
+  perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX) or die "flock: $!"'
+}
+release_vm_slot() { exec 8>&-; }
 CURRENT_VM=""
 # A failing command under set -e skips the RETURN trap: stop and delete the clone at exit too.
 trap '[[ -n "$CURRENT_VM" ]] && { "$TART_BIN" stop "$CURRENT_VM" --timeout 30 >/dev/null 2>&1; [[ "$KEEP_VM" == 1 ]] || "$TART_BIN" delete "$CURRENT_VM" >/dev/null 2>&1; }; relock_keychain; true' EXIT
@@ -420,6 +438,7 @@ fi
 for major in ${majors[@]+"${majors[@]}"}; do
   out="$RUN/$major"; mkdir -p "$out"
   echo "== macOS $major (suite $SUITE${REPRO:+ $REPRO}, seed $SEED, steps ${STEPS:-auto}, minutes $MINUTES): waiting for the host lock" >&2
+  take_vm_slot
   if [[ "$LOCK" == none ]]; then cycle "$major" "$out" || true
   else
     # Hold the fleet lock only for clone..delete.
@@ -428,6 +447,7 @@ for major in ${majors[@]+"${majors[@]}"}; do
     cycle "$major" "$out" || true
     exec 9>&-
   fi
+  release_vm_slot
 done
 
 python3 -I - "$RUN" "$MAJORS" "$SUITE" "$RESULTS" <<'PY'

@@ -14,6 +14,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SWEEP = ROOT / "scripts/fuzz/macos-matrix/sweep.sh"
+VM = ROOT / "scripts/fuzz/macos-matrix/vm.sh"
 
 FAKE_VM = r"""#!/usr/bin/env bash
 # Stand-in vm.sh: record the release, write a results archive with a PASS.
@@ -75,6 +76,40 @@ class SweepRunsEachReleaseOnce(unittest.TestCase):
         runs = self.sweep()
         self.assertEqual(sorted(runs), sorted(["14.0", "14.1", "14.3", "14.4.1"] * 2), runs)
         self.assertEqual(list((self.work / "sweep/claims").iterdir()), [])
+
+
+class VmSlotsCapConcurrentVms(unittest.TestCase):
+    """Two sweeps in different work dirs on one host booted a third VM, which macOS refuses. vm.sh's
+    take_vm_slot holds one of FUZZ_VM_SLOTS host-wide locks per VM: four runs at once hold at most two."""
+
+    def test_four_runs_hold_at_most_two_slots(self) -> None:
+        text = VM.read_text()
+        start, end = text.index("VM_SLOTS="), text.index("release_vm_slot() {")
+        funcs = text[start:text.index("\n", end)]
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        worker = tmp / "worker.sh"
+        worker.write_text(f"""set -euo pipefail
+{funcs}
+take_vm_slot
+echo "+ $(python3 -c 'import time; print(time.time())')" >> "$LOG"
+python3 -c 'import time; time.sleep(0.6)'
+echo "- $(python3 -c 'import time; print(time.time())')" >> "$LOG"
+release_vm_slot
+""")
+        log = tmp / "log"
+        env = {**os.environ, "FUZZ_VM_SLOT_DIR": str(tmp / "slots"), "LOG": str(log)}
+        env.pop("FUZZ_VM_SLOTS", None)
+        procs = [subprocess.Popen(["bash", str(worker)], env=env) for _ in range(4)]
+        for p in procs:
+            self.assertEqual(p.wait(timeout=60), 0)
+        events = sorted((float(t), k) for k, t in (line.split() for line in log.read_text().splitlines()))
+        self.assertEqual(len(events), 8, log.read_text())
+        held = peak = 0
+        for _, kind in sorted(events, key=lambda e: (e[0], e[1] == "+")):  # a release sorts before a take
+            held += 1 if kind == "+" else -1
+            peak = max(peak, held)
+        self.assertEqual(peak, 2)
 
 
 if __name__ == "__main__":
