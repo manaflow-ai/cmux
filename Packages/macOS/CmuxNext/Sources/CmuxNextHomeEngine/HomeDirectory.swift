@@ -27,6 +27,9 @@ public final class HomeDirectory {
     public private(set) var chiefs: [HomeChiefRecord] = []
     /// My archived and deleted Chiefs' agent ids: the page hides their conversations.
     public var archivedChiefs: Set<String> { hiddenCloudChiefs.union(deletedLocalChiefs).union(chiefArchive.hidden) }
+    /// The Chiefs whose conversations Home's list and page hide: ``archivedChiefs`` and every cloud Chief (``chiefs``).
+    // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+    public var hiddenChiefs: Set<String> { archivedChiefs.union(chiefs.map(\.id)) }
     /// My cloud Chiefs that are archived or deleted (`chief.list` with its tombstones).
     private var hiddenCloudChiefs: Set<String> = []
     /// Archive Chief's cloud Chiefs hidden on this Mac until their cloud archive lands (``HomeChiefArchive``).

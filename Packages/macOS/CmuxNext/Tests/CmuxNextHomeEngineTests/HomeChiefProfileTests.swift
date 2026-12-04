@@ -47,11 +47,13 @@ import Testing
     @Test func eachTabShowsOnlyItsSection() {
         let card = Self.card()
         let panel = HomeChiefProfileView(settings: card)
-        #expect(panel.tabs.shown == HomeChiefProfileTab.allCases)
+        // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+        // The popover has no Computer tab; was `HomeChiefProfileTab.allCases`, and the loop below ran over every tab.
+        #expect(panel.tabs.shown == [.details, .settings])
         #expect(panel.selectedTab == .details)
         #expect(panel.avatar === card.avatarButton, "the header's avatar is the card's, whose menu changes the picture")
         #expect(panel.avatar.isEnabled)
-        for tab in HomeChiefProfileTab.allCases {
+        for tab in panel.tabs.shown {
             panel.tabs.button(tab)?.performClick(nil)
             #expect(panel.selectedTab == tab)
             for other in HomeChiefProfileTab.allCases { #expect(card.sections[other].isHidden == (other != tab)) }
@@ -64,7 +66,7 @@ import Testing
 
     /// Upgrade is the popover's default button only while the Computer tab shows: Return in the name field on
     /// Details must never open the plans page.
-    @Test func upgradeTakesReturnOnlyOnTheComputerTab() {
+    @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.")) func upgradeTakesReturnOnlyOnTheComputerTab() {
         let panel = HomeChiefProfileView(settings: Self.card())
         panel.paid = { false }
         panel.select(.computer)
@@ -76,7 +78,7 @@ import Testing
 
     /// cmux issue 59902: a plan read that failed showed the upsell. The tab says why the plan could not be read and reads
     /// it again on its own (no Try Again, never Upgrade); once a plan reads, the error goes and the tab follows the plan.
-    @Test func aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() {
+    @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.")) func aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() {
         let panel = HomeChiefProfileView(settings: Self.card())
         var error: String? = "Cloud isn’t answering right now."
         var reads = 0
@@ -142,8 +144,10 @@ import Testing
         var changes = 0, resizes = 0
         profile.onTab = { changes += 1 }
         profile.onResize = { resizes += 1 }
-        profile.tabs.button(.computer)?.performClick(nil)
-        #expect(profile.selectedTab == .computer)
+        // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+        // The popover has no Computer tab: the pick is Settings (was `.computer`).
+        profile.tabs.button(.settings)?.performClick(nil)
+        #expect(profile.selectedTab == .settings)
         #expect(changes == 1)
         #expect(resizes >= 1)
     }
@@ -199,7 +203,7 @@ import Testing
         #expect(page.gateBox.frame.width > 960)
     }
 
-    @Test func theComputerGates() {
+    @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.")) func theComputerGates() {
         #expect(HomeChiefProfileView.gate(paid: false, cloudChief: false, hasComputer: false, machine: true) == .paywall)
         #expect(HomeChiefProfileView.gate(paid: true, cloudChief: false, hasComputer: false) == .needsCloudChief)
         #expect(HomeChiefProfileView.gate(paid: true, cloudChief: false, hasComputer: false, machine: true) == .machine)
@@ -299,7 +303,7 @@ import Testing
     /// A paid Chief of this Mac with no computer: Set Up Computer asks the Cloud service for the Chief's own
     /// computer (a new one for this Chief, never a team machine), then picks it for Computer Use
     /// (engine.json `computer` = `chief:<conversation>`), so its `cloud_computer` drives it. Move to Cloud stays beside it.
-    @Test func setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() async throws {
+    @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.")) func setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() async throws {
         let brain = OwnComputerChief()
         let card = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory.appendingPathComponent("chief-own-\(UUID().uuidString)"), source: brain)
         await card.refresh().value
@@ -349,7 +353,7 @@ import Testing
 
     /// Set Up Computer where the server makes no computers says so with no Try again; a full owner says so and
     /// may ask again; nothing is picked for Computer Use either way.
-    @Test func setUpComputerTellsANoComputerServerAndAFullOwner() async throws {
+    @Test(.disabled("Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.")) func setUpComputerTellsANoComputerServerAndAFullOwner() async throws {
         for (refusal, line, button) in [(HomeChiefProfileView.SetUpRefusal.unavailable, HomeEngineStrings.computerNotOnServer, false),
                                          (.localLimit, HomeEngineStrings.computerLocalLimit, true)] {
             let brain = OwnComputerChief()

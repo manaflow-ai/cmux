@@ -29,6 +29,10 @@ import { CHIEF_ENGINE, CHIEFS_ROWS } from "../cardRows";
 
 export { CHIEF_ENGINE, CHIEFS_ROWS };
 
+// The Engine row (Auto, This Mac, Hosted) is hidden: Home always opens this Mac's Chief.
+// Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+const SHOWS_ENGINE_ROW: boolean = false;
+
 type Open = { kind: "new" } | { kind: "edit"; id: string } | null;
 
 /** The Settings table as the editor's strings (the editor's keys come from the Home catalog). */
@@ -152,7 +156,7 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
       <p className="row-help" data-intro="">
         {t(unavailable ? "chief.settings.unavailable" : "chief.settings.intro")}
       </p>
-      <EngineRow focused={focus === CHIEF_ENGINE} />
+      {SHOWS_ENGINE_ROW && <EngineRow focused={focus === CHIEF_ENGINE} />}
       {chiefs && chiefs.length === 0 && !unavailable && <p className="row-help">{t("chief.settings.empty")}</p>}
       {chiefs && chiefs.length > 0 && (
         <div className="rows" data-chiefs="">

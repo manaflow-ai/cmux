@@ -843,12 +843,12 @@ SESSION_ID from its answer).
 
 /// `cmux cloud computer --help` (cloud_agent.rs; the `cloud_computer*` MCP tools share its code).
 pub(super) const COMPUTER_USAGE: &str = "\
-usage: cmux cloud computer OP [--target machine:MACHINE_ID] [flags]
-       cmux cloud computer control status|request|release [--target machine:MACHINE_ID]
+usage: cmux cloud computer OP --target machine:MACHINE_ID [flags]
+       cmux cloud computer control status|request|release --target machine:MACHINE_ID
                                    [--reason TEXT]
 
-Uses a Cloud machine's desktop (1280x800) with its cmux-cua. Without
---target it uses the machine attached to the Chief (its engine `computer`).
+Uses a Cloud machine's desktop (1280x800) with its cmux-cua. --target
+names the machine (cmux cloud list-machines lists them).
 
   screenshot [--out FILE]                     Save the screen as a PNG
   list-windows                                The desktop's windows

@@ -184,7 +184,8 @@ enum PairInviteCard {
             .code(label: PairInviteStrings.wordsQuestion, text: words(found.words)),
             .note(PairInviteStrings.wordsWarning, danger: false),
             .text(id: ID.name, label: PairInviteStrings.name, initial: values[ID.name]?.text ?? found.name, placeholder: found.name, secure: false),
-            .check(id: ID.runChief, title: PairInviteStrings.runChief, on: values[ID.runChief]?.bool ?? approver.approval.runChief),
+            // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+            // .check(id: ID.runChief, title: PairInviteStrings.runChief, on: values[ID.runChief]?.bool ?? approver.approval.runChief),
             .note(PairInviteStrings.confirmNote, danger: false),
         ]
     }

@@ -175,6 +175,7 @@ test("a Chief with its own picture keeps it; the others wear the character", asy
   page.unmount();
 });
 
+// Skipped: the Engine row is hidden. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
 // The Engine row (Leo's list 89(3); #64 decided the default): which Chief Home opens. Auto is this
 // Mac's optchat-chief while it runs, else the Hosted Chief; This Mac and Hosted force one. It leads
 // the Chiefs card for everyone, and each Chief's own harness stays in its editor.
@@ -188,7 +189,7 @@ const choices = (row: HTMLElement) => {
   }));
 };
 
-test("the Chiefs card leads with an Engine row: Auto, This Mac or Hosted, Auto by default", async () => {
+test.skip("the Chiefs card leads with an Engine row: Auto, This Mac or Hosted, Auto by default", async () => {
   const page = await renderPage({ path: "/settings/chief" });
   const row = engine(card(page.container));
   expect(row).not.toBeNull();
@@ -205,7 +206,7 @@ test("the Chiefs card leads with an Engine row: Auto, This Mac or Hosted, Auto b
   page.unmount();
 });
 
-test("picking Hosted writes home.chiefEngine", async () => {
+test.skip("picking Hosted writes home.chiefEngine", async () => {
   const page = await renderPage({ path: "/settings/chief" });
   const select = engine(card(page.container))!.querySelector<HTMLSelectElement>("select.ui-select-native")!;
   await changeValue(select, "hosted");
@@ -213,7 +214,7 @@ test("picking Hosted writes home.chiefEngine", async () => {
   page.unmount();
 });
 
-test("a search result for the Engine row lands on it", async () => {
+test.skip("a search result for the Engine row lands on it", async () => {
   const page = await renderPage({ path: "/settings/chief?focus=home.chiefEngine" });
   await settle();
   const row = engine(card(page.container))!;

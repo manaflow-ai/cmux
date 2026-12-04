@@ -63,8 +63,9 @@ struct Fake {
     other_session: bool,
     /// The app's `action.run` answers by action (id or CLI name): its `result`, or its error.
     action_answers: BTreeMap<String, Result<Value, Value>>,
-    /// What `Backend::chief_computer` answers (the Chief's attached machine id).
-    chief_computer: Option<String>,
+    // Chief computers are out of scope for now (local chiefs only); revisit later.
+    // /// What `Backend::chief_computer` answers (the Chief's attached machine id).
+    // chief_computer: Option<String>,
     /// Successive answers to `tab.list`, before `resource_result`.
     tab_lists: RefCell<std::collections::VecDeque<Value>>,
     /// The requests `Backend::resource_sender` sent (a live file's reloads); no sender
@@ -184,9 +185,10 @@ impl Backend for Fake {
         !self.other_session
     }
 
-    fn chief_computer(&self) -> Option<String> {
-        self.chief_computer.clone()
-    }
+    // Chief computers are out of scope for now (local chiefs only); revisit later.
+    // fn chief_computer(&self) -> Option<String> {
+    //     self.chief_computer.clone()
+    // }
 
     fn resource_sender(&self) -> Option<live_file::Sender> {
         let reloads = self.reloads.clone()?;

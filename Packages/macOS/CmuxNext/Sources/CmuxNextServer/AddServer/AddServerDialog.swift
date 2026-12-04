@@ -209,7 +209,9 @@ enum AddServerCard {
             fields.append(.choice(id: ID.team, label: AddServerStrings.team,
                                   options: found.teams.map { CmuxDialogOption(label: $0.name, value: $0.id) }, selected: team))
         }
-        fields.append(.check(id: ID.runChief, title: AddServerStrings.runChief, on: runChief))
+        // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+        // fields.append(.check(id: ID.runChief, title: AddServerStrings.runChief, on: runChief))
+        _ = runChief
         return fields
     }
 }

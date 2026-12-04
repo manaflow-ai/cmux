@@ -155,12 +155,13 @@ final class CloudPairingSource: ServerSource {
             // (`{_tag, code, message}`) has no `value.host`.
             let value = try Self.okValue(reply) as? [String: Any]
             guard let host = value?["host"] as? String else { throw FeedServiceError.badReply }
-            if placeChief {
-                // The server is added either way; a Chief that could not move says so.
-                if let reject = await self.placeChief(host: host, install: value?["install"] as? String, key: key) {
-                    return emit(.settled(key: key, reject: reject))
-                }
-            }
+            _ = (placeChief, host)  // Pairing never places the Chief on the server. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+            // if placeChief {
+                // // The server is added either way; a Chief that could not move says so.
+                // if let reject = await self.placeChief(host: host, install: value?["install"] as? String, key: key) {
+                    // return emit(.settled(key: key, reject: reject))
+                // }
+            // }
             emit(.settled(key: key, reject: nil))
         } catch let FeedServiceError.owner(_, message) {
             emit(.settled(key: key, reject: Self.format("refusal.server.pairFailed", "Could not add the server: %@", message)))

@@ -162,7 +162,9 @@ public final class HomeChiefProfileView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier(settings == nil ? "cmux.home.chief.profile" : "cmux.home.chief.profile.panel")
         buildColumn()
-        tabs.shown = settings == nil ? [.details, .computer] : HomeChiefProfileTab.allCases
+        // Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
+        // The settings popover has no Computer tab (no Set Up Computer, screen or Take Over); was `HomeChiefProfileTab.allCases`.
+        tabs.shown = settings == nil ? [.details, .computer] : [.details, .settings]
         tabs.select(settings == nil ? .computer : .details)
         tabs.onPick = { [weak self] _ in
             self?.refresh()

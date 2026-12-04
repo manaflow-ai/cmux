@@ -70,7 +70,7 @@ extension HomeService {
     /// The default Chief is this Mac's (``HomeChiefDefault/prefersLocal(localRunning:)``), unless this
     /// Mac's Chief teleported: then where it went decides (``HomeChiefFollow/prefersLocal(_:)``).
     var prefersLocalChief: Bool {
-        chiefFollow.prefersLocal(HomeChiefDefault(setting: services.settings?.snapshot.homeChiefEngine).prefersLocal(localRunning: localChiefRunning))
+        chiefFollow.prefersLocal(HomeChiefDefault.local.prefersLocal(localRunning: localChiefRunning))  // was `HomeChiefDefault(setting: services.settings?.snapshot.homeChiefEngine)`: always this Mac's Chief. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
     }
 
     /// The Chief's conversation the Chief tab and Home's page show first: the default Chief's
