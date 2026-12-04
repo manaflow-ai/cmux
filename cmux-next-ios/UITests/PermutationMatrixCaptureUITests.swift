@@ -19,7 +19,7 @@ final class PermutationMatrixCaptureUITests: UIStateCaptureCase {
     private static let variants: [String: [String]] = [
         "release": [],
         "ax": ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
-        "htabs-off": ["-cmuxMobile.settings.horizontalTabs", "NO"],
+        "htabs-off": ["-cmuxMobile.settings.horizontalTabs", "<false/>"],
         "bottom": ["-devswitch.shell.toolbarPlacement", "bottom"],
         "qs-off": ["-devswitch.tabs.quickSlide", "off"],
     ]
