@@ -218,6 +218,18 @@ class VmPoolRoute(unittest.TestCase):
                           "fallback": "cmux-macos-vm-3", "fallback_slots": 1})
         self.assertEqual(routes["14.0"]["fallback"], "cmux-macos-vm-5")
 
+    def test_a_stale_census_never_routes_to_a_label_no_runner_carries(self) -> None:
+        # 2026-12-04, run 47336874707: no runner carried cmux-macos-vm-1..5, the census was past its 10 min bound,
+        # and every leg sat queued on an unregistered label while the run held the nightly-next promotion.
+        rows = ROWS[:4] + [runner("cmux-lawrence-2", "online", "cmux-lawrence-2")]
+        stale = census(rows, at=NOW - dt.timedelta(minutes=40))
+        state, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=stale), NOW, POOL, IMAGES)
+        self.assertEqual(state, "unknown")
+        self.assertEqual({(r["host"], r["fallback"], r["slots"]) for r in routes}, {("cmux-lawrence-2", "", 1)})
+        self.assertIn("cmux-macos-vm-1 not registered", lines[0])
+        unregistered = census(ROWS[:4], at=NOW - dt.timedelta(minutes=40))
+        self.assertEqual(preflight.vm_routes(env(CI_RUNNER_STATE=unregistered), NOW, POOL, IMAGES)[:2], ("offline", []))
+
     def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
         extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
         extra.append(runner("cmux-macos-vm-2-2", "offline", "cmux-macos-vm-2"))
