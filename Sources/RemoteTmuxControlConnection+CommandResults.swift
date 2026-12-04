@@ -1,3 +1,4 @@
+import CmuxRemoteSession
 import Foundation
 
 extension RemoteTmuxControlConnection {
@@ -51,7 +52,7 @@ extension RemoteTmuxControlConnection {
         let position = dequeuedCommandCount
         let kind = pendingCommands.removeFirst()
         dequeuedCommandCount += 1
-        if case .paneRects = kind { paneRectsQueriesInFlight = max(0, paneRectsQueriesInFlight - 1) }
+        if case .paneRects = kind { rectsQueries.recordWindowQueryResolved() }
         let skipped = takeCommandsSkippedByQueueFailure(at: position, isError: isError)
         #if DEBUG
         switch kind {
@@ -225,8 +226,7 @@ extension RemoteTmuxControlConnection {
                 windowsByID = windowsByID.filter { liveIDs.contains($0.key) }
                 prunePublishedPaneOwnership(liveWindowIds: liveIDs)
                 pendingLayouts = pendingLayouts.filter { liveIDs.contains($0.key) }
-                stagedRawLayouts = stagedRawLayouts.filter { liveIDs.contains($0.key) }
-                paneRectsOwed.formIntersection(liveIDs)
+                rectsQueries.retainWindows(liveIDs)
                 // A population that starts from an empty table (first attach,
                 // reconnect reseed after every window closed) publishes
                 // atomically: hold each window's verified tree in staging

@@ -249,7 +249,7 @@ extension RemoteTmuxControlConnection {
             kind: .paneRects(windowId, generation)
         )
         if sent {
-            paneRectsQueriesInFlight += 1
+            rectsQueries.recordWindowQuerySent()
         } else {
             paneTitleMetadataSnapshotRevisions[snapshotKey] = nil
         }
@@ -270,13 +270,9 @@ extension RemoteTmuxControlConnection {
             "list-panes -s -F \"#{window_id} \(Self.paneRectsFormat)\"",
             kind: .sessionPaneRects(titleRevision: paneTitleMetadataRevision)
         )
-        sessionPaneRectsInFlight = sent
+        rectsQueries.recordSessionQuerySent(sent)
         return sent
     }
-
-    /// Fewer staged windows than this keep one `list-panes -t` each; more share one
-    /// `list-panes -s`.
-    static let sessionRectsQueryMinimumWindows = 8
 
     /// Rearranges the tracked window order to reflect a just-applied reorder.
     /// `reordered` is the new sequence of a subset of windows (the ones the user

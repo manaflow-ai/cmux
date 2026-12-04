@@ -157,20 +157,9 @@ final class RemoteTmuxControlConnection {
     var windowTitleRowPlacements: [Int: RemoteTmuxPaneTitleRowPlacement] = [:]
     /// Layouts awaiting authoritative pane rectangles before publication.
     var pendingLayouts: [Int: RemoteTmuxPendingLayout] = [:]
-    /// The layout tmux last announced for each window whose tree is published or still
-    /// pending. tmux announces a `%layout-change` for every window of the session on any
-    /// `refresh-client -C`, including a size claim for one other window, and most of those
-    /// repeat the layout already held; a repeat needs no rects fetch.
-    var stagedRawLayouts: [Int: RemoteTmuxRawLayoutKey] = [:]
-    /// Windows staged during the current stream read whose rects have not been asked for
-    /// yet. Sent together when the read ends (see ``flushOwedPaneRects(afterStreamRead:)``).
-    var paneRectsOwed: Set<Int> = []
-    /// Whether a `list-panes -s` is on its way. Its reply covers every layout staged
-    /// before it arrives, so nothing staged meanwhile needs a query of its own.
-    var sessionPaneRectsInFlight = false
-    /// `list-panes -t` rects queries sent and not yet answered. Windows staged while any
-    /// are out wait for those replies and then go out together.
-    var paneRectsQueriesInFlight = 0
+    /// Which announced layouts need a rects fetch and how the fetches go out: the
+    /// repeat check, the windows owed a query, and the rects queries in flight.
+    var rectsQueries = RemoteTmuxRectsQueryPlanner()
     /// True while ``ingest(_:)`` is handling one read of the stream.
     var isIngestingStream = false
     /// Window ids in the initial atomic topology publication batch.
@@ -703,10 +692,7 @@ final class RemoteTmuxControlConnection {
         windowReorderBatchFailed = false
         windowReorderRecoveryGeneration = nil
         pendingLayouts.removeAll()
-        stagedRawLayouts.removeAll()
-        paneRectsOwed.removeAll()
-        sessionPaneRectsInFlight = false
-        paneRectsQueriesInFlight = 0
+        rectsQueries.reset()
         paneTitleMetadataSnapshotRevisions.removeAll()
         initialBatchAwaiting = nil
         initialBatchStaged.removeAll()
@@ -1727,8 +1713,7 @@ final class RemoteTmuxControlConnection {
             cmuxDebugLog("remote.window.close @\(id) order=\(windowOrder)")
             #endif
             pendingLayouts[id] = nil
-            stagedRawLayouts[id] = nil
-            paneRectsOwed.remove(id)
+            rectsQueries.forgetWindow(id)
             initialBatchStaged[id] = nil
             finishInitialBatchMember(id)
             prunePaneState(keeping: paneIDsForStatePruning())

@@ -62,11 +62,9 @@ extension RemoteTmuxControlConnection {
         // size claim for one other window, and most of those announcements repeat the
         // layout this window already has. The published (or pending) tree came from this
         // exact layout, so there is nothing new to verify.
-        if stagedRawLayouts[windowId] == rawKey,
-           pendingLayouts[windowId] != nil || windowsByID[windowId] != nil
-            || initialBatchStaged[windowId] != nil {
-            return
-        }
+        let hasTree = pendingLayouts[windowId] != nil || windowsByID[windowId] != nil
+            || initialBatchStaged[windowId] != nil
+        if rectsQueries.isRepeat(rawKey, windowId: windowId, hasTree: hasTree) { return }
         stagePendingLayout(
             windowId: windowId,
             node: node, visibleNode: visibleNode,
@@ -106,8 +104,10 @@ extension RemoteTmuxControlConnection {
         pending.name = name
         pending.generation += 1
         pending.retriesRemaining = 1
-        stagedRawLayouts[windowId] = rawKey
-        if pending.inFlight || sessionPaneRectsInFlight {
+        let owesQuery = rectsQueries.stage(
+            windowId: windowId, layout: rawKey, windowQueryInFlight: pending.inFlight
+        )
+        if !owesQuery {
             // A rects reply that is still on its way already covers this layout. tmux
             // writes a command's reply after every notification it emitted before running
             // the command, and a notification describes the window as it was when it was
@@ -120,7 +120,6 @@ extension RemoteTmuxControlConnection {
         pendingLayouts[windowId] = pending
         // The fetch goes out when the current read of the stream ends, together with
         // every other window that read staged (see ``flushOwedPaneRects(afterStreamRead:)``).
-        paneRectsOwed.insert(windowId)
         if !isIngestingStream { flushOwedPaneRects(afterStreamRead: false) }
     }
 
@@ -142,21 +141,24 @@ extension RemoteTmuxControlConnection {
     /// Outside a read of the stream (a caller staging a layout directly) there is no
     /// read end to wait for, so `afterStreamRead` is false and the windows go out now.
     func flushOwedPaneRects(afterStreamRead: Bool = true) {
-        guard !paneRectsOwed.isEmpty, !sessionPaneRectsInFlight,
-              !afterStreamRead || paneRectsQueriesInFlight == 0
-        else { return }
-        let owed = paneRectsOwed
-            .filter { pendingLayouts[$0].map { !$0.inFlight } ?? false }
-            .sorted()
-        paneRectsOwed.removeAll()
-        guard !owed.isEmpty else { return }
-        if owed.count >= Self.sessionRectsQueryMinimumWindows {
+        let request = rectsQueries.planOwedQueries(afterStreamRead: afterStreamRead) {
+            self.pendingLayouts[$0].map { !$0.inFlight } ?? false
+        }
+        switch request {
+        case nil:
+            return
+        case let .session(windows):
             // A send failure leaves every window quarantined; the reconnect it implies
             // restages them all.
-            requestSessionPaneRects(stagedWindows: owed.count)
-            return
+            requestSessionPaneRects(stagedWindows: windows.count)
+        case let .windows(windows):
+            requestPaneRects(forWindows: windows)
         }
-        for windowId in owed {
+    }
+
+    /// Sends one `list-panes -t` for each window, in order.
+    private func requestPaneRects(forWindows windows: [Int]) {
+        for windowId in windows {
             guard var pending = pendingLayouts[windowId] else { continue }
             pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
             // Send failure leaves inFlight false. Backpressure already began
@@ -174,7 +176,7 @@ extension RemoteTmuxControlConnection {
     /// Publishes every window staged before a `list-panes -s` reply arrived, with one
     /// topology notification for all of them.
     func handleSessionPaneRectsReply(titleRevision: UInt64, lines: [String]) {
-        sessionPaneRectsInFlight = false
+        rectsQueries.recordSessionQueryResolved()
         var linesByWindow: [Int: [String]] = [:]
         for line in lines {
             guard let space = line.firstIndex(of: " "),
@@ -190,12 +192,14 @@ extension RemoteTmuxControlConnection {
         var batch = RemoteTmuxRectsPublicationBatch()
         for windowId in pendingLayouts.keys.sorted() {
             guard var pending = pendingLayouts[windowId] else { continue }
-            guard let windowLines = linesByWindow[windowId] else {
+            let windowLines = linesByWindow[windowId]
+            let step = rectsQueries.sessionReplyStep(
+                windowId: windowId, inReply: windowLines != nil, windowQueryInFlight: pending.inFlight
+            )
+            guard step == .publish, let windowLines else {
                 // Not in the session's reply (it closed or left the session in the
                 // meantime): ask for it on its own, which retries once and then drops.
-                // Never as part of another session query, which would miss it again.
-                if !pending.inFlight {
-                    paneRectsOwed.remove(windowId)
+                if step == .askAlone {
                     pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
                     pendingLayouts[windowId] = pending
                 }
@@ -215,10 +219,13 @@ extension RemoteTmuxControlConnection {
     /// A failed session query falls back to one query per staged window, each with its
     /// own retry budget.
     func handleSessionPaneRectsFailure() {
-        sessionPaneRectsInFlight = false
+        rectsQueries.recordSessionQueryResolved()
         for windowId in pendingLayouts.keys.sorted() {
-            guard var pending = pendingLayouts[windowId], !pending.inFlight else { continue }
-            paneRectsOwed.remove(windowId)
+            guard var pending = pendingLayouts[windowId],
+                  rectsQueries.sessionReplyStep(
+                      windowId: windowId, inReply: false, windowQueryInFlight: pending.inFlight
+                  ) == .askAlone
+            else { continue }
             pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
             pendingLayouts[windowId] = pending
         }
@@ -389,7 +396,7 @@ extension RemoteTmuxControlConnection {
             } else {
                 pendingLayouts[windowId] = nil
                 // The published tree did not come from this layout.
-                stagedRawLayouts[windowId] = nil
+                rectsQueries.forgetLayout(windowId: windowId)
                 record("pane-rects-dropped @\(windowId)")
                 finishInitialBatchMember(windowId)
                 // The drop RESOLVES the pending layout (observers keep the
@@ -533,7 +540,7 @@ extension RemoteTmuxControlConnection {
             pendingLayouts[windowId] = nil
             // The published tree did not come from this layout, so the next announcement
             // of it is not a repeat.
-            stagedRawLayouts[windowId] = nil
+            rectsQueries.forgetLayout(windowId: windowId)
             record("pane-rects-dropped @\(windowId)")
             finishInitialBatchMember(windowId)
             // Same resolution edge as the garbled-reply drop above: a mirror
