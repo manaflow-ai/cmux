@@ -336,14 +336,8 @@ extension PaneCommitMotion {
             let mid = (low + hidden) / 2
             if narrower(at: mid) { low = mid } else { hidden = mid }
         }
-        let gate = CAKeyframeAnimation(keyPath: "opacity")
-        gate.calculationMode = .discrete
-        gate.isAdditive = true
-        gate.values = [NSNumber(value: Float(-1)), NSNumber(value: Float(0))]
-        gate.keyTimes = [0, NSNumber(value: hidden / end), 1]
-        gate.duration = end
         let key = "pane.commit.\(serial).follow"
-        layer.add(gate, forKey: key)
+        layer.add(Motion.panes.hidden(until: hidden, of: end), forKey: key)
         moved.append((layer: layer, key: key))
     }
 

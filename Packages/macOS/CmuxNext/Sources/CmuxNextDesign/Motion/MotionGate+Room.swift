@@ -11,12 +11,18 @@ extension MotionGate {
         let spring = self.spring(token)
         let time = spring.settlingTime(within: 0.002)
         let shows = part > 0.002 && part < 1 ? min(spring.settlingTime(within: part), time) : part >= 1 ? 0 : time
+        return hidden(until: shows, of: time)
+    }
+
+    /// The same step for a time the caller found: hidden for `shows` seconds of `duration`, then shown to its end (the
+    /// sum of the moves of two acts on two springs has no closed form for its zero).
+    public func hidden(until shows: Double, of duration: Double) -> CAKeyframeAnimation {
         let step = CAKeyframeAnimation(keyPath: "opacity")
         step.calculationMode = .discrete
         step.isAdditive = true
         step.values = [NSNumber(value: Float(-1)), NSNumber(value: Float(0))]
-        step.keyTimes = [0, NSNumber(value: time > 0 ? shows / time : 1), 1]
-        step.duration = time
+        step.keyTimes = [0, NSNumber(value: duration > 0 ? shows / duration : 1), 1]
+        step.duration = duration
         return step
     }
 }
