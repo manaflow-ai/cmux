@@ -74,3 +74,25 @@ extension CloudMoveFailure {
         }
     }
 }
+
+@MainActor
+extension CloudMoveCLI {
+    /// `body`, a move's steps after its push to `remote`. When one stops before the chat moved, the folder server the
+    /// push started ends (``projectStop(remote:)``): before, it outlived every failed move. The error goes on.
+    public func endingFolderServer<T>(at remote: String, _ body: @MainActor () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch {
+            if !Self.keepsFolderServer(error) { await projectStop(remote: remote) }
+            throw error
+        }
+    }
+
+    /// Whether a stop keeps the folder server: the chat moved (its Retry only opens the tab) and reads it, the move may
+    /// have committed (unresolved: a rerun finishes there), or another run of it is under way.
+    public static func keepsFolderServer(_ error: any Error) -> Bool {
+        guard let failure = error as? CloudMoveFailure else { return false }
+        if case .show? = failure.retry { return true }
+        return failure.message == CloudMoveStrings.unresolved || failure.message == CloudMoveStrings.inProgress
+    }
+}

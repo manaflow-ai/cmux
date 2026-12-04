@@ -677,3 +677,14 @@ fn an_answers_phases_and_its_sync_spans_read_flat() {
     let (none, _) = parse(&output(r#"{"ok":true}"#, "", 0));
     assert!(none.phases.is_empty());
 }
+
+/// A failed move ends the folder server its push left (cmux link project stop), bounded: it reads no network.
+#[test]
+fn a_project_stop_names_the_pushed_folder_and_is_bounded() {
+    let stop = invocation(
+        &serde_json::from_value(json!({"verb": "project-stop", "remote": "/home/cmux/work/repo"}))
+            .unwrap(),
+    );
+    assert_eq!(stop.args, ["link", "project", "stop", "--at", "/home/cmux/work/repo"]);
+    assert_eq!(stop.timeout_seconds, Some(PROJECT_STOP_TIMEOUT_SECONDS));
+}
