@@ -918,13 +918,6 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
                     flaps_ok = False
                     note(f"- flaps: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if open_live_runs and paired:
-                try:
-                    live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
-                                            open_live_runs, note)
-                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
-                    live_ok = False
-                    note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if size_yield and paired:
                 try:
                     size_yield_ok = size_yield_leg(simctl, a.udid, a.bundle_id, phone_env, rpc, a.out,
@@ -932,6 +925,13 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     size_yield_ok = False
                     note(f"- size-yield: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if open_live_runs and paired:
+                try:
+                    live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
+                                            open_live_runs, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
+                    live_ok = False
+                    note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if discovery and paired and not connect_runs and not a.web_pane and not a.mac_order:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
