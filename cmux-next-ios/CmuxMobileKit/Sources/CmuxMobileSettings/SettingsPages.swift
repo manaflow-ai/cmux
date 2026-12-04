@@ -527,7 +527,8 @@ struct TransportPage: View {
             // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
             LinkReportSection(store: store)
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
