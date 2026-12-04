@@ -861,6 +861,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return cell.layer.frame.minY - collectionView.layer.bounds.minY
     }
 
+    /// The cell drawing row `id` this frame, if it is on screen (tests: a cell made mid-animation).
+    func drawnCell(of id: String) -> UICollectionViewCell? {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: id) else { return nil }
+        return collectionView.cellForItem(at: indexPath)
+    }
+
     /// Whether the row `id`'s cell is drawn somewhere other than its laid-out place this frame
     /// (an update animation moving it).
     func isMoving(_ id: String) -> Bool {

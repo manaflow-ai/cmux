@@ -47,9 +47,12 @@ import UIKit
         var driftSum: CGFloat = 0
         var staleFrames = 0
         var changes = 0
+        /// The worst sample: where and when it was, and whether its cell was new that frame.
+        var worst = ""
         var description: String {
             String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld",
                    frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes)
+                + (worst.isEmpty ? "" : " worst=[\(worst)]")
         }
     }
 
@@ -152,7 +155,10 @@ import UIKit
         var fresh = 0
         var version = 1
         var measure = Measure()
-        for _ in 0..<40 {
+        var cells: [String: ObjectIdentifier] = [:]
+        for id in tracked { cells[id] = host.list.drawnCell(of: WorkspacesListModel.rowID(id)).map(ObjectIdentifier.init) }
+        for tick in 0..<40 {
+            let rowsBefore = ids.count
             // Every change is above the screen: among the rows before w300, and the first 250 rows.
             for _ in 0..<(1 + Int(rng.next() % 3)) {
                 let limit = UInt64(min(250, (ids.firstIndex(of: "w300") ?? 250) - 1))
@@ -182,8 +188,16 @@ import UIKit
                     measure.staleFrames += 1
                 }
                 for id in tracked {
+                    let cell = host.list.drawnCell(of: WorkspacesListModel.rowID(id)).map(ObjectIdentifier.init)
+                    defer { cells[id] = cell }
                     guard let first = start[id], let drawn = Self.top(host, id) else { continue }
                     let drift = abs(drawn - (first - scrolled))
+                    if drift > measure.maxDrift {
+                        measure.worst = String(format: "tick=%ld frame=%ld id=%@ drawn=%.1f want=%.1f newCell=%ld moving=%ld rowsDelta=%ld offset=%.1f",
+                                               tick, frame, id, Double(drawn), Double(first - scrolled), cell != cells[id] ? 1 : 0,
+                                               host.list.isMoving(WorkspacesListModel.rowID(id)) ? 1 : 0, ids.count - rowsBefore,
+                                               Double(host.view.contentOffset.y))
+                    }
                     measure.maxDrift = max(measure.maxDrift, drift)
                     measure.driftSum += drift
                     measure.samples += 1
