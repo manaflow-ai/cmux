@@ -119,7 +119,9 @@ nonisolated struct ChromiumPageHostWire {
     /// host's failure envelope, so the page's promise still settles.
     static func resolveExpression(seq: Int, reply: Any?) -> String {
         let value: String
-        if let reply, !(reply is NSNull) {
+        if let text = reply as? PageReplyText {
+            value = text.text // written from the router's reply, off the main actor when large (PageWebView.receive)
+        } else if let reply, !(reply is NSNull) {
             // `JSONSerialization` raises an Objective-C exception (it does not throw) for a value
             // that is not JSON, such as a `Date`: check first, wrapped in an array so a bare string
             // or number counts too.

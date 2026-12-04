@@ -70,6 +70,9 @@ public final class PageVisibleSlices: PageProvider {
         return PageSubscription { [weak self] in self?.listeners[surface]?[id] = nil }
     }
 
+    /// A slice is its surface's whole visible part: a hidden page gets the last one when it shows.
+    public func keepsNewestOnly(stream: String) -> Bool { stream == Self.stream }
+
     public func pageDidClose() {
         listeners.removeAll()
     }
