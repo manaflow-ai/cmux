@@ -15,6 +15,10 @@ import XCTest
 /// point otherwise in any frame (acceptance SB, the viewport principle), when it measured fewer
 /// than 30 frames in all or under the finger, or when nothing changed above the reader. Each case
 /// keeps its counts as a `WSSTRESS-<direction>-<speed>` line and an attachment.
+///
+/// The `Live` cases run the same with the DEV switch `workspaces.liveStructure` on (I40 P1b): no
+/// reorder waits for the scroll to rest (the list's `held=` count stays 0), every structure change
+/// animates, and the row being read still moves only with the finger.
 final class WorkspacesStressUITests: XCTestCase {
     override func setUp() {
         // Every case is measured and recorded, also after an assertion fails.
@@ -27,6 +31,12 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testUpSlow() { stress("up", .slow) }
     @MainActor func testUpMedium() { stress("up", .medium) }
     @MainActor func testUpFast() { stress("up", .fast) }
+    @MainActor func testDownSlowLive() { stress("down", .slow, live: true) }
+    @MainActor func testDownMediumLive() { stress("down", .medium, live: true) }
+    @MainActor func testDownFastLive() { stress("down", .fast, live: true) }
+    @MainActor func testUpSlowLive() { stress("up", .slow, live: true) }
+    @MainActor func testUpMediumLive() { stress("up", .medium, live: true) }
+    @MainActor func testUpFastLive() { stress("up", .fast, live: true) }
 
     enum Speed: String {
         case slow, medium, fast
@@ -57,9 +67,10 @@ final class WorkspacesStressUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch() -> (XCUIApplication, XCUIElement, XCUIElement) {
+    private func launch(live: Bool = false) -> (XCUIApplication, XCUIElement, XCUIElement) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        if live { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_STRUCTURE"] = "1" }
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "workspaces"
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
@@ -113,10 +124,10 @@ final class WorkspacesStressUITests: XCTestCase {
     }
 
     @MainActor
-    private func stress(_ direction: String, _ speed: Speed) {
-        let (app, list, watch) = launch()
+    private func stress(_ direction: String, _ speed: Speed, live: Bool = false) {
+        let (app, list, watch) = launch(live: live)
         defer { app.terminate() }
-        let name = "WSSTRESS-\(direction)-\(speed.rawValue)"
+        let name = "WSSTRESS-\(direction)-\(speed.rawValue)" + (live ? "-live" : "")
         let gestures = speed == .slow ? 10 : 6
         for _ in 0..<gestures { scroll(list, deeper: true, speed: speed) }
         if direction == "up" {
@@ -133,9 +144,11 @@ final class WorkspacesStressUITests: XCTestCase {
         let rested = rest(watch, frames: 120, changes: 3, timeout: 20)
         let reading = read(watch)
         edgeShot(app, "\(name)-rested")
+        // The list's own counts (DEBUG): reorders held for rest, applied at rest, applied mid-scroll.
+        let listCounts = (list.value as? String) ?? ""
         let line = "{\"direction\":\"\(direction)\",\"speed\":\"\(speed.rawValue)\",\"samples\":\(reading.samples),\"dragged\":\(reading.dragged),"
             + "\"shifted\":\(reading.shifted),\"maxShift\":\(reading.maxShift),\"above\":\(reading.above),"
-            + "\"afterGestures\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\"}"
+            + "\"afterGestures\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\",\"live\":\(live),\"list\":\"\(listCounts)\"}"
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
         XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
@@ -147,5 +160,9 @@ final class WorkspacesStressUITests: XCTestCase {
         XCTAssertGreaterThan(reading.above, 0, "\(name): nothing changed above the row being read (\(reading.raw))")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5,
                                  "\(name): the row being read moved \(reading.maxShift) pt more than the finger moved it (\(reading.shifted) frames; \(reading.raw))")
+        if live {
+            // No holds: every reorder showed on the next frame, mid-scroll too.
+            XCTAssertTrue(listCounts.hasPrefix("held=0 "), "\(name): live structure held a reorder for rest (\(listCounts))")
+        }
     }
 }
