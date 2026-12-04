@@ -447,6 +447,44 @@ public final class StartingAgentSource: AgentSessionSource {
     }
 }
 
+/// A chat this phone opened before its Mac made it (a pick in the paged strip's New Tab menu): a
+/// new chat, ready to type. A prompt sent now waits in the chat's queue and goes to the Mac's chat
+/// once it exists (`onPrompt` hands it over; the screen sends it there).
+@MainActor
+public final class PendingTabAgentSource: AgentSessionSource {
+    public let summary: AgentSessionSummary
+    /// A prompt sent before the Mac's chat exists.
+    public var onPrompt: (@MainActor (_ text: String, _ attachments: [AgentAttachment]) -> Void)?
+    private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
+    private var queued = 0
+
+    public init(summary: AgentSessionSummary) {
+        self.summary = summary
+    }
+
+    isolated deinit {
+        for continuation in continuations { continuation.finish() }
+    }
+
+    /// Nothing to load: the chat is new.
+    public var loadsHistory: Bool { false }
+    public var isStarting: Bool { false }
+
+    public func events() -> AsyncStream<AgentSessionEvent> {
+        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
+        continuations.append(continuation)
+        return stream
+    }
+
+    public func send(_ intent: AgentClientIntent) {
+        guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
+        onPrompt?(text, attachments)
+        let event = AgentSessionEvent.queued(text: text, promptId: promptID, position: queued)
+        queued += 1
+        for continuation in continuations { continuation.yield(event) }
+    }
+}
+
 /// An agent's ask to run one command as root (acpmux `elevation_request`): the exact argv sudo
 /// runs, the agent's reason, the machine, the time limit, and the nonce and daemon run the phone
 /// signs its Approve over (acpmux `Hub::card_answer_signed`).

@@ -124,6 +124,9 @@ jobs:
               [ -n "$token" ] || continue
               hqdir="$RUNNER_TEMP/hq-$name.git"
               gauth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)"
+              # A fresh directory every try: fetch_round calls this again after a rate-limit wait, and a
+              # reused runner can keep RUNNER_TEMP, so `remote add hq` on the old one failed "already exists".
+              rm -rf "$hqdir"
               if git init --quiet --bare "$hqdir" \
                   && git -C "$hqdir" remote add hq "https://github.com/${GITHUB_REPOSITORY_OWNER}/cmuxterm-hq.git" \
                   && GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$hqdir" -c "http.https://github.com/.extraheader=$gauth" \
