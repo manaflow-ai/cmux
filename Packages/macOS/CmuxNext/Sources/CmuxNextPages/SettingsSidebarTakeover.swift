@@ -10,7 +10,8 @@ public import CmuxNextSettings
 /// on its `<html>`, ``SettingsLeavePage``). Any other content gives the sidebar back. The App's
 /// `WindowController.applySettingsSidebar` runs this on every content swap and settings change.
 @MainActor
-public enum SettingsSidebarTakeover {
+public struct SettingsSidebarTakeover {
+    public init() {}
     /// Whether Settings takes the sidebar: it is the shown top page (`showsSettings`), no fullscreen
     /// browser page has the window (`browserPresents`), and `root` says `sidebar`.
     public static func wanted(showsSettings: Bool, browserPresents: Bool, root: JSONValue?) -> Bool {
