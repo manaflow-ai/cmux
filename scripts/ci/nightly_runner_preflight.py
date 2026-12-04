@@ -281,6 +281,15 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
 
     routes = []
     wanted = images.get("images") or []
+    # The served base label: the runner pools variable's (RUNNER_POOLS.macos_vm, passed as NIGHTLY_VM_BASE) when it
+    # names one, so moving the matrix to another live Mac is a variable change, not a file edit; else the pool file's.
+    base = (env.get("NIGHTLY_VM_BASE") or "").strip() or pool.get("base") or (ring[-1] if ring else "")
+    if not known and base:
+        # No census, so no label is known to have a runner: only the base label (served before the pool) is safe. A leg
+        # on a label nobody carries waits in GitHub's queue for up to 24 h (2026-12-04, run 47336874707).
+        lines.append(f"::warning title=Nightly runner preflight::no usable runner census: every macOS leg goes to the "
+                     f"served base label {base}, not to a label no runner is known to carry")
+        usable = [base]
     if len(wanted) > VM_LEGS_MAX:
         lines.append(f"::error title=Nightly runner preflight::images.json has {len(wanted)} majors; nightly.yml places "
                      f"{VM_LEGS_MAX} legs (VM_LEGS_MAX): the rest get no leg and the matrix holds the build")
@@ -288,6 +297,8 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
         major = str(image["major"])
         home = affinity.get(major) or ring[0]
         primary = home if home in usable else after(home, set())
+        if not known and base:
+            primary = base
         fallback = after(primary, {primary})
         routes.append({"i": len(routes), "major": major, "host": primary, "slots": slots(primary), "leg": "primary",
                        "fallback": fallback, "fallback_slots": slots(fallback) if fallback else 0})

@@ -289,6 +289,7 @@ jobs:
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
           NIGHTLY_VM_POOL: .github/macos-vm-pool.json
+          NIGHTLY_VM_BASE: ${{ vars.RUNNER_POOLS && fromJSON(vars.RUNNER_POOLS).macos_vm || '' }}
           NIGHTLY_VM_IMAGES: scripts/fuzz/macos-matrix/images.json
           GITHUB_TOKEN: ${{ github.token }}
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
