@@ -9,13 +9,17 @@
     "CmuxMobileShellTests/TerminalRetryTests",
     "CmuxMobileLiveTests/DaemonTerminalRetryTests"
   ],
-  "ui": [],
+  "ui": [
+    "TerminalAttachUITests"
+  ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TerminalTabUpgrade.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Reconnect.swift"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Reconnect.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MockMacTerminals.swift",
+    "cmux-next-ios/UITests/TerminalAttachUITests.swift"
   ]
 }
