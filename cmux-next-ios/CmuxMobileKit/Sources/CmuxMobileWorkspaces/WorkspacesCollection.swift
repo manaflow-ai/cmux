@@ -701,14 +701,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                     unanimatedStructureCount += 1
                 }
             }
-            if live, animated {
+            let liveApply = live && animated
+            if liveApply {
                 applyLive(snapshot, anchor: anchor, travelled: travelled)
             } else {
                 dataSource.apply(snapshot, animatingDifferences: animated)
-                if let anchor { restore(anchor, excluding: travelled) }
             }
             applyCount += 1
             if !resting, isScrolling(now: CACurrentMediaTime()), !plan.membershipChanged { movedWhileScrollingCount += 1 }
+            // After the counts, as before the switch: the restore's own offset change is not a scroll.
+            if !liveApply, let anchor { restore(anchor, excluding: travelled) }
         }
         shownSections = sections
         noteReorderCounts()
