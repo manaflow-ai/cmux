@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Aziz, 2026-11-23, on the terminal's composer bar: "theres a missing
@@ -46,6 +47,9 @@ final class TerminalComposerBarUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        // Text on the clipboard before launch: Paste comes up enabled, its
+        // glyph at full strength (an empty clipboard dims it).
+        UIPasteboard.general.string = "echo composer-bar"
         app.launch()
         defer { app.terminate() }
 
