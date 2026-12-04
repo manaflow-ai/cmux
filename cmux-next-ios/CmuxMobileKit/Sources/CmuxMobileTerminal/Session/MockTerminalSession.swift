@@ -51,6 +51,10 @@ public final class MockTerminalSession: TerminalSession {
     /// scrolls near the top of the rows shown, the rows shown, and how long
     /// the older rows' replay takes to come.
     private var heldBack: (older: [String], shown: [String], delay: Int)?
+    /// `claude --stream`: the agent's transcript scrolls under its header
+    /// while it works (a line every 120 ms through a scroll region, as
+    /// Claude Code redraws), the input box and header untouched.
+    private var agentLines = 0
     /// DEBUG bench: the older-row fetches taken (`loadOlderHistory`).
     public private(set) var historyFetches = 0
 
@@ -417,8 +421,10 @@ public final class MockTerminalSession: TerminalSession {
         case "claude":
             busy = false
             program = .agent
+            agentLines = 0
             setAlternate(true, program: "claude")
             drawAgent()
+            if parts.contains("--stream") { startAgentStream() }
             return
         case "vim", "vi", "nvim":
             busy = false
@@ -475,6 +481,26 @@ public final class MockTerminalSession: TerminalSession {
         out += "\u{1B}[\(rows);1H\u{2570}\(rule)\u{256F}"
         out += "\u{1B}[\(rows - 1);5H"
         return out
+    }
+
+    /// One transcript line every 120 ms: the rows between the header (1-3)
+    /// and the input box (the last 3) scroll up by one inside a scroll
+    /// region, the new line is written on the region's last row, and the
+    /// cursor goes back to the input box.
+    private func startAgentStream() {
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, case .agent = self.program else { return }
+                self.agentLines += 1
+                let n = self.agentLines
+                let bottom = max(5, self.rows - 4)
+                let text = n % 5 == 0 ? "\u{1B}[32m\u{23FA}\u{1B}[0m streamed answer \(n): the agent is still working"
+                    : "  \u{2514} streamed row \(n) \u{00B7} \(100 + n % 7) skills available"
+                self.write("\u{1B}[4;\(bottom)r\u{1B}[\(bottom);1H\n\u{1B}[2K\(text)\u{1B}[r\u{1B}[\(self.rows - 1);5H")
+                do { try await self.pause(120) } catch { return }
+            }
+        }
+        tasks.append(task)
     }
 
     private func startHtopTicker() {

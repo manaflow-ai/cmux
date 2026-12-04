@@ -37,6 +37,9 @@ public enum CmuxMobilePreferences {
         /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
         /// slide, `TabsKitQuickSlide`'s raw values): `off`, `rail`, `scrub`, `drop`, `fling`, `dock`.
         public static let quickSlide = "devswitch.tabs.quickSlide"
+        /// Developer switch: how the dock's preview card becomes the page at the lift
+        /// (`TabsKitQuickSlideLanding`'s raw values): `snapshot`, `early`, `live`.
+        public static let quickSlideLanding = "devswitch.tabs.quickSlideLanding"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
         /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
@@ -64,14 +67,13 @@ public enum CmuxMobilePreferences {
     public static let defaultToolbarPlacement = "bottom"
     #endif
     public static let defaultHorizontalTabs = true
-    /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
-    /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
-    /// release builds until one is picked.
-    #if DEBUG
+    /// The quick slide every build starts with: the fisheye dock (Aziz, 2026-12-03, on the
+    /// hold-and-scrub strip: "I expected something smoother and more elaborate"; then "i like the
+    /// horizontal slide"). Release builds (cmux INTERNAL, the App Store) have it too: they have no
+    /// Developer page to pick one, and off left INTERNAL without the slide (I42).
     public static let defaultQuickSlide = "dock"
-    #else
-    public static let defaultQuickSlide = "off"
-    #endif
+    /// The dock's landing a build starts with (I22: the one the frame traces picked).
+    public static let defaultQuickSlideLanding = "snapshot"
 
     /// Whether a workspace's top bar shows the paged strip of its pane's tabs.
     public static func horizontalTabs(_ defaults: UserDefaults = .standard) -> Bool {
@@ -182,7 +184,13 @@ public enum CmuxMobileMenuCustomization {
         ]),
     ]
 
+    /// The items the menus leave out now: none while the customization does not ``applies(_:)``.
     public static func hidden(_ defaults: UserDefaults = .standard) -> Set<String> {
+        applies(defaults) ? stored(defaults) : []
+    }
+
+    /// The items the person turned off, kept while the page is hidden.
+    static func stored(_ defaults: UserDefaults) -> Set<String> {
         Set(defaults.stringArray(forKey: CmuxMobilePreferences.Key.hiddenMenuItems) ?? [])
     }
 
@@ -190,8 +198,23 @@ public enum CmuxMobileMenuCustomization {
         !hidden(defaults).contains(id)
     }
 
+    /// Whether the person's choices apply. Long-Press Menus is hidden for v1 (the model's
+    /// `UnfinishedFeature.longPressMenus`), so in Release every item shows again; a developer build
+    /// reads that feature's switch by its key (`devswitch.features.longPressMenus`; this module
+    /// does not link the model).
+    public static func applies(_ defaults: UserDefaults = .standard) -> Bool {
+        #if DEBUG
+        return defaults.string(forKey: switchKey) == "on"
+        #else
+        return false
+        #endif
+    }
+
+    /// The developer switch `applies` reads (the model's `UnfinishedFeature.longPressMenus.switchKey`).
+    public static let switchKey = "devswitch.features.longPressMenus"
+
     public static func setShown(_ shown: Bool, _ id: String, _ defaults: UserDefaults = .standard) {
-        var set = hidden(defaults)
+        var set = stored(defaults)
         if shown { set.remove(id) } else { set.insert(id) }
         if set.isEmpty {
             defaults.removeObject(forKey: CmuxMobilePreferences.Key.hiddenMenuItems)

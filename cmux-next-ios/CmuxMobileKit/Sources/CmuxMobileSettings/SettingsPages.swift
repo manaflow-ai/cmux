@@ -322,8 +322,6 @@ struct TerminalPage: View {
                     SettingsLabel("Terminal Size When Shared", symbol: "rectangle.on.rectangle")
                 }
                 .accessibilityIdentifier("settings.terminalSizing")
-            } footer: {
-                Text("Choose which device controls the shared terminal's size.")
             }
             Section {
                 Toggle(isOn: $settings.predictiveEcho) { SettingsLabel("Predictive echo", symbol: "bolt.horizontal") }
@@ -525,7 +523,8 @@ struct TransportPage: View {
         @Bindable var settings = settings
         List {
             Section {
-                ForEach(TransportKind.allCases) { kind in
+                // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
+                ForEach(TransportKind.offered()) { kind in
                     Button {
                         guard settings.transport != kind else { return }
                         settings.transport = kind
