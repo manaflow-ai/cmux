@@ -692,6 +692,11 @@ fn adopt_unix(fd: OwnedFd, socket: &Path) -> Result<std::os::unix::net::UnixList
     let listener = std::os::unix::net::UnixListener::from(fd);
     let bound = listener.local_addr().map_err(|e| format!("not a unix socket: {e}"))?;
     if super::listener_handover::serves_path(&listener, socket) {
+        // As the take-over path does: a listener whose socket file is gone reaches nobody, so
+        // the start binds a new one.
+        if !socket.exists() {
+            return Err(format!("{} is gone", socket.display()));
+        }
         return Ok(listener);
     }
     match bound.as_pathname() {

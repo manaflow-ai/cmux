@@ -178,3 +178,13 @@ async fn only_a_socket_that_listens_is_adopted() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
     adopt_tcp(OwnedFd::from(tcp), &[any]).expect("a TCP listener");
 }
+
+#[tokio::test]
+async fn a_listener_whose_socket_file_is_gone_is_not_adopted() {
+    let dir = cmux_unix_socket::short_test_dir("amx-gone");
+    let socket = dir.path().join("s.sock");
+    let listener = crate::server::bind_unix(&socket).await.unwrap().into_std().unwrap();
+    std::fs::remove_file(&socket).unwrap();
+    let refused = adopt_unix(OwnedFd::from(listener), &socket).expect_err("no file reaches it");
+    assert!(refused.contains("is gone"), "{refused}");
+}
