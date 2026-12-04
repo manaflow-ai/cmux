@@ -1372,51 +1372,66 @@ extension LiveCoordinator {
         guard session === focused else { return }
         let phase = session.link.phase
         bannerTask?.cancel()
-        let name = session.link.target?.name ?? "Mac"
-        switch phase {
-        case .idle:
-            banner = nil
-        case .macOffline:
-            banner = .macOffline(name, identity: session.macID)
-        case .signedOut:
-            banner = .signedOut
-        case .connected:
-            // Back: the banner just goes, with no "Connected" flash (the Mac says nothing either).
-            banner = nil
+        let step = Self.bannerStep(
+            for: phase, macName: session.link.target?.name ?? "Mac", macID: session.macID, everConnected: everConnected,
+            wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
+            relayAvailable: relayAvailable, current: banner,
+            down: session.linkDownSince.map { instants.now() - $0 } ?? .zero)
+        if phase.isConnected {
             everConnected = true
             if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
-        case .connecting(_, let attempt):
-            if attempt == 1, !everConnected {
-                showAfterQuiet(.connecting(to: name, identity: session.macID), session)
-            } else {
-                showAfterQuiet(.reconnecting(to: name, identity: session.macID), session)
+        }
+        switch step {
+        case .show(let state):
+            banner = state
+        case .after(let wait, let state):
+            bannerTask = Task { [weak self, weak session, clock] in
+                do { try await clock.sleep(for: wait) } catch { return }
+                guard let self, let session, !Task.isCancelled, session === self.focused,
+                      !session.link.phase.isConnected, session.link.phase != .idle else { return }
+                self.banner = state
             }
-        case .waiting(let transport, let attempt, let reason, _):
-            let state = Self.waitingBanner(
-                macName: name, transport: transport, reason: reason, attempt: attempt,
-                wasConnected: session.link.target.map { connectedMacIDs.contains($0.macID) } ?? false,
-                relayAvailable: relayAvailable, identity: session.macID)
-            // An offline Mac is its presence, not a link blip: it shows at once.
-            if state == .macOffline(name, identity: session.macID) { banner = state } else { showAfterQuiet(state, session) }
         }
     }
 
-    /// A dial, redial or backoff shows its banner only once the link has been down for the shared
-    /// quiet bound (``QuietStatusGate/threshold``, hq docs/handbook/connection-state-with-no-action-or-bound.md),
-    /// the bound the section header's status line already keeps: a blip, a foreground return or a cold
-    /// launch that links in time shows nothing. A banner already up follows the phase at once.
-    private func showAfterQuiet(_ state: ConnectionBannerState, _ session: MacSession) {
-        let down = session.linkDownSince.map { instants.now() - $0 } ?? .zero
-        guard banner == nil, down < QuietStatusGate.threshold else {
-            banner = state
-            return
+    /// What the global banner does for the focused Mac's link phase (SPEC 7.4): show a state now
+    /// (nil clears it), or show one only if the link is still down `after` a wait.
+    public enum BannerStep: Equatable, Sendable {
+        case show(ConnectionBannerState?)
+        case after(Duration, ConnectionBannerState)
+    }
+
+    /// The banner's rule, one place for the coordinator and the DEBUG demo that captures it.
+    ///
+    /// - Back (connected) or idle: nothing, with no "Connected" flash (the Mac says nothing either).
+    /// - An offline Mac, a signed-out account: at once; they are states, not blips.
+    /// - A dial, redial or backoff: only once the link has been down `down` for the shared quiet
+    ///   bound (``QuietStatusGate/threshold``, hq docs/handbook/connection-state-with-no-action-or-bound.md),
+    ///   the bound the section header's status line already keeps, so a blip, a foreground return or a
+    ///   cold launch that links in time shows nothing. A banner already up follows the phase at once.
+    ///   The first dial since launch that has never connected says "Connecting…", not "Reconnecting…".
+    @MainActor
+    public static func bannerStep(for phase: LinkMachine.Phase, macName: String, macID: String, everConnected: Bool,
+                                  wasConnected: Bool, relayAvailable: Bool?, current: ConnectionBannerState?,
+                                  down: Duration) -> BannerStep {
+        let state: ConnectionBannerState
+        switch phase {
+        case .idle, .connected:
+            return .show(nil)
+        case .macOffline:
+            return .show(.macOffline(macName, identity: macID))
+        case .signedOut:
+            return .show(.signedOut)
+        case .connecting(_, let attempt):
+            state = attempt == 1 && !everConnected ? .connecting(to: macName, identity: macID)
+                : .reconnecting(to: macName, identity: macID)
+        case .waiting(let transport, let attempt, let reason, _):
+            state = waitingBanner(macName: macName, transport: transport, reason: reason, attempt: attempt,
+                                  wasConnected: wasConnected, relayAvailable: relayAvailable, identity: macID)
+            if state == .macOffline(macName, identity: macID) { return .show(state) }
         }
-        bannerTask = Task { [weak self, weak session, clock] in
-            do { try await clock.sleep(for: QuietStatusGate.threshold - down) } catch { return }
-            guard let self, let session, !Task.isCancelled, session === self.focused,
-                  !session.link.phase.isConnected, session.link.phase != .idle else { return }
-            self.banner = state
-        }
+        guard current == nil, down < QuietStatusGate.threshold else { return .show(state) }
+        return .after(QuietStatusGate.threshold - down, state)
     }
 
     /// Redial attempts after a lost link that still read "Reconnecting"
