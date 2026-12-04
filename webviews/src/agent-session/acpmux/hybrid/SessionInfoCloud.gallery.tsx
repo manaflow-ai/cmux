@@ -59,8 +59,10 @@ function Info({
   useLayoutEffect(() => {
     setHeaderState({
       place: move ? { mode: "local", at: "local", move: { ...MOVES[move], session: "hybrid-gallery" } } : undefined,
+      // The move the app offers this chat now (`pane.tabState`'s `moves`), as it does in the app.
+      moves: [cloudRaw ? "cloudBringBack" : "cloudMove"],
     });
-  }, [move]);
+  }, [move, cloudRaw]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
