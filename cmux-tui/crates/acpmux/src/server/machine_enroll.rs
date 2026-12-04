@@ -63,16 +63,22 @@ pub(super) async fn enroll(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
     Ok(json!({"outcome": outcome, "relay": relay}))
 }
 
-/// `_acpmux/machine_join_apply {}` -> `{applied, relay, carrier}`: the join `acpmux host join`
-/// wrote to config.json while this daemon ran, taken live (`acpmux host join --apply`). The
-/// Cloud's mesh enroll (cmux-platform `MeshEnroll.ts`) joins a machine seconds after its claim,
-/// while a person's chat starts there; it restarted the daemon for the join, which cut that
-/// start's link and agent ("didn't connect", cmuxterm-hq 2026-12-03). Now it asks this first.
+/// `_acpmux/machine_join_apply {}` -> `{applied, relay, carrier, vault, syncs}`: the join
+/// `acpmux host join` wrote to config.json while this daemon ran, taken live (`acpmux host join
+/// --apply`). The Cloud's mesh enroll (cmux-platform `MeshEnroll.ts`) joins a machine seconds
+/// after its claim, while a person's chat starts there; it restarted the daemon for the join,
+/// which cut that start's link and agent ("didn't connect", cmuxterm-hq 2026-12-03). Now it asks
+/// this first.
+///
+/// It does what a restart's start does with the join: the relay and the hub carrier
+/// (`at_start`), the vault pull before the next agent spawns (`hub/startup.rs`
+/// `prepare_spawns`), and the fleet memory and artifacts syncs (`run_after_startup`), each of
+/// which read the join once at start. `applied` is true only when the relay runs and, in a build
+/// with the hub carrier, the carrier serves: anything less and the caller restarts as before.
 ///
 /// The local socket only, any local client: it starts nothing config.json's join does not
-/// already name, which the daemon's next start would start the same way (`at_start`). It never
-/// stops a join: with no join on disk, or a sign-out's leave pending, it answers `applied: false`
-/// and the caller's restart path decides.
+/// already name, which the daemon's next start would start the same way. It never stops a join:
+/// with no join on disk, or a sign-out's leave pending, it answers `applied: false`.
 pub(super) async fn join_apply(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcError> {
     if conn.origin != Origin::Local || conn.origin.web_class() {
         return Err(RpcError::method_not_found(&format!(
@@ -80,27 +86,75 @@ pub(super) async fn join_apply(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, Rpc
             crate::rpc::method::MUX_MACHINE_JOIN_APPLY
         )));
     }
-    let (applied, relay) = apply_join_on_disk(hub, || relay_on_disk(hub)).await;
-    #[cfg(feature = "hub-carrier")]
-    let carrier = hub.hub_carrier_serve.lock_or_recover().is_some();
-    #[cfg(not(feature = "hub-carrier"))]
-    let carrier = false;
-    tracing::info!(applied, relay, carrier, "join taken live, with no restart");
-    Ok(json!({"applied": applied, "relay": relay, "carrier": carrier}))
+    let (relay_runs, relay) =
+        apply_join_on_disk(hub, crate::cli::cloud_join::leave_pending, || relay_on_disk(hub))
+            .await;
+    let carrier = carrier_serving(hub);
+    let applied = join_applied(relay_runs, carrier);
+    let (vault, syncs) =
+        if applied { after_join_applied(hub).await } else { ("not_applied", false) };
+    tracing::info!(applied, relay, carrier, vault, syncs, "join taken live, with no restart");
+    Ok(json!({"applied": applied, "relay": relay, "carrier": carrier, "vault": vault, "syncs": syncs}))
 }
 
-/// [`join_apply`]'s change, with the join transition held: the relay config.json names now
-/// (`on_disk`), started or replaced when it is not the one running, then the hub carrier on it.
-/// Answers whether the machine runs a join now, and the relay's state.
+/// Whether a live join stands in for a restart: the relay runs, and so does the hub carrier in a
+/// build that has one. A relay with no carrier leaves the machine unreachable over the hub, which
+/// the restart would have fixed, so the caller must restart.
+fn join_applied(relay_runs: bool, carrier: bool) -> bool {
+    relay_runs && (carrier || !cfg!(feature = "hub-carrier"))
+}
+
+/// Whether the hub carrier serves now.
+#[cfg(feature = "hub-carrier")]
+fn carrier_serving(hub: &Hub) -> bool {
+    hub.hub_carrier_serve.lock_or_recover().is_some()
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+fn carrier_serving(_hub: &Hub) -> bool {
+    false
+}
+
+/// How long the apply's answer waits on the vault pull; a slower pull goes on behind it and
+/// loads its values for the spawns after it (the start's own wait is `vault::INITIAL_WAIT`, 5 s).
+/// Under the Cloud's apply deadline (`MeshEnroll.ts` `MESH_APPLY_TIMEOUT_S`).
+const APPLY_VAULT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What a restart's start does for a join beyond the relay and carrier, done live: the vault's
+/// pull (a daemon that started unjoined found `not_joined` and next asks in `vault::EVERY`,
+/// 15 minutes), and the memory and artifacts syncs (each returned at start, unjoined). Answers
+/// the pull's state (`pulled`, `failed` or `pending`) and whether the syncs started here.
+async fn after_join_applied(hub: &Arc<Hub>) -> (&'static str, bool) {
+    let syncs = hub.start_join_syncs();
+    // task-owner: the pull; it ends with its pull, after the answer when it is slow.
+    let pull = tokio::spawn(crate::vault::pull_now());
+    let vault = match tokio::time::timeout(APPLY_VAULT_WAIT, pull).await {
+        Ok(Ok((_, Ok(_)))) => "pulled",
+        Ok(Ok((_, Err(failure)))) => {
+            tracing::warn!(code = %failure.code, "vault pull after a live join failed");
+            "failed"
+        }
+        Ok(Err(_)) => "failed",
+        Err(_) => "pending",
+    };
+    (vault, syncs)
+}
+
+/// [`join_apply`]'s change, with the join transition held: unless a sign-out's leave is
+/// `pending`, the relay config.json names now (`on_disk`), started or replaced when it is not the
+/// one running, then the hub carrier on it. Answers whether the relay runs now, and its state.
 async fn apply_join_on_disk<D: Future<Output = Option<MeshRelayConfig>>>(
     hub: &Arc<Hub>,
+    pending: impl FnOnce() -> bool,
     on_disk: impl FnOnce() -> D,
 ) -> (bool, &'static str) {
     let _join = hub.join_transition.lock().await;
-    if crate::cli::cloud_join::leave_pending() {
+    if pending() {
         return (false, "leave_pending");
     }
     let Some(relay) = on_disk().await else { return (false, "off") };
+    // A same-hub rejoin with an unchanged meshRelay reads as no change and keeps the running
+    // carrier; a join to another hub or credential replaces both.
     let replaced = hub.config.read().await.mesh_relay.as_ref() != Some(&relay);
     // A new join's carrier never keeps the last join's registration (`enroll_transition_with`).
     if replaced {

@@ -1715,6 +1715,9 @@ pub struct Hub {
     /// The daemon start's join task (a leave the last run did not finish, then the relay), while
     /// it may run: shutdown ends it before it stops the relay.
     pub join_start: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Whether the artifacts and memory syncs run on a join (`hub/startup.rs` `join_syncs`):
+    /// started once, at startup when joined, else by the first join taken live.
+    pub(crate) join_syncs: std::sync::atomic::AtomicBool,
     pub(crate) watches: watches::Watches,
     pub(crate) peer_accepts: outbox::PeerAccepts,
     /// A peer's live asks for sessions it has not listed yet (`held_asks.rs`).
@@ -2143,6 +2146,7 @@ impl Hub {
             mesh_beat: Default::default(),
             join_transition: Default::default(),
             join_start: Default::default(),
+            join_syncs: Default::default(),
             watches: Default::default(),
             peer_accepts: Default::default(),
             held_peer_asks: Default::default(),

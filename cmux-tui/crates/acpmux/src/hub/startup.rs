@@ -72,11 +72,37 @@ impl Hub {
         // Startup's work is done here (`loading.startupDone`); the sync after it is not startup.
         self.end_startup_work();
         let config = self.config.read().await.clone();
-        // The fleet memory mount (`memory_mount.rs`) runs beside it; each returns when off.
+        // A joined daemon runs them once: here, or after a join taken live first
+        // (`server/machine_enroll.rs` `join_apply`), which then holds them.
+        if config.mesh_relay.is_some() && self.join_syncs.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        Self::join_syncs(config, &self.shutdown).await;
+    }
+
+    /// The opt-in artifacts sync and the fleet memory mount (`memory_mount.rs`) on `config`'s
+    /// join, until `shutdown`; each returns at once when off or unjoined.
+    async fn join_syncs(config: Config, shutdown: &tokio::sync::Notify) {
         tokio::join!(
-            crate::artifacts_sync::run_background(config.clone(), &self.shutdown),
-            crate::memory_mount::run_background(config, &self.shutdown),
+            crate::artifacts_sync::run_background(config.clone(), shutdown),
+            crate::memory_mount::run_background(config, shutdown),
         );
+    }
+
+    /// The syncs ([`Self::join_syncs`]) on a join taken live (`join_apply`), unless this daemon
+    /// already runs them on a join: a daemon that started unjoined found them off and returned.
+    /// True when it starts them.
+    pub(crate) fn start_join_syncs(self: &Arc<Self>) -> bool {
+        if self.join_syncs.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let hub = Arc::clone(self);
+        // task-owner: the syncs, until shutdown, as `run_after_startup`'s; each returns when off.
+        tokio::spawn(async move {
+            let config = hub.config.read().await.clone();
+            Self::join_syncs(config, &hub.shutdown).await;
+        });
+        true
     }
 
     /// What an agent start needs, run beside the chats' logs and adoption (`daemon.rs`): the
