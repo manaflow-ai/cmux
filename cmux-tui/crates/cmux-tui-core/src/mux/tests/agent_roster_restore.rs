@@ -39,8 +39,7 @@ fn sealed_roster_store(session: &'static str) -> SealedRosterStore {
     // strict path: only the corruption below makes the restore skip.
     let strict = mux.session_journal_after(0, 1024).unwrap();
     assert!(strict.records.iter().any(|record| record.kind.starts_with("agent.")));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     SealedRosterStore { root, session, terminals, seals }
 }
 
@@ -107,9 +106,23 @@ fn corrupt_seal_and_drop_roster_snapshot(
     }
 }
 
+/// Waits, one owner pass at a time, until the start's roster replay and rebuild are done. A start
+/// replays for at most `STARTUP_BUDGET` and leaves the rest to the owner, one `BACKGROUND_SLICE`
+/// per pass; on a loaded machine one settle (one pass) left records of the journal unread. The
+/// dropped snapshot is saved at reducer version 0, so the start serves an empty roster and
+/// rebuilds it in the background (`agent_roster_rebuilding`), not as a replay: waiting for the
+/// replay alone read the roster before the rebuild's last pass (2 of 5 agent-set runs at
+/// 176f82221a15 on rbx: step 0 `None`).
+fn replay_done(mux: &Mux) {
+    while mux.agent_roster_replaying() || mux.agent_roster_rebuilding() {
+        assert!(mux.settle_agent_roster_for_test(), "the agent roster's owner settles");
+    }
+}
+
 fn reopen_and_check_roster(store: &SealedRosterStore, corrupt_seal: usize, inflate_end: bool) {
     corrupt_seal_and_drop_roster_snapshot(store, corrupt_seal, inflate_end);
     let reopened = open_persistent_test_mux(store.session, &store.root);
+    replay_done(&reopened);
     for (step, terminal_id) in store.terminals.iter().enumerate() {
         let expected = if step == corrupt_seal { None } else { Some("idle") };
         assert_eq!(
@@ -129,18 +142,17 @@ fn reopen_and_check_roster(store: &SealedRosterStore, corrupt_seal: usize, infla
             && store.seals[corrupt_seal].iter().all(|segment| message.contains(segment.as_str()))),
         "expected a skipped-segment diagnostic, got {diagnostics:?}"
     );
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
 
     // The cursor moved past the bad range, so the next start does not
     // read it again and keeps the same roster.
     let again = open_persistent_test_mux(store.session, &store.root);
+    replay_done(&again);
     for (step, terminal_id) in store.terminals.iter().enumerate() {
         let expected = if step == corrupt_seal { None } else { Some("idle") };
         assert_eq!(roster_agent_state(&again, terminal_id).as_deref(), expected);
     }
-    again.shutdown();
-    drop(again);
+    stop_test_daemon(again);
 }
 
 #[test]
@@ -185,8 +197,7 @@ fn an_agent_with_events_in_a_skipped_range_is_not_reported_working() {
     append_journal_hook(&mux, &live, "Stop", Some("live"));
     assert_eq!(roster_agent_state(&mux, &live).as_deref(), Some("idle"));
     let second = seal_journal(&mux, "roster_stale_live_1");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let store = SealedRosterStore {
         root: root.clone(),
@@ -202,8 +213,7 @@ fn an_agent_with_events_in_a_skipped_range_is_not_reported_working() {
     // The next real report corrects it.
     append_journal_hook(&reopened, &live, "UserPromptSubmit", Some("live"));
     assert_eq!(roster_agent_state(&reopened, &live).as_deref(), Some("working"));
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -295,8 +305,7 @@ fn a_replay_the_start_budget_leaves_finishes_in_the_background() {
         .unwrap();
     assert_eq!(version, crate::journal_reducers::AGENT_ROSTER_REDUCER_VERSION);
     assert!(saved <= registry_head && saved > 0, "saved {saved} of head {registry_head}");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&store.root);
 }
 
@@ -336,8 +345,7 @@ fn a_replay_read_failure_is_retried_without_another_request() {
     for terminal_id in &store.terminals {
         assert_eq!(roster_agent_state(&reopened, terminal_id).as_deref(), Some("idle"));
     }
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&store.root);
 }
 
@@ -430,8 +438,7 @@ fn a_partial_kind_map_does_not_hide_an_agent_event_from_the_background_replay() 
             "roster entry of step {step} after the background replay"
         );
     }
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&store.root);
 }
 
@@ -590,8 +597,7 @@ fn store_with_a_previous_version_snapshot(
     append_journal_hook(&mux, &terminal, "SessionStart", Some("bump"));
     append_journal_hook(&mux, &terminal, "UserPromptSubmit", Some("bump"));
     assert_eq!(roster_agent_state(&mux, &terminal).as_deref(), Some("working"));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let registry = WorkspaceRegistry::open(root, session).unwrap();
     let (_, cursor, snapshot) =
         registry.journal_reducer_state(AGENT_ROSTER_REDUCER_ID).unwrap().unwrap();
@@ -661,15 +667,13 @@ fn a_version_bump_serves_the_migrated_roster_and_rebuilds_it_in_the_background()
         let saved = crate::journal_reducers::AgentRoster::restore(&snapshot).unwrap();
         assert_eq!(saved.entries[terminal.as_str()].state, "working");
     }
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
 
     // The next start has nothing to rebuild.
     let again = open_persistent_test_mux(session, &root);
     assert!(!again.agent_roster_rebuilding());
     assert_eq!(roster_agent_state(&again, &terminal).as_deref(), Some("working"));
-    again.shutdown();
-    drop(again);
+    stop_test_daemon(again);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -695,8 +699,7 @@ fn a_version_bump_without_a_migratable_snapshot_serves_live_events_and_rebuilds(
     assert_eq!(roster_agent_state(&reopened, &terminal).as_deref(), Some("working"));
     append_journal_hook(&reopened, &terminal, "Stop", Some("bump"));
     assert_eq!(roster_agent_state(&reopened, &terminal).as_deref(), Some("idle"));
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -746,8 +749,7 @@ fn a_rebuild_read_failure_is_retried_without_another_request() {
         None,
         "the retried rebuild finished"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -780,8 +782,7 @@ fn a_rebuild_whose_reads_keep_failing_gives_up_and_keeps_the_stale_mark() {
         "a rebuild that gave up must leave the roster marked stale"
     );
     rebuild_faults::fail_reads(session, 0);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -870,8 +871,7 @@ fn a_terminal_retired_during_the_rebuild_stays_retired() {
         .unwrap();
     let saved = crate::journal_reducers::AgentRoster::restore(&snapshot).unwrap();
     assert!(!saved.entries.contains_key(terminal.as_str()), "the saved roster has it again");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -898,8 +898,7 @@ fn a_rebuild_that_gave_up_keeps_the_roster_stale() {
     assert!(mux.agent_roster_stale(), "a roster whose rebuild gave up is reconciled from");
     assert!(mux.agent_roster_settling(), "a stale roster keeps guarded sends refused");
     rebuild_faults::fail_reads(session, 0);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -941,8 +940,7 @@ fn a_live_pass_does_not_save_an_unmarked_migrated_roster_at_the_current_version(
         .unwrap();
     assert_eq!(version, previous, "a live pass saved the unmarked migrated roster as current");
     rebuild_faults::hold(session, false);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -991,8 +989,7 @@ fn a_migrated_rosters_replay_never_reconciles_before_its_stale_mark() {
     let reopened = open_persistent_test_mux(session, &root);
     STARTUP_BUDGET_FOR_TEST.with(|budget| budget.set(None));
     AFTER_REPLAY_SCHEDULED_FOR_TEST.with(|seam| seam.borrow_mut().take());
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(
         stale_at_reconcile.get(),

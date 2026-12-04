@@ -443,12 +443,14 @@ jobs:
   # they end, so a red among them starts its bisect about 65-80 min sooner: cmux#71098 found a red's range named a
   # median 7.1 h after its culprit landed (1.5 h to the batch, 2.1 h of batch, 2.6 h of bisect). The final judge
   # then leaves these suites out (--skip-suites), but only when this job succeeded; a failed or skipped judge-early
-  # (rate limit, vars.POST_MERGE_EARLY_JUDGE=0) leaves every suite to it, as before. Its name is not "judge": a run
+  # (rate limit, or off) leaves every suite to it, as before. It runs only with vars.POST_MERGE_EARLY_JUDGE=1: the
+  # bare `vars.POST_MERGE_EARLY_JUDGE != '0'` it shipped with read the unset variable as 0, so it has never run;
+  # turning it on costs up to 70 min of a cmux-linux runner per batch. Its name is not "judge": a run
   # counts as judged (post_merge_batch.py jobs_of, tick) on the final judge alone, and the tick and its defer rerun
   # stay with that one. scripts/measure/base_red_early_judge.py prices it.
   judge-early:
     needs: [plan, drill, ghosttykit-release-check, swift-acpmux-protocol, tooling-tests, rust-workspaces, cmux-tui-windows-check, gallery-health, fast-tier, cmux-tui-sdks, pr-pipeline-mac, web]
-    if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && vars.POST_MERGE_EARLY_JUDGE != '0' }}
+    if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint

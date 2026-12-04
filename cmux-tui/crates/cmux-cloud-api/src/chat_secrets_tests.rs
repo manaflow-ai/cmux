@@ -48,7 +48,8 @@ fn a_refusal_keeps_its_code_and_drops_text_that_carries_a_value() {
         }
         other => panic!("{other:?}"),
     }
-    let echoed = json!({ "error": { "code": "proxy.bad", "message": format!("body was {VALUE}") } });
+    let echoed =
+        json!({ "error": { "code": "proxy.bad", "message": format!("body was {VALUE}") } });
     match refusal(502, Some(&echoed), &values()) {
         Failure::Http { code, message, .. } => {
             assert_eq!(code.as_deref(), Some("proxy.bad"));
@@ -60,7 +61,8 @@ fn a_refusal_keeps_its_code_and_drops_text_that_carries_a_value() {
 
 #[test]
 fn an_answer_that_carries_a_value_comes_back_empty() {
-    let fine = json!({ "env": { "STRIPE_SECRET_KEY": "cmux-secret://STRIPE_SECRET_KEY" }, "routes": {} });
+    let fine =
+        json!({ "env": { "STRIPE_SECRET_KEY": "cmux-secret://STRIPE_SECRET_KEY" }, "routes": {} });
     assert_eq!(without_values(fine.clone(), &values()), fine);
     let leaked = json!({ "env": { "STRIPE_SECRET_KEY": VALUE }, "routes": {} });
     assert!(!without_values(leaked, &values()).to_string().contains(VALUE));

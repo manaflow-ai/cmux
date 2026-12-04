@@ -1,6 +1,6 @@
 use super::*;
 
-/// A chat with acpmux's `wrap_up` is told to end a turn with it in `cmux_exec`'s own
+/// A chat with acpmux's `wrap_up` is told when to call it in `cmux_exec`'s own
 /// description, since code mode shows no other tool; one without it is not.
 #[test]
 fn the_exec_description_names_wrap_up_only_where_it_is() {

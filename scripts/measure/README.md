@@ -223,6 +223,8 @@ actions, including doctor refusal and terminal MCP denial.
 | `perf-10x-drag-daemon.py` | Daemon-side cost of one drag value. | perf-10x | 2026-11-13 | active |
 | `pane-motion-films.sh` | One movie per pane act, for a person to look at (judges nothing). | - | 2026-11-15 | active |
 | `pane-motion-films.py` | Python driver for pane-motion-films.sh. | - | 2026-11-15 | active |
+| `sidebar-pin-motion.sh` | One movie of a sidebar Pin then Unpin Workspace on a fleet Mac display, `build=SHA` for the app before a fix (judges nothing). | Lawrence 2026-12-01 pin motion | 2026-12-01 | active |
+| `sidebar_pin_motion.py` | Python driver for sidebar-pin-motion.sh. | - | 2026-12-01 | active |
 | `window-resize-feel.sh` | Films of a window corner drag (and a pane divider drag) over chat transcripts, one fresh launch per CEF resize-sync arm (`--arms=NAME:LIVE_MS:DRAG_MS:FRAME_SHARE,...`), with frame intervals and CEF fence/commit deltas; for a person or a frame analysis (judges nothing). | Leo 2026-11-22, #50940 | 2026-11-22 | active |
 | `window-resize-feel.py` | Python driver for window-resize-feel.sh. | Leo 2026-11-22, #50940 | 2026-11-22 | active |
 | `itp-recorder.sh` | Builds itp-recorder.app (a tool, not a measurement; it gives no number): films one screen rect at the display's rate (ScreenCaptureKit, minimum frame interval 1/120, no cursor) with host-time frames and a self-check that fails a run under 55 fps or one whose crop does not hold the bench window at a drag's start, for drag checks the 30 fps Computer Use recorder cannot judge. Checks the self-check on made-up frames, signs ad hoc or with `sign=IDENTITY`. | in-tree pages | 2026-11-27 | active |

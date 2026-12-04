@@ -32,7 +32,8 @@ struct NotificationRingClickCaptureTests {
 
     @Test func aClickInARemoteTerminalBeforeAndAfter() async throws {
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]), keyWindowSource: { nil }, appActiveSource: { false }, heldKeyReplay: { event, _, _ in NSApp?.sendEvent(event) })
+        let services = AppServices(environment: AppEnvironment.current([:]), keyWindowSource: { nil }, appActiveSource: { false }, heldKeyReplay: { event, _, _ in NSApp?.sendEvent(event) },
+                                   memoryPressureSource: ManualMemoryPressureSource())
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.notifications.leftButtonIsDown = { true }

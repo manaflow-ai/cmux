@@ -96,6 +96,10 @@ fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+# AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
+# 2026-12-01: `pair tap` was "axe: command not found", and brew there refused for an old Command Line Tools).
+axe_version=2.2.0
+axe_sha256=456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922
 jobs="${IOS_LIVE_JOBS:-4}"
 src="$root/src"
 sims="$root/sims"
@@ -262,6 +266,22 @@ pick_xcode() {
   DEVELOPER_DIR="$(xcode-select -p)"; export DEVELOPER_DIR
 }
 
+# ensure_axe: `axe` on PATH, the host's own when it has one, else the pinned release under tools_root.
+ensure_axe() {
+  command -v axe >/dev/null 2>&1 && return 0
+  local d="$tools_root/axe-$axe_version" tmp
+  if [[ ! -x "$d/axe" ]]; then
+    tmp="$(mktemp -d "$tools_root/.axe.XXXXXX")"
+    curl -fsSL --retry 3 -o "$tmp/axe.tgz" \
+      "https://github.com/cameroncooke/AXe/releases/download/v$axe_version/AXe-macOS-v$axe_version-universal.tar.gz" \
+      && [[ "$(shasum -a 256 "$tmp/axe.tgz" | cut -d' ' -f1)" == "$axe_sha256" ]] \
+      && mkdir "$tmp/x" && tar -xzf "$tmp/axe.tgz" -C "$tmp/x" && [[ -x "$tmp/x/axe" ]] \
+      || { rm -rf "$tmp"; die "AXe $axe_version fetch failed (or its checksum differs)"; }
+    mv "$tmp/x" "$d" 2>/dev/null; rm -rf "$tmp"
+    [[ -x "$d/axe" ]] || die "no axe binary at $d/axe"
+  fi
+  export PATH="$d:$PATH"
+}
 ensure_xcodegen() {
   local d="$tools_root/xcodegen-$xcodegen_version"
   xcodegen="$d/xcodegen/bin/xcodegen"
@@ -291,10 +311,14 @@ checkout() {
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A host mirror that stopped fetching still answers with its old tip (cmux11s-mac-mini, 2026-12-01: its LAN source
     # was down from 14:40Z, and its pair rebuilt a tip that no longer compiled): when GitHub's tip differs, from GitHub.
+    # GitHub not answering (the tip read or its fetch) is said, never read as no tip; the build then goes on from this
+    # checkout's origin/$branch.
     local gh_tip
-    gh_tip="$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || gh_tip=""
+    gh_tip="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
+      || { echo "ios-live: GitHub did not answer for the tip of $branch; building this checkout's origin/$branch, which may lag" >&2; gh_tip=""; }
     if [[ -n "$gh_tip" && "$gh_tip" != "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]]; then
-      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" || true
+      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" \
+        || echo "ios-live: could not fetch $branch's tip ${gh_tip:0:12} from GitHub; building this checkout's origin/$branch, which may lag" >&2
     fi
   fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
@@ -991,7 +1015,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     out="${1:-$root/shot.png}"; [[ "$out" == /* ]] || out="$HOME/$out"
     ensure_device; mkdir -p "$(dirname "$out")"; rm -f "$out"
     if ! err="$(simctl io "$udid" screenshot "$out" 2>&1)" || ! test -s "$out"; then
-      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 <<<"$err" | tr '\n' ' ')"
+      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 < <(printf '%s\n' "$err") | tr '\n' ' ')"
       echo "$msg"; echo "$msg" >&2; exit 1
     fi
     echo "$out" ;;
@@ -1011,10 +1035,10 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     tail -c "+$((off + 1))" "$f" | head -c 190000 | base64 | tr -d '\n'; echo; wc -c <"$f" | tr -d ' ' ;;
 
   tree)  # the accessibility tree (read-only; needs AXe)
-    ensure_device; command -v axe >/dev/null || die "no axe on this host (brew install cameroncooke/axe/axe)"
+    ensure_device; ensure_axe
     axe describe-ui --udid "$udid" ;;
-  tap) ensure_device; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
-  type) ensure_device; axe type "${2:?}" --udid "$udid" ;;
+  tap) ensure_device; ensure_axe; axe tap --udid "$udid" -x "${2:?}" -y "${3:?}" ;;
+  type) ensure_device; ensure_axe; axe type "${2:?}" --udid "$udid" ;;
 
   window)  # open the Simulator app on this device, in the background (for a person at the host).
     # Xcode 27 ships no Simulator.app: its Device Hub (com.apple.dt.Devices) shows simulators instead.
@@ -1164,7 +1188,15 @@ PLIST
     mv "$plist.tmp" "$plist"
     domain="gui/$(id -u)"
     launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-    launchctl bootstrap "$domain" "$plist" || die "could not load $plist (is $(id -un) logged in to the GUI?)"
+    # bootout returns before the old job is gone; a bootstrap then fails with "5: Input/output error" (cmux10s-mac-mini
+    # and cmux11s-mac-mini, 2026-12-01: the pair stayed down until a hand retry loaded it). Wait for it, then retry.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do launchctl print "$domain/$label" >/dev/null 2>&1 || break; sleep 1; done
+    loaded=""
+    for _ in 1 2 3 4 5; do
+      launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }
+      sleep 2
+    done
+    [[ -n "$loaded" ]] || die "could not load $plist (is $(id -un) logged in to the GUI?)"
     (supervise_install) >&2 || true
     echo "pair $pair: $label loaded (log $root/logs/hold.log)" ;;
   _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
@@ -1200,6 +1232,12 @@ PLIST
     # then anyone may, and NAME's next take still wins once that lease ends. Exit 3: held or reserved.
     [[ -n "$pair" ]] || die "pair-take needs IOS_LIVE_PAIR"
     owner="${1:?pair-take OWNER [MIN]}"
+    # A pair that is not up (building, or its hold failing) is skipped like a held one, so `ios-live pair` goes on to
+    # one that answers (2026-12-01: it took aws-m4pro-7/1 mid-build while two pairs were up); your own lease renews.
+    if [[ "${IOS_LIVE_PAIR_TAKE_DOWN:-}" != 1 && "$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" != "$owner" ]] \
+      && ! bash "$self" pair-status 2>/dev/null | grep -q '"up": true'; then
+      echo "ios-live: pair $pair is not up (building or restarting; ios-live pair list)" >&2; exit 3
+    fi
     if [[ -f "$root/reserved.json" ]]; then
       python3 -I -c 'import json, os, sys, time
 r = json.load(open(sys.argv[1])); name, idle_h = r["for"], float(r.get("idle_h", 4))
@@ -1227,6 +1265,7 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
     # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
     [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
+    [[ "$cmd" == pair-start ]] && ensure_axe  # setup leaves the host with every tool a pair's commands use
     [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
     mkdir -p "$root/logs"
@@ -1272,16 +1311,26 @@ print(json.dumps({"pair": int(sys.argv[2]), "host": sys.argv[3], "up": up, "tag"
     "now": int(time.time())}))' "$root" "$pair" "$(hostname -s)" ;;
   pair-mac-shot)  # pair-mac-shot OUT.png: the pair's Mac app window (read-only)
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
-    out="${1:-$root/mac-shot.png}"
-    pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
-    # The app's largest normal window (CGWindowList), else the whole screen.
-    wid="$(swift -e 'import CoreGraphics
+    out="${1:-$root/mac-shot.png}"; [[ "$out" == /* ]] || out="$PWD/$out"  # the app resolves --out from its own cwd
+    # The app's own capture (`cmux window screenshot`, over its control socket): no Screen Recording grant, and it works
+    # from a reach (ssh) session, where screencapture has no WindowServer ("could not create image from window",
+    # cmux10s-mac-mini, 2026-12-01). Private areas come back masked grey, as for any agent.
+    sock="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("socket",""))' "$root/pair.json")"
+    mac_app="$(state_get mac_app)"; rm -f "$out"
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin CMUX_NEXT_SOCKET_PATH="$sock" CMUX_QUIET=1 \
+      TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" "$mac_app/Contents/Resources/bin/cmux" window screenshot --out "$out" >/dev/null 2>&1 || true
+    if [[ ! -s "$out" ]]; then
+      pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
+      # Else the app's largest normal window (CGWindowList), else the whole screen (a GUI session's own shell).
+      wid="$(swift -e 'import CoreGraphics
 let pid = Int(CommandLine.arguments[1])!
 let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
 func width(_ w: [String: Any]) -> Double { (w[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0 }
 let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
 print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid" 2>/dev/null || echo 0)"
-    if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
+      if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
+    fi
+    [[ -s "$out" ]] || die "no Mac screenshot (the app's window screenshot and screencapture both failed)"
     echo "$out" ;;
 
   measure-start)  # measure-start [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: start measure-slots.py in the background; prints ID

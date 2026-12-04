@@ -5,19 +5,18 @@ import Foundation
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
     public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard) -> AppStore {
-        let persona = MockPersona.current
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
-            Team(id: "team-manaflow", name: persona.teamName, macs: [
-                MacDevice(id: "mac-studio", name: persona.mac("Mac Studio"), isOnline: true),
+            Team(id: "team-manaflow", name: "Manaflow", macs: [
+                MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
                 MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [
                 MacDevice(id: "mbp-home", name: "Home MacBook", isOnline: false),
                 // Two Macs that share a name (a reinstall, or two laptops):
                 // the lists tag each with its id ending.
-                MacDevice(id: "8c41e0d2-3f2a", name: persona.mac("MacBook Pro"), isOnline: true),
-                MacDevice(id: "5b97a6f1-91c7", name: persona.mac("MacBook Pro"), isOnline: false, lastSeenAt: now.addingTimeInterval(-3 * 86400)),
+                MacDevice(id: "8c41e0d2-3f2a", name: "Aziz's MacBook Pro", isOnline: true),
+                MacDevice(id: "5b97a6f1-91c7", name: "Aziz's MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-3 * 86400)),
             ]),
             Team(id: "team-fleet", name: "Build Fleet", macs: (1...8).map {
                 MacDevice(id: "mini-\($0)", name: "mini \($0)", isOnline: $0 % 3 != 0)
@@ -66,10 +65,9 @@ extension AppStore {
             ),
             // The waiting agent is the second tab: a tap still lands on it.
             Workspace(
-                id: "ws-ghostty", macID: "mac-studio", title: persona.sideProject, directory: "~/Development/\(persona.sideProject)",
-                branch: "sync-upstream",
+                id: "ws-ghostty", macID: "mac-studio", title: "ghostty", directory: "~/Development/ghostty", branch: "sync-upstream",
                 tabs: [
-                    WorkspaceTab(id: "t-gh-zsh", kind: .terminal, title: "zsh", subtitle: "~/Development/\(persona.sideProject)"),
+                    WorkspaceTab(id: "t-gh-zsh", kind: .terminal, title: "zsh", subtitle: "~/Development/ghostty"),
                     WorkspaceTab(id: "t-gh-codex", kind: .agent, title: "Codex", subtitle: "Resolve merge conflicts", harness: "codex",
                                  agentStatus: .waiting),
                 ],
@@ -169,29 +167,43 @@ extension AppStore {
             Workspace(id: "ws-bare-2", macID: "mac-studio", title: "notes to self", directory: "",
                       tabs: [WorkspaceTab(id: "t-bare-2", kind: .terminal, title: "zsh")], lastActivityAt: ago(20)),
         ] : []
-        // CMUX_MOBILE_MOCK_PANES=1: first, a workspace of five terminals in two panes side by
-        // side (build, server, logs | tests, git), for the Panes page's drag (PaneDragMoveUITests).
-        let panes = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PANES"] == "1" ? [Self.mockPanesWorkspace(now: now)] : []
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (panes + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
+        // CMUX_MOBILE_MOCK_STRIP=1: first, `ws-strip`, three panes of tabs of every kind and title
+        // length for the paged strip's captures (PagedTabStripUITests).
+        let strip = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" ? [Self.mockStripWorkspace(now: now)] : []
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (strip + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
                         tabMemory: tabMemory)
     }
 
-    /// `ws-panes`: build, server and logs in the left pane, tests and git in the right one.
-    static func mockPanesWorkspace(now: Date) -> Workspace {
-        let folder = "~/Development/panes"
-        func terminal(_ id: String, _ title: String) -> WorkspaceTab {
-            WorkspaceTab(id: id, kind: .terminal, title: title, subtitle: folder)
-        }
+    /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
+    /// pane of one terminal, and a pane of two.
+    static func mockStripWorkspace(now: Date) -> Workspace {
+        let folder = "~/Development/cmux"
         var workspace = Workspace(
-            id: "ws-panes", macID: "mac-studio", title: "panes", directory: folder, branch: "main",
-            tabs: [terminal("t-pane-build", "build"), terminal("t-pane-server", "server"), terminal("t-pane-logs", "logs"),
-                   terminal("t-pane-tests", "tests"), terminal("t-pane-git", "git")],
-            lastActivityAt: now.addingTimeInterval(-30), activeTabID: "t-pane-build"
+            id: "ws-strip", macID: "mac-studio", title: "strip", directory: folder, branch: "feat-paged-tabs",
+            tabs: [
+                WorkspaceTab(id: "t-strip-wellbeing", kind: .agent, title: "Well-being check", subtitle: "Say hi", harness: "claude",
+                             agentStatus: .waiting),
+                WorkspaceTab(id: "t-strip-ho", kind: .agent, title: "Ho", subtitle: "Short title", harness: "codex"),
+                WorkspaceTab(id: "t-strip-greeting", kind: .agent, title: "Greeting Message", subtitle: "Say hey", harness: "claude",
+                             agentStatus: .working),
+                WorkspaceTab(id: "t-strip-zsh", kind: .terminal, title: "zsh", subtitle: folder),
+                WorkspaceTab(id: "t-strip-docs", kind: .browser, title: "Swift docs", subtitle: "developer.apple.com",
+                             url: URL(string: "https://developer.apple.com/documentation/swiftui")),
+                WorkspaceTab(id: "t-strip-long", kind: .terminal,
+                             title: "A very long tab title that never fits in one chip", subtitle: folder),
+                WorkspaceTab(id: "t-strip-solo", kind: .terminal, title: "server", subtitle: "localhost:3000"),
+                WorkspaceTab(id: "t-strip-tests", kind: .terminal, title: "tests", subtitle: folder),
+                WorkspaceTab(id: "t-strip-git", kind: .terminal, title: "git", subtitle: folder),
+            ],
+            lastActivityAt: now.addingTimeInterval(-20), activeTabID: "t-strip-wellbeing"
         )
         workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
-            WorkspaceLayout.Pane(id: 1, tabIDs: ["t-pane-build", "t-pane-server", "t-pane-logs"], activeTabID: "t-pane-build", isFocused: true),
-            WorkspaceLayout.Pane(id: 2, tabIDs: ["t-pane-tests", "t-pane-git"], activeTabID: "t-pane-tests"),
-        ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1), second: .pane(2)))])
+            WorkspaceLayout.Pane(id: 1, tabIDs: ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs",
+                                                 "t-strip-long"], activeTabID: "t-strip-wellbeing", isFocused: true),
+            WorkspaceLayout.Pane(id: 2, tabIDs: ["t-strip-solo"], activeTabID: "t-strip-solo"),
+            WorkspaceLayout.Pane(id: 3, tabIDs: ["t-strip-tests", "t-strip-git"], activeTabID: "t-strip-tests"),
+        ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1),
+                        second: .split(id: 10, axis: .vertical, ratio: 0.5, first: .pane(2), second: .pane(3))))])
         return workspace
     }
 

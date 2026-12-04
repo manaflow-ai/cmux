@@ -311,8 +311,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "background",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Run long jobs in the background (bg_start, bg_output) and keep working.",
-        detail: "bg_start runs a command detached; it survives a restart, and bg_output reads it.",
+        line: "Run long jobs in the background (bg_start, bg_output, bg_stop) and keep working.",
+        detail: "bg_start runs a command detached; it survives a restart, bg_output reads it and bg_stop (or `acpmux bg stop ID`) stops it.",
     },
     Capability {
         id: "helpers",
@@ -406,9 +406,9 @@ pub struct Enabled {
 ///
 /// On a Cloud machine the `cmux` commands it names come from one table, cmux-host's agent scope
 /// (`cloud/agent_scope.rs`), which also scopes the `cmux` CLI and MCP server there: the lines
-/// that name a command (no tool server) and the browser pane's (the `cmux` server's own tools,
-/// which a Cloud machine does not offer) give way to the table's verbs, so the card never names
-/// a command the machine refuses.
+/// that name a command (no tool server) and the browser pane's (a pane in the person's window,
+/// which a Cloud machine has none of) give way to the table's verbs, among them the browser host's
+/// headless REPL there, so the card never names a command the machine refuses.
 pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
     let cloud = CLOUD.contains(&place);
     let mut out: Vec<Enabled> = CAPABILITIES

@@ -282,7 +282,7 @@ pub enum Command {
     /// Send a local brief to another harness on a machine (or the least-loaded
     /// allowed machine with `--machine auto`) and record its identity.
     Dispatch(DispatchArgs),
-    /// Start and inspect background tasks owned by this agent session.
+    /// Start, list, read and stop the background tasks this agent session started.
     #[command(subcommand)]
     Bg(crate::cli::bg::BgCmd),
     /// Read the current session's inbox notices and message threads.
@@ -467,6 +467,10 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// This person's AutoCloud usage against their plan's caps (RFD 0172 step 4,
+    /// `placement/tier_gate.rs`): active RAM, machines and disk, each against its cap, as JSON.
+    #[command(name = "vm-usage")]
+    VmUsage,
     /// The exec router (`placement/exec_router.rs`): where each heavy command an agent, a
     /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
     #[command(name = "exec-router", subcommand)]
@@ -1155,40 +1159,13 @@ pub enum Command {
         #[command(subcommand)]
         cmd: RoleCmd,
     },
-    /// Give the session this shell runs in a stable name every machine that peers this one sends
-    /// to: a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
-    /// terminal `claude`). Run it from that session's own Bash tool: it delivers a one-time code
-    /// into the session's inbox, and the session finishes with `acpmux register NAME --code CODE`
-    /// (macOS: the daemon checks the process is Claude Code by its signature). A Codex desktop
-    /// thread does not register (nothing ties a shell to its thread); start Codex with acpmux. Then `acpmux send NAME ...` reaches it through the outbox (queued and tried again
-    /// while it is not running, `send --status`), and its own `acpmux send` goes out under NAME.
-    /// Run it again after the session restarts (a new process gets a new token). A brand-new
-    /// session registers after its first turn, once it has a transcript. Such a session's own
-    /// `acpmux send` takes the first step itself, as claude-desktop-<first 8 of its session id>,
-    /// so a chat that messages an agent gets the code without asking
+    /// Give a Claude Code session acpmux did not start (the Claude desktop app's Code tab, a
+    /// terminal `claude`) a stable name others send to: `cli/register.rs` has the whole help.
     #[command(
-        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait build-mac/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
+        long_about = crate::cli::register::LONG_ABOUT,
+        after_help = crate::cli::register::EXAMPLES
     )]
-    Register {
-        /// The name, e.g. desktop-zoe.
-        #[arg(required_unless_present = "renew")]
-        name: Option<String>,
-        /// The one-time code acpmux delivered into this session's inbox after a first
-        /// `acpmux register NAME`: the second step, run by the session that received it.
-        #[arg(long, conflicts_with = "renew")]
-        code: Option<String>,
-        /// For a Claude Code hook (SessionStart, Stop): hand a registered chat's new token to
-        /// acpmux after Claude Code restarted with `--resume`, so its name reaches it again with
-        /// no one running `register`. Silent, never fails, and delivers nothing to a chat that
-        /// never registered.
-        #[arg(long)]
-        renew: bool,
-        /// Whether the chat is reached with this process (registered, or through the bridge):
-        /// an answer only. No code is ever delivered for it: only `acpmux send` from the chat's
-        /// own shell, or `acpmux register NAME`, sends one. Starts no daemon, never fails.
-        #[arg(long, hide = true, conflicts_with_all = ["code", "renew"], requires = "name")]
-        auto: bool,
-    },
+    Register(crate::cli::register::RegisterArgs),
     #[command(hide = true)]
     DetachParent { session: String },
     #[command(hide = true)]

@@ -36,6 +36,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use cmux_cloud_start_core::create_flow;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -142,6 +143,10 @@ pub(super) trait Cloud {
 
 /// How long a start waits for its machine to run with a host.
 const RUNNING_BUDGET: Duration = Duration::from_secs(300);
+/// The first read of a starting machine comes this soon, then each pause doubles up to [`RUNNING_POLL`]. A resume
+/// can answer in about a second and a create in about 4 s, so a flat 2 s poll left most of a fast start waiting on
+/// the poll, not the machine.
+const RUNNING_POLL_FIRST: Duration = Duration::from_millis(250);
 const RUNNING_POLL: Duration = Duration::from_secs(2);
 /// `cloud exec`'s own bound on the machine when the step names none.
 const EXEC_TIMEOUT_MS: u64 = 120_000;
@@ -345,6 +350,7 @@ impl DirectRunner<'_> {
     fn running(&mut self, mut row: Row) -> Result<Row, Value> {
         let began = self.inner.now();
         let start_key = self.cloud.new_key();
+        let mut poll = RUNNING_POLL_FIRST;
         loop {
             match row.status.as_str() {
                 "running" if row.host.is_some() => return Ok(row),
@@ -377,7 +383,8 @@ impl DirectRunner<'_> {
                     "details": {"machine_id": row.id},
                 }));
             }
-            self.inner.pause(RUNNING_POLL);
+            self.inner.pause(poll);
+            poll = (poll * 2).min(RUNNING_POLL);
             row = self.cloud.get(&row.id)?;
         }
     }
@@ -806,15 +813,14 @@ impl Cloud for Api {
         };
         let whole = match self.call::<PlaceWhole>(params.clone(), Some(key)) {
             Err(refused)
-                if cmux_cloud_start_core::create_flow::fallback_op(
-                    cmux_cloud_start_core::create_flow::PLACE_OP,
+                if create_flow::fallback_op(
+                    create_flow::PLACE_OP,
                     refused.get("code").and_then(Value::as_str).unwrap_or_default(),
                     refused.get("message").and_then(Value::as_str).unwrap_or_default(),
                 )
                 .is_some() =>
             {
-                // An API without server-owned placement ran nothing: the same key creates.
-                self.call::<CreateWhole>(params, Some(key))?
+                self.call::<CreateWhole>(params, Some(&create_flow::fallback_key(key)))?
             }
             answer => answer?,
         };
@@ -923,15 +929,17 @@ impl Cloud for Api {
     }
 
     fn launch_credential(&self, agent: &str) -> Option<(String, String)> {
-        let name = match agent {
-            "claude" => "CLAUDE_CODE_OAUTH_TOKEN",
+        let names: &[&str] = match agent {
+            "claude" => &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
             _ => return None,
         };
-        std::env::var(name)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .map(|v| (name.to_owned(), v))
+        names.iter().find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .map(|v| ((*name).to_owned(), v))
+        })
     }
 }
 
@@ -983,5 +991,37 @@ pub(super) fn on_route(
             Ok(mut api) => body(&mut DirectRunner { inner: runner, cloud: &mut api }),
             Err(error) => super::Outcome::Failed { error, exit: 2 },
         },
+    }
+}
+
+/// What a no-app Cloud chat's sign-in failure adds to the agent's own words: a `--cloud-token-file`
+/// (`CMUX_CLOUD_ACCESS_TOKEN`) start has no Mac to send the person's model connection, so the
+/// chat's Claude runs on the Cloud model route alone, which an account with no Claude gateway
+/// does not have. `None` when the failure is not a sign-in one or a login was passed.
+pub(super) fn no_login_hint(message: &str) -> Option<String> {
+    let m = message.to_lowercase();
+    if !(m.contains("not logged in") || m.contains("/login") || m.contains("signed_out")) {
+        return None;
+    }
+    let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
+    if !set("CMUX_CLOUD_ACCESS_TOKEN") || set("CLAUDE_CODE_OAUTH_TOKEN") || set("ANTHROPIC_API_KEY")
+    {
+        return None;
+    }
+    Some(
+        "This chat started with a Cloud token and no cmux app, so no Claude login went with it: \
+         the machine's Claude uses the Cloud model route, and this account has none. Export \
+         CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) or ANTHROPIC_API_KEY in this command's \
+         environment (it goes to the chat's agent only, never to disk), or set up the team's model \
+         gateway with `cmux inference setup`."
+            .to_owned(),
+    )
+}
+
+/// `message` with [`no_login_hint`] after it when it applies.
+pub(super) fn with_login_hint(message: String) -> String {
+    match no_login_hint(&message) {
+        Some(hint) => format!("{message} {hint}"),
+        None => message,
     }
 }

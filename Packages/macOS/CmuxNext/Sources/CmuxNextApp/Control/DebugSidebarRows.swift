@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAgentLanes
 import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -7,13 +8,13 @@ import CmuxNextSidebar
 /// views (frame, alpha, in the list, the group it lists in), the selection and the dragged keys,
 /// so a live drag can be checked row by row (R77, nxdog30), and the layout
 /// items (Home, App Store, Settings) and the + button with their frames, so a proof clicks them.
-/// `menu_x`, `menu_y` (window points from the top-left, as `debug.mouse`) add
-/// the first window's `menu`: the titles a right-click there opens, built by
-/// the list's own `menu(for:)` without showing it, and `submenus`: each
-/// folder's titles by the folder's title.
+/// `menu_x`, `menu_y` (window points from the top-left, as `debug.mouse`) add the first window's `menu`: the titles a
+/// right-click there opens, built by the list's own `menu(for:)` without showing it, and `submenus`: each folder's
+/// titles by the folder's title. `lineage_fixture {child: parent}`: ``SidebarLineageFixture``.
 enum DebugSidebarRows {
     static func report(_ params: [String: JSONValue] = [:], services: AppServices) -> JSONValue {
         if params["refuse_next_close"] == .bool(true) { ClosingWorkspaces.shared.refusesNext = true; return .object(["refuse_next_close": .bool(true)]) }
+        if case let .object(pairs)? = params["lineage_fixture"] { return .number(Double(SidebarLineageFixture.pin(pairs.compactMapValues(\.stringValue), in: services.machines.local.store.workspaces))) }
         if let motion = params["motion"]?.stringValue {
             return services.windows.controllers.first.map { json($0.sidebar.container.sidebarView.debugMotionReport(start: motion == "start")) } ?? .null
         }
@@ -23,8 +24,7 @@ enum DebugSidebarRows {
         }
         func titles(_ menu: NSMenu) -> JSONValue { .array(menu.items.map { .string($0.isSeparatorItem ? "-" : $0.title) }) }
         let submenus = (menu?.items ?? []).compactMap { item in item.submenu.map { (item.title, titles($0)) } }
-        return .object(["menu": menu.map(titles) ?? .null,
-                        "submenus": .object(Dictionary(submenus, uniquingKeysWith: { first, _ in first }))])
+        return .object(["menu": menu.map(titles) ?? .null, "submenus": .object(Dictionary(submenus, uniquingKeysWith: { first, _ in first }))])
     }
 
     private static func rows(services: AppServices) -> JSONValue {
