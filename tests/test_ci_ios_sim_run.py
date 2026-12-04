@@ -90,6 +90,29 @@ class Routes(unittest.TestCase):
         self.assertFalse(self.log.exists())
         self.assertEqual(dest.read_bytes(), b"PK")
 
+    def test_slot_step_with_no_verdict_goes_to_the_fleet(self):
+        # 2026-12-04: a full disk on the slot's host makes cmux-next-ios-sim.sh exit 75 (scripts/ci/ios_sim_enospc.py),
+        # a kill 143: the host's, not the change's. The fleet runs it; --via slot ends as if no slot ran it.
+        ev = self.tmp / "ev"
+        ev.mkdir()
+        (ev / "evidence.zip").write_bytes(b"PK")
+        for rc in (75, 143, 69, 124, 137):
+            self.log.unlink(missing_ok=True)
+            out = f"ios-live: test 20261204T1700Z-1 exit {rc}; waited 0 s for the slot, ran 9 s; end to end 12 s; evidence: {ev}"
+            self.fake_ios_live(0, out, rc)
+            self.assertEqual(m.main(["--client", self.client, "--ref", "abc", "--arg", "test", "--key", "k"]), 0, rc)
+            self.assertIn("--arg test", self.log.read_text(), rc)
+            self.log.unlink()
+            self.assertEqual(m.main(["--via", "slot", "--client", self.client, "--ref", "abc", "--arg", "test"]),
+                             m.NO_SLOT_EXIT, rc)
+            self.assertFalse(self.log.exists(), rc)
+        # A test verdict stays the slot's.
+        out = f"ios-live: test 20261204T1700Z-1 exit 1; waited 0 s for the slot, ran 9 s; end to end 12 s; evidence: {ev}"
+        self.fake_ios_live(0, out, 1)
+        self.assertEqual(m.main(["--client", self.client, "--ref", "abc", "--arg", "test"]), 1)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(m.SLOT_NO_VERDICT, __import__("ios_verify").SLOT_NO_VERDICT)
+
     def test_slot_that_gave_no_result_falls_back(self):
         self.fake_ios_live(0, "ios-live: test-start failed", 1)
         self.assertEqual(m.main(["--client", self.client, "--ref", "abc", "--arg", "test"]), 0)
