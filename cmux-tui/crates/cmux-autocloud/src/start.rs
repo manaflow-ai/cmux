@@ -203,6 +203,9 @@ async fn running(
 ) -> Result<String> {
     let t0 = Instant::now();
     let mut last = String::new();
+    // The first read comes 250 ms in, then each pause doubles up to 2 s: a resume can answer in about a
+    // second and a create in about 4 s, so a flat 2 s poll was most of a fast start's wait.
+    let mut poll = Duration::from_millis(250);
     loop {
         let params = CloudMachineGetParams { machine: id.to_owned() };
         match ops::call::<CloudMachineGetOp>(http, base, params, None, None)
@@ -234,7 +237,8 @@ async fn running(
                 RUNNING_BUDGET.as_secs()
             );
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(poll).await;
+        poll = (poll * 2).min(Duration::from_secs(2));
     }
 }
 
