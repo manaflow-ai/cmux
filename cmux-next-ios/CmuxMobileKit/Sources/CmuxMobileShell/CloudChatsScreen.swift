@@ -348,14 +348,15 @@ struct CloudMachineChatsList: View {
                 }
             }
         }
+        .accessibilityIdentifier("cloudChats.list")
         .overlay {
             if rows.isEmpty {
                 ContentUnavailableView("No chats", systemImage: "bubble.left",
                                        description: Text("Tap New Chat to start one on this Cloud machine."))
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("cloudChats.list.empty")
             }
         }
-        .accessibilityIdentifier("cloudChats.list")
     }
 }
 

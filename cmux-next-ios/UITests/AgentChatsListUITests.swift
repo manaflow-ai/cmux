@@ -63,7 +63,7 @@ final class AgentChatsListUITests: XCTestCase {
     @MainActor func testAgentChatsPageWithARepeatedChatShowsItOnce() {
         let app = launch("agentchats:dupes")
         XCTAssertTrue(row(app, "chat-0").waitForExistence(timeout: 10), "no chats")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "agentChats.row.chat-3").count, 1,
+        XCTAssertEqual(app.buttons.matching(identifier: "agentChats.row.chat-3").count, 1,
                        "a chat the page repeats is listed twice")
         XCTAssertEqual(app.state, .runningForeground, "the app crashed on a repeated id")
         attach(app, "agentchats-repeated-id")

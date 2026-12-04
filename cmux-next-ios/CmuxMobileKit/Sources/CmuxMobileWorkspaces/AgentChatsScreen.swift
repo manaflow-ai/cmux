@@ -124,12 +124,12 @@ public final class AgentChatsModel {
         do {
             let page = try await backend.agentChats(on: macID, cursor: nil)
             guard generation == listGeneration else { return }
-            if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
+            if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
                 // Opened again (or pulled) while older pages were read: they stay, and so does the
                 // reader in them; the next cursor still reads after them.
                 chats = merged
             } else {
-                chats = page.chats
+                chats = page.chats.uniqueChats()
                 nextCursor = page.nextCursor
             }
             positionsValid = false
@@ -189,7 +189,7 @@ public final class AgentChatsModel {
             let page = try await backend.agentChats(on: macID, cursor: cursor)
             guard generation == listGeneration else { return }
             let known = Set(chats.map(\.id))
-            chats += page.chats.filter { !known.contains($0.id) }
+            chats += page.chats.uniqueChats().filter { !known.contains($0.id) }
             positionsValid = false
             nextCursor = page.nextCursor
             remember()
@@ -296,13 +296,13 @@ public final class AgentChatsModel {
         let revision = backend.agentChatsRevision(on: macID)
         guard let page = try? await backend.agentChats(on: macID, cursor: nil),
               generation == listGeneration, phase == .loaded else { return }
-        if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
+        if let merged = chats.mergingFirstChatsPage(page.chats, hasMore: page.nextCursor != nil) {
             chats = merged
         } else {
             // More new chats than a page (or the whole list): the page and its cursor replace the
             // list, as a first page read again does.
             listGeneration &+= 1
-            chats = page.chats
+            chats = page.chats.uniqueChats()
             nextCursor = page.nextCursor
         }
         positionsValid = false
@@ -498,7 +498,8 @@ struct AgentChatsList: View {
         .listStyle(.insetGrouped)
         .overlay {
             if rows.isEmpty, model.nextCursor == nil {
-                emptyState
+                // Touches go through to the list under it, so a pull on the empty state refreshes.
+                emptyState.allowsHitTesting(false)
             }
         }
         .refreshable { await model.load(pulled: true) }
@@ -639,6 +640,26 @@ struct AgentChatRow: View {
             return (["~"] + parts.dropFirst(2).map(String.init)).joined(separator: "/")
         }
         return path
+    }
+}
+
+extension Array where Element == AgentChatListing {
+    /// Each chat once, at its first place: a page that sends a chat twice lists it once (a `List`
+    /// with a repeated id draws it twice and confuses its updates).
+    func uniqueChats() -> [AgentChatListing] {
+        var seen = Set<String>()
+        return filter { seen.insert($0.id).inserted }
+    }
+
+    /// This list (newest first) with `fresh`, a first page read again, in place of its head: the
+    /// chats after the page's last chat stay, so a reader in the older pages keeps them. Nil when
+    /// the page doesn't reach a chat this list has (more new chats than a page: the rest is
+    /// unknown) or is the whole list (`hasMore` false).
+    func mergingFirstChatsPage(_ fresh: [AgentChatListing], hasMore: Bool) -> [AgentChatListing]? {
+        let fresh = fresh.uniqueChats()
+        guard hasMore, let last = fresh.last, let at = firstIndex(where: { $0.id == last.id }), at + 1 < count else { return nil }
+        let ids = Set(fresh.map(\.id))
+        return fresh + self[(at + 1)...].filter { !ids.contains($0.id) }
     }
 }
 #endif

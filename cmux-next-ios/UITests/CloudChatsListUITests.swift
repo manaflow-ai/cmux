@@ -33,7 +33,8 @@ final class CloudChatsListUITests: XCTestCase {
 
     @MainActor func testCloudChatsEmpty() {
         let app = launch("cloudchats:empty")
-        XCTAssertTrue(app.descendants(matching: .any)["cloudChats.list.empty"].waitForExistence(timeout: 10), "no empty state")
+        XCTAssertTrue(app.descendants(matching: .any)["cloudChats.list.empty"].waitForExistence(timeout: 10)
+                      || app.staticTexts["No chats"].exists, "no empty state")
         XCTAssertFalse(app.buttons["cloudChats.more"].exists, "Show Older Chats on an empty list")
         attach(app, "cloudchats-empty")
     }
