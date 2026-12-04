@@ -79,14 +79,27 @@ public struct SSHConnectionSharingOptions: Sendable {
             executableURL: Bundle.main.executableURL
         )
     ) {
-        let userID = Int(getuid())
+        self.init(home: NSHomeDirectory(), userID: Int(getuid()), build: build)
+    }
+
+    /// Creates an option merger for `build` with its sockets under `home`, creating the socket
+    /// directory if needed.
+    init(
+        home: String,
+        userID: Int,
+        build: SSHControlSocketBuildIdentity,
+        authenticationLockDirectoryPath: String? = nil
+    ) {
         self.userID = userID
         self.controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
-            home: NSHomeDirectory(),
+            home: home,
             userID: userID,
             build: build
         )
-        self.authenticationLockDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        self.authenticationLockDirectory = URL(
+            fileURLWithPath: authenticationLockDirectoryPath ?? NSTemporaryDirectory(),
+            isDirectory: true
+        )
     }
 
     /// Creates an option merger with injected paths, without touching the
