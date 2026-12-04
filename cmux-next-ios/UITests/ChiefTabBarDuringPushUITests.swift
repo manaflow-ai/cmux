@@ -60,19 +60,20 @@ final class ChiefTabBarDuringPushUITests: XCTestCase {
         }
     }
 
-    /// The same leaves with every animation ten times slower in this launch (UIKit's
-    /// `UIAnimationDragCoefficient`, the simulator's Slow Animations, as a launch argument):
-    /// the push runs for seconds, so the swipe and the Back surely land inside it, whatever
-    /// the host's speed.
+    /// The same leaves with every animation ten times slower in this launch
+    /// (`-cmux-mobile-animation-speed 0.1`, the windows' layer speed): the push runs for
+    /// seconds, so the swipe and the Back surely land inside it, whatever the host's speed.
     @MainActor
     func testSwipeAndBackInsideASlowPush() {
-        let app = launch(animationScale: 10)
+        let app = launch(animationSpeed: 0.1)
         let row = chiefRow(app)
         row.tap()
         let back = app.buttons["Back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 30), "no Back in the conversation header")
+        Thread.sleep(forTimeInterval: 6)
         let backPoint = back.frame
         back.tap()
+        Thread.sleep(forTimeInterval: 6)
         expectRoot(app, "slow-first-open-back")
         for delay in Self.slowDelays {
             for leave in ["swipe", "back"] {
@@ -87,23 +88,27 @@ final class ChiefTabBarDuringPushUITests: XCTestCase {
                     app.coordinate(withNormalizedOffset: .zero)
                         .withOffset(CGVector(dx: backPoint.midX, dy: backPoint.midY)).tap()
                 }
+                Thread.sleep(forTimeInterval: 0.3)
+                attach(app, "slow-\(leave)-after-\(delay)s-left")
                 Quiescence.restore()
-                settle(app, "slow-\(leave)-after-\(delay)s")
+                // The slowed pop or push ends: ten times its half second, and some.
+                Thread.sleep(forTimeInterval: 8)
+                settle(app, "slow-\(leave)-after-\(delay)s", wait: 8)
             }
         }
     }
 
     /// Seconds into the slow push (about five seconds long) when the swipe or Back comes.
-    private static let slowDelays: [TimeInterval] = [0.4, 1.2, 2.5]
+    private static let slowDelays: [TimeInterval] = [0.6, 1.5, 3.0]
 
     // MARK: Steps
 
     @MainActor
-    private func launch(animationScale: Double? = nil) -> XCUIApplication {
+    private func launch(animationSpeed: Double? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore", "-cmux-mobile-tabbar-probe"]
-        if let animationScale { app.launchArguments += ["-UIAnimationDragCoefficient", String(animationScale)] }
+        if let animationSpeed { app.launchArguments += ["-cmux-mobile-animation-speed", String(animationSpeed)] }
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "no tab bar at launch")
@@ -137,8 +142,8 @@ final class ChiefTabBarDuringPushUITests: XCTestCase {
     /// Wherever the fast leave landed: the conversation (bar gone; then Back must bring Home's
     /// list with the bar) or Home's list with a working bar. Never Home's list without it.
     @MainActor
-    private func settle(_ app: XCUIApplication, _ step: String) {
-        Thread.sleep(forTimeInterval: 2)
+    private func settle(_ app: XCUIApplication, _ step: String, wait: TimeInterval = 2) {
+        Thread.sleep(forTimeInterval: wait)
         let state = (probe(app).value as? String) ?? "no probe"
         let composer = app.textViews["conversation.composer.text"].firstMatch
         if composer.exists {
@@ -147,6 +152,7 @@ final class ChiefTabBarDuringPushUITests: XCTestCase {
             attach(app, "\(step)-conversation")
             let back = app.buttons["Back"].firstMatch
             if back.waitForExistence(timeout: 5) { back.tap() }
+            Thread.sleep(forTimeInterval: wait)
         }
         expectRoot(app, step)
     }

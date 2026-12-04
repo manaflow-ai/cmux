@@ -214,6 +214,7 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            SlowAnimationsDebug.applyIfRequested()
             NewTabLiveProbe.attach(shell)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
