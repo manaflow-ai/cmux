@@ -798,7 +798,7 @@ fi
 
 # 6. Undeclared pull request jobs (scripts/ci/job_inputs.py fix): a job no router declares is recorded in
 # scripts/ci/job-inputs-always.json as running on every pull request, with the paths its steps read, never refused.
-# The fixer writes only that file. Leo, 2026-11-21: "we have auto fixers and we have the fucking like proper fucking
+# The fixer writes only that file. Leo, 2026-11-21: "we have auto fixers and we have the like proper
 # routers ourselves."
 if (( job_inputs )) && [[ -f "$script_dir/../ci/job_inputs.py" ]]; then
   if out="$(python3 -I "$script_dir/../ci/job_inputs.py" --root "$repo" fix 2>&1)"; then

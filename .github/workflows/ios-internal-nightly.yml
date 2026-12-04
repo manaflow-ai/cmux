@@ -32,7 +32,7 @@ on:
         type: string
       # Off for every nightly (ios-internal-nightly-trigger.yml never sets it):
       # their builds stay internal-only. A person sets it to build cmux INTERNAL
-      # for App Review (Leo, 2026-11-22: "esp cuz i NEED this shit on THE FUCKING
+      # for App Review (Leo, 2026-11-22: "esp cuz i NEED this stuff on THE
       # APP STORE"): the upload leaves out --internal-only, the version must be
       # above the record's last approved App Store version, the build is attached
       # to that App Store version, and the App Review gate judges the exact IPA as
