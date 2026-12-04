@@ -50,7 +50,7 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
 import { Notice } from "../NoticeSlot";
 import { AutoResumeNotice } from "../AutoResumeNotice";
-import { MoveDock, AutoSizeDock } from "../place/PlaceMounts";
+import { AutoSizeDock } from "../place/PlaceMounts";
 import { liveAutoResume, type TurnPhase } from "../turnPhase";
 import { RulesNotice } from "../RulesNotice";
 import { composerShell, shellContextAttachments, type ShellRuns } from "../shell/shellRuns";
@@ -883,14 +883,8 @@ export function drawPaneComposer({
             {!showNewTab && <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />}
             {!showNewTab && !quick && (
               <>
-                <MoveDock
-                  session={snapshot.sessionId}
-                  say={notices.transient}
-                  claims={held("move.claims", () => ({
-                    queued: snapshot.queue.length,
-                    hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-                  }))}
-                />
+                {/* No move card over the composer: a move's state shows in Session Info only (SessionInfoCloud).
+                    Leo, 2026-12-04: "let's have only the context menu selection thing and put it in session info only". */}
                 <AutoSizeDock say={notices.transient} />
               </>
             )}
