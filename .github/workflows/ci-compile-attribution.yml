@@ -17,10 +17,10 @@ name: CI compile attribution
 #             dispatches probes for skipped commits in an ambiguous range. Its
 #             job name is the headline ci-dash reads from the webhook feed.
 #   fix       when main's head is still red, a culprit is named and no open
-#             pull request already fixes it: a Claude run that may only read
-#             and edit files makes a mechanical fix-forward, opened with
-#             auto-merge (its own CI is the check); when it declines, a revert
-#             of a confirmed culprit, labeled compile-revert, for a person.
+#             pull request already fixes it: a revert of a confirmed culprit,
+#             labeled compile-revert, for a person. No language model is
+#             called (Lawrence, 2026-12-03: "no LLM ever gets called
+#             (including evals etc) in CI/CD at ALL").
 on:
   workflow_run:
     workflows: ["Seed DerivedData", "Main compile probe"]
@@ -296,7 +296,7 @@ jobs:
     name: Fix forward or revert
     needs: [analyze, report]
     if: ${{ needs.analyze.outputs.state == 'red' && needs.analyze.outputs.fix == 'true' && !inputs.dry_run && !inputs.head }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the Claude token and the fix PR App key
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the revert PR App key
     timeout-minutes: 30
     concurrency:
       group: ci-compile-attribution-fix
@@ -305,7 +305,6 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-      id-token: write # The tailnet join for the Claude login pool (.github/actions/claude-pool).
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -328,18 +327,6 @@ jobs:
           ref: refs/heads/main
           fetch-depth: 60
           persist-credentials: false
-
-      # The pool's logins instead of the one shared token when the pool answers; '' keeps the token.
-      - name: Reach the Claude login pool
-        id: pool
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/claude-pool
-        with:
-          oauth-client-id: ${{ vars.CLAUDE_POOL_TS_OIDC_CLIENT_ID }}
-          audience: ${{ vars.CLAUDE_POOL_TS_OIDC_AUDIENCE }}
-          # A secret, not a variable: the runner masks a secret's value in this public log, and prints a variable's in the step header.
-          pool-url: ${{ secrets.CLAUDE_POOL_URL }}
 
       # The cmux-bot installation's hour before this job spends any of it (GET /rate_limit is free), as an
       # `app-spend-pool:` line HQ's spend publisher sums, and the floor (HQ's default floor, 2,500): below it
@@ -382,112 +369,10 @@ jobs:
             echo "current=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # Read and Edit only: no shell, no network, no GitHub token. Its diff is
-      # checked below and becomes a pull request whose own CI compiles it.
-      - name: Ask the fixer for a mechanical fix
-        id: fixer
-        if: ${{ steps.head.outputs.current == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          CLAUDE_POOL_URL: ${{ steps.pool.outputs.base-url }}
-          REPORT: ${{ runner.temp }}/compile-report/compile-report.json
-        run: |
-          set -euo pipefail
-          if [ -n "${CLAUDE_POOL_URL:-}" ]; then export ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2; unset CLAUDE_CODE_OAUTH_TOKEN; fi
-          # Every file under .git, by name and bytes (the check step below repeats it).
-          git_dir_digest() {
-            (cd .git && find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256
-          }
-          # First, so a step that fails before the fixer starts (npm, the prompt) still leaves the check a digest.
-          git_dir_digest > "$RUNNER_TEMP/git-dir.before"
-          # A per-job prefix: the one-shot VMs' /opt/node is root-owned (EACCES on mkdir lib/node_modules).
-          export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
-          python3 scripts/ci/main_compile_attribution.py prompt --report "$REPORT" --out "$RUNNER_TEMP/prompt.txt"
-          schema='{"type":"object","properties":{"mechanical":{"type":"boolean"},"summary":{"type":"string"}},"required":["mechanical","summary"]}'
-          # .git is never the fixer's: a .git/config key (core.fsmonitor, a filter, http.proxy, url.*.insteadOf) or
-          # a hook would run or redirect the git commands after it, which hold APP_TOKEN (and actions/checkout's post
-          # step, which holds github.token). So the fixer works in a copy of the tracked files with no .git, its
-          # tools may not touch a .git, only its edits to tracked files come back, and the next step fails the run
-          # (and removes .git) when .git changed anyway.
-          git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 command git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
-          tree="$RUNNER_TEMP/fixer-tree"
-          rm -rf "$tree"
-          mkdir -p "$tree"
-          git ls-files -z > "$RUNNER_TEMP/tracked.z"
-          tar --null -T "$RUNNER_TEMP/tracked.z" -cf - | tar -xf - -C "$tree"
-          touch "$RUNNER_TEMP/fixer-start"
-          (cd "$tree" && claude -p "$(cat "$RUNNER_TEMP/prompt.txt")" \
-            --allowedTools "Read,Edit,Glob,Grep" \
-            --disallowedTools "Bash,WebFetch,WebSearch,Edit(.git/**),Write(.git/**)" \
-            --max-turns 40 --output-format json --json-schema "$schema") > "$RUNNER_TEMP/fixer.json"
-          (cd "$tree" && find . -type f -newer "$RUNNER_TEMP/fixer-start" -print0) | while IFS= read -r -d '' path; do
-            path="${path#./}"
-            grep -qxzF -- "$path" "$RUNNER_TEMP/tracked.z" || continue
-            [ -f "$path" ] && [ ! -L "$path" ] || continue
-            cp -- "$tree/$path" "$path"
-          done
-          # Isolated (-I): the root, where the fixer writes, is not on the import path.
-          python3 -I - "$RUNNER_TEMP/fixer.json" <<'PY' >> "$GITHUB_OUTPUT"
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          out = data.get("structured_output") or {}
-          if not out:
-              try:
-                  out = json.loads(data.get("result") or "{}")
-              except ValueError:
-                  out = {}
-          # No structured answer is no decision: neither a fix nor a revert.
-          print(f"decided={'true' if isinstance(out.get('mechanical'), bool) else 'false'}")
-          print(f"mechanical={'true' if out.get('mechanical') else 'false'}")
-          print("summary=" + " ".join(str(out.get("summary") or "").split())[:400])
-          PY
-
-      # Runs whenever the fixer ran, even when it failed or timed out: a .git that
-      # changed while it ran is removed (actions/checkout's post step then
-      # leaves it alone), and the run uses nothing the fixer did.
-      - name: Check that the fixer left .git alone
-        id: gitdir
-        if: ${{ always() && steps.fixer.outcome != 'skipped' && steps.fixer.outcome != '' }}
-        run: |
-          set -euo pipefail
-          git_dir_digest() {
-            (cd .git && find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256
-          }
-          if [ ! -s "$RUNNER_TEMP/git-dir.before" ] || [ "$(git_dir_digest)" != "$(cat "$RUNNER_TEMP/git-dir.before")" ]; then
-            rm -rf .git
-            echo "::error::.git changed while the fixer ran (or was never measured); nothing the fixer did is used."
-            exit 1
-          fi
-
-      # A fixer that did not finish (no token, an outage) decides nothing:
-      # no fix and no revert, and the culprit comment still stands.
-      # Every file git does not track goes first: a fix commits tracked files
-      # only (commit -a), and a module the fixer added (json.py at the root or
-      # beside a script) must not be imported by the python3 runs below, which
-      # hold APP_TOKEN. They also run isolated (-I).
-      # Every git command from here on runs with no fsmonitor, no hook and no
-      # global or system config, whatever .git or HOME holds.
-      - name: Keep only a small mechanical diff
+      - name: Choose the revert
         id: diff
-        if: ${{ steps.head.outputs.current == 'true' && steps.fixer.outcome == 'success' && steps.gitdir.outcome == 'success' && steps.fixer.outputs.decided == 'true' }}
-        env:
-          MECHANICAL: ${{ steps.fixer.outputs.mechanical }}
-        run: |
-          set -euo pipefail
-          git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 command git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
-          git clean -ffdxq
-          changed="$(git diff --numstat | awk '{s += $1 + $2} END {print s + 0}')"
-          files="$(git diff --name-only | wc -l | tr -d ' ')"
-          echo "The fixer changed $changed lines in $files files (mechanical: ${MECHANICAL:-unknown})." >> "$GITHUB_STEP_SUMMARY"
-          if [ "${MECHANICAL:-}" = true ] && [ "$changed" -gt 0 ] && [ "$changed" -le 80 ] && [ "$files" -le 8 ] \
-             && ! git diff --name-only | grep -qvE '^(Sources|cmuxTests|cmuxUITests|CLI|Packages)/'; then
-            echo "kind=fix" >> "$GITHUB_OUTPUT"
-          else
-            git checkout -- .
-            echo "kind=revert" >> "$GITHUB_OUTPUT"
-          fi
+        if: ${{ steps.head.outputs.current == 'true' }}
+        run: echo "kind=revert" >> "$GITHUB_OUTPUT"
 
       - name: Mint the fix PR token
         id: app-token
@@ -513,7 +398,6 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           KIND: ${{ steps.diff.outputs.kind }}
-          SUMMARY: ${{ steps.fixer.outputs.summary }}
           REPORT: ${{ runner.temp }}/compile-report/compile-report.json
           # The label main_compile_attribution.py names (REVERT_LABEL).
           REVERT_LABEL: compile-revert
@@ -522,7 +406,7 @@ jobs:
           # No fsmonitor and no hook in any git command here (the diff step above says why).
           git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 command git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
           python3 -I scripts/ci/main_compile_attribution.py pr-text --report "$REPORT" --kind "$KIND" \
-            --summary "${SUMMARY:-}" --out "$RUNNER_TEMP/pr.json"
+            --out "$RUNNER_TEMP/pr.json"
           field() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RUNNER_TEMP/pr.json" "$1"; }
           branch="$(field branch)"
           git config user.name "cmux compile attribution"
