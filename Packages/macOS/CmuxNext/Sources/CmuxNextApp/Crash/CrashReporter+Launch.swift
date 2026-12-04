@@ -96,11 +96,13 @@ struct AppCrashReporting: Sendable {
         guardian.install()
     }
 
-    /// The home of the acpmux daemon this app starts (the same rule as its agent panes).
+    /// The home of the acpmux daemon this app starts (the same rule as its agent panes), without the
+    /// code-signature checks that only starting or reaching the daemon needs: run on the main thread
+    /// at launch, they stalled it (Sentry, NEXT nightly, issue 74458).
     static func acpmuxHome(environment: AppEnvironment) -> URL? {
         let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-        return AcpmuxEnvironment.resolve(build: environment.build, bundledBinDirectory: bin,
-                                         environment: ProcessInfo.processInfo.environment)?.home
+        return AcpmuxEnvironment.homeSkippingTrustCheck(build: environment.build, bundledBinDirectory: bin,
+                                                        environment: ProcessInfo.processInfo.environment)
     }
 
     /// The owner's state root: the parent of its sessions directory, which
