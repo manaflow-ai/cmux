@@ -244,6 +244,23 @@ extension WorkspaceContentController {
     }
 }
 
+// Focus: the pane a key, a divider or a command acts on.
+extension WorkspaceContentController {
+    /// The coordinator's focused pane; while it names none with a controller, the layout's mirror of its last pick, never
+    /// a guess while one is known; else the first pane in layout order (deterministic; never dictionary order).
+    var focusedPane: PaneController? {
+        if let controller = focus.state.pane.flatMap({ panes[LayoutPaneID($0)] }) ?? layoutModel.focusedPane.flatMap({ panes[$0] }) { return controller }
+        return layoutModel.screens.flatMap(\.panes).lazy.compactMap { self.panes[$0] }.first
+    }
+
+    /// The controller of the pane with daemon id `key`.
+    func paneController(key: String) -> PaneController? { panes[LayoutPaneID(key)] }
+
+    func pane(for handle: DaemonPaneID) -> PaneController? {
+        handles.paneIDs[handle].flatMap { panes[$0] }
+    }
+}
+
 extension WorkspaceContentController: DividerWorkspace {
     var dividerFocusedPane: LayoutPaneID? { focusedPane?.layoutPaneID }
     func openAtDivider(_ kind: DividerInsertKind, from id: LayoutPaneID, horizontal: Bool, insertion: DividerInsertion, origin: ActionOrigin) -> String? {

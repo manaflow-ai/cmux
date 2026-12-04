@@ -138,8 +138,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     func sync(_ changed: Set<String>? = nil, _ isRendering: (String) -> Bool) {
         // Each changed id's stored keys (the machine named when two have it), not a walk of every chat's page: that walk only while a Mac tab fronts a Cloud chat.
         let changed = changed.map { ids -> Set<String> in
-            guard let tabs = store() else { return [] }
-            guard tabs.frontedChats.isEmpty else { return Set((hibernationPages() ?? [:]).keys.filter { ids.contains(AgentTabKey(relaunchStorageKey: $0).key) || ids.contains(drawnTab($0)) }) }
+            guard let tabs = store(), tabs.frontedChats.isEmpty else { return Set((hibernationPages() ?? [:]).keys.filter { ids.contains(AgentTabKey(relaunchStorageKey: $0).key) || ids.contains(drawnTab($0)) }) }
             return Set(ids.flatMap { id in let keys = tabs.views.keys(ofTab: id); return keys.map { $0.relaunchStorageKey(duplicateIDs: keys.count > 1 ? [id] : []) } })
         }
         pages.sync(changed) { !AgentTabKey(relaunchStorageKey: $0).machine.isEmpty || isRendering(drawnTab($0)) } // the cache keys renderers by tab id: a page whose id two machines share stays awake
@@ -152,11 +151,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
 
     // MARK: HiddenChatPagesHost
 
-    func hibernationPages() -> [String: AgentPaneView]? {
-        guard let tabs = store() else { return nil }
-        let duplicates = AgentTabMap<AgentPaneView>.duplicateIDs(tabs.views.entries.map(\.key))
-        return tabs.views.entries.reduce(into: [:]) { $0[$1.key.relaunchStorageKey(duplicateIDs: duplicates)] = $1.value }
-    }
+    func hibernationPages() -> [String: AgentPaneView]? { store().map { $0.views.relaunchEntries(AgentTabMap<AgentPaneView>.duplicateIDs($0.views.keys)) } }
     func hasHibernationPages() -> Bool { store() != nil }
     func hibernationPage(_ key: String) -> AgentPaneView? {
         guard let tabs = store() else { return nil }
@@ -250,7 +245,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         let storageScoped = AgentTabKey(relaunchStorageKey: key)
         if storageScoped.machine.isEmpty { displace(storageScoped.key) }
         // The tab keeps its session and every other state: the next show builds the page again.
-        let scoped = tabs.views.entries.first(where: { $0.value === view })?.key ?? storageScoped
+        let scoped = tabs.views.keys(holding: ObjectIdentifier(view)).first ?? storageScoped
         let stored = tabs.resolvedKey(scoped)
         if let session = view.model.sessionId { tabs.sessions[stored] = session }
         tabs.wakeStates[stored] = wake.flatMap { $0.isEmpty ? nil : $0 }
@@ -316,7 +311,7 @@ extension AgentPageHibernation: RendererPackingHost {
         let wake = await wakeState(page)
         if let kept = AgentPaneWakeState.keepReason(wake, hasHandshake: page.model.hasHandshake) { return kept }
         guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame.image, size: frame.size, appearance: frame.appearance) else { return "no frame" }
-        guard let stored = tabs.views.entries.first(where: { $0.value === page }).map({ tabs.resolvedKey($0.key) }), stillIdle() else {
+        guard let stored = tabs.views.keys(holding: ObjectIdentifier(page)).first.map({ tabs.resolvedKey($0) }), stillIdle() else {
             tabs.launchImages.drop(slot)
             return "in use"
         }
