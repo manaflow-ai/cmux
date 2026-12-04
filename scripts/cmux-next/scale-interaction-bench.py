@@ -423,9 +423,11 @@ class Bench:
 
     def focused_pane(self) -> dict:
         state = self.focus()
-        panes = state.get("topology") or []
+        panes, model = state.get("topology") or [], state.get("model") or {}
+        # The layout's focused pane, or the focus model's (the same pane, by whichever id the topology lists).
+        wanted = {state.get("layout_focused_pane"), model.get("pane"), model.get("resolved_pane")} - {None}
         for pane in panes:
-            if pane.get("pane") == state.get("layout_focused_pane"):
+            if pane.get("pane") in wanted:
                 return pane
         return panes[0] if len(panes) == 1 else {}
 
@@ -606,7 +608,7 @@ class Bench:
 
     def flow_tab_switch(self) -> list:
         # Whole turns of the pane's tabs: each kind is shown as often, and the pane ends on the tab it began on.
-        tabs = self.focused_pane().get("tab_count") or 6
+        tabs = int(self.focused_pane().get("tab_count") or 6)
         turns = -(-max(self.opts.runs * 2, tabs * 2) // tabs)
         return self.recorded("debug.tab_switch", "switches", lambda i: self.key("tab", ["control"]), presses=turns * tabs)
 
