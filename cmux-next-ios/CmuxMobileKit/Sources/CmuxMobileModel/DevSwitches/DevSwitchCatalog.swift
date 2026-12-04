@@ -21,5 +21,15 @@ extension DevSwitches {
         FeedGate.devSwitch,
         .chatGallery,
         .settingsAppearanceCards,
+        .stressMockAgents,
+        .featuresScreenSharing,
+        .featuresClaudeTeams,
+        .featuresCodexTeams,
+        .featuresChiefCalls,
+        .featuresWebrtcTransport,
+        .featuresMatchMacTheme,
+        .featuresLongPressMenus,
+        .tabsQuickSlideLanding,
+        .browserKeybar,
     ]
 }
