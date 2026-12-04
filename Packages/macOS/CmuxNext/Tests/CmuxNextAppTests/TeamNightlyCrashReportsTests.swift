@@ -7,10 +7,9 @@ import Foundation
 import Testing
 
 /// A NIGHTLY on a Mac whose signed-in account is in the cmux team sends crash reports until the
-/// person turns them off. After #55065 made crash reports opt-in, no install sent a single event
-/// from the NIGHTLY builds of 2026-11-25 to 2026-12-03, Lawrence's own three Dec 1 crashes
-/// included, so Sentry could not say whether a macOS version crashes more. Everyone else, and
-/// every other channel, stays off until the person turns it on (``FreshInstallSendsNothingTests``).
+/// person turns them off, so the people who build cmux see their own dogfood crashes after
+/// crash reports became opt-in (#55065). Everyone else, and every other channel, stays off until
+/// the person turns it on (``FreshInstallSendsNothingTests``).
 @MainActor @Suite(.serialized) struct TeamNightlyCrashReportsTests {
     private func defaults() -> (UserDefaults, String) {
         let suite = "cn-team-nightly-\(UUID().uuidString)"
@@ -68,14 +67,39 @@ import Testing
         let (defaults, suite) = defaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         CrashReportIdentity.recordTeamMember(member, in: defaults)
-        var record = CrashReportIdentity.TeamMemberRecord(defaults: defaults)
-        record.note(nil)  // the account is still loading at launch
+        let record = CrashReportIdentity.TeamMemberRecord(defaults: defaults)
+        record.note(.unknown)  // the saved session is still being restored at launch
         #expect(defaults.bool(forKey: CrashReportIdentity.cmuxTeamMemberKey), "a crash during startup must still send next launch")
-        record.note(member)
-        record.note(nil)  // sign-out
-        #expect(defaults.object(forKey: CrashReportIdentity.cmuxTeamMemberKey) == nil)
-        record.note(member)
+        record.note(.member(member))
+        record.note(.unknown)  // a teams reload shows no teams for a moment
         #expect(defaults.bool(forKey: CrashReportIdentity.cmuxTeamMemberKey))
+        record.note(.notMember)  // sign-out
+        #expect(defaults.object(forKey: CrashReportIdentity.cmuxTeamMemberKey) == nil)
+    }
+
+    @Test func aLaunchThatLoadsAnAccountOutsideTheTeamClearsTheRecord() {
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        CrashReportIdentity.recordTeamMember(member, in: defaults)
+        let record = CrashReportIdentity.TeamMemberRecord(defaults: defaults)
+        record.note(.unknown)
+        record.note(.notMember)  // no member seen in this launch: the account left the team between launches
+        #expect(!reporter(bundleID: "com.cmuxterm.app.nightly", defaults: defaults).policy.shouldStart)
+    }
+
+    @Test func membershipTellsLoadingApartFromNo() {
+        typealias M = CrashReportIdentity.TeamMembership
+        let cmux = CrashReportIdentity.cmuxTeamID
+        func membership(_ signedIn: Bool, _ restoring: Bool, _ userID: String?, _ teams: [String]) -> M {
+            CrashReportIdentity.membership(signedIn: signedIn, restoring: restoring, userID: userID, name: "Lawrence", email: nil, teamIDs: teams)
+        }
+        #expect(membership(true, false, "u1", [cmux, "other"]) == .member(member))
+        #expect(membership(true, true, "u1", [cmux]) == .member(member), "a restored session with cached teams names its member")
+        #expect(membership(false, true, nil, []) == .unknown, "the saved session is being restored")
+        #expect(membership(true, false, "u1", []) == .unknown, "teams not loaded yet")
+        #expect(membership(true, false, nil, [cmux]) == .unknown, "user not loaded yet")
+        #expect(membership(true, false, "u1", ["other"]) == .notMember, "teams loaded without the cmux team")
+        #expect(membership(false, false, "u1", [cmux]) == .notMember, "signed out")
     }
 
     @Test func theManagedPolicyStillWins() {

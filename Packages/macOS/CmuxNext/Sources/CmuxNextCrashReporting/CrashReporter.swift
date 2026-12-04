@@ -59,22 +59,18 @@ public final class CrashReporter: Sendable {
         identityState.withLock { $0.member = member }
     }
 
-    /// Follows `members` (one value per sign-in, sign-out or team change) for
-    /// the app's lifetime: each value names, or stops naming, the member, and
-    /// records for the next launch whether this Mac's account is in the cmux team
-    /// (``CrashReportIdentity/recordTeamMember(_:in:)``): set at each member, cleared at a
-    /// sign-out or team change after one. A launch that never sees a member keeps the record.
-    /// - Parameters:
-    ///   - members: The signed-in cmux team member over time.
-    ///   - defaultsSuite: The defaults suite the record goes to; nil is the app's own (`.standard`).
-    public func followTeamMembers(_ members: ObservationStream<CrashTeamMember?>, defaultsSuite: String? = nil) {
-        // task-owner: lives for the app; ends when `members` ends.
+    /// Follows `memberships` (one value per sign-in, sign-out, restore or team change) for the
+    /// app's lifetime: each value names, or stops naming, the member, and records for the next
+    /// launch whether this Mac's account is in the cmux team
+    /// (``CrashReportIdentity/TeamMemberRecord``).
+    /// - Parameter memberships: The signed-in account's membership in the cmux team over time.
+    public func followTeamMembers(_ memberships: ObservationStream<CrashReportIdentity.TeamMembership>) {
+        // task-owner: lives for the app; ends when `memberships` ends.
         Task { [self] in
-            // A suite name, not a UserDefaults: the task needs only Sendable values.
-            var record = CrashReportIdentity.TeamMemberRecord(defaults: defaultsSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard)
-            for await member in members {
-                setTeamMember(member)
-                record.note(member)
+            let record = CrashReportIdentity.TeamMemberRecord(defaults: .standard)
+            for await membership in memberships {
+                setTeamMember(membership.member)
+                record.note(membership)
             }
         }
     }

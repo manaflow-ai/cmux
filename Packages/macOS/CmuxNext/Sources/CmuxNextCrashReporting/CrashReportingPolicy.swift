@@ -98,8 +98,9 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
     /// one (on or off). With no choice, a NIGHTLY build sends crash reports on a Mac whose last
     /// signed-in account was a member of the cmux team (``CrashReportIdentity/cmuxTeamMemberKey``),
     /// so the people who build cmux see their own dogfood crashes. Everyone else, and every other
-    /// channel, stays off until the person turns it on (#55065). Only crash reporting reads this:
-    /// hang report invitations and analytics keep ``telemetryOptIn(in:)``.
+    /// channel, stays off until the person turns it on (#55065). Only the crash reporter reads this
+    /// (with it, every report gated on its start: hangs, lag spikes, memory pressure, browser
+    /// failures, stall counts); hang report invitations and analytics keep ``telemetryOptIn(in:)``.
     /// - Parameters:
     ///   - defaults: The app's own defaults.
     ///   - bundleID: The bundle identifier (its channel).

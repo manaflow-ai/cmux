@@ -71,22 +71,59 @@ public nonisolated struct CrashReportIdentity: Sendable, Equatable {
         if member != nil { defaults.set(true, forKey: cmuxTeamMemberKey) } else { defaults.removeObject(forKey: cmuxTeamMemberKey) }
     }
 
-    /// Records, for the next launch, each signed-in member a running app sees. A nil before the
-    /// first member is the account still loading at launch: clearing the record then would turn
-    /// the next launch's reports off after a crash during startup, so it is kept. A nil after a
-    /// member (sign-out, a team change) clears it.
-    public struct TeamMemberRecord {
+    /// What the account signed in on this Mac says, now, about membership in the cmux team.
+    public nonisolated enum TeamMembership: Sendable, Equatable {
+        /// Signed in, and a member of the cmux team.
+        case member(CrashTeamMember)
+        /// Signed out, or signed in with teams loaded and none of them is the cmux team.
+        case notMember
+        /// The session or its teams are still loading (or a teams reload shows none for now).
+        case unknown
+
+        /// The member to name in reports, or nil.
+        public var member: CrashTeamMember? { if case .member(let member) = self { member } else { nil } }
+    }
+
+    /// The account's membership in `teamID` now. A session that is still being restored, or a
+    /// signed-in account whose user or teams have not loaded, is ``TeamMembership/unknown``: no
+    /// answer yet, never a "no".
+    /// - Parameters:
+    ///   - signedIn: Whether an account is signed in.
+    ///   - restoring: Whether the saved session is still being restored.
+    ///   - userID: The signed-in account id.
+    ///   - name: The account's display name.
+    ///   - email: The account's email.
+    ///   - teamIDs: The ids of the account's loaded teams.
+    ///   - teamID: The team whose members are named (``cmuxTeamID``).
+    /// - Returns: The membership.
+    public static func membership(signedIn: Bool, restoring: Bool, userID: String?, name: String?, email: String?,
+                                  teamIDs: [String], teamID: String = cmuxTeamID) -> TeamMembership {
+        if signedIn, let member = member(userID: userID, name: name, email: email, teamIDs: teamIDs, teamID: teamID) {
+            return .member(member)
+        }
+        if restoring { return .unknown }
+        guard signedIn else { return .notMember }
+        return (userID ?? "").isEmpty || teamIDs.isEmpty ? .unknown : .notMember
+    }
+
+    /// Records, for the next launch, what a running app learns about the account's membership:
+    /// a member sets the record, a known non-member (signed out, or teams loaded without the cmux
+    /// team) clears it, and ``TeamMembership/unknown`` keeps it, so a crash while the session
+    /// restores at launch still sends at the next launch.
+    public nonisolated struct TeamMemberRecord {
         private let defaults: UserDefaults
-        private var sawMember = false
 
         /// - Parameter defaults: The app's own defaults.
         public init(defaults: UserDefaults) { self.defaults = defaults }
 
-        /// Notes the signed-in member now.
-        /// - Parameter member: The signed-in cmux team member, or nil.
-        public mutating func note(_ member: CrashTeamMember?) {
-            if member != nil { sawMember = true }
-            if sawMember { CrashReportIdentity.recordTeamMember(member, in: defaults) }
+        /// Notes the account's membership now.
+        /// - Parameter membership: The account's membership in the cmux team.
+        public func note(_ membership: TeamMembership) {
+            switch membership {
+            case .member(let member): CrashReportIdentity.recordTeamMember(member, in: defaults)
+            case .notMember: CrashReportIdentity.recordTeamMember(nil, in: defaults)
+            case .unknown: break
+            }
         }
     }
 

@@ -11,7 +11,10 @@ you turn it on (Settings > Privacy and Security > Send Crash Reports and Analyti
 the page asks before it turns it on), and the `DisableTelemetry` managed policy keeps it off for everyone on a
 managed Mac. A fresh install starts no crash reporter and no analytics (`FreshInstallSendsNothingTests`).
 One exception, for the people who build cmux: a NIGHTLY build on a Mac whose signed-in account is in the cmux team
-sends crash reports (not analytics) until that person turns the setting off (`TeamNightlyCrashReportsTests`).
+starts the crash reporter until that person makes a choice in the setting (`TeamNightlyCrashReportsTests`). It sends
+crash reports and the reports the crash reporter carries (app hangs, lag spikes, memory pressure, browser failures,
+hourly stall counts), named with the member's name, and no analytics. Signing out or leaving the team stops it at
+the next launch.
 Team usage sharing (`diagnostics.usageSharing`) is off until your team's admin enables it, you have seen its notice and
 acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
 
