@@ -41,7 +41,12 @@ password field to fill.
    "Manage Subscription" appears once the account has an App Store
    subscription. "Terms of Use", "Privacy Policy" and the 3.1.2 renewal terms
    sit below. The app has no other purchase or billing link.
-5. Account deletion: Settings, the account row, "Account", "Delete Account".
+5. Account deletion: the Settings tab, then "Delete Account" (the red row in
+   the "Account" section at the top, right under the row with the account's
+   email; no scrolling), then "Delete Account" in "Delete your cmux account?".
+   The app deletes the account and signs out to the welcome screen. The
+   Account page (that email row) has the same button. Before 2026-12-03 it was only there, and App Review did not find it
+   (5.1.1(v), `rejection-history.json`).
 
 The reviewer never has Tailscale, a VPN or a Mac: every step above, the
 purchases included, works on the demo account alone.
@@ -81,5 +86,33 @@ app source to check.
   cmux Go only while its flag is on, so a submitted Go product with the flag
   off is a product the reviewer cannot find.
 - A reviewer may delete the demo account (the notes ask them to try it last).
-  After a review that did, make the account and its Cloud Chief again before the
-  next submission.
+  See "When the reviewer deletes the demo account" below.
+
+## When the reviewer deletes the demo account
+
+Decision (2026-12-03): no backend re-flagging. The demo survives a deletion by
+itself, and the rest is an operator check.
+
+- **The simulated MacBook Pro comes back by itself.** The app turns the review
+  demo on for the demo address itself (`CmuxMobileAuthModel.reviewDemoAccountEmail`,
+  in every build since 1.0.0 (20261124084607)), not only for the server's
+  `cmuxReviewDemoContent` flag. Signing in again with the same address and the
+  emailed code makes a new account, and that account gets the demo with no
+  server step. A backend allowlist that re-applies the flag would only matter
+  for a demo address the app does not know, which would need a new build anyway.
+- **The address stays usable.** Deletion frees the email in the sign-in project,
+  and the IAP sandbox allowlist (`APPLE_IAP_SANDBOX_ACCOUNT_EMAILS`) is keyed by
+  email, so it still matches. Billing is off in this version anyway.
+- **What does not come back:** the optional Cloud Chief. Its owner list entry
+  (`CHIEF_BRAIN_CLAUDE_OWNERS_EXTRA`) and credits belong to the old personal
+  team id. Before the next submission, redo steps 2 to 5 of
+  `cloud-chief-review-account.md` for the new account, or leave Chief out of the
+  notes (they already call it optional).
+- **Check before each submission:** from a simulator or phone that never signed
+  in, sign in with the demo address and the code from its public inbox, and see
+  the MacBook Pro on the Workspaces tab. Never test deletion on the real demo
+  account: use a throwaway account (`AccountDeletionLiveUITests` makes one on
+  the development project).
+- `web/scripts/set-review-demo-content.ts` stays the way to give the demo to
+  another address (a teammate's test account), on the development or production
+  project.
