@@ -18,7 +18,8 @@ private let theme = CmuxMobileTheme.standard
 ///   transport layer"), or the branch when idle. A leading gutter holds a
 ///   warning disc, a spinner or a dot.
 /// - The Mac filter is a toolbar menu, remembered per team (`MacFilter`).
-///   The navigation subtitle says what is filtered or how many need you.
+///   The navigation subtitle says what is filtered, or that the rows are
+///   updating or the last known.
 /// - A tap opens the last tab used here (else the Mac's active tab); a
 ///   needs-you workspace opens on its waiting tab. Hold a row for its tabs,
 ///   Rename and Close; swipe left for Close and Rename.
@@ -118,8 +119,11 @@ public struct WorkspacesList: View {
         self.open = open
     }
 
-    /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    /// The listed Macs: every cmux build as its own Mac (`MacRoster`), the account's own only. A
+    /// teammate's Mac is never dialed from this phone, so it gets no fold line with a Connect that
+    /// does nothing, no Filter entry and no count (redundant-UI audit workspaces-09; the Mac's
+    /// sidebar lists only machines it can reach).
+    var macs: [MacDevice] { macText.roster(store.activeTeam, leavingOut: store.teammateMacIDs).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -285,23 +289,31 @@ public struct WorkspacesList: View {
         return "Its workspaces stay open on \(name)."
     }
 
-    /// Filtered: the Mac and its presence. Else "Updating…" for a slow
-    /// refresh, "2 need you", or with several Macs how many are online.
+    /// Filtered: the Mac and its presence. Else "Updating…" for a slow refresh, or that the rows
+    /// are the last known; else nothing. No "2 need you" (the Needs You section and the tab badge
+    /// say it) and no "2 of 3 Macs online" (each offline Mac has its own fold line): redundant-UI
+    /// audit workspaces-02; the Mac's sidebar has neither line.
     /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
     func subtitle(_ inbox: WorkspaceInbox?) -> String {
-        if let mac = scopedMac {
-            return "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
+        // The minute clock is read only for a filtered Mac's "Last seen": a tick re-runs nothing else.
+        let scoped = scopedMac.map { mac in
+            "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
         }
-        let state = launchState
+        return Self.subtitle(scoped: scoped, updating: scoped == nil && showsUpdating && isRefreshing, state: launchState, inbox: inbox,
+                             rowsLive: { inbox.map { !liveRowMacs($0).isEmpty } ?? false }, offline: { store.isOffline })
+    }
+
+    /// ``subtitle(_:)``'s words from its inputs. `scoped`: the filtered Mac's line. `updating`: a
+    /// refresh has run long enough to say so. `rowsLive`: a Mac with rows on screen has its live list.
+    static func subtitle(scoped: String?, updating: Bool, state: WorkspacesLaunchState, inbox: WorkspaceInbox?,
+                         rowsLive: () -> Bool, offline: () -> Bool) -> String {
+        if let scoped { return scoped }
         // One loading indicator at a time: over the placeholder rows the page already says it loads.
-        if showsUpdating && isRefreshing && state.allowsUpdatingSubtitle && !Self.listShowsPlaceholder(inbox) { return "Updating…" }
+        if updating && state.allowsUpdatingSubtitle && !listShowsPlaceholder(inbox) { return "Updating…" }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
-        if case .content(refreshFailed: true) = state, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
-            return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
+        if case .content(refreshFailed: true) = state, let inbox, !inbox.rowMacIDs.isEmpty, !rowsLive() {
+            return offline() ? "Offline · last known" : "Couldn't refresh · last known"
         }
-        let waiting = inbox?.needsYouCount ?? 0
-        if waiting > 0 { return waiting == 1 ? "1 needs you" : "\(waiting) need you" }
-        if macs.count > 1 { return "\(macs.filter(\.isOnline).count) of \(macs.count) Macs online" }
         return ""
     }
 
@@ -456,7 +468,7 @@ public struct WorkspacesList: View {
         }
     }
 
-    /// The first load's placeholder rows, captioned with what they wait for.
+    /// The first load's placeholder rows; VoiceOver says what they wait for (no caption is drawn).
     private func skeleton(_ caption: LocalizedStringKey) -> some View {
         ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption).padding(.top, 8) }
             .scrollDisabled(true)
@@ -531,7 +543,7 @@ public struct WorkspacesList: View {
     }
 
     /// Sections and items for the collection, built once per change of their input.
-    private func listModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
+    func listModel(_ inbox: WorkspaceInbox) -> WorkspacesListModel {
         var rights: [String: WorkspaceCreator.MacRights] = [:]
         for mac in macs { rights[mac.id] = creator.rights(onMac: mac.id) }
         // The Macs whose empty groups the model lists (one per Mac group run, not per row).
@@ -632,7 +644,7 @@ public struct WorkspacesList: View {
                 return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
             }
         }
-        if inbox.allAsleep && !input.searching { add("asleep", [("asleep", .asleep)]) }
+        if inbox.showsAsleepHeader && !input.searching { add("asleep", [("asleep", .asleep)]) }
         if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
         if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
         if !inbox.recent.isEmpty {
@@ -1033,6 +1045,8 @@ public struct WorkspacesList: View {
         .accessibilityIdentifier("workspaces.fold.\(fold.mac.id)")
     }
 
+    /// Over rows (the asleep Macs' folds) only: with no row the empty state says it, once
+    /// (`WorkspaceInbox.showsAsleepHeader`).
     private var asleepHeader: some View {
         VStack(spacing: 8) {
             Image(systemName: "moon.zzz")
@@ -1052,7 +1066,8 @@ public struct WorkspacesList: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.empty.asleep")
+        // Its own id: the empty state's is `workspaces.empty.asleep`, and the two never show together.
+        .accessibilityIdentifier("workspaces.asleep.header")
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -1072,7 +1087,7 @@ public struct WorkspacesList: View {
         } else {
             EmptyState(
                 symbol: "moon.zzz",
-                // Same as the header above: the service only knows no Mac has cmux connected.
+                // The header's words (it shows only over rows): the service only knows no Mac has cmux connected.
                 title: "Your Macs are offline",
                 message: "Open cmux on a Mac and make sure it's awake and online to see its workspaces."
             )
@@ -1809,8 +1824,9 @@ struct WorkspaceRow: View {
 
 /// Line 2 of a row: "**Claude is asking permission** · Refactor transport layer"
 /// (or "has a question"; "is waiting" for a terminal agent),
-/// "Codex is working · Fix pricing page" (shimmering), "**Done** · Claude:
-/// Audit runner labels", else the branch or directory.
+/// "Codex is working · Fix pricing page" (plain: the gutter's spinner is the row's one
+/// working mark, as the Mac's row draws one), "**Done** · Claude: Audit runner labels",
+/// else the branch or directory.
 struct StatusLine: View {
     let workspace: Workspace
     let status: WorkspaceStatus
@@ -1822,8 +1838,9 @@ struct StatusLine: View {
             case .needsYou:
                 if let task { Text("\(emphasis(waiting)) · \(task)") } else { emphasis(waiting) }
             case .working:
-                // One text under the shimmer, so it truncates as one line.
-                ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
+                // Plain text: the gutter's spinner says it works; a shimmer over these words was
+                // a second mark for one state (redundant-UI audit workspaces-04).
+                Text([working, task].compactMap(\.self).joined(separator: " · "))
             case .done:
                 if let task { Text("\(emphasis("Done")) · \(agentName ?? "Agent"): \(task)") } else { emphasis("Done") }
             case .creating:
@@ -1877,122 +1894,6 @@ struct StatusLine: View {
         case .idle: return ["idle", place(workspace, macName: macName)].filter { !$0.isEmpty }
         case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
-    }
-}
-
-/// SPEC 4.5's shimmer for a row's "is working" line: `label2` at rest (never
-/// fainter than the rest of line 2), a `label` highlight sweeping across.
-/// Static `label2` with Reduce Motion. The sweep is a Core Animation
-/// animation that runs on the render server: no per-frame body, layout or
-/// main-thread work while rows shimmer (it was a `TimelineView(.animation)`
-/// with a `GeometryReader` mask, a body per working row per frame).
-struct ShimmerText: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Text(text)
-            .foregroundStyle(theme.colors.label2)
-            .overlay {
-                if !reduceMotion {
-                    ShimmerHighlight(text: text)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-    }
-}
-
-/// The highlight over a `ShimmerText`: the same text in `label`, seen through
-/// a gradient band that sweeps leading to trailing every 1.6 s, every row in
-/// step (the phase comes from the clock, as the old timeline's did).
-private struct ShimmerHighlight: UIViewRepresentable {
-    let text: String
-
-    func makeUIView(context: Context) -> ShimmerHighlightView { ShimmerHighlightView() }
-
-    func updateUIView(_ view: ShimmerHighlightView, context: Context) {
-        let environment = context.environment
-        // The row's line 2 font (`theme.type.rowSubtitle`, `.subheadline`) at the row's Dynamic Type size.
-        let traits = UITraitCollection { traits in
-            traits.preferredContentSizeCategory = UIContentSizeCategory(environment.dynamicTypeSize)
-            traits.legibilityWeight = environment.legibilityWeight == .bold ? .bold : .regular
-        }
-        view.configure(text: text, font: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits),
-                       lines: environment.lineLimit ?? 0)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ShimmerHighlightView, context: Context) -> CGSize? {
-        // An overlay: exactly the text's frame.
-        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
-    }
-}
-
-final class ShimmerHighlightView: UIView {
-    private let label = UILabel()
-    private let band = CAGradientLayer()
-    private var sweptSize: CGSize = .zero
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        accessibilityElementsHidden = true
-        label.textColor = theme.colors.label.uiColor
-        label.lineBreakMode = .byTruncatingTail
-        label.textAlignment = .natural
-        addSubview(label)
-        band.colors = [UIColor.clear.cgColor, UIColor.white.cgColor, UIColor.clear.cgColor]
-        band.startPoint = CGPoint(x: 0, y: 0.5)
-        band.endPoint = CGPoint(x: 1, y: 0.5)
-        band.anchorPoint = .zero
-        label.layer.mask = band
-        // The system drops layer animations while the app is in the background.
-        NotificationCenter.default.addObserver(self, selector: #selector(restartSweep),
-                                               name: UIApplication.willEnterForegroundNotification, object: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    func configure(text: String, font: UIFont, lines: Int) {
-        if label.text != text { label.text = text }
-        if label.font != font { label.font = font }
-        if label.numberOfLines != lines { label.numberOfLines = lines }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        label.frame = bounds
-        if bounds.size != sweptSize { startSweep() }
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window != nil { startSweep() }
-    }
-
-    @objc private func restartSweep() { startSweep() }
-
-    private func startSweep() {
-        let width = bounds.width
-        guard width > 0, window != nil else { return }
-        sweptSize = bounds.size
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        band.bounds = CGRect(x: 0, y: 0, width: max(width * 0.4, 30), height: bounds.height)
-        band.position = CGPoint(x: -width * 0.4, y: 0)
-        CATransaction.commit()
-        // motion: allow the sweep is the shimmer itself; Reduce Motion never mounts it (ShimmerText).
-        let sweep = CABasicAnimation(keyPath: "position.x")
-        sweep.fromValue = -width * 0.4
-        sweep.toValue = width
-        sweep.duration = 1.6
-        sweep.repeatCount = .infinity
-        sweep.isRemovedOnCompletion = false
-        // Every row's band at the same place: the phase from the clock.
-        sweep.timeOffset = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6)
-        band.add(sweep, forKey: "sweep")
     }
 }
 

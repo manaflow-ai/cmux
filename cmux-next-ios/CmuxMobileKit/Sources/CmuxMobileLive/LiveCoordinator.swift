@@ -560,6 +560,9 @@ public final class LiveCoordinator {
     private func restoreSnapshot() {
         guard let snapshot = snapshots.loadFirstScreen(accountID: userID) else { return }
         self.snapshot = snapshot
+        // A teammate's Mac the last run listed (its owner is another account, as `applyMacs`
+        // judges it) is one from the first frame, before the service answers again.
+        othersMacs = Set(snapshot.macs.filter { mac in mac.ownerUserID.map { $0 != userID } ?? false }.map(\.id))
         store.teams = [Team(id: snapshot.teamID, name: snapshot.teamName, macs: snapshot.macs)]
         store.activeTeamID = snapshot.teamID
         var workspaces: [Workspace] = []
@@ -808,9 +811,12 @@ public final class LiveCoordinator {
         }
     }
 
-    /// Macs registered by another member (a shared team): listed, never
-    /// dialed. Protocol v1 admits only the Mac owner's own phones.
-    @ObservationIgnored private var othersMacs: Set<String> = []
+    /// Macs registered by another member (a shared team): never dialed (protocol v1 admits only
+    /// the Mac owner's own phones), and left out of the Workspaces list (the store's
+    /// `teammateMacIDs`, which follows this set).
+    @ObservationIgnored private var othersMacs: Set<String> = [] {
+        didSet { if store.teammateMacIDs != othersMacs { store.teammateMacIDs = othersMacs } }
+    }
 
     /// A Mac its owner deleted (here or on another device): gone from every
     /// team with its cached workspaces and connection state. When the link

@@ -10,7 +10,6 @@ import Testing
         #expect(HomeListNote.stallAfter == .seconds(10))
         #expect(HomeListNote.connecting.spins)
         #expect(HomeListNote.loading.spins)
-        #expect(!HomeListNote.updating.spins)
         #expect(!HomeListNote.none.spins)
     }
 
@@ -25,9 +24,8 @@ import Testing
         #expect(HomeListNote.loading.stalled(macName: nil)?.message == "Can't reach your Mac right now. It reconnects on its own.")
     }
 
-    /// Kept rows ("Updating…") and a live list never turn into the empty state.
+    /// Rows on screen (kept or live) never turn into the empty state.
     @Test func notesThatDoNotSpinNeverStall() {
-        #expect(HomeListNote.updating.stalled(macName: "Studio") == nil)
         #expect(HomeListNote.none.stalled(macName: "Studio") == nil)
     }
 

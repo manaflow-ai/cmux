@@ -119,8 +119,10 @@ public struct SkeletonList: View {
     let rows: Int
     let leadingSquare: CGFloat?
     let delay: Duration
-    /// Says what loads ("Loading workspaces…"), above the rows and as their
-    /// spoken label; nil keeps the plain "Loading".
+    /// Says what loads ("Loading workspaces…"), as the rows' spoken label only;
+    /// nil keeps the plain "Loading". Never drawn: the rows are the one loading
+    /// indicator on screen (redundant-UI audit settings-19; the Mac's sidebar
+    /// shows its placeholder rows with no caption).
     let caption: LocalizedStringKey?
     @State private var isVisible = false
 
@@ -134,13 +136,6 @@ public struct SkeletonList: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let caption {
-                Text(caption)
-                    .font(theme.type.rowSubtitle)
-                    .foregroundStyle(theme.colors.label2)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
             ForEach(0..<rows, id: \.self) { _ in
                 HStack(spacing: 12) {
                     if let leadingSquare {

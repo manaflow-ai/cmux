@@ -361,6 +361,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
 
     public var isEmpty: Bool { needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && folds.isEmpty }
 
+    /// The "Your Macs are offline" header row over the list: every Mac asleep, with rows (their
+    /// folds) under it. An empty list says it once, in its empty state, never also in a header
+    /// above it (redundant-UI audit workspaces-01).
+    public var showsAsleepHeader: Bool { allAsleep && !isEmpty }
+
     /// Which list a matching, listed row goes in.
     private enum Place: Equatable {
         case needsYou, pinned, recent
@@ -562,7 +567,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
         return (run.firstID != workspace.id, run.lastID != workspace.id)
     }
 
-    /// "2 need you", for the navigation subtitle.
+    /// How many rows Needs You lists (online Macs with live lists only; `AppStore.attentionCount`
+    /// counts the tab badge by the same rule).
     public var needsYouCount: Int { needsYou.count }
 }
 
