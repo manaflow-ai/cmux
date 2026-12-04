@@ -210,6 +210,10 @@ MAC_HOLDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
 RFB_VIEWER = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                                            "scripts", "measure", "screen-stream-eval", "rfb-viewer.py"))
 MAC_HOLDS_PROFILES = ("stall", "wifi-away", "wifi-short", "wifi-long", "wifi-loss")
+# A root-owned copy of mac-holds.sh that a Mac's sudoers.d may let its login user run with `sudo -n` (a Mac whose
+# sudo asks for a password: the copy this script puts in ROOT/bin is the user's own file, so no rule may name it).
+# shape_run takes it when the shared Mac has it, else ROOT/bin's copy, as before.
+MAC_HOLDS_INSTALLED = "/usr/local/libexec/cmux/mac-holds.sh"
 MONO = time.CLOCK_MONOTONIC  # the clock cmux-rd's now_ns() reads (clock.rs)
 KEYSYM_A = 0x61
 CELLS = 20
@@ -3920,8 +3924,8 @@ class Orchestrator:
 
     def shape_run(self, verb):
         """mac-holds.sh VERB as root on the shared Mac. --shape-sudo is a prefix run there
-        (default `sudo -n`), or with `local:` a command run here with {host} filled in
-        (`local:fleet-sudo {host}`)."""
+        (default `sudo -n`) on MAC_HOLDS_INSTALLED when the Mac has it, else on ROOT/bin's copy;
+        or with `local:` a command run here with {host} filled in (`local:fleet-sudo {host}`)."""
         script = f"/bin/bash {self.root}/bin/mac-holds.sh {verb}"
         via = self.a.shape_sudo
         if via.startswith("local:"):
@@ -3931,7 +3935,9 @@ class Orchestrator:
                 raise RuntimeError(f"{' '.join(argv)[:120]}: exit {p.returncode}: "
                                    f"{p.stderr.strip()[-400:]}")
             return p.stdout
-        return self.host.run(f"{via} {script}", timeout=120)
+        installed = shlex.quote(MAC_HOLDS_INSTALLED)
+        return self.host.run(f"p={installed}; [ -x \"$p\" ] || p={shlex.quote(self.root + '/bin/mac-holds.sh')}; "
+                             f"{via} /bin/bash \"$p\" {verb}", timeout=120)
 
     def measure(self):
         clock0 = self.clock()
@@ -4079,6 +4085,11 @@ def cmd_run(args):
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed leg must not lose the others
             failed.append(name)
             print(f"leg {name} failed: {e!r}"[:600], file=sys.stderr, flush=True)
+            # The ledger keeps why, so a reader of --out alone (the stage table's NOW row) names the failed leg
+            # and its cause instead of only missing its table (a wifi-away leg whose `sudo -n` asked for a password).
+            if getattr(args, "out", None):
+                with open(args.out, "a") as out:
+                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": repr(e)[-400:]}) + "\n")
     budgets = [b for b in budgets if b]
     if budgets:  # every leg failed: no table, so the failure below is the last line
         print()
