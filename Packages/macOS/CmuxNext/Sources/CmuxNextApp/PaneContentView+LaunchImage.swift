@@ -58,7 +58,7 @@ extension PaneContentView {
         // The next frame says for itself whether its limit may take it; `showLaunchImage` clears
         // first, so a frame held over a painted page never inherits a relaunch's answer.
         launchImageMayClear = nil
-        if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared") }
+        if launchImageView != nil { DebugTimings.markLaunch("agent_pane.launch_image_cleared"); BenchSpans.mark("pane.picture.cleared") } // (e) in a frame strip
         if let launchImageView {
             launchImageView.removeFromSuperview()
             self.launchImageView = nil

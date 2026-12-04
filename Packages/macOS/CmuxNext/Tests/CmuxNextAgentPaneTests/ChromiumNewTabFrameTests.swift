@@ -116,5 +116,38 @@ struct ChromiumNewTabFrameTests {
         #expect(view.pageContent.frame == place, "the page is back in place in the turn it painted")
         #expect(!view.holdsPageAway)
     }
+
+    /// The New Tab picture under a cold page goes when the window shows the page (``AgentPaneView/clearPictureWhenShown(limit:_:)``):
+    /// after its first paint, back in place, and two frames of the page begun there. The page's paint report comes
+    /// before Chromium hands the window its frame: a picture cleared at the report showed an empty pane. No picture
+    /// goes while the page lies outside the window or before its second frame in place.
+    @Test func theNewTabPictureGoesOnlyAfterTwoFramesOfThePageInPlace() async throws {
+        let (view, hosting) = try await chromiumNewTabPage()
+        let page = try #require(hosting.made.last)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSView(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView = host
+        host.addSubview(view)
+        view.frame = host.bounds
+        view.layoutSubtreeIfNeeded()
+        view.holdChromiumPageUntilPainted()
+        view.layoutSubtreeIfNeeded()
+        // Each frame the page is asked for, and whether the page then lay where the window shows it.
+        var frames: [Bool] = [], cleared = false
+        page.answer = { [weak view] method, params in
+            if method == "Runtime.evaluate", (params["expression"] as? String)?.contains("requestAnimationFrame") == true { frames.append(view?.pageLiesInPlace == true) }
+            return nil
+        }
+        await withCheckedContinuation { (gone: CheckedContinuation<Void, Never>) in
+            _ = view.clearPictureWhenShown(limit: .seconds(30)) { cleared = true; gone.resume() }
+            #expect(!cleared, "the picture went before the page painted")
+            view.model.markPainted()
+            view.layoutSubtreeIfNeeded()
+        }
+        #expect(frames.filter { $0 }.count >= 2, "the picture went after \(frames.filter { $0 }.count) frames of the page in place (\(frames)), not two")
+        #expect(!frames.isEmpty && frames.allSatisfy { $0 }, "a frame counted for the picture was asked while the page lay out of place: \(frames)")
+    }
 }
 #endif
