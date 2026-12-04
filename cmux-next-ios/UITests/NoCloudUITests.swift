@@ -117,6 +117,9 @@ final class NoCloudUITests: XCTestCase {
                 .matching(NSPredicate(format: "label CONTAINS[c] %@", "Agent needs you \(look)")).firstMatch
             if banner.waitForExistence(timeout: 10) {
                 banner.tap()
+                // A stack of this app's notifications (the other look's is still there) opens on the
+                // first tap; the second opens the app.
+                if !app.wait(for: .runningForeground, timeout: 5), banner.waitForExistence(timeout: 3) { banner.tap() }
                 XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "\(look): the tap opens the app")
                 pause(3)
                 attach(app, "\(look)-after-cloud-notification")
@@ -156,7 +159,11 @@ final class NoCloudUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab,
-                                "-cmuxMobile.settings.appearance", look] + extra
+                                "-cmuxMobile.settings.appearance", look]
+        // Each unfinished feature off, as v1 ships: a launch argument is stored in the app's defaults,
+        // so an earlier suite's value would carry over.
+        app.launchArguments += ["screenSharing", "claudeTeams", "codexTeams", "chiefCalls", "webrtcTransport",
+                                "matchMacTheme", "longPressMenus"].flatMap { ["-devswitch.features.\($0)", "off"] } + extra
     }
 
     @MainActor private func launch(_ look: String, tab: String, extra: [String] = []) -> XCUIApplication {

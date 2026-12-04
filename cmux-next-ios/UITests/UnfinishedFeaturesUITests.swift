@@ -9,7 +9,7 @@ import XCTest
 /// - `features.screenSharing` on: the row, + › Screen Sharing, its sheet and Open as Tab work as
 ///   before; turned off by link while its tab shows, the tab goes and a Mac tab shows.
 ///
-/// Every launch names each switch: a launch argument is stored in the app's defaults
+/// Every launch names each unfinished feature's switch: a launch argument is stored in the app's defaults
 /// (`DevSwitches.prepareAtLaunch`), so an earlier test's value would carry over.
 final class UnfinishedFeaturesUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
@@ -83,7 +83,8 @@ final class UnfinishedFeaturesUITests: XCTestCase {
             attach(app, "shown-\(appearance)-4-tab")
 
             // Hidden while its tab shows: the tab goes and the workspace shows a Mac tab, not a blank page.
-            app.open(URL(string: "cmux-dev://switch?name=features.screenSharing&value=off")!)
+            // The system opens the link into the running app (`app.open` would relaunch it).
+            openInPlace(URL(string: "cmux-dev://switch?name=features.screenSharing&value=off")!)
             XCTAssertTrue(pill.waitForNonExistence(timeout: 15), "\(appearance): the tab goes when hidden\n\(app.debugDescription)")
             XCTAssertTrue(app.buttons["Page Menu"].firstMatch.waitForExistence(timeout: 10),
                           "\(appearance): a Mac tab shows instead\n\(app.debugDescription)")
@@ -118,12 +119,22 @@ final class UnfinishedFeaturesUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab,
                                 "-cmuxMobile.settings.appearance", appearance,
-                                "-devswitch.features.screenSharing", screenSharing,
-                                "-devswitch.features.claudeTeams", "off",
-                                "-devswitch.features.codexTeams", "off"] + extra
+                                "-devswitch.features.screenSharing", screenSharing]
+        app.launchArguments += Self.otherSwitches.flatMap { ["-devswitch.features.\($0)", "off"] } + extra
         app.launch()
         app.passFirstRunSetup()
         return app
+    }
+
+    /// Every other unfinished feature's switch, named off on each launch.
+    static let otherSwitches = ["claudeTeams", "codexTeams", "chiefCalls", "webrtcTransport", "matchMacTheme", "longPressMenus"]
+
+    /// Opens `url` the way another app would, into the running app. `XCUIApplication.open` ends the
+    /// running app and launches it again with the URL, so nothing on screen would be live any more.
+    @MainActor private func openInPlace(_ url: URL) {
+        XCUIDevice.shared.system.open(url)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"].firstMatch
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
     }
 
     @MainActor private func openWorkspaceGrid(_ app: XCUIApplication) {

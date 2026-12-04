@@ -19,7 +19,8 @@ final class ChiefCallScopeUITests: XCTestCase {
         app.launch()
         // The microphone prompt the call asks for: allow it so the scripted call runs.
         addUIInterruptionMonitor(withDescription: "Microphone") { alert in
-            let allow = alert.buttons["Allow"]
+            // The prompt nests its buttons: two elements answer to "Allow".
+            let allow = alert.buttons["Allow"].firstMatch
             guard allow.exists else { return false }
             allow.tap()
             return true
