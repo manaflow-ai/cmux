@@ -150,6 +150,51 @@ struct RemoteTmuxCredentialPromptAttachTests {
         #expect(connection.initialTopologyState == .failed)
     }
 
+    /// `stop()` publishes the sign-in verdict before it detaches, and it can run after the prompt was
+    /// read on stdout but before the stderr reader delivered the refusal ssh wrote first. The host
+    /// keeps a published verdict until a mirror connects, so a sign-in published here would make
+    /// later failures on the host report a login instead of the refusal.
+    @Test func aTeardownBeforeTheRefusalIsReadPublishesNoSignIn() {
+        let host = RemoteTmuxHost(destination: "user@host")
+        let view = RemoteTmuxViewConnection(host: host, ownerId: "test-owner")
+        var published = false
+        view.onAwaitingCredentials = { published = true }
+        let connection = RemoteTmuxControlConnection(host: host, sessionName: "work")
+        let stderr = Pipe()
+        defer { try? stderr.fileHandleForWriting.close() }
+        stderr.fileHandleForWriting.write(Data(
+            "mux_client_request_session: session request failed: Session open refused by peer\n".utf8))
+        connection.consumeStderr(from: Self.stderrReader(stderr))
+        view.connection = connection
+
+        // Nothing here yields the main actor, so the stderr reader cannot deliver the refusal
+        // before `stop()` runs.
+        connection.ingest(Data("Password: ".utf8))
+        #expect(connection.credentialPromptCheck != nil, "the decision is still waiting for stderr")
+        view.stop()
+
+        #expect(!published, "an undecided prompt published a sign-in for an attempt the master refused")
+    }
+
+    /// Once the stderr check decides a prompt is a real one, a teardown still publishes it.
+    @Test func aTeardownAfterAPlainPromptIsDecidedPublishesTheSignIn() async {
+        let host = RemoteTmuxHost(destination: "user@host")
+        let view = RemoteTmuxViewConnection(host: host, ownerId: "test-owner")
+        var published = false
+        view.onAwaitingCredentials = { published = true }
+        let connection = RemoteTmuxControlConnection(host: host, sessionName: "work")
+        let stderr = Pipe()
+        defer { try? stderr.fileHandleForWriting.close() }
+        connection.consumeStderr(from: Self.stderrReader(stderr))
+        view.connection = connection
+
+        connection.ingest(Data("Password: ".utf8))
+        await connection.credentialPromptCheck?.value
+        view.stop()
+
+        #expect(published)
+    }
+
     /// A refused first attach that then sits on a prompt must end, the way a refused first attach
     /// that exits already ends. Neither parked nor ended, it waited with a live process and nothing
     /// to move it on.
