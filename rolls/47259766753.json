@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47259766753",
+  "recorded_at": "2026-12-04T03:45:23Z",
+  "reason": "cmux-tui 3474069bfb46 changes the image's cmux-tui (pinned e62535e4879d)",
+  "dry_run": false,
+  "cmux_tui": "3474069bfb4634293dfe70c8f19cdb902af7a42f",
+  "fixes": [
+    {
+      "sha": "a4211066c1fd88f88a0019ba693552339fe15a7c",
+      "mergedAt": "2026-12-03T19:03:59-08:00",
+      "subject": "Merge origin/feat-cmux-next (96d383aff6b2) into feat-cmux-next"
+    },
+    {
+      "sha": "6ebe0b8aae64799111f1163d5abd91a4256047d6",
+      "mergedAt": "2026-12-03T18:32:59-08:00",
+      "subject": "ci: spec inventory changes and api-compat green on feat-cmux-next (base red) (#72658)"
+    },
+    {
+      "sha": "c15f4e3825654df138b99c4daa5a7b420ed224f5",
+      "mergedAt": "2026-12-03T18:30:24-08:00",
+      "subject": "Cloud prewarm: start the machine on any sign of intent, whatever status the app saw; log why it skips (#73997)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T03:45:23Z",
+    "snapshot_id": "sh-974ff0b07a2045418e84d4728a0949a1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47259766753): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fca5bff3655cb866f0f5705c34797cd1377633a4",
+    "image": "cloud-native-auto-3474069b-47259766753-1",
+    "revision": "ci-47259766753-1",
+    "at": "2026-12-04T03:45:23Z"
+  },
+  "rolled_back": false
+}
