@@ -30,6 +30,7 @@ const { values: a, positionals } = parseArgs({
     public: { type: "string" },
     "model-token-file": { type: "string" },
     ttl: { type: "string", default: "3600" },
+    logs: { type: "string" },
     sweep: { type: "string" },
   },
 });
@@ -65,7 +66,8 @@ const tunnels: Tunnel[] = [];
 let pub = a.public;
 if (!pub) {
   if (!a.tunnel) throw new Error("give --public PORT=https://origin,PORT=https://origin or --tunnel <cloudflared binary>");
-  for (let i = 0; i < 2; i++) tunnels.push(await openTunnel(a.tunnel, 21_000 + Math.floor(Math.random() * 20_000)));
+  const say = (line: string) => console.log(`      [${new Date().toISOString().slice(11, 19)}] ${line}`);
+  for (let i = 0; i < 2; i++) tunnels.push(await openTunnel(a.tunnel, 21_000 + Math.floor(Math.random() * 20_000), say));
   pub = tunnels.map((t) => `${t.port}=${t.origin}`).join(",");
   // Nothing listens yet, so the tunnel answers 502: that is the name resolving, which is all this waits for.
   for (const t of tunnels) for (let i = 0; i < 60 && !(await fetch(t.origin).then(() => true, () => false)); i++) await Bun.sleep(500);
@@ -81,7 +83,10 @@ Object.assign(env, {
   CLOUD_TS_SMOKE_PUBLIC: pub,
   CLOUD_TS_SMOKE_SLUG_PREFIX: prefix,
   CLOUD_TS_SMOKE_SWEEP: `bun ${resolve(import.meta.dir, "real-vm.ts")} --sweep`,
+  // Each control plane's output (machine links up and down, failed creates), for a look after a failure.
+  CLOUD_TS_SMOKE_LOGS: a.logs ?? `/tmp/cloud-ts-real-vm-${run}`,
 });
+console.log(`run ${run}: control plane logs in ${env.CLOUD_TS_SMOKE_LOGS}`);
 if (a["model-token-file"]) env.CLOUD_TS_ANTHROPIC_AUTH_TOKEN = readFileSync(a["model-token-file"], "utf8").trim();
 
 let code = 1;
@@ -91,6 +96,7 @@ try {
   code = await p.exited;
 } finally {
   for (const t of tunnels) t.stop();
+  for (const t of tunnels) console.log(`tunnel ${t.origin}: ${t.drops.length} edge connection drop(s)${t.drops.length ? ` at ${t.drops.map((d) => new Date(d).toISOString().slice(11, 19)).join(", ")}` : ""}`);
   const left = await sweep(prefix).catch((e) => ({ error: (e as Error).message }));
   console.log(`\nprovider resources under ${prefix} after the run: ${JSON.stringify(left)}`);
 }

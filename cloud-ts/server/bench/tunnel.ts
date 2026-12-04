@@ -11,15 +11,23 @@ export type Tunnel = {
    * a harness then retries with a backoff. A bench run that overlaps one measured the tunnel.
    */
   drops: number[];
+  /** Resolves when the cloudflared process exits (it was stopped, or it died). */
+  exited: Promise<number>;
   stop(): void;
 };
 
+/**
+ * The edge protocol. Default http2 (TCP): on this computer, under a load average above 100,
+ * the default QUIC connection was the one that kept dropping. CLOUD_TS_TUNNEL_PROTOCOL overrides.
+ */
+const protocol = () => process.env.CLOUD_TS_TUNNEL_PROTOCOL || "http2";
+
 /** Starts `bin tunnel --url http://127.0.0.1:<port>` and waits for the public origin it prints. */
-export async function openTunnel(bin: string, port: number): Promise<Tunnel> {
+export async function openTunnel(bin: string, port: number, log?: (line: string) => void): Promise<Tunnel> {
   // The quick-tunnel service rate-limits: try a few times.
   for (let attempt = 0; attempt < 8; attempt++) {
     if (attempt) await Bun.sleep(20_000);
-    const proc = Bun.spawn([bin, "tunnel", "--no-autoupdate", ...(process.env.CLOUD_TS_TUNNEL_PROTOCOL ? ["--protocol", process.env.CLOUD_TS_TUNNEL_PROTOCOL] : []), "--url", `http://127.0.0.1:${port}`], { stdout: "ignore", stderr: "pipe" });
+    const proc = Bun.spawn([bin, "tunnel", "--no-autoupdate", "--protocol", protocol(), "--url", `http://127.0.0.1:${port}`], { stdout: "ignore", stderr: "pipe" });
     const r = (proc.stderr as ReadableStream<Uint8Array>).getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -31,8 +39,10 @@ export async function openTunnel(bin: string, port: number): Promise<Tunnel> {
         const { value, done } = await r.read();
         if (done) return void (over = true);
         if (host) {
+          const text = dec.decode(value);
           // Trouble with the edge connection, not with a request to the server behind the tunnel.
-          if (/Serve tunnel error|Connection terminated|Failed to dial|Register tunnel error|no recent network activity|Lost connection/.test(dec.decode(value))) drops.push(Date.now());
+          if (/Serve tunnel error|Connection terminated|Failed to dial|Register tunnel error|no recent network activity|Lost connection/.test(text)) drops.push(Date.now());
+          if (log) for (const line of text.split("\n")) if (/ (ERR|WRN) |Registered tunnel connection|Unregistered/.test(line)) log(`tunnel ${port}: ${line.trim()}`);
           continue;
         }
         buf += dec.decode(value);
@@ -41,7 +51,7 @@ export async function openTunnel(bin: string, port: number): Promise<Tunnel> {
       }
     })();
     for (let i = 0; !host && !over && i < 300; i++) await Bun.sleep(100);
-    if (host) return { origin: `https://${host}`, port, drops, stop: () => proc.kill() };
+    if (host) return { origin: `https://${host}`, port, drops, exited: proc.exited, stop: () => proc.kill() };
     proc.kill();
   }
   throw new Error("the tunnel printed no URL");
