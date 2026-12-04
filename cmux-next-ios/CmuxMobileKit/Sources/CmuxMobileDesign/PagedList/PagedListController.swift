@@ -1653,9 +1653,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let bottom = bottomEdgeY
         let starts = sectionStarts()
         var found: (CellID, Int, CGFloat)?
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted().reversed() {
-            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                  attributes.frame.minY < bottom - 0.5,
+        for attributes in rowsInView().reversed() {
+            let indexPath = attributes.indexPath
+            guard attributes.frame.minY < bottom - 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
             if let first = found {
                 return (first.0, id, flat(indexPath, starts) - first.1, true, first.2)
@@ -1663,6 +1663,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             found = (id, flat(indexPath, starts), windowY(attributes, bottom: true))
         }
         return found.map { ($0.0, nil, nil, true, $0.2) }
+    }
+
+    /// The cells' layout attributes in view, in index order: one rect query of the layout per pass.
+    /// Asking the layout for each visible item on its own, as every layout pass notes the row being
+    /// read, held the main thread (stress run 47383419372 attempt 2, up-medium-sections: 185 of 501
+    /// main-thread samples in that per-item query during layout, and the UI test's query timed out).
+    private func rowsInView() -> [UICollectionViewLayoutAttributes] {
+        (collectionView.collectionViewLayout.layoutAttributesForElements(in: collectionView.bounds) ?? [])
+            .filter { $0.representedElementCategory == .cell }
+            .sorted { $0.indexPath < $1.indexPath }
     }
 
     /// The row being read: the first row whose top is in view. A row cut by the top edge counts as
@@ -1677,9 +1687,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let starts = sectionStarts()
         var cut: (CellID, Int, CGFloat)?
         var found: (CellID, Int, CGFloat)?
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                  attributes.frame.maxY > top + 0.5,
+        for attributes in rowsInView() {
+            let indexPath = attributes.indexPath
+            guard attributes.frame.maxY > top + 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
             if found == nil, attributes.frame.minY < top - 0.5 {
                 if cut == nil { cut = (id, flat(indexPath, starts), windowY(attributes)) }
