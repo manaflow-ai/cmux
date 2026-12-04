@@ -858,6 +858,56 @@ test("Claude, no paste: one click opens the automatic page on the machine, the a
   expect(intents).toEqual([]);
 });
 
+const CODEX_AUTO = `https://auth.openai.com/oauth/authorize?client_id=app_x&redirect_uri=${encodeURIComponent("http://localhost:1455/auth/callback")}&state=s`;
+const codexStart = () => ({
+  loginId: "login-c",
+  url: CODEX_AUTO,
+  autoUrl: CODEX_AUTO,
+  callbackPort: 1455,
+  needsCode: false,
+});
+const codexRoute = { name: "Codex", harness: "codex", hostKind: "cloud" as const };
+
+test("Codex signs in with ChatGPT on the machine: the approve finishes it, with no code to paste", async () => {
+  let approve!: (value: unknown) => void;
+  const opened: string[] = [];
+  const onMachine: string[] = [];
+  const { client, calls } = mockClient({
+    start: codexStart,
+    finish: () => new Promise((resolve) => (approve = resolve)),
+  });
+  const { signIn } = signInFor(client, { harness: "codex", opened, onMachine, machine: true });
+  await render({ route: codexRoute, cloudSignIn: signIn });
+  await act(async () => button("Sign in to Codex")!.click());
+  await flush();
+  await flush();
+  expect(onMachine).toEqual([CODEX_AUTO]);
+  expect(opened).toEqual([]);
+  expect(host.textContent).toContain("Approve on the sign-in page; it finishes on its own.");
+  expect(button("Paste a code instead")).toBeUndefined();
+  expect(host.querySelector(".signin-code")).toBeNull();
+  expect(calls).toContainEqual(["finish", "login-c", "chat-1", undefined]);
+  await act(async () => approve({ signedIn: true, restarted: true }));
+  await flush();
+  expect(host.textContent).toContain("Signed in.");
+});
+
+test("Codex: a host that cannot open the machine-bound tab fails the sign-in instead of offering a paste", async () => {
+  const opened: string[] = [];
+  const onMachine: string[] = [];
+  const { client, calls } = mockClient({ start: codexStart });
+  const { signIn } = signInFor(client, { harness: "codex", opened, onMachine, machine: false });
+  await render({ route: codexRoute, cloudSignIn: signIn });
+  await act(async () => button("Sign in to Codex")!.click());
+  await flush();
+  await flush();
+  expect(opened).toEqual([]);
+  expect(host.querySelector(".signin-paste-field")).toBeNull();
+  expect(calls).toContainEqual(["cancel", "login-c", "chat-1"]);
+  expect(calls.filter((call) => call[0] === "finish")).toEqual([]);
+  expect(host.querySelector(".cv-turn-signin__error")).not.toBeNull();
+});
+
 test("Claude, no paste: a host that cannot open the machine-bound tab opens the code page", async () => {
   const opened: string[] = [];
   const onMachine: string[] = [];
