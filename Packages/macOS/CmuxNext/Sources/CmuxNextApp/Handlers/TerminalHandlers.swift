@@ -168,10 +168,8 @@ enum TerminalHandlers {
 extension TerminalHandlers {
     static func bindComments(into registry: ActionRegistry, context ctx: AppActionContext) {
         let id: ActionID = "terminal.sendSelectionToChat"
-        guard var action = registry.action(for: id), let draft = action.effect else { return }
-        let commentsEnabled = { ctx.services.settings?.snapshot.commentThreads == true }
+        guard var action = registry.action(for: id), let draft = action.effect else { return }; let commentsEnabled = { ctx.services.settings?.snapshot.commentThreads == true }
         let threads = TerminalCommentThreads(terminal: { ctx.services.cache.existingTerminal($0)?.session }, refuse: { ctx.refuse($0) })
-        // Decorate the earlier draft binding; rebinding would replace it and count a duplicate at launch.
         action.effect = { invocation in
             guard commentsEnabled() else { return draft(invocation) }
             guard invocation.isPersonsOwnRun else { return .refused(TerminalCommentStrings.gesture) }
@@ -188,8 +186,7 @@ extension TerminalHandlers {
                     threads.send(commented.comment, quote: quote, rows: rows, to: target, anchor: anchor, failed: { ctx.refuse($0) })
                 }
             return .done
-        }
-        registry.register(action)
+        }; registry.register(action)
         ActionTargetVisibility.gate(id, in: registry, reason: { commentsEnabled() ? commentTarget($0, ctx).refusal : nil })
         ActionTargetTitles.set(id, in: registry) { _ in commentsEnabled() ? TerminalCommentStrings.menuTitle : nil }
     }
