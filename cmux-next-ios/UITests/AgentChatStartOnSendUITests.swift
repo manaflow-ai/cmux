@@ -14,13 +14,14 @@ final class AgentChatStartOnSendUITests: XCTestCase {
     @MainActor
     func testFirstMessageStartsTheChatFromThePhoneAndItsApprovalIsAnswered() {
         for dark in [false, true] {
-            let app = launch("bound", dark: dark)
+            // A long start, so "Starting Claude…" is on screen long enough to be read and pictured.
+            let app = launch("bound", dark: dark, pause: "6")
             let mode = dark ? "dark" : "light"
             attach(app, "unbound-\(mode)")
             send("Fix the failing build", in: app)
             // At once: the person's message and the start's words, before the Mac answered.
             XCTAssertTrue(app.staticTexts["Fix the failing build"].waitForExistence(timeout: 3), "the message shows at once\n\(app.debugDescription)")
-            XCTAssertTrue(text(app, "Starting Claude").waitForExistence(timeout: 3), "the turn says it is starting\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "Starting Claude").waitForExistence(timeout: 4), "the turn says it is starting\n\(app.debugDescription)")
             attach(app, "starting-\(mode)")
             // The chat runs on the started session: the agent streams, then asks.
             let allow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch
@@ -60,9 +61,7 @@ final class AgentChatStartOnSendUITests: XCTestCase {
             let mode = dark ? "dark" : "light"
             send("Look around", in: app)
             XCTAssertTrue(text(app, "can’t start in /Users").waitForExistence(timeout: 20), "the Mac's words show\n\(app.debugDescription)")
-            let field = app.textViews["chat.composer.field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 10))
-            XCTAssertEqual(field.value as? String, "Look around", "the draft came back\n\(app.debugDescription)")
+            XCTAssertEqual(composerText(app), "Look around", "the draft came back\n\(app.debugDescription)")
             attach(app, "above-home-\(mode)")
             app.terminate()
         }
@@ -76,9 +75,8 @@ final class AgentChatStartOnSendUITests: XCTestCase {
             send("Ship it", in: app)
             XCTAssertTrue(text(app, "isn’t installed").waitForExistence(timeout: 20)
                           || text(app, "isn't installed").waitForExistence(timeout: 1), "the Mac's reason shows\n\(app.debugDescription)")
-            let field = app.textViews["chat.composer.field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer is there")
-            XCTAssertEqual(field.value as? String, "Ship it", "the draft came back\n\(app.debugDescription)")
+            XCTAssertEqual(composerText(app), "Ship it", "the draft came back\n\(app.debugDescription)")
+            XCTAssertFalse(app.buttons["Retry"].exists, "no failed turn: the message never ran\n\(app.debugDescription)")
             attach(app, "error-\(mode)")
             app.terminate()
         }
@@ -142,6 +140,18 @@ final class AgentChatStartOnSendUITests: XCTestCase {
         }
         field.typeText(message)
         app.buttons["Send"].firstMatch.tap()
+    }
+
+    /// The composer's text, opening the composer when the chat shows it collapsed.
+    @MainActor
+    private func composerText(_ app: XCUIApplication) -> String? {
+        let field = app.textViews["chat.composer.field"]
+        if !field.waitForExistence(timeout: 5) {
+            let collapsed = app.buttons["agentChat.composer.collapsed"]
+            if collapsed.exists { collapsed.tap() }
+        }
+        guard field.waitForExistence(timeout: 10) else { return nil }
+        return field.value as? String
     }
 
     @MainActor

@@ -132,6 +132,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// message in): the turn `turnId` shows `label` ("Starting Claude…", "Waiting for <Mac>…")
     /// in place of "Working" until the session runs it; nil clears it.
     case startState(turnId: String, label: String?)
+    /// The phone's start of the chat ended without a session: its opening turn `turnId` and the
+    /// queued `promptIDs` leave the transcript, never having run, so the ``promptNotSent`` that
+    /// follow give each draft back to the composer.
+    case startWithdrawn(turnId: String, promptIDs: [String])
     /// A prompt that never reached the agent (an attachment upload failed, the
     /// link was down): the composer gets the draft back with the reason.
     /// `promptID` is the prompt's acpmux id: sent again with it, the Mac runs it at most once.
