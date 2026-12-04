@@ -78,10 +78,10 @@ public actor MobileHostSupervisor {
     private var processUser: String?
     private let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
-    private var process: MobileHostProcess?
+    private(set) var process: MobileHostProcess?
     private struct ExposureWaiter {
         var sessionID: String
         var allowed: Bool
@@ -90,9 +90,7 @@ public actor MobileHostSupervisor {
     private var nextExposureRequest: UInt64 = 0
     private var exposureWaiters: [UInt64: ExposureWaiter] = [:]
     private var exposureTimeouts: [UInt64: DemandTimer] = [:]
-    /// Callers of ``signOff(within:)`` waiting for hostd's `signed_out_sent`, and their one deadline.
-    private var signOffWaiters: [CheckedContinuation<Bool, Never>] = []
-    private var signOffTimer: DemandTimer?
+    var signOffWaiters: [CheckedContinuation<Bool, Never>] = [], signOffTimer: DemandTimer? // signOff(within:)
     /// Bumped by every start and stop; an older call that resumes late drops out.
     private var generation: UInt64 = 0
 
@@ -102,26 +100,7 @@ public actor MobileHostSupervisor {
     /// hostd's exit status after the service refused this Mac's device id (`host.rs` `EXIT_NOT_OWNED`).
     static let exitDeviceIDTaken: Int32 = 79
     static let deviceIDTakenReason = "device-id-taken"
-    /// hostd's exit status after the app said its account was signed out (`host.rs` `EXIT_SIGNED_OUT`).
-    static let exitSignedOut: Int32 = 80
-    static let signedOutReason = "signed-out"
 
-    /// A run up this long (seconds) resets the backoff.
-    static let healthyRun: TimeInterval = 60
-    /// A run online this long (seconds) resets the backoff: it reached the
-    /// service and served, so its end is not a crash loop.
-    static let healthyOnline: TimeInterval = 5
-
-    /// Whether a run that started at `started`, came online at `online` (nil:
-    /// never) and ended at `ended` starts the next restart from the first delay.
-    /// Only a minute-long run counted before, so a hostd killed every 13-45 s
-    /// (a crash, a kill, an update) came back after 7, 16, 32 and 61 s, and
-    /// phones waited that long for the Mac (termqa round 4).
-    static func resetsBackoff(started: Date, online: Date?, ended: Date) -> Bool {
-        if ended.timeIntervalSince(started) >= healthyRun { return true }
-        guard let online else { return false }
-        return ended.timeIntervalSince(online) >= healthyOnline
-    }
     /// When the current run came online (nil until then).
     private var onlineSince: Date?
 
@@ -171,39 +150,6 @@ public actor MobileHostSupervisor {
         task?.cancel()
         process?.stop()
         await task?.value
-    }
-
-    /// The account ended on its own (revoked or expired, not the person's sign-out): hostd says `signed_out`
-    /// on its signaling socket, so phones show this Mac signed out instead of "Last seen" (PROTOCOL.md
-    /// "Signed-out Mac"), and exits. Waits at most `within` for hostd's answer; the caller stops it after.
-    /// - Returns: Whether the frame reached the service (false: no hostd, no socket, or no answer in time).
-    @discardableResult
-    public func signOff(within: Duration = .seconds(3)) async -> Bool {
-        guard let process else { return false }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            signOffWaiters.append(continuation)
-            guard process.send(MobileHostLaunch.signedOutLine) else {
-                resolveSignOff(sent: false)
-                return
-            }
-            guard signOffTimer == nil else { return }
-            let timer = DemandTimer(owner: "MobileHostSupervisor.signOff")
-            signOffTimer = timer
-            timer.schedule(after: within) { [weak self] in
-                await self?.resolveSignOff(sent: false)
-            }
-        }
-    }
-
-    private func resolveSignOff(sent: Bool) {
-        signOffTimer?.cancel()
-        signOffTimer = nil
-        let waiters = signOffWaiters
-        signOffWaiters.removeAll()
-        if !waiters.isEmpty {
-            logger.notice("cmux-mobile-host signed off (signed_out sent=\(sent, privacy: .public))")
-        }
-        waiters.forEach { $0.resume(returning: sent) }
     }
 
     /// Refresh signaling and live endpoints after wake, without restarting hostd or its links.
@@ -390,14 +336,7 @@ public actor MobileHostSupervisor {
                 }
                 return
             }
-            // The app's account was signed out: hostd said so and stays stopped until an account is
-            // signed in (the iPhone host starts a new run then).
-            if reason == Self.signedOutReason {
-                logger.notice("the account was signed out; cmux-mobile-host stays stopped")
-                resolveSignOff(sent: false)
-                publish { $0.reset(to: .off) }
-                return
-            }
+            if reason == Self.signedOutReason { return signedOffAndStopped() } // stays off until an account signs in
             if Self.resetsBackoff(started: started, online: onlineSince, ended: now()) { backoff.reset() }
             logger.notice("cmux-mobile-host ended (\(reason, privacy: .public)); restarting after backoff")
             publish { $0.reset(to: .waiting(reason)) }
@@ -589,7 +528,7 @@ public actor MobileHostSupervisor {
         child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
     }
 
-    private func publish(_ change: (inout MobileHostState) -> Void) {
+    func publish(_ change: (inout MobileHostState) -> Void) {
         var next = state
         change(&next)
         guard next != state else { return }

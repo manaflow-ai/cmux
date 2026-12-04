@@ -26,10 +26,6 @@ public enum CloudStrings {
     public static var newWorkspaceNoWindow: String { String(localized: "cloud.newWorkspace.noWindow", defaultValue: "New workspaces start in Cloud from an open window, where the new machine's progress shows.", table: "Cloud", bundle: .localizedModule) }
     /// Under a signed-out Cloud action in the command palette and context menus: running it signs in first, then the action runs.
     nonisolated public static var signInToContinue: String { String(localized: "cloud.signIn.toContinue", defaultValue: "Sign in to use Cloud machines: choose it to sign in, then it runs.", table: "Cloud", bundle: .localizedModule) }
-    /// The toast when the account's session ended on its own (revoked or expired), not by a sign-out (I29).
-    public static var signedOut: String { String(localized: "cloud.signedOut.message", defaultValue: "cmux is signed out. Sign in to use Cloud and your iPhone.", table: "Cloud", bundle: .localizedModule) }
-    /// The signed-out toast's button: starts sign-in.
-    public static var signedOutSignIn: String { String(localized: "cloud.signedOut.signIn", defaultValue: "Sign In", table: "Cloud", bundle: .localizedModule) }
     public static var noMachine: String { String(localized: "cloud.failed.noMachine", defaultValue: "No Cloud machine is selected. Right-click a machine or pass --target machine:<id>; `cmux cloud list-machines` lists ids.", table: "Cloud", bundle: .localizedModule) }
     /// Why a Cloud machine needs an update, for its sidebar header and the
     /// Cloud diagnostics: the build it runs and what an update turns on.
