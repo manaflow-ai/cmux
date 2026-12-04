@@ -26,7 +26,7 @@ Moves the chat SESSION (with none, the chat this runs in) to where it should run
 From an agent's shell only its own chat moves: off the Mac while the AutoCloud setting is on,
 and back to local, also from the Cloud machine it runs on (it arrives as auto; local again there
 keeps it on the Mac only). Any other move is asked of the person in cmux: the answer is
-"asked; approve in cmux (ask ID)", and with --wait the move's own answer once they chose.
+\"asked; approve in cmux (ask ID)\", and with --wait the move's own answer once they chose.
 
 With AutoCloud on, a move to cloud or auto with no Cloud machine yet has one first, as
 `cmux setup cloud-machine` does: the person allows it in cmux (it costs money while it runs).
@@ -175,7 +175,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
     match result {
         // An ask says one line a person reads: where to approve it.
-        Ok(value) if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) => {
+        Ok(value)
+            if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) =>
+        {
             println!("{}", value["message"].as_str().unwrap_or("asked; approve in cmux"));
             Some(0)
         }
