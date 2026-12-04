@@ -134,24 +134,45 @@ pub fn temporary_link(link: &str, pid: i32) -> String {
 }
 
 /// Whether no running app holds the Chief home's links (`ChiefAppLinks`): the
-/// control link is missing, is not a link, or no app answers through it (a
-/// dangling link, a socket nothing listens on). An app then takes the links
-/// at launch and on activation, not only once Home opens: NIGHTLY's relaunch
-/// on 2026-12-03 22:25 left the Chief's agents with no app for two hours,
-/// because the quitting instance removed the links of the path both share and
-/// the new one waited for Home to open before it published them again.
+/// control link is missing, is not a link, or nothing listens behind it (a
+/// dangling link, a refused connect), or the daemon link dangles (its daemon is
+/// gone). A missing daemon link alone is no sign: an app without a daemon yet
+/// publishes none. Any other connect error (a permission, a full backlog) counts
+/// as held, so a probe never takes a live app's links. An app calls this at
+/// launch and on activation, before Home opens (the Swift caller lands after
+/// the FFI re-pin): NIGHTLY's relaunch on 2026-12-03 22:25 left the Chief's
+/// agents with no app for two hours, because the quitting instance removed the
+/// links and the new one published them only once Home opened. Two apps that
+/// probe at once may both take the links; the last one wins, as with any
+/// publish.
 pub fn links_unclaimed(root: &str) -> bool {
-    let link = links(root).control_link;
-    let is_link = std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink());
-    if !is_link {
+    let links = links(root);
+    let is_link = |path: &str| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    };
+    if !is_link(&links.control_link) {
+        return true;
+    }
+    if is_link(&links.daemon_link) && !std::path::Path::new(&links.daemon_link).exists() {
         return true;
     }
     #[cfg(unix)]
     {
-        std::os::unix::net::UnixStream::connect(&link).is_err()
+        use std::os::unix::fs::FileTypeExt as _;
+        // The link's target is no socket (a stray file): nothing can answer.
+        if std::fs::metadata(&links.control_link).is_ok_and(|meta| !meta.file_type().is_socket()) {
+            return true;
+        }
+        match std::os::unix::net::UnixStream::connect(&links.control_link) {
+            Ok(_) => false,
+            Err(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ),
+        }
     }
     #[cfg(not(unix))]
     {
-        !std::path::Path::new(&link).exists()
+        !std::path::Path::new(&links.control_link).exists()
     }
 }
