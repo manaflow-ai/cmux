@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import CmuxMobileDesign
+import CmuxMobileListKit
 
 /// The frame-shift measure's account (verify/paged-list.md, "Frame shift"). Fleet steps
 /// 506b47639ef1, 5b62e90dbe89, 7c392c159b35 and 3a7933b8d828 each failed on one frame: a cell above
@@ -8,12 +8,12 @@ import Testing
 /// moved the offset by the same amount to keep the reader still (the row did not move on screen),
 /// and the measure took that move for the person's drag: `trail=m+86.3,d-20.0 moved=0.0
 /// explained=-20.0`, a 20 pt shift no one saw.
-struct PagedListShiftLedgerTests {
+struct ListAnchorLedgerTests {
     /// The probe's shift for an interval: how far the row moved on screen plus what the scroll explains.
-    private func shift(_ ledger: PagedListShiftLedger, moved: CGFloat) -> CGFloat { moved + ledger.explained }
+    private func shift(_ ledger: ListAnchorLedger, moved: CGFloat) -> CGFloat { moved + ledger.explained }
 
     @Test func uikitsCorrectionForARowAboveTheReaderIsNotTheScroll() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         // Row 12, above the reader, sized 20 pt shorter than the layout had it.
         ledger.sized(item: 12, by: -20, aboveReader: true)
         // UIKit's own offset set, outside a layout pass, while the person drags: it pays that.
@@ -25,7 +25,7 @@ struct PagedListShiftLedgerTests {
     }
 
     @Test func aRowBelowTheReaderTopOwesNoCorrection() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         // A row that starts below the reader's top grows: the rows below it move, the reader's does not.
         ledger.sized(item: 30, by: 20, aboveReader: false)
         let paid = ledger.pays(20)
@@ -34,7 +34,7 @@ struct PagedListShiftLedgerTests {
     }
 
     @Test func aSizingTheLayoutAlsoCorrectsIsOwedOnce() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         // The same row's size reaches the layout too (`invalidationContext(forPreferredLayoutAttributes:)`),
         // which asks for the same correction: one move pays it, a second is the person's.
         ledger.sized(item: 12, by: 20, aboveReader: true)
@@ -46,7 +46,7 @@ struct PagedListShiftLedgerTests {
     }
 
     @Test func theFingersStepStillCounts() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         // A drag with no sizing in between explains its move: a row that moved with it did not shift.
         let paid = ledger.pays(8)
         #expect(!paid)
@@ -59,7 +59,7 @@ struct PagedListShiftLedgerTests {
     /// from before that move, so it corrected the same 118 pt again: the reader jumped 118 pt
     /// (`trail=m+118.0,p+118.0,c+118.0 moved=-118.0`).
     @Test func aPassAfterUIKitsCorrectionHoldsTheReaderOnce() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         ledger.sized(item: 4, by: 118, aboveReader: true)
         let paid = ledger.pays(118)
         #expect(paid)
@@ -79,7 +79,7 @@ struct PagedListShiftLedgerTests {
     }
 
     @Test func aSampleStartsTheNextIntervalEmpty() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         ledger.sized(item: 3, by: 20, aboveReader: true)
         ledger.explain(5)
         ledger.reset()
@@ -91,7 +91,7 @@ struct PagedListShiftLedgerTests {
     /// layer's layout), is settled: the person's next step is theirs, not taken as UIKit paying it
     /// (review r3 of #45778, finding L8).
     @Test func aCorrectionPaidInsideTheLayersLayoutLeavesTheNextStepToThePerson() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         ledger.corrected(22, item: 10)
         ledger.settle(22)
         #expect(ledger.pending == 0)
@@ -102,7 +102,7 @@ struct PagedListShiftLedgerTests {
     }
 
     @Test func settlingNeverGoesPastWhatIsPendingOrTheOtherWay() {
-        var ledger = PagedListShiftLedger()
+        var ledger = ListAnchorLedger()
         ledger.corrected(22, item: 10)
         ledger.settle(-22)
         #expect(ledger.pending == 22)
@@ -110,5 +110,26 @@ struct PagedListShiftLedgerTests {
         #expect(ledger.pending == 12)
         ledger.settle(40)
         #expect(ledger.pending == 0)
+    }
+
+    // Which row anchors (moved from PagedListAnchorPickTests).
+
+    @Test func theRestoreTriesTheRowBeingReadFirstThenTheRowsAfterItThenThoseBefore() {
+        #expect(ListAnchorLedger.candidates(count: 4, reading: 1, straddles: true) == [1, 2, 3, 0])
+        #expect(ListAnchorLedger.candidates(count: 4, reading: 0, straddles: true) == [0, 1, 2, 3])
+        #expect(ListAnchorLedger.candidates(count: 4, reading: 2, straddles: false) == [2, 3, 1, 0])
+        // Without a row being read: every row, less a cut first row.
+        #expect(ListAnchorLedger.candidates(count: 4, reading: nil, straddles: true) == [1, 2, 3])
+        #expect(ListAnchorLedger.candidates(count: 4, reading: nil, straddles: false) == [0, 1, 2, 3])
+        #expect(ListAnchorLedger.candidates(count: 1, reading: nil, straddles: true) == [0])
+        #expect(ListAnchorLedger.candidates(count: 4, reading: 7, straddles: false) == [0, 1, 2, 3])
+        #expect(ListAnchorLedger.candidates(count: 0, reading: nil, straddles: false).isEmpty)
+    }
+
+    @Test func aRowKeepsItsPlaceWhenItsGapKeepsItsSignAndChangesLittle() {
+        #expect(ListAnchorLedger.keptItsPlace(oldGap: 1, newGap: 3))
+        #expect(ListAnchorLedger.keptItsPlace(oldGap: -4, newGap: -8))
+        #expect(!ListAnchorLedger.keptItsPlace(oldGap: 1, newGap: -1))
+        #expect(!ListAnchorLedger.keptItsPlace(oldGap: 2, newGap: 40))
     }
 }
