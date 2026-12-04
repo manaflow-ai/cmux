@@ -79,7 +79,7 @@ final class ChipTabMenuUITests: XCTestCase {
         }
 
         // The web page's own search field (bottom) still opens the address editor.
-        if select(app, "t-strip-docs") {
+        if select(app, "t-strip-docs", a) {
             let search = app.descendants(matching: .any)["browser.bottomSearch"].firstMatch
             XCTAssertTrue(search.waitForExistence(timeout: 5), "\(a): the web page's bottom search field\n\(app.debugDescription)")
             if search.exists {
