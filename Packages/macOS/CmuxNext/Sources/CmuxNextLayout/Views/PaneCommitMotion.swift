@@ -271,16 +271,17 @@ final class PaneCommitMotion {
         CATransaction.setDisableActions(true)
         dropLastFrame() // a second act in an unzoom's time: no old picture shows over a new layout
         keepUnder(leaving)
-        // The panes under the one pane that moves over them: a zoom's covered panes, an unzoom's others, a close's
-        // panes taken out when one neighbour takes their room. Several moving panes have no one hole: those show as before.
-        // Cut before the moves: a pane that an act before cut and that moves now loses that cut first, so its clip's
-        // rounded mask (`PaneCommitMotion+ClipMask`) can go on.
+        // The panes under others show only where no pane over them is (`+Cut`): a close's panes taken out, under every
+        // pane that moves or shows at its place; a zoom's covered panes and an unzoom's others, under its one pane. A
+        // split puts no pane under another. Cut before the moves: a pane that an act before cut and that moves now loses
+        // that cut first, so its clip's rounded mask (`PaneCommitMotion+ClipMask`) can go on.
         // A zoom's or an unzoom's one pane is the hole at every pane count: another change (a floating pane's) is no
         // second hole, and `changes` has the order of a dictionary. A see-through pane hides nothing under it.
         let single = act == .zoom ? screen.layout.panes.first : act == .unzoom ? armed.panes.first : nil
         let mover = changes.first(where: { $0.host.pane == single }) ?? changes[0]
         let others = act == .unzoom ? coming + staying.map(\.host).filter { $0 !== mover.host } : leaving
-        cut(act != .split && (changes.count == 1 || mover.host.pane == single) ? others : [], by: mover, act.spring)
+        let layered = act == .close || (act != .split && (changes.count == 1 || mover.host.pane == single))
+        cut(layered ? others : [], by: act == .close ? changes : [mover], still: act == .close, act.spring)
         for change in changes {
             // Before its layers move: a terminal keeps its last whole picture from this frame to the motion's end.
             if let rider = change.host.content.paneCommitMotionRider {

@@ -1,7 +1,8 @@
 import AppKit
 
-/// The mask on the clip of a pane under a zoom's or an unzoom's moving pane: four opaque parts around a hole (above,
-/// below, left, right) that is that pane's rect, so the pane under it shows only outside it.
+/// One mask on the clip of a pane under another pane in a pane's move: four opaque parts around a hole (above, below,
+/// left, right) that is the other pane's rect, so the pane under it shows only outside it. A pane under several panes
+/// has one mask for each, each the mask of the one before (`PaneCommitMotion+Under`): it shows where none of them is.
 ///
 /// A pane whose ground is clear (a docked Home in a glass or art window) hides nothing under it: without this mask a
 /// covered or returning pane showed through it for the whole move (``PaneCommitMotion``). The hole goes with the
@@ -11,6 +12,8 @@ import AppKit
 nonisolated final class PaneHoleMaskLayer: CALayer {
     /// The extent that the parts fill: the mask's bounds and each hole of the move.
     private var extent: CGRect = .zero
+    /// The pane host whose rect is the hole: a second act moves this mask's hole on with that pane.
+    var cutter: ObjectIdentifier?
 
     override init() {
         super.init()
@@ -24,6 +27,7 @@ nonisolated final class PaneHoleMaskLayer: CALayer {
     override init(layer: Any) {
         super.init(layer: layer)
         extent = (layer as? PaneHoleMaskLayer)?.extent ?? .zero
+        cutter = (layer as? PaneHoleMaskLayer)?.cutter
     }
 
     required init?(coder: NSCoder) { super.init(coder: coder) }
