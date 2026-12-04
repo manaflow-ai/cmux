@@ -87,10 +87,11 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                 return C.tap(rowMore, "answer … button")
             },
             Scene(group: g, id: "share-transcript", args: Self.idleChat, settle: 6) { app in Self.moreItem(app, "Share Transcript") },
-            // A hold selects text in place; transcript rows have no long-press menu (Aziz, 2026-12-03).
+            // A hold selects text in place; transcript rows have no long-press menu (Aziz, 2026-12-03),
+            // so this scene is the selection the hold makes, not a menu.
             Scene(group: g, id: "answer-hold-selects-text", args: Self.idleChat, settle: 6) { app in
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).press(forDuration: 1.0)
-                return nil
+                return nil // the selection is what's pictured
             },
             Scene(group: g, id: "voice-mode", args: ["-cmux-mobile-demo", "voice-chat"],
                   env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "what changed today"], settle: 6) { app in
