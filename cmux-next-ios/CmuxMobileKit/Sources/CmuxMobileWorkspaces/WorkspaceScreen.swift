@@ -388,6 +388,8 @@ struct WorkspaceGridHeader: View {
         ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
+                    // UI tests wait on it to know the grid is up (ToolbarPlacement, TopScrollEdge, GridBottomBar).
+                    .accessibilityIdentifier("workspace.grid.title")
                 Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
