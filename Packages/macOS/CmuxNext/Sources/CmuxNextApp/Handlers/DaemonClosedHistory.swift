@@ -5,6 +5,7 @@ import CmuxNextBrowserHistory
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextWindowRules
 import Foundation
 
@@ -23,39 +24,16 @@ enum DaemonClosedHistory {
         var daemon: DaemonService
     }
 
-    /// Every connected daemon's closed items of `kinds`, newest first.
-    static func entries(_ kinds: Set<ClosedItem.Kind>, in services: AppServices) -> [Entry] {
-        services.machines.daemons.filter(\.store.servesStateResources).flatMap { daemon in
-            daemon.store.closedItems.filter { kinds.contains($0.kind) }.map { Entry(item: $0, daemon: daemon) }
-        }.sorted { $0.item.closedAtMs > $1.item.closedAtMs }
+    /// Every connected daemon's closed items of `kinds`, newest first (`excludingClaimed` skips in-flight reopens).
+    static func entries(_ kinds: Set<ClosedItem.Kind>, in services: AppServices, excludingClaimed: Bool = false) -> [Entry] {
+        services.machines.reopenCoordinator.collectEntries(from: services.machines.daemons, kinds: kinds, excludingClaimed: excludingClaimed,
+                                                           make: Entry.init, closedAtMs: \.item.closedAtMs)
     }
 
-    /// The id a history list gives a daemon-recorded item (`HistoryService`).
-    static func historyID(_ id: String) -> String { "daemon:" + id }
-
-    /// The daemon item id of a history list id, nil for the app's trackers.
-    static func daemonID(fromHistoryID id: String) -> String? {
-        id.hasPrefix("daemon:") ? String(id.dropFirst("daemon:".count)) : nil
-    }
-
-    /// `closed` (newest first, each as its item and machine) with a page closed again once, at its
-    /// newest close: Recently Closed and Search Tabs list a page once. The rule is Rust's
-    /// (cmux-window-rules `closed::newest_once`: a closed tab of one browser on a real address).
-    nonisolated static func newestOnce<T>(_ closed: [T], _ item: (T) -> (item: ClosedItem, machine: String)) -> [T] {
-        WindowRules().newestOnce(closed.map { facts(item($0)) }).filter(closed.indices.contains).map { closed[$0] }
-    }
-
-    /// Every close the row of `target` stands for, among `closed`: for a page every close of it, so
-    /// removing the row leaves none to take its place; else `target` alone (`closed::closes`).
-    nonisolated static func closes<T>(of target: T, among closed: [T], _ item: (T) -> (item: ClosedItem, machine: String)) -> [T] {
-        let all = [facts(item(target))] + closed.map { facts(item($0)) }
-        let others = WindowRules().closes(of: 0, among: all).filter { $0 > 0 && $0 <= closed.count }.map { closed[$0 - 1] }
-        return others.isEmpty ? [target] : others
-    }
-
-    private nonisolated static func facts(_ pair: (item: ClosedItem, machine: String)) -> WindowRules.ClosedFacts {
-        WindowRules.ClosedFacts(pair.item, machine: pair.machine)
-    }
+    static func historyID(_ id: String) -> String { ClosedHistoryRules.historyID(id) }
+    static func daemonID(fromHistoryID id: String) -> String? { ClosedHistoryRules.daemonID(fromHistoryID: id) }
+    nonisolated static func newestOnce<T>(_ closed: [T], _ item: (T) -> (item: ClosedItem, machine: String)) -> [T] { ClosedHistoryRules.newestOnce(closed, item) }
+    nonisolated static func closes<T>(of target: T, among closed: [T], _ item: (T) -> (item: ClosedItem, machine: String)) -> [T] { ClosedHistoryRules.closes(of: target, among: closed, item) }
 
     /// True when some connected daemon records closed history.
     static func isServed(in services: AppServices) -> Bool {
@@ -84,13 +62,23 @@ enum DaemonClosedHistory {
                                       workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) })
     }
 
-    /// Cmd-Shift-T's item for window `window`: the newest group of any level (tab, screen,
+    /// Cmd-Shift-T's item for window `window`: the newest unclaimed group of any level (tab, screen,
     /// workspace, window) that left this window, else the newest one no live window owns (a closed
     /// window among them); never a group of another live window (`closed::newest`).
     static func newest(for window: String?, in services: AppServices) -> Entry? {
-        let all = entries(allKinds, in: services), installs = services.cloud.installIDs.all()
+        let all = entries(allKinds, in: services, excludingClaimed: true), installs = services.cloud.installIDs.all()
+        guard !all.isEmpty else { return nil }
         let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, in: services) }, window: window)
         return index.flatMap { all.indices.contains($0) ? all[$0] : nil }
+    }
+
+    /// Reopens the item `pick` chooses, waiting in FIFO order behind any in-flight closes or queued reopens.
+    static func reopenNext(in services: AppServices, pick: @escaping @MainActor () -> Entry?,
+                           onEmpty: @escaping @MainActor () -> ActionWorkFailure?) {
+        services.machines.reopenCoordinator.dispatchReopen(track: services.registry.track, pick: pick,
+                                                           key: { ($0.daemon.machineID, $0.item.id) },
+                                                           performClaimed: { await performClaimedReopen($0, services: services) },
+                                                           onEmpty: onEmpty)
     }
 
     /// The entry with id `id` on any daemon.
@@ -104,79 +92,83 @@ enum DaemonClosedHistory {
         entries([.workspace], in: services).first { $0.item.group?.id == id }
     }
 
-    /// Reopens `entry` on its daemon and shows it: a tab selected in its
-    /// pane, a screen selected in its workspace, a workspace in the active
-    /// window. The failure (if any) is the tracked work's result.
     static func reopen(_ entry: Entry, services: AppServices) {
-        let daemon = entry.daemon, item = entry.item
+        guard services.machines.reopenCoordinator.tryClaim(machineID: entry.daemon.machineID, itemID: entry.item.id) else { return }
+        services.registry.track(Task { @MainActor in await performClaimedReopen(entry, services: services) })
+    }
+
+    private static func performClaimedReopen(_ entry: Entry, services: AppServices) async -> ActionWorkFailure? {
+        let daemon = entry.daemon, item = entry.item, coordinator = services.machines.reopenCoordinator
         let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
         let clock = ContinuousClock(), start = clock.now
-        // Its browser tabs' pages restore the history they closed with (cx-d0d.59).
         if daemon.isLocal { services.cache.pageRequests.closedHistories.expect(item) }
-        services.registry.track(Task { @MainActor in
-            guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
-            let reopened: StateResourceClient.ReopenedItem
-            let holds = PendingWorkspaceRows.shared.reopens, hold = holds.hold(daemon: daemon, workspaces: Set(daemon.store.workspaces.map(\.id)))
-            do {
-                reopened = try await connection.state.reopenClosed(item.id)
-                holds.release(hold, after: { _ = await daemon.appliedThroughReply(on: connection, after: "reopen placed") }, catchingUp: { [doc = services.sidebarDoc] in doc.catchingUp })
-                // Where a slow restore spends its time (nxdog52: the first Cmd-Z took over 2 s).
-                let reply = start.duration(to: clock.now), tabs = reopened.tabIDs
-                let undo = services.closedTabs?.undoToasts
-                undo?.lastReopen = ReopenTiming(id: item.id, tabs: tabs.map(\.rawValue), reply: reply)
-                // task-owner: CloseUndoToasts.reopenWatch (the next reopen cancels it); event-driven
-                undo?.reopenWatch?.cancel()
-                undo?.reopenWatch = Task { @MainActor [weak undo] in
-                    await daemon.appliedThroughReply(on: connection, after: "reopen closed")
-                    let inStore = { tabs.allSatisfy { id in daemon.store.workspaces.contains { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.resourceID == id } } } } } }
-                    undo?.lastReopen?.applied = start.duration(to: clock.now)
-                    undo?.lastReopen?.tabsInStoreAtApplied = inStore()
-                    // When the reopened tabs reach the store (nxdog54: the first restore only after another event).
-                    for await present in ObservationStream({ inStore() }) where present {
-                        undo?.lastReopen?.tabsArrived = start.duration(to: clock.now)
-                        return
-                    }
-                }
-            } catch {
-                holds.release(hold)
-                daemon.logger.error("closed.reopen failed: \(String(describing: error), privacy: .public)")
-                services.cache.pageRequests.closedHistories.drop(item)
-                if item.kind == .workspace, item.group == nil, case DaemonError.command(_, _, let code, _, _) = error, code == "resource.not_found" {
-                    services.registry.refuse(RefusalStrings.noRecentlyClosedWorkspace)
-                    return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.noRecentlyClosedWorkspace)
-                }
-                return "closed.reopen: \(error)"
-            }
-            // A reopened workspace group forms again in the sidebar; no window changes what it shows.
-            if item.group != nil { return nil }
-            // A closed window: the app shows it again with the workspaces it kept.
-            if item.kind == .window {
-                let windowID = reopened.window?.split(separator: "/", maxSplits: 1).last.map(String.init)
-                if let windowID, services.windows.reopenClosedWindow(id: windowID) { return nil }
-                let reason = RefusalStrings.noWindow(windowID ?? item.id)
-                services.registry.refuse(reason)
-                return ActionWorkFailure(refusal: .unavailable, reason: reason)
-            }
-            if item.kind == .tab, let tab = reopened.tabIDs.first, let pane, let controller = services.paneController(for: pane) {
-                controller.selectWhenReported(tab: tab.rawValue)
-                return nil
-            }
-            await daemon.appliedThroughReply(on: connection, after: "reopen closed")
-            if item.kind == .workspace {
-                if let id = reopened.workspaceID,
-                   let workspace = await daemon.store.workspace(afterReopen: id, clock: daemon.reopenClock) {
-                    services.windows.reveal(workspaceID: workspace)
-                    return nil
-                } else {
-                    let reason = RefusalStrings.noWorkspace(reopened.workspaceID?.rawValue ?? item.id)
-                    daemon.logger.error("closed.reopen timed out waiting for its workspace: \(item.id, privacy: .public)")
-                    services.registry.refuse(reason)
-                    return ActionWorkFailure(reason, mayHaveApplied: true)
+        var claimSucceeded = false
+        defer { coordinator.finishClaim(machineID: daemon.machineID, itemID: item.id, succeeded: claimSucceeded, stillPresent: daemon.store.closedItems.contains { $0.id == item.id }) }
+        guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
+        let reopened: StateResourceClient.ReopenedItem
+        let holds = PendingWorkspaceRows.shared.reopens
+        let hold = (item.kind == .workspace || item.kind == .window) ? holds.hold(daemon: daemon, workspaces: Set(daemon.store.workspaces.map(\.id))) : nil
+        do {
+            reopened = try await coordinator.runOnReopenLane(machineID: daemon.machineID) { try await connection.state.reopenClosed(item.id) }
+            claimSucceeded = true
+            if let hold { holds.release(hold, after: { _ = await daemon.appliedThroughReply(on: connection, after: "reopen placed") }, catchingUp: { [doc = services.sidebarDoc] in doc.catchingUp }) }
+            // Where a slow restore spends its time (nxdog52: the first Cmd-Z took over 2 s).
+            let reply = start.duration(to: clock.now), tabs = reopened.tabIDs
+            let undo = services.closedTabs?.undoToasts
+            undo?.lastReopen = ReopenTiming(id: item.id, tabs: tabs.map(\.rawValue), reply: reply)
+            // task-owner: CloseUndoToasts.reopenWatch (the next reopen cancels it); event-driven
+            undo?.reopenWatch?.cancel()
+            undo?.reopenWatch = Task { @MainActor [weak undo] in
+                await daemon.appliedThroughReply(on: connection, after: "reopen closed")
+                let inStore = { tabs.allSatisfy { id in daemon.store.workspaces.contains { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.resourceID == id } } } } } }
+                undo?.lastReopen?.applied = start.duration(to: clock.now)
+                undo?.lastReopen?.tabsInStoreAtApplied = inStore()
+                // When the reopened tabs reach the store (nxdog54: the first restore only after another event).
+                for await present in ObservationStream({ inStore() }) where present {
+                    undo?.lastReopen?.tabsArrived = start.duration(to: clock.now)
+                    return
                 }
             }
-            show(reopened, kind: item.kind, daemon: daemon, services: services)
+        } catch {
+            if let hold { holds.release(hold) }
+            if case DaemonError.command(_, _, let code, _, _) = error, code == "resource.not_found" { claimSucceeded = true }
+            daemon.logger.error("closed.reopen failed: \(String(describing: error), privacy: .public)")
+            services.cache.pageRequests.closedHistories.drop(item)
+            if item.kind == .workspace, item.group == nil, case DaemonError.command(_, _, let code, _, _) = error, code == "resource.not_found" {
+                services.registry.refuse(RefusalStrings.noRecentlyClosedWorkspace)
+                return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.noRecentlyClosedWorkspace)
+            }
+            return "closed.reopen: \(error)"
+        }
+        // A reopened workspace group forms again in the sidebar; no window changes what it shows.
+        if item.group != nil { return nil }
+        // A closed window: the app shows it again with the workspaces it kept.
+        if item.kind == .window {
+            let windowID = reopened.window?.split(separator: "/", maxSplits: 1).last.map(String.init)
+            if let windowID, services.windows.reopenClosedWindow(id: windowID) { return nil }
+            let reason = RefusalStrings.noWindow(windowID ?? item.id)
+            services.registry.refuse(reason)
+            return ActionWorkFailure(refusal: .unavailable, reason: reason)
+        }
+        if item.kind == .tab, let tab = reopened.tabIDs.first, let pane, let controller = services.paneController(for: pane) {
+            controller.selectWhenReported(tab: tab.rawValue)
             return nil
-        })
+        }
+        await daemon.appliedThroughReply(on: connection, after: "reopen closed")
+        if item.kind == .workspace {
+            if let id = reopened.workspaceID,
+               let workspace = await daemon.store.workspace(afterReopen: id, clock: daemon.reopenClock) {
+                services.windows.reveal(workspaceID: workspace)
+                return nil
+            } else {
+                let reason = RefusalStrings.noWorkspace(reopened.workspaceID?.rawValue ?? item.id)
+                daemon.logger.error("closed.reopen timed out waiting for its workspace: \(item.id, privacy: .public)")
+                services.registry.refuse(reason)
+                return ActionWorkFailure(reason, mayHaveApplied: true)
+            }
+        }
+        show(reopened, kind: item.kind, daemon: daemon, services: services)
+        return nil
     }
 
     /// A deleted `window` item of this app: its closed window lets its
@@ -242,7 +234,7 @@ enum DaemonClosedHistory {
                      services: AppServices) {
         guard let workspaceID = reopened.workspaceID, let workspace = daemon.store.workspace(resourceID: workspaceID),
               let window = services.windows.active else { return }
-        services.windows.show(workspaceID: workspace.id, in: window.state)
+        if window.state.workspaceID != workspace.id { services.windows.show(workspaceID: workspace.id, in: window.state) }
         switch kind {
         case .screen:
             guard let screen = workspace.screens.first(where: { $0.resourceID == reopened.screenIDs.first }),
