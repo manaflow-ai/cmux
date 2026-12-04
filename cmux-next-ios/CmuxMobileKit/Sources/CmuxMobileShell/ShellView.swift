@@ -221,6 +221,10 @@ struct ShellView: View {
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
+            StressCodexLink.install()
+            // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
+            StressMockFleet.shared.seedFromEnvironment(into: shell.store)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
