@@ -1151,6 +1151,7 @@ TERMBENCH_PROFILES = {
 # Variants: launch arguments the app already reads, for an A/B of one switch in one build.
 TERMBENCH_VARIANTS = {
     "nohold": ["-CmuxMobileNoBurstHold"],  # TerminalViewController's pacer: no 3-8 ms burst hold before a feed
+    "oldloop": ["-CmuxMobileBenchOldReadLoop"],  # BENCH ONLY branch: DaemonClient's read loop before the fix
 }
 TERMBENCH_END = re.compile(r"demo step: terminal-bench (done|no |needs)(.*)")
 TERMBENCH_STAGES = ("drain", "written", "rx", "parsed", "main", "fed", "gparsed", "present")

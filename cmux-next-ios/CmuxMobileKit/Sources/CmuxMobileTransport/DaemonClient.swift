@@ -325,6 +325,17 @@ public actor DaemonClient {
                 #endif
                 if !chunk.isEmpty { lastReceivedAt = .now }
                 buffer.append(chunk)
+                #if DEBUG
+                if Self.benchOldReadLoop {
+                    // BENCH ONLY (terminal-speed A/B, never merged): the read loop before this fix.
+                    while let newline = buffer.firstIndex(of: 0x0A) {
+                        let line = buffer[buffer.startIndex..<newline]
+                        buffer.removeSubrange(buffer.startIndex...newline)
+                        await route(Data(line))
+                    }
+                    continue
+                }
+                #endif
                 // Only the new bytes are searched, and the lines that ended go in one removal. A
                 // replay line of several MB (a `resized` replay holds the whole history) came in
                 // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
@@ -375,11 +386,22 @@ public actor DaemonClient {
         }
     }
 
+    #if DEBUG
+    /// BENCH ONLY (terminal-speed A/B, never merged): `-CmuxMobileBenchOldReadLoop` restores the old read
+    /// loop and the JSON parse of every line, so one run measures both on the same Mac app and pairing.
+    static let benchOldReadLoop = ProcessInfo.processInfo.arguments.contains("-CmuxMobileBenchOldReadLoop")
+    #endif
+
     private func route(_ line: Data) async {
         guard !line.isEmpty else { return }
         sequence += 1
         let received = ReceivedLine(data: line, sequence: sequence)
-        guard Self.mayBeReply(line),
+        #if DEBUG
+        let mayBeReply = Self.benchOldReadLoop || Self.mayBeReply(line)
+        #else
+        let mayBeReply = Self.mayBeReply(line)
+        #endif
+        guard mayBeReply,
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = object["id"] as? String else {
             await yieldEvent(received)
