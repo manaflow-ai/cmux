@@ -240,6 +240,10 @@ final class NavTransitionsUITests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 3), "the nav morph probe is installed")
         let value = probe.value as? String ?? ""
         print("NAVT morph \(kind): \(value)")
+        let attachment = XCTAttachment(string: value)
+        attachment.name = "navmorph-\(kind)-\(when)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
         XCTAssertTrue(value.hasPrefix("\(kind) done"), "\(when): the morph followed it (\(value))")
         XCTAssertTrue(value.contains("handoff=ok"), "\(when): the list's bar faded under the morph while the page moved (\(value))")
     }

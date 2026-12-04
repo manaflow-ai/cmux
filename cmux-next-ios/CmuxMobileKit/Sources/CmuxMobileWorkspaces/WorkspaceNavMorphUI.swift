@@ -200,13 +200,25 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         // Whatever happened, the workspace's own bar is back once it is settled or gone.
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            mark("didAppear")
             settle(onWorkspace: true)
         }
 
         override func viewDidDisappear(_ animated: Bool) {
             super.viewDidDisappear(animated)
+            mark("didDisappear")
             settle(onWorkspace: false)
             if morph?.running != true { restoreBar() }
+        }
+
+        private var begunAt: CFTimeInterval = 0
+
+        /// DEBUG: one event of the transition being followed, at its ms from the start.
+        private func mark(_ event: @autoclosure () -> String) {
+            #if DEBUG
+            guard trace != nil else { return }
+            trace?.events.append("\(Int((CACurrentMediaTime() - begunAt) * 1000)):\(event())")
+            #endif
         }
 
         /// A push from the list's root or a pop back to it, animated: follow it.
@@ -227,6 +239,8 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             let start: CGFloat = push ? 0 : 1
             morph.begin(progress: start)
             trace = WorkspaceNavMorphTrace(push: push)
+            begunAt = CACurrentMediaTime()
+            mark("begin(int=\(coordinator.isInteractive ? 1 : 0),dur=\(Int(coordinator.transitionDuration * 1000)),bar=\(listItemViews.count),inBar=\(listItemViews.compactMap(\.view).filter { $0.isDescendant(of: navigation.navigationBar) }.count))")
             self.coordinator = coordinator
             page = coordinator.view(forKey: push ? .to : .from)
             // The clock starts now unless the alongside block runs later, when the transition's
@@ -254,10 +268,14 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             }
             let animates = coordinator.animate(alongsideTransition: { [weak self] _ in
                 probe.frame.origin.x = (1 - start) * Self.span
-                MainActor.assumeIsolated { self?.clockStart = CACurrentMediaTime() }
+                MainActor.assumeIsolated {
+                    self?.clockStart = CACurrentMediaTime()
+                    self?.mark("alongside(keys=\(probe.layer.animationKeys()?.count ?? 0))")
+                }
             }, completion: { [weak self] context in
                 let cancelled = context.isCancelled
                 MainActor.assumeIsolated {
+                    self?.mark("completion(c=\(cancelled ? 1 : 0))")
                     probe.removeFromSuperview()
                     morphLog.notice("\(push ? "push" : "pop", privacy: .public) ends, cancelled \(cancelled)")
                     self?.settle(onWorkspace: push != cancelled, cancelled: cancelled)
@@ -272,6 +290,7 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         /// An interactive pop's finger let go: the rest runs on the clock, from where it was to
         /// the list (or back to the workspace when cancelled).
         private func fingerLifted(cancelled: Bool, percentComplete: CGFloat) {
+            mark("lift(c=\(cancelled ? 1 : 0),pc=\(Int(percentComplete * 100)))")
             guard let morph, morph.running, !morph.handingOff else { return }
             let pop = !pushing
             let done = min(max(percentComplete, 0), 1)
@@ -324,13 +343,15 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             if morph.running, !morph.handingOff {
                 guard let read = readProgress() else {
                     trace?.misses += 1
+                    mark("miss")
                     return
                 }
                 morph.progress = read.progress
                 fadeBar(progress: read.progress)
-                trace?.frames.append(.init(progress: read.progress, listBar: listBarShown(), source: read.source))
+                trace?.frames.append(.init(progress: read.progress, listBar: listBarShown(), source: read.source,
+                                          at: Int((CACurrentMediaTime() - begunAt) * 1000)))
                 #if DEBUG
-                if trace?.note.isEmpty == true, abs(read.progress - 0.5) < 0.2 { trace?.note = describeListBar() }
+                if trace?.note.isEmpty == true, (trace?.frames.count ?? 0) >= 2 { trace?.note = describeListBar() }
                 #endif
                 return
             }
@@ -345,6 +366,7 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
 
         private func settle(onWorkspace: Bool, cancelled: Bool = false) {
             guard let morph, morph.running, !morph.handingOff else { return }
+            mark("settle(\(onWorkspace ? "ws" : "list"),bar=\(String(format: "%.2f", Double(bar?.alpha ?? -1))),hid=\(bar?.isHidden == true ? 1 : 0))")
             probe?.removeFromSuperview()
             probe = nil
             coordinator = nil
@@ -590,7 +612,7 @@ struct WorkspaceNavMorphProbe: View {
         required init?(coder: NSCoder) { nil }
 
         override var accessibilityValue: String? {
-            get { morph?.lastTrace?.summary ?? "none" }
+            get { morph?.lastTrace.map { $0.summary + " || " + $0.detail } ?? "none" }
             set {}
         }
     }

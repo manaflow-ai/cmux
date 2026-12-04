@@ -119,11 +119,14 @@ public struct WorkspaceNavMorphTrace: Equatable, Sendable {
         /// The list's bar on screen: 1 fully drawn, 0 gone.
         public var listBar: CGFloat
         public var source: Source
+        /// Milliseconds from the transition's start (DEBUG detail).
+        public var at: Int
 
-        public init(progress: CGFloat, listBar: CGFloat, source: Source) {
+        public init(progress: CGFloat, listBar: CGFloat, source: Source, at: Int = 0) {
             self.progress = progress
             self.listBar = listBar
             self.source = source
+            self.at = at
         }
     }
 
@@ -135,6 +138,8 @@ public struct WorkspaceNavMorphTrace: Equatable, Sendable {
     public var cancelled = false
     /// DEBUG builds: what drew the list's bar halfway through, for the probe.
     public var note = ""
+    /// DEBUG builds: what happened when, in ms from the start (`appear`, `alongside`, `done`, ...).
+    public var events: [String] = []
 
     public init(push: Bool) {
         self.push = push
@@ -154,6 +159,12 @@ public struct WorkspaceNavMorphTrace: Equatable, Sendable {
         guard moving.count >= 3 else { return false }
         guard moving.contains(where: { $0.progress >= Self.solid }) else { return false }
         return !moving.contains { $0.progress >= Self.solid && $0.listBar > 0.05 }
+    }
+
+    /// Every frame (`p/bar/source`) and event, for a failure message.
+    public var detail: String {
+        let shown = frames.map { "\($0.at):" + String(format: "%.2f/%.2f/", Double($0.progress), Double($0.listBar)) + String($0.source.rawValue.prefix(1)) }
+        return "frames[" + shown.joined(separator: " ") + "] events[" + events.joined(separator: " ") + "]"
     }
 
     /// One line for the log and the probe, e.g.
