@@ -2455,6 +2455,455 @@ public func FfiConverterTypeTerminalPrediction_lower(_ value: TerminalPrediction
 
 
 
+
+
+/**
+ * One account's Workspaces list. See the module docs for which thread calls
+ * what.
+ */
+public protocol WorkspacesListStoreProtocol: AnyObject, Sendable {
+    
+    /**
+     * One `session.events` item of the Mac's daemon, as it came.
+     */
+    func applyDocBatch(mac: String, batch: Data)  -> ListDocReply
+    
+    /**
+     * Sign-out: empties the store and its disk; the list shows nothing.
+     */
+    func clear() 
+    
+    /**
+     * What the list shows now, as a frame from nothing (first paint, or
+     * after the list was rebuilt): `structure` and `values` are empty; load
+     * `sections` with no animation.
+     */
+    func current()  -> ListFrame
+    
+    /**
+     * Blocks until every change so far is on disk.
+     */
+    func flush() 
+    
+    /**
+     * A group's fold on this phone (`None`: a group the list has not seen).
+     */
+    func fold(mac: String, group: String)  -> Bool?
+    
+    /**
+     * The Mac's whole sidebar document: a `sidebar.get` reply's bytes.
+     */
+    func loadDoc(mac: String, reply: Data)  -> ListDocReply
+    
+    /**
+     * Whether the store writes to disk.
+     */
+    func persistent()  -> Bool
+    
+    /**
+     * Plans what the ingests since the last call changed (ingest queue,
+     * once per drain). `true` when a frame is waiting: ask the main thread
+     * for one on its next display frame.
+     */
+    func prepare()  -> Bool
+    
+    /**
+     * Rows that closed (the app's workspace ids).
+     */
+    func removeRows(mac: String, ids: [String]) 
+    
+    /**
+     * The Mac's whole live list in its live order: rows not in it closed.
+     */
+    func resetRows(mac: String, rows: [ListRowInput]) 
+    
+    /**
+     * A row the list shows now, by key; `None` for a key it does not list.
+     */
+    func row(key: UInt64)  -> ListRow?
+    
+    /**
+     * The rows of a section the list shows now, in order (one call per
+     * section instead of one per row).
+     */
+    func rows(section: UInt32)  -> [ListRow]
+    
+    /**
+     * The person folded or opened a group on this phone.
+     */
+    func setFold(mac: String, group: String, folded: Bool) 
+    
+    /**
+     * The Macs the list shows, in the app's order, with their link state.
+     */
+    func setMacs(macs: [ListMac]) 
+    
+    /**
+     * The Mac filter and whether other sections show.
+     */
+    func setView(view: ListView) 
+    
+    /**
+     * The next frame, or `None` when nothing changed. Main thread, at most
+     * once per display frame.
+     */
+    func takeFrame()  -> ListFrame?
+    
+    /**
+     * Rows that changed or arrived.
+     */
+    func upsertRows(mac: String, rows: [ListRowInput]) 
+    
+    /**
+     * A workspace row's newest value (when its cell is configured).
+     */
+    func value(key: UInt64)  -> ListRowValue?
+    
+}
+/**
+ * One account's Workspaces list. See the module docs for which thread calls
+ * what.
+ */
+open class WorkspacesListStore: WorkspacesListStoreProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_workspacesliststore(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_workspacesliststore(handle, $0) }
+    }
+
+    
+    /**
+     * A store kept only in memory (a phone whose disk failed; previews).
+     */
+public static func inMemory() -> WorkspacesListStore  {
+    return try!  FfiConverterTypeWorkspacesListStore_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_workspacesliststore_in_memory($0
+    )
+})
+}
+    
+    /**
+     * The store kept in `directory` (created if missing), painting the last
+     * list at once with every Mac cached. Take the first frame with
+     * [`Self::current`].
+     */
+public static func `open`(directory: String)throws  -> WorkspacesListStore  {
+    return try  FfiConverterTypeWorkspacesListStore_lift(try rustCallWithError(FfiConverterTypeWorkspacesListError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_workspacesliststore_open(
+        FfiConverterString.lower(directory),$0
+    )
+})
+}
+    
+
+    
+    /**
+     * One `session.events` item of the Mac's daemon, as it came.
+     */
+open func applyDocBatch(mac: String, batch: Data) -> ListDocReply  {
+    return try!  FfiConverterTypeListDocReply_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_apply_doc_batch(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterData.lower(batch),$0
+    )
+})
+}
+    
+    /**
+     * Sign-out: empties the store and its disk; the list shows nothing.
+     */
+open func clear()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_clear(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * What the list shows now, as a frame from nothing (first paint, or
+     * after the list was rebuilt): `structure` and `values` are empty; load
+     * `sections` with no animation.
+     */
+open func current() -> ListFrame  {
+    return try!  FfiConverterTypeListFrame_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_current(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Blocks until every change so far is on disk.
+     */
+open func flush()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_flush(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * A group's fold on this phone (`None`: a group the list has not seen).
+     */
+open func fold(mac: String, group: String) -> Bool?  {
+    return try!  FfiConverterOptionBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_fold(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterString.lower(group),$0
+    )
+})
+}
+    
+    /**
+     * The Mac's whole sidebar document: a `sidebar.get` reply's bytes.
+     */
+open func loadDoc(mac: String, reply: Data) -> ListDocReply  {
+    return try!  FfiConverterTypeListDocReply_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_load_doc(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterData.lower(reply),$0
+    )
+})
+}
+    
+    /**
+     * Whether the store writes to disk.
+     */
+open func persistent() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_persistent(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Plans what the ingests since the last call changed (ingest queue,
+     * once per drain). `true` when a frame is waiting: ask the main thread
+     * for one on its next display frame.
+     */
+open func prepare() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_prepare(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Rows that closed (the app's workspace ids).
+     */
+open func removeRows(mac: String, ids: [String])  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_remove_rows(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterSequenceString.lower(ids),$0
+    )
+}
+}
+    
+    /**
+     * The Mac's whole live list in its live order: rows not in it closed.
+     */
+open func resetRows(mac: String, rows: [ListRowInput])  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_reset_rows(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterSequenceTypeListRowInput.lower(rows),$0
+    )
+}
+}
+    
+    /**
+     * A row the list shows now, by key; `None` for a key it does not list.
+     */
+open func row(key: UInt64) -> ListRow?  {
+    return try!  FfiConverterOptionTypeListRow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_row(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(key),$0
+    )
+})
+}
+    
+    /**
+     * The rows of a section the list shows now, in order (one call per
+     * section instead of one per row).
+     */
+open func rows(section: UInt32) -> [ListRow]  {
+    return try!  FfiConverterSequenceTypeListRow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_rows(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(section),$0
+    )
+})
+}
+    
+    /**
+     * The person folded or opened a group on this phone.
+     */
+open func setFold(mac: String, group: String, folded: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_set_fold(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterString.lower(group),
+        FfiConverterBool.lower(folded),$0
+    )
+}
+}
+    
+    /**
+     * The Macs the list shows, in the app's order, with their link state.
+     */
+open func setMacs(macs: [ListMac])  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_set_macs(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeListMac.lower(macs),$0
+    )
+}
+}
+    
+    /**
+     * The Mac filter and whether other sections show.
+     */
+open func setView(view: ListView)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_set_view(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeListView_lower(view),$0
+    )
+}
+}
+    
+    /**
+     * The next frame, or `None` when nothing changed. Main thread, at most
+     * once per display frame.
+     */
+open func takeFrame() -> ListFrame?  {
+    return try!  FfiConverterOptionTypeListFrame.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_take_frame(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Rows that changed or arrived.
+     */
+open func upsertRows(mac: String, rows: [ListRowInput])  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_upsert_rows(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(mac),
+        FfiConverterSequenceTypeListRowInput.lower(rows),$0
+    )
+}
+}
+    
+    /**
+     * A workspace row's newest value (when its cell is configured).
+     */
+open func value(key: UInt64) -> ListRowValue?  {
+    return try!  FfiConverterOptionTypeListRowValue.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_workspacesliststore_value(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(key),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkspacesListStore: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = WorkspacesListStore
+
+    public static func lift(_ handle: UInt64) throws -> WorkspacesListStore {
+        return WorkspacesListStore(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: WorkspacesListStore) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkspacesListStore {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: WorkspacesListStore, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkspacesListStore_lift(_ handle: UInt64) throws -> WorkspacesListStore {
+    return try FfiConverterTypeWorkspacesListStore.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkspacesListStore_lower(_ value: WorkspacesListStore) -> UInt64 {
+    return FfiConverterTypeWorkspacesListStore.lower(value)
+}
+
+
+
+
 /**
  * One complete video frame.
  */
@@ -3171,6 +3620,1029 @@ public func FfiConverterTypeLinkReport_lift(_ buf: RustBuffer) throws -> LinkRep
 #endif
 public func FfiConverterTypeLinkReport_lower(_ value: LinkReport) -> RustBuffer {
     return FfiConverterTypeLinkReport.lower(value)
+}
+
+
+/**
+ * What a document load or batch did.
+ */
+public struct ListDocReply: Equatable, Hashable {
+    /**
+     * The store holds the change (or already did).
+     */
+    public var ok: Bool
+    /**
+     * The batch does not follow the document held: read `sidebar.get` and
+     * [`WorkspacesListStore::load_doc`] it.
+     */
+    public var refetch: Bool
+    /**
+     * The document revision the store holds now.
+     */
+    public var revision: UInt64
+    /**
+     * Why it failed (bad JSON); the store kept what it had.
+     */
+    public var error: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The store holds the change (or already did).
+         */ok: Bool, 
+        /**
+         * The batch does not follow the document held: read `sidebar.get` and
+         * [`WorkspacesListStore::load_doc`] it.
+         */refetch: Bool, 
+        /**
+         * The document revision the store holds now.
+         */revision: UInt64, 
+        /**
+         * Why it failed (bad JSON); the store kept what it had.
+         */error: String?) {
+        self.ok = ok
+        self.refetch = refetch
+        self.revision = revision
+        self.error = error
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListDocReply: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListDocReply: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListDocReply {
+        return
+            try ListDocReply(
+                ok: FfiConverterBool.read(from: &buf), 
+                refetch: FfiConverterBool.read(from: &buf), 
+                revision: FfiConverterUInt64.read(from: &buf), 
+                error: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListDocReply, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ok, into: &buf)
+        FfiConverterBool.write(value.refetch, into: &buf)
+        FfiConverterUInt64.write(value.revision, into: &buf)
+        FfiConverterOptionString.write(value.error, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListDocReply_lift(_ buf: RustBuffer) throws -> ListDocReply {
+    return try FfiConverterTypeListDocReply.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListDocReply_lower(_ value: ListDocReply) -> RustBuffer {
+    return FfiConverterTypeListDocReply.lower(value)
+}
+
+
+/**
+ * One display frame's change. See the module docs, "Applying a frame".
+ */
+public struct ListFrame: Equatable, Hashable {
+    /**
+     * The version the list showed before (the last frame's `version`).
+     */
+    public var base: UInt64
+    /**
+     * The version it shows after.
+     */
+    public var version: UInt64
+    /**
+     * What the data source reads from now on.
+     */
+    public var sections: [ListSection]
+    /**
+     * The animated batch; empty when nothing came, went or moved.
+     */
+    public var structure: ListStructure
+    /**
+     * Rows to reconfigure in place, unanimated, at their new index paths.
+     */
+    public var values: [ListValueChange]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The version the list showed before (the last frame's `version`).
+         */base: UInt64, 
+        /**
+         * The version it shows after.
+         */version: UInt64, 
+        /**
+         * What the data source reads from now on.
+         */sections: [ListSection], 
+        /**
+         * The animated batch; empty when nothing came, went or moved.
+         */structure: ListStructure, 
+        /**
+         * Rows to reconfigure in place, unanimated, at their new index paths.
+         */values: [ListValueChange]) {
+        self.base = base
+        self.version = version
+        self.sections = sections
+        self.structure = structure
+        self.values = values
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListFrame: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListFrame: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListFrame {
+        return
+            try ListFrame(
+                base: FfiConverterUInt64.read(from: &buf), 
+                version: FfiConverterUInt64.read(from: &buf), 
+                sections: FfiConverterSequenceTypeListSection.read(from: &buf), 
+                structure: FfiConverterTypeListStructure.read(from: &buf), 
+                values: FfiConverterSequenceTypeListValueChange.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListFrame, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.base, into: &buf)
+        FfiConverterUInt64.write(value.version, into: &buf)
+        FfiConverterSequenceTypeListSection.write(value.sections, into: &buf)
+        FfiConverterTypeListStructure.write(value.structure, into: &buf)
+        FfiConverterSequenceTypeListValueChange.write(value.values, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListFrame_lift(_ buf: RustBuffer) throws -> ListFrame {
+    return try FfiConverterTypeListFrame.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListFrame_lower(_ value: ListFrame) -> RustBuffer {
+    return FfiConverterTypeListFrame.lower(value)
+}
+
+
+/**
+ * An index path.
+ */
+public struct ListIndexPath: Equatable, Hashable {
+    public var section: UInt32
+    public var item: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(section: UInt32, item: UInt32) {
+        self.section = section
+        self.item = item
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListIndexPath: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListIndexPath: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListIndexPath {
+        return
+            try ListIndexPath(
+                section: FfiConverterUInt32.read(from: &buf), 
+                item: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListIndexPath, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.section, into: &buf)
+        FfiConverterUInt32.write(value.item, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListIndexPath_lift(_ buf: RustBuffer) throws -> ListIndexPath {
+    return try FfiConverterTypeListIndexPath.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListIndexPath_lower(_ value: ListIndexPath) -> RustBuffer {
+    return FfiConverterTypeListIndexPath.lower(value)
+}
+
+
+/**
+ * One moved item: `from` an old index path, `to` a new one.
+ */
+public struct ListItemMove: Equatable, Hashable {
+    public var from: ListIndexPath
+    public var to: ListIndexPath
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(from: ListIndexPath, to: ListIndexPath) {
+        self.from = from
+        self.to = to
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListItemMove: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListItemMove: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListItemMove {
+        return
+            try ListItemMove(
+                from: FfiConverterTypeListIndexPath.read(from: &buf), 
+                to: FfiConverterTypeListIndexPath.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListItemMove, into buf: inout [UInt8]) {
+        FfiConverterTypeListIndexPath.write(value.from, into: &buf)
+        FfiConverterTypeListIndexPath.write(value.to, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListItemMove_lift(_ buf: RustBuffer) throws -> ListItemMove {
+    return try FfiConverterTypeListItemMove.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListItemMove_lower(_ value: ListItemMove) -> RustBuffer {
+    return FfiConverterTypeListItemMove.lower(value)
+}
+
+
+/**
+ * One Mac the list shows.
+ */
+public struct ListMac: Equatable, Hashable {
+    /**
+     * The phone's Mac id.
+     */
+    public var mac: String
+    /**
+     * The Mac daemon's session (registry) id.
+     */
+    public var session: String
+    public var state: ListMacState
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The phone's Mac id.
+         */mac: String, 
+        /**
+         * The Mac daemon's session (registry) id.
+         */session: String, state: ListMacState) {
+        self.mac = mac
+        self.session = session
+        self.state = state
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListMac: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListMac: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListMac {
+        return
+            try ListMac(
+                mac: FfiConverterString.read(from: &buf), 
+                session: FfiConverterString.read(from: &buf), 
+                state: FfiConverterTypeListMacState.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListMac, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.mac, into: &buf)
+        FfiConverterString.write(value.session, into: &buf)
+        FfiConverterTypeListMacState.write(value.state, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListMac_lift(_ buf: RustBuffer) throws -> ListMac {
+    return try FfiConverterTypeListMac.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListMac_lower(_ value: ListMac) -> RustBuffer {
+    return FfiConverterTypeListMac.lower(value)
+}
+
+
+/**
+ * One row of a section.
+ */
+public struct ListRow: Equatable, Hashable {
+    /**
+     * Stable for the store's life, never reused: the cell's identity.
+     */
+    public var key: UInt64
+    /**
+     * Group levels above it (0: a title, a loose row, a top-level group).
+     */
+    public var depth: UInt8
+    public var kind: ListRowKind
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable for the store's life, never reused: the cell's identity.
+         */key: UInt64, 
+        /**
+         * Group levels above it (0: a title, a loose row, a top-level group).
+         */depth: UInt8, kind: ListRowKind) {
+        self.key = key
+        self.depth = depth
+        self.kind = kind
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListRow {
+        return
+            try ListRow(
+                key: FfiConverterUInt64.read(from: &buf), 
+                depth: FfiConverterUInt8.read(from: &buf), 
+                kind: FfiConverterTypeListRowKind.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListRow, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.key, into: &buf)
+        FfiConverterUInt8.write(value.depth, into: &buf)
+        FfiConverterTypeListRowKind.write(value.kind, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRow_lift(_ buf: RustBuffer) throws -> ListRow {
+    return try FfiConverterTypeListRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRow_lower(_ value: ListRow) -> RustBuffer {
+    return FfiConverterTypeListRow.lower(value)
+}
+
+
+/**
+ * One workspace row's input.
+ */
+public struct ListRowInput: Equatable, Hashable {
+    /**
+     * The app's workspace id (unique within its Mac).
+     */
+    public var id: String
+    /**
+     * The daemon's workspace id, the one the sidebar document names; `None`
+     * before the Mac reported one (listed last, in live order).
+     */
+    public var resource: String?
+    public var needsYou: Bool
+    /**
+     * Its title (a group sorted by name orders by it).
+     */
+    public var title: String
+    /**
+     * Seconds since 1970 of its last activity (a group sorted by recent
+     * orders by it).
+     */
+    public var lastActivity: Double?
+    /**
+     * The cell's layout class: a change means the cell may draw taller or
+     * shorter (the value lane says `height_changed`).
+     */
+    public var shape: UInt8
+    /**
+     * Whatever Swift draws the cell from; kept, versioned, handed back,
+     * never read.
+     */
+    public var payload: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The app's workspace id (unique within its Mac).
+         */id: String, 
+        /**
+         * The daemon's workspace id, the one the sidebar document names; `None`
+         * before the Mac reported one (listed last, in live order).
+         */resource: String?, needsYou: Bool, 
+        /**
+         * Its title (a group sorted by name orders by it).
+         */title: String, 
+        /**
+         * Seconds since 1970 of its last activity (a group sorted by recent
+         * orders by it).
+         */lastActivity: Double?, 
+        /**
+         * The cell's layout class: a change means the cell may draw taller or
+         * shorter (the value lane says `height_changed`).
+         */shape: UInt8, 
+        /**
+         * Whatever Swift draws the cell from; kept, versioned, handed back,
+         * never read.
+         */payload: Data) {
+        self.id = id
+        self.resource = resource
+        self.needsYou = needsYou
+        self.title = title
+        self.lastActivity = lastActivity
+        self.shape = shape
+        self.payload = payload
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListRowInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListRowInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListRowInput {
+        return
+            try ListRowInput(
+                id: FfiConverterString.read(from: &buf), 
+                resource: FfiConverterOptionString.read(from: &buf), 
+                needsYou: FfiConverterBool.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                lastActivity: FfiConverterOptionDouble.read(from: &buf), 
+                shape: FfiConverterUInt8.read(from: &buf), 
+                payload: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListRowInput, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.resource, into: &buf)
+        FfiConverterBool.write(value.needsYou, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionDouble.write(value.lastActivity, into: &buf)
+        FfiConverterUInt8.write(value.shape, into: &buf)
+        FfiConverterData.write(value.payload, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRowInput_lift(_ buf: RustBuffer) throws -> ListRowInput {
+    return try FfiConverterTypeListRowInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRowInput_lower(_ value: ListRowInput) -> RustBuffer {
+    return FfiConverterTypeListRowInput.lower(value)
+}
+
+
+/**
+ * A workspace row's newest value.
+ */
+public struct ListRowValue: Equatable, Hashable {
+    /**
+     * Grows with every change the store takes (any row): a cell that drew
+     * version `v` and reads `v` again needs no redraw.
+     */
+    public var version: UInt64
+    public var needsYou: Bool
+    public var title: String
+    public var lastActivity: Double?
+    public var shape: UInt8
+    public var payload: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Grows with every change the store takes (any row): a cell that drew
+         * version `v` and reads `v` again needs no redraw.
+         */version: UInt64, needsYou: Bool, title: String, lastActivity: Double?, shape: UInt8, payload: Data) {
+        self.version = version
+        self.needsYou = needsYou
+        self.title = title
+        self.lastActivity = lastActivity
+        self.shape = shape
+        self.payload = payload
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListRowValue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListRowValue: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListRowValue {
+        return
+            try ListRowValue(
+                version: FfiConverterUInt64.read(from: &buf), 
+                needsYou: FfiConverterBool.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                lastActivity: FfiConverterOptionDouble.read(from: &buf), 
+                shape: FfiConverterUInt8.read(from: &buf), 
+                payload: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListRowValue, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.version, into: &buf)
+        FfiConverterBool.write(value.needsYou, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionDouble.write(value.lastActivity, into: &buf)
+        FfiConverterUInt8.write(value.shape, into: &buf)
+        FfiConverterData.write(value.payload, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRowValue_lift(_ buf: RustBuffer) throws -> ListRowValue {
+    return try FfiConverterTypeListRowValue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRowValue_lower(_ value: ListRowValue) -> RustBuffer {
+    return FfiConverterTypeListRowValue.lower(value)
+}
+
+
+/**
+ * One section: what the data source reads for it.
+ */
+public struct ListSection: Equatable, Hashable {
+    /**
+     * Stable for the store's life.
+     */
+    public var key: UInt64
+    public var kind: ListSectionKind
+    /**
+     * Row keys in order (the row itself: [`WorkspacesListStore::row`]).
+     */
+    public var rows: [UInt64]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable for the store's life.
+         */key: UInt64, kind: ListSectionKind, 
+        /**
+         * Row keys in order (the row itself: [`WorkspacesListStore::row`]).
+         */rows: [UInt64]) {
+        self.key = key
+        self.kind = kind
+        self.rows = rows
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListSection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListSection: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListSection {
+        return
+            try ListSection(
+                key: FfiConverterUInt64.read(from: &buf), 
+                kind: FfiConverterTypeListSectionKind.read(from: &buf), 
+                rows: FfiConverterSequenceUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListSection, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.key, into: &buf)
+        FfiConverterTypeListSectionKind.write(value.kind, into: &buf)
+        FfiConverterSequenceUInt64.write(value.rows, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListSection_lift(_ buf: RustBuffer) throws -> ListSection {
+    return try FfiConverterTypeListSection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListSection_lower(_ value: ListSection) -> RustBuffer {
+    return FfiConverterTypeListSection.lower(value)
+}
+
+
+/**
+ * One moved section: `from` its old index, `to` its new one.
+ */
+public struct ListSectionMove: Equatable, Hashable {
+    public var from: UInt32
+    public var to: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(from: UInt32, to: UInt32) {
+        self.from = from
+        self.to = to
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListSectionMove: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListSectionMove: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListSectionMove {
+        return
+            try ListSectionMove(
+                from: FfiConverterUInt32.read(from: &buf), 
+                to: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListSectionMove, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.from, into: &buf)
+        FfiConverterUInt32.write(value.to, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListSectionMove_lift(_ buf: RustBuffer) throws -> ListSectionMove {
+    return try FfiConverterTypeListSectionMove.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListSectionMove_lower(_ value: ListSectionMove) -> RustBuffer {
+    return FfiConverterTypeListSectionMove.lower(value)
+}
+
+
+/**
+ * The animated batch: one `performBatchUpdates`, under UIKit's rules.
+ */
+public struct ListStructure: Equatable, Hashable {
+    /**
+     * Old section indexes.
+     */
+    public var deletedSections: [UInt32]
+    /**
+     * New section indexes.
+     */
+    public var insertedSections: [UInt32]
+    public var movedSections: [ListSectionMove]
+    /**
+     * Old index paths.
+     */
+    public var deletedItems: [ListIndexPath]
+    /**
+     * New index paths.
+     */
+    public var insertedItems: [ListIndexPath]
+    public var movedItems: [ListItemMove]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Old section indexes.
+         */deletedSections: [UInt32], 
+        /**
+         * New section indexes.
+         */insertedSections: [UInt32], movedSections: [ListSectionMove], 
+        /**
+         * Old index paths.
+         */deletedItems: [ListIndexPath], 
+        /**
+         * New index paths.
+         */insertedItems: [ListIndexPath], movedItems: [ListItemMove]) {
+        self.deletedSections = deletedSections
+        self.insertedSections = insertedSections
+        self.movedSections = movedSections
+        self.deletedItems = deletedItems
+        self.insertedItems = insertedItems
+        self.movedItems = movedItems
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListStructure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListStructure: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListStructure {
+        return
+            try ListStructure(
+                deletedSections: FfiConverterSequenceUInt32.read(from: &buf), 
+                insertedSections: FfiConverterSequenceUInt32.read(from: &buf), 
+                movedSections: FfiConverterSequenceTypeListSectionMove.read(from: &buf), 
+                deletedItems: FfiConverterSequenceTypeListIndexPath.read(from: &buf), 
+                insertedItems: FfiConverterSequenceTypeListIndexPath.read(from: &buf), 
+                movedItems: FfiConverterSequenceTypeListItemMove.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListStructure, into buf: inout [UInt8]) {
+        FfiConverterSequenceUInt32.write(value.deletedSections, into: &buf)
+        FfiConverterSequenceUInt32.write(value.insertedSections, into: &buf)
+        FfiConverterSequenceTypeListSectionMove.write(value.movedSections, into: &buf)
+        FfiConverterSequenceTypeListIndexPath.write(value.deletedItems, into: &buf)
+        FfiConverterSequenceTypeListIndexPath.write(value.insertedItems, into: &buf)
+        FfiConverterSequenceTypeListItemMove.write(value.movedItems, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListStructure_lift(_ buf: RustBuffer) throws -> ListStructure {
+    return try FfiConverterTypeListStructure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListStructure_lower(_ value: ListStructure) -> RustBuffer {
+    return FfiConverterTypeListStructure.lower(value)
+}
+
+
+/**
+ * A row that changed in place: reconfigure it without animation.
+ */
+public struct ListValueChange: Equatable, Hashable {
+    /**
+     * Its index path after the frame.
+     */
+    public var at: ListIndexPath
+    public var key: UInt64
+    /**
+     * The cell may draw taller or shorter: measure it again.
+     */
+    public var heightChanged: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Its index path after the frame.
+         */at: ListIndexPath, key: UInt64, 
+        /**
+         * The cell may draw taller or shorter: measure it again.
+         */heightChanged: Bool) {
+        self.at = at
+        self.key = key
+        self.heightChanged = heightChanged
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListValueChange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListValueChange: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListValueChange {
+        return
+            try ListValueChange(
+                at: FfiConverterTypeListIndexPath.read(from: &buf), 
+                key: FfiConverterUInt64.read(from: &buf), 
+                heightChanged: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListValueChange, into buf: inout [UInt8]) {
+        FfiConverterTypeListIndexPath.write(value.at, into: &buf)
+        FfiConverterUInt64.write(value.key, into: &buf)
+        FfiConverterBool.write(value.heightChanged, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListValueChange_lift(_ buf: RustBuffer) throws -> ListValueChange {
+    return try FfiConverterTypeListValueChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListValueChange_lower(_ value: ListValueChange) -> RustBuffer {
+    return FfiConverterTypeListValueChange.lower(value)
+}
+
+
+/**
+ * What the list shows besides the Macs.
+ */
+public struct ListView: Equatable, Hashable {
+    /**
+     * List only this Mac (the Mac filter); `None` lists every Mac.
+     */
+    public var scope: String?
+    /**
+     * The app draws other sections (an offline Mac's fold line): the
+     * Workspaces title stays even with Needs You and Pinned empty.
+     */
+    public var otherSectionsShown: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * List only this Mac (the Mac filter); `None` lists every Mac.
+         */scope: String?, 
+        /**
+         * The app draws other sections (an offline Mac's fold line): the
+         * Workspaces title stays even with Needs You and Pinned empty.
+         */otherSectionsShown: Bool) {
+        self.scope = scope
+        self.otherSectionsShown = otherSectionsShown
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ListView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListView {
+        return
+            try ListView(
+                scope: FfiConverterOptionString.read(from: &buf), 
+                otherSectionsShown: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ListView, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.scope, into: &buf)
+        FfiConverterBool.write(value.otherSectionsShown, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListView_lift(_ buf: RustBuffer) throws -> ListView {
+    return try FfiConverterTypeListView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListView_lower(_ value: ListView) -> RustBuffer {
+    return FfiConverterTypeListView.lower(value)
 }
 
 
@@ -4487,6 +5959,274 @@ public func FfiConverterTypeLinkPathLabel_lower(_ value: LinkPathLabel) -> RustB
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * A Mac's link, as the list reads it.
+ */
+
+public enum ListMacState: Equatable, Hashable {
+    
+    /**
+     * Every row as the Mac has it now.
+     */
+    case live
+    /**
+     * The last rows the phone saw, in their last order; nothing in Needs You.
+     */
+    case cached
+    /**
+     * Not listed (the app draws its fold line).
+     */
+    case offline
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ListMacState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListMacState: FfiConverterRustBuffer {
+    typealias SwiftType = ListMacState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListMacState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .live
+        
+        case 2: return .cached
+        
+        case 3: return .offline
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ListMacState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .live:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .cached:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .offline:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListMacState_lift(_ buf: RustBuffer) throws -> ListMacState {
+    return try FfiConverterTypeListMacState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListMacState_lower(_ value: ListMacState) -> RustBuffer {
+    return FfiConverterTypeListMacState.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What a row is.
+ */
+
+public enum ListRowKind: Equatable, Hashable {
+    
+    /**
+     * The section's title ("Needs You", "Pinned", "Workspaces"): first in
+     * its section.
+     */
+    case title(section: ListSectionKind
+    )
+    /**
+     * A workspace: `mac` the phone's Mac id, `workspace` the app's
+     * workspace id. Its value: [`WorkspacesListStore::value`].
+     */
+    case workspace(mac: String, workspace: String
+    )
+    /**
+     * A group's header: `group` its sidebar document item id, `folded` on
+     * this phone, `members` its workspaces listed under it (shown or folded
+     * away; not the ones in Needs You).
+     */
+    case groupHeader(mac: String, group: String, name: String, folded: Bool, members: UInt32
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ListRowKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListRowKind: FfiConverterRustBuffer {
+    typealias SwiftType = ListRowKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListRowKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .title(section: try FfiConverterTypeListSectionKind.read(from: &buf)
+        )
+        
+        case 2: return .workspace(mac: try FfiConverterString.read(from: &buf), workspace: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .groupHeader(mac: try FfiConverterString.read(from: &buf), group: try FfiConverterString.read(from: &buf), name: try FfiConverterString.read(from: &buf), folded: try FfiConverterBool.read(from: &buf), members: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ListRowKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .title(section):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeListSectionKind.write(section, into: &buf)
+            
+        
+        case let .workspace(mac,workspace):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(mac, into: &buf)
+            FfiConverterString.write(workspace, into: &buf)
+            
+        
+        case let .groupHeader(mac,group,name,folded,members):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(mac, into: &buf)
+            FfiConverterString.write(group, into: &buf)
+            FfiConverterString.write(name, into: &buf)
+            FfiConverterBool.write(folded, into: &buf)
+            FfiConverterUInt32.write(members, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRowKind_lift(_ buf: RustBuffer) throws -> ListRowKind {
+    return try FfiConverterTypeListRowKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListRowKind_lower(_ value: ListRowKind) -> RustBuffer {
+    return FfiConverterTypeListRowKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Which section a section is. They come in this order, each only when it
+ * lists a row.
+ */
+
+public enum ListSectionKind: Equatable, Hashable {
+    
+    case needsYou
+    case pinned
+    case workspaces
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ListSectionKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListSectionKind: FfiConverterRustBuffer {
+    typealias SwiftType = ListSectionKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListSectionKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .needsYou
+        
+        case 2: return .pinned
+        
+        case 3: return .workspaces
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ListSectionKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .needsYou:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .pinned:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .workspaces:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListSectionKind_lift(_ buf: RustBuffer) throws -> ListSectionKind {
+    return try FfiConverterTypeListSectionKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListSectionKind_lower(_ value: ListSectionKind) -> RustBuffer {
+    return FfiConverterTypeListSectionKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * The WebRTC media session beside a WireGuard link (browser video).
  */
 
@@ -5026,6 +6766,83 @@ public func FfiConverterTypeVncJsonError_lower(_ value: VncJsonError) -> RustBuf
     return FfiConverterTypeVncJsonError.lower(value)
 }
 
+
+/**
+ * Why the store could not open its directory.
+ */
+public enum WorkspacesListError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Disk(message: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension WorkspacesListError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkspacesListError: FfiConverterRustBuffer {
+    typealias SwiftType = WorkspacesListError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkspacesListError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Disk(
+            message: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WorkspacesListError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Disk(message):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkspacesListError_lift(_ buf: RustBuffer) throws -> WorkspacesListError {
+    return try FfiConverterTypeWorkspacesListError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkspacesListError_lower(_ value: WorkspacesListError) -> RustBuffer {
+    return FfiConverterTypeWorkspacesListError.lower(value)
+}
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -5125,6 +6942,54 @@ fileprivate struct FfiConverterOptionInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
+    typealias SwiftType = Double?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDouble.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -5165,6 +7030,78 @@ fileprivate struct FfiConverterOptionTypeLinkObserver: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLinkObserver.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeListFrame: FfiConverterRustBuffer {
+    typealias SwiftType = ListFrame?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeListFrame.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeListFrame.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeListRow: FfiConverterRustBuffer {
+    typealias SwiftType = ListRow?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeListRow.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeListRow.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeListRowValue: FfiConverterRustBuffer {
+    typealias SwiftType = ListRowValue?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeListRowValue.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeListRowValue.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5269,6 +7206,56 @@ fileprivate struct FfiConverterOptionSequenceTypeKeychainLeftover: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt32]
+
+    public static func write(_ value: [UInt32], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt32.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt32] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt32]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt32.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt64]
+
+    public static func write(_ value: [UInt64], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt64.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt64] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt64]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt64.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -5336,6 +7323,206 @@ fileprivate struct FfiConverterSequenceTypeKeychainLeftover: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKeychainLeftover.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListIndexPath: FfiConverterRustBuffer {
+    typealias SwiftType = [ListIndexPath]
+
+    public static func write(_ value: [ListIndexPath], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListIndexPath.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListIndexPath] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListIndexPath]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListIndexPath.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListItemMove: FfiConverterRustBuffer {
+    typealias SwiftType = [ListItemMove]
+
+    public static func write(_ value: [ListItemMove], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListItemMove.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListItemMove] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListItemMove]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListItemMove.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListMac: FfiConverterRustBuffer {
+    typealias SwiftType = [ListMac]
+
+    public static func write(_ value: [ListMac], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListMac.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListMac] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListMac]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListMac.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListRow: FfiConverterRustBuffer {
+    typealias SwiftType = [ListRow]
+
+    public static func write(_ value: [ListRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListRowInput: FfiConverterRustBuffer {
+    typealias SwiftType = [ListRowInput]
+
+    public static func write(_ value: [ListRowInput], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListRowInput.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListRowInput] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListRowInput]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListRowInput.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListSection: FfiConverterRustBuffer {
+    typealias SwiftType = [ListSection]
+
+    public static func write(_ value: [ListSection], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListSection.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListSection] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListSection]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListSection.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListSectionMove: FfiConverterRustBuffer {
+    typealias SwiftType = [ListSectionMove]
+
+    public static func write(_ value: [ListSectionMove], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListSectionMove.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListSectionMove] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListSectionMove]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListSectionMove.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeListValueChange: FfiConverterRustBuffer {
+    typealias SwiftType = [ListValueChange]
+
+    public static func write(_ value: [ListValueChange], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeListValueChange.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ListValueChange] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ListValueChange]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeListValueChange.read(from: &buf))
         }
         return seq
     }
@@ -6014,7 +8201,67 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprediction_tick() != 43253) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_apply_doc_batch() != 56771) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_clear() != 53529) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_current() != 46248) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_flush() != 55244) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_fold() != 5860) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_load_doc() != 2826) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_persistent() != 8922) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_prepare() != 13049) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_remove_rows() != 1636) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_reset_rows() != 31739) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_row() != 59508) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_rows() != 18983) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_set_fold() != 42515) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_set_macs() != 3415) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_set_view() != 9424) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_take_frame() != 30591) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_upsert_rows() != 14445) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_value() != 44673) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_terminalprediction_new() != 21303) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_workspacesliststore_in_memory() != 41348) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_workspacesliststore_open() != 132) {
         return InitializationResult.apiChecksumMismatch
     }
 
