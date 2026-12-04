@@ -18,6 +18,17 @@ public struct TurnFailureCopy: Hashable, Sendable {
     public let sentence: String
     /// The agent's raw message, when it says more than the sentence (under Details).
     public let detail: String?
+    /// The sentence only says the turn failed: no kind matched, and the message had no words
+    /// to show (none, or only a URL or a JSON body).
+    public let isGeneric: Bool
+
+    /// Why, in one short sentence (the sentence's first), for a one-line note such as the
+    /// paused queue's; nil when the copy only says the turn failed.
+    public var reason: String? {
+        guard !isGeneric else { return nil }
+        guard let end = sentence.range(of: ". ") else { return sentence }
+        return String(sentence[..<end.lowerBound]) + "."
+    }
 
     /// - Parameters:
     ///   - message: the turn's error text (`turn_result.errorText`, else `error`).
@@ -28,6 +39,7 @@ public struct TurnFailureCopy: Hashable, Sendable {
             kind = .other
             sentence = "The turn ended with an error."
             detail = nil
+            isGeneric = true
             return
         }
         let parts = Self.apiError(raw)
@@ -35,6 +47,8 @@ public struct TurnFailureCopy: Hashable, Sendable {
         let name = [harnessName, harness].compactMap { $0?.isEmpty == false ? $0 : nil }.first ?? "The agent"
         let status = Self.firstMatch(#"\b([45]\d\d)\b"#, in: raw)
         let via = Self.via(raw, harness: harness)
+        // The JSON body's message as a sentence, else plain text as it is; never a URL or JSON.
+        let otherText = parts.message.flatMap { Self.readable($0).map(Self.capitalized) } ?? Self.readable(raw)
         let sentence: String = switch kind {
         case .trustPending: "Answer the folder trust question on the Mac first."
         case .trustUntrusted: "This folder isn't trusted, so the agent can't take prompts here."
@@ -54,10 +68,11 @@ public struct TurnFailureCopy: Hashable, Sendable {
         case .subscriptionLogin: "\(name) is signed out or its sign-in expired."
         case .auth: "The provider refused \(name)’s credentials (\(status ?? "401"))."
         case .modelUnavailable: "\(name) can't use this model with the Mac's account. Pick another model."
-        case .other: parts.message.map(Self.capitalized) ?? raw
+        case .other: otherText ?? "\(name) stopped with an error."
         }
         self.kind = kind
         self.sentence = sentence
+        isGeneric = kind == .other && otherText == nil
         detail = sentence == raw ? nil : raw
     }
 
@@ -121,7 +136,9 @@ public struct TurnFailureCopy: Hashable, Sendable {
     private static let addCommand = #"\b(cr add (?:codex|claude|opencode))\b"#
     private static let modelUnavailable = #"\bmodel\b.{0,80}\b(?:is not supported|isn't supported|not supported|does not exist|is not available|not available|not found|unknown model|no access)|(?:unknown|unsupported|invalid) model"#
     private static let rate = #"\b(?:429|529)\b|rate.?limit|too many requests|overloaded|at capacity|no non-exhausted|usage limit|quota|\b503\b|service unavailable"#
-    private static let unreachable = #"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out"#
+    /// Network failures, Codex's dropped stream included (its Rust client's "stream
+    /// disconnected before completion: error sending request for url (…)", I35 audit).
+    private static let unreachable = #"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out|stream disconnected|error sending request|error decoding response body|unexpected (?:eof|end of (?:file|stream))"#
     private static let invalidKey = #"invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|api key (?:is )?(?:missing|not set|not found|invalid)|no api key|(?:ANTHROPIC|OPENAI)_API_KEY"#
     private static let subscription = #"not logged in|login required|please (?:run )?/login|(?:claude|codex) (?:auth )?login|oauth token (?:has )?expired|session (?:has )?expired|refresh token|invalid_grant|sign(?:ed)? ?in again"#
     private static let auth = #"\b40[13]\b|unauthori[sz]ed|forbidden|authenticat|\boauth\b"#
@@ -147,6 +164,14 @@ public struct TurnFailureCopy: Hashable, Sendable {
             return host
         }
         return harness.flatMap { proxyProfiles[$0] }
+    }
+
+    /// `text` when it reads as words: nil when it carries a URL or a JSON body, which the card
+    /// never shows as its sentence (the raw text stays under Details).
+    static func readable(_ text: String) -> String? {
+        if text.range(of: #"[a-z][a-z0-9+.-]*://"#, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+        if text.range(of: #"[{\[]\s*""#, options: .regularExpression) != nil, text.contains("}") || text.contains("]") { return nil }
+        return text
     }
 
     private static func capitalized(_ text: String) -> String {
