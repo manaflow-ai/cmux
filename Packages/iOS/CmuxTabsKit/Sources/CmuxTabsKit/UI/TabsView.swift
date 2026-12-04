@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import SwiftUI
 import UIKit
 
@@ -60,6 +61,23 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let keyboard: CGFloat
 
     @State private var chrome = ChromeState()
+    /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
+    @State private var stripRestToken = 0
+    /// A tapped chip the page is sliding to.
+    @State private var stripTapTarget: Int?
+    /// The quick slide's gesture in flight (`TabsKitQuickSlide`).
+    @State private var quickSlide = QuickSlideState()
+    /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
+    /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
+    @State private var parkedOnNewTab = false
+    /// The New Tab chip's menu is open.
+    @State private var newTabMenuOpen = false
+    /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
+    /// from the right once it is active.
+    @State private var newTabPickedFrom: TabsKitTab.ID?
+    /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
+    @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
+    @AppStorage(TabsKitDevSwitch.newTabMenuKey) private var newTabMenuSwitch = TabsKitDevSwitch.on
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?
     /// The page <-> grid transition (one interruptible progress value).
@@ -173,7 +191,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     Text(confirmation.message)
                 }
 
-            if chrome.swiping {
+            if chrome.swiping, showsStrip {
+                stripNeighbors
+            } else if chrome.swiping {
                 swipeNeighbor
             }
 
@@ -190,42 +210,27 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
             }
 
-            if let tab = activeTab, !chrome.swiping, !chrome.editing {
-                // Above the toolbar, riding the keyboard while it is up. Part
-                // of the zoom: it stays laid out in every phase and is drawn
-                // through the page's own rect, fading over the first half
-                // (`AccessoryZoom`), so the tabs button no longer removes it
-                // in one frame and shifts the page before the zoom starts.
-                // The path reads the grid's scroll: only while the zoom moves,
-                // so a settled grid's scroll frame does not re-run this screen.
-                let moving = zoomState.phase == .animating || zoomState.phase == .interactive
-                let z = AccessoryZoom.presentation(zoomState, path: moving ? zoomPath() : ZoomRectPath(full: fullRect, card: fullRect))
-                #if DEBUG
-                let _ = AccessoryProbe.note(z, moving: moving,
-                                            bottom: size.height - (keyboard > 0 ? keyboard : size.height - layout.capsule.minY + 8))
-                #endif
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    // Held still while the zoom moves and on the grid: the
-                    // zoom re-runs this screen every frame, and a fresh
-                    // context re-ran the composer's body on each of them.
-                    DormantGate(dormant: zoomState.phase != .page) {
-                        source.accessory(for: tab, context: contentContext)
+            if activeTab != nil, zoomState.phase == .page, !chrome.swiping || showsStrip, !chrome.editing {
+                // Above the toolbar, riding the keyboard while it is up; only on the settled page,
+                // gone when the zoom starts (#73905).
+                // With live pages beside the active one (`livePageTabs`), each has its own row, laid
+                // out with its page and sliding with it, so the row a landing shows was there (and
+                // measured) before. One row per tab, keyed by its view identity: another tab (a card
+                // tapped on the grid) is another row, never the held one.
+                ForEach(livePageTabs, id: \.viewID) { tab in
+                    let isActive = tab.id == activeID
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        source.accessory(for: tab, context: contentContext(for: tab.id))
                     }
-                    .equatable()
-                    // Another tab (a card tapped on the grid) is another row,
-                    // never the held one.
-                    .id(tab.id)
+                    // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
+                    .padding(.bottom, keyboard > 0 ? keyboard
+                             : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
+                    .frame(width: size.width, height: size.height)
+                    .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
+                    .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
+                    .accessibilityHidden(!isActive)
                 }
-                // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
-                .padding(.bottom, keyboard > 0 ? keyboard
-                         : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
-                .frame(width: size.width, height: size.height)
-                .scaleEffect(z.scale, anchor: .topLeading)
-                .offset(x: z.origin.x, y: z.origin.y)
-                .opacity(z.opacity)
-                .allowsHitTesting(z.interactive)
-                .accessibilityHidden(!z.accessible)
             }
 
             // Out of the hierarchy on the settled grid (invisible there, and
@@ -246,11 +251,23 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,
                         onSwipeUpChanged: swipeUpChanged, onSwipeUpEnded: swipeUpEnded,
-                        onSwipeCancelled: swipeCancelled)
+                        onSwipeCancelled: swipeCancelled,
+                        strip: showsStrip ? ToolbarStrip(entries: stripEntries, activeID: stripShownID, liveID: activeID,
+                                                         newTabIsPage: newTabIsPage,
+                                                         newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
+                                                         onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
+                                                         restToken: stripRestToken,
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
                 .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
+            }
+
+            // The quick slide over the page: its rail, scrubber, drawer or counter.
+            if let quick = quickSlideContext, zoomState.phase == .page, !chrome.editing {
+                QuickSlideLayer(context: quick, entries: stripEntries, activeIndex: stripShownIndex, preview: quickSlidePreview)
+                    .allowsHitTesting(!chrome.menuOpen)
             }
 
             // Kept mounted (transparent) so the droplet starts growing on
@@ -296,6 +313,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
+        .overlay(alignment: .topLeading) { StripProbeLabel() }
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
+            guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
+                  let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
+            pickFromNewTabMenu(option)
+        }
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
         // Leaving the foreground cancels the touches without ending their
         // gestures: a swipe up left part-way would keep the bar untouchable.
@@ -320,6 +343,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // closed) is offered as a static card too, so it rides the reflow
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
+            if let new {
+                let viewID = tabs.first { $0.id == new }?.viewID ?? new
+                StripProbe.note { log, now in
+                    log.newTabOpened(id: new, at: now)
+                    log.activated(new, viewID: viewID, at: now)
+                }
+            }
+            // The tab a kind picked in the New Tab menu made: it slides in beside the one it was
+            // picked over. Any other tab becoming active just takes the strip off the chip.
+            if let from = newTabPickedFrom, old == from, let new { slideIntoNewTab(from: from, to: new) }
+            if parkedOnNewTab { leaveNewTabPage() }
+            // A new browser tab opens with its address field up, as Safari's does.
+            if let new, zoomState.phase == .page, source.takeAddressEditingRequest(for: new) { beginEditing() }
             if zoomState.phase == .overview { activeChangedOnGrid = true }
             guard zoomState.phase == .overview, let new, new != staticCardID else { return }
             if let old, old == staticCardID { source.resumeLiveContent(old) }
@@ -424,17 +460,30 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Page
 
+    /// A live page's context: the active tab's, or for a page beside it the same, not interactive.
+    private func contentContext(for id: TabsKitTab.ID) -> TabsKitContentContext {
+        var context = contentContext
+        if id != activeID { context.isInteractive = false }
+        return context
+    }
+
     private var contentContext: TabsKitContentContext {
         let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
         let top = theme.metrics.barEdge == .top
-        let chrome = chrome, theme = theme
-        return TabsKitContentContext(
+        let chrome = chrome, theme = theme, strip = showsStrip
+        var context = TabsKitContentContext(
             pageSize: size,
             safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
-            onScroll: { dy in chrome.pageDragged(dy, theme) })
+            onScroll: { dy in
+                // The strip's bar stays: Conductor's toolbar never collapses into a pill.
+                if !strip { chrome.pageDragged(dy, theme) }
+            })
+        context.showsTabStrip = strip
+        context.onBeginAddressEditing = { self.beginEditing() }
+        return context
     }
 
     /// The active tab's live page. It stays at one place in the view tree
@@ -457,7 +506,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             : ZoomPresentation.make(phase: phase, progress: zoomState.progress, offset: .zero, full: fullRect,
                                     card: activeCardContentRect.offsetBy(dx: activeID.map { cardSwipes.offset($0) } ?? 0, dy: 0),
                                     gridOrigin: .zero, screenRadius: theme.metrics.screenRadius, cardRadius: overviewLayout.cardRadius,
-                                    settledPageRadius: chrome.swiping ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
+                                    settledPageRadius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
         let asCard = phase == .overview && staticCardID != nil && staticCardID == activeID
         let scale = size.width > 0 ? max(0.01, g.rect.width / size.width) : 1
         // The card's content anchor, moving with the zoom's scale.
@@ -467,32 +516,43 @@ struct TabsScreen<Source: TabsDataSource>: View {
             : CardChrome.zoomCloseOpacity(progress: zoomState.progress, headingToOverview: phase == .interactive || zoomState.headingToOverview)
         ZStack(alignment: .topLeading) {
             theme.colors.pageBackground
-            if let tab = activeTab {
-                // Held still while the zoom moves (`DormantGate`): it gets
-                // the zoom's first context (not interactive) once, instead
-                // of re-running its body on every frame of the zoom.
-                DormantGate(dormant: phase == .animating || phase == .interactive) {
-                    source.content(for: tab, context: contentContext)
+            // The active tab's page, and with the paged strip the live pages beside it
+            // (`livePageTabs`), each at its own place in the row: one view per tab, kept as the
+            // active tab changes, so landing on a page moves nothing in it.
+            ForEach(livePageTabs, id: \.viewID) { tab in
+                let isActive = tab.id == activeID
+                ZStack(alignment: .topLeading) {
+                    // Held still while the zoom moves (`DormantGate`): it gets
+                    // the zoom's first context (not interactive) once, instead
+                    // of re-running its body on every frame of the zoom.
+                    DormantGate(dormant: phase == .animating || phase == .interactive) {
+                        source.content(for: tab, context: contentContext(for: tab.id))
+                    }
+                    .equatable()
+                        .offset(y: -contentOffset)
+                        .modifier(StripProbeMount(id: tab.viewID))
+                    // Until the content is ready, and while a new tab grows from
+                    // the screen's centre, its card stands in (a web view that
+                    // was just created draws nothing for about 300 ms).
+                    if !source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page) {
+                        ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
+                            .allowsHitTesting(false)
+                            // Safari's new start page sharpens as it grows.
+                            .blur(radius: newTabZoomID == tab.id && newTabZoom.blurs && phase != .page
+                                  ? 8 * min(1, max(0, zoomState.progress)) : 0)
+                    }
                 }
-                .equatable()
-                    .offset(y: -contentOffset)
-                    .id(tab.id)
-                // Until the content is ready, and while a new tab grows from
-                // the screen's centre, its card stands in (a web view that
-                // was just created draws nothing for about 300 ms).
-                if !source.isContentReady(tab.id) || (newTabZoomID == tab.id && phase != .page) {
-                    ScaledContent(pageSize: size) { source.card(for: tab).offset(y: -contentOffset).environment(\.tabsKitCardPageSize, size) }
-                        .allowsHitTesting(false)
-                        // Safari's new start page sharpens as it grows.
-                        .blur(radius: newTabZoomID == tab.id && newTabZoom.blurs && phase != .page
-                              ? 8 * min(1, max(0, zoomState.progress)) : 0)
-                }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .offset(x: livePageX(tab.id))
+                .allowsHitTesting(isActive)
+                .accessibilityHidden(!isActive)
             }
         }
         .frame(width: size.width, height: size.height)
         .scaleEffect(scale, anchor: .topLeading)
         .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
-        .clipShape(.rect(cornerRadius: g.radius, style: .continuous))
+        // Live pages beside the active one draw outside its rect (`livePageTabs`).
+        .clipShape(PageClip(radius: g.radius, spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
         // The grid cards' shadow, growing with the zoom: the card the page
         // lands on has it, so it no longer appears in one frame at the
         // hand-off (and vanishes in one when the page leaves the card).
@@ -676,10 +736,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// Prepares the grid when it is about to appear from the page.
     private func prepareOverview(revealing index: Int, count: Int) {
         source.overviewWillAppear()
-        // The accessory row stays mounted through the zoom (it used to be
-        // removed here, which also ended its text field's editing): the
-        // keyboard goes down with the page, never stays up over the grid.
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount)
@@ -696,6 +752,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// Tabs button: page -> grid, or reverse a zoom that is heading to the page.
     private func openOverview() {
         if chrome.editing { endEditing() }
+        if parkedOnNewTab { leaveNewTabPage() }
         if zoomState.phase == .page {
             zoomTabId = activeID
             prepareOverview(revealing: activeIndex ?? 0, count: tabs.count)
@@ -927,10 +984,292 @@ struct TabsScreen<Source: TabsDataSource>: View {
         return await source.close(id)
     }
 
+    // MARK: Paged strip
+
+    /// The top bar shows the paged strip of the active tab's pane (`TabsKitToolbarStyle.pagedTabs`).
+    private var showsStrip: Bool {
+        theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
+    }
+
+    /// The strip's pages: the active tab's pane's tabs, then New Tab when the source can make one.
+    private var stripEntries: [StripEntry] {
+        guard let id = activeID else { return [] }
+        var entries = source.stripTabs(for: id).map(StripEntry.tab)
+        if !entries.contains(where: { $0.id == id }), let tab = activeTab { entries = [.tab(tab)] }
+        if !source.newTabOptions.isEmpty { entries.append(.newTab) }
+        return entries
+    }
+
+    private var stripActiveIndex: Int { stripEntries.firstIndex { $0.id == activeID } ?? 0 }
+
+    // MARK: Quick slide
+
+    /// The entry the strip rests on (the New Tab chip while its menu is open), as an index.
+    private var stripShownIndex: Int { stripEntries.firstIndex { $0.id == stripShownID } ?? stripActiveIndex }
+
+    /// The strip's quick slide, when the theme turns one on.
+    private var quickSlideContext: QuickSlideContext? {
+        let mode = theme.metrics.quickSlide
+        guard showsStrip, mode != .off else { return nil }
+        let layout = toolbarLayout
+        let bottom = size.height - max(keyboard, safeBottom)
+        let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
+                                          // The rail stops above the composer and the terminal's key row.
+                                          railBottom: bottom - 96, dropBottom: bottom - 12)
+        return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump)
+    }
+
+    /// A small live preview of a strip entry for the quick slide's callout (nil: New Tab).
+    private func quickSlidePreview(_ index: Int) -> AnyView? {
+        let entries = stripEntries
+        guard entries.indices.contains(index), case .tab(let tab) = entries[index] else { return nil }
+        let size = size
+        return AnyView(ScaledContent(pageSize: size) { source.card(for: tab).environment(\.tabsKitCardPageSize, size) })
+    }
+
+    /// The quick slide picked `entries[index]`: that tab at once (the slide already showed where
+    /// it goes; paging through every tab between would be a blur), or New Tab: its chip's menu
+    /// when a roll reaches the chip (`newTabIsPage`), else a new tab.
+    private func quickJump(_ index: Int) {
+        let entries = stripEntries
+        guard entries.indices.contains(index) else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        switch entries[index] {
+        case .tab(let tab):
+            guard tab.id != activeID || parkedOnNewTab else { return }
+            withTransaction(t) {
+                stripTapTarget = nil
+                parkedOnNewTab = false
+                newTabMenuOpen = false
+                if tab.id != activeID { source.activate(tab.id) }
+                chrome.swipeOffset = 0
+                chrome.swiping = false
+            }
+        case .newTab where newTabIsPage:
+            // As a roll onto the chip does: the tab on screen stays and the chip's menu opens.
+            withTransaction(t) {
+                stripTapTarget = nil
+                chrome.swipeOffset = 0
+                chrome.swiping = false
+                parkedOnNewTab = true
+                newTabMenuOpen = true
+            }
+        case .newTab:
+            guard let option = source.newTabOptions.first else { return }
+            Task {
+                let id = await source.createTab(option)
+                if id == nil { stripRestToken += 1 }
+            }
+        }
+    }
+
+    /// The entry the strip rests on: the New Tab chip while it is picked, else the active tab.
+    private var stripShownID: String? { parkedOnNewTab ? PagedTabStrip.newTabID : activeID }
+
+    /// A swipe past the last tab rolls onto the New Tab chip, which opens its menu
+    /// (`TabsKitDevSwitch.newTabMenuKey`).
+    private var newTabIsPage: Bool {
+        showsStrip && TabsKitDevSwitch.isOn(newTabMenuSwitch) && !source.newTabOptions.isEmpty
+    }
+
+    /// The last tab's index in the strip (the entry before the New Tab chip).
+    private var stripLastTabIndex: Int {
+        stripEntries.lastIndex { !$0.isNewTab } ?? 0
+    }
+
+    /// The tabs beside the active one are live pages (`TabsKitDevSwitch.liveNeighborsKey`): only
+    /// on the settled page with the strip, never while the page zooms or the grid shows.
+    private var livePagesOn: Bool {
+        showsStrip && zoomState.phase == .page && TabsKitDevSwitch.isOn(liveNeighborsSwitch)
+    }
+
+    /// The tabs whose live pages are mounted: the active one, and with `livePagesOn` the ones
+    /// beside it and wherever the strip is or is heading (`StripLivePages`). A tab slides in as
+    /// itself, already laid out at full size with its row below it, so the landing is the page
+    /// as it slid in (Aziz, 2026-12-01: "the tab content shouldn't shift when i scroll to it";
+    /// before, a card slid in and the live page replaced it at the landing).
+    private var livePageTabs: [TabsKitTab] {
+        guard let active = activeTab else { return [] }
+        guard livePagesOn else { return [active] }
+        let entries = stripEntries
+        let index = stripActiveIndex
+        let position = chrome.swiping ? CGFloat(index) - chrome.swipeOffset / max(1, size.width) : nil
+        let pages = StripLivePages.indices(count: entries.count, active: index, position: position, target: stripTapTarget)
+        let live = pages.compactMap { i -> TabsKitTab? in
+            if case .tab(let tab) = entries[i] { tab } else { nil }
+        }
+        return live.contains { $0.id == active.id } ? live : [active] + live
+    }
+
+    /// Where a live page sits in the row, from the active page (one page width per entry).
+    private func livePageX(_ id: TabsKitTab.ID) -> CGFloat {
+        guard livePagesOn, id != activeID, let index = stripEntries.firstIndex(where: { $0.id == id }) else { return 0 }
+        return CGFloat(index - stripActiveIndex) * size.width
+    }
+
+    /// A kind picked in the New Tab chip's menu: the menu closes and the source makes the tab. The
+    /// tab on screen stays as it is until the new one is active, which then slides in
+    /// (`slideIntoNewTab`). A kind that asks first (a sheet) or a refusal leaves the tab on screen;
+    /// the strip goes back to it if nothing opens.
+    private func pickFromNewTabMenu(_ option: TabsKitNewTabOption) {
+        newTabMenuOpen = false
+        let from = activeID
+        newTabPickedFrom = from
+        StripProbe.note { log, now in log.newTabPicked(option.id, from: from, at: now) }
+        Task {
+            _ = await source.createTab(option)
+            try? await Task.sleep(for: .seconds(12))
+            if newTabPickedFrom == from, activeID == from, parkedOnNewTab { leaveNewTabPage() }
+        }
+    }
+
+    /// The menu went away with no pick: the strip rolls back to the tab on screen, untouched.
+    private func dismissNewTabMenu() {
+        guard newTabMenuOpen else { return }
+        newTabMenuOpen = false
+        leaveNewTabPage()
+    }
+
+    /// The tab a picked kind made is active: the row of live pages starts where it was (the
+    /// tab it was picked over in the middle) and runs the swipe spring to the new tab.
+    private func slideIntoNewTab(from: TabsKitTab.ID, to: TabsKitTab.ID) {
+        newTabPickedFrom = nil
+        let entries = stripEntries
+        guard livePagesOn, let fromIndex = entries.firstIndex(where: { $0.id == from }),
+              let toIndex = entries.firstIndex(where: { $0.id == to }), fromIndex != toIndex else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            chrome.swiping = true
+            chrome.swipeOffset = CGFloat(toIndex - fromIndex) * size.width
+        }
+        withAnimation(theme.motion.resolve(theme.motion.swipe)) {
+            chrome.swipeOffset = 0
+        } completion: {
+            guard stripTapTarget == nil else { return }
+            endStripSwipe()
+        }
+    }
+
+    /// Off the New Tab chip: its menu closes and the strip rolls back to the active tab (another
+    /// tab became active, the grid is opening, or the menu was dismissed).
+    private func leaveNewTabPage() {
+        parkedOnNewTab = false
+        newTabMenuOpen = false
+        StripProbe.shared?.keptID = nil
+    }
+
+    /// The strip moved under the finger: the page follows it 1:1, a page width per chip.
+    private func stripMoved(_ position: CGFloat) {
+        guard stripTapTarget == nil else { return }
+        if !chrome.swiping { StripProbe.note { log, _ in log.swipeBegan() } }
+        if parkedOnNewTab, !newTabMenuOpen { leaveNewTabPage() }
+        // The page never follows the strip past the last tab: rolling onto the New Tab chip
+        // leaves the tab on screen where it is.
+        let page = newTabIsPage ? min(position, CGFloat(stripLastTabIndex)) : position
+        chrome.swipeOffset = (CGFloat(stripActiveIndex) - page) * size.width
+        if !chrome.swiping { chrome.swiping = true }
+    }
+
+    /// The strip is heading to `index` (a release, a tapped chip) on the swipe spring: the page
+    /// runs the same spring beside it, then that tab becomes active; the active page itself
+    /// springs back. New Tab makes a tab; its blank page stays until the tab opens.
+    private func stripReleased(_ index: Int) {
+        let entries = stripEntries
+        guard entries.indices.contains(index) else { return }
+        let active = stripActiveIndex
+        StripProbe.note { log, now in log.released(at: now) }
+        let toChip = newTabIsPage && entries[index].isNewTab
+        stripTapTarget = index
+        chrome.swiping = true
+        withAnimation(theme.motion.resolve(theme.motion.swipe)) {
+            // To the New Tab chip the page stays on the tab it shows (springs back to it).
+            chrome.swipeOffset = toChip ? 0 : (CGFloat(active) - CGFloat(index)) * size.width
+        } completion: {
+            guard stripTapTarget == index else { return }
+            stripTapTarget = nil
+            switch entries[index] {
+            case .tab(let tab):
+                StripProbe.note { log, now in
+                    // Pages are mounted under their view identity (`TabsKitTab.viewID`).
+                    if tab.id == activeID { log.cancelled() } else { log.landed(id: tab.viewID, at: now) }
+                }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    parkedOnNewTab = false
+                    if tab.id != activeID { source.activate(tab.id) }
+                    chrome.swipeOffset = 0
+                    chrome.swiping = false
+                }
+            case .newTab where newTabIsPage:
+                // The chip opens its menu over the tab on screen, which stays as it was; nothing
+                // is built for the landing (the menu's rows are the source's options).
+                StripProbe.shared?.keptID = activeTab?.viewID ?? activeID
+                endStripSwipe()
+                parkedOnNewTab = true
+                newTabMenuOpen = true
+            case .newTab:
+                StripProbe.note { log, now in log.landedOnNewTab(at: now) }
+                guard let option = source.newTabOptions.first else { return endStripSwipe() }
+                Task {
+                    let id = await source.createTab(option)
+                    endStripSwipe()
+                    if id == nil { stripRestToken += 1 }
+                }
+            }
+        }
+    }
+
+    private func endStripSwipe() {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            chrome.swipeOffset = 0
+            chrome.swiping = false
+        }
+    }
+
+    /// The pages beside the live one while the strip moves: the entries on either side of its
+    /// position, side by side with no gap (Conductor's pages slide flat, unscaled).
+    @ViewBuilder private var stripNeighbors: some View {
+        let entries = stripEntries
+        let active = stripActiveIndex
+        let position = CGFloat(active) - chrome.swipeOffset / max(1, size.width)
+        let pages = Set([Int(position.rounded(.down)), Int(position.rounded(.up))] + (stripTapTarget.map { [$0] } ?? []))
+            // Live pages (`livePageTabs`) draw themselves; with the menu the page never heads to New Tab.
+            .filter { entries.indices.contains($0) && $0 != stripActiveIndex
+                && !(livePagesOn && !entries[$0].isNewTab) && !(newTabIsPage && entries[$0].isNewTab) }
+            .sorted()
+        ZStack(alignment: .topLeading) {
+            theme.colors.pageBackground
+            // Keyed by the entry's view identity, not its index: a tab added or closed while the strip
+            // moves shifts the indices, and an index key would hand one tab's card to another.
+            ForEach(pages.map { (index: $0, id: entries[$0].viewID) }, id: \.id) { page in
+                let index = page.index
+                Group {
+                    if case .tab(let tab) = entries[index] {
+                        ScaledContent(pageSize: size) { source.card(for: tab).environment(\.tabsKitCardPageSize, size) }
+                    } else {
+                        theme.colors.pageBackground
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .offset(x: CGFloat(index - active) * size.width + chrome.swipeOffset)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+
     private func swipeChanged(_ dx: CGFloat) {
         if !chrome.swiping { chrome.swiping = true }
-        let atFirst = (activeIndex ?? 0) == 0
-        chrome.swipeOffset = dx > 0 && atFirst ? dx * 0.25 : dx
+        // No tab before the first or after the last: a drag there does not move the page.
+        let index = activeIndex ?? 0
+        let atFirst = index == 0, atLast = index >= tabs.count - 1
+        chrome.swipeOffset = (dx > 0 && atFirst) || (dx < 0 && atLast) ? 0 : dx
         // The tab the swipe heads to starts its content now, once per direction.
         if case .tab(let tab)? = swipeNeighborTab(for: dx), chrome.swipeWarmed != tab.id {
             chrome.swipeWarmed = tab.id
@@ -944,9 +1283,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let commit = abs(predicted) > size.width * 0.35 || abs(dx) > size.width * 0.5
         var target: CGFloat = 0
         var destination: String?? = nil  // .some(nil) = a new tab
-        if commit, dx < 0 {
+        if commit, dx < 0, index + 1 < tabs.count {
             target = -pitch
-            destination = index + 1 < tabs.count ? .some(tabs[index + 1].id) : .some(nil)
+            destination = .some(tabs[index + 1].id)
         } else if commit, dx > 0, index > 0 {
             target = pitch
             destination = .some(tabs[index - 1].id)

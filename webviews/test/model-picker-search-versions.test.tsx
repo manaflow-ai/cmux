@@ -222,14 +222,21 @@ describe("model search lists bigger versions first", () => {
     expect(sections()["Pi"]).toEqual(["GPT-5 mini", "GPT-5.1 mini"]);
   });
 
-  test("a harness's own menu keeps its order; its other models list each line newest first", async () => {
+  // Lawrence, later on Dec 3: his Claude Code tab still showed Fable 5.1, which Claude Code's own menu
+  // names, where he wants 5.2. Nothing typed, each tab lists a line's bigger version first, in the
+  // place the harness's menu gave the line.
+  test("with nothing typed, each tab lists a line's bigger version first, lines in the harness's order", async () => {
     await openPicker();
-    const tab = doc().querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Pi"]')!;
-    await act(async () => tab.click());
-    await settle();
+    const showTab = async (name: string) => {
+      const tab = doc().querySelector<HTMLElement>(`.acpmux-cols-tab[role="tab"][aria-label="${name}"]`)!;
+      await act(async () => tab.click());
+      await settle();
+    };
+    await showTab("Claude Code");
+    expect(options()).toEqual(["Opus 5.5", "Fable 5.2", "Fable 5.1", "Fable 5"]);
+    await showTab("Pi");
     const names = options();
-    // The harness reports Fable 5.9 then 5.10 as its menu: that order stands (relevantModels.ts).
-    expect(names.slice(0, 2)).toEqual(["Fable 5.9", "Fable 5.10"]);
+    expect(names.slice(0, 2)).toEqual(["Fable 5.10", "Fable 5.9"]);
     // Sonnet's versions below it, newest first, dated snapshots newest first.
     const sonnet = names.filter((name) => name?.startsWith("Sonnet"));
     expect(sonnet).toEqual(["Sonnet 4.5", "Sonnet 4 2025-09-29", "Sonnet 4 2025-05-14", "Sonnet 4"]);
