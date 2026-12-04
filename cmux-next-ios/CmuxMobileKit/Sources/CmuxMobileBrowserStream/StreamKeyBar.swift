@@ -198,6 +198,7 @@ struct StreamKeyBarRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser.keys.row")
         .accessibilityActions {
+            // visible-only: the bar's fixed keys (at most eleven) that are scrolled out of view
             ForEach(StreamKeyBarItem.all.filter { clipped.contains($0) }, id: \.self) { item in
                 Button(item.title) { press(item) }
             }
