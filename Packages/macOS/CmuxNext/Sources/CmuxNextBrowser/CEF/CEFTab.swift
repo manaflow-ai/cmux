@@ -209,9 +209,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored public var pageSeeThrough = false {
         didSet { if pageSeeThrough != oldValue { applyPageBackground() } }
     }
-    /// The fork's see-through switch was last turned on for this tab (``CEFTab/showsPaneGround``), so leaving it turns
-    /// it off; a page never see-through never calls it.
-    @ObservationIgnored var seeThroughSent = false
+    /// The background color and see-through switch last sent to this tab's browser (``CEFTab/applyPageBackground()``): a
+    /// show of a page whose theme did not change sends neither.
+    @ObservationIgnored var backgroundSent = CEFPageBackgroundSent()
     /// Answers the page's requests for its dynamic paths (a cmux page whose scheme entry has
     /// ``CEFPageSchemes/Entry/dynamicPrefixes``); nil answers every one with a 404.
     @ObservationIgnored public var pageResources: (@MainActor (URL, String?) async -> CEFPageResponse)?
