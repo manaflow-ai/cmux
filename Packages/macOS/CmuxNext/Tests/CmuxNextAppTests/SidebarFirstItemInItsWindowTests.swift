@@ -207,9 +207,9 @@ struct SidebarFirstItemInItsWindowTests {
                     + "\(ownA) in \(services.windows.registry.value.owner(of: ownA) ?? "none")"
             })
             #expect(services.windows.registry.value.owner(of: ownA) == windowB.state.id, "the tab's workspace stayed in window A")
-            // Window A, on the same space, keeps showing it as a guest view: the click did not act in window A.
-            #expect(services.windows.registry.value.window(windowA.state.id)?.guests.contains(ownA) == true,
-                    "window A does not list the moved workspace as a guest")
+            // Each window has its own spaces (Lawrence 2026-12-03): window A no longer lists the workspace window B took.
+            #expect(services.windows.registry.value.window(windowA.state.id)?.guests.contains(ownA) != true,
+                    "window A lists window B's workspace as a guest")
             #expect(ownedA() == membersA.filter { $0 != ownA }, "window A still owns the workspace whose tab was clicked in window B")
         }
     }

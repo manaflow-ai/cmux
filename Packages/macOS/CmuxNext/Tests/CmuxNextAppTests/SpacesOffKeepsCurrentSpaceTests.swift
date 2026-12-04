@@ -234,7 +234,8 @@ struct SpacesOffKeepsCurrentSpaceTests {
         #expect(windows.spacesShown)
         windowMenu.update()
         let shownRows = Set(windowMenu.items.filter { !$0.isHidden }.compactMap { $0.representedObject as? String })
-        #expect(shownRows.isSuperset(of: ["space.new", "space.previous", "space.next"]), "the Window menu lacks space rows: \(shownRows.sorted())")
+        #expect(shownRows.isSuperset(of: ["space.previous", "space.next"]), "the Window menu lacks space rows: \(shownRows.sorted())")
+        #expect(!shownRows.contains("space.new"), "New Space shows in the Window menu: only the palette makes a space")
     }
 
     @MainActor
