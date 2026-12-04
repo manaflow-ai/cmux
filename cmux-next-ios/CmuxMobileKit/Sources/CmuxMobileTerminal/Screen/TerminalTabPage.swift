@@ -87,6 +87,7 @@ public struct TerminalTabPage: View {
     public var body: some View {
         @Bindable var model = host.model
         EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive)
+            .cmuxFrameProbeMarker("terminal.surface")
             // Zoomed into the grid or mid-swipe, the page is a picture: its
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
@@ -118,9 +119,14 @@ public struct TerminalTabPage: View {
                         TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
-                            .transition(.identity)
+                            // A held frame goes in one frame; the skeleton, which stands for no
+                            // rows, fades out on the app's 120 ms step as the live rows come (I24).
+                            .transition(Self.coverFades(heldFrame: model.coldFrame != nil) ? .opacity : .identity)
+                            .cmuxFrameProbeMarker("terminal.cover")
                     }
                 }
+                .animation(Self.coverFades(heldFrame: model.coldFrame != nil) ? .easeOut(duration: 0.12) : nil,
+                           value: model.connectionState.isAttached)
                 .allowsHitTesting(isInteractive)
                 .accessibilityHidden(!isInteractive)
             }
@@ -132,6 +138,12 @@ public struct TerminalTabPage: View {
                 if shown { host.controller.presentArtifacts() } else { host.controller.dismissArtifacts() }
             }
     }
+}
+
+extension TerminalTabPage {
+    /// Whether the cover leaves with a fade: only the skeleton (no held frame). A held frame is
+    /// the page as it was, and its rows sit where the live rows will not: it goes in one frame.
+    static func coverFades(heldFrame: Bool) -> Bool { !heldFrame }
 }
 
 /// The tab's grid card: the last snapshot of the page (no second live
@@ -265,13 +277,44 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
         TerminalTabHost.expose(controller.view, isInteractive)
-        // A zoom to the grid, a swipe or the page menu takes the page: the
-        // keyboard goes, as in Safari.
-        if !isInteractive, host.model.keyboardVisible {
+        // A zoom to the grid, a swipe or the page menu takes the page: its
+        // keyboard goes, as in Safari. Only on the update the page stops taking
+        // input, and only a keyboard its own composer or terminal holds: every
+        // live page hears every keyboard, so the page sliding out took down the
+        // keyboard of the tab New Tab slid in, and that tab's own page, not yet
+        // taking input mid-slide, took down the keyboard its composer raised as
+        // it reached the window (I24: the keyboard rose and fell during the slide).
+        let wasInteractive = context.coordinator.wasInteractive
+        context.coordinator.wasInteractive = isInteractive
+        if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive),
+           host.model.keyboardVisible, controller.view.holdsFirstResponder {
             controller.hideKeyboard()
         }
     }
 
-    static func dismantleUIViewController(_ controller: TerminalViewController, coordinator: ()) {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Whether the page took input on its last update (nil before its first).
+    final class Coordinator {
+        var wasInteractive: Bool?
+    }
+
+    static func dismantleUIViewController(_ controller: TerminalViewController, coordinator: Coordinator) {}
+}
+
+extension TerminalTabPage {
+    /// The page stops taking input on this update (a zoom, a swipe or the page menu takes it). A
+    /// page built not taking input (a tab sliding in, a live host a takeover put in a page's place)
+    /// never stopped: the keyboard it raises stays.
+    static func stopsTakingInput(wasInteractive: Bool?, isInteractive: Bool) -> Bool {
+        wasInteractive == true && !isInteractive
+    }
+}
+
+private extension UIView {
+    /// This view or one inside it holds the keyboard.
+    var holdsFirstResponder: Bool {
+        isFirstResponder || subviews.contains { $0.holdsFirstResponder }
+    }
 }
 #endif
