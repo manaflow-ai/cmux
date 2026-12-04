@@ -280,7 +280,6 @@ extension PaneCommitMotionTests {
         let (harness, screen) = try Self.resting(start, focused: camera ? "p1" : "a", rows: camera)
         defer { harness.window.closeAfterTest() }
         Self.show(first, in: harness, frames: 2)
-        CATransaction.flush()
         try #require(Self.inFlight(screen), "SETUP: the first act shows in one frame")
         let gone = leaving.compactMap { Self.hosts(of: screen)[$0] ?? harness.root.context.hosts[$0] }
         try #require(gone.count == leaving.count && gone.allSatisfy { !$0.isHidden }, "SETUP: a pane that the first act took out does not show under the others")
@@ -304,7 +303,6 @@ extension PaneCommitMotionTests {
                      "SETUP: a pane that a close took out does not show under the others (hidden: \(gone.map(\.isHidden)))")
         let read = Self.expectOnePicture(on: screen, acts)
         #expect(read >= 9, "SETUP: \(read) mixes: the two acts' moves are not both in flight")
-        CATransaction.flush()
         #expect(Self.expectHolesMoveWithTheirPanes(on: screen, acts) > 0, "SETUP: no hole moves")
         Self.expectNoHoleAtTheEnd(harness, screen, gone)
     }
@@ -320,5 +318,26 @@ extension PaneCommitMotionTests {
         defer { unzoom.zoom.harness.window.closeAfterTest() }
         try #require(Self.inFlight(unzoom.zoom.screen), "SETUP: the unzoom shows in one frame")
         Self.expectOnePicture(on: unzoom.zoom.screen, "unzoom")
+    }
+
+    /// A probe for the log, with no expectation: what Core Animation keeps of a close's moves and writes as their start
+    /// after a commit, with and without a time offset on the screen's layer (a pane host's time is then not the time
+    /// of a hole's part, which hangs in a mask with no superlayer).
+    @Test(arguments: [0.0, 7.0])
+    func probeTheStartOfACloseMoveAfterACommit(_ offset: Double) throws {
+        let (start, first, _, _) = Self.twoActs("close, then close")
+        let (harness, screen) = try Self.resting(start, focused: "a")
+        defer { harness.window.closeAfterTest() }
+        screen.layer?.timeOffset = offset
+        Self.show(first, in: harness, frames: 2)
+        let hosts = Array(Self.hosts(of: screen).values)
+        let layer = hosts.compactMap(\.layer).first { ($0.animationKeys() ?? []).contains { $0.hasPrefix("pane.commit.") } }
+        let keys = (layer?.animationKeys() ?? []).filter { $0.hasPrefix("pane.commit.") }
+        let part = hosts.compactMap { $0.clipView.layer }.flatMap { Self.holeMasks(of: $0).masks }.first?.sublayers?.first { !($0.animationKeys() ?? []).isEmpty }
+        let flying = Self.inFlight(screen), before = keys.first.flatMap { layer?.animation(forKey: $0)?.beginTime }
+        CATransaction.flush()
+        let now = CACurrentMediaTime(), after = keys.compactMap { layer?.animation(forKey: $0) }
+        let hole = part.flatMap { part in (part.animationKeys() ?? []).first.flatMap { part.animation(forKey: $0) } }
+        print("PROBE offset \(offset): in flight \(flying); \(keys.count) moves before the flush, \(after.count) after; start before \(String(describing: before)), after \(String(describing: after.first?.beginTime)), duration \(String(describing: after.first?.duration)); now \(now), the host's time \(String(describing: layer?.convertTime(now, from: nil))); a hole part's start \(String(describing: hole?.beginTime)), its time \(String(describing: part?.convertTime(now, from: nil))); in flight after \(Self.inFlight(screen))")
     }
 }
