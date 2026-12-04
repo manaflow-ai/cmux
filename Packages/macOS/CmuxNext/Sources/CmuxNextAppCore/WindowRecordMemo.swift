@@ -3,7 +3,8 @@ public import CmuxNextDaemon
 public import CmuxNextLayout
 
 /// What ``WindowRegistry/record(_:state:localMachine:order:isFullScreen:selectedTabs:machines:)`` reads for one
-/// window: equal inputs build an equal record.
+/// window: equal inputs build an equal record. Main actor: `WindowRegistry.Window`'s `Equatable` is.
+@MainActor
 public struct WindowRecordInputs: Equatable, Sendable {
     public var window: WindowRegistry.Window
     public var incognito: Bool
