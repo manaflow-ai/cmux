@@ -548,6 +548,10 @@ public final class TerminalModel {
     /// Grid sizes this page sent the Mac (`TerminalViewController.sendResize`),
     /// for demos and UI tests.
     public internal(set) var ptyResizesSent = 0
+    /// How long a full-screen app's own redraw took to reach the screen after
+    /// the soft keyboard stopped (ms, one per keyboard move that changed its
+    /// rows), for demos and UI tests (`TerminalViewController.keyboardStopped`).
+    public internal(set) var keyboardRedrawMs: [Int] = []
     #if DEBUG
     /// DEBUG: the terminal demo driver's last step (`TerminalDemoDriver`).
     var demoNote = "start"

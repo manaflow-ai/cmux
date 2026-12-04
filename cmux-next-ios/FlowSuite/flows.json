@@ -265,10 +265,10 @@
     },
     {
       "id": "terminal-keyboard-fullscreen-app",
-      "title": "Showing the soft keyboard over a full-screen app keeps its top rows (Claude Code's header) on screen and never resizes the Mac's terminal",
+      "title": "Showing the soft keyboard over a full-screen app gives it the rows above the keyboard (one resize per toggle), and its own redraw puts its top rows (Claude Code's header) on screen; a shell never resizes for the keyboard",
       "source": ["regression:13"],
       "kit": [],
-      "ui": ["TerminalKeyboardNoResizeUITests"],
+      "ui": ["TerminalKeyboardTUIResizeUITests"],
       "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**"]
     },
     {
@@ -315,7 +315,7 @@
         "CmuxMobileTerminalTests/TerminalComposerFieldTests",
         "CmuxMobileTerminalTests/TerminalKeyRowTests"
       ],
-      "ui": ["TerminalKeyboardNoResizeUITests"],
+      "ui": ["TerminalKeyboardTUIResizeUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/**"
