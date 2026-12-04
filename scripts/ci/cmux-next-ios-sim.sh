@@ -1032,6 +1032,9 @@ sim_boot_reduce_motion() {
 # sim_prime_appearance UDID [LOOK] [SET]: two real `simctl ui` changes, so XCUIDevice.shared.appearance works.
 # shellcheck source-path=SCRIPTDIR source=lib/ios-sim-appearance.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-appearance.sh"
+# sim_skip_keyboard_intro UDID [SET]: marks the keyboard's slide-to-type card as shown, so it never covers keys.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-keyboard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-keyboard.sh"
 # sim_boot_appearance UDID WHAT: boots a default-set simulator (unless booted) and primes its appearance, ending
 # light (a new iPhone's look), before any UI test: without it a test's `XCUIDevice.shared.appearance = .dark`
 # reads back dark while the app and every screenshot stay light (lib/ios-sim-appearance.sh). Lasts across reboots.
@@ -1043,6 +1046,11 @@ sim_boot_appearance() {
     note "- appearance ($2 simulator): primed for XCUIDevice.appearance, simctl reads $value"
   else
     note "- appearance ($2 simulator): WARNING: the prime did not take (simctl reads '$value'); a test's XCUIDevice.appearance may not change the screen"
+  fi
+  if value="$(sim_skip_keyboard_intro "$1")"; then
+    note "- keyboard ($2 simulator): slide-to-type intro marked shown, $sim_keyboard_intro_key reads $value"
+  else
+    note "- keyboard ($2 simulator): WARNING: $sim_keyboard_intro_key reads '$value'; the \"Speed up your typing\" card may cover the keyboard"
   fi
 }
 

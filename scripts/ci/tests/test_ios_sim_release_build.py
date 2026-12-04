@@ -135,7 +135,7 @@ class ReleaseBuildTests(unittest.TestCase):
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(CACHE_TOOL)
         (self.script.parent / "lib").mkdir()
-        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh"):
+        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh", "ios-sim-keyboard.sh"):
             shutil.copyfile(SCRIPT.parent / "lib" / lib, self.script.parent / "lib" / lib)
         # The pinned XcodeGen fetch (fetch-xcodegen.sh, #58050) as a double: the fixture's xcodegen, no download.
         (self.script.parent / "fetch-xcodegen.sh").write_text(

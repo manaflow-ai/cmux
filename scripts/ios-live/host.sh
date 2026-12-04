@@ -721,6 +721,7 @@ print(t[-1])')"
     simctl boot "$udid"
     simctl bootstatus "$udid" -b >/dev/null
     simctl ui "$udid" appearance dark >/dev/null 2>&1 || true
+    keyboard_intro_off
     [[ -z "$pooled" ]] || animations_off
   fi
 }
@@ -734,6 +735,12 @@ slim_device() {
   printf '{"name": "cmux-ios-live", "description": "ios-live slot (scripts/ios-live/host.sh)", "keep": ["com.apple.apsd", "com.apple.swcd"]}\n' >"$profile"
   { "$simslim_bin" --set "$sims" on "$udid" --profile "$profile" && "$simslim_bin" --set "$sims" verify "$udid" --profile "$profile"; } \
     >"$root/logs/simslim.log" 2>&1 || echo "ios-live: simslim failed (log $root/logs/simslim.log); $device_name stays stock" >&2
+}
+
+# The keyboard's one-time slide-to-type card ("Speed up your typing") marked shown, so it never covers the keys
+# an agent or a UI test taps. The same preference as scripts/ci/lib/ios-sim-keyboard.sh (tests/test_ios_sim_keyboard.py).
+keyboard_intro_off() {
+  simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true >/dev/null 2>&1 || true
 }
 
 # Animations off on a slot's device: Reduce Motion, and UIKit's animation speed-up for agents' taps.
