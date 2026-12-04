@@ -8,7 +8,14 @@ import React, {
   useLayoutEffect,
 } from "react";
 import { type ComposerAttachment, type DroppedKind, inlineCopyId } from "./attachments";
-import { composerCopy, forgetCopy, pastePlan, pastesPlaced, writeComposerCopy } from "./composer/composerCopy";
+import {
+  composerCopy,
+  forgetCopy,
+  pastePlan,
+  pastesPlaced,
+  writeComposerCopy,
+  immediateCopyHtml,
+} from "./composer/composerCopy";
 import { stagesComposerCopy } from "./composer/composerCopyStage";
 import { useInlineAttachments } from "./composer/inlineAttachments";
 import { AttachmentStrip } from "./composer/attachmentIntake";
@@ -149,7 +156,7 @@ type FieldHandlers = Required<
 function stableFieldHandlers(latest: RefObject<FieldHandlers | null>): FieldHandlers {
   return {
     onReady: () => latest.current?.onReady(),
-    onCopy: (copy, cut, commitCut) => latest.current?.onCopy(copy, cut, commitCut) ?? false,
+    onCopy: (copy, cut, commitCut, writeHtml) => latest.current?.onCopy(copy, cut, commitCut, writeHtml) ?? false,
     onPasteFirst: (event) => latest.current?.onPasteFirst(event) ?? false,
     onChange: (markdown, caret) => latest.current?.onChange(markdown, caret),
     onBeforeInput: (data, state) => latest.current?.onBeforeInput(data, state) ?? false,
@@ -385,7 +392,7 @@ export function ComposerBox({
       inline.ready();
       field.onReady?.();
     },
-    onCopy: (copy, cut, commitCut) => {
+    onCopy: (copy, cut, commitCut, writeHtml) => {
       // The strip view's copy is the text alone: its attachments are not in the selection.
       const made = strip ? undefined : composerCopy(copy.parts, copy.whole, staged());
       // Text alone is the field's own copy: the last copy with attachments is gone from the pasteboard.
@@ -395,6 +402,10 @@ export function ComposerBox({
         return false;
       }
       setCopyStatus(undefined);
+      // The images with the text in this copy event: a paste before the host's write lands (or
+      // with no host write) still has both (issue 74005).
+      const html = immediateCopyHtml(made);
+      if (html) writeHtml(html);
       if (cut && stagesComposerCopy(made)) {
         const selected = new Set([...staged().map((chip) => chip.id), ...(pending ?? []).map((chip) => chip.id)]);
         writeComposerCopy(made, setCopyStatus, () => {

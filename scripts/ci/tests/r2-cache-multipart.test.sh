@@ -38,7 +38,7 @@ echo "$method $path${query:+?$query}" >> "$b/log"
 code=200
 case "$method" in
   HEAD) if [[ -f "$obj" ]]; then
-          [[ -z "$dump" ]] || printf 'etag: "x"\r\nx-amz-meta-generation: 77\r\n' > "$dump"
+          [[ -z "$dump" ]] || printf 'etag: "x"\r\nx-amz-meta-generation: %s\r\n' "${FAKE_GENERATION:-77}" > "$dump"
         else code=404; fi ;;
   POST) if [[ "$query" == uploads= ]]; then
           echo '<InitiateMultipartUploadResult><UploadId>id+/=</UploadId></InitiateMultipartUploadResult>' > "$out"
@@ -120,5 +120,26 @@ rm -rf "$tmp/bucket"/*
 bash "$script" save "$tmp/dir" small-key > "$tmp/out3" 2>&1
 grep -q 'r2-cache: saved small-key' "$tmp/out3" || { cat "$tmp/out3"; echo "FAIL: small save"; exit 1; }
 ! grep -q 'uploads=\|partNumber=' "$tmp/bucket/log" || { echo "FAIL: small save went multipart"; exit 1; }
+
+# 3b. The default threshold (256 MiB) still sends this 12 MB archive as one PUT.
+grep -q '^PUT bkt/v1/Linux-X64/objects/small-key' "$tmp/bucket/log" || { echo "FAIL: no single PUT"; exit 1; }
+
+# 4. CI_CACHE_R2_SKIP_SUPERSEDED=1 and the deepest prefix's pointer names a newer run: nothing archived
+#    or uploaded, the step stays green.
+rm -rf "$tmp/bucket"/*
+: > "$tmp/bucket/bkt_v1_Linux-X64_latest_ws-leg-"
+FAKE_GENERATION=99 CI_CACHE_R2_SKIP_SUPERSEDED=1 bash "$script" save "$tmp/dir" ws-leg-sha1 > "$tmp/out4" 2>&1
+grep -q 'already names a newer save (generation 99 > 77); nothing to save' "$tmp/out4" || { cat "$tmp/out4"; echo "FAIL: superseded not skipped"; exit 1; }
+! grep -q '^PUT ' "$tmp/bucket/log" || { cat "$tmp/bucket/log"; echo "FAIL: superseded save uploaded"; exit 1; }
+
+# 5. The same pointer from an older run (or no opt-in) still saves.
+rm -rf "$tmp/bucket"/*
+: > "$tmp/bucket/bkt_v1_Linux-X64_latest_ws-leg-"
+FAKE_GENERATION=50 CI_CACHE_R2_SKIP_SUPERSEDED=1 bash "$script" save "$tmp/dir" ws-leg-sha2 > "$tmp/out5" 2>&1
+grep -q '^PUT bkt/v1/Linux-X64/objects/ws-leg-sha2' "$tmp/bucket/log" || { cat "$tmp/out5" "$tmp/bucket/log"; echo "FAIL: older pointer skipped the save"; exit 1; }
+rm -rf "$tmp/bucket"/*
+: > "$tmp/bucket/bkt_v1_Linux-X64_latest_ws-leg-"
+FAKE_GENERATION=99 bash "$script" save "$tmp/dir" ws-leg-sha3 > "$tmp/out6" 2>&1
+grep -q '^PUT bkt/v1/Linux-X64/objects/ws-leg-sha3' "$tmp/bucket/log" || { cat "$tmp/out6"; echo "FAIL: save without the opt-in skipped"; exit 1; }
 
 echo "PASS r2-cache-multipart"

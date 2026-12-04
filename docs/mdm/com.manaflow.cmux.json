@@ -207,6 +207,12 @@
       "title" : "Chat Interface Font Family",
       "type" : "string"
     },
+    "agentPane.display.framesPreview" : {
+      "default" : false,
+      "description" : "A floating window over the chat with a live picture of what the agent's turn changes.",
+      "title" : "Floating Turn Preview",
+      "type" : "boolean"
+    },
     "agentPane.display.fullWidth" : {
       "default" : false,
       "description" : "The chat fills the whole pane instead of the text width.",
@@ -4229,7 +4235,7 @@
     },
     "cloud.useMyGitHubLogin" : {
       "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "description" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -5531,6 +5537,12 @@
       "default" : false,
       "description" : "Browse, install and update apps for cmux. Still being shaped.",
       "title" : "Show App Store",
+      "type" : "boolean"
+    },
+    "labs.autoCloud" : {
+      "default" : false,
+      "description" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
+      "title" : "AutoCloud",
       "type" : "boolean"
     },
     "labs.automations" : {
