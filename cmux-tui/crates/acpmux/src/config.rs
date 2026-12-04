@@ -1726,6 +1726,11 @@ pub struct Config {
     /// gone or not busy. Default 21600000 (6 h); 0 turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled_turn_end_ms: Option<u64>,
+    /// `idlePolicy`: this host's idle policy (`hub/residency.rs` `IdlePolicyKind`): `static`
+    /// (the default), `adaptive-v1`, or `per-turn` (a harness ends with each finished turn and
+    /// its next prompt resumes it). Read at the daemon's start; over `ACPMUX_IDLE_POLICY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_policy: Option<String>,
     /// `queueMaxPrompts`: the most prompts one chat holds waiting for their turn (`hub/queue.rs`).
     /// One more is refused with `queue.full` before anything is copied or written, so a client
     /// that sends faster than the agent runs cannot grow the queue, its log and every later

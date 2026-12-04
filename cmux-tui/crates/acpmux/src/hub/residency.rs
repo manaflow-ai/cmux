@@ -70,19 +70,25 @@ pub(super) const LONG: Duration = Duration::from_secs(30 * 60);
 /// `adaptive-v1`: a chat whose median gap is past this is rarely prompted soon.
 pub(super) const SPARSE: Duration = Duration::from_secs(10 * 60);
 
-/// Which idle policy the daemon runs (`ACPMUX_IDLE_POLICY`).
+/// Which idle policy the daemon runs (`idlePolicy` in config.json, else `ACPMUX_IDLE_POLICY`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum IdlePolicyKind {
     #[default]
     Static = 0,
     AdaptiveV1 = 1,
+    /// `per-turn` (RFD 0264 E0): a chat's harness ends as soon as its turn has ended and every
+    /// gate `static` keeps passes (nothing queued, asked, running or timed under it), and its
+    /// next prompt resumes it (`claude --resume`, Codex's own resume). An agent between turns
+    /// is its transcript, not a process.
+    PerTurn = 2,
 }
 
 impl IdlePolicyKind {
-    /// `adaptive-v1` (or `adaptive`); anything else, or unset, is `static`.
+    /// `adaptive-v1` (or `adaptive`), `per-turn`; anything else, or unset, is `static`.
     pub fn parse(value: Option<&str>) -> Self {
         match value.map(str::trim) {
             Some("adaptive-v1" | "adaptive") => Self::AdaptiveV1,
+            Some("per-turn") => Self::PerTurn,
             _ => Self::Static,
         }
     }
@@ -91,11 +97,16 @@ impl IdlePolicyKind {
         match self {
             Self::Static => "static",
             Self::AdaptiveV1 => "adaptive-v1",
+            Self::PerTurn => "per-turn",
         }
     }
 
     fn of(raw: u8) -> Self {
-        if raw == Self::AdaptiveV1 as u8 { Self::AdaptiveV1 } else { Self::Static }
+        match raw {
+            r if r == Self::AdaptiveV1 as u8 => Self::AdaptiveV1,
+            r if r == Self::PerTurn as u8 => Self::PerTurn,
+            _ => Self::Static,
+        }
     }
 }
 
@@ -193,10 +204,13 @@ impl Hub {
     }
 
     /// The idle period of `session` under the daemon's policy: a moving host's stays
-    /// `host_level.rs`'s, `static` is `idle` for every chat.
+    /// `host_level.rs`'s, `static` is `idle` for every chat, `per-turn` none.
     pub(super) fn idle_period_for(&self, session: &Session, idle: Duration) -> Duration {
         if self.idle_policy() == IdlePolicyKind::Static || self.host_moves(session) {
             return self.idle_period(session, idle);
+        }
+        if self.idle_policy() == IdlePolicyKind::PerTurn {
+            return Duration::ZERO;
         }
         let median = session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).median();
         adaptive_period(median, self.bg_notifying_count(session) > 0, idle)

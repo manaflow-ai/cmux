@@ -97,6 +97,7 @@ impl Hub {
                 queue_max_bytes,
                 stalled_turn_ms,
                 stalled_turn_end_ms,
+                idle_policy,
                 usage_warnings,
                 auto_evacuate,
                 default_permission_mode,
@@ -199,6 +200,13 @@ impl Hub {
             current.queue_max_bytes = queue_max_bytes;
             current.stalled_turn_ms = stalled_turn_ms;
             current.stalled_turn_end_ms = stalled_turn_end_ms;
+            // The idle policy applies at the reaper's next pass (`hub/residency.rs`): one key
+            // turns `per-turn` on for this host, and its removal goes back to the env's.
+            self.set_idle_policy(super::IdlePolicyKind::parse(
+                idle_policy.clone().or_else(|| std::env::var("ACPMUX_IDLE_POLICY").ok()).as_deref(),
+            ));
+            current.idle_policy = idle_policy;
+            self.idle_wake.notify_one();
             // The next circuit asking for the cmux-tui remote daemon reads it
             // (`cmux_tui_service.rs`): `acpmux config --set remote_daemon=...` serves it at once.
             current.remote_daemon = remote_daemon;
