@@ -17,6 +17,8 @@ final class RemoteLatencyBanner: NSView {
         slot.autoresizingMask = [.width, .height]
         addSubview(slot)
         slot.onAction = { [weak self] in self?.onControlAnyway?() }
+        // The pane places the banner by its size: a new toast (or a new style's) changes it.
+        slot.onBuild = { [weak self] _ in self?.superview?.needsLayout = true }
         slot.onClose = { [weak self] in
             self?.isClosed = true
             self?.isHidden = true

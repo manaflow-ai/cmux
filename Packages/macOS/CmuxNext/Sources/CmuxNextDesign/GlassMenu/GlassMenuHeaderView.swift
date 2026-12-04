@@ -68,8 +68,8 @@ final class GlassMenuHeaderView: NSView {
         titleLabel.font = Typography.bodyEmphasized
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.stringValue = name
-        configure(pencil, symbol: "pencil", label: "Rename", action: #selector(startRename))
-        configure(searchButton, symbol: "magnifyingglass", label: "Search", action: #selector(toggleSearch))
+        configure(pencil, symbol: "pencil", label: GlassMenuStrings.rename, action: #selector(startRename))
+        configure(searchButton, symbol: "magnifyingglass", label: GlassMenuStrings.search, action: #selector(toggleSearch))
         queryLabel.font = Typography.body
         queryLabel.lineBreakMode = .byTruncatingHead
 
@@ -78,10 +78,10 @@ final class GlassMenuHeaderView: NSView {
             nameField.onChange = { [weak self] text in self?.nameChanged(text) }
             nameField.onReturn = { [weak self] in self?.nameReturn() ?? false }
             nameField.onArrow = { [weak self] event in self?.onArrow(event); return true }
-            if variant == .unified { nameField.placeholderString = "Name or search" }
+            if variant == .unified { nameField.placeholderString = GlassMenuStrings.nameOrSearch }
         }
         if variant == .searchBelow || variant == .searchFirst {
-            let search = MenuNameField(name: "", placeholder: "Search", onRename: { _ in })
+            let search = MenuNameField(name: "", placeholder: GlassMenuStrings.search, onRename: { _ in })
             search.commitsOnClose = false
             search.onChange = { [weak self] text in self?.setQuery(text, renames: false) }
             search.onReturn = { [weak self] in _ = self?.onSubmit(); return true }
@@ -126,7 +126,7 @@ final class GlassMenuHeaderView: NSView {
         if titleRow, nameField != nil { addSubview(pencil) }
         if variant == .toggle, nameField != nil {
             searchButton.image = NSImage(systemSymbolName: toggledToSearch ? "xmark.circle.fill" : "magnifyingglass",
-                                         accessibilityDescription: toggledToSearch ? "End Search" : "Search")
+                                         accessibilityDescription: toggledToSearch ? GlassMenuStrings.endSearch : GlassMenuStrings.search)
             addSubview(searchButton)
         }
         needsLayout = true
@@ -326,7 +326,7 @@ final class GlassMenuHeaderView: NSView {
         toggledToSearch.toggle()
         nameField.commitsOnClose = !toggledToSearch
         nameField.stringValue = toggledToSearch ? "" : name
-        nameField.placeholderString = toggledToSearch ? "Search" : name
+        nameField.placeholderString = toggledToSearch ? GlassMenuStrings.search : name
         rebuildParts()
         window?.makeFirstResponder(nameField)
         setQuery("", renames: false)

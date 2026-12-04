@@ -82,7 +82,7 @@ extension GlassMenu {
         searchActions = []
         var rows: [GlassMenuRow] = []
         if renames, let field = header?.nameField {
-            let rename = searchItem(title: "Rename to “\(query)”", symbol: "pencil") { [weak field] in field?.commit() }
+            let rename = searchItem(title: GlassMenuStrings.renameTo(query), symbol: "pencil") { [weak field] in field?.commit() }
             rows.append(GlassMenuRow(item: rename))
         }
         var found: [GlassMenuRow] = []
@@ -90,7 +90,7 @@ extension GlassMenu {
         if !found.isEmpty, !rows.isEmpty { rows.append(GlassMenuRow(item: nil)) }
         rows += found
         if rows.isEmpty {
-            let none = NSMenuItem(title: "No Results", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: GlassMenuStrings.noResults, action: nil, keyEquivalent: "")
             none.isEnabled = false
             searchRows.addItem(none)
             rows.append(GlassMenuRow(item: none))

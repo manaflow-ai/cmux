@@ -35870,6 +35870,78 @@
           }
         }
       }
+    },
+    "glassMenu.search": {
+      "comment": "A drawn menu's search box placeholder and its search button's VoiceOver label.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search"
+          }
+        }
+      }
+    },
+    "glassMenu.endSearch": {
+      "comment": "VoiceOver label of a drawn menu's search button while searching: it turns the box back into the name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Search"
+          }
+        }
+      }
+    },
+    "glassMenu.nameOrSearch": {
+      "comment": "Placeholder of a drawn menu's top box that holds the name and also searches the menu.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name or search"
+          }
+        }
+      }
+    },
+    "glassMenu.rename": {
+      "comment": "VoiceOver label of the pencil button that renames the menu's workspace or group.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        }
+      }
+    },
+    "glassMenu.noResults": {
+      "comment": "The disabled row a drawn menu's search shows when nothing matches.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Results"
+          }
+        }
+      }
+    },
+    "glassMenu.renameTo": {
+      "comment": "The search's first row: renames the workspace or group to what was typed (%@).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename to “%@”"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

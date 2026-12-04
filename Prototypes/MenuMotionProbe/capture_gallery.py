@@ -10,7 +10,9 @@ SOCK = os.environ["NX_APP_SOCKET"]
 OUT = os.path.join(os.environ.get("NX_ARTIFACTS", "/tmp"), "shots")
 os.makedirs(OUT, exist_ok=True)
 STYLES = ["current", "liquidGlass", "native", "compact", "spacious", "textOnly", "solid", "tintedGlass", "highContrast"]
-SAMPLES = ["groupMenu", "browserMenu", "accountMenu", "pageInfo", "extensions", "chief"]
+SAMPLES = ["workspaceMenu", "groupMenu", "browserMenu", "accountMenu", "pageInfo", "extensions", "chief"]
+MOTIONS = ["system", "immediate", "fade", "slide", "grow"]
+import subprocess
 
 
 def rpc(method, params=None, timeout=60):
@@ -74,6 +76,45 @@ for appearance in ["dark", "light"]:
             continue
         shot = rpc("debug.window_snapshot", {"window": str(number), "path": path, "webviews": False}, timeout=120)
         report["shots"].append({"sample": sample, "appearance": appearance, "window": number, "result": shot})
+# The text box variations: the workspace and group menus, idle and searching ("mo"), dark and light.
+for compare in ["textBox", "textBoxSearch"]:
+    tunable("menus.galleryCompare", compare)
+    for appearance in ["dark", "light"]:
+        tunable("menus.galleryAppearance", appearance)
+        for sample in ["workspaceMenu", "groupMenu"]:
+            tunable("menus.gallery", sample)
+            time.sleep(0.8)  # fixed-wait: one layout and display pass of the rebuilt gallery before the snapshot
+            number = gallery_window()
+            path = os.path.join(OUT, f"{compare}-{sample}-{appearance}.png")
+            if number is None:
+                report["errors"].append(f"no gallery window for {compare} {sample} {appearance}")
+                continue
+            shot = rpc("debug.window_snapshot", {"window": str(number), "path": path, "webviews": False}, timeout=120)
+            report["shots"].append({"compare": compare, "sample": sample, "appearance": appearance, "result": shot})
+tunable("menus.galleryCompare", "styles")
+# The submenu motions and the search, as the live menu plays them: a screen recording each.
+tunable("menus.galleryAppearance", "dark")
+tunable("menus.gallery", "workspaceMenu")
+time.sleep(0.8)  # fixed-wait: the gallery's first frame before the demos
+for demo, motions in [("submenu", MOTIONS), ("search", ["system"])]:
+    for motion in motions:
+        tunable("menus.submenuMotion", motion)
+        tunable("menus.galleryDemo", "off")
+        movie = os.path.join(OUT, f"demo-{demo}-{motion}.mov")
+        recorder = subprocess.Popen(["screencapture", "-x", "-v", "-V", "6", movie],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        time.sleep(0.8)  # fixed-wait: the recording's first frame before the demo starts
+        started = tunable("menus.galleryDemo", demo)
+        try:
+            _, err = recorder.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            recorder.kill()
+            _, err = recorder.communicate()
+        report["shots"].append({"demo": demo, "motion": motion, "started": started, "movie": movie,
+                                "exists": os.path.exists(movie), "recorder": recorder.returncode,
+                                "stderr": (err or b"").decode(errors="replace")[-300:]})
+tunable("menus.galleryDemo", "off")
+tunable("menus.submenuMotion", "system")
 tunable("menus.gallery", "off")
 tunable("menus.galleryAppearance", "system")
 with open(os.path.join(OUT, "report.json"), "w") as f:
