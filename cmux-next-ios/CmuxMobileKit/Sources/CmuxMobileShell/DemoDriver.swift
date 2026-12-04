@@ -310,7 +310,7 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
-        case "shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended": await shellOpen(name)
+        case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
         case "connect-mac": await connectMac()

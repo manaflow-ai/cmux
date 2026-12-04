@@ -6,7 +6,8 @@ import XCTest
 /// Mac's trees arrive (DemoDriver+ShellOpen): its terminal parked by the Mac's lazy start, then
 /// starting, then running. "The shell ended." must never show while it opens, in any sample, and
 /// no card shows at all since Aziz's "I should never see this": a shell that truly ended
-/// (`shell-ended`) says "Process exited" by the composer with Restart Shell Here, as the Mac does.
+/// (`shell-ended`) says "Process exited" by the composer with Restart Shell Here, as the Mac does,
+/// and an agent chat whose tab closed (`agent-tab-closed`) goes back with no "Tab closed" card.
 final class ShellEndedOverlayUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -47,6 +48,31 @@ final class ShellEndedOverlayUITests: XCTestCase {
             XCTAssertGreaterThan(contrast, 0.02, "\(dark ? "dark" : "light"): Restart Shell Here's label is visible "
                                  + "(\(Int(contrast * 100))% of the button differs from its background)")
             attach(app, "ended-\(dark ? "dark" : "light")-2-exited")
+            app.terminate()
+        }
+    }
+
+    /// Aziz (2026-12-03): "I never want to see it or anything that looks similar to it". An agent
+    /// chat whose tab closes on the Mac goes back, as the Mac's tab goes: no "Tab closed" card in
+    /// its place, in light and dark.
+    @MainActor func testAClosedAgentTabGoesBackWithNoCard() {
+        for dark in [false, true] {
+            let app = launch("agent-tab-closed", dark: dark)
+            // The pushed chat's title: "<chat>, Claude in cmux" (AgentChatScreen's principal item).
+            let chat = app.navigationBars.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "Claude in cmux")).firstMatch
+            XCTAssertTrue(chat.waitForExistence(timeout: 30), "the agent chat opened\n\(app.debugDescription)")
+            attach(app, "agent-closed-\(dark ? "dark" : "light")-1-open")
+            // The tab closes 3 s in; the chat waits out a reconnect's 10 s grace, then goes.
+            let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: chat)
+            wait(for: [gone], timeout: 25)
+            let deadline = Date().addingTimeInterval(2)
+            while Date() < deadline {
+                XCTAssertFalse(app.staticTexts["Tab closed"].firstMatch.exists, "no \"Tab closed\" card")
+                XCTAssertFalse(app.descendants(matching: .any)["agentChat.destination.closed"].firstMatch.exists,
+                               "the closed chat's page left the stack")
+            }
+            attach(app, "agent-closed-\(dark ? "dark" : "light")-2-back")
             app.terminate()
         }
     }

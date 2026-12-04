@@ -158,24 +158,30 @@ public final class PlaceholderTerminalTabContent: TerminalTabContent {
     }
 }
 
+/// No card over the page (Aziz, 2026-12-03: nothing that looks like the shell-ended card): a
+/// black terminal page whose one dim line sits where the terminal's status line does, with Retry.
 struct PlaceholderTerminalPage: View {
     let tab: WorkspaceTab
     let insets: EdgeInsets
     var retry: (@MainActor () async -> Void)? = nil
 
     var body: some View {
-        ContentUnavailableView {
-            Label(tab.title, systemImage: "apple.terminal")
-        } description: {
-            Text("This terminal isn't available.")
-        } actions: {
-            if let retry { RetryButton(action: retry).accessibilityIdentifier("terminal.placeholder.retry") }
-        }
-        .padding(.top, insets.top)
-        .padding(.bottom, insets.bottom)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
-        .environment(\.colorScheme, .dark)
+        Color.black
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 6) {
+                    Text("This terminal isn't available.")
+                    if let retry {
+                        Text(verbatim: "·").accessibilityHidden(true)
+                        RetryButton(style: .inline, action: retry).accessibilityIdentifier("terminal.placeholder.retry")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, insets.bottom + 8)
+            }
+            .ignoresSafeArea()
+            .environment(\.colorScheme, .dark)
     }
 }
 #endif

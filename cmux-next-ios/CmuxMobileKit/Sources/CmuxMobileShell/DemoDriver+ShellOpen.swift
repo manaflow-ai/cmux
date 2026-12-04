@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG
+import CmuxMobileAgentChat
 import CmuxMobileLive
 import CmuxMobileModel
 import Foundation
@@ -9,8 +10,10 @@ import Foundation
 /// moves it. The Mac's lazy start lists a plain shell of a workspace nobody shows `dead` with
 /// `relaunch.on_show` until the phone's attach starts it; the phone used to flash "The shell
 /// ended." for it. `shell-ended` is the real end: "Process exited" by the composer with Restart Shell Here, no card.
+/// `agent-tab-closed` is an open agent chat whose tab closes on the Mac: it goes back, no card.
 extension DemoDriver {
-    nonisolated static let shellOpenNames: Set<String> = ["shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended"]
+    nonisolated static let shellOpenNames: Set<String> = ["shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended",
+                                                          "agent-tab-closed"]
 
     /// The focused terminal `s1` of workspace `ws-shell`, as the Mac lists it.
     enum ShellOpenTerminal {
@@ -57,6 +60,7 @@ extension DemoDriver {
     }
 
     func shellOpen(_ name: String) async {
+        if name == "agent-tab-closed" { return await agentTabClosed() }
         let store = shell.store
         store.tracksMacData = true
         store.macConnection[Self.shellOpenMac] = .connected
@@ -116,6 +120,22 @@ extension DemoDriver {
             receiveShellTree(.running)
         }
         demoShellLog("\(name) done")
+    }
+
+    /// `agent-tab-closed`: an agent chat is open when its tab closes on the Mac (the Mac stays
+    /// connected). The chat goes back once the tab stays missing past the reconnect grace, as the
+    /// Mac's closed tab goes; no "Tab closed" card.
+    func agentTabClosed() async {
+        AgentSessionDirectory.shared.makeSource = { summary in
+            var summary = summary
+            summary.status = .idle
+            return MockAgentSession(summary: summary, richFirstTurn: false, history: true)
+        }
+        shell.tab = .home
+        shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        await pause(3.0)
+        _ = shell.store.removeTab("t-claude", from: "ws-cmux")
+        demoShellLog("t-claude closed on the Mac")
     }
 
     private func demoShellLog(_ line: String) {
