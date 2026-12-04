@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
+import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
 import { KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../shared/dotenv";
 import { L } from "./strings";
@@ -201,16 +202,16 @@ export function EnvironmentValues({
         );
       })}
       <div className="env-value-actions">
-        <button
-          type="button"
+        <Button
+          bare
           className="env-button env-add"
           onClick={() => set([...rows, { id: rowId(), name: "", value: "" }])}
         >
           {t(L.envAdd)}
-        </button>
-        <button type="button" className="env-button" onClick={() => fileInput.current?.click()}>
+        </Button>
+        <Button bare className="env-button" onClick={() => fileInput.current?.click()}>
           {t(L.envImportDotenv)}
-        </button>
+        </Button>
         <input
           ref={fileInput}
           type="file"

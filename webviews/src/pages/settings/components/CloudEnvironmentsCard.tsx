@@ -18,7 +18,7 @@ import type { SettingsStore } from "../store";
 import { locale, t } from "../strings";
 
 /** The editor's client over the Settings page's host. */
-export function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
+function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
   return {
     list: () => store.cloudEnvironment("cloud.environment.list"),
     get: (id) => store.cloudEnvironment("cloud.environment.get", { id }),
@@ -38,7 +38,7 @@ const sheetStrings: Strings = {
 };
 
 /** The Default first, then personal before team, then by name. */
-export function orderedEnvironments(environments: CloudEnvironment[]): CloudEnvironment[] {
+function orderedEnvironments(environments: CloudEnvironment[]): CloudEnvironment[] {
   const rank = (row: CloudEnvironment) => (row.is_default ? 0 : 2) + (row.scope === "personal" ? 0 : 1);
   return [...environments].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }

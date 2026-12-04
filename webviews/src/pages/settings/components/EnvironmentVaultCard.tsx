@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Select } from "../../../ui/Select";
+import { useCardWindow, windowGap } from "../cardWindow";
 import { useStore } from "../context";
 import { Icon } from "../icons";
 import type { VaultDelivery, VaultEntry, VaultGrant, VaultRun, VaultState } from "../ops";
@@ -27,11 +28,47 @@ const REFUSAL: Record<string, string> = {
 };
 
 /** Hosts as the person typed them: commas or spaces between, empties dropped. */
-export const parseHosts = (text: string) =>
+const parseHosts = (text: string) =>
   text
     .split(/[\s,]+/)
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean);
+
+/** A vault row's height before it is measured: a name and one line of details. */
+const ROW_ESTIMATE = 64;
+
+/** A delivery's entries (up to the vault's 512), drawn as the page's window over them (cardWindow.ts): the rows near the
+ * viewport, the focused one and the one whose policy is open stay mounted. */
+function VaultRows({
+  rows,
+  editing,
+  children,
+}: {
+  rows: VaultEntry[];
+  editing: string | null;
+  children: (entry: VaultEntry, measure: (node: HTMLElement | null) => void, index: number) => ReactNode;
+}) {
+  const keys = useMemo(() => rows.map((entry) => entry.name), [rows]);
+  const keep = useMemo(() => new Set(editing === null ? [] : [editing]), [editing]);
+  const rowWindow = useCardWindow(keys, ROW_ESTIMATE, (index) => (keys[index] === editing ? "editing" : ""), keep);
+  const { items: windowRows } = rowWindow;
+  return (
+    <div
+      className="vault-rows"
+      ref={rowWindow.list}
+      style={{ paddingBottom: rowWindow.padBottom }}
+      onFocus={rowWindow.onFocus}
+      onBlur={rowWindow.onBlur}
+    >
+      {windowRows.map(({ index, key, gap }) => (
+        <Fragment key={key}>
+          {windowGap(gap)}
+          {children(rows[index]!, rowWindow.measure, index)}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
 
 const when = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 
@@ -250,65 +287,67 @@ export function VaultLists({
             </span>
           </div>
         )}
-        {rows.map((entry) => (
-          <div className="row environment-row" key={entry.name} data-vault-entry={entry.name}>
-            <div className="row-main">
-              <div className="row-label">
-                <div className="row-title">
-                  <code>{entry.name}</code>
+        <VaultRows rows={rows} editing={editing}>
+          {(entry, measure, index) => (
+            <div className="row environment-row" ref={measure} data-index={index} data-vault-entry={entry.name}>
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title">
+                    <code>{entry.name}</code>
+                  </div>
+                  <div className="row-help">
+                    {t("settingsPage.vault.details", entry.revision, when(entry.updatedAt))}
+                    {!env &&
+                      " · " +
+                        (entry.allowedHosts.length > 0
+                          ? t("settingsPage.vault.hostsList", entry.allowedHosts.join(", "))
+                          : t("settingsPage.vault.noHosts"))}
+                  </div>
                 </div>
-                <div className="row-help">
-                  {t("settingsPage.vault.details", entry.revision, when(entry.updatedAt))}
-                  {!env &&
-                    " · " +
-                      (entry.allowedHosts.length > 0
-                        ? t("settingsPage.vault.hostsList", entry.allowedHosts.join(", "))
-                        : t("settingsPage.vault.noHosts"))}
-                </div>
+                <span className="row-control">
+                  <Button
+                    type="button"
+                    data-vault-action="edit"
+                    disabled={busy || editing === entry.name}
+                    onClick={() => {
+                      clearFailure();
+                      setAdding(null);
+                      setCarried(null);
+                      setLastDraft(null);
+                      setEditing(entry.name);
+                    }}
+                  >
+                    {t("settingsPage.vault.edit")}
+                  </Button>
+                  <Button
+                    type="button"
+                    data-vault-action="delete"
+                    disabled={busy}
+                    onClick={() => void run({ action: "rm", params: { name: entry.name } })}
+                  >
+                    {t("settingsPage.vault.delete")}
+                  </Button>
+                </span>
               </div>
-              <span className="row-control">
-                <Button
-                  type="button"
-                  data-vault-action="edit"
-                  disabled={busy || editing === entry.name}
-                  onClick={() => {
-                    clearFailure();
-                    setAdding(null);
-                    setCarried(null);
-                    setLastDraft(null);
-                    setEditing(entry.name);
+              {editing === entry.name && (
+                <PolicyForm
+                  entry={entry}
+                  busy={busy}
+                  onSave={async (delivery, hosts) => {
+                    if (delivery === "env" && KEY_SHAPED.test(entry.name)) return refuse(entry.name);
+                    const params = {
+                      name: entry.name,
+                      delivery,
+                      ...(delivery === "proxy" ? { allowedHosts: hosts } : {}),
+                    };
+                    if (await run({ action: "policy", params })) setEditing(null);
                   }}
-                >
-                  {t("settingsPage.vault.edit")}
-                </Button>
-                <Button
-                  type="button"
-                  data-vault-action="delete"
-                  disabled={busy}
-                  onClick={() => void run({ action: "rm", params: { name: entry.name } })}
-                >
-                  {t("settingsPage.vault.delete")}
-                </Button>
-              </span>
+                  onCancel={() => setEditing(null)}
+                />
+              )}
             </div>
-            {editing === entry.name && (
-              <PolicyForm
-                entry={entry}
-                busy={busy}
-                onSave={async (delivery, hosts) => {
-                  if (delivery === "env" && KEY_SHAPED.test(entry.name)) return refuse(entry.name);
-                  const params = {
-                    name: entry.name,
-                    delivery,
-                    ...(delivery === "proxy" ? { allowedHosts: hosts } : {}),
-                  };
-                  if (await run({ action: "policy", params })) setEditing(null);
-                }}
-                onCancel={() => setEditing(null)}
-              />
-            )}
-          </div>
-        ))}
+          )}
+        </VaultRows>
         {adding === delivery && (
           <div className="row">
             <EntryForm
