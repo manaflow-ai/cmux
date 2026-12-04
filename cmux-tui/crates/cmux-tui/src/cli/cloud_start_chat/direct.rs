@@ -143,6 +143,10 @@ pub(super) trait Cloud {
 
 /// How long a start waits for its machine to run with a host.
 const RUNNING_BUDGET: Duration = Duration::from_secs(300);
+/// The first read of a starting machine comes this soon, then each pause doubles up to [`RUNNING_POLL`]. A resume
+/// can answer in about a second and a create in about 4 s, so a flat 2 s poll left most of a fast start waiting on
+/// the poll, not the machine.
+const RUNNING_POLL_FIRST: Duration = Duration::from_millis(250);
 const RUNNING_POLL: Duration = Duration::from_secs(2);
 /// `cloud exec`'s own bound on the machine when the step names none.
 const EXEC_TIMEOUT_MS: u64 = 120_000;
@@ -346,6 +350,7 @@ impl DirectRunner<'_> {
     fn running(&mut self, mut row: Row) -> Result<Row, Value> {
         let began = self.inner.now();
         let start_key = self.cloud.new_key();
+        let mut poll = RUNNING_POLL_FIRST;
         loop {
             match row.status.as_str() {
                 "running" if row.host.is_some() => return Ok(row),
@@ -378,7 +383,8 @@ impl DirectRunner<'_> {
                     "details": {"machine_id": row.id},
                 }));
             }
-            self.inner.pause(RUNNING_POLL);
+            self.inner.pause(poll);
+            poll = (poll * 2).min(RUNNING_POLL);
             row = self.cloud.get(&row.id)?;
         }
     }
