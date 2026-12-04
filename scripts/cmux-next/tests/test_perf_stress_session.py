@@ -471,6 +471,8 @@ class VirtualDisplayTests(Case):
 
     def test_the_builders_virtual_display_is_1920_by_1200(self):
         self.assertEqual(stress.vdisplay_command("VDisplay", 120, 900), ["VDisplay", "120", "900", "main", "1920x1200"])
+        # Beside a kept virtual display (serial 1) the second ask names its own serial.
+        self.assertEqual(stress.vdisplay_command("VDisplay", 120, 900, 77)[-2:], ["1920x1200", "serial=77"])
 
 
 class WindowPlacementTests(Case):

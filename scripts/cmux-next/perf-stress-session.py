@@ -1016,14 +1016,19 @@ def start_vdisplay(hz, out, hold):
     import shutil
     shutil.copy(os.path.join(root, "scripts/ci/frame-pacing/VDisplay-Info.plist"),
                 os.path.join(out, "vdisplay", "VDisplay.app", "Contents", "Info.plist"))
-    log = open(os.path.join(out, "vdisplay", "out"), "w")
-    process = subprocess.Popen(vdisplay_command(binary, hz, hold), stdout=log, stderr=subprocess.STDOUT)
-    line = wait(lambda: next((l for l in open(log.name) if l.startswith(("ready", "error"))), None), 30, step=0.5)
-    problem = vdisplay_problem(line)
-    if problem:
+    # A host that keeps a virtual display for its GUI session holds serial 1: macOS then makes no second display
+    # of that identity ("CGVirtualDisplay unavailable"), so the helper is asked once more with this run's own serial.
+    for serial in (None, 2 + os.getpid() % 60000):
+        log = open(os.path.join(out, "vdisplay", "out"), "w")
+        process = subprocess.Popen(vdisplay_command(binary, hz, hold, serial), stdout=log, stderr=subprocess.STDOUT)
+        line = wait(lambda: next((l for l in open(log.name) if l.startswith(("ready", "error"))), None), 30, step=0.5)
+        problem = vdisplay_problem(line)
+        if not problem:
+            break
         process.terminate()  # the helper this script started, by its process
-        raise StressShapeError(f"the virtual display did not come up as main: {problem} "
-                               f"({open(log.name).read()[-300:].strip()})")
+        if serial is not None or "CGVirtualDisplay unavailable" not in (line or ""):
+            raise StressShapeError(f"the virtual display did not come up as main: {problem} "
+                                   f"({open(log.name).read()[-300:].strip()})")
     safe_print(f"stress: virtual display {line.strip()}", flush=True)
     return process
 
@@ -1034,9 +1039,9 @@ def start_vdisplay(hz, out, hold):
 VDISPLAY_SIZE = "1920x1200"
 
 
-def vdisplay_command(binary, hz, hold):
-    """The helper's argv: rate, hold, main, size."""
-    return [binary, str(hz), str(int(hold)), "main", VDISPLAY_SIZE]
+def vdisplay_command(binary, hz, hold, serial=None):
+    """The helper's argv: rate, hold, main, size, and the display's serial when not the helper's own (1)."""
+    return [binary, str(hz), str(int(hold)), "main", VDISPLAY_SIZE] + ([f"serial={serial}"] if serial is not None else [])
 
 
 def vdisplay_problem(line):
