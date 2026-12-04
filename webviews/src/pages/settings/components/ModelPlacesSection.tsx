@@ -52,7 +52,7 @@ export function ModelPlacesSection({
             <thead>
               <tr className="row-help">
                 <th className={CELL} scope="col">
-                  {t("settingsWindow.models.places.agent")}
+                  {t("settingsWindow.models.org.agent")}
                 </th>
                 <th className={CELL} scope="col">
                   {t("settingsWindow.models.places.mac")}

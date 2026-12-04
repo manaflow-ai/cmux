@@ -28,6 +28,10 @@
       }
     }
   },
+  "settingsWindow.models.places.cloud": {
+    "class": "brand",
+    "source": "Cloud"
+  },
   "settingsPage.chiefContact.slack": {
     "class": "brand",
     "source": "Slack"
