@@ -41,7 +41,6 @@ nonisolated struct AppBrowserPageEngine: BrowserPageEngine {
     func claimAgentTab(_ tabID: String, agent: String) async { await Self.claim(tabID, agent: agent, services: services) }
 
     @MainActor private static func claim(_ tabID: String, agent: String, services: AppServices) {
-        guard let (tab, _) = services.locateTabOnAnyMachine(tabID) else { return }
-        services.machines.daemon(forTab: tab).claimAgentBrowserTab(tab.surface, agent: agent)
+        if let (tab, _) = services.locateTabOnAnyMachine(tabID) { services.machines.daemon(forTab: tab).claimAgentBrowserTab(tab.surface, agent: agent) }
     }
 }
