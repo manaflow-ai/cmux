@@ -100,7 +100,7 @@ public final class BrowserChromeView: NSView {
     lazy var toolbarHeight: NSLayoutConstraint = density.bind(toolbar.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
         // A deallocated chrome view's constraint is never laid out again.
         guard let self else { return 0 }
-        return isToolbarHidden ? 0 : currentToolbarHeight
+        return toolbarRowHeight
     }
     private var observation: ObservationLoop?
     var boundState: BrowserChromeTabState?  // the tab state shown now (`bind(_:state:)`); nil: one page only
@@ -132,8 +132,8 @@ public final class BrowserChromeView: NSView {
     public var meetsTabStrip = false {
         didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
-    /// A row hosted over another view (the New Tab page's, `init`'s `navigation: false`): its card clip, its navigation.
-    var hosted: HostedRow
+    /// The view the suggestion card is clipped to for a row over another view (``NewTabOmnibarRow``); nil: the chrome.
+    public weak var cardClip: NSView?
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
     let density = DensityBinding()
@@ -187,9 +187,8 @@ public final class BrowserChromeView: NSView {
     /// - Parameter design: the settings the chrome follows live (`browser.showLoadingBar`); the
     ///   app's own by default, a fresh `DesignSettings()` in tests.
     public init(tab: any BrowserTab, suggestionEngine: OmniboxSuggestionEngine = OmniboxSuggestionEngine(),
-                design: DesignSettings = .shared, navigation: Bool = true) {
+                design: DesignSettings = .shared) {
         self.tab = tab
-        hosted = HostedRow(showsNavigation: navigation)
         self.design = design
         addressBar = AddressBarView(suggestionEngine: suggestionEngine)
         // Chromium toolbar glyphs: plain arrows, not chevrons.
@@ -258,7 +257,8 @@ public final class BrowserChromeView: NSView {
         extensionSlot.orientation = .horizontal
         extensionSlot.setAccessibilityLabel(Strings.extensions)
 
-        let navigation = hosted.group(of: [backButton, forwardButton, reloadButton])
+        let navigation = NSStackView(views: [backButton, forwardButton, reloadButton])
+        navigation.translatesAutoresizingMaskIntoConstraints = false
         // NSStackView hugs through its own API, not content hugging. The
         // address bar has no intrinsic width and takes the remaining space.
         navigation.setHuggingPriority(.required, for: .horizontal)

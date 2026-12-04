@@ -8,6 +8,8 @@ public import CmuxNextDesign
 // (`NSView.toolbarOpensUpward`).
 extension BrowserChromeView: ToolbarEdgeHosting {
     public var showsToolbarRow: Bool { !isToolbarHidden }
+    /// The toolbar row's height now (0 while it is hidden): a host that shows only the row sizes it to this.
+    public var toolbarRowHeight: CGFloat { isToolbarHidden ? 0 : currentToolbarHeight }
 
     func applyToolbarPosition() {
         toolbarEdge.activate(toolbarPosition)

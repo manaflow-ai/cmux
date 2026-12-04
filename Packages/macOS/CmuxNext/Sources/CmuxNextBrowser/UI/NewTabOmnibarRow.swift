@@ -4,9 +4,9 @@ import Observation
 
 /// The New Tab page's omnibar row: a browser tab's own chrome (``BrowserChromeView``, one implementation with every
 /// browser tab: layout, density, glass, buttons, field, suggestions and keys), so the bar on a New Tab page is a browser
-/// tab's bar to the pixel. It shows only the toolbar row, with no Back, Forward or Reload (the page has no history),
-/// bound to a ``NewTabPageTab`` that stands for the page: an empty address, and a commit becomes the page's browser
-/// pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
+/// tab's bar to the pixel, the same row ⌘⇧L's browser tab shows: Back, Forward and Reload (Back and Forward disabled, the
+/// page has no history), the field, Extensions, Profile and More. It shows only the toolbar row, bound to a
+/// ``NewTabPageTab`` that stands for the page: an empty address, and a commit becomes the page's browser pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
 @MainActor
 public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     /// What the row asks of the app.
@@ -44,7 +44,7 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         page = NewTabPageTab(id: BrowserTabID(rawValue: key), extensions: actions.extensions())
         let engine = suggestions(page)
         entry = BrowserEntry(tab: page, suggestionEngine: engine, history: history)
-        chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: false)
+        chrome = BrowserChromeView(tab: page, suggestionEngine: engine)
         super.init(frame: .zero)
         chrome.handlesDefaultShortcuts = false // shortcuts route through the action registry, as in a browser pane
         chrome.cardClip = cardClip
