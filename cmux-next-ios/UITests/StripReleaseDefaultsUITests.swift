@@ -11,6 +11,43 @@ final class StripReleaseDefaultsUITests: XCTestCase {
 
     @MainActor func testDragPagesQuickSlideOff() throws { try run(quickSlide: "off") }
     @MainActor func testDragPagesQuickSlideDock() throws { try run(quickSlide: "dock") }
+    @MainActor func testChipTapQuickSlideOff() throws { try tap(quickSlide: "off") }
+    @MainActor func testChipTapQuickSlideDock() throws { try tap(quickSlide: "dock") }
+
+    /// A tap on the chip right of the active one (its middle, then its visible leading part).
+    @MainActor
+    private func tap(quickSlide: String) throws {
+        let app = open(quickSlide)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.0)
+        let ho = app.buttons["tabs.strip.chip.t-strip-ho"]
+        XCTAssertTrue(ho.waitForExistence(timeout: 5))
+        let f = ho.frame
+        print("CMUX_STRIP_RELEASE \(quickSlide) tap ho frame=\(f) strip=\(strip.frame)")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: min(f.midX, strip.frame.maxX - 40), dy: f.midY)).tap()
+        pause(1.0)
+        print("CMUX_STRIP_RELEASE \(quickSlide) tap -> \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+        shot(app, "\(quickSlide)-10-tap")
+        XCTAssertEqual(activeID(app), "t-strip-ho", "\(quickSlide): a tapped chip becomes the tab")
+    }
+
+    @MainActor
+    private func open(_ quickSlide: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", "dark",
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                "-devswitch.tabs.quickSlide", quickSlide]
+        app.launch()
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        row.tap()
+        return app
+    }
 
     @MainActor
     private func run(quickSlide: String) throws {
