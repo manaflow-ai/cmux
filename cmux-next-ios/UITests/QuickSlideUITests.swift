@@ -58,6 +58,102 @@ final class QuickSlideUITests: XCTestCase {
     @MainActor func testDockLight40() throws { try run("dock", "light", 40) }
     @MainActor func testDockDark40() throws { try run("dock", "dark", 40) }
 
+    // MARK: I22: the dock's polish (Aziz, 2026-12-03)
+
+    @MainActor func testDockDark50() throws { try run("dock", "dark", 50) }
+    @MainActor func testDockLight50() throws { try run("dock", "light", 50) }
+
+    /// 50 tabs from the first, in one gesture: the finger goes to the right edge and rests there;
+    /// the row scrolls on, faster the longer it rests, to the last tab. Shots while it scrolls,
+    /// and the frame timing of the whole hold.
+    @MainActor func testDockEdgeScroll50() throws {
+        let name = "dock-edge-dark-50"
+        let app = open(mode: "dock", appearance: "dark", tabs: 50)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        pause(1.0)
+        let s = strip.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let at = { (x: CGFloat) in origin.withOffset(CGVector(dx: x, dy: s.midY)) }
+        // The last tab's spot once the row has scrolled to its end.
+        let viewport = app.frame.width - 32, count: CGFloat = 51
+        let lastTab = 16 + (count - 1.5) * 16 - (count * 16 - viewport)
+        hold(name, press: 0.7)
+        var marks: [String: Double] = ["start": Date().timeIntervalSince1970]
+        at(app.frame.midX).press(forDuration: 0.7, thenDragTo: at(lastTab), withVelocity: 300, thenHoldForDuration: 3.0)
+        marks["lifted"] = Date().timeIntervalSince1970
+        pause(1.5)
+        let value = strip.value as? String ?? "-"
+        print("CMUX_QS_TRACE \(name) \(value)")
+        attach(name: "frames-\(name)", text: value)
+        attach(name: "marks-\(name)", text: "{\"start\": \(marks["start"]!), \"lifted\": \(marks["lifted"]!)}")
+        shot(app, "\(name)-landed")
+        XCTAssertEqual(activeID(app), "t-strip-g49", "edge scroll reaches the last of 50 tabs in one gesture: \(value)")
+        // And back to the first, from the left edge.
+        let firstTab: CGFloat = 16 + 0.5 * 16
+        at(app.frame.midX).press(forDuration: 0.7, thenDragTo: at(firstTab), withVelocity: 300, thenHoldForDuration: 3.0)
+        pause(1.5)
+        shot(app, "\(name)-back-first")
+        XCTAssertEqual(activeID(app), "t-strip-g0", "and back to the first: \(strip.value as? String ?? "-")")
+    }
+
+    /// Lifting on New Tab: the strip glides to the chip at the end, then its menu opens. Screens
+    /// every 40 ms from the lift (the video has every frame).
+    @MainActor func testDockOntoNewTabGlides() throws {
+        let name = "dock-newtab-dark-12"
+        let app = open(mode: "dock", appearance: "dark", tabs: 12)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        pause(1.0)
+        let s = strip.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let cell = (app.frame.width - 32) / 13
+        hold(name, press: 0.7)
+        origin.withOffset(CGVector(dx: app.frame.midX, dy: s.midY)).press(
+            forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: 16 + 12.5 * cell, dy: s.midY)),
+            withVelocity: 400, thenHoldForDuration: 0.6)
+        print("CMUX_QS_LIFT \(name) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        for i in 0..<8 { shot(app, "\(name)-lift-\(String(format: "%02d", i))") }
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 3), "the New Tab menu opens after the glide")
+        shot(app, "\(name)-menu")
+        print("CMUX_QS_TRACE \(name) \(strip.value as? String ?? "-")")
+    }
+
+    /// The preview card held on terminals, agent chats and a browser page (the mixed pane), at the
+    /// default text size and the largest, light and dark: the capsule's inset, and the page drawn
+    /// at its real scale.
+    @MainActor func testDockPreviewKindsDark() throws { try previews("dark", large: false) }
+    @MainActor func testDockPreviewKindsLight() throws { try previews("light", large: false) }
+    @MainActor func testDockPreviewKindsDarkLargeText() throws { try previews("dark", large: true) }
+    @MainActor func testDockPreviewKindsLightLargeText() throws { try previews("light", large: true) }
+
+    @MainActor
+    private func previews(_ a: String, large: Bool) throws {
+        let name = "dock-preview-\(a)\(large ? "-ax" : "")"
+        let app = open(mode: "dock", appearance: a, tabs: 0, large: large)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        // Every tab of the pane visited once (fresh tabs too: the last ones never were).
+        pause(2.0)
+        let s = strip.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let entries: CGFloat = 7  // six tabs and New Tab
+        let cell = (app.frame.width - 32) / entries
+        let kinds = ["agent-wellbeing", "agent-ho", "agent-greeting", "terminal-zsh", "browser-docs", "terminal-long"]
+        for (i, kind) in kinds.enumerated() {
+            // Hold on tab i: the shot is taken while the finger rests on it.
+            // The held card is cut from the step's video at the logged time (XCUITest takes no
+            // screenshot while its own gesture holds); the landed page is shot after.
+            let x = 16 + (CGFloat(i) + 0.5) * cell
+            hold("\(name)-\(i)-\(kind)", press: 0.7)
+            origin.withOffset(CGVector(dx: app.frame.midX, dy: s.midY)).press(
+                forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: x, dy: s.midY)), withVelocity: 400, thenHoldForDuration: 1.4)
+            pause(1.0)
+            shot(app, "\(name)-\(i)-\(kind)-landed")
+        }
+    }
+
     // MARK: Slow side by side: the old strip and the dock, the same slow slide over 12 tabs
 
     @MainActor func testSlowScrubDark12() throws { try slow("scrub", "dark") }
@@ -167,12 +263,17 @@ final class QuickSlideUITests: XCTestCase {
             at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
                                                   withVelocity: 400, thenHoldForDuration: 1.0)
         case "dock":
-            // The dock's track runs across the screen, 16 points in from each edge.
-            let cell: CGFloat = (app.frame.width - 32) / CGFloat(count)
-            let center = { (i: Int) -> CGFloat in 16 + (CGFloat(i) + 0.5) * cell }
+            // The dock's track runs across the screen, 16 points in from each edge, at least 16 points
+            // an entry: past 22 entries it runs on past the screen and a finger at an edge scrolls it
+            // (`QuickSlideDockScroll`). The far end's entries are on screen once it has scrolled there.
+            let viewport = app.frame.width - 32
+            let length = max(viewport, CGFloat(count) * 16)
+            let cell: CGFloat = length / CGFloat(count)
+            let maxScroll = length - viewport
+            let center = { (i: Int) -> CGFloat in 16 + (CGFloat(i) + 0.5) * cell - (index > from ? maxScroll : 0) }
             hold(name, press: 0.7)
             at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
-                                                  withVelocity: 400, thenHoldForDuration: 1.0)
+                                                  withVelocity: 400, thenHoldForDuration: maxScroll > 0 ? 2.5 : 1.0)
         case "drop":
             // A short pull lifted above the drawer leaves it open: its tiles' frames, and the open
             // drawer's screen.
@@ -210,11 +311,13 @@ final class QuickSlideUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func open(mode: String, appearance: String, tabs: Int) -> XCUIApplication {
+    private func open(mode: String, appearance: String, tabs: Int, large: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(tabs)"
+        // 0: the mixed pane (agents, terminals, a browser page).
+        if tabs > 0 { app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(tabs)" }
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",

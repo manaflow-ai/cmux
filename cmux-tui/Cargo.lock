@@ -2734,6 +2734,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-mobile-workspaces-list"
+version = "0.1.0"
+dependencies = [
+ "cmux-layout-reducer",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cmux-motion"
 version = "0.1.0"
 dependencies = [
