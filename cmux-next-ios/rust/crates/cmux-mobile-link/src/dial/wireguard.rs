@@ -400,7 +400,10 @@ fn host_endpoints(port: u16, options: &DialOptions) -> Vec<SocketAddr> {
         endpoints.push(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
     }
     let ips = host_ips(primary_local_ip(), &interface_ips(), options);
-    for ip in one_per_subnet(ips, &cmux_transport::local_networks(), kernel_source_toward) {
+    let networks = cmux_transport::local_networks();
+    let prefix_of =
+        |ip: IpAddr| networks.iter().find(|network| network.address == ip).map(|network| network.prefix);
+    for ip in one_per_subnet(ips, prefix_of, kernel_source_toward) {
         endpoints.push(SocketAddr::new(ip, port));
     }
     endpoints
@@ -422,17 +425,17 @@ fn kernel_source_toward(target: IpAddr) -> Option<IpAddr> {
 /// never sent to (asymmetric, which some access points drop). Of the addresses
 /// on one subnet only the one the kernel sends from toward that subnet
 /// (`source_toward`, asked for another address in it) is kept, so the phone sends
-/// to the address the answers come from; the order is kept. An address with no
-/// known subnet, or a subnet whose source the kernel will not say, keeps all.
+/// to the address the answers come from; the order is kept. `prefix_of` gives an
+/// address's prefix length on its interface. An address with no known subnet, or
+/// a subnet whose source the kernel will not say, keeps all.
 fn one_per_subnet(
     ips: Vec<IpAddr>,
-    networks: &[cmux_transport::LocalNetwork],
+    prefix_of: impl Fn(IpAddr) -> Option<u8>,
     source_toward: impl Fn(IpAddr) -> Option<IpAddr>,
 ) -> Vec<IpAddr> {
     let subnet = |ip: &IpAddr| -> Option<(u32, u8)> {
         let IpAddr::V4(v4) = ip else { return None };
-        let network = networks.iter().find(|network| network.address == *ip)?;
-        let prefix = network.prefix.min(32);
+        let prefix = prefix_of(*ip)?.min(32);
         if prefix >= 31 {
             return None;
         }
@@ -2978,17 +2981,10 @@ mod tests {
     #[test]
     fn a_dual_homed_mac_offers_one_address_per_subnet_the_one_it_answers_from() {
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        let net = |interface: &str, address: &str, prefix: u8| cmux_transport::LocalNetwork {
-            interface: interface.into(),
-            address: ip(address),
-            prefix,
-        };
-        let networks = [
-            net("en10", "172.20.20.222", 22),
-            net("en0", "172.20.20.225", 22),
-            net("utun4", "100.70.1.2", 32),
-            net("en5", "10.0.0.4", 24),
-        ];
+        // Wired en10 .222/22, Wi-Fi en0 .225/22, a tailnet utun /32, another LAN /24.
+        let networks = [("172.20.20.222", 22u8), ("172.20.20.225", 22), ("100.70.1.2", 32), ("10.0.0.4", 24)];
+        let networks =
+            |target: IpAddr| networks.iter().find(|(address, _)| ip(address) == target).map(|(_, p)| *p);
         let ips = vec![ip("172.20.20.222"), ip("172.20.20.225"), ip("100.70.1.2"), ip("10.0.0.4")];
         // The kernel routes the /22 through the wired interface.
         let wired = |target: IpAddr| match target {
@@ -2996,21 +2992,21 @@ mod tests {
             _ => None,
         };
         assert_eq!(
-            one_per_subnet(ips.clone(), &networks, wired),
+            one_per_subnet(ips.clone(), networks, wired),
             vec![ip("172.20.20.222"), ip("100.70.1.2"), ip("10.0.0.4")],
         );
         // Through the Wi-Fi: that one, in its place.
         let wifi = |_: IpAddr| Some(ip("172.20.20.225"));
         assert_eq!(
-            one_per_subnet(ips.clone(), &networks, wifi),
+            one_per_subnet(ips.clone(), networks, wifi),
             vec![ip("172.20.20.225"), ip("100.70.1.2"), ip("10.0.0.4")],
         );
         // The kernel will not say, or names an address not on the subnet: all stay.
-        assert_eq!(one_per_subnet(ips.clone(), &networks, |_| None), ips);
-        assert_eq!(one_per_subnet(ips.clone(), &networks, |_| Some(ip("10.0.0.4"))), ips);
+        assert_eq!(one_per_subnet(ips.clone(), networks, |_| None), ips);
+        assert_eq!(one_per_subnet(ips.clone(), networks, |_| Some(ip("10.0.0.4"))), ips);
         // The lookup aims at another address in the subnet, never one of ours.
         let asked = std::cell::RefCell::new(Vec::new());
-        let _ = one_per_subnet(ips.clone(), &networks, |target| {
+        let _ = one_per_subnet(ips.clone(), networks, |target| {
             asked.borrow_mut().push(target);
             None
         });

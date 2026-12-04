@@ -413,9 +413,7 @@ mod tests {
             bytes_received: 90_000,
             send_bps: 120,
             receive_bps: 45_300,
-            echo_ms: None,
-            echo_p50_ms: None,
-            echo_samples: 0,
+            ..LinkReport::default()
         }
     }
 
