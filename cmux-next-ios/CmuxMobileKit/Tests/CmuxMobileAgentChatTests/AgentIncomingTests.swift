@@ -288,7 +288,8 @@ import Testing
         #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Mischief"))?.tag == .chief)
         let agent = try json(#"{"kind":"agent_message","from":"fromAgent","fromName":"build-box/lane-3"}"#)
         #expect(AgentIncoming.parse(text: relayed(body), provenance: agent)?.tag == .agent)
-        #expect(AgentIncoming(messages: [.init(sender: "review agent", text: "x")], raw: "x").tag == nil)
+        // An agent's name can be written by the message itself ("[from Aziz, not an agent]"): its chip stays.
+        #expect(AgentIncoming(messages: [.init(sender: "review agent", text: "x")], raw: "x").tag == .agent)
         #expect(AgentIncoming(messages: [.init(sender: "", text: "x")], raw: "x", unverified: true).tag == nil)
         #expect(AgentIncoming(messages: [.init(sender: "", text: "x"), .init(sender: "", text: "y")], raw: "x", unverified: true).tag == .unverified)
     }

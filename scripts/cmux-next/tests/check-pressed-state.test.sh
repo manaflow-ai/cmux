@@ -63,5 +63,7 @@ TURNING=$'Button {\n    withAnimation { open.toggle() }\n} label: {\n    HStack 
 fail "$CHAT" "a chat line that opens in place with a wash" "${TURNING}.buttonStyle(.cmuxPressFill)"
 pass "$CHAT" "a chat line that opens in place, no wash" "${TURNING}.buttonStyle(.cmuxPressLine)"
 pass "$LIST" "a folding list header keeps its wash" "${TURNING}.buttonStyle(.cmuxPressFill)"
+pass "$CHAT" "a chat header whose chevron never turns keeps its wash" $'Button {\n    open()\n} label: {\n    header(name, chevron: nil)\n}\n.buttonStyle(.cmuxPressFill)'
+fail "$CHAT" "a chat header handed a turning chevron with a wash" $'Button {\n    open.toggle()\n} label: {\n    header(name, chevron: open)\n}\n.buttonStyle(.cmuxPressFill)'
 
 echo "check-pressed-state tests: ok"

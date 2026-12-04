@@ -355,8 +355,9 @@ SWIFT_WASHING_STYLE = re.compile(
 )
 SWIFT_DISCLOSURE_ACTION = re.compile(r"\btoggleDisclosure\(")
 # A label that turns its chevron with the open state (`.rotationEffect(.degrees(open ? 90 : 0))`, or a header helper
-# handed `chevron: open`) in the agent chat opens in place too, whatever its action calls (AgentIncomingCard's messages).
-SWIFT_TURNING_CHEVRON = re.compile(r"\.rotationEffect\(\s*\.degrees\([^)]*\?\s*90\s*:\s*0\s*\)|\bchevron:\s*[\w!]")
+# handed `chevron: open`; `chevron: nil` never turns) in the agent chat opens in place too, whatever its action calls
+# (AgentIncomingCard's messages).
+SWIFT_TURNING_CHEVRON = re.compile(r"\.rotationEffect\(\s*\.degrees\([^)]*\?\s*90\s*:\s*0\s*\)|\bchevron:\s*(?!nil\b)[\w!]")
 
 
 def check_swift_disclosure_wash(path: str, raw: str) -> list[Finding]:

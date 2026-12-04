@@ -37,6 +37,9 @@ final class AgentChatPolishUITests: XCTestCase {
                 let copy = app.buttons["Copy code"].firstMatch
                 XCTAssertTrue(copy.waitForExistence(timeout: 10), "\(size) \(look): no code card copy button")
                 Thread.sleep(forTimeInterval: 0.6)
+                // The fixture has several code cards: the tapped one is back when no button says Copied and
+                // the count of Copy code buttons is what it was.
+                let cards = app.buttons.matching(identifier: "Copy code").count
                 shot(app, "polish__code-copy__\(size)__\(look)__rest")
                 attach(copy.screenshot(), "polish__code-copy__\(size)__\(look)__glyph-rest")
                 print("CMUX_POLISH_PRESS copy \(size) \(look) \(String(format: "%.3f", Date().timeIntervalSince1970))")
@@ -45,7 +48,9 @@ final class AgentChatPolishUITests: XCTestCase {
                 XCTAssertTrue(copied.waitForExistence(timeout: 2), "\(size) \(look): the copy button never says Copied")
                 Thread.sleep(forTimeInterval: 0.4)
                 attach(copied.screenshot(), "polish__code-copy__\(size)__\(look)__glyph-copied")
-                XCTAssertTrue(app.buttons["Copy code"].firstMatch.waitForExistence(timeout: 4), "\(size) \(look): the copy glyph never came back")
+                let back = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: copied)
+                wait(for: [back], timeout: 4)
+                XCTAssertEqual(app.buttons.matching(identifier: "Copy code").count, cards, "\(size) \(look): the copy glyph never came back")
                 app.terminate()
             }
         }
@@ -54,7 +59,8 @@ final class AgentChatPolishUITests: XCTestCase {
     /// Holds three disclosure rows for a moment each (shorter than a long press) and lets them open, at
     /// AX5 where every row is SwiftUI; then at the standard size opens a thought and holds it to close
     /// it (an open row is SwiftUI there too). The recording shows whether a gray box washes behind the
-    /// line while it is held.
+    /// line while it is held (XCUITest cannot capture mid-press); `check-pressed-state.py` is the guard
+    /// that fails a chat disclosure row given a press wash.
     @MainActor
     func testDisclosureRowsPressWithoutAWash() {
         let pattern = NSPredicate(format: "label MATCHES %@", "^(Thought|Read|Ran|Searched|Explored).*")

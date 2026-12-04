@@ -75,10 +75,13 @@ public struct AgentIncoming: Hashable, Sendable, Codable {
     /// The header's capsule, or nil when the name before it already says it: a Chief named "Chief"
     /// read "Chief Chief" (Aziz, 2026-12-04: "chief is mentioned twice in the message row, keep it only
     /// once"), and a sender acpmux could not name reads "Unverified sender", not with "unverified" again.
+    /// Only those two: a Chief's name is acpmux's stamp, and a nameless sender has no name to repeat. An
+    /// agent's chip always shows, since its name can come from the message's own `[from …]` line, and
+    /// the chip is what says it is not the person's (Leo, 2026-11-05).
     public var tag: Tag? {
         if chief != nil { return Self.says(messages.first?.sender ?? "", "chief") ? nil : .chief }
         if unverified { return messages.count == 1 && senders.isEmpty ? nil : .unverified }
-        return messages.count == 1 && Self.says(senders, "agent") ? nil : .agent
+        return .agent
     }
 
     /// Whether `name` has `word` as a word of its own, in any case ("Chief", "Leo's chief"; not "mischief").

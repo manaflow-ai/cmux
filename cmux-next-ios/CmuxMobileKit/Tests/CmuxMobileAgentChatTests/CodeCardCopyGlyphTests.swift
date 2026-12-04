@@ -32,9 +32,9 @@ import UIKit
         let (window, card) = card()
         defer { window.isHidden = true }
         let glyph = try #require(card.copyGlyphImage, "the copy button draws its glyph")
-        let language = try #require(UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13)))
+        let headerSize = try #require(UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13)))
         let before = try #require(UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15)))
-        #expect(glyph.size == language.size, "the copy glyph is \(glyph.size), the header's 13 pt is \(language.size)")
+        #expect(glyph.size == headerSize.size, "the copy glyph is \(glyph.size), at the header's 13 pt it is \(headerSize.size)")
         #expect(glyph.size.height < before.size.height, "the copy glyph is \(glyph.size), at 15 pt it was \(before.size)")
         #expect(try copyButton(card).bounds.size == CGSize(width: 44, height: 44), "the 44 pt target stays")
     }

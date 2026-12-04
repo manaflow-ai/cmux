@@ -13,6 +13,7 @@ public struct CodeCard: View {
     var maxHeight: CGFloat
     @State private var expanded = false
     @State private var copied = false
+    @State private var copiedReset: Task<Void, Never>?
     @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
     /// Settings → Terminal → Wrap code and diff lines.
     @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
@@ -124,10 +125,15 @@ public struct CodeCard: View {
 
     private func copy() {
         UIPasteboard.general.string = code
-        // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+        // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion), as `CopyMorph`'s
+        // does: VoiceOver hears "Copied", and a second copy restarts the hold instead of the first
+        // one's reset cutting it short.
         withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
-        Task {
+        UIAccessibility.post(notification: .announcement, argument: "Copied")
+        copiedReset?.cancel()
+        copiedReset = Task {
             try? await Task.sleep(for: CopyMorph.hold)
+            guard !Task.isCancelled else { return }
             withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
         }
     }
