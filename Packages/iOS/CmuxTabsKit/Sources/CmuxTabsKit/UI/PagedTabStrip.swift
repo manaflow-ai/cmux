@@ -201,6 +201,8 @@ struct PagedTabStrip: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        // The New Tab chip's menu waits until the row rests on the chip (`NewTabChipMenu`).
+        .environment(\.tabsKitNewTabMenuArrived, menuArrived)
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
@@ -611,7 +613,7 @@ struct PagedTabStrip: View {
         // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive && menuArrived ? newTabMenu : nil,
+        .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
                                  onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }
 
@@ -686,12 +688,14 @@ struct NewTabChipMenu: ViewModifier {
     var options: [TabsKitNewTabOption]?
     var onPick: (TabsKitNewTabOption) -> Void
     var onDismiss: () -> Void
+    /// The row rests on the chip (`PagedTabStrip.menuArrived`): it is not gliding to it.
+    @Environment(\.tabsKitNewTabMenuArrived) private var arrived
 
     @Environment(\.tabsKitTheme) private var theme
 
     func body(content: Content) -> some View {
         if isNewTab {
-            content.popover(isPresented: Binding(get: { options != nil }, set: { if !$0 { onDismiss() } }),
+            content.popover(isPresented: Binding(get: { options != nil && arrived }, set: { if !$0 { onDismiss() } }),
                             attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 menu.presentationCompactAdaptation(.popover)
             }
@@ -729,6 +733,12 @@ struct NewTabChipMenu: ViewModifier {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(Self.identifier)
     }
+}
+
+extension EnvironmentValues {
+    /// The strip rests on the New Tab chip, not gliding to it after a quick slide let go on it: the
+    /// chip's menu opens only then (`PagedTabStrip.menuArrived`).
+    @Entry var tabsKitNewTabMenuArrived = true
 }
 
 /// The strip's ends fade out over `fade` points, so a chip slides out under Back and Tabs
