@@ -249,6 +249,8 @@ def window_bounds():
     found = cua("list_windows", {})
     rows = found.get("windows") or (found.get("structuredContent") or {}).get("windows") or []
     mine = [w for w in rows if (w.get("app_name") or "").endswith(TAG) and w.get("is_on_screen") and (w.get("bounds") or {}).get("width", 0) > 400]
+    # The main window is the largest (the app may show a smaller window too: a sign-in or a what's-new card).
+    mine.sort(key=lambda w: -(w["bounds"].get("width", 0) * w["bounds"].get("height", 0)))
     return mine[0]["bounds"] if mine else None
 
 
@@ -400,6 +402,7 @@ def run_case(name, plan, expect):
             case["diag"] = {"bounds": window_bounds(), "panes": [[p.get("pane"), p.get("cell")] for p in panes()], "calib": list(CALIB),
                             "page": page_eval(tab, "[location.href, document.readyState, document.hasFocus()]")}
             shot(f"{name}-nogeo")
+            R["failures"].append(name)
             return
         case["panes_before"] = len(g["panes"])
         tabs_before = {t.get("id") for t in tabs()}
