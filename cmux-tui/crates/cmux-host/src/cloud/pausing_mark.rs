@@ -68,7 +68,8 @@ pub fn watch_once(hook: fn()) {
                 }
             }
         };
-        let spawned = std::thread::Builder::new().name("cmux-host-pausing-mark".to_owned()).spawn(run);
+        let spawned =
+            std::thread::Builder::new().name("cmux-host-pausing-mark".to_owned()).spawn(run);
         if let Err(e) = spawned {
             eprintln!("cmux-host: cloud: pausing mark thread: {e}");
         }
