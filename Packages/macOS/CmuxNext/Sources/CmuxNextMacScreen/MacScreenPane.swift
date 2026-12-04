@@ -227,7 +227,7 @@ public final class MacScreenPane {
         // connecting, waiting, failed or ended).
         view.input.onFocusChange = { [weak self] focused in
             guard let self else { return }
-            if focused { clipboardBridge?.checkNow() }
+            clipboardBridge?.inUse = focused; if focused { clipboardBridge?.checkNow() } // the pasteboard is read only while the screen has the keyboard
             model.capturesKeyboard = focused && MacScreenPaneView.takesInput(gate: model.gate, card: model.liveCard, viewOnly: model.viewOnly,
                                                                                 hasFrame: model.hasFrame,
                                                                                 sessionConnected: model.session?.phase == .connected,
@@ -288,7 +288,7 @@ public final class MacScreenPane {
         clipboardBridge = nil
         if session?.offersClipboard == true {
             let bridge = RemoteClipboardBridge(channel: transport) { [weak self] in self?.model.viewOnly == false }
-            bridge.start()
+            bridge.inUse = view.input.window?.firstResponder === view.input.view; bridge.start() // focused: a paste on the host needs the keyboard, a click takes it first
             clipboardBridge = bridge
         }
         startDecoding(transport)
