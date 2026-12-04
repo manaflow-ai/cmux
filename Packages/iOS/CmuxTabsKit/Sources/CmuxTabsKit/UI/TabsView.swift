@@ -81,7 +81,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// from the right once it is active.
     @State private var newTabPickedFrom: TabsKitTab.ID?
     /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
-    @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
+    @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.liveNeighborsDefault
     @AppStorage(TabsKitDevSwitch.newTabMenuKey) private var newTabMenuSwitch = TabsKitDevSwitch.on
     /// Close All Tabs is waiting for the person's answer.
     @State private var confirmingCloseAll: CloseAllConfirmation?

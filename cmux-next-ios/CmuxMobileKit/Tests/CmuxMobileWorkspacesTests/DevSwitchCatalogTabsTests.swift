@@ -18,6 +18,17 @@ import Testing
         for style in TabsKitHistoryStyle.allCases { #expect(entry.label(of: style.rawValue) == style.title) }
     }
 
+    /// `tabs.liveNeighbors`: the catalog reads the key TabsKit reads, and both ship off. With live
+    /// neighbour pages on, cmux INTERNAL froze on every launch into a workspace (scene-update
+    /// watchdog, 0x8BADF00D, 2026-12-04); off is the paged strip before them.
+    @Test func liveNeighborsCatalogMatchesTabsKitAndShipsOff() throws {
+        let entry = try #require(DevSwitches.named("tabs.liveNeighbors"))
+        #expect(entry.key == TabsKitDevSwitch.liveNeighborsKey)
+        #expect(entry.defaultValue == TabsKitDevSwitch.liveNeighborsDefault)
+        #expect(TabsKitDevSwitch.liveNeighborsDefault == TabsKitDevSwitch.off)
+        #expect(Set(entry.options.map(\.value)) == [TabsKitDevSwitch.on, TabsKitDevSwitch.off])
+    }
+
     /// `tabs.quickSlide`: the catalog lists every prototype WorkspaceScreen accepts, with
     /// CmuxTabsKit's labels, and its default is the DEBUG default WorkspaceScreen uses.
     @Test func quickSlideCatalogMatchesTabsKit() throws {
