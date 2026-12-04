@@ -199,10 +199,11 @@ final class PagedTabLandingUITests: XCTestCase {
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15))
         pause(1.5)
-        let before = activeID(app)
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
         let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
         XCTAssertTrue(rollToMenu(app, center: center, menu: menu), "menu")
+        // The tab the terminal is picked over (the flings to the menu page through the tabs).
+        let before = activeID(app)
         app.buttons["tabs.newTabMenu.terminal"].tap()
         var local: String?
         let start = Date()
@@ -210,9 +211,11 @@ final class PagedTabLandingUITests: XCTestCase {
             local = activeID(app).flatMap { $0.hasPrefix("pending-") ? $0 : nil }
             if local == nil { pause(0.05) }
         }
+        // Closed: its chip is gone and a tab the Mac has shows.
         var closed = false
         while !closed, Date().timeIntervalSince(start) < 8 {
-            closed = activeID(app) == before
+            let chipGone = local.map { !app.buttons["tabs.strip.chip.\($0)"].exists } ?? false
+            closed = chipGone && (activeID(app).map { !$0.hasPrefix("pending-") } ?? false)
             if !closed { pause(0.1) }
         }
         pause(0.8)
@@ -223,7 +226,8 @@ final class PagedTabLandingUITests: XCTestCase {
         record("CMUX_NEWTAB_NOW_REFUSED appearance=\(a) local=\(local ?? "none") closed=\(closed) back=\(activeID(app) ?? "none") "
             + "card=\(card.exists) alerts=\(app.alerts.count) reasonTexts=\(reasons)")
         XCTAssertNotNil(local, "the terminal opened at once, before the Mac answered")
-        XCTAssertTrue(closed, "the refused terminal closed and the tab it was picked over shows\n\(app.debugDescription)")
+        XCTAssertTrue(closed, "the refused terminal closed\n\(app.debugDescription)")
+        if let before { XCTAssertEqual(activeID(app), before, "the tab it was picked over shows again") }
         XCTAssertFalse(card.exists, "no card")
         XCTAssertEqual(app.alerts.count, 0, "no alert")
         XCTAssertEqual(reasons, 0, "no toast with the Mac's reason")
