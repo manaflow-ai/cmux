@@ -82,10 +82,10 @@ struct TaskComposerScreen: View {
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Button { showsDrafts = true } label: {
-                            Image(systemName: creator.otherTaskDrafts.isEmpty ? "tray" : "tray.full")
+                            Image(systemName: creator.otherTaskDraftCount == 0 ? "tray" : "tray.full")
                         }
                         .accessibilityLabel("Drafts")
-                        .accessibilityValue(creator.otherTaskDrafts.isEmpty ? "" : "\(creator.otherTaskDrafts.count)")
+                        .accessibilityValue(creator.otherTaskDraftCount == 0 ? "" : "\(creator.otherTaskDraftCount)")
                         .accessibilityIdentifier("taskComposer.drafts")
                     }
                 }
@@ -320,12 +320,15 @@ struct TaskComposerScreen: View {
             HStack(spacing: 7) {
                 switch phase {
                 case .loading:
-                    // The spinner where the agent's mark goes, then the pill's name: one short pill.
-                    CmuxSpinner()
+                    // The spinner where the agent's mark goes, then the pill's name: one short pill. The
+                    // small control size draws it at its 14 pt frame; the regular 20 pt spinner overflowed
+                    // the frame into the name (Aziz, I37: "the spinner is too close to the text").
+                    // placeholder-ok: the agents come from the Mac as New Task opens; nothing kept names them.
+                    CmuxSpinner().controlSize(.small)
                         .frame(width: 14, height: 14)
                     Text("Agents")
                 case .failed:
-                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                    Image(systemName: TaskComposerPhase.pickerErrorSymbol).accessibilityHidden(true)
                     Text("Couldn't load agents")
                 case .loaded(let catalog):
                     let shown = shownAgents(catalog)
@@ -340,7 +343,7 @@ struct TaskComposerScreen: View {
                             if shown.count > 1 { Text("+\(shown.count - 1)").fixedSize() }
                         }
                     } else {
-                        Image(systemName: "person.crop.circle.badge.exclamationmark").accessibilityHidden(true)
+                        Image(systemName: TaskComposerPhase.pickerErrorSymbol).accessibilityHidden(true)
                         Text("No agents")
                     }
                 }
@@ -574,7 +577,8 @@ struct TaskComposerScreen: View {
 
     private func reload() async {
         guard let mac else {
-            phase = .failed(TaskStartBlocker.noMac.message)
+            // A Mac with no agent set up: "No agents", and the banner says to set one up (I37).
+            phase = creator.taskBlocker(draft) == .noAgentSetUp ? .loaded(.empty) : .failed(TaskStartBlocker.noMac.message)
             return
         }
         phase = .loading
@@ -647,6 +651,11 @@ enum TaskComposerPhase: Equatable {
     case loading
     case loaded(AgentCatalog)
     case failed(String)
+
+    /// The one symbol every agent picker error shows, New Task's agent pill ("Couldn't load
+    /// agents", "No agents") and New Agent Chat's "Couldn't load the agents" (Aziz, I37: "keep
+    /// one icon for all picker errors").
+    static let pickerErrorSymbol = "exclamationmark.triangle"
 
     /// The agent a task with no pick starts: the Mac's own pick (its last New Agent Chat),
     /// else its default. Start sends it by name, so the phone starts what it shows.

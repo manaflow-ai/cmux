@@ -22,7 +22,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
+ARTIFACTS = WORKFLOW.with_name("cmux-tui-artifacts.yml")
 BUILD_JIT = "cmux-owned-build-x64"
+NIGHTLY_COMPILER = "cmux-owned-build-x64-64vcpu"
 ONE_SHOT_LABEL = "cmux-gcp-nightly-jit-x64"
 
 
@@ -36,13 +38,16 @@ def fat_runner_expression() -> str:
     raise AssertionError("LINUX_FAT_RUNNER not found in cmux-tui-build-package.yml")
 
 
-def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", ref="refs/heads/nightly-next") -> str:
+def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", ref="refs/heads/nightly-next",
+               label="", variable="") -> str:
     return route(fat_runner_expression(), {
         "github.repository_owner": owner,
         "inputs.nightly_runner": nightly == "true",
         "inputs.lto": lto,
         "github.event_name": event,
         "github.ref": ref,
+        "inputs.linux_fat_runner": label,
+        "vars.CMUX_TUI_FAT_RUNNER": variable,
     })
 
 
@@ -62,6 +67,28 @@ class FatLegsNeverOneShot(unittest.TestCase):
 
     def test_no_attempt_one_tree_leg_names_the_one_shot_label(self) -> None:
         self.assertNotIn(ONE_SHOT_LABEL, fat_runner_expression())
+
+    def test_nightly_publish_candidates_route_every_compiler_call(self) -> None:
+        jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        selector = jobs["tree-preflight"]["outputs"]["nightly_build_runner"]
+        unix_calls = {name: job for name, job in jobs.items()
+                      if job.get("uses", "").endswith("/cmux-tui-build-package.yml") and name != "build-windows"}
+        self.assertTrue({"build", "build-linux", "build-linux-retry", "build-darwin-fallback"} <= unix_calls.keys())
+        for name, job in unix_calls.items():
+            self.assertEqual(job["with"]["linux_fat_runner"], "${{ needs.tree-preflight.outputs.nightly_build_runner }}", name)
+        for event, ref, repo in itertools.product(
+            ("push", "workflow_dispatch", "pull_request"),
+            ("feat-cmux-next", "nightly-next", "main", "release-next", "lane/example"),
+            ("manaflow-ai/cmux", "someone/cmux"),
+        ):
+            with self.subTest(event=event, ref=ref, repo=repo):
+                label = route(selector, {"github.repository": repo, "github.event_name": event,
+                                         "github.ref": f"refs/heads/{ref}"})
+                if repo == "manaflow-ai/cmux" and event != "pull_request" and ref in ("feat-cmux-next", "nightly-next"):
+                    self.assertEqual(label, NIGHTLY_COMPILER)
+                    self.assertEqual(fat_runner(label=label, variable=BUILD_JIT), NIGHTLY_COMPILER)
+                else:
+                    self.assertFalse(label)
 
 
 if __name__ == "__main__":

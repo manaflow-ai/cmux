@@ -44,6 +44,9 @@ final class ListStressRig: NSObject {
     private var liveTick: (tick: Int, row: String) = (0, "")
     /// `CMUX_MOBILE_LIST_FLOOD=N`: the fake busy Mac on the real live path.
     private var flood: LiveFloodRig?
+    /// `CMUX_MOBILE_LIST_READER_WATCH=1`: whether the row being read moves while the person does not
+    /// move the list ("list.reader.watch", `ListReaderWatch`).
+    private var readerWatch: ListReaderWatchProbe?
     let log = Logger(subsystem: "dev.cmux.mobile", category: "frames")
 
     init(settings: ListStressSettings, shell: ShellModel) {
@@ -83,6 +86,7 @@ final class ListStressRig: NSObject {
             }
             rig.log.notice("FRAMELOG list-stress holding \(screen, privacy: .public)")
             if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_SCROLL_PROBE"] == "1" { rig.startScrollProbe() }
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_READER_WATCH"] == "1" { rig.startReaderWatch() }
             if settings.pullTrace, let scroll = rig.findScrollView(horizontal: false) { rig.tracePull(scroll) }
             return
         }
@@ -189,7 +193,7 @@ final class ListStressRig: NSObject {
             }
         case "feed":
             // The Feed's own seeding (`CMUX_MOBILE_FEED_STRESS=N`); this rig only scrolls, as a reference.
-            shell.tab = .feed
+            shell.showFeedForDemo()
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
             shell.tab = .home
@@ -484,6 +488,13 @@ final class ListStressRig: NSObject {
         link.add(to: .main, forMode: .common)
         probeLink = link
         probeStep()
+    }
+
+    /// Watches the list on screen (found again each frame until it shows) for the reader moving.
+    func startReaderWatch() {
+        let probe = ListReaderWatchProbe { [weak self] in self?.findScrollView(horizontal: false) }
+        probe.start()
+        readerWatch = probe
     }
 
     @objc private func probeStep() {

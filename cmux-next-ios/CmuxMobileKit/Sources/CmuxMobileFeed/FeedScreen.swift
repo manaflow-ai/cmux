@@ -52,6 +52,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
             .overlay(alignment: .top) { newPill }
+            #if DEBUG
+            .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
+            #endif
             .background(Color.cmuxMobileBackground)
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -60,13 +63,20 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 ToolbarItem(placement: .topBarTrailing) { FeedFilterMenu(store: store, clearFailure: $clearFailure, markFailure: $markFailure) }
             }
             .agentChatDestinations()
+            // The next step is the alert's own button: Try Again runs the same request (I37).
             .alert("Couldn't clear notifications", isPresented: Binding(get: { clearFailure != nil }, set: { if !$0 { clearFailure = nil } })) {
-                Button("OK", role: .cancel) {}
+                // retry-prompt-ok: clearing the Mac's notifications again is the person's call (it removes what arrived since).
+                Button("Try Again") { FeedNotificationActions.clearAll(failure: $clearFailure) }
+                    .accessibilityIdentifier("feed.clearAllNotifications.tryAgain")
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(clearFailure ?? "")
             }
             .alert("Couldn't mark notifications as read", isPresented: Binding(get: { markFailure != nil }, set: { if !$0 { markFailure = nil } })) {
-                Button("OK", role: .cancel) {}
+                // retry-prompt-ok: marking every Mac's tabs read again is the person's call (it reads what arrived since).
+                Button("Try Again") { FeedNotificationActions.markAllRead(store, failure: $markFailure) }
+                    .accessibilityIdentifier("feed.markAllRead.tryAgain")
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(markFailure ?? "")
             }
@@ -80,6 +90,11 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
                     DemoDirector.shared.post(.feedScroll(toEvent: event))
+                    // CMUX_MOBILE_FEED_SHOT_STACK=<event id>: then opens the stack that event leads.
+                    if let stack = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_STACK"], !stack.isEmpty {
+                        try? await Task.sleep(for: .seconds(1))
+                        DemoDirector.shared.post(.feedStack(event: stack, expanded: true))
+                    }
                 }
             }
             #endif
@@ -280,7 +295,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         case .feedSwipeAction(let id, let action):
             swipe.demoPerform = (id, action)
             swipe.demoSerial += 1
-        case .feedExpand, .feedReply, .answerQuestion:
+        case .feedExpand, .feedReply, .answerQuestion, .feedStack:
             list.demo(command)
         default:
             break
@@ -313,15 +328,11 @@ struct FeedFilterMenu: View {
             Section {
                 FeedMarkAllReadButton(store: store, markFailure: $markFailure)
             }
-            if let clear = FeedRouting.shared.clearAllNotifications {
+            if FeedRouting.shared.clearAllNotifications != nil {
                 // The Mac's Clear All Notifications: its notification ledger, as its panel's Clear All.
                 Section {
                     Button("Clear All Notifications", systemImage: "clear", role: .destructive) {
-                        Task {
-                            do { try await clear() } catch {
-                                clearFailure = UserFacingError.message(error)
-                            }
-                        }
+                        FeedNotificationActions.clearAll(failure: $clearFailure)
                     }
                     .accessibilityIdentifier("feed.clearAllNotifications")
                 }
@@ -336,6 +347,33 @@ struct FeedFilterMenu: View {
     }
 }
 
+/// Clear All Notifications and Mark All Notifications as Read on the Macs: one path for the
+/// Filter menu's rows and their failure alerts' Try Again. A failure sets `failure`, which the
+/// screen shows as an alert with Try Again (I37: a failure says the next step).
+@MainActor
+enum FeedNotificationActions {
+    @discardableResult
+    static func clearAll(failure: Binding<String?>) -> Task<Void, Never>? {
+        guard let clear = FeedRouting.shared.clearAllNotifications else { return nil }
+        return Task {
+            do { try await clear() } catch {
+                failure.wrappedValue = UserFacingError.message(error)
+            }
+        }
+    }
+
+    @discardableResult
+    static func markAllRead(_ store: FeedStore, failure: Binding<String?>) -> Task<Void, Never>? {
+        store.markAllRead()
+        guard let mark = FeedRouting.shared.markAllNotificationsRead else { return nil }
+        return Task {
+            do { _ = try await mark() } catch {
+                failure.wrappedValue = UserFacingError.message(error)
+            }
+        }
+    }
+}
+
 /// Mark All Notifications as Read, disabled with nothing unread: its own view, reading the
 /// store's `hasUnread` flag (kept with the derived lists), never a scan of every event.
 struct FeedMarkAllReadButton: View {
@@ -347,13 +385,7 @@ struct FeedMarkAllReadButton: View {
         let _ = FeedMenuProbe.shared.markAllBodies += 1
         #endif
         Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
-            store.markAllRead()
-            guard let mark = FeedRouting.shared.markAllNotificationsRead else { return }
-            Task {
-                do { _ = try await mark() } catch {
-                    markFailure = UserFacingError.message(error)
-                }
-            }
+            FeedNotificationActions.markAllRead(store, failure: $markFailure)
         }
         .disabled(!store.hasUnread && FeedRouting.shared.markAllNotificationsRead == nil)
         .accessibilityIdentifier("feed.markAllRead")
