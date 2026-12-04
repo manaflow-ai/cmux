@@ -17,9 +17,12 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
     public var archived: Bool
     /// The last prompt, for search and the row's second line.
     public var lastPrompt: String?
+    /// Where the row comes from: an acpmux session, or the Mac's device-wide chat index (every
+    /// Claude Code, Codex and other harness chat on the Mac, also ones cmux never opened).
+    public var origin: AgentChatOrigin = .session
 
     public init(id: String, title: String?, harness: String, cwd: String, status: String, updatedAt: Date?,
-                archived: Bool, lastPrompt: String? = nil) {
+                archived: Bool, lastPrompt: String? = nil, origin: AgentChatOrigin = .session) {
         self.id = id
         self.title = title
         self.harness = harness
@@ -28,6 +31,16 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
         self.updatedAt = updatedAt
         self.archived = archived
         self.lastPrompt = lastPrompt
+        self.origin = origin
+    }
+
+    /// The acpmux session this row drives now (archive, stop, open): the session's own id, or the
+    /// session acpmux runs for an indexed chat; nil for an indexed chat no session runs.
+    public var sessionID: String? {
+        switch origin {
+        case .session: id
+        case .index(_, let session, _): session
+        }
     }
 
     /// The title the list shows (the Mac's `handlers.agentChats.untitled`).
@@ -38,6 +51,16 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
 
     /// Working now, or waiting on the person.
     public var isActive: Bool { status == "running" || status == "waiting" }
+}
+
+/// Where a listed chat comes from.
+public enum AgentChatOrigin: Hashable, Sendable {
+    /// An acpmux session (`_acpmux/sessions`): the row's id is the session's.
+    case session
+    /// The Mac's device-wide chat index (`_acpmux/chats`): `key` is acpmux's `harness:sessionId`
+    /// (the row's id), `session` the acpmux session that runs it now (nil: none), and `resume`
+    /// how it opens again (`adopt`, `argv`, `readOnly`).
+    case index(key: String, session: String?, resume: String)
 }
 
 /// One page of the Mac's chats, newest first, and the cursor of the next page (nil: the end).
@@ -132,6 +155,10 @@ public protocol AgentChatsBackend: AnyObject {
     func canListAgentChats(on macID: String) -> Bool
     /// A page of the Mac's chats, newest first (`cursor`: a previous page's `nextCursor`).
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage
+    /// Whether the Mac searches its chats itself (``agentChats(on:cursor:query:)``).
+    func searchesAgentChats(on macID: String) -> Bool
+    /// A page of the chats matching `query`, searched on the Mac.
+    func agentChats(on macID: String, cursor: String?, query: String) async throws -> AgentChatPage
     /// The chat as a tab of `workspace`: the tab already showing it there, else a new one in
     /// the workspace's active pane. Returns the tab once the Mac lists it.
     func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab
@@ -161,6 +188,14 @@ public protocol AgentChatsBackend: AnyObject {
 }
 
 extension AgentChatsBackend {
+    /// Whether the Mac searches the chats itself (its device chat index): the list then asks it
+    /// for the query's pages instead of filtering only the rows it read.
+    public func searchesAgentChats(on macID: String) -> Bool { false }
+    /// A page of the chats matching `query` (the Mac's search), newest first. A backend that
+    /// does not search lists them all; the list filters what it read.
+    public func agentChats(on macID: String, cursor: String?, query: String) async throws -> AgentChatPage {
+        try await agentChats(on: macID, cursor: cursor)
+    }
     public func agentChatsRevision(on macID: String) -> Int { 0 }
     public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
         AgentChatChanges(revision: revision, ids: [])

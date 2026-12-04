@@ -8,7 +8,7 @@ import Foundation
 /// connected.
 @MainActor
 public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, WorkspaceArrangementBackend, NotificationClearing, WorkspaceGroupBackend,
-    AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend {
+    AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend, MacFolderBrowsing {
     private weak var coordinator: LiveCoordinator?
 
     public init(coordinator: LiveCoordinator) {
@@ -230,6 +230,10 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         try await backend(macID).agentChats(on: macID, cursor: cursor)
     }
+    public func searchesAgentChats(on macID: String) -> Bool { linked(macID)?.searchesAgentChats(on: macID) ?? false }
+    public func agentChats(on macID: String, cursor: String?, query: String) async throws -> AgentChatPage {
+        try await backend(macID).agentChats(on: macID, cursor: cursor, query: query)
+    }
     public func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab {
         try await backend(workspace.macID).openAgentChat(chat, in: workspace)
     }
@@ -255,6 +259,16 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
         linked(macID)?.agentChatChanges(on: macID, since: revision) ?? AgentChatChanges(revision: revision, ids: [])
     }
     public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { linked(macID)?.liveAgentChat(id, on: macID) }
+
+    // MARK: MacFolderBrowsing
+
+    public func canBrowseFolders(on macID: String) -> Bool { linked(macID)?.canBrowseFolders(on: macID) ?? false }
+    public func folderPage(_ path: String?, hidden: Bool, cursor: String?, on macID: String) async throws -> MacFolderPage {
+        try await backend(macID).folderPage(path, hidden: hidden, cursor: cursor, on: macID)
+    }
+    public func startChat(inFolder folder: String, start: AgentChatStart, on macID: String) async throws -> Workspace {
+        try await backend(macID).startChat(inFolder: folder, start: start, on: macID)
+    }
 
     // MARK: TerminalChatBackend
 

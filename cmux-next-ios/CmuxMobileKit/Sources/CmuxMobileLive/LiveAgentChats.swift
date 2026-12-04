@@ -24,6 +24,15 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
+        try await agentChats(on: macID, cursor: cursor, query: "")
+    }
+
+    /// Every chat on the Mac, as the Mac's chat history lists them: acpmux's device-wide chat
+    /// index (`_acpmux/chats`: Claude Code, Codex and every other harness's chats, also ones cmux
+    /// never opened), paged, sorted and searched by acpmux. A Mac that does not serve it to this
+    /// phone (an older Mac, Full access off) or has it off lists its acpmux sessions as before.
+    /// The cursor says which list it pages: `i:` the index, `s:` (or none, a kept older page) the sessions.
+    public func agentChats(on macID: String, cursor: String?, query: String) async throws -> AgentChatPage {
         let acpmux: AcpmuxHub
         do {
             acpmux = try await readyAcpmux(macID)
@@ -31,8 +40,14 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             // The channel is coming back: the list says it is reconnecting and asks again.
             throw ConnectionInterrupted()
         }
+        let index = ChatIndexState.shared
+        if cursor == nil || cursor?.hasPrefix(Self.indexCursor) == true, index.serves(acpmux) != false {
+            if let page = try await indexPage(acpmux, cursor: cursor.map { String($0.dropFirst(Self.indexCursor.count)) }, query: query) {
+                return page
+            }
+        }
         var params: [String: JSONValue] = ["limit": .number(Double(Self.chatPageSize))]
-        if let cursor { params["cursor"] = .string(cursor) }
+        if let cursor = cursor.map(Self.sessionsCursor) { params["cursor"] = .string(cursor) }
         let reply: JSONValue
         do {
             reply = try await acpmux.request("_acpmux/sessions", .object(params), timeout: .seconds(20))
@@ -41,7 +56,101 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         } catch where AcpmuxHub.isChannelFailure(error) {
             throw ConnectionInterrupted()
         }
-        return Self.chatPage(reply)
+        var page = Self.chatPage(reply)
+        page.nextCursor = page.nextCursor.map { Self.sessionCursor + $0 }
+        return page
+    }
+
+    public func searchesAgentChats(on macID: String) -> Bool {
+        guard canManage(on: macID), let acpmux else { return false }
+        return ChatIndexState.shared.serves(acpmux) == true
+    }
+
+    /// A page cursor of the device chat index.
+    nonisolated static let indexCursor = "i:"
+    /// A page cursor of the sessions list.
+    nonisolated static let sessionCursor = "s:"
+
+    /// The sessions list's own cursor of a list cursor (an unmarked one is a kept older page's).
+    nonisolated static func sessionsCursor(_ cursor: String) -> String {
+        cursor.hasPrefix(sessionCursor) ? String(cursor.dropFirst(sessionCursor.count)) : cursor
+    }
+
+    /// One page of acpmux's device chat index, or nil when this Mac doesn't serve it to this phone
+    /// (remembered for this channel) or has it off or not started yet.
+    private func indexPage(_ acpmux: AcpmuxHub, cursor: String?, query: String) async throws -> AgentChatPage? {
+        var params: [String: JSONValue] = ["limit": .number(Double(Self.chatPageSize))]
+        if let cursor, !cursor.isEmpty { params["cursor"] = .string(cursor) }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { params["query"] = .string(String(trimmed.prefix(200))) }
+        let reply: JSONValue
+        do {
+            reply = try await acpmux.request("_acpmux/chats", .object(params), timeout: .seconds(20))
+        } catch let error as AcpmuxConnection.RPCError where error.code == -32601 {
+            // "Method not found": served only to the Mac's own app and a phone with its rules.
+            ChatIndexState.shared.note(acpmux, serves: false)
+            return nil
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        } catch where AcpmuxHub.isChannelFailure(error) {
+            throw ConnectionInterrupted()
+        }
+        ChatIndexState.shared.note(acpmux, serves: true)
+        guard reply["ready"] == .bool(true), reply["enabled"] != .bool(false) else { return nil }
+        let running = Self.sessionsByChatKey(acpmux.sessions.values)
+        // The rows are read off the main thread: a page is up to `chatPageSize` chats.
+        var page = await Task.detached(priority: .userInitiated) { Self.indexChatPage(reply, running: running) }.value
+        page.nextCursor = page.nextCursor.map { Self.indexCursor + $0 }
+        return page
+    }
+
+    /// The acpmux harness id of a chat index harness (`claude-code` is acpmux's `claude`).
+    nonisolated static func acpmuxHarness(indexHarness: String) -> String {
+        indexHarness == "claude-code" ? "claude" : indexHarness
+    }
+
+    /// The chat index key of what an acpmux session runs (`harness:agentSessionId`), nil without one.
+    nonisolated static func chatKey(of session: AcpmuxSession) -> String? {
+        guard let agent = session.agentSessionID, !agent.isEmpty, session.peer == nil else { return nil }
+        return (session.harness == "claude" ? "claude-code" : session.harness) + ":" + agent
+    }
+
+    /// This Mac's own sessions by the chat index key of what each runs (the newest for a key).
+    nonisolated static func sessionsByChatKey(_ sessions: some Sequence<AcpmuxSession>) -> [String: AcpmuxSession] {
+        var out: [String: AcpmuxSession] = [:]
+        for session in sessions {
+            guard let key = chatKey(of: session) else { continue }
+            if let had = out[key], (had.updatedAt ?? .distantPast) > (session.updatedAt ?? .distantPast) { continue }
+            out[key] = session
+        }
+        return out
+    }
+
+    /// A `_acpmux/chats` reply as the list's page; a chat a session runs takes its live state.
+    nonisolated static func indexChatPage(_ reply: JSONValue, running: [String: AcpmuxSession]) -> AgentChatPage {
+        let chats = (reply["chats"]?.arrayValue ?? []).compactMap { indexListing($0, running: running) }
+        return AgentChatPage(chats: chats, nextCursor: reply["nextCursor"]?.stringValue)
+    }
+
+    /// One chat of the device index as a row; nil for a subagent's chat (it lists under its parent).
+    nonisolated static func indexListing(_ value: JSONValue, running: [String: AcpmuxSession]) -> AgentChatListing? {
+        guard let key = value["key"]?.stringValue, let colon = key.firstIndex(of: ":"), colon != key.startIndex else { return nil }
+        if let parent = value["parent"], parent != .null { return nil }
+        let harness = acpmuxHarness(indexHarness: String(key[..<colon]))
+        let session = running[key]
+        let resume = value["resume"]?["kind"]?.stringValue ?? "readOnly"
+        let waiting = value["attention"].map { $0 != .null } ?? false
+        var title = value["displayName"]?.stringValue ?? value["title"]?.stringValue
+        if title?.isEmpty ?? true { title = session?.title }
+        let updated = value["updatedMs"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
+        return AgentChatListing(
+            id: key, title: title.map { String($0.prefix(200)) }, harness: harness,
+            cwd: value["cwd"]?.stringValue ?? session?.cwd ?? "",
+            status: session?.status ?? (waiting ? "waiting" : "idle"),
+            updatedAt: [updated, session?.updatedAt].compactMap { $0 }.max(),
+            archived: value["archived"] == .bool(true) || session?.archived == true,
+            lastPrompt: (session?.lastPrompt ?? value["preview"]?.stringValue).map { String($0.prefix(500)) },
+            origin: .index(key: key, session: session?.id, resume: resume))
     }
 
     /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
@@ -53,12 +162,26 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
         guard canManage(on: macID), let acpmux else { return AgentChatChanges(revision: revision, ids: []) }
-        return AgentChatChanges(revision: acpmux.listRevision, ids: acpmux.changedSessions(since: revision))
+        var ids = acpmux.changedSessions(since: revision)
+        // A chat of the device index is listed by its key: a change to the session that runs it
+        // is told under the key too.
+        if let changed = ids {
+            for id in changed {
+                if let session = acpmux.sessions[id], let key = Self.chatKey(of: session) { ids?.insert(key) }
+            }
+        }
+        return AgentChatChanges(revision: acpmux.listRevision, ids: ids)
     }
 
     public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? {
-        guard canManage(on: macID), let session = acpmux?.sessions[id] else { return nil }
-        return Self.live(session)
+        guard canManage(on: macID), let acpmux else { return nil }
+        if let session = acpmux.sessions[id] { return Self.live(session) }
+        // A chat index row (`harness:agentSessionId`): the session that runs it, under the row's id.
+        guard id.contains(":"),
+              let session = ChatIndexState.shared.running(acpmux)[id] else { return nil }
+        var live = Self.live(session)
+        live.id = id
+        return live
     }
 
     /// The hub's row of a chat as the list's live state, read as ``listing(_:)`` reads a page's row.
@@ -100,23 +223,43 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         guard canManage(on: workspace.macID), let client = sync.daemon, let tree = sync.tree else {
             throw WorkspaceCreationError("Not connected")
         }
-        // A tab of this workspace already shows it: that tab, never a second one.
-        if let shown = workspace.tabs.first(where: { tree.agentTabs[$0.id]?.session == chat.id }) { return shown }
+        let opened = try await resolveChat(chat, on: workspace.macID)
         guard let pane = tree.panes[workspace.id] else {
             throw WorkspaceCreationError("The Mac hasn't listed this workspace's panes")
         }
-        do {
-            let reply = try await client.request("new-conversation-tab", params: [
-                "pane": pane, "agent_session": ["harness": chat.harness, "session": chat.id],
-            ])
-            return try await listedTab(surfaceIn: reply, workspace: workspace.id)
-        } catch let error as DaemonReplyError {
-            throw WorkspaceCreationError(error.message)
+        switch opened {
+        case .session(let harness, let session):
+            // A tab of this workspace already shows it: that tab, never a second one.
+            if let shown = workspace.tabs.first(where: { tree.agentTabs[$0.id]?.session == session }) { return shown }
+            do {
+                let reply = try await client.request("new-conversation-tab", params: [
+                    "pane": pane, "agent_session": ["harness": harness, "session": session],
+                ])
+                return try await listedTab(surfaceIn: reply, workspace: workspace.id)
+            } catch let error as DaemonReplyError {
+                throw WorkspaceCreationError(error.message)
+            }
+        case .terminal(let line):
+            // The Mac's Open for a chat whose harness resumes only in its own CLI: a terminal tab
+            // running its resume line in the chat's folder.
+            do {
+                let reply = try await client.request("new-tab", params: ["pane": pane])
+                guard let surface = (try WorkspaceSync.check(reply)["data"] as? [String: Any])?["surface"] as? Int else {
+                    throw WorkspaceCreationError("The Mac didn't say which tab it opened")
+                }
+                try WorkspaceSync.check(await client.request("send", params: ["surface": surface, "text": line]))
+                return try await listedTab(DaemonTree.tabID(surface: surface), workspace: workspace.id)
+            } catch let error as DaemonReplyError {
+                throw WorkspaceCreationError(error.message)
+            }
         }
     }
 
     public func openAgentChatInNewWorkspace(_ chat: AgentChatListing, on macID: String) async throws -> Workspace {
         guard canManage(on: macID), let client = sync.daemon else { throw WorkspaceCreationError("Not connected") }
+        guard case .session(let harness, let session) = try await resolveChat(chat, on: macID) else {
+            throw WorkspaceCreationError(Self.terminalResumeHere, isForPerson: true)
+        }
         do {
             let created = try WorkspaceSync.check(await client.request("create-workspace", params: ["name": String(chat.displayTitle.prefix(80))]))
             let data = created["data"] as? [String: Any] ?? created
@@ -127,7 +270,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             }
             do {
                 try WorkspaceSync.check(await client.request("new-conversation-tab", params: [
-                    "workspace": id, "agent_session": ["harness": chat.harness, "session": chat.id],
+                    "workspace": id, "agent_session": ["harness": harness, "session": session],
                 ]))
             } catch {
                 // An empty workspace is never left behind.
@@ -144,17 +287,106 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
     }
 
+    /// How a listed chat opens: an acpmux session (its own, the one that runs an indexed chat, or a
+    /// new one acpmux adopts it into as the Mac does, `_acpmux/chat_open` then `session/new`), or a
+    /// terminal line for a harness that resumes only in its own CLI.
+    enum OpenedChat: Equatable {
+        case session(harness: String, session: String)
+        case terminal(line: String)
+    }
+
+    func resolveChat(_ chat: AgentChatListing, on macID: String) async throws -> OpenedChat {
+        guard case .index(let key, let running, _) = chat.origin else {
+            return .session(harness: chat.harness, session: chat.id)
+        }
+        let acpmux = try await readyAcpmux(macID)
+        if let running = running ?? ChatIndexState.shared.running(acpmux)[key]?.id {
+            return .session(harness: chat.harness, session: running)
+        }
+        let plan: JSONValue
+        do {
+            plan = try await acpmux.request("_acpmux/chat_open", .object(["key": .string(key)]), timeout: .seconds(20))
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        }
+        return try await Self.open(plan: plan, chat: chat) { params in
+            try await acpmux.request("session/new", params, timeout: .seconds(90))
+        }
+    }
+
+    /// The open plan acpmux gave (`chats/open.rs` `plan_open`), carried out: `adopt` starts its
+    /// `sessionNew` as the Mac does; `terminal` is its resume line, typed into a new terminal in
+    /// the chat's folder; `readOnly` and a missing folder are said to the person.
+    nonisolated static func open(plan: JSONValue, chat: AgentChatListing,
+                                 sessionNew: @Sendable (JSONValue) async throws -> JSONValue) async throws -> OpenedChat {
+        if let reason = plan["needsFolder"]?["reason"]?.stringValue {
+            throw WorkspaceCreationError("This chat can't open: \(reason)", isForPerson: true)
+        }
+        switch plan["kind"]?.stringValue {
+        case "adopt":
+            guard let params = plan["sessionNew"] else {
+                throw WorkspaceCreationError("This chat recorded no folder on the Mac.", isForPerson: true)
+            }
+            let reply: JSONValue
+            do {
+                reply = try await sessionNew(params)
+            } catch let error as AcpmuxConnection.RPCError {
+                throw WorkspaceCreationError(error.message, isForPerson: true)
+            }
+            guard let session = reply["sessionId"]?.stringValue, !session.isEmpty else {
+                throw WorkspaceCreationError("The Mac didn't open the chat")
+            }
+            let harness = plan["family"]?.stringValue ?? chat.harness
+            return .session(harness: harness == "claude-code" ? "claude" : harness, session: session)
+        case "terminal":
+            let argv = plan["terminal"]?["argv"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            var env: [String: String] = [:]
+            if case .object(let fields)? = plan["terminal"]?["env"] {
+                for (name, value) in fields { if let text = value.stringValue { env[name] = text } }
+            }
+            guard let line = terminalLine(argv: argv, env: env, folder: plan["cwd"]?.stringValue ?? chat.cwd) else {
+                throw WorkspaceCreationError(untypableFolder, isForPerson: true)
+            }
+            return .terminal(line: line)
+        default:
+            throw WorkspaceCreationError("This chat can't be resumed: its agent keeps no way to continue it.", isForPerson: true)
+        }
+    }
+
+    /// `cd '<folder>' && '<argv0>' '<argv1>' …` for a new terminal; nil for no command or a folder or
+    /// argument a shell line editor could act on (the same rule as Open Chat Folder in Terminal).
+    nonisolated static func terminalLine(argv: [String], env: [String: String] = [:], folder: String) -> String? {
+        guard !argv.isEmpty, argv.allSatisfy(WorkspaceFolderPath.isTypable),
+              env.values.allSatisfy(WorkspaceFolderPath.isTypable) else { return nil }
+        // An env name is a shell identifier, or the line is not typed.
+        func identifier(_ name: String) -> Bool {
+            guard let first = name.unicodeScalars.first, first == "_" || (first.isASCII && first.properties.isAlphabetic) else { return false }
+            return name.unicodeScalars.allSatisfy { $0 == "_" || ($0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0))) }
+        }
+        guard env.keys.allSatisfy(identifier) else { return nil }
+        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let assignments = env.keys.sorted().map { "\($0)=\(quoted(env[$0] ?? ""))" }
+        let command = (assignments + argv.map(quoted)).joined(separator: " ")
+        guard folder.hasPrefix("/"), let cd = changeDirectoryLine(folder) else { return command + "\n" }
+        return cd.replacingOccurrences(of: " && clear\n", with: " && ") + command + "\n"
+    }
+
+    nonisolated static let terminalResumeHere = "This chat resumes in a terminal. Open it in this workspace instead."
+
     public func setAgentChatArchived(_ chat: AgentChatListing, archived: Bool, on macID: String) async throws -> AgentChatListing {
         let acpmux = try await readyAcpmux(macID)
+        guard let session = chat.sessionID else {
+            throw WorkspaceCreationError("Open this chat first: cmux archives the chats it runs.", isForPerson: true)
+        }
         let reply: JSONValue
         do {
-            reply = try await acpmux.request("_acpmux/archive", .object(["sessionId": .string(chat.id), "archived": .bool(archived)]),
+            reply = try await acpmux.request("_acpmux/archive", .object(["sessionId": .string(session), "archived": .bool(archived)]),
                                              timeout: .seconds(20))
         } catch let error as AcpmuxConnection.RPCError {
             throw WorkspaceCreationError(error.message, isForPerson: true)
         }
-        // acpmux answers with the session's summary, tags included.
-        if let now = Self.listing(reply) { return now }
+        // acpmux answers with the session's summary, tags included; an indexed row keeps its key.
+        if case .session = chat.origin, let now = Self.listing(reply) { return now }
         var now = chat
         now.archived = archived
         return now
@@ -164,8 +396,9 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// `remote.session_cancel_ownership`) comes back instead of being dropped.
     public func stopAgentChat(_ chat: AgentChatListing, on macID: String) async throws {
         let acpmux = try await readyAcpmux(macID)
+        guard let session = chat.sessionID else { return }
         do {
-            _ = try await acpmux.request("session/cancel", .object(["sessionId": .string(chat.id)]), timeout: .seconds(20))
+            _ = try await acpmux.request("session/cancel", .object(["sessionId": .string(session)]), timeout: .seconds(20))
         } catch let error as AcpmuxConnection.RPCError where error.reason == "remote.session_cancel_ownership" {
             throw AgentChatOwnedByMac(error.message)
         } catch let error as AcpmuxConnection.RPCError {
@@ -251,7 +484,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     /// This Mac's acpmux once it is ready: a channel coming back (a reconnect) is waited for,
     /// bounded, rather than refused at once.
-    private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
+    func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
         guard let acpmux else {
             throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
@@ -333,5 +566,29 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
         ]
         if let cwd, cwd.hasPrefix("/") { params["cwd"] = .string(cwd) }
         return .object(params)
+    }
+}
+
+/// Per acpmux channel: whether it serves the device chat index to this phone (nil: not asked
+/// yet), and its sessions by the chat each runs, read again when its list moves.
+@MainActor
+final class ChatIndexState {
+    static let shared = ChatIndexState()
+
+    private var serving: [ObjectIdentifier: Bool] = [:]
+    private var runningCache: [ObjectIdentifier: (revision: Int, sessions: [String: AcpmuxSession])] = [:]
+
+    func serves(_ hub: AcpmuxHub) -> Bool? { serving[ObjectIdentifier(hub)] }
+
+    func note(_ hub: AcpmuxHub, serves: Bool) {
+        serving[ObjectIdentifier(hub)] = serves
+    }
+
+    func running(_ hub: AcpmuxHub) -> [String: AcpmuxSession] {
+        let id = ObjectIdentifier(hub)
+        if let kept = runningCache[id], kept.revision == hub.listRevision { return kept.sessions }
+        let sessions = LiveWorkspaceCreationBackend.sessionsByChatKey(hub.sessions.values)
+        runningCache[id] = (hub.listRevision, sessions)
+        return sessions
     }
 }

@@ -33,6 +33,8 @@ public struct PagedListLabRoot: View {
     let clean: Bool
     /// `agentchats:SCENARIO`: the Chats list itself (``AgentChatsGallery``) instead of the lab's rows.
     let agentChats: String?
+    /// `folders:SCENARIO`: the Mac folder browser (``MacFolderBrowserGallery``) instead of the lab's rows.
+    let folders: String?
     /// `grouped:paged|form`: the grouped look's gallery instead of the lab's rows.
     let grouped: String?
     /// The rows in sections, under a header that changes height.
@@ -57,6 +59,7 @@ public struct PagedListLabRoot: View {
         }
         let parts = (value("-cmux-mobile-paged-lab") ?? "down:normal").split(separator: ":").map(String.init)
         agentChats = parts.first == "agentchats" ? (parts.count > 1 ? parts[1] : "pages") : nil
+        folders = parts.first == "folders" ? (parts.count > 1 ? parts[1] : "home") : nil
         grouped = parts.first == "grouped" ? (parts.count > 1 ? parts[1] : "paged") : nil
         sectioned = arguments.contains("-cmux-mobile-paged-lab-sections") || value("-cmux-mobile-paged-lab-stress") == "sections"
         let direction = PagedListDirection(rawValue: parts.first ?? "down") ?? .down
@@ -82,6 +85,8 @@ public struct PagedListLabRoot: View {
     public var body: some View {
         if let agentChats {
             AgentChatsGallery(scenario: agentChats).preferredColorScheme(scheme)
+        } else if let folders {
+            MacFolderBrowserGallery(scenario: folders).preferredColorScheme(scheme)
         } else if let grouped {
             PagedListGroupedGallery(form: grouped == "form").preferredColorScheme(scheme)
         } else {

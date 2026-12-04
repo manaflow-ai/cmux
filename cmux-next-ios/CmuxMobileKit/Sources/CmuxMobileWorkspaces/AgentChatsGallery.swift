@@ -9,11 +9,15 @@ import SwiftUI
 /// test looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
-/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
+/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone),
+/// `huge` (5,000 chats, 100 a page), `index` (every chat on the Mac from its device chat index:
+/// Claude Code, Codex and other agents' chats, some never opened in cmux, searched by the Mac).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
     /// Held here: the model keeps its backend weakly, as the app's workspace source owns the real one.
     @State private var backend: GalleryChatsBackend
+    /// The chat a tap opened, and how (a UI test reads it: the gallery has no workspace to open it in).
+    @State private var opened: String?
 
     public init(scenario: String) {
         let backend = GalleryChatsBackend(scenario: scenario)
@@ -26,7 +30,9 @@ public struct AgentChatsGallery: View {
             Group {
                 switch model.phase {
                 case .loaded:
-                    AgentChatsList(model: model, macName: "Studio Mac", openHere: { _ in nil }, openNew: { _ in nil })
+                    AgentChatsList(model: model, macName: "Studio Mac",
+                                   openHere: { chat in opened = Self.opening(chat, new: false); return nil },
+                                   openNew: { chat in opened = Self.opening(chat, new: true); return nil })
                 case .loading:
                     ProgressView()
                 case .failed(let message):
@@ -47,7 +53,28 @@ public struct AgentChatsGallery: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if let opened {
+                Text(opened)
+                    .font(.footnote)
+                    .padding(8)
+                    .background(.thinMaterial, in: .capsule)
+                    .padding(.bottom, 24)
+                    .accessibilityIdentifier("agentChats.gallery.opened")
+            }
+        }
         .task { await model.load() }
+    }
+
+    /// What opening `chat` does on a Mac: a running chat's session joins the workspace; another
+    /// resumes as its agent does (an adopted session, or its resume line in a terminal).
+    static func opening(_ chat: AgentChatListing, new: Bool) -> String {
+        let place = new ? "a new workspace" : "this workspace"
+        switch chat.origin {
+        case .session: return "Opened \(chat.id) in \(place)"
+        case .index(_, let session?, _): return "Joined \(session) for \(chat.id) in \(place)"
+        case .index(_, nil, let resume): return "Resumed \(chat.id) (\(resume)) in \(place)"
+        }
     }
 }
 
@@ -71,6 +98,18 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     func canListAgentChats(on macID: String) -> Bool { true }
 
+    func searchesAgentChats(on macID: String) -> Bool { scenario == "index" || scenario == "huge" }
+
+    func agentChats(on macID: String, cursor: String?, query: String) async throws -> AgentChatPage {
+        var page = try await agentChats(on: macID, cursor: cursor)
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return page }
+        page.chats = page.chats.filter { chat in
+            words.allSatisfy { (chat.displayTitle + "\n" + chat.cwd).range(of: $0, options: [.caseInsensitive]) != nil }
+        }
+        return page
+    }
+
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         // motion: not an animation; the gallery's Mac answers after a network-like delay.
         try await Task.sleep(for: cursor == nil ? .milliseconds(600)
@@ -90,11 +129,28 @@ final class GalleryChatsBackend: AgentChatsBackend {
         let titles = ["Fix the paged list's anchor", "Ship iOS infinite scroll", "Review #45778", "Agent chats search",
                       "Workspace sidebar groups", "Dark mode pass", "Composer keyboard pin", "Feed pagination plan"]
         let statuses = ["idle", "running", "waiting", "idle", "idle"]
-        let count = scenario == "emptythenone" ? 1 : 20
+        let pageSize = scenario == "huge" ? 100 : 20
+        let total = scenario == "huge" ? 5_000 : 60
+        let count = scenario == "emptythenone" ? 1 : min(pageSize, max(0, total - start))
         var chats = (start..<(start + count)).map { n in
             AgentChatListing(id: "chat-\(n)", title: "\(titles[n % titles.count]) \(n)", harness: harnesses[n % harnesses.count],
                              cwd: "/Users/aziz/Development/cmux/worktrees/task-\(n % 7)", status: statuses[n % statuses.count],
                              updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 - Double(n) * 3_600), archived: false)
+        }
+        if scenario == "index" {
+            // The device index: every agent's chats, in any folder; a third run in cmux now.
+            let agents = ["claude-code", "codex", "gemini", "opencode", "cursor-agent"]
+            let folders = ["/Users/aziz/Development/cmux", "/Users/aziz/Documents/notes", "/Users/aziz", "/opt/homebrew", "/Users/aziz/.config"]
+            chats = (start..<(start + count)).map { n in
+                let agent = agents[n % agents.count]
+                let key = "\(agent):0199-\(String(format: "%04d", n))"
+                let running = n % 3 == 0 ? "sess-\(n)" : nil
+                return AgentChatListing(id: key, title: "\(titles[n % titles.count]) \(n)",
+                                        harness: agent == "claude-code" ? "claude" : agent, cwd: folders[n % folders.count],
+                                        status: running == nil ? "idle" : statuses[n % statuses.count],
+                                        updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 - Double(n) * 3_600), archived: false,
+                                        origin: .index(key: key, session: running, resume: n % 7 == 6 ? "argv" : "adopt"))
+            }
         }
         if scenario == "dupes", start == 0 { chats.insert(chats[3], at: 7) }
         if scenario == "live" {
@@ -102,7 +158,7 @@ final class GalleryChatsBackend: AgentChatsBackend {
             if start == 0 { chats = started + chats }
         }
         let end = start + count
-        return AgentChatPage(chats: chats, nextCursor: end < 60 && count == 20 ? String(end) : nil)
+        return AgentChatPage(chats: chats, nextCursor: end < total && count == pageSize ? String(end) : nil)
     }
 
     /// `live`: `chat-0` starts working, then needs you, then works again.

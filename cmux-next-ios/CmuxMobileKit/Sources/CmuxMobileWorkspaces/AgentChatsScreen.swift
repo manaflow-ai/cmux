@@ -86,9 +86,28 @@ public final class AgentChatsModel {
         }
     }
 
-    /// The chats listed now are what a list opened again starts from.
+    /// The query the Mac searched for the rows shown (its device chat index searches every chat,
+    /// not only the pages read); empty: the whole list.
+    public private(set) var searched = ""
+
+    /// The search field changed: on a Mac that searches its chats, the first page is read again
+    /// for the query, after a short pause so each key does not ask. Elsewhere the rows read are filtered.
+    public func searchChanged() async {
+        guard let backend, backend.searchesAgentChats(on: macID) else { return }
+        let query = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query != searched else { return }
+        do { try await pause(.milliseconds(250)) } catch { return }
+        guard query == self.query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        searched = query
+        chats = []
+        nextCursor = nil
+        positionsValid = false
+        await load()
+    }
+
+    /// The chats listed now are what a list opened again starts from (a search's are not).
     private func remember() {
-        guard !macID.isEmpty, phase == .loaded else { return }
+        guard !macID.isEmpty, phase == .loaded, searched.isEmpty else { return }
         memory?.keep(AgentChatPage(chats: chats, nextCursor: nextCursor), for: macID)
     }
 
@@ -124,7 +143,7 @@ public final class AgentChatsModel {
             }
         }
         do {
-            let page = try await backend.agentChats(on: macID, cursor: nil)
+            let page = try await backend.agentChats(on: macID, cursor: nil, query: searched)
             guard generation == listGeneration else { return }
             if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
                 // Opened again (or pulled) while older pages were read: they stay, and so does the
@@ -190,7 +209,7 @@ public final class AgentChatsModel {
         defer { loadingMore = false }
         let generation = listGeneration
         do {
-            let page = try await backend.agentChats(on: macID, cursor: cursor)
+            let page = try await backend.agentChats(on: macID, cursor: cursor, query: searched)
             guard generation == listGeneration else { return }
             let known = Set(chats.map(\.id))
             chats += page.chats.filter { !known.contains($0.id) }
@@ -301,7 +320,7 @@ public final class AgentChatsModel {
         let asked = toldUnlisted
         toldUnlisted = []
         let revision = backend.agentChatsRevision(on: macID)
-        guard let page = try? await backend.agentChats(on: macID, cursor: nil),
+        guard let page = try? await backend.agentChats(on: macID, cursor: nil, query: searched),
               generation == listGeneration, phase == .loaded else { return }
         if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
             chats = merged
@@ -382,6 +401,13 @@ struct AgentChatsScreen: View {
     let source: WorkspaceTabsSource
     @State private var model: AgentChatsModel
     @State private var confirmingStopAll = false
+    /// New Chat in Folder…: the Mac's folders, on this browsing backend.
+    @State private var browsingFolders: BrowsingFolders?
+
+    struct BrowsingFolders: Identifiable {
+        let browsing: any MacFolderBrowsing
+        let id = UUID()
+    }
 
     private var stopAllTitle: String {
         let count = model.activeChats.count
@@ -402,6 +428,16 @@ struct AgentChatsScreen: View {
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    // New Chat in Folder…: any folder of the Mac, with any of its agents.
+                    Button {
+                        if let browsing = source.folderBrowsing { browsingFolders = BrowsingFolders(browsing: browsing) }
+                    } label: {
+                        Label(FolderText.newChatInFolder, systemImage: "folder.badge.plus")
+                    }
+                    .disabled(source.folderBrowsing == nil)
+                    .accessibilityIdentifier("agentChats.newChatInFolder")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Show", selection: $model.scope) {
                             ForEach(AgentChatScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -421,6 +457,12 @@ struct AgentChatsScreen: View {
                 }
             }
             .task { await model.load() }
+            .task(id: model.query) { await model.searchChanged() }
+            .sheet(item: $browsingFolders) { item in
+                MacFolderBrowserSheet(macID: source.workspace?.macID ?? "", macName: source.macName, browsing: item.browsing) { folder, start in
+                    await source.startChat(inFolder: folder, start: start)
+                }
+            }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
                 Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
                 Button("Cancel", role: .cancel) {}
@@ -513,6 +555,7 @@ struct AgentChatsList: View {
         }
         .pagedSwipeActions { item in
             let chat = item.chat
+            guard chat.sessionID != nil else { return [] }
             return [PagedListAction(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox",
                                     tint: chat.archived ? .blue : .indigo) {
                 Task { await model.setArchived(chat, !chat.archived) }
@@ -564,8 +607,11 @@ struct AgentChatsList: View {
             Button("Open in New Workspace", systemImage: "rectangle.stack.badge.plus") {
                 Task { await model.run(chat) { await openNew(chat) } }
             }
-            Divider()
-            archiveButton(chat)
+            // cmux archives the chats it runs; a chat only the Mac's agent keeps has nothing to archive.
+            if chat.sessionID != nil {
+                Divider()
+                archiveButton(chat)
+            }
         }
         .accessibilityIdentifier("agentChats.row.\(chat.id)")
     }
