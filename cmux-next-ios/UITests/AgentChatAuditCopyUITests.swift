@@ -23,14 +23,17 @@ final class AgentChatAuditCopyUITests: XCTestCase {
     /// syllable a line. Resume now goes under the reason, on one line.
     @MainActor
     func testPausedQueueNoteStacksAtAX5() {
-        let app = launch("queue-paused", category: "UICTContentSizeCategoryAccessibilityXXXL")
-        let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paused after")).firstMatch
-        let resume = app.buttons["chat.queue.resume"]
-        XCTAssertTrue(note.waitForExistence(timeout: 10), "no paused-queue note at AX5")
-        XCTAssertTrue(resume.waitForExistence(timeout: 5), "no Resume at AX5")
-        shot(app, "audit-copy__queue-paused__ax5")
-        XCTAssertGreaterThanOrEqual(resume.frame.minY, note.frame.maxY - 1, "Resume sits beside the reason: \(resume.frame) vs \(note.frame)")
-        XCTAssertGreaterThan(resume.frame.width, resume.frame.height, "Resume wraps a syllable a line: \(resume.frame)")
+        for look in ["light", "dark"] {
+            let app = launch("queue-paused", look: look, category: "UICTContentSizeCategoryAccessibilityXXXL")
+            let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paused after")).firstMatch
+            let resume = app.buttons["chat.queue.resume"]
+            XCTAssertTrue(note.waitForExistence(timeout: 10), "\(look): no paused-queue note at AX5")
+            XCTAssertTrue(resume.waitForExistence(timeout: 5), "\(look): no Resume at AX5")
+            shot(app, "audit-copy__queue-paused__ax5__\(look)")
+            XCTAssertGreaterThanOrEqual(resume.frame.minY, note.frame.maxY - 1, "\(look): Resume sits beside the reason: \(resume.frame) vs \(note.frame)")
+            XCTAssertGreaterThan(resume.frame.width, resume.frame.height, "\(look): Resume wraps a syllable a line: \(resume.frame)")
+            app.terminate()
+        }
     }
 
     @MainActor
@@ -54,9 +57,9 @@ final class AgentChatAuditCopyUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ id: String, category: String? = nil) -> XCUIApplication {
+    private func launch(_ id: String, look: String = "light", category: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-cmux-mobile-agent-chat-gallery", id, "-cmux-mobile-gallery-appearance", "light"]
+        app.launchArguments = ["-cmux-mobile-agent-chat-gallery", id, "-cmux-mobile-gallery-appearance", look]
         if let category { app.launchArguments += ["-UIPreferredContentSizeCategoryName", category] }
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.\(id)"].waitForExistence(timeout: 30),
