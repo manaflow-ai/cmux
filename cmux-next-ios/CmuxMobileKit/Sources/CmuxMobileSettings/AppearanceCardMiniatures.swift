@@ -95,22 +95,28 @@ private struct TerminalCursor: View {
     }
 }
 
-/// On, off, on, off, on, a step every 0.4 s from when the cursor took focus, then on for good: an
-/// explicit timeline that ends, not a periodic one.
+/// On, off, on, off, on, a step every 0.4 s from when the cursor took focus, then on for good: four
+/// toggles in a task that ends (and ends lit if the card leaves first), never a timer.
 private struct FocusBlink<Content: View>: View {
     let content: (Bool) -> Content
-    @State private var since = Date()
+    @State private var lit = true
 
     init(@ViewBuilder content: @escaping (Bool) -> Content) { self.content = content }
 
-    static var step: TimeInterval { 0.4 }
-    static var steps: Int { 4 }
+    static var step: Duration { .milliseconds(400) }
+    static var toggles: Int { 4 }
 
     var body: some View {
-        TimelineView(.explicit((0...Self.steps).map { since.addingTimeInterval(Double($0) * Self.step) })) { context in
-            let index = Int((context.date.timeIntervalSince(since) / Self.step).rounded())
-            content(index >= Self.steps || index % 2 == 0)
-        }
+        content(lit)
+            .task {
+                defer { lit = true }
+                for _ in 0..<Self.toggles {
+                    // wakeup-allow: four bounded, cancellable 0.4 s steps of a cursor's focus blink, then done.
+                    try? await Task.sleep(for: Self.step)
+                    guard !Task.isCancelled else { return }
+                    lit.toggle()
+                }
+            }
     }
 }
 
