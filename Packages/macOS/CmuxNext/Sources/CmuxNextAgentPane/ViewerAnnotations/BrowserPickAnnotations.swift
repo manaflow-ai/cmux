@@ -23,13 +23,13 @@ public final class BrowserPickAnnotations {
     /// One pick as its chat annotation; `false` when no live chat of `session` takes it.
     /// - Parameters:
     ///   - id: The pick's card id (stable for its element on its page).
-    ///   - quote: The element's text; the card `name` stands in when it is empty (a drawn region).
+    ///   - quote: The element's text; ``text(quote:selector:name:)`` picks a stand-in when it is empty.
     ///   - details: What the agent reads of the element, cut to ``maximumDetails``.
     ///   - png: The element's crop: the chat's chip shows it and sends it after the prompt's text.
     public func put(id: String, quote: String, name: String, comment: String, details: String, selector: String,
                     url: URL?, png: Data?, tab: String, session: String?) -> Bool {
         guard let relay, let session, !session.isEmpty else { return false }
-        let text = String((quote.isEmpty ? name : quote).prefix(ViewerAnnotationRelay.maximumText))
+        let text = String(Self.text(quote: quote, selector: selector, name: name).prefix(ViewerAnnotationRelay.maximumText))
         var annotation: [String: JSONValue] = [
             "id": .string(id), "text": .string(text),
             "source": ["messageId": .string("browser:\(tab)"), "startOffset": 0, "endOffset": 0],
@@ -41,6 +41,13 @@ public final class BrowserPickAnnotations {
         }
         if !comment.isEmpty { annotation["annotation"] = .string(String(comment.prefix(ViewerAnnotationRelay.maximumText))) }
         return relay.annotate(["op": "put", "annotation": .object(annotation)], scope: .browser(tab: tab), owner: .session(session))
+    }
+
+    /// The annotation's words: the element's text, else its selector (an icon or an image has no
+    /// text; the card's name repeats the pin number and the comment), else the name (a drawn region).
+    static func text(quote: String, selector: String, name: String) -> String {
+        let quote = quote.trimmingCharacters(in: .whitespacesAndNewlines), selector = selector.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !quote.isEmpty ? quote : !selector.isEmpty ? selector : name
     }
 
     /// Takes pick `id` out of the chat that holds it (the pick left the page).

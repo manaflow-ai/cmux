@@ -472,7 +472,7 @@
   display: block;
   max-width: 100%;
   max-height: calc(120 * var(--ui-px, 1px));
-  margin-top: calc(6 * var(--ui-px, 1px));
+  margin-top: calc(8 * var(--ui-px, 1px));
   border: 1px solid color-mix(in srgb, var(--agent-text) 12%, transparent);
   border-radius: calc(6 * var(--ui-px, 1px));
   object-fit: contain;

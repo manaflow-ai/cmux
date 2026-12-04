@@ -43,6 +43,14 @@ export type ResponseAnnotation = {
   image?: AnnotationImage;
 };
 
+/** The list's heading over an annotation's words (catalog keys): a browser pick is a page element, not
+ *  selected words. */
+export function annotationHeading(
+  annotation: Pick<ResponseAnnotation, "where">,
+): "annotation.pageElement" | "annotation.selectedText" {
+  return annotation.where?.kind === "browser" ? "annotation.pageElement" : "annotation.selectedText";
+}
+
 export type AnnotationImage = { mimeType: "image/png" | "image/jpeg"; data: string };
 
 /** The largest crop an annotation keeps (base64 characters, about 512 KB of image). */

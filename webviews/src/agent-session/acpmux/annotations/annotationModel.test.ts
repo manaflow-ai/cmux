@@ -10,6 +10,7 @@ import {
   viewerAnnotationChange,
   viewerAnnotations,
   annotationsBlock,
+  annotationHeading,
   clearAnnotations,
   flushAnnotationDrafts,
   openAnnotationEditor,
@@ -273,4 +274,11 @@ test("a pick's crop stays in the chat: kept by the parse, left out of the block 
   // Another type, or a crop past the limit, is dropped; the annotation stays.
   const gif = { ...browserPick, image: { mimeType: "image/gif", data: "R0lG" } };
   expect(viewerAnnotationChange({ op: "put", annotation: gif })).toEqual({ op: "put", annotation: browserPick });
+});
+
+test("the list heads a browser pick as a page element and other annotations as selected text", () => {
+  const browser = { kind: "browser", tab: "t", url: "https://example.com/", selector: "h1" } as const;
+  expect(annotationHeading({ where: browser })).toBe("annotation.pageElement");
+  expect(annotationHeading({ where: { kind: "file", path: "/a.md" } })).toBe("annotation.selectedText");
+  expect(annotationHeading({})).toBe("annotation.selectedText");
 });

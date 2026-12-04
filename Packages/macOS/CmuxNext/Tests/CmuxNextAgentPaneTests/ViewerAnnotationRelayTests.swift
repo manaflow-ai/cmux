@@ -101,4 +101,12 @@ struct ViewerAnnotationRelayTests {
         relay.report(session: "s1", list: [item])
         #expect(numbers.count == 3)
     }
+
+    /// A pick with no text (an icon, an image) reads as its selector, never as its chip name, which
+    /// repeats the pin number and the comment.
+    @Test func aPickWithNoTextReadsAsItsSelector() {
+        #expect(BrowserPickAnnotations.text(quote: "Sign in", selector: "#login", name: "1 · bigger") == "Sign in")
+        #expect(BrowserPickAnnotations.text(quote: " ", selector: "body > div > svg", name: "2 · bigger icon") == "body > div > svg")
+        #expect(BrowserPickAnnotations.text(quote: "", selector: "", name: "3 · region · example.com") == "3 · region · example.com")
+    }
 }
