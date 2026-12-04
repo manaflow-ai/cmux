@@ -1124,7 +1124,8 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
 # (TerminalLatencyBench.swift, -CmuxMobileLatencyTrace) types into the Mac's first terminal and records every
 # hop's uptime (TerminalLatencyTrace.swift); this leg pulls Documents/termbench/result.json per profile and
 # pairs keys with echoes. A measurement run asks for it with trailers on the commit under test:
-#   Pair-E2E-Terminal-Bench: direct,turn,https      (profiles below; the other legs are skipped)
+#   Pair-E2E-Terminal-Bench: direct,turn,https      (profiles below, each optionally PROFILE/VARIANT, e.g.
+#                                                    direct/nohold; the other legs are skipped)
 #   Pair-E2E-Terminal-Bench-Runs: 3                 (runs per profile, 1-10; default 1)
 #   Pair-E2E-Terminal-Bench-Video: 1                (record the phone during each profile's first run only, so
 #                                                    the later runs' numbers carry no encoder load)
@@ -1134,6 +1135,10 @@ TERMBENCH_PROFILES = {
     "turn-tls": ["-" + "cmuxMobile.dev.blockUDP", "YES"],
     "https": ["-" + "cmuxMobile.dev.forceRelay", "YES"],
 }
+# Variants: launch arguments the app already reads, for an A/B of one switch in one build.
+TERMBENCH_VARIANTS = {
+    "nohold": ["-CmuxMobileNoBurstHold"],  # TerminalViewController's pacer: no 3-8 ms burst hold before a feed
+}
 TERMBENCH_END = re.compile(r"demo step: terminal-bench (done|no |needs)(.*)")
 TERMBENCH_STAGES = ("drain", "written", "rx", "parsed", "main", "fed", "gparsed", "present")
 TERMBENCH_BOUND = 900  # seconds one run may take
@@ -1142,7 +1147,14 @@ TERMBENCH_BOUND = 900  # seconds one run may take
 def terminal_bench_profiles():
     """The commit's Pair-E2E-Terminal-Bench trailer: the profiles to run, in order ([]: the leg is off)."""
     got = [p.strip() for p in commit_trailer("Pair-E2E-Terminal-Bench").split(",") if p.strip()]
-    return [p for p in got if p in TERMBENCH_PROFILES]
+    return [p for p in got if p.partition("/")[0] in TERMBENCH_PROFILES
+            and (not p.partition("/")[2] or p.partition("/")[2] in TERMBENCH_VARIANTS)]
+
+
+def terminal_bench_args(profile):
+    """The launch arguments of PROFILE or PROFILE/VARIANT."""
+    name, _, variant = profile.partition("/")
+    return TERMBENCH_PROFILES[name] + TERMBENCH_VARIANTS.get(variant, [])
 
 
 def terminal_bench_runs():
@@ -1320,7 +1332,7 @@ def terminal_bench_report(result):
         if shown is not None:
             report["attach_to_first_present_ms"] = round((shown - result["opened_at"]) * 1000, 1)
     phases = {}
-    reattach = []
+    reattach, resizes = [], []
     for phase in result.get("phases") or []:
         name = phase["name"]
         if name in ("idle-echo", "flood"):
@@ -1347,6 +1359,18 @@ def terminal_bench_report(result):
                 last_present = _last_at_or_before(presents, phase["end"])
                 if last_present is not None and last_present > last_key:
                     phases[name]["catch_up_after_last_key_ms"] = round((last_present - last_key) * 1000, 1)
+        elif name == "resize":
+            main = [(at, b) for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"]]
+            parsed = _last_at_or_before(_times(events, "gparsed", phase["start"], phase["end"]), phase["end"])
+            shown = _first_at_or_after(_times(events, "present", phase["start"]), parsed) if parsed is not None else None
+            rx = _times(events, "rx", phase["start"], phase["end"])
+            resizes.append({
+                "bytes": sum(b for _, b in main),
+                "first_rx_ms": (rx[0] - phase["start"]) * 1000 if rx else None,
+                "replay_on_main_ms": (main[-1][0] - phase["start"]) * 1000 if main else None,
+                "replay_parsed_ms": (parsed - phase["start"]) * 1000 if parsed is not None else None,
+                "first_present_after_ms": (shown - phase["start"]) * 1000 if shown is not None else None,
+            })
         elif name == "reattach":
             row = {}
             if phase.get("attached"):
@@ -1359,6 +1383,15 @@ def terminal_bench_report(result):
                     row["replay_parsed_ms"] = (last - phase["start"]) * 1000
             row["bytes"] = sum(b for n, at, b, *_ in events if n == "main" and phase["start"] <= at <= phase["end"])
             reattach.append(row)
+    if resizes:
+        phases["resize"] = {
+            "runs": len(resizes),
+            "bytes": _stats([r["bytes"] for r in resizes]),
+            "first_rx_ms": _stats([r["first_rx_ms"] for r in resizes]),
+            "replay_on_main_ms": _stats([r["replay_on_main_ms"] for r in resizes]),
+            "replay_parsed_ms": _stats([r["replay_parsed_ms"] for r in resizes]),
+            "present_after_replay_ms": _stats([r["first_present_after_ms"] for r in resizes]),
+        }
     if reattach:
         phases["reattach"] = {
             "runs": len(reattach),
@@ -1388,14 +1421,14 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
                 os.remove(result_path)
             rec, clip = None, None
             if video and run == 1:
-                clip = os.path.join(out, f"termbench-{profile}-{run}.mp4")
+                clip = os.path.join(out, f"termbench-{profile.replace('/', '-')}-{run}.mp4")
                 rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", clip],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(2)  # recordVideo's first frame
             since = time.monotonic()
             try:
                 subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo",
-                                         "terminal-bench", "-CmuxMobileLatencyTrace"] + TERMBENCH_PROFILES[profile],
+                                         "terminal-bench", "-CmuxMobileLatencyTrace"] + terminal_bench_args(profile),
                                env=phone_env, check=True, capture_output=True)
                 hit = phone_log.wait_at(TERMBENCH_END, TERMBENCH_BOUND, since=since)
             finally:
@@ -1407,12 +1440,12 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
                         rec.kill()
             took = time.monotonic() - since
             outcome = (hit[1].group(1) + hit[1].group(2)).strip() if hit else f"no end line in {TERMBENCH_BOUND} s"
-            shot = phone_shot(f"termbench-{profile}-{run}")
+            shot = phone_shot(f"termbench-{profile.replace('/', '-')}-{run}")
             if not (result_path and os.path.exists(result_path)):
                 ok = False
                 note(f"- terminal bench {profile} run {run}: NO result ({outcome}, {took:.0f} s); phone {shot}")
                 continue
-            kept = os.path.join(out, f"termbench-{profile}-{run}.json")
+            kept = os.path.join(out, f"termbench-{profile.replace('/', '-')}-{run}.json")
             shutil.copyfile(result_path, kept)
             with open(kept) as f:
                 report = terminal_bench_report(json.load(f))
@@ -1436,8 +1469,9 @@ def terminal_bench_tables(reports, note):
 
     note("")
     note("| profile | run | ping p50 | attach | idle echo p50 / p95 | echo under flood p50 / p95 | flood Mbit/s | "
-         "redraw presents (interval p50 / p95) | redraw mark->present p50 | pager first frame p50 | reattach first frame p50 |")
-    note("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+         "redraw presents (interval p50 / p95) | redraw mark->present p50 | pager first frame p50 | resize replay MB, parsed ms p50 | "
+         "reattach first frame p50 |")
+    note("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in reports:
         ph = r["phases"]
         idle = ph.get("idle-echo", {}).get("hops", {}).get("total key -> present")
@@ -1448,6 +1482,8 @@ def terminal_bench_tables(reports, note):
              f"{ph.get('flood', {}).get('frames', {}).get('mbit_per_s', '-')} | "
              f"{redraw.get('presents', '-')} ({cell(redraw.get('present_interval_ms'))} / {cell(redraw.get('present_interval_ms'), 'p95')}) | "
              f"{cell(redraw.get('mark_to_present_ms'))} | {cell(ph.get('pager-step', {}).get('first_frame_ms'))} | "
+             f"{(ph.get('resize', {}).get('bytes') or {}).get('p50', 0) / 1e6:.1f}, "
+             f"{cell(ph.get('resize', {}).get('replay_parsed_ms'))} | "
              f"{cell(ph.get('reattach', {}).get('first_present_ms'))} |")
     for r in reports:
         for name in ("idle-echo", "flood"):

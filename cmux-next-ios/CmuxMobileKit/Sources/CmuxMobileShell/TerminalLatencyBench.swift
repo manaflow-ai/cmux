@@ -23,6 +23,9 @@ import Foundation
 ///   second for 5 s, each frame marked.
 /// - `pager-step`, `pager-hold`: `less` on 300 000 lines, one page per key 20 times, then a key every 16 ms
 ///   for 3 s (a held key).
+/// - `resize`: about 8 MB of history, then this view's grid two columns narrower and back, 3 times: each
+///   grid change makes the Mac send `resized` with a replay of the whole history (a keyboard shown or
+///   hidden, a rotation), which the phone resets its mirror to.
 /// - `reattach`: the attach channel closed and attached again at once, 5 times.
 @MainActor
 struct TerminalLatencyBench {
@@ -63,6 +66,7 @@ struct TerminalLatencyBench {
         await redraw(name: "redraw", color: false)
         await redraw(name: "redraw-color", color: true)
         await pager()
+        await resize()
         await reattach()
         result["path_after"] = pathDescription()
         let events = trace.stop()
@@ -183,6 +187,22 @@ struct TerminalLatencyBench {
         phase("pager-hold", start: start, keys: keys)
         type("q")
         await quiet(0.5, within: 5)
+    }
+
+    private mutating func resize() async {
+        type("clear; seq -f 'history line %06g ..........................................................................' 1 100000\r")
+        await quiet(1.0, within: 120)
+        guard let size = session.benchLastSize else { return log("terminal-bench resize: no size claimed") }
+        for _ in 0..<3 {
+            for columns in [size.columns - 2, size.columns] {
+                let start = TerminalLatencyTrace.now()
+                session.resize(columns: columns, rows: size.rows)
+                await quiet(1.0, within: 60)
+                phases.append(["name": "resize", "start": start, "end": TerminalLatencyTrace.now(), "keys": [Double](),
+                               "columns": columns])
+            }
+        }
+        log("terminal-bench phase resize")
     }
 
     private mutating func reattach() async {

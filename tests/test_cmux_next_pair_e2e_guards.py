@@ -148,6 +148,34 @@ class TerminalBenchReport(unittest.TestCase):
             self.assertEqual(PAIR.terminal_bench_profiles(), ["direct", "https"])
         with patch.object(PAIR, "commit_trailer", return_value=""):
             self.assertEqual(PAIR.terminal_bench_profiles(), [])
+        with patch.object(PAIR, "commit_trailer", return_value="direct/nohold,direct/bogus,turn"):
+            self.assertEqual(PAIR.terminal_bench_profiles(), ["direct/nohold", "turn"])
+        self.assertEqual(PAIR.terminal_bench_args("direct/nohold"), ["-CmuxMobileNoBurstHold"])
+        self.assertEqual(PAIR.terminal_bench_args("https"), ["-cmuxMobile.dev.forceRelay", "YES"])
+
+    def test_report_reads_every_phase(self):
+        e = self.event
+        result = {
+            "epoch_offset": 0, "opened_at": 1.0, "attached_at": 1.2, "path": "wireguard direct", "path_after": "same",
+            "pings": [2.0, 3.0],
+            "phases": [
+                {"name": "resize", "start": 10.0, "end": 11.0, "keys": []},
+                {"name": "reattach", "start": 20.0, "end": 21.0, "keys": [], "attached": 20.05},
+                {"name": "pager-step", "start": 30.0, "end": 31.0, "keys": [30.0]},
+            ],
+            "events": [
+                e("present", 1.25),
+                e("rx", 10.01), e("main", 10.2, size=4_000_000), e("gparsed", 10.4), e("present", 10.41),
+                e("main", 20.04, size=9000), e("gparsed", 20.06), e("present", 20.07),
+                e("main", 30.01), e("gparsed", 30.012), e("present", 30.02),
+            ],
+        }
+        report = PAIR.terminal_bench_report(result)
+        self.assertAlmostEqual(report["attach_ms"], 200.0, places=3)
+        self.assertEqual(report["phases"]["resize"]["bytes"]["p50"], 4_000_000)
+        self.assertAlmostEqual(report["phases"]["resize"]["replay_parsed_ms"]["p50"], 400.0, places=3)
+        self.assertAlmostEqual(report["phases"]["reattach"]["first_present_ms"]["p50"], 70.0, places=3)
+        self.assertAlmostEqual(report["phases"]["pager-step"]["first_frame_ms"]["p50"], 20.0, places=3)
 
 
 if __name__ == "__main__":

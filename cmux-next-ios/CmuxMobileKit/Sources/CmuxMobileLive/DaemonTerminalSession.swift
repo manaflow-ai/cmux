@@ -808,6 +808,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         TerminalLatencyTrace.shared.trace(session: self, channel: client)
     }
 
+    /// The grid this view last asked the Mac for (the bench's resize phase).
+    public var benchLastSize: (columns: Int, rows: Int)? { lastSize }
+
     /// The bench's reattach: closes the attach channel as a dropped one would end, and attaches
     /// again at once (no backoff), so the reattach's own requests and replay are what it times.
     public func benchDropAttachChannel() {
