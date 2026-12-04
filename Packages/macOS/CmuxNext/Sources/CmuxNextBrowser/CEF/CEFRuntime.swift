@@ -671,7 +671,7 @@ final class CEFRuntime {
             gate: pumpGate
         )
         self.pump = pump
-        pump.start()
+        pump.start(shim: shim, environment: environment)
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
@@ -681,7 +681,7 @@ final class CEFRuntime {
             forkAPIVersion: shim.forkAPIVersion(), rendererPaths: CEFForkFeatures(shim).rendererPaths,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             environment: environment,
-            builtInExtensions: builtInPlan.folders, keepsUnpackedEnabled: builtInPlan.keepsUnpackedEnabled,
+            builtInExtensions: builtInPlan.folders,
             // Debug Settings (DEV and NIGHTLY), read when Chromium starts: on the first page, well after
             // the override file loaded; Release keeps the default.
             asyncLiveResize: true,

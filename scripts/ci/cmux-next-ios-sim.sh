@@ -161,6 +161,17 @@
 #             base=SHA           the commit before the highlight (with before)
 #           The artifact whats-new-clips.zip holds only the clips folder; the
 #           media workflow's iphone-clips job fetches it.
+#   ux-parity ui=SUITE base=SHA   (through the fleet controller: shots ux-parity=SUITE base=SHA)
+#           The UX parity gate (rule 8 of cmux-next-ios/docs/infinite-lists.md; how to add a list:
+#           cmux-next-ios/verify/ux-parity/README.md): `test ui=SUITE config=demo slim` with Reduce
+#           Motion on and the status bar at 9:41, then the same UI test products run again against
+#           the app built at SHA (the shipped look; like listperf's base=, nothing grafted: the
+#           .xctestrun's target app is pointed at the base app), on the same simulator, the app
+#           uninstalled before each run. scripts/ci/ios_ux_parity.py pairs the two runs' stills
+#           (uistate~~GROUP~~STATE~~LOOK) and writes ux-parity/ (REPORT.md: the pass/fail table,
+#           verdict.json, STATE-LOOK-before/after/diff.png). The step fails when a state differs in
+#           more than 1% of its pixels (channel tolerance 16, status bar masked) or either side
+#           missed it. The base's attachments are in ui-base-attachments/.
 #   theme-relaunch [N]   (through the fleet controller: shots theme-relaunch=N, the same step)
 #           build, plus the cached Mac theme across relaunch (R&D card rc-3586df8c): mock data,
 #           setup marked complete, no Mac. One launch with no theme ever applied (the stock
@@ -376,6 +387,40 @@ if [[ $# -gt 1 ]]; then
 fi
 if [[ ( "$mode" == release-build || "$mode" == ui-build ) && ( -n "$sim_device" || $reduce_motion -eq 1 ) ]]; then
   echo "cmux-next-ios-sim.sh: $mode boots no simulator; it takes no device= or reducemotion=" >&2; exit 2
+fi
+# ux-parity (MODE above), also through the shots form until the controller lists it:
+# `shots ux-parity=SUITE base=SHA` is `ux-parity ui=SUITE base=SHA`. It becomes a `test ui=SUITE config=demo
+# slim` (Demo: the base app's configuration, build_base_app) with parity_base set, Reduce Motion on (no shimmer
+# or transition mid-flight in a still) and the status bar overridden.
+parity_base=""
+if [[ ( "$mode" == shots || "$mode" == ux-parity ) && $# -eq 3 ]]; then
+  parity_suite="" parity_sha=""
+  for word in "${@:2}"; do
+    case "$mode:$word" in
+      shots:ux-parity=*) parity_suite="${word#ux-parity=}" ;;
+      ux-parity:ui=*) parity_suite="${word#ui=}" ;;
+      *:base=*) parity_sha="${word#base=}" ;;
+    esac
+  done
+  if [[ "$mode" == ux-parity || -n "$parity_suite" ]]; then
+    [[ "$parity_suite" =~ ^[A-Za-z0-9_]+$ && "$parity_suite" != *ColdUITests && "$parity_suite" != *ColdLiveUITests ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants ui=SUITE (one warm CmuxMobileAppUITests suite, not a cold one), got '$parity_suite'" >&2; exit 2; }
+    [[ "$parity_sha" =~ ^[0-9a-f]{40}$ ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants base=SHA (40 hex: the shipped look), got '$parity_sha'" >&2; exit 2; }
+    # Parity stills are compared only on a standard iPhone (Aziz, 2026-12-03: never an iPad, never a
+    # foldable or dual-screen variant): iPhone 17 Pro unless device= names another standard iPhone.
+    case "${sim_device:-iPhone,17,Pro}" in
+      "iPhone,17,Pro"|"iPhone 17 Pro"|"iPhone-17-Pro"|"iPhone,17,Pro,Max"|"iPhone 17 Pro Max"|"iPhone-17-Pro-Max"|\
+      "iPhone,16e"|"iPhone 16e"|"iPhone-16e"|"iPhone-SE-3rd-generation") sim_device="${sim_device:-iPhone,17,Pro}" ;;
+      *) echo "cmux-next-ios-sim.sh: ux-parity runs only on a standard iPhone (iPhone 17 Pro, 17 Pro Max, 16e, SE), got device=$sim_device" >&2; exit 2 ;;
+    esac
+    parity_base="$parity_sha"
+    reduce_motion=1
+    set -- test "ui=$parity_suite" config=demo slim
+    mode=test
+  fi
+elif [[ "$mode" == ux-parity ]]; then
+  echo "cmux-next-ios-sim.sh: ux-parity takes ui=SUITE and base=SHA" >&2; exit 2
 fi
 # handoff through the fleet controller's shots form: the controller's MODE list (hq
 # build-fleet/cmd/controller/ios_next_sim_step.go iosNextSimModes) does not name handoff yet, and
@@ -1451,6 +1496,12 @@ build_base_app() {
     git cat-file -e "$listperf_base:$f" 2>/dev/null ||
       { echo "error: base $listperf_base has no $f (graft the rig onto the base first)" >&2; exit 2; }
   done
+  # A step killed before its EXIT trap ran (a cancel's SIGKILL) leaves base-src registered after the next
+  # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
+  # registered worktree" (aws-m4pro-9 step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
+  # registration, and anything left at the path, before adding it again.
+  git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+  git worktree prune >/dev/null 2>&1 || true
   git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
@@ -1494,6 +1545,13 @@ elif [[ "$mode" == clips && -n "$listperf_base" ]]; then
     tail -40 "$work/base-app.log" || true
     note "- before: no app at $listperf_base: $(tail -n 1 "$work/base-app.log")"
   fi
+elif [[ -n "$parity_base" ]]; then
+  # ux-parity: the shipped app, built as the head's UI-test app is (Demo, the same conditions, Sign in with Apple).
+  listperf_base="$parity_base"
+  build_settings+=(CMUX_MOBILE_APPLE_SIGN_IN=YES)
+  compile_open "ux-parity base app"
+  build_base_app
+  compile_close
 fi
 
 # --- Simulator --------------------------------------------------------------
@@ -2104,6 +2162,15 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
     xcrun simctl bootstatus "$ui_udid" -b >/dev/null
   fi
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
+  if [[ -n "$parity_base" ]]; then
+    # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
+    # hold an earlier step's app).
+    xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
+    xcrun simctl bootstatus "$ui_udid" -b >/dev/null
+    xcrun simctl status_bar "$ui_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+      --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
+    xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
+  fi
   ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
     -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
@@ -2195,6 +2262,29 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
       ui_cold_tests plain
     fi
   fi
+  if [[ -n "$parity_base" ]]; then
+    # ux-parity's base run: the same UI test products, their target app pointed at the base app, on this
+    # iPhone with the head's app (and its data) removed first.
+    parity_status=0
+    # The newest: a kept DerivedData can still hold an older SDK's .xctestrun.
+    parity_xctestrun="$(ls -t "$dd_root/dd-ui/Build/Products/"*iphonesimulator*.xctestrun 2>/dev/null | head -n 1 || true)"
+    if [[ $ui_status -ne 0 ]]; then
+      note "- ux-parity: the head's UI run exited $ui_status; no base run"
+      parity_status=1
+    elif [[ -z "$parity_xctestrun" || -z "$base_app" ]] ||
+      ! python3 -I scripts/ci/ios_ux_parity.py retarget "$parity_xctestrun" "$work/parity-base.xctestrun" "$base_app"; then
+      note "- ux-parity: could not point the UI test products at the base app (xctestrun '${parity_xctestrun:-none}')"
+      parity_status=1
+    else
+      xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
+      parity_t0=$SECONDS
+      xcodebuild test-without-building -xctestrun "$work/parity-base.xctestrun" -destination "id=$ui_udid,arch=arm64" \
+        -quiet -resultBundlePath "$work/ui-base.xcresult" "${ui_suites[@]}" >"$work/ui-base-test.log" 2>&1
+      parity_base_exit=$?
+      note "- ux-parity base run (${parity_base:0:12}): exit $parity_base_exit, $((SECONDS - parity_t0)) s"
+      [[ $parity_base_exit -eq 0 ]] || parity_status=1
+    fi
+  fi
   ui_seconds=$((SECONDS - ui_t0))
   if [[ -n "$recorder" ]]; then
     # recordVideo finishes the file on SIGINT.
@@ -2239,6 +2329,25 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
   grep -h "^FAILED:" -A3 "$out/ui-tests-failures.txt" 2>/dev/null || true
   # Bash 3.2 treats an empty array as unset under nounset (warm-only or cold-only).
   note "- UI tests ${ui_suites[*]-} ${ui_cold[*]-}: exit $ui_status, $(cat "$out/ui-tests-counts.txt" 2>/dev/null || echo "no result bundle"), xcodebuild $ui_action $ui_seconds s, $((SECONDS - t0)) s in all"
+  if [[ -n "$parity_base" && -d "$work/ui-base.xcresult" ]]; then
+    keep_test_logs "$work/ui-base-test.log" "$work/ui-base.xcresult" ui-base
+    set +e
+    python3 -I scripts/ci/ios_ux_parity.py --base "$out/ui-base-attachments" --head "$out/ui-attachments" \
+      --out "$out/ux-parity" --base-ref "$parity_base" --head-ref "$(git rev-parse HEAD)" >"$work/ux-parity.log" 2>&1
+    parity_compare=$?
+    set -e
+    cat "$work/ux-parity.log"
+    note ""
+    if [[ -s "$out/ux-parity/REPORT.md" ]]; then
+      while IFS= read -r line; do note "$line"; done <"$out/ux-parity/REPORT.md"
+    else
+      note "- ux-parity: no report ($(tail -n 1 "$work/ux-parity.log"))"
+    fi
+    [[ $parity_compare -eq 0 ]] || parity_status=1
+  elif [[ -n "$parity_base" ]]; then
+    note "- ux-parity: FAIL, the base run left no result bundle"
+    parity_status=1
+  fi
   # Launch marks (LaunchTTIUITests): every LAUNCHTTI line, and per flow and phase the p50 of each span.
   if ! python3 -I scripts/ci/ios_launch_samples.py "$out" --cold-runs "${ui_cold_runs:-10}" \
     --suites ${ui_suites[@]+"${ui_suites[@]}"} ${ui_cold[@]+"${ui_cold[@]}"}; then
@@ -2930,5 +3039,6 @@ if [[ "${pair_status:-0}" -ne 0 ]]; then exit "$pair_status"; fi
 if [[ "${listperf_status:-0}" -ne 0 ]]; then exit "$listperf_status"; fi
 if [[ "${energy_status:-0}" -ne 0 ]]; then exit "$energy_status"; fi
 if [[ "${clip_status:-0}" -ne 0 ]]; then exit "$clip_status"; fi
+if [[ "${parity_status:-0}" -ne 0 ]]; then exit "$parity_status"; fi
 
 if [[ "${perf_status:-0}" -ne 0 ]]; then exit "$perf_status"; fi
