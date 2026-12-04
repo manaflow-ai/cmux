@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47363803965",
+  "recorded_at": "2026-12-04T15:30:10Z",
+  "reason": "cmux-tui beced0a6d3ef changes the image's cmux-tui (pinned 699bdef48410)",
+  "dry_run": false,
+  "cmux_tui": "beced0a6d3ef4ff21c640e23c2933e4a4532a930",
+  "fixes": [
+    {
+      "sha": "b728ea3b8ae849493c60e11cd4e73f3272af9696",
+      "mergedAt": "2026-12-04T05:35:57-08:00",
+      "subject": "Computer Use: the agent cursor starts at the person's pointer, never at a window's center (#74508)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T15:30:10Z",
+    "snapshot_id": "sh-0472675835f44fcfae64058670b9f54e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47363803965): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c943ac3555e21a36d9104f07e3d9f0384e076486",
+    "image": "cloud-native-auto-beced0a6-47363803965-1",
+    "revision": "ci-47363803965-1",
+    "at": "2026-12-04T15:30:10Z"
+  },
+  "rolled_back": false
+}
