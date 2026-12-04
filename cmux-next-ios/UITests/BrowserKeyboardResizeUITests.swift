@@ -89,6 +89,7 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
                 tap(app.buttons["browser.keyboard"])
                 let done = app.buttons["browser.key.done"]
                 XCTAssertTrue(done.waitForExistence(timeout: 10), "\(style): Hide Keyboard\n\(app.debugDescription)")
+                dismissKeyboardTip(app)
                 pause(1.2)
                 attach(XCUIScreen.main.screenshot(), "bar-\(style)-\(Self.name(appearance))")
                 checkBar(app, page: page, style: style, dockInset: inset)
@@ -143,6 +144,7 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         // Attached first: a failing frame stays in the result.
         attachEvery(shown, "\(mode)-2-show")
         check(shown, page: page, top: top, label: "\(mode) show")
+        dismissKeyboardTip(app)
         pause(0.6)
         attach(XCUIScreen.main.screenshot(), "\(mode)-3-keyboard-up")
 
@@ -297,6 +299,21 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     private func tap(_ element: XCUIElement) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), "\(element)")
         element.tap()
+    }
+
+    /// A fresh simulator covers its first letter keyboard with the system's one-time
+    /// slide-to-type tip (not the app's; it hid the key bar on a new iPhone 16e): dismissed so
+    /// the key bar and the keyboard show.
+    @MainActor
+    private func dismissKeyboardTip(_ app: XCUIApplication) {
+        for owner in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+            let button = owner.buttons["Continue"].firstMatch
+            if button.waitForExistence(timeout: 0.5), button.isHittable {
+                button.tap()
+                pause(0.8)
+                return
+            }
+        }
     }
 
     /// UI-test pacing between captures (XCTWaiter, no thread sleep).
