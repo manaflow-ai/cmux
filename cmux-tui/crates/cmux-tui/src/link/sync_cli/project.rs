@@ -53,6 +53,11 @@ const START_WAIT: Duration = Duration::from_secs(120);
 const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How long the server keeps dialing a machine it cannot reach before it stops.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long the server keeps dialing once the machine's link socket file itself is gone (its link daemon exited and
+/// nothing made it again): it then stops and frees the folder's listing, which it holds in memory. Leo's Mac,
+/// 2026-12-03: a chat move's server for ~/Projects (3.26 M entries) held 2.1 GB for hours after its socket was gone,
+/// with swap full (Leo: "so idk why the daemon/the gui itself being interactive is so dependent on ram/swap").
+const GONE_GIVE_UP_AFTER: Duration = Duration::from_secs(15 * 60);
 /// How often the server redials over a quiet socket: a refused quiet dial costs no platform call.
 const QUIET_RETRY: Duration = Duration::from_millis(500);
 /// The folder this process serves (`serve`), named on each of its dials as `from`.
@@ -890,6 +895,11 @@ fn ready_timing(
     })
 }
 
+/// The machine's link socket and its quiet socket are both missing: no link daemon serves that path now.
+fn socket_gone(socket: &Path) -> bool {
+    !socket.exists() && quiet_socket(socket).is_none()
+}
+
 fn elapsed_ms(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
@@ -914,6 +924,7 @@ fn serve_until_gone(
     let sent = Sent::default();
     let counted = Counted { source: listed, sent: &sent };
     let mut unreachable_since: Option<Instant> = None;
+    let mut socket_gone_since: Option<Instant> = None;
     let mut backoff = Duration::from_millis(200);
     let mut via_quiet = quiet_socket(socket).is_some();
     // The last failure written: a quiet socket refuses every 500 ms while the machine sleeps, and
@@ -928,6 +939,18 @@ fn serve_until_gone(
             eprintln!("cmux link project: sent {}", sent.line());
         }
         let since = *unreachable_since.get_or_insert_with(Instant::now);
+        if socket_gone(socket) {
+            if socket_gone_since.get_or_insert_with(Instant::now).elapsed() > GONE_GIVE_UP_AFTER {
+                eprintln!(
+                    "cmux link project: {at}: the machine's socket {} is gone for {} s; stopping",
+                    socket.display(),
+                    GONE_GIVE_UP_AFTER.as_secs()
+                );
+                return;
+            }
+        } else {
+            socket_gone_since = None;
+        }
         if since.elapsed() > GIVE_UP_AFTER {
             eprintln!(
                 "cmux link project: {at} unreachable for {} s; stopping",
