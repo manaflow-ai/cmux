@@ -158,29 +158,10 @@ fn effort_value(effort: &str) -> &str {
     }
 }
 
-/// The model id Claude Code accepts for `value`. A versioned family name
-/// without the `claude-` prefix (`opus-5-5`, `sonnet-5-5[1m]`) is not a
-/// Claude Code alias: Claude Code sends it to the API as typed and every turn
-/// fails with "There's an issue with the selected model (opus-5-5)". It takes
-/// the prefix, as the live list's `launch_id` does. Bare aliases (`opus`,
-/// `opusplan`), full ids and other providers' names pass unchanged. Any other spelling of a
-/// catalog id (`fable-5.2`, `Fable 5.2`) is that id (`model_catalog.rs`): Claude Code refused
-/// `fable-5.2` with `unrecognized_model`.
-pub fn model_id(value: &str) -> String {
-    let value = value.trim();
-    if let Some(found) = crate::model_catalog::bundled_harness("claude")
-        .and_then(|entry| crate::model_catalog::canonical_model(&entry, value).ok())
-        .filter(|c| c.changed())
-    {
-        return found.model;
-    }
-    let versioned = ["opus-", "sonnet-", "haiku-", "fable-"].iter().any(|family| {
-        value
-            .strip_prefix(family)
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-    });
-    if versioned { format!("claude-{value}") } else { value.to_owned() }
-}
+mod model_ids;
+#[cfg(test)]
+pub(crate) use model_ids::init_model;
+pub use model_ids::model_id;
 
 /// The Reasoning select's value for a session effort: Ultracode runs at xhigh.
 fn shown_level(effort: &str) -> &str {
@@ -320,6 +301,9 @@ mod dir_rules;
 mod hook_bytes;
 #[cfg(all(test, acpmux_tests_rest))]
 mod hook_bytes_tests;
+mod hook_runs;
+#[cfg(all(test, acpmux_tests_rest))]
+mod hook_runs_tests;
 /// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
 pub(crate) use dir_rules::enabled as dir_rules_enabled;
 pub use hook_bytes::unlogged as hook_line_unlogged;

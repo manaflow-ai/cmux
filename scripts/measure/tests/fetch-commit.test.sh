@@ -55,4 +55,15 @@ base="$(PATH="$t/shim:$PATH" measure_merge_base "$t/broken" "$nightly" "$head" 2
 check "and deepens to the merge base by --refetch" '[[ "$base" == "$fork" ]]'
 PATH="$t/shim:$PATH" measure_fetch_commit "$t/broken" "$bad" 2>"$t/err"
 check "a refetch that fails is named in the refusal" 'grep -q "(refetch): .*\S" "$t/err"'
+# GitHub stalls (steps 89f83cfe, 61c58ce4, 2026-12-01: "curl 28 Operation too slow" deepening history): the public
+# repository fails and the controller's git proxy (CMUX_CI_GIT_PROXY, named by the fleet worker) serves the fetch.
+mkdir -p "$t/proxy/manaflow-ai"; git clone -q --bare "file://$t/pub" "$t/proxy/manaflow-ai/cmux.git"
+git -C "$t/proxy/manaflow-ai/cmux.git" config uploadpack.allowAnySHA1InWant true
+git clone -q --depth=1 "file://$t/pub" "$t/stalled" 2>/dev/null
+git -C "$t/stalled" remote remove origin
+base="$(CMUX_MEASURE_FETCH_URL="file://$t/gone" CMUX_CI_GIT_PROXY="file://$t/proxy/" measure_merge_base "$t/stalled" "$nightly" "$head" 2>"$t/err")"
+check "a dead public repository falls back to the controller's git proxy" '[[ "$base" == "$fork" ]]'
+CMUX_MEASURE_FETCH_URL="file://$t/gone" measure_fetch_commit "$t/stalled" "$bad" 2>"$t/err"
+check "with no proxy named, the refusal names the remote it tried" 'grep -q "file://$t/gone (try 1)" "$t/err"'
+check "the stall bound is the measure's own, not the worker's 300 s" 'grep -q "GIT_HTTP_LOW_SPEED_TIME=\"\${CMUX_MEASURE_FETCH_STALL_S:-60}\"" "$here/../fetch-commit.sh"'
 exit "$fail"

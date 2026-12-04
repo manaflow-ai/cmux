@@ -127,6 +127,10 @@ try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absen
 except OSError:
     glaeda_log = None
 
+# infra_failure.py's dataclass needs its module in sys.modules: imported by name (this directory is on sys.path above),
+# as ci_steps.py does, never exec'd from a spec.
+import infra_failure  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("main_fix_evidence", Path(__file__).with_name("main_fix_evidence.py"))
 _evidence = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_evidence)
@@ -2009,8 +2013,14 @@ def normalise_error(text: str) -> str:
     said = FILE_NAME.sub(keep_path, said)
     said = re.sub(r"\d+", "#", said)
     # Each marker back to its id in one pass (a replace per id read the whole line once per path on it: a PR's line
-    # of N paths took N^2, PrLogReadersScale).
+    # of N paths took N^2, PrLogReadersScale). A marker longer than the largest one written here is the log's own
+    # text, left as it is and never decoded: decoding a forged one (a NUL, many letters, a NUL) built an integer as
+    # long as it, N^2 in its letters (160,000 took 5 CPU s; #41220's follow-up, AdversarialInputsScale).
+    longest = len(_marker(len(kept) - 1)) - 2 if kept else 0
+
     def restore(match: re.Match[str]) -> str:
+        if len(match[1]) > longest:
+            return match[0]
         index = _marker_index(match[1])
         return kept[index] if index < len(kept) else match[0]
     return MARKER.sub(restore, said) if kept else said
@@ -5070,7 +5080,8 @@ def ffi_input(path: str) -> bool:
 # changing one could make the pin error print for any change, so neither rule below excuses it (review of cmux#39194,
 # the main copy of the step-A rule). Only these: a new FFI crate also changes app-ffi-release.yml, the router and the
 # licence list (cmux#37869), which do not decide the verdict (review of cmux#39471).
-FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
+FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/cmux-next/check_app_ffi_ops.py",
+                      "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
                       "scripts/ci/base_red_excuse.py", ".github/workflows/cmux-next.yml")
 # Generated Swift that is data only, never a call into the app FFI: step A's "changes Swift" rule ignores it. A step-A
 # Rust PR that changes the daemon's request schema regenerates it in the same PR (generated-files.json keeps it fresh),
@@ -5781,6 +5792,46 @@ def superseded_by_green(repo: str, sha: str, job: dict, github, seen: dict) -> l
     return [check for _, check in reds]
 
 
+# A failed job a newer fresh run of its workflow passed (2026-12-03). cmux#71776 at 33f9dcdf: pr-router's synchronize
+# run 47201132623 failed 'Swift logic ratchet / Swift logic + mirror does not grow' because the PR body had no
+# Swift-growth line yet; once the body was edited, the `edited` run 47210986822 of the same workflow passed that job at
+# the same head. land-judge drops such a red (its _superseded_reds, leo-workspace#16729), but run 47201132623 also held
+# 'pr pipeline / linux', so it still came here as `--run 47201132623`, and every failed job of it was judged again: the
+# ratchet stopped the land red_not_excused. A rerun of the old run replays its old payload (the old body), so nothing
+# but the newer run can clear it. The rule is land-judge's: for a pull_request(_target) run, the newest completed run of
+# the same workflow (its workflow_id), event and head SHA that holds a job of the name is that job's verdict. "Newest"
+# is the run id (GitHub numbers runs as it creates them), never an attempt's start or a job id: a rerun of the old run
+# starts later and still judges the old payload. That run's job must be success; a newer failure, a skip, a cancel or
+# a run still going keeps the red, as does any run the head's list cannot place (fail closed).
+FRESH_RUN_EVENTS = ("pull_request", "pull_request_target")
+
+
+def superseding_fresh_run(repo: str, sha: str, job: dict, github, seen: dict) -> dict | None:
+    """The green job of failed JOB's name in the newest run at SHA of JOB's run's workflow and event, newer than JOB's
+    run, by the rule above (with its run under "run_id"); None when JOB's run is no fresh-event run the head's list
+    names, no newer run of it holds a job of the name, or the newest one that does is not a finished success."""
+    runs = head_runs(repo, sha, github, seen)
+    mine = runs.get(job.get("run_id"))
+    if (not isinstance(mine, dict) or mine.get("event") not in FRESH_RUN_EVENTS or mine.get("head_sha") != sha
+            or not isinstance(mine.get("workflow_id"), int)):
+        return None
+    newer = sorted((run for run in runs.values()
+                    if isinstance(run, dict) and isinstance(run.get("id"), int) and run["id"] > mine["id"]
+                    and run.get("head_sha") == sha and run.get("event") == mine["event"]
+                    and run.get("workflow_id") == mine["workflow_id"]), key=lambda run: run["id"], reverse=True)
+    for run in newer:
+        if run.get("status") != "completed":
+            return None  # the newest run of the workflow has no verdict yet: the red stays
+        found = [other for other in last_real_jobs(repo, run["id"], github) if other.get("name") == job.get("name")]
+        if not found:
+            continue  # this run never had the job (another route): an older newer run may hold it
+        newest = max(found, key=lambda other: int(other.get("id") or 0))
+        if newest.get("status") == "completed" and newest.get("conclusion") == "success":
+            return {**newest, "run_id": run["id"]}
+        return None
+    return None
+
+
 # A derived status (2026-11-11): a commit status whose red is a function of the head's other checks, never a verdict
 # of its own. next-autoland's 'next-autoland / verdict' reads "its own red: WORKFLOW / JOB (and N more red, not
 # probed)" when a head has reds it calls its own; on cmux#40984 at a6698ad5 judge() looked for a job or a base
@@ -6146,6 +6197,16 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
                     jobs.update((child["id"], child) for child in found)
                     continue
                 jobs[job["id"]] = job
+                continue
+            if (job.get("status") == "completed" and job.get("conclusion") in VERDICT_REDS
+                    and (fresh := superseding_fresh_run(repo, sha, job, github, seen)) is not None):
+                # A newer pull_request(_target) run of its workflow passed it at this head (cmux#71776): that run is
+                # the verdict, and a rerun of this one would only replay its old payload.
+                if ignored is not None:
+                    ignored.append(f"ignored '{job.get('name', '')}': its {job['conclusion']} job {job.get('id')} in "
+                                   f"run {run} is superseded by job {fresh.get('id')} in the newer "
+                                   f"run {fresh['run_id']} of the same workflow and event, success on {sha}; the "
+                                   "newest completed run is the verdict")
                 continue
             if is_aggregate(job.get("name", ""), repo):
                 if job.get("conclusion") not in ("success", "skipped", "neutral", None):
@@ -6693,20 +6754,17 @@ GUARD_WORKFLOWS = {
         "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
                                  "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
-        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
-                            "parent (egress_new_sites.py), not a declared tree read",
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
                       "checks nothing itself",
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
-        "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
-                               "(workflow_start_lint.py), not a declared tree read",
-        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
-                            "(egress_new_sites.py), not a declared tree read",
+        # Its egress-new-sites step (#67012, a job of its own until 2026-11-30): every pull request head's new
+        # outbound sites, against the merge commit's first parent.
+        "workflow-start-lint": "judges the workflow findings and the outbound sites the change's own diff adds "
+                               "against the base (workflow_start_lint.py, egress_new_sites.py), not a declared tree "
+                               "read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6718,7 +6776,7 @@ GUARD_WORKFLOWS = {
         "guard-status": "a routed rollup (ROUTED_ROLLUPS), judged by the jobs under it",
     },
     "cmux-next.yml": {
-        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait",
+        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait", "same-tree-refill",
                          "macos-placement", "app-compile-placement",
                          "fast-tier-rerun-placement", "fast-tier-handback-placement", "dev-daily-place",
                          "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff"), _PLACE),
@@ -8167,6 +8225,36 @@ TREE_HANDOFF_QUOTA = re.compile(
     r"(?: Deferred markers remain for the next run\.)?$")
 
 
+# A job whose only failed steps are tool-setup actions outside the repository (`uses: oven-sh/setup-bun@v2`) that each
+# printed nothing but @actions/io's `Error: Unable to locate executable file: <path>` decided nothing about the PR:
+# the runner's tool cache was restored without the tool. hq#47615 (2026-12-02): 'Tooling tests' (run 47044793725, job
+# 144042801745, elastic runner w12) failed only 'Set up Bun (agent hub deploy targets)' on
+# `/home/runner/.bun/bin/bun`; main's run 47033911482 was green, so it was refused "not red on main ...; fix it on
+# this head", and a re-run of the failed jobs passed. Such a red is Infra (never excused, never the PR's own red),
+# with or without a base verdict. The pattern is infra_failure.py's SETUP_TOOL_MISSING. A `run:` step or a local
+# action (`./...`) that prints it runs the repo's code: compared as before, as is any other error line or failing test.
+SETUP_TOOL_MISSING = re.compile(infra_failure.SETUP_TOOL_MISSING)
+EXTERNAL_ACTION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]+@\S+$")
+
+
+def setup_tool_missing(view: "FailedView | Unplaced") -> str | None:
+    """The error line VIEW's failed steps printed when each of its sections is an external action's (its
+    `##[group]Run owner/repo@ref` header: EXTERNAL_ACTION) and each error line is SETUP_TOOL_MISSING, with no failing
+    test; else None."""
+    sig = signature(view)
+    if sig is UNPLACED:
+        return None
+    steps, tests, errors = sig
+    if not steps or tests or not errors or not all(SETUP_TOOL_MISSING.search(error) for error in errors):
+        return None
+    for _, _, lines in view.sections:
+        headers = [line[len("##[group]Run "):].strip() for line in lines_of("\n".join(lines))
+                   if line.startswith("##[group]Run ")]
+        if not headers or not all(EXTERNAL_ACTION.match(header) for header in headers):
+            return None
+    return sorted(errors)[0].strip()
+
+
 class JobRateLimited(Refused):
     """A failed CI job reported only its own GitHub API quota refusal."""
 
@@ -8894,6 +8982,56 @@ def ws_check_tested_tree(repo: str, base: str, sha: str, snapshot: dict, tips, g
                   f"again at this head")
 
 
+# A moved run (2026-11-18, WS_CHECK_MOVE_S). A cmux-ci run that sits queued with no runner on its label is moved: its
+# dispatcher (the lane-gh broker's ci_reroute, or cmux-ci test's reroute, hq scripts/lib/testbox_test.py finish_move)
+# dispatches the same body again on another label (the build fleet's, or Blacksmith's), then cancels the stuck run.
+# ws-check run 44334431026 was moved so, its `ws-check` status still linked it, and it read "cancelled: no result to
+# read", so no red judged there could be excused as a base red. The replacement carries the stuck run's run-name
+# (WS_CHECK_RUN_NAME: the snapshot commit, made once per dispatching call, and the broker's job id when the broker
+# dispatched it; the runner is not in it), so it is the later fast-checks.yml workflow_dispatch run of exactly that
+# name, made after the stuck run and before WS_CHECK_MOVE_S past its cancel. A replacement cancelled in turn (moved
+# again) is passed over; the one left decides, and is then held to every check a linked run is (its WS_CHECK_RESULT,
+# the receipt's run id, the status's counts, the tested tree). Two left (a verdict beside another verdict or a run
+# still going) are refused, since which one the status meant is unknown; one still running is no result yet; and a
+# cancelled run with no replacement, or one with no cmux-ci run-name (fleet-reconciler's, one run for many heads),
+# stays no result. A move to the build-fleet controller (hq fast_checks_fleet.run_on_fleet) leaves no Actions run to
+# follow, but it takes manaflow-ai/cmux dispatches only, never a ws-check run (WS_CHECK_REPOS' host).
+WS_CHECK_WORKFLOW = "fast-checks.yml"
+WS_CHECK_MOVE_S = 900
+
+
+def ws_check_moved_run(host: str, run: dict, github) -> tuple[dict | None, str]:
+    """(the run cancelled RUN was moved to, "") by the rule above; (None, why none) when RUN has a cmux-ci run-name
+    and no replacement was made; (None, "") when RUN is not a run that is moved. Refused when two runs could be it."""
+    title = str(run.get("display_title") or "")
+    start, cancelled = created(run), created({"created_at": run.get("updated_at")})
+    path = run.get("path")
+    if (not re.fullmatch(WS_CHECK_RUN_NAME.format("[0-9a-f]{40}"), title) or start is None or cancelled is None
+            or run.get("event") not in (None, "workflow_dispatch")
+            or (path is not None and not str(path).endswith(f"/{WS_CHECK_WORKFLOW}"))):
+        return None, ""
+    until = cancelled + timedelta(seconds=WS_CHECK_MOVE_S)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    listed = github.json(f"repos/{host}/actions/workflows/{WS_CHECK_WORKFLOW}/runs?event=workflow_dispatch"
+                         f"&created={start.strftime(stamp)}..{until.strftime(stamp)}&per_page=100", paginate=True)
+    pages = listed if isinstance(listed, list) else [listed]
+    later = sorted((found for page in pages if isinstance(page, dict) for found in page.get("workflow_runs") or []
+                    if isinstance(found, dict) and found.get("display_title") == title
+                    and isinstance(found.get("id"), int) and found["id"] > int(run.get("id") or 0)
+                    and (when := created(found)) is not None and start <= when <= until
+                    and (path is None or found.get("path") in (None, path))), key=lambda found: found["id"])
+    # Every candidate that is not a cancel (moved on in turn): a verdict, or a run still going that may give one.
+    live = [found for found in later if found.get("status") != "completed"
+            or found.get("conclusion") in ("success", "failure")]
+    if len(live) > 1:
+        raise Refused(f"run {run.get('id')} was moved, but {len(live)} runs carry its run-name after it "
+                      f"({', '.join(str(found['id']) for found in live)}): which one holds its verdict is unknown")
+    if live:
+        return live[0], ""
+    return None, (f"no run took its run-name after it (no move to another label within {WS_CHECK_MOVE_S} s of its "
+                  "cancel)")
+
+
 def ws_check_status(repo: str, sha: str, github) -> dict | None:
     statuses = github.json(f"repos/{repo}/commits/{sha}/status?per_page=100").get("statuses") or []
     # The combined status lists the newest per context.
@@ -9153,6 +9291,7 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     link = re.fullmatch(r"https://github\.com/" + re.escape(host) + r"/actions/runs/(\d+)(?:/job/\d+)?/?"
                         + WS_CHECK_FLEET_JOB, found["url"])
     fleet = kept = local = None
+    moved = unmoved = ""
     if not link:
         # No Actions run: the lane-gh broker ran it on its own host (local_kept_run), and kept its log there.
         local = local_kept_run(repo, sha, state, found["url"])
@@ -9176,12 +9315,29 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
         run, lines = {}, lines_of(local["log"])
     else:
         run = github.json(f"repos/{host}/actions/runs/{link[1]}")
-        jobs = last_real_jobs(host, int(link[1]), github)
-        # fleet-reconciler-ws-check.yml runs one check job per head, named for it; fast-checks.yml runs one, `checks`.
-        picked = ([job for job in jobs if sha in (job.get("name") or "")]
-                  or [job for job in jobs if job.get("name") == "checks"])
+
+        def checks(run_id: str) -> list[dict]:
+            jobs = last_real_jobs(host, int(run_id), github)
+            # fleet-reconciler-ws-check.yml runs one check job per head, named for it; fast-checks.yml runs one,
+            # `checks`.
+            return ([job for job in jobs if sha in (job.get("name") or "")]
+                    or [job for job in jobs if job.get("name") == "checks"])
+
+        picked = checks(link[1])
+        if (not link[2] and isinstance(run, dict) and run.get("status") == "completed"
+                and run.get("conclusion") == "cancelled"
+                and not any(job.get("status") == "completed" and job.get("conclusion") in ("success", "failure")
+                            for job in picked)):
+            # A cancelled run its dispatcher moved to another label: the replacement holds the verdict (WS_CHECK_MOVE_S).
+            successor, unmoved = ws_check_moved_run(host, run, github)
+            if successor is not None:
+                moved = f"run {link[1]} moved to run {successor['id']}; "
+                found["url"] = f"https://github.com/{host}/actions/runs/{successor['id']}, moved from run {link[1]}"
+                link = (found["url"], str(successor["id"]), None)
+                run = successor
+                picked = checks(link[1])
         if len(picked) != 1:
-            raise Refused(f"{where}: run {link[1]} has {len(picked)} ws-check jobs for it, not one")
+            raise Refused(f"{where}: {moved}run {link[1]} has {len(picked)} ws-check jobs for it, not one")
         job = picked[0]
     if local is not None:
         pass  # the broker's own receipt is held below, with the run's WS_CHECK_RESULT
@@ -9194,10 +9350,11 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
             kept = fleet_kept_log(repo, host, link[1], sha, state)
         if kept is None and (job.get("status") != "completed" or job.get("conclusion") not in ("success", "failure")):
             # No verdict (startup_failure, cancelled, still running): no result, skipped on the base (cmux#36219 F2).
-            return "none", dict(found, why=f"job '{job.get('name')}' in run {link[1]} is {job.get('status')}/"
+            return "none", dict(found, why=f"{moved}job '{job.get('name')}' in run {link[1]} is {job.get('status')}/"
                                            f"{job.get('conclusion')}: no result to read"
                                            + (" (and this host keeps no build-fleet log for that run)"
-                                              if job.get("conclusion") == "cancelled" else ""))
+                                              if job.get("conclusion") == "cancelled" else "")
+                                           + (f"; {unmoved}" if unmoved else ""))
         lines = lines_of(kept) if kept is not None else lines_of(github.log(host, job))
         if kept is not None:
             # A log read off this host, not off GitHub: its receipt must name this run, whatever head it tested.
@@ -9208,8 +9365,8 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
                 receipt = {}
             if not (isinstance(receipt, dict) and str(receipt.get("run_id")) == link[1]
                     and receipt.get("ran_on") == "build-fleet"):
-                raise Refused(f"{where}: the build-fleet log kept for run {link[1]} has no FAST_CHECKS_RECEIPT naming "
-                              "that run")
+                raise Refused(f"{where}: {moved}the build-fleet log kept for run {link[1]} has no FAST_CHECKS_RECEIPT "
+                              "naming that run")
     at = next((n for n in range(len(lines) - 1, -1, -1) if lines[n].startswith("WS_CHECK_RESULT=")), None)
     try:
         result = json.loads(lines[at].split("=", 1)[1]) if at is not None else None
@@ -9845,12 +10002,66 @@ def batch_check(repo: str, base: str, file: str, name: str, github) -> str | Non
     return None
 
 
+# A routed callee is its own base workflow (2026-12-03). pr-router.yml (and any pull-request-only caller) runs each
+# routed workflow as a `workflow_call` job, so a PR's red is '<caller name> / <job>' in a run of the caller, which never
+# runs on a base push. 15 of the router's 24 callees run on `push` to feat-cmux-next themselves, as '<job>'. Before
+# this only hand-kept maps (BASE_CHECK_FOR, BASE_WORKFLOW_FOR) pointed a caller's check at a base workflow, so every
+# other callee's red was refused as having no base verdict: cmux#73693 at 239968de and cmux#71132 at 56710e75 on
+# 'iOS link FFI on Linux / Swift to Rust FFI on Linux', while ios-link-ffi-linux.yml's own feat-cmux-next push runs
+# failed the same job. called_push_check derives the pair from the workflows: the caller job whose check prefix NAME
+# carries, the local workflow it `uses`, and that workflow's literal `on.push.branches` holding BASE. A callee with no
+# such push (pr-pipeline.yml, size budget) gets None and keeps the other routes (peers, BASE_DISPATCH). Detector:
+# RoutedCalleeIsItsOwnBase (tests/test_base_red_excuse.py).
+def called_push_check(repo: str, base: str, file: str, name: str, github) -> tuple[str, str] | None:
+    """(callee workflow file, its check) when NAME is '<P> / J' of a job of workflow FILE checked as 'P / ...' that calls
+    a local workflow whose `on.push.branches` lists BASE literally: that workflow's base push runs check J under J.
+    None for any other job, an unread workflow, or a callee that does not run on pushes to BASE."""
+    if " / " not in name:
+        return None
+    for job_id, job in workflow_jobs(repo, base, file, github).items():
+        uses = job.get("uses") if isinstance(job, dict) else None
+        if not isinstance(uses, str) or not uses.startswith("./.github/workflows/"):
+            continue
+        try:
+            prefixes = _check_matcher(str(job_id), job, f".github/workflows/{file}")["prefixes"]
+        except Refused:
+            continue
+        prefix = next((p for p in prefixes if name.startswith(p)), None)
+        if prefix is None:
+            continue
+        callee = uses.removeprefix("./.github/workflows/").split("@", 1)[0]
+        if callee == file:
+            return None
+        try:
+            if (WORKFLOWS / callee).is_file():
+                yaml = yaml_module()
+                try:
+                    doc = yaml.safe_load((WORKFLOWS / callee).read_text())
+                except yaml.YAMLError:
+                    doc = None
+            elif github is not None and hasattr(github, "blob"):
+                doc = workflow_doc(repo, base, f".github/workflows/{callee}", github)
+            else:
+                doc = None
+        except Refused:
+            doc = None
+        triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+        spec = triggers.get("push") if isinstance(triggers, dict) else None
+        branches = spec.get("branches") if isinstance(spec, dict) else None
+        branches = [branches] if isinstance(branches, str) else branches
+        if isinstance(branches, list) and base in branches:
+            return callee, name.removeprefix(prefix)
+        return None
+    return None
+
+
 def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tuple[str, str] | None:
     """(workflow file, check name) of the base's verdict for job NAME when RUN's own workflow no longer runs it on
     BASE: the post-merge batch tier's (batch_check), else a base-push job named in BASE_CHECK_FOR, else the workflow
     that runs the same called job on pushes to
-    BASE (BASE_WORKFLOW_FOR, a pull-request-only caller of the same reusable workflow) under NAME itself; None for any
-    other job, base, repo or unread workflow path."""
+    BASE (BASE_WORKFLOW_FOR, a pull-request-only caller of the same reusable workflow) under NAME itself, else the
+    called workflow itself when it runs on pushes to BASE (called_push_check); None for any other job, base, repo or
+    unread workflow path."""
     path = run.get("path") if isinstance(run, dict) else None
     if repo != HOME_REPO or not isinstance(path, str) or not path.startswith(".github/workflows/"):
         return None
@@ -9861,7 +10072,9 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
         return renamed
     caller = next((caller for (branch, pr_file, job_id), caller in BASE_WORKFLOW_FOR.items()
                    if branch == base and pr_file == file and name.startswith(f"{job_id} / ")), None)
-    return None if caller is None else (caller, name)
+    if caller is not None:
+        return caller, name
+    return called_push_check(repo, base, file, name, github)
 
 
 def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None) -> str | None:
@@ -11329,6 +11542,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                  if name != RISK_EVIDENCE_JOB and (base_run is None or base_job.get("conclusion") != "failure") else None)
         if quota is not None:
             raise infra(name, job, f"its failed steps printed only GitHub's API rate-limit refusal {quota[:300]!r}")
+        if (missing := setup_tool_missing(view)) is not None:
+            raise infra(name, job, f"its failed setup action found no tool: {missing[:300]!r}")
         if base_run is None:
             if (old_base := retargeted_red(repo, base, sha, name, job, workflow_info, github, run_reads)) is not None:
                 audit.append(old_base)  # a red from the pull request's old base (retargeted_red)

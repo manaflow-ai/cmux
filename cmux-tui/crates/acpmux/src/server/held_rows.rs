@@ -122,7 +122,7 @@ pub(super) fn flush_sharing(
         }
         let Some((_, summary)) = &built else { continue };
         let notice = json!({"sessionId": row.session_id, "kind": row.kind, "recordKind": row.kind, "seq": row.seq, "listSeq": row.list_seq});
-        if session_patch::send_row(conn, &row.session_id, true, summary, notice) {
+        if session_patch::send_row(conn, &row.session_id, true, true, summary, notice) {
             continue;
         }
         conn.send_row(
@@ -130,7 +130,7 @@ pub(super) fn flush_sharing(
                 method::MUX_SESSION_CHANGED,
                 row_notice(&row.session_id, summary, &row.kind, &row.kind, row.seq, row.list_seq),
             ),
-            outbound::Row::None,
+            outbound::Row::Attached,
         );
     }
     shared

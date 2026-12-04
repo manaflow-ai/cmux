@@ -255,3 +255,80 @@ async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
     );
     assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
 }
+
+/// A client's swap request (`request_swap`, the app's `_acpmux/shutdown` with `swapIfReplaced`) cuts
+/// short a hold the update watch started: on a loaded Mac after Restart to Update the watch sat in
+/// its overload hold (up to LOAD_HOLD), the app's ask went unheard, and the app waited its whole
+/// 45 s `swapWithin` with no chat able to start (2026-12-01). An ask made before the hold began
+/// counts too, and a hold that ends on its own still answers.
+#[tokio::test(start_paused = true)]
+async fn a_client_swap_request_cuts_short_the_watchs_hold() {
+    let look = Duration::from_secs(5);
+
+    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+    let ask = asked.clone();
+    let began = tokio::time::Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        ask.notify_one();
+    });
+    let held = unless_asked(&asked, hold_for_calm(|| true, LOAD_HOLD, look)).await;
+    assert_eq!(held, None, "the overload hold outlived the client's ask");
+    assert_eq!(began.elapsed(), Duration::from_secs(7));
+
+    let starts = std::sync::atomic::AtomicUsize::new(1);
+    asked.notify_one();
+    assert_eq!(
+        unless_asked(&asked, hold_for_starts(&starts, START_HOLD)).await,
+        None,
+        "an ask made before the hold began went unheard"
+    );
+
+    assert_eq!(unless_asked(&asked, hold_for_calm(|| false, LOAD_HOLD, look)).await, Some(true));
+    let began = tokio::time::Instant::now();
+    assert_eq!(unless_asked(&asked, hold_for_calm(|| true, LOAD_HOLD, look)).await, Some(false));
+    assert!(began.elapsed() >= LOAD_HOLD);
+}
+
+/// A host update's lease (`cli/host_lock.rs`: its process keeps a flock on `update.lease`) holds
+/// the swap; a lease nobody holds, or none at all, does not. A lane host, 2026-12-01: each
+/// self-update pass the restart window held copied the new build in and put the old one back,
+/// and the watch swapped on both.
+#[test]
+fn a_held_update_lease_holds_the_swap_and_a_free_one_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let lease = dir.path().join("update.lease");
+    assert!(!update_lease_held(&lease), "no lease file: no update");
+    let holder = std::fs::File::create(&lease).unwrap();
+    assert!(!update_lease_held(&lease), "a lease nobody holds");
+    holder.try_lock().unwrap();
+    assert!(update_lease_held(&lease), "the update's process holds it");
+    drop(holder);
+    assert!(!update_lease_held(&lease), "its process ended");
+}
+
+/// The same build put back at the installed path is no reason to swap; another build is.
+#[test]
+fn the_same_bytes_put_back_are_the_same_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b, c) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("c"));
+    let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&a, &body).unwrap();
+    std::fs::write(&b, &body).unwrap();
+    let mut other = body.clone();
+    if let Some(last) = other.last_mut() {
+        *last ^= 1;
+    }
+    std::fs::write(&c, &other).unwrap();
+    assert!(same_bytes(&a, &b));
+    assert!(!same_bytes(&a, &c), "one byte apart");
+    assert!(!same_bytes(&a, &dir.path().join("missing")));
+    #[cfg(target_os = "linux")]
+    {
+        let exe = std::env::current_exe().unwrap();
+        let copy = dir.path().join("exe-copy");
+        std::fs::copy(&exe, &copy).unwrap();
+        assert!(same_build(&copy), "a copy of this very build");
+        assert!(!same_build(&a));
+    }
+}

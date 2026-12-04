@@ -81,7 +81,6 @@ extension MockAgentSession {
         emit(.turnStarted(turnId: turnID, at: start))
         emit(.update(.agentThoughtChunk(text: "Two dialers and the relay can be checked independently; split them across subagents.")))
         let agents: [(id: String, name: String, task: String, call: String)] = [
-            // retry-prompt-ok: demo transcript text, not a prompt
             ("sa-webrtc", "WebRTC dialer", "Check the WebRTC dialer's ICE timeout and retry path", "tu-1"),
             ("sa-wg", "WireGuard dialer", "Check the WireGuard handshake and the relay fallback", "tu-2"),
             ("sa-tests", "Test runner", "Run the link tests and collect failures", "tu-3"),
@@ -137,6 +136,11 @@ extension MockAgentSession {
     /// other sessions, a peer's named with its machine, one matched by topic, and one machine that did
     /// not answer (the Mac's `WhoElseCard.gallery.ts` claude state). Draws as the who-else card.
     func replayWhoElseCall() {
+        emit(.update(.toolCall(Self.whoElseCall())))
+    }
+
+    /// The who-else call ``replayWhoElseCall()`` replays (also the agent chat gallery's card).
+    static func whoElseCall() -> ACPToolCall {
         let minute = 60_000.0
         func file(_ path: String, _ edited: Bool) -> JSONValue {
             .object(["path": .string("cmux-next-ios/rust/cmux-mobile-link/src/\(path)"), "edited": .bool(edited)])
@@ -172,12 +176,12 @@ extension MockAgentSession {
             "unreached": .array([.object(["host": .string("cosmic-gray"), "error": .string("no answer in 5 s")])]),
             "lines": .array([]),
         ])
-        emit(.update(.toolCall(ACPToolCall(
+        return ACPToolCall(
             id: "h-who", title: "mcp__acpmux__who_else", kind: .other, status: .completed,
             content: [.content(.text("transport-switch (codex) edited frame.rs 4m ago"))],
             rawInput: .object(["files": .array([.string("cmux-next-ios/rust/cmux-mobile-link/src/frame.rs")]), "topic": .string("link framing")]),
             rawOutput: .object(["content": .array([.object(["type": .string("text"), "text": .string("…")])]), "structuredContent": answer])
-        ))))
+        )
     }
 
     private func emitSub(_ id: String, _ update: ACPSessionUpdate) {

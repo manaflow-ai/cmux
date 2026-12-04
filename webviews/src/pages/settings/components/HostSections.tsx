@@ -7,6 +7,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
 import { useRowState, useSettingsState, useStore } from "../context";
+import { LABS_AUTO_CLOUD } from "../labsGates";
 import { Switch } from "../editors/ToggleEditor";
 import type {
   BrowserProfile,
@@ -181,7 +182,21 @@ export function MachinesSection({ title, reveal = false }: { title: string; reve
   return (
     <>
       <section className={fade ? `group ${LOAD_FADE_CLASS}` : "group"} data-card="machines" ref={card}>
-        <h3 className="group-title">{title}</h3>
+        <div className="accounts-sec-head">
+          <h3 className="group-title">{title}</h3>
+          {/* One entry for every new device (add-device-DESIGN.md): Add Device opens the card; it hands
+            off to Add Machine or Add Server, and the page passes nothing, so it never approves. */}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="accounts-sec-action"
+            data-add-device=""
+            onClick={() => void store.runAction("device.add")}
+          >
+            {host.devices?.add_title ?? t("action.device.add")}
+          </Button>
+        </div>
         <div className="rows" data-row-key={MACHINE_COLORS_KEY}>
           <ListRows
             rows={host.machines}
@@ -189,18 +204,6 @@ export function MachinesSection({ title, reveal = false }: { title: string; reve
             marks
             machines={{ picks, disabled: !colors.connected || !colors.readable || colors.managed !== null, onPick }}
           />
-        </div>
-        <div className="host-footer">
-          {/* One entry for every new device (add-device-DESIGN.md): Add Device opens the card; it hands
-            off to Add Machine or Add Server, and the page passes nothing, so it never approves. */}
-          <Button
-            type="button"
-            className="button"
-            data-add-device=""
-            onClick={() => void store.runAction("device.add")}
-          >
-            {host.devices?.add_title ?? t("action.device.add")}
-          </Button>
         </div>
       </section>
       {host.devices && <DevicesSection devices={host.devices} />}
@@ -246,10 +249,8 @@ function DevicesSection({ devices }: { devices: DevicesHostState }) {
   return (
     <section className="group" data-card="devices">
       <h3 className="group-title">{devices.title}</h3>
+      {devices.help && <p className="accounts-sec-desc">{devices.help}</p>}
       <div className="rows">
-        <div className="row">
-          <div className="row-help">{devices.help}</div>
-        </div>
         {devices.rows.length === 0 ? (
           <div className="row">
             <div className="empty">{devices.empty}</div>
@@ -460,8 +461,10 @@ const AUTOCLOUD_CAPS: ReadonlyArray<readonly [string, string]> = [
  * turns it on, so this row reads it: the policy, whether it takes work now, and what it can run.
  */
 function MachineAutoCloud({ row }: { row: HostListRow }) {
+  // AutoCloud is behind its feature flag (Labs `labs.autoCloud`, default off): off, no enrollment row.
+  const lab = useRowState(LABS_AUTO_CLOUD).value === true;
   const ac = row.autocloud;
-  if (!ac) return null;
+  if (!ac || !lab) return null;
   const policy = ac.policy;
   const teams = policy?.teams ?? [];
   const parts = [teams.length === 0 ? t("settingsWindow.autoCloudOwnerOnly") : teams.join(", ")];

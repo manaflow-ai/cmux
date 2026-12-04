@@ -7,7 +7,9 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+// AutoCloud is behind the `labs.autoCloud` flag (off by default); these tests drive it.
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::stand_in().with_env(&[("CMUX_LABS_AUTOCLOUD", "1")]);
 
 // Who may call the Auto methods.
 #[path = "auto_session/access.rs"]
@@ -201,7 +203,8 @@ impl Rig {
         let clock = ManualClock::new(T0);
         let importer = Arc::new(StubImporter::default());
         let me = Holder::device(device);
-        let options = HolderOptions { clock: clock.clone(), network: None, new_chats: None };
+        let options =
+            HolderOptions { clock: clock.clone(), network: None, new_chats: None, live: None };
         let chosen: Arc<dyn SessionImporter> = match make {
             Some(make) => make(hub.clone(), cloud.clone(), root.path().join("imports")),
             None => importer.clone(),

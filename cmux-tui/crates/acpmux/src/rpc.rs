@@ -441,6 +441,9 @@ pub mod method {
     /// `cmux_host_budget::place::decide`): `{where?, targets: [{place, headroom}]}` ->
     /// `{placement, reason, why, targets}`.
     pub const MUX_PLACE_CHAT: &str = "_acpmux/place_chat";
+    /// Merge-back of a fork's work into its parent's checkout (`server/fork_merge.rs`, RFD 0168
+    /// row 7): `{op: base|pack|apply, sessionId, ...}`.
+    pub const MUX_FORK_MERGE: &str = "_acpmux/fork_merge";
     /// Reconnect one of a Claude Code chat's MCP servers (`hub/tools.rs`):
     /// `{sessionId, server}`.
     pub const MUX_MCP_RECONNECT: &str = "_acpmux/mcp/reconnect";
@@ -1285,6 +1288,12 @@ pub mod method {
     /// account signing out, leaves its sign-in join and enrolls the next person, with its retry.
     /// Local socket only.
     pub const MUX_MACHINE_SIGNED_IN: &str = "_acpmux/machine_signed_in";
+    /// A join `acpmux host join` wrote while this daemon ran, taken live
+    /// (`server/machine_enroll.rs`, `acpmux host join --apply`): `{}` -> `{applied, relay, carrier}`.
+    /// The relay and hub carrier start from config.json's join with no restart, so an agent or a
+    /// link this daemon holds (a person's chat starting on a just-claimed Cloud machine) keeps
+    /// running. Local socket only.
+    pub const MUX_MACHINE_JOIN_APPLY: &str = "_acpmux/machine_join_apply";
     /// A browser on the web listener presents its own enrolled device credential
     /// (`server/web_device.rs`): `{credential, nonce?, signature?}` -> `{auth: "webDevice"}`. Once per connection;
     /// the connection's hub reads and prompts then go with that credential only. Web only.

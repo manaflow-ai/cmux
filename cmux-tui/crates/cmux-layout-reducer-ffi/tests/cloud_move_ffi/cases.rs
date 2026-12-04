@@ -802,3 +802,27 @@ fn transfer_and_hand_off_rules_answer_in_rust() {
     );
     assert_eq!(call(c"cloud_move_transfer_folder", &json!({"path": "x"})).0, ERR_INVALID);
 }
+
+#[test]
+fn the_bridging_steps_of_a_moved_chat_answer_over_the_channel() {
+    let names = json!({"device": "Leo's MacBook Pro", "machine": "Cloud"});
+    let before = ok(c"cloud_move_bridge", json!({"names": names}));
+    assert_eq!(
+        (before["phase"].as_str(), before["active"].as_bool()),
+        (Some("unknown"), Some(false))
+    );
+    let line = json!({"chat": "c1", "unknown": [], "status": {
+        "state": "syncing",
+        "working_set": {"files": 12, "bytes": 1200, "held_files": 3, "held_bytes": 300},
+        "full": {"files": 900, "bytes": 90000, "held_files": 30, "held_bytes": 3000, "paused": "away"},
+    }});
+    let waiting = ok(c"cloud_move_bridge", json!({"line": line.to_string(), "names": names}));
+    assert_eq!(waiting["phase"], "waiting");
+    assert_eq!(waiting["waitingFor"], "Leo's MacBook Pro");
+    assert_eq!(
+        (waiting["filesDone"].as_u64(), waiting["filesTotal"].as_u64()),
+        (Some(3), Some(12))
+    );
+    assert_eq!(waiting["steps"][1]["step"], "workingSet");
+    assert_eq!(waiting["steps"][1]["progress"], "waiting");
+}

@@ -16,6 +16,7 @@ import { editRun, variableValue, type EnvironmentDraft } from "./cloudEnvironmen
 import { parseDotenv, pasteVariables } from "./dotenv";
 import { GroupHeader } from "./GroupHeader";
 import { SettingsErrorRow } from "./SettingsErrorRow";
+import { EmptyCallout } from "./EmptyCallout";
 
 const FAILURE = {
   refresh: "settingsPage.cloudEnvironments.loadFailed",
@@ -85,13 +86,17 @@ export function CloudEnvironmentsCard() {
       <div className="rows models-rows">
         {loading && <output className="row row-help">{t("settingsPage.cloudEnvironments.loading")}</output>}
         {unsupported && (
-          <div className="row" data-environments-unsupported="">
-            <span className="row-help">{t("settingsPage.cloudEnvironments.unsupported")}</span>
+          <div className="row row-callout" data-environments-unsupported="">
+            <EmptyCallout icon="cloud" body={t("settingsPage.cloudEnvironments.unsupported")} />
           </div>
         )}
         {state && !available && !unsupported && !failure && (
-          <div className="row" data-environments-unavailable="">
-            <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
+          <div className="row row-callout" data-environments-unavailable="">
+            <EmptyCallout
+              icon="cloud"
+              body={t("settingsPage.cloudEnvironments.unavailable")}
+              hint="Prebuild repositories and scripts so new Cloud machines start ready."
+            />
           </div>
         )}
         {failure && (
@@ -101,8 +106,8 @@ export function CloudEnvironmentsCard() {
           />
         )}
         {available && !failure && state.environments.length === 0 && !adding && (
-          <div className="row" data-environments-empty="">
-            <span className="row-help">{t("settingsPage.cloudEnvironments.empty")}</span>
+          <div className="row row-callout" data-environments-empty="">
+            <EmptyCallout icon="cloud" body={t("settingsPage.cloudEnvironments.empty")} />
           </div>
         )}
         {available && state.environments.map((row) => <EnvironmentRow key={row.id} row={row} busy={busy} run={run} />)}
@@ -222,7 +227,7 @@ export function EnvironmentForm({
     { value: "secret", label: t("settingsPage.cloudEnvironments.variableSecret") },
   ];
   return (
-    <div className="host-form environment-form" data-environments-form={row?.id ?? "new"}>
+    <div className="host-form environment-form" data-environments-form={row?.id ?? "new"} data-cmux-sensitive="">
       <label className="host-field">
         <span className="row-help">{t("settingsPage.cloudEnvironments.name")}</span>
         <Input

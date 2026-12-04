@@ -36,17 +36,10 @@ extension WorkspaceTabsSource {
             CmuxMobileTheme.standard.haptics.error()
             return
         }
-        let macName = macName
-        native.open(tab: tab.id, macID: workspace?.macID, at: url) { [weak self] handedOver in
-            if handedOver { self?.show("Opened on this iPhone, signed in as on \(macName).") }
-        }
+        native.open(tab: tab.id, macID: workspace?.macID, at: url)
         // The person's tap shows in this turn: the tab's toolbar reads the phone's page now.
         refreshTab(tab.id)
-        if native.macHandsSiteData(workspace?.macID) {
-            show("Opened on this iPhone.")
-        } else {
-            show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
-        }
+        show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
     }
 
     /// Mirror from the Mac again. When the person browsed on the iPhone, the Mac's

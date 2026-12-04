@@ -1,0 +1,194 @@
+import { useContext, useEffect, useState } from "react";
+import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
+import { useCloudPlan, useCloudTeams } from "../cloudMachines";
+import { openCloudEnvironment } from "../cloudEnvironment";
+import { environmentForStart } from "../cloudEnvironmentChoice";
+import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
+import { LockIcon } from "../GitHubIcons";
+import { useT } from "../i18n";
+import { Icon } from "../icons/Icon";
+import { postNative } from "../native";
+import { OnNewTab } from "../newTabComposer";
+import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { MachineSizeSection } from "./MachineSizeSection";
+import { McpSection } from "./McpSection";
+import { setMcpSettingsOpener } from "./mcpSettingsOpener";
+import { SnapshotSection } from "./SnapshotSection";
+import { TeamSection } from "./TeamSection";
+import type { CloudOptionsPick, CloudOptionsState } from "./types";
+import "./cloudOptionsLock.css";
+
+type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+
+function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; value?: string }) {
+  return (
+    <>
+      <span className="acpmux-cloud-options-icon" aria-hidden="true">
+        <Icon name={icon} size={14} row fit />
+      </span>
+      <span className="acpmux-cloud-options-row-label">{label}</span>
+      {value && <span className="acpmux-cloud-options-row-value">{value}</span>}
+    </>
+  );
+}
+
+/// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
+/// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size, snapshot,
+/// environment variables, and MCP servers (`cloud.startChat`). Shows a compact summary beside the icon only when
+/// an option is overridden ("Acme · M").
+export function CloudOptionsMenu({
+  value,
+  onChange,
+  disabled = false,
+  call = postNative,
+}: CloudOptionsPick & { disabled?: boolean; cwd?: string; call?: Call }) {
+  const t = useT();
+  const newTab = useContext(OnNewTab);
+  const [open, setOpen] = useState(false);
+  const teams = useCloudTeams();
+  const plan = useCloudPlan();
+  const [snapshots, setSnapshots] = useState<CloudSnapshotRow[]>([]);
+  const label = t("cloudOptions.label");
+  const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
+  const pickedFace = cloudOptionsFace(value, teams, snapshotName);
+  const face = pickedFace ?? label;
+  // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the trigger shows a lock,
+  // snapshot/env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
+  // so someone with a paid team can switch to it directly.
+  const locked = cloudPlanHoldsSend(plan);
+  const entryPlan = CLOUD_PLAN_IDS[0];
+  const handleChange = (patch: Partial<CloudOptionsState>) => {
+    onChange(patch);
+    if (isCloudSize(patch.size)) void call("cloud.spare.warm", { size: patch.size }).catch(() => undefined);
+  };
+  const section = { value, onChange: handleChange, disabled: disabled || locked };
+  const currentTeam =
+    (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
+    teams.find((team) => team.active)?.name;
+  const sizeValue = isCloudSize(value.size) ? cloudSizeCompact(value.size) : t("cloudOptions.sizeDefault");
+
+  const openSettings = (path: string) => {
+    setOpen(false);
+    const link = document.createElement("a");
+    link.href = `cmux://settings/${path}`;
+    link.click();
+  };
+
+  // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
+  useEffect(() => {
+    setMcpSettingsOpener(() => {
+      setOpen(false);
+      const link = document.createElement("a");
+      link.href = "cmux://settings/connections";
+      link.click();
+    });
+    return () => setMcpSettingsOpener(undefined);
+  }, []);
+
+  const upgrade = (planId: CloudPlanId) => {
+    setOpen(false);
+    void call("cloud.plan.subscribe", { plan: planId }).catch(() => undefined);
+  };
+
+  return (
+    <span
+      className="acpmux-picker acpmux-cloud-options"
+      data-fit-title={face}
+      data-fit-title-unit="cloudOptions"
+      data-plan-locked={locked || undefined}
+    >
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuButton
+          className="acpmux-picker-button acpmux-cloud-options-trigger"
+          label={label}
+          aria-haspopup="menu"
+          data-menu="cloudOptions"
+        >
+          {locked && (
+            <span className="acpmux-cloud-options-lock" data-plan-lock={entryPlan}>
+              <LockIcon />
+            </span>
+          )}
+          <span className="acpmux-cloud-options-icon" aria-hidden="true">
+            <Icon name="site.info" size={14} row />
+          </span>
+          {pickedFace && <span className="acpmux-options-text">{pickedFace}</span>}
+        </MenuButton>
+        <MenuPopup
+          side={newTab ? "bottom" : "top"}
+          align="start"
+          label={label}
+          className="acpmux-access-menu acpmux-cloud-options-menu"
+        >
+          {locked && (
+            <>
+              <MenuItem data-value="cloudOptions.subscribe" disabled={disabled} onSelect={() => upgrade(entryPlan)}>
+                {t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[entryPlan].name })}
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          )}
+          {teams.length > 1 && (
+            <>
+              <Submenu
+                className="acpmux-cloud-options-sub"
+                popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
+                label={<SubmenuRowLabel icon="team" label={t("cloudOptions.team")} value={currentTeam} />}
+              >
+                <TeamSection value={value} onChange={onChange} disabled={disabled} teams={teams} />
+              </Submenu>
+              <MenuSeparator />
+            </>
+          )}
+          <Submenu
+            className="acpmux-cloud-options-sub"
+            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
+            label={<SubmenuRowLabel icon="database" label={t("cloudOptions.size")} value={sizeValue} />}
+          >
+            <MachineSizeSection
+              value={value}
+              onChange={handleChange}
+              disabled={disabled}
+              plan={plan}
+              onUpgrade={upgrade}
+            />
+          </Submenu>
+          <MenuSeparator />
+          <Submenu
+            className="acpmux-cloud-options-sub"
+            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
+            label={<SubmenuRowLabel icon="terminal" label={t("cloudOptions.snapshot")} value={snapshotName} />}
+          >
+            <SnapshotSection
+              {...section}
+              team={value.team}
+              load={(team) => call("cloud.snapshot.list", team ? { team } : {})}
+              onLoaded={setSnapshots}
+              onOpenSetup={() => {
+                setOpen(false);
+                const envId = environmentForStart(value.environment);
+                openCloudEnvironment({ ...(envId ? { environmentId: envId } : {}), section: "script" });
+              }}
+              onOpenSettings={() => openSettings("cloud")}
+            />
+          </Submenu>
+          <MenuItem
+            className="acpmux-cloud-options-sub"
+            data-value="cloudOptions.env"
+            disabled={section.disabled}
+            onSelect={() => openSettings("cloud/cloudEnvironments")}
+          >
+            <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
+          </MenuItem>
+          <Submenu
+            className="acpmux-cloud-options-sub"
+            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
+            label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
+          >
+            <McpSection {...section} bare />
+          </Submenu>
+        </MenuPopup>
+      </Menu>
+    </span>
+  );
+}

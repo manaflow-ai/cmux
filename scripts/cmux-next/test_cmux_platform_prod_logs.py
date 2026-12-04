@@ -932,6 +932,16 @@ class ProjectionTests(unittest.TestCase):
         self.assertIn("machines.spare.claim", logs.PLATFORM_MSGS)
         self.assertTrue(all(isinstance(m, str) and "${" not in m and m == m.strip() for m in logs.PLATFORM_MSGS))
 
+    def test_a_declined_cloud_adoption_keeps_its_outcome_code_and_why(self):
+        """Prod exec conformance 2026-12-01 (run 46594030523): every fork of a cloud-api-made VM answered 404 while
+        cmux-platform#2621's adopt-on-miss declined, and the reader dropped the `machines.cloud.adopt` line that says
+        why (cmux-platform#3082, #3095)."""
+        row = logs.line(event({"msg": "machines.cloud.adopt", "team": TEAM, "machine": VM, "outcome": "not_found",
+                               "code": "cloud.machine.not_found", "why": "creator_differs", "detail": "free text"}))
+        self.assertEqual(row["log"], {"msg": "machines.cloud.adopt", "team": logs.base.tag(TEAM),
+                                      "machine": logs.base.tag(VM), "outcome": "not_found",
+                                      "code": "cloud.machine.not_found", "why": "creator_differs"})
+
 
 class NeverBoundTests(unittest.TestCase):
     """Prod journey 45767907054 (2026-11-26 06:42Z): a cold create's VM was made and its bind token minted, then it sat

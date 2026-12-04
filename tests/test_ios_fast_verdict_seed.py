@@ -6,7 +6,10 @@ pull requests only restore; the seed saves only on the feat-cmux-next push."""
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,11 +43,20 @@ class IosFastVerdictSeed(unittest.TestCase):
 
     def test_runs_on_the_base_push_and_saves_only_there(self):
         on = self.seed.get("on") or self.seed.get(True)
-        self.assertEqual(on["push"]["branches"], ["feat-cmux-next"])
-        self.assertNotIn("pull_request", on)
+        self.assertEqual(set(on), {"workflow_call", "workflow_dispatch"})
+        publisher = load(WORKFLOWS / "ios-link-ffi-cache-seed.yml")
+        self.assertEqual((publisher.get("on") or publisher.get(True))["push"]["branches"], ["feat-cmux-next"])
+        caller = publisher["jobs"]["derived-data"]
+        self.assertEqual(caller["uses"], f"./.github/workflows/{SEED.name}")
+        self.assertEqual(caller["needs"], ["key", "r2"])
+        self.assertIn("!cancelled()", caller["if"])
+        self.assertIn("github.event_name == 'push'", caller["if"])
+        self.assertIn("refs/heads/feat-cmux-next", caller["if"])
         job = self.seed["jobs"]["seed"]
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
-        self.assertIn("'blacksmith-6vcpu-macos-26'", job["runs-on"])  # the pool the verdict overflows to
+        # The pool the verdict overflows to: #68244 retired the blacksmith-6vcpu-macos-26 label, and the seed reads the
+        # macos_26 pool from vars.RUNNER_POOLS (#64547) like every hosted macOS 26 job.
+        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", job["runs-on"])
         save = by_name(self.seed_steps, "Save the seed")
         self.assertIn("refs/heads/feat-cmux-next", save["if"])
         self.assertEqual(save["with"]["backend"], "r2")
@@ -84,6 +96,38 @@ class IosFastVerdictSeed(unittest.TestCase):
         for run in (by_name(self.seed_steps, "Mark the restored CmuxMobileLinkFFI.xcframework as this job's copy")["run"],
                     by_name(self.fast, "Replay the seed's input times")["run"]):
             self.assertIn("touch -h -t 202601010000", run)
+
+    def test_the_due_job_checks_the_exact_ffi_before_a_mac_is_held(self):
+        due = self.seed["jobs"]["due"]
+        check = by_name(due["steps"], "Check for this commit's CmuxMobileLinkFFI.xcframework in R2")
+        self.assertIn("steps.due.outputs.due == 'true'", check["if"])
+        self.assertIn("steps.ffi.outputs.ready == 'true'", due["outputs"]["due"])
+        self.assertEqual(self.seed["jobs"]["seed"]["if"], "${{ needs.due.outputs.due == 'true' }}")
+        self.assertIn("scripts/ci/ios_link_ffi_key.py", due["steps"][0]["with"]["sparse-checkout"])
+        self.assertEqual(check["env"]["FFI_WAIT_MINUTES"],
+                         "${{ github.event_name == 'workflow_dispatch' && (vars.IOS_FAST_SEED_FFI_WAIT_MINUTES || '25') || '0' }}")
+        key_step = by_name(self.seed_steps, "Key")
+        self.assertIn('fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}', key_step["run"])
+        r2 = by_name(self.seed_steps, "Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2")
+        self.assertEqual(r2["env"]["CI_CACHE_R2_NAMESPACE"], "any")
+
+    def test_push_ffi_check_can_hit_either_archive_and_never_sleeps(self):
+        steps = self.seed["jobs"]["due"]["steps"]
+        check = by_name(steps, "Check for this commit's CmuxMobileLinkFFI.xcframework in R2")["run"]
+        stubs = """\
+python3() { [[ "$1" == scripts/ci/ios_link_ffi_key.py && -n "$INPUTS" ]] && echo "$INPUTS"; }
+curl() { [[ "${!#}" == "https://cache.example/v1/any/objects/cmux-next-ios-link-ffi-xcf-fleet-v1-${INPUTS}.${HIT}" ]]; }
+sleep() { exit 81; }
+"""
+        for inputs, hit, expected in (("fixture", "tar.zst", "ready=true\n"), ("fixture", "tar.gz", "ready=true\n"),
+                                      ("fixture", "miss", ""), ("", "tar.zst", "")):
+            with self.subTest(inputs=inputs, hit=hit), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "output"
+                out.touch()
+                env = {**os.environ, "INPUTS": inputs, "HIT": hit, "GITHUB_OUTPUT": str(out),
+                       "FFI_WAIT_MINUTES": "0", "CI_CACHE_R2_PUBLIC_URL": "https://cache.example"}
+                subprocess.run(["bash", "-c", stubs + check], env=env, check=True, capture_output=True)
+                self.assertEqual(out.read_text(), expected)
 
     def test_the_reader_is_hosted_only_and_ordered(self):
         names = [s.get("name") for s in self.fast]

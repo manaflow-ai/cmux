@@ -954,14 +954,14 @@ impl Hub {
             cwd,
             // A fork sees what its parent saw, but never its own folder twice.
             additional_directories: fork_dirs,
-            // A fork is the person's new chat: its parent's stop condition (a Chief's goal) stays
-            // with the parent.
+            // A fork is the person's new chat: its parent's stop condition (a Chief's goal) and
+            // whether an agent opened it for the person stay with the parent.
             stop_condition: None,
             stop_condition_sent: false,
             // A fork of a read-only chat stays read-only (`restricted.rs`).
             restricted: parent_meta.restricted,
-            // A fork is a new chat. Its parent transcript is authorized through parent_id; it
-            // must not inherit the parent's historical native session ids as its own.
+            opened_for_person: false,
+            // A new chat: never its parent's native session ids (parent_id reaches its history).
             previous_agent_session_ids: Vec::new(),
             retired_agent_session_ids: Vec::new(),
             // The id was produced by this fork's actual harness, not by the parent's creation
@@ -1409,7 +1409,7 @@ impl Hub {
                 let msg = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": update}});
                 self.append_quiet(&new, dir, "tool_call_update", msg);
             }
-            let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "forked", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": running_turn_seq});
+            let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "forked", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": running_turn_seq, "harness": parent_meta.harness});
             self.append_quiet(&new, "mux", "turn_result", result);
         }
         // The copied turn results are the parent's attempts, not the fork's: it starts unstuck,

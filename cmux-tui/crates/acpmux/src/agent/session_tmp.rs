@@ -9,7 +9,21 @@
 //! (`config::socket_path`, `agent_host::socket_path`), then one folder per
 //! daemon, named by a short hash of its acpmux home, then the session. The
 //! path stays short (about 64 bytes with a UUIDv7 id) because tools make
-//! sockets under `TMPDIR` and macOS allows 104 bytes for one. Several daemons
+//! sockets under `TMPDIR` and macOS allows 104 bytes for one.
+//!
+//! `ACPMUX_SESSION_TMP_BASE` (an absolute path, [`BASE_ENV`]) moves the
+//! per-user directory of the session folders, and only of them, to a volume
+//! with room: `<ACPMUX_SESSION_TMP_BASE>/t/<daemon>/<session id>`, the value
+//! used as is (no uid appended), made 0700 like `/tmp/acpmux-<uid>` and
+//! refused the same way when it is not private to the user. The daemon's
+//! sockets stay in `/tmp/acpmux-<uid>`. Keep the base short: a base of N
+//! bytes gives session folders of about N + 48 bytes, and a tool's socket
+//! below one must fit 108 bytes on Linux, 104 on macOS
+//! (`/home/cmux/.cache/acpmux-tmp`, 28 bytes, leaves about 30). A lane host,
+//! 2026-12-01: `/` (96G, `/tmp` on it) hit 100% with 14G of test scratch in
+//! one daemon's root while `/home` (3.3T) was nearly empty, and every
+//! session's commands failed with "Disk full". Unset, empty or relative: the
+//! default. Several daemons
 //! of one user (the person's, a Chief home's `<home>/acpmux`) share the
 //! per-user directory; each one sweeps only its own folder. A daemon's root
 //! names its acpmux home (`.home`); a daemon whose home hashes to a root that
@@ -60,16 +74,33 @@ pub(crate) fn with_base<T>(base: &Path, f: impl FnOnce() -> T) -> T {
 #[cfg(all(debug_assertions, not(test)))]
 const TEST_BASE_ENV: &str = "ACPMUX_TEST_SESSION_TMP_BASE";
 
-/// `/tmp/acpmux-<uid>`, the private per-user directory.
+/// The env that moves the session folders' per-user directory off `/tmp`
+/// (module doc): an absolute path, used as the per-user directory itself.
+#[cfg_attr(test, allow(dead_code, reason = "read by the release and debug builds' per_user_base"))]
+pub(crate) const BASE_ENV: &str = "ACPMUX_SESSION_TMP_BASE";
+
+/// `/tmp/acpmux-<uid>`, the default per-user directory.
+fn default_base() -> PathBuf {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/tmp/acpmux-{uid}"))
+}
+
+/// The per-user directory `value` ([`BASE_ENV`]) names: itself when it is a
+/// non-empty absolute path, else `default`.
+fn base_from(value: Option<OsString>, default: PathBuf) -> PathBuf {
+    value.map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(default)
+}
+
+/// The private per-user directory: [`BASE_ENV`] when it names an absolute
+/// path, else `/tmp/acpmux-<uid>`.
 #[cfg(not(test))]
 pub(crate) fn per_user_base() -> PathBuf {
     #[cfg(debug_assertions)]
     if let Some(base) = std::env::var_os(TEST_BASE_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(base);
     }
-    // SAFETY: getuid has no preconditions.
-    let uid = unsafe { libc::getuid() };
-    PathBuf::from(format!("/tmp/acpmux-{uid}"))
+    base_from(std::env::var_os(BASE_ENV), default_base())
 }
 
 /// Unit tests: the test's own folder ([`with_base`]), else one folder shared
@@ -89,8 +120,11 @@ pub(crate) fn per_user_base() -> PathBuf {
 /// `mktemp -d` folder) is that agent's scratch. So a session whose folder is in here and gone
 /// never runs again (Leo's cosmic-gray, 2026-11-23: relayed messages to a probe chat whose
 /// folder an agent's scratch cleanup removed were tried again every minute, forever).
+///
+/// With [`BASE_ENV`] set, a folder in the default `/tmp/acpmux-<uid>/t` (made before the base
+/// moved) is in here too: nothing makes a folder there again either.
 pub(crate) fn holds(path: &Path) -> bool {
-    holds_in(&per_user_base(), path)
+    holds_in(&per_user_base(), path) || (cfg!(not(test)) && holds_in(&default_base(), path))
 }
 
 fn holds_in(base: &Path, path: &Path) -> bool {
@@ -639,6 +673,48 @@ mod tests {
         let dir = daemon_root(Path::new("/tmp/acpmux-4294967294"), Path::new("/x")).join(A);
         assert!(dir.as_os_str().len() <= 72, "{}", dir.display());
         assert!(dir.join("tmux-12345/default.sock").as_os_str().len() < 104);
+    }
+
+    #[test]
+    fn the_base_env_moves_the_per_user_directory_only_when_absolute() {
+        let default = PathBuf::from("/tmp/acpmux-1001");
+        let base = |v: Option<&str>| base_from(v.map(OsString::from), default.clone());
+        assert_eq!(
+            base(Some("/home/cmux/.cache/acpmux-tmp")),
+            Path::new("/home/cmux/.cache/acpmux-tmp")
+        );
+        for unset in [None, Some(""), Some("relative/tmp"), Some("./x")] {
+            assert_eq!(base(unset), default, "{unset:?}");
+        }
+        // The session folder under a short base still fits a tool's socket on Linux and macOS.
+        let dir = daemon_root(Path::new("/home/cmux/.cache/acpmux-tmp"), Path::new("/x")).join(A);
+        assert!(dir.join("tmux-12345/default.sock").as_os_str().len() < 104, "{}", dir.display());
+    }
+
+    #[test]
+    fn a_moved_base_is_made_private_and_swept_and_freed_like_the_default() {
+        let s = Scratch::new("moved");
+        // Parents that do not exist yet (`~/.cache` on a fresh host) are made too.
+        let base = s.0.join("home/.cache/acpmux-tmp");
+        let (mine, gone) = (s.0.join("mine"), s.0.join("gone"));
+        std::fs::create_dir(&mine).unwrap();
+        std::fs::create_dir(&gone).unwrap();
+        let a = make(&base, &mine, A).unwrap();
+        let b = make(&base, &mine, B).unwrap();
+        let orphan = make(&base, &gone, A).unwrap();
+        assert_eq!(a, base.join("t").join(daemon_root(&base, &mine).file_name().unwrap()).join(A));
+        for dir in [&base, &base.join("t"), &daemon_root(&base, &mine), &a] {
+            assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        assert!(holds_in(&base, &a.join("probe")));
+        assert!(!holds_in(&base, &base.join("acpmux.sock")));
+        std::fs::remove_dir(&gone).unwrap();
+        let listed = stale(&base, &mine, None, &|id| id == A, &|_| false);
+        assert_eq!(listed, vec![b.clone(), daemon_root(&base, &gone)]);
+        remove_all(&listed);
+        assert!(!b.exists() && !orphan.exists() && a.is_dir());
+        assert!(matches!(free_closed(&base, &mine, A, &[]), Freed::Aside(_)));
+        assert!(!a.exists());
     }
 
     #[test]

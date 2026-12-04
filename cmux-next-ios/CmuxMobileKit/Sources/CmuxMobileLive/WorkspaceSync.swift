@@ -3,7 +3,6 @@ import CmuxMobileTransport
 import Foundation
 import Observation
 import OSLog
-import Synchronization
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "daemon")
 
@@ -18,13 +17,6 @@ public final class WorkspaceSync {
         didSet { tabsBySurface = nil }
     }
     public private(set) var identity: String?
-    /// What the phone shows of this Mac (the tree, its activity times, its
-    /// order and pins) is the last link's: unbound, or bound again and its
-    /// first answer not in yet. Kept on screen meanwhile, never cleared, and
-    /// replaced by the new link's values as they arrive (Leo, 2026-11-22:
-    /// "shit shouldnt somehow instantly dissipate after i navigate away for
-    /// like one second").
-    public private(set) var isStale = false
     public private(set) var lastError: String? {
         didSet { if lastError != oldValue { onErrorChanged?() } }
     }
@@ -33,8 +25,10 @@ public final class WorkspaceSync {
     /// The bound `daemon` channel was lost under this sync, not unbound by it: it closed (the
     /// Mac's daemon dropped a connection its link could not drain in time) or its setup got no
     /// answer. The sync is unbound by then (`daemon` nil); only a new channel brings the list
-    /// back, so the coordinator binds one on the same link.
-    @ObservationIgnored var onChannelLost: (@MainActor () -> Void)?
+    /// back, so the coordinator binds one on the same link. `owner` is what the lost line was bound
+    /// with (`bind(_:macID:cached:owner:)`: the coordinator's link), so a loss is credited to the
+    /// link its channel was on, not to whichever link serves the Mac when it is said.
+    @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
@@ -67,6 +61,11 @@ public final class WorkspaceSync {
     /// coverage starts before the arrangement requests, not before the list.
     @ObservationIgnored private var arrangementSequence: UInt64 = 0
     @ObservationIgnored private var pendingChanged = false
+    /// Where a line's task resumes after an await a redial can cross: a drain's `subscribe`
+    /// answered (the Mac's event stream overflowed), or a list that waited for the drain before it
+    /// (`startRefresh`). Tests bind another line there, as a redial queued on the main actor would.
+    enum Resumed { case resubscribed, listWaited }
+    @ObservationIgnored var onResumed: (@MainActor (Resumed) async -> Void)?
     /// Live updates waiting for the next display frame (`publish`).
     private struct PendingPublication {
         var tree: DaemonTree
@@ -83,39 +82,27 @@ public final class WorkspaceSync {
     /// its own next frame (the chats' asks, `MacSession`), for the line to hand on.
     @ObservationIgnored var onLineGoing: (@MainActor () -> Void)?
     /// The last writes of the lines that went, to the projections they left, still running: a
-    /// drain's, a list's or a catch-up's projection call in flight as its line went (cancelled, but
-    /// the call lands), and the mapping of the chats' asks the line handed on (`handOnAsks`). A
-    /// line that takes such a projection back (`bind`, a list answered `unchanged`) waits for them
-    /// first, then reads what the projection holds.
+    /// drain's or a list's projection call in flight as its line went (cancelled, but the call
+    /// lands), and the mapping of the chats' asks the line handed on (`handOnAsks`). Tests wait
+    /// for them (`waitForUpdates`).
     @ObservationIgnored private var lineWork: Task<Void, Never>?
-    /// Where a handed-on write is (`handOnAsks`): checked and about to go to the projection actor,
-    /// or landed with its rows not yet out. Tests hold the line that went at either step, as the
-    /// actor hop or a main actor busy with a queued bind would.
-    enum HandOnStep { case checked, written }
-    @ObservationIgnored var onHandOn: (@MainActor (HandOnStep) async -> Void)?
-    /// Where a catch-up is: its line named, about to read where it starts (`catchUpStart`); its
-    /// turn come after the drain before it (`applyCatchUp`); or its projection call landed, about
-    /// to touch the rows. Tests bind a newer line at each step, as a redial does while the main
-    /// actor or the projection actor is busy.
-    enum CatchUpStep: Sendable { case named, waited, landed }
-    @ObservationIgnored var onCatchUp: (@MainActor (CatchUpStep) async -> Void)?
-    /// Where a list's tree is read back for `noteHeld`: a hop to the projection actor between the
-    /// list and its rows, in the setup's list or a `refresh()`. Tests bind another line there, as a
-    /// redial queued on the main actor would.
-    enum HeldRead { case setup, refresh }
-    @ObservationIgnored var onReadingHeld: (@MainActor (HeldRead) async -> Void)?
-    /// Runs as a bind's held path is about to wait for the lines that went (tests).
-    @ObservationIgnored var onTakingBack: (@MainActor () -> Void)?
     /// The line is setting up: its setup batch is out and its first list not yet shown (tests).
     var isSettingUp: Bool { initializing }
     /// The chats' open asks and titles as the rows map them (`setPending`; tests).
     var chatAsks: (pending: [String: Bool], titles: [String: String]) { (agents.pending, agents.chatTitles) }
-    @ObservationIgnored private var initializing = false
+    /// Observed: `isBound` reads it, and the edit rights on `isBound` (`LiveWorkspaceCreationBackend.canCreate`)
+    /// must redraw the pages that read them when a setup answers. Ignored, a page that read only
+    /// the rights (panes, screens, tab groups, tab order) stayed read-only after each redial until
+    /// something else it read changed (review M1 of #66704).
+    private var initializing = false
     @ObservationIgnored private var dirty = false
     /// The daemon takes `known` on `list-workspaces` (`list-workspaces-known-v1` in its
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
     @ObservationIgnored private var listsKnown = false
+    /// The daemon pages `list-workspaces` (`list-workspaces-page-v1`): the whole tree is then read
+    /// as pages (``wholeList(params:pages:request:)``), never as one reply.
+    @ObservationIgnored private var listsPages = false
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -141,8 +128,6 @@ public final class WorkspaceSync {
     @ObservationIgnored public private(set) var connectionSerial = 0
     @ObservationIgnored private let deviceID: String
     @ObservationIgnored private let deviceName: String
-    /// Which Macs take the first window (`ListFirstWindow`); tests use their own suite.
-    @ObservationIgnored var firstWindowDefaults: UserDefaults = .standard
 
     public init(deviceID: String, deviceName: String) {
         self.deviceID = deviceID
@@ -157,39 +142,48 @@ public final class WorkspaceSync {
     /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
     public var isBound: Bool { client != nil && !initializing }
 
-    /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
+    /// Binds a fresh `daemon` channel for `macID`. `cached` is
     /// what the list shows for the Mac before this answer (the launch
     /// snapshot): the first live list keeps those rows' known activity times,
     /// so it reconciles with them instead of resorting every row to "no
-    /// activity seen yet".
-    public func bind(_ channel: (any LinkChannel)?, macID: String, cached: [Workspace] = []) async {
+    /// activity seen yet". `owner` is the link the channel came on (see the
+    /// `Prepared` overload).
+    public func bind(_ channel: any LinkChannel, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
+        await bind(line: (channel, owner), macID: macID, cached: cached)
+    }
+
+    /// Unbinds the list: its channel closes, its rows stay, and no loss is said
+    /// (`onChannelLost` is for a channel lost under the sync, not one it let go).
+    public func unbind() async {
+        await bind(line: nil, macID: "", cached: [])
+    }
+
+    /// A channel and the link it came on, or none (unbind).
+    private func bind(line: (channel: any LinkChannel, owner: any MacLink)?, macID: String, cached: [Workspace]) async {
         stopUpdates()
         let oldClient = client
         client = nil
         let serial = connectionSerial
-        // The activity times stay with the rows they date until the next
-        // link's list replaces them: only the title repeats are per link.
+        activity = [:]
         titles = [:]
-        if tree != nil { isStale = true }
-        if channel == nil {
+        if line == nil {
             lastError = nil
             identity = nil
         }
         if let oldClient { await oldClient.close() }
-        guard let channel else { return }
+        guard let line else { return }
+        let channel = line.channel
         guard connectionSerial == serial, !Task.isCancelled else {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName,
-                                          firstWindow: ListFirstWindow.honors(macID, defaults: firstWindowDefaults),
-                                          macID: macID)
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName)
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
             return
         }
-        await bind(prepared, macID: macID, cached: cached)
+        await bind(prepared, macID: macID, cached: cached, owner: line.owner)
     }
 
     /// A `daemon` channel whose client is reading and whose setup batch is on
@@ -198,55 +192,18 @@ public final class WorkspaceSync {
     public struct Prepared: Sendable {
         let client: DaemonClient
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
-        /// The setup list carried `known` (`setupSendsKnown`).
-        var sentKnown = false
-        /// The setup list asked for the first window (`ListFirstWindow`).
-        var sentFirstWindow = false
-        /// The setup list sent the revision of the tree this process held for the Mac (`heldKnown`).
-        var sentHeld: WorkspaceProjection.KnownTree?
     }
-
-    /// The revision of the last whole tree each Mac's list gave this process, so the setup batch
-    /// of the next link to that Mac (a redial: a foreground return, a network change) can send it
-    /// as `known`. Written before `identify` answers, like `setupSendsKnown`.
-    nonisolated static let heldKnown = Mutex<[String: WorkspaceProjection.KnownTree]>([:])
-
-    /// Records what `projection` now holds for `macID` (nil: a list with no revision).
-    nonisolated static func noteHeld(_ known: WorkspaceProjection.KnownTree?, macID: String) {
-        heldKnown.withLock { $0[macID] = known }
-    }
-
-    /// Whether the last daemon this process identified takes `known` on `list-workspaces`.
-    /// The setup batch is written before `identify` answers, so its list carries `known` (`{}`:
-    /// the reply then has the tree's revision, and `refresh()`'s check after it costs the
-    /// daemon's `unchanged` line, not the whole tree again) only on this word from the last
-    /// connection. A Mac that refuses it gets its list again without it (`bind`).
-    nonisolated static let setupSendsKnown = Mutex(false)
 
     /// Starts `channel`'s client and sends the whole setup in one write (one
-    /// round trip, not eight): declare the client, identify, subscribe, list
-    /// agents, list workspaces, then the Mac's order and pins (`list-personal`,
-    /// `sidebar_layout.get`), so the first list drawn is already the settled one
-    /// (they came three serial round trips later from `refresh()`). The daemon answers a connection's lines in
+    /// round trip, not five): declare the client, identify, subscribe, list
+    /// agents, list workspaces. The daemon answers a connection's lines in
     /// order; events after the subscribe wait in the client's stream. Does not
     /// wait for the answers (a Mac that pairs holds them until `auth` passes).
-    /// With `firstWindow` (the Mac advertised `list-workspaces-page-v1` last time) the list
-    /// is the first window only (`ListFirstWindow`); the whole tree follows after it is drawn.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String,
-        firstWindow: Bool = false,
-        macID: String? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
-        replyTimeout: Duration = DaemonClient.defaultDeadline,
-        sendsKnown: Bool? = nil
+        replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
-        let sendsKnown = sendsKnown ?? setupSendsKnown.withLock { $0 }
-        // A redial to a Mac whose tree this process holds sends that tree's revision: a Mac
-        // that has not changed answers `unchanged` and the phone keeps what it shows (no whole
-        // tree, no first window) (Leo, 2026-11-24: "deltas can be sipped and maintained").
-        let held = sendsKnown ? macID.flatMap { id in heldKnown.withLock { $0[id] } } : nil
-        let listParams = held.map { Self.listParams(known: $0, sendsKnown: true) }
-            ?? Self.setupListParams(sendsKnown: sendsKnown, firstWindow: firstWindow)
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.start()
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
@@ -254,45 +211,41 @@ public final class WorkspaceSync {
                 ("set-client-info", [
                     "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
                     // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
-                    "capabilities": WorkspaceSync.clientCapabilities,
+                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", listParams),
-                ("list-personal", [:]),
-            ], resources: [("sidebar_layout.get", [:]), ("sidebar.get", [:])], deadline: authorizationTimeout + replyTimeout)
+                ("list-workspaces", [:]),
+            ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
             return replies
         }
-        return Prepared(client: client, replies: replies, sentKnown: sendsKnown, sentFirstWindow: firstWindow && held == nil,
-                        sentHeld: held)
+        return Prepared(client: client, replies: replies)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
     /// when the setup answers arrive.
-    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = []) async {
+    /// `owner` names the line for `onChannelLost`: the link the channel came on. Never nil, so no bind
+    /// can leave it out: the coordinator takes a loss only for its served link, so a line bound with
+    /// none would have every loss ignored and its list left unbound (review L2 of #71359).
+    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
         stopUpdates()
         let oldClient = client
         initializing = true
-        // The same Mac's projection, kept for a setup list answered `unchanged`.
-        let heldProjection = macID == self.macID && tree != nil ? projection : nil
         projection = WorkspaceProjection()
         let projection = projection
-        // The same Mac again (a redial): its activity times, order and pins
-        // stay, marked stale (`isStale`, `arrangementStale`), for the first
-        // list to keep and the next reads to replace. Another Mac's never do.
-        if macID != self.macID {
-            activity = [:]
-            arrangement = nil
-        }
-        if tree != nil { isStale = true }
+        activity = [:]
         titles = [:]
         agents.bySurface = [:]
+        // Another Mac's order and groups are not this one's. The same Mac's stay until the
+        // read below replaces them, so a reconnect's first list draws in its groups, not flat.
+        if self.macID != macID { arrangement = nil }
         arrangementStale = true
         listsKnown = false
+        listsPages = false
         self.macID = macID
         let client = prepared.client
         self.client = client
@@ -308,7 +261,7 @@ public final class WorkspaceSync {
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
-            await self?.channelClosed(client)
+            await self?.channelClosed(client, owner: owner)
         }
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
@@ -327,8 +280,7 @@ public final class WorkspaceSync {
         // A missing transport reply invalidates the subscription. A server's
         // explicit rejection is different: keep its live channel so a later
         // workspace event can recover the baseline without another bind.
-        // The arrangement's two reads (after the setup's five) are best effort, as in `refresh()`.
-        let transportError = replies.prefix(Self.setupCount).compactMap { result -> (any Error)? in
+        let transportError = replies.compactMap { result -> (any Error)? in
             if case .failure(let error) = result { return error }
             return nil
         }.first
@@ -336,7 +288,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             await closeFailedClient(client)
-            onChannelLost?()
+            onChannelLost?(owner)
             return
         }
         do {
@@ -347,105 +299,37 @@ public final class WorkspaceSync {
             }
             identity = setup.identity
             listsKnown = setup.listsKnown
-            Self.setupSendsKnown.withLock { $0 = setup.listsKnown }
-            ListFirstWindow.note(macID, honors: setup.pages, defaults: firstWindowDefaults)
+            listsPages = setup.pages
             // A reconnect's list counts a prompt only by its own time (a turn already running
             // when the link came back is not a new prompt at the moment it is seen).
             for (surface, state) in setup.agents.bySurface where state.updatedAt != nil {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            if replies.count >= Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
-               case .success(let layout) = replies[Self.setupCount + 1] {
-                // Read on this connection after the subscribe: events before the first of the
-                // replies are already in it. The document (third) is best effort: an older Mac refuses it.
-                let document: Data? = replies.count > Self.setupCount + 2 ? (try? replies[Self.setupCount + 2].get())?.data : nil
-                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data, document: document) }.value
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
-                arrangement = next
-                arrangementStale = false
-                arrangementSequence = personal.sequence
-            }
-            var snapshot = try replies[4].get()
-            if prepared.sentKnown || prepared.sentFirstWindow, (try? Self.check(snapshot.data)) == nil {
-                // Sent `known` or `limit` on the last Mac's word and this one refused it: list
-                // again with only what this connection's `identify` advertised.
-                snapshot = try await client.requestOrdered("list-workspaces", params: Self.setupListParams(
-                    sendsKnown: setup.listsKnown, firstWindow: setup.pages))
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
-            }
-            var next: DaemonTree
-            var adopted: DaemonTree?
-            if let sent = prepared.sentHeld, Self.isUnchanged(snapshot.data), let heldProjection, tree != nil {
-                // The Mac's tree is the one this phone holds: take the projection back, as it holds
-                // the rows, with this link's agents and arrangement, instead of reading it again.
-                onTakingBack?()
-                // The lines that went land their last writes to it first (`lineWork`).
-                await lineWork?.value
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
-                adopted = try await heldProjection.adopt(known: sent, agents: agents, activity: activity,
-                                                         arrangement: arrangement)
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
-                if adopted != nil { self.projection = heldProjection }
-            }
-            if let adopted {
-                next = adopted
-            } else {
-                if prepared.sentHeld != nil, Self.isUnchanged(snapshot.data) {
-                    // `unchanged`, but this sync no longer holds that tree: read it whole.
-                    snapshot = try await client.requestOrdered("list-workspaces", params: Self.setupListParams(
-                        sendsKnown: setup.listsKnown, firstWindow: false))
-                    guard self.client === client, !Task.isCancelled else {
-                        await closeFailedClient(client)
-                        return
-                    }
-                }
-                let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
-                let kept = known.isEmpty ? cached : known
-                next = try await projection.reset(snapshot: snapshot.data, macID: macID,
-                                                  previous: kept,
+            let snapshot = try replies[4].get()
+            let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
+            let next = try await projection.reset(snapshot: snapshot.data, macID: macID,
+                                                  previous: known.isEmpty ? cached : known,
                                                   agents: agents, activity: activity, arrangement: arrangement)
-                // Read before the check: nothing may suspend between it and the publication below.
-                await onReadingHeld?(.setup)
-                let listed = await projection.known
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
-                Self.noteHeld(listed, macID: macID)
-                // A first window: draw it over the rows already held; the whole tree follows
-                // from `refresh()` below, in the background.
-                if ListFirstWindow.isPartial(snapshot.data) { next = ListFirstWindow.drawn(next, keeping: kept) }
+            guard self.client === client, !Task.isCancelled else {
+                await closeFailedClient(client)
+                return
             }
             // Setup subscribed before its list. Replay every setup event;
             // reply arrival is not a watermark for the captured snapshot.
             discardBeforeSnapshot()
             dropPendingPublication()
             tree = next
-            isStale = false
             lastError = nil
             initializing = false
             onTree?(next)
             onTerminalOutput?(nil)
             drain()
-            // The Mac's order and pins came with the setup; a Mac that failed either read
-            // gets them here (`arrangementStale`), and the list is checked once more. The check is
-            // registered before bind returns, so a `listNow()` right after joins it instead of
-            // racing a detached start (which made a second list or not by scheduling: run
-            // 46250789336, six unchanged answers for five lists).
-            startRefresh()
+            // The Mac's own order and pins follow in one more round trip.
+            Task {
+                guard self.client === client else { return }
+                await refresh()
+            }
         } catch {
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -471,41 +355,16 @@ public final class WorkspaceSync {
         drain()
     }
 
-    /// ``setPending(_:waitingFor:chatTitles:)`` for the chats in `rows` only (nil: the chat went):
-    /// every other chat's entry stands. A row whose pending and title did not change, with the
-    /// same open asks, costs a lookup, not a pass over every chat.
-    public func setPending(rows: [String: AcpmuxSession?], waitingFor: [String: WorkspaceTab.WaitingFor]) {
-        var changed = agents.waitingFor != waitingFor
-        if changed { agents.waitingFor = waitingFor }
-        for (id, row) in rows {
-            let pending = row.map { $0.pendingPermissions > 0 }
-            let title = row?.title
-            if agents.pending[id] != pending {
-                agents.pending[id] = pending
-                changed = true
-            }
-            if agents.chatTitles[id] != title {
-                agents.chatTitles[id] = title
-                changed = true
-            }
-        }
-        guard changed else { return }
-        pendingChanged = true
-        drain()
-    }
-
     /// The line goes (a redial, a link that closes, a setup that failed): the one place that hands
     /// on what the line had not delivered, under one rule. What goes to this line's consumers goes
-    /// only while no other line holds the Mac's rows (`owns`); nothing of this line writes to a
-    /// projection once another line holds it; and a line that takes the projection back reads it
-    /// only after this line's last writes landed (`lineWork`).
+    /// only while no other line holds the Mac's rows (`owns`); a line writes only to its own
+    /// projection (each bind makes a new one).
     /// - The frame's rows, already mapped, go out now, on this line, before its serial moves.
     /// - The chats' asks the session hands over (`onLineGoing`) that no drain mapped go out next
     ///   (`handOnAsks`), unless another line binds first: that line's list maps them from the same
     ///   roster.
-    /// - A drain, a list or a catch-up still in its projection call is cancelled; the call lands.
-    ///   A line that takes this projection back waits for it and reads what the projection holds
-    ///   (`WorkspaceProjection.adopt`), not the tree last published from it.
+    /// - A drain or a list still in its projection call is cancelled; the call lands on the
+    ///   projection this line leaves (`lineWork`).
     /// - Events still queued are dropped: the next line's list and agent read carry their state.
     private func stopUpdates() {
         onLineGoing?()
@@ -554,33 +413,27 @@ public final class WorkspaceSync {
     /// the Mac still read as connected, and every folder tap failed at once on the closed channel
     /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
-    private func channelClosed(_ closed: DaemonClient) async {
+    private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
-        if tree != nil { isStale = true }
         await closeFailedClient(closed)
-        onChannelLost?()
+        onChannelLost?(owner)
     }
 
     /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows
     /// published to its consumers, only while no other line has bound since (`owns`): checked as
     /// the write is sent, and again before the rows go out. A line that binds first maps the asks
-    /// in its own list, from the same roster; one that binds while the write is on its way takes
-    /// the projection back only after it lands (`lineWork`), and reads the asks from what the
-    /// projection holds (`WorkspaceProjection.adopt`).
+    /// in its own list, from the same roster.
     private func handOnAsks() {
         guard tree != nil else { return }
         let line = connectionSerial
         let projection = projection
         addLineWork([Task { [weak self] in
-            // Checked as the write is sent, with the roster the line has then: a line that binds
-            // before the write lands on the projection actor takes it back only after (`lineWork`).
+            // Checked as the write is sent, with the roster the line has then.
             guard let self, owns(line) else { return }
             let roster = agents
             let seen = activity
-            await onHandOn?(.checked)
             let update = try? await projection.updateAgents(agents: roster, activity: seen)
-            await onHandOn?(.written)
             guard let update, owns(line) else { return }
             tree = update.tree
             publications += 1
@@ -731,6 +584,9 @@ public final class WorkspaceSync {
                         case .resubscribe:
                             arrangementStale = true
                             _ = try await client.request("subscribe", params: ["tree_events": "deltas"])
+                            await onResumed?(.resubscribed)
+                            // Only the line that holds the rows asks its terminals to read again.
+                            guard self.client === client, !Task.isCancelled else { return }
                             onTerminalOutput?(nil)
                         default:
                             break
@@ -812,7 +668,8 @@ public final class WorkspaceSync {
         pendingPublication = nil
     }
 
-    private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws -> (identity: String?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
+    private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws
+        -> (identity: String?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
         _ = try check(replies[0].get())
         let identify = try check(replies[1].get())["data"] as? [String: Any]
         _ = try check(replies[2].get())
@@ -824,7 +681,7 @@ public final class WorkspaceSync {
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
         let capabilities = identify?["capabilities"] as? [String] ?? []
-        return (identity, agents, capabilities.contains(Self.knownCapability), capabilities.contains(ListFirstWindow.capability))
+        return (identity, agents, capabilities.contains(Self.knownCapability), capabilities.contains(Self.pagesCapability))
     }
 
     public func refresh() async {
@@ -833,23 +690,13 @@ public final class WorkspaceSync {
             await refreshTask.value
             return
         }
-        await startRefresh()?.value
-    }
-
-    /// Starts a list now, or asks the one under way to list again; it returns the task a caller
-    /// waits on. Synchronous, so the list is registered before the caller's next suspension.
-    @discardableResult
-    private func startRefresh() -> Task<Void, Never>? {
-        if let refreshTask {
-            dirty = true
-            return refreshTask
-        }
-        guard let client, !initializing else { return nil }
+        guard let client, !initializing else { return }
         let projection = projection
         let task = Task { [weak self] in
             guard let self else { return }
             // Let a delta already being mapped commit before replacing its snapshot.
             await updateTask?.value
+            await onResumed?(.listWaited)
             defer {
                 if self.client === client {
                     refreshTask = nil
@@ -857,6 +704,9 @@ public final class WorkspaceSync {
                 }
             }
             repeat {
+                // A list whose line went while it waited clears nothing: `dirty` is then the
+                // next line's "list again". Cancelled too: a bind of the same client is a new line.
+                guard self.client === client, !Task.isCancelled else { return }
                 dirty = false
                 do {
                     let reloadArrangement = arrangementStale
@@ -874,10 +724,17 @@ public final class WorkspaceSync {
                     // answer instead of the whole tree (1.7 MB at 1,000 workspaces).
                     let held = listsKnown ? await projection.known : nil
                     let sendsKnown = listsKnown
-                    let params = Self.listParams(known: held, sendsKnown: sendsKnown)
-                    let reply = try await client.requestOrdered("list-workspaces", params: params)
+                    // A big Mac's whole tree comes as pages (`WholeListPages`), each counting its
+                    // deadline from the last bytes received: one 1.3 MB line took 18-60 s over a
+                    // relay, past the fixed 15 s deadline, and held every other request on the
+                    // link behind it.
+                    let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
+                    let reply = try await Self.wholeList(params: params, pages: listsPages) { json in
+                        let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                        return try await client.requestReceiving("list-workspaces", params: fields).data
+                    }
                     guard self.client === client, !Task.isCancelled else { return }
-                    if sendsKnown, Self.isUnchanged(reply.data) {
+                    if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
                         guard self.client === client, !Task.isCancelled else { return }
                         snapshotSequence = coveredThrough
@@ -895,14 +752,10 @@ public final class WorkspaceSync {
                         }
                         continue
                     }
-                    let next = try await projection.reset(snapshot: reply.data, macID: macID,
+                    let next = try await projection.reset(snapshot: reply, macID: macID,
                                                           previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [], agents: agents,
                                                           activity: activity, arrangement: arrangement)
-                    // Read before the check: nothing may suspend between it and the publication below.
-                    await onReadingHeld?(.refresh)
-                    let listed = await projection.known
                     guard self.client === client, !Task.isCancelled else { return }
-                    if !macID.isEmpty { Self.noteHeld(listed, macID: macID) }
                     snapshotSequence = coveredThrough
                     if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                     discardBeforeSnapshot()
@@ -919,7 +772,7 @@ public final class WorkspaceSync {
             } while dirty && !Task.isCancelled
         }
         refreshTask = task
-        return task
+        await task.value
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a
@@ -945,7 +798,9 @@ public final class WorkspaceSync {
     private func loadArrangementIfStale(_ client: DaemonClient) async {
         guard arrangementStale else { return }
         arrangementStale = false
-        let personal = try? await client.request("list-personal")
+        // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
+        // from the last bytes received.
+        let personal = try? await client.requestReceiving("list-personal").data
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
         let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
@@ -953,9 +808,6 @@ public final class WorkspaceSync {
         guard self.client === client else { return }
         arrangement = next
     }
-
-    /// The setup batch's requests before the arrangement's two (`prepare`).
-    nonisolated static let setupCount = 5
 
     /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and
     /// `sidebar_layout.get` replies; a missing or failed one leaves its part empty. Pins come
@@ -972,6 +824,7 @@ public final class WorkspaceSync {
             next.pins = doc.pins
             next.documentItems = doc.items
             next.documentRows = doc.rows
+            next.documentGroups = doc.groups
         } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }
@@ -991,6 +844,8 @@ public final class WorkspaceSync {
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"
+    /// The daemon's capability for `limit` and `after` pages of `list-workspaces`.
+    nonisolated static let pagesCapability = "list-workspaces-page-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own
@@ -1000,13 +855,6 @@ public final class WorkspaceSync {
         var known: [String: Any] = [:]
         if let held { known = held.params }
         return ["known": known]
-    }
-
-    /// The setup batch's `list-workspaces` params: `known` (`{}`) when the daemon takes it, and
-    /// the first window's `limit` when it takes that (`ListFirstWindow`). A first window carries
-    /// no `tree_revision`, so the `refresh()` after it sends `known: {}` and gets the whole tree.
-    nonisolated static func setupListParams(sendsKnown: Bool, firstWindow: Bool) -> [String: Any] {
-        listParams(known: nil, sendsKnown: sendsKnown).merging(ListFirstWindow.params(honors: firstWindow)) { $1 }
     }
 
     /// Whether `reply` is the daemon's `{"unchanged": true}` answer to a `known` (the held
@@ -1027,102 +875,5 @@ public final class WorkspaceSync {
             throw DaemonReplyError(message: object["error"] as? String ?? "request failed", code: object["error_code"] as? String)
         }
         return object
-    }
-}
-
-// MARK: - One-request catch-up (`catch-up` link service)
-
-extension WorkspaceSync {
-    /// What the phone's `daemon` line lists in `set-client-info`; a `catch-up` lists the same
-    /// for its own read, so its tree reads as this line's does.
-    nonisolated static let clientCapabilities = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"]
-
-    /// Where a `catch-up` starts: the held tree's `known`, the line position its answer will
-    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list), and
-    /// the line it starts on (`line`), whose answer it is. Nil while the line sets up or lists,
-    /// or on a daemon that does not take `known`: today's list answers then.
-    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
-        guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
-        let line = connectionSerial
-        // The line's projection, named with it: a test that binds another line at `named` still
-        // reads this line's `known`.
-        let projection = projection
-        await onCatchUp?(.named)
-        let known = await projection.known
-        return (known, await client.receivedPosition, line)
-    }
-
-    /// Applies a `catch-up` reply's tree (`data`, the daemon's `list-workspaces` answer) as
-    /// ``refresh()`` applies its own list's: `unchanged` keeps the tree and orders it again, a
-    /// whole tree replaces it. Only on the line the catch-up started on (`line`, from
-    /// ``catchUpStart()``): on a newer line (a redial while it read, which the foreground return
-    /// both catches up and does) its tree is older than that line's own list, and its
-    /// `coveredThrough` counts the old line's wire, so on the new line's count it would drop
-    /// the events below it. The line is checked as it starts and again after each await (`owns`;
-    /// a line that still owns the rows still has its client).
-    ///
-    /// False when it was not applied: the line changed, as it starts the line is setting up or a
-    /// list is running, or a whole tree failed to parse. A list that ran and ended since
-    /// ``catchUpStart()`` is not seen. The foreground caller then lists, on the line that holds the
-    /// rows; the relay's caller ignores it.
-    @discardableResult
-    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
-        guard owns(line), !initializing, refreshTask == nil else { return false }
-        let projection = projection
-        let task = Task { [weak self] () -> Bool in
-            guard let self else { return false }
-            await updateTask?.value
-            await onCatchUp?(.waited)
-            defer {
-                if owns(line) {
-                    refreshTask = nil
-                    // A refresh() asked while this applied lists after it, as its own loop would.
-                    if dirty {
-                        dirty = false
-                        Task { await self.refresh() }
-                    } else {
-                        drain()
-                    }
-                }
-            }
-            guard owns(line), !Task.isCancelled else { return false }
-            // As in `refresh()`: the tree this applies replaces what the frame gathered, which
-            // the next frame would otherwise publish over it.
-            if unchanged {
-                let next = await projection.rearrange(arrangement)
-                await onCatchUp?(.landed)
-                guard owns(line), !Task.isCancelled else { return false }
-                snapshotSequence = max(snapshotSequence, coveredThrough)
-                discardBeforeSnapshot()
-                lastError = nil
-                if let next {
-                    dropPendingPublication()
-                    tree = next
-                    onTree?(next)
-                } else {
-                    flushPublication()
-                }
-                return true
-            }
-            do {
-                let next = try await projection.reset(snapshot: data, macID: macID,
-                                                      previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
-                                                      agents: agents, activity: activity, arrangement: arrangement)
-                await onCatchUp?(.landed)
-                guard owns(line), !Task.isCancelled else { return false }
-                snapshotSequence = max(snapshotSequence, coveredThrough)
-                discardBeforeSnapshot()
-                dropPendingPublication()
-                tree = next
-                lastError = nil
-                onTree?(next)
-                return true
-            } catch {
-                log.error("catch-up tree: \(String(describing: error), privacy: .public)")
-                return false
-            }
-        }
-        refreshTask = Task { _ = await task.value }
-        return await task.value
     }
 }

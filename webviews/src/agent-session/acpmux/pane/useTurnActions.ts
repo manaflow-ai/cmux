@@ -3,6 +3,7 @@
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
+import { agentName } from "../agents";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -10,10 +11,10 @@ import type { Presentation } from "../chatDisplay";
 import { type CloudSignIn, terminalSignIn } from "../cloudAgentLogin";
 import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
-import type { MessageBranch } from "../conversation/branches";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows, showsThoughts } from "../chatDetail";
+import { detailRows, showsHooks, showsThoughts } from "../chatDetail";
+import { withHookRuns } from "../conversation/hookRun";
 import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
@@ -79,6 +80,8 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
+  chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
   sourceRows: AcpmuxRow[];
   panelAsks: Set<string>;
@@ -123,8 +126,6 @@ export interface TurnActionsDeps {
   /// Why the shown chat takes no answer when `restartChat` is undefined (subagents/restart.ts).
   answerBlock?: AnswerBlock;
   queuedMessageActionsRef: RefObject<QueuedMessageActionsValue | undefined>;
-  stableBranches: Map<string, MessageBranch>;
-  runningBranchSessions: ReadonlySet<string>;
   turnForkable: boolean;
   forkAny: boolean;
   stablePromptSeqs: Map<string, number>;
@@ -191,7 +192,8 @@ export function shapeAhead(
 ): readonly AcpmuxRow[] {
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
-  const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
+  const detail = chatDetailOf(warmed.sessionId);
+  const all = shapeThoughts(oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))), false, showsThoughts(detail));
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
@@ -242,6 +244,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    chatHooks,
     childRows,
     sourceRows,
     panelAsks,
@@ -268,7 +271,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(childRows, false, chatThoughts), panelAsks);
+    return withoutAskedCalls(shapeThoughts(withHookRuns(childRows, chatHooks), false, chatThoughts), panelAsks);
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
@@ -407,8 +410,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     restartChat,
     answerBlock,
     queuedMessageActionsRef,
-    stableBranches,
-    runningBranchSessions,
     turnForkable,
     forkAny,
     stablePromptSeqs,
@@ -454,13 +455,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     showCall,
     canSendPromptAgain: restartChat !== undefined,
     queuedMessages: () => queuedMessageActionsRef.current,
-    ...(stableBranches.size > 0 && {
-      branches: {
-        of: stableBranches,
-        running: runningBranchSessions,
-        open: (sessionId: string) => void callNative("chat.select", { sessionId }).catch(() => undefined),
-      },
-    }),
     ...(turnForkable && {
       fork: (throughSeq: number) => void callNative("chat.fork", { throughSeq }).catch(() => undefined),
       forkAny,
@@ -670,6 +664,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),
     },
+    harnessName: (harness: string) => agentName(harness, catalog.find((entry) => entry.id === harness)?.name),
     switchModel: () => void openPicker(translate(PICKER_LABELS.model)),
     access,
   };

@@ -720,6 +720,83 @@ def diff_ratio(before: bytes, after: bytes, tolerance: int = 8) -> float | None:
 
 # --- the record of a hot-verify look -------------------------------------------------------------------------------
 
+# --- load failures: a shot that shows the app's error screen, not the change ----------------------------------------
+# One list. Each entry is (name, regex) matched against a line of text the run read off a shot (the worker's OCR,
+# text.json) or off the page (the DOM snapshot's text, the console). To add one: append the marker as the page or
+# the dev server prints it, with a test in tests/test_ci_ui_proof_verdict.py that feeds it a line. Keep them
+# specific: a word a healthy screen can hold ("error" in a settings label) is not a marker.
+LOAD_FAILURE_MARKERS = (
+    ("vite import error", re.compile(r"Failed to resolve import\b", re.I)),
+    ("vite error overlay", re.compile(r"\[plugin:vite[:\]]|vite-error-overlay|Internal server error", re.I)),
+    ("module load failure", re.compile(r"Failed to fetch dynamically imported module|error loading dynamically imported "
+                                       r"module|Importing a module script failed|Unexpected token '<'", re.I)),
+    ("unhandled page error", re.compile(r"Uncaught (?:\w*Error|SyntaxError|ReferenceError)|Unhandled (?:Runtime )?"
+                                        r"(?:Error|Rejection)|Application error: a client-side exception", re.I)),
+    ("error boundary", re.compile(r"Something went wrong\b.*(?:reload|try again)|Minified React error|"
+                                  r"The above error occurred in", re.I)),
+    ("page did not load", re.compile(r"ERR_CONNECTION_REFUSED|This site can.t be reached|Could not load the (?:agent )?pane|"
+                                     r"Failed to load the page", re.I)),
+)
+
+
+def load_failure_of(lines) -> tuple[str, str] | None:
+    """(marker name, the line) of the first LOAD_FAILURE_MARKERS hit in LINES, else None."""
+    for line in lines:
+        text = str(line)
+        for name, pattern in LOAD_FAILURE_MARKERS:
+            if pattern.search(text):
+                return name, " ".join(text.split())[:160]
+    return None
+
+
+def read_json(path: Path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def load_check(out: Path) -> tuple[list[str], list[str]]:
+    """(failures, unverified) of the look's shots in OUT, from what the run itself read: text.json (the worker's
+    OCR of each PNG and of the video's frames: {file: {text: [lines] | null}}), each shot's DOM snapshot
+    (OUT/<shot>.dom.json, the page's text) and the page console (page/console.jsonl, marker lines only, not every
+    error: a healthy page logs some). A failure names the shot and the marker. A shot nothing could read is
+    unverified, which does not fail the look: a look run by hand has no text reader, and a missing reader is not
+    evidence of a broken page. It is said in the record's note, so a reader sees it was not checked."""
+    texts = read_json(out / "text.json")
+    texts = texts if isinstance(texts, dict) else {}
+    failures, unverified = [], []
+    for shot in sorted([*(out / "after").glob("*.png"), *(out / "steps").glob("*.png"),
+                        *(out / "flows").glob("*.png")]):
+        name = f"{shot.parent.name}/{shot.name}"
+        read, hit = False, None
+        entry = texts.get(name)
+        if isinstance(entry, dict) and isinstance(entry.get("text"), list):
+            read, hit = True, load_failure_of(entry["text"])
+        dom = read_json(shot.with_suffix(".dom.json"))
+        if isinstance(dom, dict) and isinstance(dom.get("text"), str):
+            read = True
+            hit = hit or load_failure_of(dom["text"].splitlines() or [dom["text"]])
+        if hit:
+            failures.append(f"{name} shows a load failure ({hit[0]}): {hit[1]}")
+        elif not read:
+            unverified.append(name)
+    for name, entry in sorted(texts.items()):
+        if name.endswith(".mp4") and isinstance(entry, dict) and isinstance(entry.get("text"), list):
+            hit = load_failure_of(entry["text"])
+            if hit:
+                failures.append(f"{name} shows a load failure ({hit[0]}): {hit[1]}")
+    console = out / "page" / "console.jsonl"
+    try:
+        lines = [json.loads(l) for l in console.read_text().splitlines() if l.strip()]
+    except (OSError, ValueError):
+        lines = []
+    hit = load_failure_of(json.dumps(l.get("args") or l.get("text") or l.get("message") or l) for l in lines)
+    if hit:
+        failures.append(f"the page console logged a load failure ({hit[0]}): {hit[1]}")
+    return failures, unverified
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -763,10 +840,13 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
+    broken, unverified = load_check(out)
+    errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
     runs = [{"name": "look", "result": "pass" if looked else "fail", "mode": ",".join(plan.get("layers") or []),
              "seconds": (receipt.get("phases") or {}).get("total"),
-             **({"note": "; ".join(errors)[:300]} if errors else {})}]
+             **({"note": "; ".join(errors)[:300]} if errors else
+                {"note": f"unverified, no text read off: {', '.join(unverified)}"[:300]} if unverified else {})}]
     for step in receipt.get("steps") or []:
         if isinstance(step, dict) and step.get("name"):
             ok = step.get("ok", not step.get("error"))
@@ -801,10 +881,19 @@ def summary(record: dict) -> str:
     v = record["visual"]
     rows = "\n".join(f"| `{c['name']}` | {c['verdict']} | {'' if c.get('diff_ratio') is None else c['diff_ratio']} |"
                      for c in record["captures"])
-    return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {record['verdict']}, "
-            f"{v['screens']} screens, {v['baselined']} diffed against NIGHTLY "
-            f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed"
-            f"{', video' if v['video'] else ''}.\n\n| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}")
+    notes = "; ".join(str(r["note"]) for r in record["runs"] if r.get("note") and r.get("result") != "pass")
+    unverified = next((str(r["note"]) for r in record["runs"] if str(r.get("note", "")).startswith("unverified")), "")
+    if record["verdict"] != "pass":
+        # A failing proof says why in its first line: the shots below are what was taken, not evidence the change works.
+        head = f"fail: {notes or 'a run failed'}"
+        counts = f"{v['screens']} screens taken, none to be read as the change"
+    else:
+        head = "pass"
+        counts = (f"{v['screens']} screens, {v['baselined']} diffed against NIGHTLY "
+                  f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed")
+    return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}"
+            f"{', video' if v['video'] else ''}.{' (' + unverified + ')' if unverified else ''}\n\n"
+            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}")
 
 
 # --- GitHub ---------------------------------------------------------------------------------------------------------
@@ -826,11 +915,16 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
     # gh_http.request_through_rate_limit; this file is checked out alone and cannot import it): when every token in a
     # round was rate limited, wait the limit out (a minute a round, ten minutes in all) instead of leaving the
     # status pending, which a land then waits on for hours (cmux#60053's cmux/ios-fast).
+    # A token GitHub answers 401 (revoked or expired) is dead for the whole run: it is dropped, named by its slot in
+    # TOKENS (never its value) in a ::warning:: so the dead secret gets rotated, and never counted as rate limited.
+    # Tonight 2 of 3 tokens 401'd and the round never counted as "all limited", so the post gave up early.
+    names = [n for n in os.environ.get("TOKEN_NAMES", "").split()]
+    live = list(enumerate(tokens))
     limited_rounds = 0
     attempt = 0
-    while attempt < 3 + limited_rounds and limited_rounds < 10:
+    while live and attempt < 3 + limited_rounds and limited_rounds < 10:
         limited = 0
-        for token in tokens:
+        for slot, token in list(live):
             try:
                 api(f"repos/{repo}/statuses/{sha}", token, "POST", body)
                 return True
@@ -841,12 +935,20 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
                 except Exception:  # noqa: BLE001
                     pass
                 print(f"{STATUS_CONTEXT}: post refused (HTTP {e.code}){why}", file=sys.stderr)
+                if e.code == 401:
+                    live.remove((slot, token))
+                    name = names[slot] if slot < len(names) else f"TOKENS[{slot}]"
+                    print(f"::warning title=Dead GitHub token::{name} answered 401 (revoked or expired); "
+                          f"dropped for this run, rotate it", file=sys.stderr)
+                    continue
                 if e.code in (403, 429) and (e.headers.get("retry-after") or e.headers.get("x-ratelimit-remaining") == "0"
                                              or e.code == 429):
                     limited += 1
             except Exception as e:  # noqa: BLE001 - the next token, then the next round
                 print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e})", file=sys.stderr)
-        if limited == len(tokens):
+        if not live:
+            break
+        if limited == len(live):
             limited_rounds += 1
             time.sleep(60)
         else:

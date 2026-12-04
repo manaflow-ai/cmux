@@ -1,5 +1,6 @@
-import CmuxNextActions
+import CmuxNextActions; import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
+import CmuxNextApps; import CmuxNextCloud
 import CmuxNextDaemonService
 
 extension AgentPaneCloudMachines {
@@ -26,6 +27,7 @@ extension AgentPaneCloudMachines {
         list = { await inventory(Self.listAge, false) }
         freshList = { await inventory(Self.listAge, true) }
         recoveryList = { await inventory(.zero, false) }
+        mcpServers = AgentPaneCloudMcpServers.reader(signedIn: { [weak services] in services?.cloud.isSignedIn == true }, cli: { [weak services] in await services?.bundledCLI.resolve() }, run: SettingsAgentIntegrations.run) // the composer's Cloud options: MCP servers
         // The facts the typing prewarm and wake on intent (hidden `cloud.wakeOnIntent`) give their Rust rules.
         let facts: @MainActor (String) -> [String: Any] = { [weak services] id in guard let services else { return [:] }
             let cloud = services.cloud, status = services.machines.cloud.first(where: { $0.machineID == id })?.effectiveStatus, allowed = !services.registry.disabledFeatures.contains(.cloud) && cloud.mayCallCloud && cloud.unavailableReason == nil
@@ -33,8 +35,12 @@ extension AgentPaneCloudMachines {
             if let status { facts["status"] = status.rawValue }
             return facts
         }
+        // Whatever status the App last saw (it lags the platform's): `decide::prewarm`, AgentPaneCloudTypingPrewarm.
+        let typing = AgentPaneCloudTypingPrewarm(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
+            resume: { [weak services] id in try await services?.cloud.resumeMachine(id, origin: .script) },
+            start: { [weak services] id in guard let cloud = services?.cloud else { return }; try await CloudMachinePower.run("cloud.machine.start", machine: id, origin: .script, ops: cloud.appOps) }))
         let wake = AgentPaneCloudWakeOnIntent(port: .init(ask: { CloudHandlerRules().ask($0, $1) }, facts: facts,
-            resume: { [weak services] id in (try? await services?.cloud.resumeMachine(id, origin: .script)) != nil }, pause: { [weak services] id in try? await services?.cloud.pauseMachine(id) }))
+            resume: { id in await typing.start(id) }, pause: { [weak services] id in try? await services?.cloud.pauseMachine(id) }))
         wakeHint = { id, signal, version in await wake.hint(machine: id, signal: signal, version: version) }
         attach = { [weak services] id in wake.input(machine: id)
             guard let services else { return false }
@@ -52,22 +58,11 @@ extension AgentPaneCloudMachines {
         open = { [weak services] id in wake.input(machine: id); return services.map { Self.perform("cloudOpenMachine", on: id, services: $0) { _ in true } } ?? false }
         resume = { [weak services] id in services.map { Self.perform("cloudResumeMachine", on: id, services: $0) { $0.effectiveStatus == .paused } } ?? false }
         pause = { [weak services] id in services.map { Self.perform("cloudPauseMachine", on: id, services: $0) { $0.effectiveStatus == .running } } ?? false }
-        // Kill Machine is destructive: as the person's own run, the registry shows its confirmation sheet first.
-        delete = { [weak services] id in services.map { Self.perform("cloudKillMachine", on: id, services: $0) { $0.effectiveStatus != .deleting } } ?? false }
-        // The rule (which machine a typing hint resumes, and the pause after a failed resume) is Rust's:
-        // `cloud_handler_prewarm` (cmux-cloud-handlers `decide::prewarm`). This keeps the clock of each failure.
-        let failures = AgentPaneCloudPrewarmFailures()
-        prewarm = { [weak services] id in wake.input(machine: id)
-            guard let services else { return false }
-            let status = services.machines.cloud.first(where: { $0.machineID == id })?.effectiveStatus
-            var facts = facts(id)
-            if let ms = failures.sinceFailureMs(id) { facts["sinceFailureMs"] = ms }
-            // An FFI without the op (nil) leaves the old rule: `prewarmIfPaused` below still resumes only a paused machine.
-            if let answer = CloudHandlerRules().ask("cloud_handler_prewarm", facts), answer["resume"] as? Bool != true { return false }
-            let resumed = await Self.prewarmIfPaused(allowed: true, status: status) { try await services.cloud.resumeMachine(id, origin: .script) }
-            if resumed { failures.clear(id) } else { failures.failed(id) }
-            return resumed
-        }
+        // Kill Machine is destructive: the registry confirms it first. Any state, `deleting` too (a stalled delete's retry).
+        delete = { [weak services] id in services.map { Self.perform("cloudKillMachine", on: id, services: $0) { _ in true } } ?? false }
+        // The rule is Rust's (`cloud_handler_prewarm`, cmux-cloud-handlers `decide::prewarm`); the skip log and the start are
+        // AgentPaneCloudTypingPrewarm's.
+        prewarm = { id in wake.input(machine: id); return await typing.typed(id) }
     }
 
     /// Runs `action` on machine `id` when it is one of the loaded list's and `allowed`; false otherwise.

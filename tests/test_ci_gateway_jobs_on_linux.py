@@ -26,7 +26,7 @@ LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux
 
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
-    "cmux-next-head-compile.yml#compile",
+    "cmux-next-head-compile.yml#compile-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
@@ -43,7 +43,6 @@ GATEWAY_MAC = frozenset({
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
-    "chief-evals.yml#fleet-ab",
     "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
@@ -53,6 +52,7 @@ GATEWAY_MAC = frozenset({
     "cmux-next-split-table.yml#measure-fleet",
     "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
+    "cmux-tui-artifacts.yml#compile-check-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
@@ -75,7 +75,6 @@ GATEWAY_MAC = frozenset({
 })
 
 MOVED = {
-    "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
@@ -119,7 +118,6 @@ HOOK_NAMED = frozenset({
 # Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
 # runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
 HOOK_UNNAMED_KNOWN = frozenset({
-    "cmux-next-head-compile.yml#compile",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-base-bisect.yml#bisect",
@@ -261,8 +259,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("exit 0", run)
         # No controller, the fetch script missing from a sparse checkout (#67068), no route to it (every connect
         # failed: tests/test_fleet_client_no_route.py), fetch failed, and (#60339) the installed client is not
-        # executable or fails --help.
-        self.assertEqual(run.count("exit 1"), 6)
+        # executable or fails --help; and the longer fetch that rides out a down controller (probe exit 8).
+        self.assertEqual(run.count("exit 1"), 7)
         self.assertNotIn("::warning", run)
         self.assertIn('"CMUX_CI_"CONTROLLER "$CONTROLLER" >> "$GITHUB_ENV"', run)
 

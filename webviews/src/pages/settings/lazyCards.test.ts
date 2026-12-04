@@ -55,13 +55,12 @@ test("the page's startup script carries no card, no Chief character art and no m
 test("a section's ensure loads its cards before it resolves", async () => {
   const { createMockClient } = await import("./mockProvider");
   const { SettingsStore } = await import("./store");
-  const { ensureSection } = await import("./sectionQueries");
+  const { ensureSection, sectionCards } = await import("./sectionQueries");
   const { loadCard } = await import("./components/cardModules");
-  const { categoryById } = await import("./categories");
   const mock = createMockClient();
   const store = new SettingsStore(mock.client);
   await store.start();
-  const cards = [...categoryById("appearance").lead, ...categoryById("appearance").trail];
+  const cards = sectionCards("appearance");
   expect(cards.length).toBeGreaterThan(0);
   await ensureSection(store.queryClient, store, "appearance");
   for (const card of cards) expect(loadCard(card).status).toBe("fulfilled");

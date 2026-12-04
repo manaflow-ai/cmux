@@ -125,6 +125,13 @@ wire_enum! {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BoardMember {
+    pub user: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Body {
     AgentPrompt(BodyAgentPrompt),
@@ -891,14 +898,3 @@ pub struct CloudRetentionSettings {
     pub last_note_days: i64,
     pub archive_days: i64,
 }
-
-wire_enum! {
-    CloudSessionActivity {
-        Working = "working",
-        NeedsAttention = "needs_attention",
-        Idle = "idle",
-    }
-}
-
-/// The chat's acpmux session id, or the workspace's id on its VM.
-pub type CloudSessionId = String;

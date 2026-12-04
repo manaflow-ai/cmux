@@ -7,6 +7,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
@@ -24,9 +31,20 @@ class Test(unittest.TestCase):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
         self.assertEqual(names(["README.md", "docs/x.md"]), [])
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
-        self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
+        swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
+        self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
+                                               if n not in ("XCStrings structure", "Localization parity")))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_catalog_checks_route_on_any_catalog(self):
+        # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.
+        catalog = "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings"
+        self.assertIn("XCStrings structure", [g[0] for g in mod.selected([catalog])])
+        self.assertIn("Localization parity", [g[0] for g in mod.selected(["Resources/Localizable.xcstrings"])])
+        self.assertIn("Workspace Swift package groups",
+                      [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
+        self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
@@ -54,6 +72,32 @@ class Test(unittest.TestCase):
                          ["x.rs has 13 process-scan line(s), baseline 10"])
         self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
 
+    def test_a_tally_is_no_finding(self):
+        # 2026-12-01 cmux#70085: a pull request adding one complete string table failed on check-l10n's tally line.
+        base_out = ("x.xcstrings: key missing de\n4677 tables, 14660 keys, 21 languages: 160 errors\n"
+                    "needs_review (machine translated): ar=8260\n")
+        merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
+                     "needs_review (machine translated): ar=8265\n")
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings("4676 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n",
+                                            "4675 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n"), [])
+        self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
+                         ["y.xcstrings: key missing fr"])
+
+    def test_strings_awaiting_review_are_no_finding(self):
+        # cmux#73193: three new keys with machine translations failed on localization_catalog.py's review note, a
+        # count it reports and never fails; raising its baseline instead turns the base's debt ratchet red.
+        note = "note: more strings await review than the baseline records: {} needs_review 1169 -> {}\n"
+        self.assertEqual(mod.added_findings(note.format("A.xcstrings:", 1242), note.format("A.xcstrings:", 1218)), [])
+        self.assertEqual(mod.added_findings("A.xcstrings: identical 25 -> 51\n", "A.xcstrings: identical 25 -> 50\n"),
+                         ["A.xcstrings: identical 25 -> 51"])
+
+    def test_info_matches_the_prepush_gates(self):
+        spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
+        prepush = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepush)
+        self.assertEqual(mod._INFO.pattern, prepush.INFO.pattern)
+
     def test_roots_and_durations_are_masked(self):
         merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
         base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"
@@ -80,6 +124,50 @@ class Test(unittest.TestCase):
                 self.assertEqual(git(out, "show", "HEAD^1:list.tsv"), "row 0")
                 self.assertEqual(git(out, "ls-files"), "list.tsv")
                 self.assertEqual(git(out, "status", "--porcelain"), "")
+
+
+class BaseBesideMerge(unittest.TestCase):
+    """The base pass runs beside the merge pass, not after it, and the verdict is the same as running them in turn."""
+
+    def _repo(self, root):
+        def git(*args):
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid", *args],
+                           check=True, capture_output=True, text=True)
+        git("init", "-q")
+        for n, rows in enumerate(("a\n", "a\nb\n")):  # the base has finding a; the merge adds finding b
+            Path(root, "f.txt").write_text(rows)
+            git("add", "f.txt")
+            git("commit", "-q", "-m", f"c{n}")
+
+    def test_slow_guards_overlap_and_the_verdict_holds(self):
+        sleep = "import sys, time; time.sleep(1.5); "
+        guards = [
+            ("slow red, a finding added", ["python3", "-c", sleep + "rows = open('{root}/f.txt').read(); print(rows); sys.exit(1)"], ("x/",)),
+            ("slow red, base debt only", ["python3", "-c", sleep + "print('a'); sys.exit(1)"], ("x/",)),
+            ("slow green", ["python3", "-c", sleep], ("x/",)),
+        ]
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tmp:
+            self._repo(root)
+            changed = Path(tmp, "changed.txt")
+            changed.write_text("x/y\n")
+            saved = mod.GUARDS
+            mod.GUARDS = guards
+            try:
+                import contextlib, io, time
+                out = io.StringIO()
+                start = time.monotonic()
+                with contextlib.redirect_stdout(out):
+                    rc = mod.main(["--repo", root, "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                took = time.monotonic() - start
+            finally:
+                mod.GUARDS = saved
+        text = out.getvalue()
+        self.assertEqual(rc, 1, text)
+        self.assertIn("slow red, a finding added: this pull request adds 1 finding(s)", text)
+        self.assertIn("slow red, base debt only: the base is red too", text)
+        self.assertIn("| slow green | pass |  |", text)  # no base column for a guard green on the merge
+        # merge and base in turn take two sleeps (3 s and more); beside each other, one and the export
+        self.assertLess(took, 2.9, text)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,7 @@ import importlib.util  # noqa: E402
 spec = importlib.util.spec_from_file_location("select_flows", HERE / "select_flows.py")
 fs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fs)
-MANIFEST = json.loads((HERE / "flows.json").read_text())
+MANIFEST = fs.load_manifest(HERE / "flows.json")
 
 
 class ManifestTests(unittest.TestCase):
@@ -23,6 +24,12 @@ class ManifestTests(unittest.TestCase):
         rows = {s for f in MANIFEST["flows"] for s in f["source"]}
         for n in list(range(1, 13)) + [21]:
             self.assertIn(f"regression:{n}", rows)
+
+    def test_check_covers_every_numbered_readme_row(self):
+        rows = fs.readme_regression_rows((HERE / "README.md").read_text())
+        self.assertTrue({21, 24, 25, 26} <= rows)
+        trimmed = {**MANIFEST, "flows": [f for f in MANIFEST["flows"] if "regression:26" not in f["source"]]}
+        self.assertIn("regression row 26 has no flow", fs.check(trimmed))
 
     def test_composer_layout_change_runs_its_tests(self):
         r = fs.select(MANIFEST, ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift"])
@@ -49,7 +56,7 @@ class SelectTests(unittest.TestCase):
                   "terminal-composer-bar", "terminal-first-attach"):
             self.assertIn(f, r["flows"])
         self.assertNotIn("chat-mac-look", r["flows"])
-        self.assertIn("TerminalKeyRowOnDemandUITests", r["ui"])
+        self.assertIn("TerminalDockInsetUITests", r["ui"])
         self.assertTrue(r["build_for_testing"])
 
     def test_ios_file_matching_no_flow_runs_smoke_and_compile_only(self):
@@ -136,6 +143,83 @@ class SelectTests(unittest.TestCase):
     def test_tagged_sim_self_test(self):
         out = subprocess.run(["bash", str(HERE / "tagged-sim.sh"), "self-test"], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
+
+
+def flow(fid, **kw):
+    return {"id": fid, "title": fid, "source": [], "kit": ["CmuxMobileTerminalTests"], **kw}
+
+
+class FlowFolderTests(unittest.TestCase):
+    """A flow can live in flows/<id>.json, so parallel PRs adding flows do not collide at flows.json's end."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="flowsuite-"))
+        (self.dir / "flows").mkdir()
+        (self.dir / "flows.json").write_text(json.dumps({"version": 1, "flows": [flow("z"), flow("y")]}))
+
+    def write(self, name, body):
+        (self.dir / "flows" / name).write_text(json.dumps(body))
+
+    def test_folder_flows_follow_the_array_in_name_order(self):
+        self.write("b.json", flow("b"))
+        self.write("a.json", flow("a"))
+        m = fs.load_manifest(self.dir / "flows.json")
+        self.assertEqual([f["id"] for f in m["flows"]], ["z", "y", "a", "b"])
+        self.assertEqual(fs.flow_path(m, "a"), "cmux-next-ios/FlowSuite/flows/a.json")
+        self.assertEqual(fs.flow_path(m, "z"), fs.MANIFEST_PATH)
+
+    def test_no_folder_is_just_flows_json(self):
+        (self.dir / "flows").rmdir()
+        m = fs.load_manifest(self.dir / "flows.json")
+        self.assertEqual(m, json.loads((self.dir / "flows.json").read_text()))
+
+    def test_a_folder_flow_reusing_an_array_id_is_reported(self):
+        self.write("y.json", flow("y"))
+        problems = fs.check(fs.load_manifest(self.dir / "flows.json"), self.dir)
+        self.assertIn("duplicate flow ids: y", problems)
+
+    def test_a_file_not_named_for_its_id_is_reported(self):
+        self.write("other.json", flow("a"))
+        problems = fs.check(fs.load_manifest(self.dir / "flows.json"), self.dir)
+        self.assertIn("flows/other.json: holds flow a; name it a.json", problems)
+
+    def test_a_file_without_one_flow_fails_to_load(self):
+        self.write("a.json", [flow("a")])
+        with self.assertRaisesRegex(ValueError, "flows/a.json"):
+            fs.load_manifest(self.dir / "flows.json")
+
+    def test_a_folder_change_is_a_manifest_change(self):
+        self.assertTrue(fs.touches_manifest(["cmux-next-ios/FlowSuite/flows/new-flow.json"]))
+        self.assertTrue(fs.touches_manifest([fs.MANIFEST_PATH]))
+        self.assertFalse(fs.touches_manifest(["cmux-next-ios/FlowSuite/README.md"]))
+
+    def test_a_folder_flow_added_since_the_base_is_edited(self):
+        repo = self.dir / "repo"
+        suite = repo / "cmux-next-ios/FlowSuite"
+        suite.mkdir(parents=True)
+        (suite / "flows.json").write_text(json.dumps({"version": 1, "flows": [flow("z")]}))
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        self.assertEqual(fs.manifest_at(base, repo)["flows"], [flow("z")])  # no folder at the base: fine
+        (suite / "flows").mkdir()
+        (suite / "flows" / "new-flow.json").write_text(json.dumps(flow("new-flow")))
+        git("add", "-A")
+        git("commit", "-qm", "add a flow")
+        head = fs.load_manifest(suite / "flows.json")
+        self.assertEqual(fs.changed_flow_ids(head, fs.manifest_at(base, repo)), ["new-flow"])
+        self.assertEqual(fs.changed_flow_ids(head, fs.manifest_at(git("rev-parse", "HEAD"), repo)), [])
+        (suite / "flows" / "new-flow.json").write_text(json.dumps(flow("new-flow", smoke=True)))
+        self.assertEqual(fs.changed_flow_ids(fs.load_manifest(suite / "flows.json"), fs.manifest_at("HEAD", repo)),
+                         ["new-flow"])
+        self.assertEqual(fs.changed_flow_ids(head, None), ["z", "new-flow"])
+        r = fs.select(head, ["cmux-next-ios/FlowSuite/flows/new-flow.json"], root=repo, edited=["new-flow"])
+        self.assertEqual(r["reason"]["new-flow"], ["cmux-next-ios/FlowSuite/flows/new-flow.json"])
 
 
 if __name__ == "__main__":

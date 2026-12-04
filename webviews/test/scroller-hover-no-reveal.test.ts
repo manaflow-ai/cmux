@@ -33,7 +33,7 @@ import {
 
 /** A 200 x 200 box at the page's top left over 2000 px of content, with an 8 px lane on its right
     (x 192 to 200), and a resize handle band from x 196 to 204 over its edge, as SplitEdge draws one. */
-function page(options: { fade?: boolean; shown?: boolean } = {}) {
+function page(options: { fade?: boolean; shown?: boolean; channel?: boolean } = {}) {
   const dom = new JSDOM(
     `<!doctype html><html ${options.fade ? SCROLLER_FADE_ATTRIBUTE : ""}><body>
       <div id="pane">
@@ -50,9 +50,24 @@ function page(options: { fade?: boolean; shown?: boolean } = {}) {
     for (const [name, value] of Object.entries(values))
       Object.defineProperty(element, name, { configurable: true, get: () => value });
   };
-  define(list, { offsetWidth: 200, clientWidth: 192, offsetHeight: 200, clientHeight: 200, scrollHeight: 2000 });
-  define(list, { scrollWidth: 192 });
-  list.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 }) as DOMRect;
+  define(list, { offsetWidth: 200, clientWidth: 192, offsetHeight: 200, clientHeight: 200, scrollWidth: 192 });
+  // Geometry reads, counted: each is a forced layout in an engine when made before the frame renders.
+  let reads = 0;
+  Object.defineProperty(list, "scrollHeight", { configurable: true, get: () => (reads++, 2000) });
+  list.getBoundingClientRect = () => {
+    reads++;
+    return { left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 } as DOMRect;
+  };
+  // A MessageChannel whose messages arrive when the test says so (the task a frame posts).
+  const posted: (() => void)[] = [];
+  if (options.channel)
+    (window as unknown as { MessageChannel: unknown }).MessageChannel = class {
+      port1 = { onmessage: null as null | (() => void), close() {} };
+      port2 = { postMessage: () => posted.push(() => this.port1.onmessage?.()), close() {} };
+    };
+  const post = () => {
+    for (const callback of posted.splice(0)) callback();
+  };
   // Frames run when the test says so.
   const frames: FrameRequestCallback[] = [];
   window.requestAnimationFrame = (callback: FrameRequestCallback) => frames.push(callback);
@@ -98,7 +113,7 @@ function page(options: { fade?: boolean; shown?: boolean } = {}) {
     flush();
   };
   const state = () => ({ scrolling: list.hasAttribute(SCROLLING_ATTRIBUTE), near: list.hasAttribute(NEAR_ATTRIBUTE) });
-  return { dom, document, list, handle, move, wheel, linger, delays, state };
+  return { dom, document, list, handle, move, wheel, linger, delays, state, post, reads: () => reads };
 }
 
 let open: JSDOM | undefined;
@@ -167,6 +182,26 @@ describe("a scroll shows it, the linger hides it", () => {
     });
   });
 
+  // Leo: "we should be abel to get a buttry 120hz even when shit's going terribly". A frame callback runs
+  // before that frame's style and layout, so a streaming transcript's every-frame scroll made each
+  // proximity read a forced style and layout; the read waits for the task the frame posts.
+  test("the read runs after the frame renders: none in the frame callback, the mark from the posted task", () => {
+    const p = page({ fade: true, shown: true, channel: true });
+    open = p.dom;
+    p.move(p.list, 40);
+    p.wheel();
+    p.post();
+    const before = p.reads();
+    p.move(p.list, 196);
+    const inFrame = { reads: p.reads() - before, ...p.state() };
+    p.post();
+    expect({ inFrame, posted: p.state(), read: p.reads() > before }).toEqual({
+      inFrame: { reads: 0, scrolling: true, near: false },
+      posted: { scrolling: true, near: true },
+      read: true,
+    });
+  });
+
   test("a scroll under a pointer resting on the lane widens the thumb with no move", () => {
     const p = page({ fade: true, shown: true });
     open = p.dom;
@@ -176,6 +211,48 @@ describe("a scroll shows it, the linger hides it", () => {
     expect({ before, after: p.state() }).toEqual({
       before: { scrolling: false, near: false },
       after: { scrolling: true, near: true },
+    });
+  });
+
+  // Leo, paraphrased: hovering and scrolling the rail should stay smooth at 120 Hz even under heavy load.
+  // Each frame of a hover the read walked the pointer's whole path and read every element's computed
+  // style (a few dozen under the thread rail): only the scroller that could be marked is read now.
+  test("a hover over a shown scroller's content reads only that scroller's style, not each element on the path", () => {
+    const p = page({ shown: true });
+    open = p.dom;
+    const window = p.dom.window;
+    const styled: string[] = [];
+    const computed = window.getComputedStyle.bind(window);
+    window.getComputedStyle = ((element: Element) => {
+      styled.push(element.id || element.tagName.toLowerCase());
+      return computed(element);
+    }) as typeof window.getComputedStyle;
+    p.move(p.document.getElementById("row")!, 40);
+    expect({ styled: [...new Set(styled)], ...p.state() }).toEqual({ styled: ["list"], scrolling: false, near: false });
+  });
+
+  test("a scroller inside the shown one whose own lane holds the pointer keeps the outer one unmarked", () => {
+    const p = page({ shown: true });
+    open = p.dom;
+    const row = p.document.getElementById("row")!;
+    row.style.overflowY = "auto";
+    for (const [name, value] of Object.entries({
+      offsetWidth: 200,
+      clientWidth: 192,
+      offsetHeight: 200,
+      clientHeight: 100,
+      scrollHeight: 400,
+      scrollWidth: 192,
+    }))
+      Object.defineProperty(row, name, { configurable: true, get: () => value });
+    row.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 }) as DOMRect;
+    p.move(row, 196);
+    const inner = p.state();
+    p.move(p.list, 196);
+    expect({ inner, outer: p.state() }).toEqual({
+      inner: { scrolling: false, near: false },
+      outer: { scrolling: false, near: true },
     });
   });
 });

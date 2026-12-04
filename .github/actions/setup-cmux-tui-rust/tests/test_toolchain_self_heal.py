@@ -24,6 +24,11 @@ with open(state / "log", "a") as log:
 args = sys.argv[1:]
 healthy = (state / "installed").exists() and not (state / "broken").exists()
 if args[:2] == ["toolchain", "install"]:
+    fails = state / "install-fails"
+    if fails.exists() and int(fails.read_text()) > 0:
+        fails.write_text(str(int(fails.read_text()) - 1))
+        print("error: failed to lookup address information: Temporary failure in name resolution")
+        sys.exit(1)
     if (state / "installed").exists():
         print("1.95.0-x86_64-unknown-linux-gnu unchanged - (error reading rustc version)")
     (state / "installed").touch()
@@ -50,6 +55,10 @@ sys.exit(2)
 '''
 
 
+# The retry backoff sleeps 10+30+60 s; the test skips the waits.
+NO_SLEEP = "import time\ntime.sleep = lambda seconds: None\n"
+
+
 def step_python() -> str:
     text = ACTION.read_text(encoding="utf-8")
     start = text.index("\"$python_cmd\" <<'PY'\n") + len("\"$python_cmd\" <<'PY'\n")
@@ -58,7 +67,7 @@ def step_python() -> str:
 
 
 class ToolchainSelfHealTests(unittest.TestCase):
-    def run_step(self, root: Path, *, broken: bool, uninstall_fails: bool = False):
+    def run_step(self, root: Path, *, broken: bool, uninstall_fails: bool = False, install_fails: int = 0):
         state = root / "state"
         state.mkdir()
         bin_dir = root / "toolchain-bin"
@@ -79,6 +88,8 @@ class ToolchainSelfHealTests(unittest.TestCase):
             (state / "broken").touch()
         if uninstall_fails:
             (state / "uninstall-fails").touch()
+        if install_fails:
+            (state / "install-fails").write_text(str(install_fails))
         toolchain_file = root / "rust-toolchain.toml"
         toolchain_file.write_text(
             '[toolchain]\nchannel = "1.95.0"\nprofile = "minimal"\n'
@@ -89,7 +100,7 @@ class ToolchainSelfHealTests(unittest.TestCase):
         github_path.touch()
         github_env.touch()
         result = subprocess.run(
-            [sys.executable, "-I", "-c", step_python()],
+            [sys.executable, "-I", "-c", NO_SLEEP + step_python()],
             env={
                 **os.environ,
                 "PATH": f"{root}:/bin:/usr/bin",
@@ -140,6 +151,26 @@ class ToolchainSelfHealTests(unittest.TestCase):
             self.assertIn("still broken after a reinstall", result.stderr)
             self.assertEqual(list((rustup_home / "toolchains").iterdir()), [])
             self.assertEqual(list((rustup_home / "update-hashes").iterdir()), [])
+
+    def test_network_failure_is_retried_without_a_reinstall(self) -> None:
+        # Run 46580221953 (2026-12-01): the install lost DNS and the job failed.
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, env, _ = self.run_step(Path(directory), broken=False, install_fails=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("retrying in", result.stdout)
+            self.assertNotIn("reinstalling it", result.stdout)
+            self.assertNotIn("toolchain uninstall 1.95.0", log)
+            installs = [line for line in log if line.startswith("toolchain install")]
+            self.assertEqual(len(installs), 3)
+            self.assertIn("rustdoc", env)
+
+    def test_lasting_network_failure_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, _, _ = self.run_step(Path(directory), broken=False, install_fails=99)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("still broken after a reinstall", result.stderr)
+            installs = [line for line in log if line.startswith("toolchain install")]
+            self.assertEqual(len(installs), 8)
 
 
 if __name__ == "__main__":

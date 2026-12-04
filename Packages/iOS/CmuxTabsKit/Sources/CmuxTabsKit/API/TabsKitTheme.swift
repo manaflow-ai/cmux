@@ -57,6 +57,31 @@ public struct TabsKitTheme: Sendable {
         /// Safari's default is the bottom; an app whose bottom belongs to a composer
         /// puts it at the top, where it never hides behind the keyboard.
         public var barEdge: TabsKitBarEdge = .bottom
+        /// With a top bar, where the page's Thumb Dock (‹ ›) sits. `.bottom` (the default) keeps
+        /// Safari's thumb row at the bottom edge; `.top` rests the dock one row under the bar, lined
+        /// up with Back, where the keyboard never reaches. The grid keeps Safari's bottom bar, (+),
+        /// "N Tabs" and Done, in both (Aziz, 2026-12-04: the + "should remain in the bottom left").
+        /// A bottom bar ignores it.
+        public var controlsEdge: TabsKitBarEdge = .bottom
+        /// What the top bar's middle shows: Safari's address capsule, or the paged strip of the
+        /// active tab's pane's tabs (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
+        /// Tabs stay as they are in both.
+        public var toolbarStyle: TabsKitToolbarStyle = .address
+        /// The paged strip's chips (Conductor's iPhone toolbar measured at 3x, scaled to the kit's
+        /// 48 pt controls): 40 pt glass capsules 10 pt apart, 16 pt side padding, an 8 pt gap
+        /// between the glyph and a 15 pt medium title, at most 200 pt wide.
+        public var stripChipHeight: CGFloat = 42
+        public var stripChipGap: CGFloat = 10
+        public var stripChipPadding: CGFloat = 16
+        public var stripChipIconGap: CGFloat = 7
+        public var stripChipFont: CGFloat = 15
+        public var stripChipMaxWidth: CGFloat = 200
+        /// The strip runs under Back and Tabs; over this many points from each end its chips
+        /// fade out (Conductor's chips are gone at the back circle's edge, solid about 30 pt in).
+        public var stripEdgeFade: CGFloat = 30
+        /// How the paged strip jumps many tabs at once (`TabsKitQuickSlide`); off keeps the strip
+        /// as it is. Only with `toolbarStyle == .pagedTabs`.
+        public var quickSlide: TabsKitQuickSlide = .off
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -137,6 +162,65 @@ public struct TabsKitTheme: Sendable {
         /// Reduce Motion swaps every spatial animation for a short crossfade.
         @MainActor public func resolve(_ animation: Animation) -> Animation {
             UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.18) : animation
+        }
+    }
+}
+
+/// What the page toolbar's middle shows (`TabsKitTheme.Metrics.toolbarStyle`).
+public enum TabsKitToolbarStyle: Sendable, Equatable {
+    /// Safari's address capsule (title, subtitle, page menu, reload).
+    case address
+    /// A paged horizontal strip of the active tab's pane's tabs: the active tab's chip sits in
+    /// the middle, a drag pages the strip one chip at a time and the page follows it 1:1, and
+    /// the strip's ends fade under the bar's side buttons (the native scroll edge effect).
+    /// Only with `barEdge == .top`; a bottom bar keeps the address capsule.
+    case pagedTabs
+}
+
+/// Where the page toolbar sits (`TabsKitTheme.Metrics.barEdge`).
+public enum TabsKitBarEdge: Sendable, Equatable {
+    /// Safari's bottom toolbar; it hides behind a software keyboard.
+    case bottom
+    /// Under the status bar; a page's accessory (a composer) owns the bottom edge.
+    case top
+}
+
+extension TabsKitTheme.Metrics {
+    /// The page's dock rests under the top bar (`barEdge` and `controlsEdge` both `.top`).
+    var controlsAtTop: Bool { barEdge == .top && controlsEdge == .top }
+}
+
+/// A quick slide for the paged strip: one gesture that jumps to any tab of the pane, the last
+/// tab and New Tab included, as the Contacts index rail jumps to a letter. Prototypes, picked
+/// with the `devswitch.tabs.quickSlide` switch (`rawValue`).
+public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
+    case off
+    /// An index rail on the screen's trailing edge, one cell per tab (Contacts' section index):
+    /// touch it and slide; a bubble names the tab under the finger.
+    case rail
+    /// Hold the strip, then slide: it turns into a scrubber across the bar, every tab a tick,
+    /// with a magnified preview of the tab under the finger below it.
+    case scrub
+    /// Pull the strip down: the pane's tabs drop out of the bar as tiles; keep sliding onto
+    /// one and lift.
+    case drop
+    /// The strip without its one-chip cap: a throw carries over many chips, a hard throw goes
+    /// to the end, a slow drag out onto New Tab opens one.
+    case fling
+    /// Hold the strip: it opens into a dock of the pane's tabs under the bar that magnifies around
+    /// the finger like the macOS Dock, following it on a spring, with a live preview of the tab
+    /// under it; lift and the preview grows into that tab.
+    case dock
+
+    /// Its name in Settings and the switch's catalog.
+    public var label: String {
+        switch self {
+        case .off: "Off"
+        case .rail: "Edge index rail"
+        case .scrub: "Hold-and-scrub strip"
+        case .drop: "Pull-down tab drawer"
+        case .fling: "Momentum fling"
+        case .dock: "Fisheye dock"
         }
     }
 }

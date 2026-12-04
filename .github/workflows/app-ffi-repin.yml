@@ -18,9 +18,10 @@ on:
       - "Packages/macOS/CmuxNext/app-ffi-pin.json"
   # No schedule: a scheduled run starts from the default branch (main), where
   # neither this job's ref check nor the ffi-release environment admits it.
-  # The landers merge with an App token or a person's token, whose pushes start
-  # this workflow; a merge whose push starts nothing is re-pinned by the next
-  # FFI publish (app-ffi-release.yml), as before this workflow existed.
+  # A merge with an App token or a person's token starts this workflow by its
+  # push. A merge with the job's GITHUB_TOKEN starts no push workflow, so the
+  # batch lander dispatches this one after it lands (scripts/ci/next_batch.py
+  # after_landing); with nothing newer published the run changes nothing.
   workflow_dispatch:
 
 permissions: {}
@@ -48,6 +49,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      pull-requests: read
       checks: read
       statuses: read
     # One group with app-ffi-release.yml's repin job: re-pins run one at a time
@@ -169,6 +171,22 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
           filter: tree:0
+
+      # The host-mirror checkout stores no push credential (its token only reads refs), so the re-pin's
+      # `git push origin $tip:refs/heads/$staging` failed with "could not read Username": app FFI release runs
+      # 46369644546 and 46372392472 (2026-11-30, after #67350 moved this job onto the mirror) re-pinned nothing
+      # and the app FFI pin fell 286 min behind (bound 120). Persist the release App token the way
+      # actions/checkout's persist-credentials does.
+      - name: Give the mirror checkout the release App's push credential
+        if: steps.mirror-1.outputs.served == 'true'
+        shell: bash
+        env:
+          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          [[ -n "$PUSH_TOKEN" ]] || { echo "::warning::no release App token: the re-pin's push has no credential"; exit 0; }
+          echo "::add-mask::$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')"
+          git config --local "http.https://github.com/.extraheader" \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')"
 
       - name: Pin the newest published release and open or update the pull request
         env:

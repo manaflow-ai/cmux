@@ -49,10 +49,19 @@ The gates, each the same invocation as its push-time job:
   test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
                   the PR adds names every field of a struct from another file only with `..Default::default()` or a
                   `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
+  access levels   scripts/ci/access_levels.py check --base BASE --head MERGE: a Rust path or re-export, or a Swift
+                  type or member reference, in a changed file (or a file naming what the change narrowed) that its
+                  access level does not allow (E0603, E0364, "inaccessible due to 'internal' protection level"), in
+                  seconds instead of after the compile; a finding BASE shares is a note
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
                   missing from the catalog fails only when BASE does not already miss it (a base red is a note)
+  verify-local    scripts/ci/fast_gate_verify_local.py --base BASE --merge MERGE: each scripts/verify-local.py check
+                  (ci.yml's Fast static checks, skipped on feat-cmux-next pull requests) whose declared inputs the PR
+                  changes; a failure BASE shares is a note (hosted#738)
+  static capabilities  tests/test_cmux_next_static_capability_runtime_only.py: an app-listed capability that
+                  identify_capabilities adds at runtime is in RUNTIME_ONLY (else the nightly's bundle step refuses it)
 
 The panic ratchet is the workflow's own job (panic-ratchet: it needs Rust and a cmux-tui build, so it is
 not a gate here). cmux-tui-spec.yml's clippy job judges a pull request's Rust against the
@@ -110,6 +119,12 @@ DEEPEN_FALLBACK_FILTER = "--filter=blob:none"
 # but not in a promisor pack; objects borrowed from an alternate store (the VM's git mirror) count, and pack-objects
 # aborts on them. Both filters take that path, so blob:none failed the same way 3 s later. Without the alternate for
 # that one fetch nothing borrowed is linked; the alternate goes back right after (the gates read through it).
+# Why pack-objects aborts (bisected 2026-12-03): git 2.56's d43b9acb05 ("setup: unify setup of shallow file") turns the
+# --shallow-file a deepen passes index-pack into GIT_SHALLOW_FILE, so the local-links pack-objects child inherits the
+# fetch's shallow lock, walks past this checkout's cut into parents that are only in the pack still being indexed, and
+# aborts. A checkout with no alternate store (a plain actions/checkout) failed both filters (2026-12-03, job
+# 144300068943). index-pack skips a link to an object in a promisor pack, so the retry there packs the loose objects
+# and marks every local pack a promisor pack (promise_local_objects).
 LOCAL_REPACK_ABORT = "repack local links"
 
 
@@ -288,10 +303,24 @@ def fetch_without_alternates(repo: Path, remote: str, filt: str, how: str, wants
         aside.replace(alternates)
 
 
+def promise_local_objects(repo: Path) -> bool:
+    """Pack the loose objects and mark every local pack a promisor pack, so `index-pack --promisor` links to none of
+    them (LOCAL_REPACK_ABORT). The objects stay; git only takes an object they name and lack as the remote's to
+    fetch, which a filtered checkout already does. False when the repack fails."""
+    if git(repo, "repack", "-q", "-d", check=False).returncode != 0:
+        return False
+    packs = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack").stdout.strip())
+    for pack in packs.glob("pack-*.pack"):
+        marker = pack.with_suffix(".promisor")
+        if not marker.exists():
+            marker.write_text("")
+    return True
+
+
 def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     """One deepen fetch, commits only. When pack-objects aborts on it: this runner's local-links repack
-    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store; any other abort the same fetch with
-    blob:none."""
+    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store, or, with none, after promise_local_objects;
+    any other abort the same fetch with blob:none."""
     result = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
     if result.returncode == 0:
         return
@@ -300,7 +329,13 @@ def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     if LOCAL_REPACK_ABORT in result.stderr:
         log(f"fast-gates: {DEEPEN_FILTER} {how} aborted in this runner's local-links repack; again without the alternate store")
         retried = fetch_without_alternates(repo, remote, DEEPEN_FILTER, how, wants)
-        if retried is not None:
+        if retried is None and promise_local_objects(repo):
+            log("fast-gates: no alternate store; again with the local objects in promisor packs")
+            retried = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
+            if retried.returncode == 0:
+                return
+            result = retried
+        elif retried is not None:
             if retried.returncode == 0:
                 return
             raise SystemExit(f"fast-gates: git fetch {DEEPEN_FILTER} {how} without the alternate store failed: "
@@ -533,6 +568,12 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
         ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
                                   "--base", base, "--head", merge]),
+        # Every pull request, source text only: Leo, 2026-12-01: "shouldn't we have faster static analysis tools that
+        # can flag private/public breaks earlier?" A Rust path or re-export, or a Swift type or member reference, that
+        # its access level does not allow, named in seconds; the compile named #71869, #72035, #67401, #70826 and
+        # #62417 only after they landed. A finding the base shares is a note.
+        ("access levels", [py, "-I", "scripts/ci/access_levels.py", "check", "--base", base, "--head", merge,
+                           "--repo", str(repo)]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).
@@ -551,6 +592,15 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # with BASE from git objects (NOW's code_shape.palette_coverage read 4 for hours on 2026-11-28 because
         # nothing ran palette-coverage.py before a merge).
         ("palette coverage", [py, "-I", "scripts/ci/palette_coverage_gate.py", "--base", base, "--repo", str(repo)]),
+        # Every pull request: ci.yml's Fast static checks (verify-local.py) skips feat-cmux-next pull requests, so a
+        # package group, string catalog or Xcode project break showed up only after the merge (hosted#738). Runs the
+        # verify-local checks whose own declared inputs changed; a failure BASE shares is a note.
+        ("verify-local", [py, "scripts/ci/fast_gate_verify_local.py", "--base", base, "--merge", merge,
+                           "--repo", str(repo)]),
+        # Every pull request, text only (10 s): a capability identify_capabilities adds at runtime and the app lists is
+        # in daemon_capability_needs.py's RUNTIME_ONLY, or the bundle step refuses every nightly. cmux-next-guards
+        # runs this test only after the merge, so #70486 stopped the NEXT nightly (run 46548440788).
+        ("static capabilities", [py, "tests/test_cmux_next_static_capability_runtime_only.py"]),
     ]
     if tier == "pr":
         if deferred is not None:
@@ -623,6 +673,56 @@ def child_cpu_seconds(output: str) -> float | None:
             return None
         values.append(float(matches[-1]))
     return sum(values)
+
+
+# A gate the host killed has no verdict: a lane VM's session memory cap OOM-kills tools under load, and the push was
+# held as red with every failed gate a kill (helper L's retry-prompts push, 2026-12-01: prepush gate and protocol
+# skew exit 137, crash-class rules' check-concurrency.sh "Killed" turned into "red for files this change touches",
+# crash ratchet "did not run on the head (exit -9 ...)", the bundle matrix's esbuild crash trace as its message).
+# SIGKILL and SIGTERM, as the gate's own exit (a child's return code) or through a shell or `time` (128 + signal).
+KILL_CODES = frozenset({137, 143, -9, -15})
+# The marks a killed child leaves in a gate's output: bash's job report ("line 21: 634516 Killed   CMD"), a bare
+# "Killed", an exit 137 or -9 a gate reports for its tool, a Go runtime out of memory, a Go stack frame (esbuild's
+# service dumps its goroutines when its worker is killed: "bundler.go:1630 +0xd65"), and a tool's own "(infra)" tag.
+KILL_MARK = re.compile(
+    r"^(?:.*\bline \d+: +\d+ Killed\b.*"
+    r"|\s*(?:error: )?Killed\s*"
+    r"|.*\b(?:exit(?:ed with code)?|exit code) (?:137|-9)\b.*"
+    r"|.*was terminated by signal SIGKILL.*"
+    r"|fatal error: runtime: out of memory.*"
+    r"|::error (?:[^\n]*?,)?title=[^\n]*\(infra\)(?:,[^\n]*)?::.*)$", re.M)
+# Every error annotation a gate prints, titled or not: (title, message).
+GATE_ERROR = re.compile(r"^::error(?: (?:[^\n]*?,)?title=([^\n]*?)(?:,(?:file|line|endLine|col|endColumn)=[^,\n]*)*)?::(.*)$",
+                        re.M)
+# An error that is the kill itself, not a finding: an "(infra)" title, the kill as the whole message, a Go stack
+# frame or goroutine header, a lint that "failed without a finding", or a check that "did not run" on a killed exit.
+KILL_ERROR = re.compile(
+    r"^\s*(?:(?:error: )?Killed"
+    r"|(?:error: )?\"?[^\s\"]+\"? exited with code (?:137|-9)"
+    r"|(?:error: )?script \"[^\"]+\" exited with code (?:137|-9)"
+    r"|.*was terminated by signal SIGKILL.*"
+    r"|(?:\S+/)?[\w.-]+\.go:\d+ \+0x[0-9a-f]+"
+    r"|goroutine \d+ \[.*"
+    r"|fatal error: .*"
+    r"|The lint failed without a finding\b.*"
+    r"|.*\bdid not run on the (?:head|base) \(exit (?:137|-9|143|-15)\b.*"
+    r"|\$ .+)\s*$")
+
+
+def killed_without_finding(code: int | None, output: str) -> bool:
+    """True when the gate failed because the host killed it or one of its tools, and it reported no finding: its
+    exit is a kill (KILL_CODES), or its output carries a kill mark (KILL_MARK), and every error it printed is the
+    kill itself (an "(infra)" title or a KILL_ERROR message). A gate that also printed a real finding keeps its red.
+    No verdict either way: the gate reruns on CI, where it judges."""
+    if code in (0, None):
+        return False
+    if code not in KILL_CODES and not KILL_MARK.search(output):
+        return False
+    for title, message in GATE_ERROR.findall(output):
+        if title.endswith("(infra)") or KILL_ERROR.match(message):
+            continue
+        return False
+    return True
 
 
 def read_gate_log(handle) -> str:
@@ -827,6 +927,11 @@ def run(args: argparse.Namespace) -> int:
                 continue
             print(f"::group::{name}", flush=True)
             code, seconds, output, _cpu = active_results[name]
+            killed = killed_without_finding(code, output)
+            if killed:
+                # Its errors are the kill, not findings: shown as warnings, so a reader of the job (wt push's
+                # receipt, the checks tab) counts the one "(infra)" error below and no finding.
+                output = re.sub(r"(?m)^::error\b", "::warning", output)
             if output:
                 print(output, end="" if output.endswith("\n") else "\n", flush=True)
             print("::endgroup::", flush=True)
@@ -836,10 +941,16 @@ def run(args: argparse.Namespace) -> int:
                       f"the gates' {args.budget_seconds}s budget, and was stopped so the job reports it instead of "
                       "being cancelled at its limit. A stalled install (a registry that stops answering) is not a "
                       "finding: rerun the job.", flush=True)
+            elif killed:
+                outcome = f"failed (killed: exit {code}, no finding)"
             else:
                 outcome = "passed" if code == 0 else f"failed (exit {code})"
             print(f"{name}: {outcome} in {seconds:.1f}s", flush=True)
-            if code not in (0, None):
+            if outcome.startswith("failed (killed"):
+                print(f"::error title={name} (infra)::{name} was killed on the merge with base {args.base} (exit "
+                      f"{code}) and reported no finding: an infra error, likely out of memory, not a finding of this "
+                      "change; free memory or rerun the gate", flush=True)
+            elif code not in (0, None):
                 print(f"::error title=fast gates: {name}::{name} failed on the merge with base {args.base}")
             rows.append((name, outcome, seconds))
         # Inside the try: its --fix runs bun too, under the BUN_TMPDIR the finally removes.
@@ -884,7 +995,9 @@ def run(args: argparse.Namespace) -> int:
 # the status says success. Before, the dispatch ran no compile at all: cmux#67401 (ChatName private re-export) landed
 # at 11:48Z on 2026-11-29 and cmux-tui stopped compiling on feat-cmux-next. Leo, 2026-11-29: "this is lint level shit
 # you would've seen block scompiles and thereforeshouldnt merge".
-SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.swift|/Package\.resolved)$"
+# The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
+# shim_history_actor.mm break that no compile gate saw, since this matched only .swift.
+SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.

@@ -56,7 +56,6 @@ function ConnectionRow({ row, busy, onRun }: { row: HubConnection; busy: boolean
             data-tone={row.healthy ? "success" : "attention"}
             data-hub-status=""
           >
-            <span className="accounts-dot" aria-hidden="true" />
             {row.statusLabel}
           </span>
           {row.reconnect && !confirming && !reconnecting && (
@@ -607,7 +606,6 @@ export function IntegrationsHubCard() {
                           </div>
                           <span className="row-control">
                             <span className="accounts-status devices-status" data-tone={AUDIT_TONE[row.tone]}>
-                              <span className="accounts-dot" aria-hidden="true" />
                               {row.eventLabel}
                             </span>
                           </span>

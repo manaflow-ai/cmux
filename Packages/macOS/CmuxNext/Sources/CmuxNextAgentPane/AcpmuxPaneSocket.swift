@@ -91,7 +91,10 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         /// Caught up enough to end a shed episode: a quarter of the queue or less waits. A held
         /// page is never caught up: its episode ends once it drains again, so it reads what it missed once.
         func caughtUp(_ limits: AgentPaneTransport.Limits) -> Bool {
-            limits.queueBounds.caughtUp(frames: heldFrames, bytes: heldBytes, held: pageHeld)
+            // The kept records the episode holds for its marker are not a backlog: counted, a few of them
+            // would keep the page from ever being caught up.
+            limits.queueBounds.caughtUp(frames: heldFrames - episode.deferred.count,
+                                        bytes: heldBytes - episode.deferredBytes, held: pageHeld)
         }
     }
 
@@ -524,8 +527,11 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
         }
         // A pass's transcript records kept in a shed episode wait for its marker (``PageShedEpisode/deferred``).
         // Passes and the episode's end run on the inbound queue, so it cannot end before this lock.
+        // Only a record the episode keeps waits (a prompt, a permission ask): one it would shed that was
+        // checked after the episode began came in before it, so its seq is below the hole and it goes now.
+        // Held back, every such record counted against ``State/caughtUp(_:)`` and the episode never ended.
         let records: [Int: Int] = endsPass && state.withLock({ $0.episode.running })
-            ? Dictionary(uniqueKeysWithValues: frames.indices.filter { AcpmuxPaneShedding.transcriptRecord(frames[$0]) }
+            ? Dictionary(uniqueKeysWithValues: frames.indices.filter { AcpmuxPaneShedding.transcriptRecord(frames[$0]) && !AcpmuxPaneShedding.sheddable(frames[$0]) }
                 .map { ($0, frames[$0].utf8.count) })
             : [:]
         let bytes = frames.reduce(0) { $0 + $1.utf8.count }

@@ -242,10 +242,10 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
                                 }])
             },
             // Feed shows it too (2026-11-19), at the same place.
-            Scene(group: g, id: "new-task-button-feed", args: ["-cmux-mobile-tab", "feed", "-cmux-mobile-fresh-task-setup"]) { app in
+            Scene(group: g, id: "new-task-button-feed", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-fresh-task-setup"]) { app in
                 Self.placed(app)
             },
-            Scene(group: g, id: "new-task-button-feed-composer", args: ["-cmux-mobile-tab", "feed", "-cmux-mobile-fresh-task-setup"]) { app in
+            Scene(group: g, id: "new-task-button-feed-composer", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-fresh-task-setup"]) { app in
                 C.steps([{ Self.placed(app) }, { Self.openComposer(app) }])
             },
             // A pushed page (a workspace) has no button.
@@ -254,10 +254,13 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
                          { C.tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
                          { Self.check(!C.any(app, "workspaces.newTask").exists, "New Task button on a pushed page") }])
             },
-            Scene(group: g, id: "entry-hidden-no-agents", args: Self.list + ["-cmux-mobile-no-agents"]) { app in
-                C.steps([{ Self.check(!C.any(app, "workspaces.newTask").exists, "New Task button shown with no agents") },
-                         { C.longPress(C.any(app, "workspaces.new"), "New Workspace button") },
-                         { Self.check(!C.any(app, "workspaces.newTask").exists, "New Task is offered") }])
+            // No agent on the Mac: the button stays (I37), and New Task says to set one up.
+            Scene(group: g, id: "entry-no-agents", args: Self.list + ["-cmux-mobile-no-agents"]) { app in
+                C.steps([{ Self.placed(app) },
+                         { Self.openComposer(app) },
+                         { Self.check(C.any(app, "taskComposer.blocker").label.contains("Set up an agent in cmux on your Mac"),
+                                      "New Task doesn't say to set up an agent") },
+                         { Self.check(!app.buttons["taskComposer.start"].firstMatch.isEnabled, "Start is on with no agent") }])
             },
             // A plain tap opens an agent chat in the latest project folder (2026-11-17); with no
             // agents on the Mac it is still a terminal.
@@ -365,7 +368,7 @@ final class TaskComposerCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "agents-failed-list", args: Self.list + ["-cmux-mobile-task-catalog", "failed"]) { app in
                 C.steps([{ Self.openComposer(app) }, { Self.openAgents(app) },
-                         { Self.check(!C.any(app, "taskComposer.agents.retry").exists, "a Try Again (the list is read again on its own)") }])
+                         { Self.check(C.any(app, "taskComposer.agents.retry").exists, "no Try Again") }])
             },
             Scene(group: g, id: "agents-empty", args: Self.list + ["-cmux-mobile-task-catalog", "empty"]) { app in
                 C.steps([{ Self.openComposer(app) }, { Self.type(app, "Anything") },

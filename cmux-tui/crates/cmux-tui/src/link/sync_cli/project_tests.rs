@@ -4,16 +4,54 @@ use std::os::unix::net::UnixListener;
 use std::process::Command;
 
 use super::*;
-use cmux_projection::manifest::Kind;
+use cmux_projection::manifest::{Kind, Manifest};
 use std::collections::BTreeMap;
 
+struct Listed {
+    manifest: Manifest,
+    catalog: catalog::Catalog,
+    snapshot: snapshot::Snapshot,
+    hot_newest: Vec<u32>,
+    base_stage: Option<base::BaseStage>,
+}
+
+impl Source for Listed {
+    fn read(&self, entry: u32, offset: u64, len: u32) -> Part {
+        self.catalog.read(entry, offset, len)
+    }
+
+    fn whole(&self, entry: u32) -> Part {
+        self.catalog.whole(entry)
+    }
+}
+
+fn from_built(built: build::BuiltProjection) -> Listed {
+    let raw = built.snapshot.read_all().unwrap();
+    let manifest = Manifest::decode(&raw).unwrap();
+    Listed {
+        manifest,
+        catalog: built.catalog,
+        snapshot: built.snapshot,
+        hot_newest: built.hot_newest,
+        base_stage: built.base_stage,
+    }
+}
+
+fn list(folder: &Path) -> anyhow::Result<Listed> {
+    list_with_carry(folder, None)
+}
+
+fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
+    Ok(from_built(build::build(folder, false, &[], carry, true)?))
+}
+
 fn head_listing(folder: &Path) -> Listed {
-    head::list_head(folder).unwrap().0
+    from_built(head::list_head(folder).unwrap())
 }
 
 fn full_listing(folder: &Path) -> Listed {
-    let (_, dirs) = head::list_head(folder).unwrap();
-    head::list_full(folder, dirs).unwrap().0
+    let head = head::list_head(folder).unwrap();
+    from_built(head::list_full(folder, &head.dirs, false).unwrap().0)
 }
 
 fn manifest_kinds(listed: &Listed) -> BTreeMap<String, Kind> {
@@ -398,8 +436,9 @@ fn dial_uses_the_line_carrier_for_manifest_bytes() {
         writer.flush().unwrap();
     });
 
+    let snap = snapshot::Snapshot::from_bytes(&manifest).unwrap();
     let (reader, answer) =
-        dial(&socket, "chat-test", "/workspace", &manifest, Offer::Full, false).unwrap();
+        dial(&socket, "chat-test", "/workspace", Some(&snap), Offer::Full, false).unwrap();
     assert!(ok(&answer));
     drop(reader);
     server.join().unwrap();
@@ -613,7 +652,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
 
     // No quiet socket (an older carrier serve, or a daemon's own socket): the main one.
     assert_eq!(quiet_socket(&socket), None);
-    let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(ok(&dialed.unwrap().1));
     assert!(!quiet, "no quiet socket: the main one, as before");
     assert_eq!(main.load(Ordering::SeqCst), 1);
@@ -622,7 +661,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
     let quiet_path = dir.path().join("carrier.sock.quiet");
     std::fs::write(&quiet_path, "").unwrap();
     assert_eq!(quiet_socket(&socket), None);
-    let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(ok(&dialed.unwrap().1) && !quiet);
     assert_eq!(main.load(Ordering::SeqCst), 2);
     std::fs::remove_file(&quiet_path).unwrap();
@@ -637,7 +676,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(quiet_socket(&socket), Some(quiet_path.clone()));
-    let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(ok(&dialed.unwrap().1) && !quiet);
     assert_eq!(main.load(Ordering::SeqCst), 3);
     std::fs::remove_file(&quiet_path).unwrap();
@@ -645,7 +684,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
     // A live quiet socket: every redial goes there and none to the main one.
     let hushed = answering(&quiet_path);
     for n in 1..=2 {
-        let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+        let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
         assert!(ok(&dialed.unwrap().1));
         assert!(quiet, "the quiet socket is preferred");
         assert_eq!(hushed.load(Ordering::SeqCst), n);
@@ -665,7 +704,7 @@ fn a_quiet_refusal_is_a_failed_dial_and_the_redial_waits_half_a_second_flat() {
             drop(stream);
         }
     });
-    let (dialed, went_quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, went_quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(went_quiet);
     let error = format!("{:#}", dialed.expect_err("an unanswered dial fails"));
     assert!(error.contains("without answering"), "{error}");
@@ -705,9 +744,9 @@ fn the_ready_line_splits_the_gate_into_listing_encoding_and_mount() {
 fn an_empty_or_non_git_folder_is_projected_not_skipped() {
     let empty = tempfile::tempdir().unwrap();
     let listed = list(&std::fs::canonicalize(empty.path()).unwrap()).unwrap();
-    assert!(listed.served.iter().all(Option::is_none), "no file to serve");
+    assert_eq!(Source::whole(&listed, 0).status, wire::REFUSED, "no file to serve");
     assert_eq!(listed.manifest.len(), 1, "the folder itself and nothing in it");
-    let encoded = listed.manifest.encode().unwrap();
+    let encoded = listed.snapshot.read_all().unwrap();
     assert!(!encoded.is_empty(), "zero manifest bytes would ask the machine for a resume");
     let decoded = Manifest::decode(&encoded).unwrap();
     assert_eq!(decoded.len(), 1);
@@ -757,4 +796,161 @@ fn a_failed_or_unserved_projection_is_a_fallback_and_off_or_small_is_not() {
     assert!(failed.why.starts_with("dial: mount timed out"), "{}", failed.why);
     assert!(!failed.why.contains("second line"), "only the first line: {}", failed.why);
     assert_eq!(failed.json()["code"], json!("projection.failed"));
+}
+
+/// The whole folder will not come after the head mounted: the Mac's `projection.head_only` names
+/// the projection and a reason the agent can read, on one line and cut short.
+#[test]
+fn a_head_only_dial_names_the_projection_and_a_short_reason() {
+    let line = head::head_only_line("chat-1", "the listing failed");
+    assert_eq!(line["cmd"], cmux_tui_core::projection::HEAD_ONLY);
+    assert_eq!(line["name"], "chat-1");
+    assert_eq!(line["reason"], "the listing failed");
+    assert!(cmux_tui_core::projection::frame_command(&line.to_string()).is_some());
+
+    let error = anyhow::anyhow!("the machine refused the full listing:\n  {}", "x".repeat(1000))
+        .context("listing");
+    let reason = head::head_only_reason(&error);
+    assert!(reason.starts_with("listing: the machine refused the full listing: xxx"), "{reason}");
+    assert!(!reason.contains('\n'));
+    assert_eq!(reason.chars().count(), 303, "{reason}");
+    assert!(reason.ends_with("..."));
+    assert_eq!(head::head_only_reason(&anyhow::anyhow!("short")), "short");
+}
+
+#[test]
+fn streaming_build_matches_in_memory_manifest_bit_for_bit_including_deep_and_dash_paths() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(folder.path()).unwrap();
+    // Dash vs slash boundary: `a-b/x` vs `a/b/y` where `'-'` (0x2D) < `'/'` (0x2F) in ASCII
+    // but `0x00 < '-'` in nul_key order.
+    write_text(&root, "a-b/x.txt", "dash\n");
+    write_text(&root, "a/b/y.txt", "slash\n");
+    write_text(&root, "AGENTS.md", "# agents\n");
+    write_text(&root, ".claude/settings.json", "{}\n");
+    std::os::unix::fs::symlink("../a/b/y.txt", root.join("a-b/link-to-y")).unwrap();
+    // Deep >100-level directory chain to exercise DepthBuckets overflow.
+    let deep_dir = (0..105).map(|i| format!("d{i:03}")).collect::<Vec<_>>().join("/");
+    write_text(&root, &format!("{deep_dir}/leaf.txt"), "deep\n");
+    // Nested repo with a tracked secret and heavy folder.
+    let nested = root.join("subrepo");
+    write_text(&nested, "lib.rs", "pub fn f() {}\n");
+    write_text(&nested, "tls.key", "SECRET\n");
+    write_text(&nested, "node_modules/pkg/index.js", "module.exports = 1;\n");
+    git_in(&nested, &["init", "-q"]);
+    git_in(&nested, &["add", "-f", "."]);
+    git_in(&nested, &["commit", "-qm", "init"]);
+
+    let built = list(&root).unwrap();
+    // Build reference manifest via legacy in-memory `local::listed` + `Manifest::build`.
+    let (set, _) = local::listed(&root, local::Rules::Copy, None).unwrap();
+    let home = super::super::project_kept::tracked_kept(&root, &set);
+    let root_mtime = std::fs::metadata(&root).map(|m| mtime_ns(&m)).unwrap_or(0);
+    let mut items = Vec::new();
+    for (rel, file) in &set.files {
+        let (size, mt) = match &file.source {
+            local::Source::File(p) => {
+                let meta = std::fs::symlink_metadata(p).unwrap();
+                (meta.len(), mtime_ns(&meta))
+            }
+            local::Source::Bytes(b) => (b.len() as u64, 0),
+            local::Source::Checked(_) => unreachable!(),
+        };
+        items.push(cmux_projection::manifest::Item {
+            path: rel.clone(),
+            kind: Kind::File,
+            mode: file.permissions,
+            size,
+            mtime_ns: mt,
+            link: None,
+        });
+    }
+    for (rel, linked) in &set.links {
+        let mt = std::fs::symlink_metadata(root.join(rel)).map(|m| mtime_ns(&m)).unwrap_or(0);
+        items.push(cmux_projection::manifest::Item {
+            path: rel.clone(),
+            kind: Kind::Link,
+            mode: 0o777,
+            size: 0,
+            mtime_ns: mt,
+            link: Some(linked.target.clone()),
+        });
+    }
+    items.extend(home.iter().map(|k| k.item.clone()));
+    let mut reference = Manifest::build(root_mtime, items).unwrap();
+    for k in &home {
+        if let Some(idx) = reference.resolve(&k.item.path) {
+            reference.keep_home(idx, k.why.text()).unwrap();
+        }
+    }
+    let ref_wire = reference.encode().unwrap();
+    let streamed_wire = built.snapshot.read_all().unwrap();
+    assert_eq!(
+        streamed_wire, ref_wire,
+        "streamed wire manifest must match Manifest::build bit-for-bit"
+    );
+
+    // Verify revision::split_streaming over Catalog matches revision::split(&reference).
+    let expected_split = cmux_projection::revision::split(&reference).unwrap();
+    let mut streamed_pieces = Vec::new();
+    let summary = cmux_projection::revision::split_streaming(&built.catalog, &mut |piece| {
+        streamed_pieces.push(piece);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(summary.root, expected_split.root);
+    assert_eq!(summary.piece_hashes.len(), expected_split.pieces.len());
+    assert_eq!(summary.tree(), expected_split.tree());
+
+    // Verify project_hot::pick_catalog matches project_hot::pick.
+    let dirty = vec!["a/b/y.txt".to_owned()];
+    let ref_hot = super::super::project_hot::pick(&reference, &dirty);
+    let cat_hot =
+        super::super::project_hot::pick_catalog(&built.catalog, &dirty, &built.hot_newest);
+    assert_eq!(cat_hot, ref_hot);
+
+    // Verify BaseStage streams an equivalent Bring Back base manifest.
+    let mut stage = built.base_stage.expect("want_base requested");
+    let mut json_bytes = Vec::new();
+    let repos =
+        super::super::git_back::nested_bases(&root, ["subrepo/.git/HEAD".to_owned()].iter());
+    let sha = stage.write_json(&mut json_bytes, None, &repos).unwrap();
+    assert_eq!(sha.len(), 64);
+    let decoded_base: super::super::Manifest = serde_json::from_slice(&json_bytes).unwrap();
+    assert!(decoded_base.projected);
+    assert!(decoded_base.files.contains_key("a-b/x.txt"));
+    assert!(decoded_base.files.contains_key("a/b/y.txt"));
+    assert!(decoded_base.files.contains_key(&format!("{deep_dir}/leaf.txt")));
+    assert_eq!(
+        decoded_base.links.get("a-b/link-to-y").map(|l| l.target.as_str()),
+        Some("../a/b/y.txt")
+    );
+    assert!(decoded_base.repos.contains_key("subrepo"));
+}
+
+#[test]
+fn scoped_registry_isolates_same_remote_across_machines() {
+    let rec_a = registry::ScopedRecord {
+        remote: "/home/cmux/work/shared".into(),
+        name: "chat-a".into(),
+        served: ServerRecord {
+            machine: "machine-a".into(),
+            chat: "a".into(),
+            local: PathBuf::from("/Users/test/repo"),
+        },
+    };
+    let rec_b = registry::ScopedRecord {
+        remote: "/home/cmux/work/shared".into(),
+        name: "chat-b".into(),
+        served: ServerRecord {
+            machine: "machine-b".into(),
+            chat: "b".into(),
+            local: PathBuf::from("/Users/test/repo"),
+        },
+    };
+    assert_eq!(registry::ScopedRecord::decode(&rec_a.encode()), Some(rec_a.clone()));
+    assert_ne!(
+        registry::slot_key(&rec_a.served.machine, &rec_a.remote, &rec_a.name),
+        registry::slot_key(&rec_b.served.machine, &rec_b.remote, &rec_b.name),
+    );
 }

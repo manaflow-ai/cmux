@@ -66,6 +66,13 @@ struct CloudNewWorkspaceSettingTests {
         let deviceOff = EffectiveSettings.merge(file: JSONValue.object([:]), managed: ManagedPreferences(forced: policyOff), team: teamOn)
         #expect(deviceOff.managedKeys[key] == .device)
         #expect(!setting.useMyGitHubLogin(personal: deviceOff.fileRoot, effective: deviceOff.root))
+        // RFD 0241: a policy's off is told apart from the person's own (`policy_off` versus `off`).
+        #expect(setting.useMyGitHubLoginPolicyOff(personal: disabled.fileRoot, effective: disabled.root))
+        #expect(setting.useMyGitHubLoginPolicyOff(personal: deviceOff.fileRoot, effective: deviceOff.root))
+        let ownOff = EffectiveSettings.merge(file: declined, managed: ManagedPreferences(forced: policyOff), team: teamOff)
+        #expect(!setting.useMyGitHubLoginPolicyOff(personal: ownOff.fileRoot, effective: ownOff.root))
+        let plainOn = EffectiveSettings.merge(file: granted, managed: managersOn, team: teamOn)
+        #expect(!setting.useMyGitHubLoginPolicyOff(personal: plainOn.fileRoot, effective: plainOn.root))
     }
 
     /// `cloud.defaultImage` (Settings > Cloud > Default Image): Auto unless an environment id is set,
@@ -100,11 +107,31 @@ struct CloudNewWorkspaceSettingTests {
         #expect(SettingsSchema.agentRefusedKeys["cloud.newWorkspaceFolder"] != nil)
     }
 
-    /// Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud"; 2026-11-29: "local to autocloud/forced cloud".
-    @Test func autoCloudAndCloudToggleEachOfferLocalCloudAndAuto() {
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: false, autoCloud: false).isEmpty)
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: false, autoCloud: true) == ["local", "cloud", "auto"])
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: true, autoCloud: false) == ["local", "cloud", "auto"])
-        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: true, autoCloud: true) == ["local", "cloud", "auto"])
+    /// Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud"; 2026-11-29: "local to
+    /// autocloud/forced cloud"; 2026-12-01: "this is not an experiment. dont do off by default".
+    @Test func everyChatIsOfferedLocalCloudAndAutoWithNoSetting() {
+        let offered = CmuxConfigSnapshot.offeredPlaceModes
+        #expect(offered == ["local", "cloud", "auto"])
+    }
+
+    /// AutoCloud is gated behind `labs.autoCloud` until launch: off (the default), Auto is not offered and
+    /// `cloud.autoCloud` reads as off; on, both are as the person set them.
+    @Test func autoCloudWaitsForItsLabsFlag() {
+        let setting = CloudNewWorkspaceSetting()
+        func snapshot(_ root: JSONValue) -> CmuxConfigSnapshot {
+            CmuxConfigSnapshot(root: root, density: nil, metrics: [:], shortcuts: [:], diagnostics: [])
+        }
+        let keyOnly = JSONValue.object(["cloud": .object(["autoCloud": .bool(true)])])
+        #expect(!setting.autoCloud(in: keyOnly))
+        #expect(snapshot(.object([:])).placeModes == ["local", "cloud"])
+        #expect(snapshot(keyOnly).placeModes == ["local", "cloud"])
+        let labOn = JSONValue.object(["labs": .object(["autoCloud": .bool(true)])])
+        #expect(!setting.autoCloud(in: labOn))
+        #expect(snapshot(labOn).placeModes == ["local", "cloud", "auto"])
+        let both = JSONValue.object(["labs": .object(["autoCloud": .bool(true)]), "cloud": .object(["autoCloud": .bool(true)])])
+        #expect(setting.autoCloud(in: both))
+        // The chat page never sees AutoCloud on while the flag is off.
+        #expect(AgentPaneDisplaySetting(fileRoot: keyOnly).values["cloud.autoCloud"] == nil)
+        #expect(AgentPaneDisplaySetting(fileRoot: both).values["cloud.autoCloud"] == .bool(true))
     }
 }

@@ -3893,6 +3893,9 @@ mod newtab_agent_identity;
 #[cfg(unix)]
 #[path = "cli/remote_update_need.rs"]
 mod remote_update_need;
+#[cfg(unix)]
+#[path = "cli/sessions_ledger_cli.rs"]
+mod sessions_ledger_cli;
 #[path = "cli/settings_owner.rs"]
 mod settings_owner;
 #[path = "cli/state_helpers.rs"]

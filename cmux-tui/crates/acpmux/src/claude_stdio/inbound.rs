@@ -16,12 +16,20 @@ impl Translator {
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let sub = line.get("subtype").and_then(Value::as_str).unwrap_or("");
         let main_line = line.get("parent_tool_use_id").and_then(Value::as_str).is_none();
-        // A hook run's report (`--include-hook-events`): counted, never shown (hook_bytes.rs).
+        // A hook run's report (`--include-hook-events`): counted (hook_bytes.rs), and a run that
+        // said something becomes one bounded `hook_run` row the Verbose view shows (hook_runs.rs);
+        // the raw line itself stays out of the log.
         if hook_bytes::unlogged(line) {
             if let Some(counted) = hook_bytes::response_bytes(line) {
                 self.hook_bytes.add(counted);
             }
-            return Vec::new();
+            let Some(run) = hook_runs::update(line) else { return Vec::new() };
+            let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
+            let sid = self.line_session(parent);
+            return vec![Message::notification(
+                method::SESSION_UPDATE,
+                json!({"sessionId": sid, "update": run}),
+            )];
         }
         let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
         if main_line && kind == "system" && sub == "status" {
@@ -120,7 +128,7 @@ impl Translator {
                     out.push(upd(goal));
                 }
                 if let Some(m) = line.get("model").and_then(Value::as_str) {
-                    *self.model.lock().await = m.to_owned();
+                    super::model_ids::apply_init(&self.model, m).await;
                 }
                 if let Some(m) = line.get("permissionMode").and_then(Value::as_str) {
                     *self.mode.lock().await = m.to_owned();

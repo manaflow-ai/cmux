@@ -1,6 +1,9 @@
 //! A signed Native owner may use the agent carrier without becoming a local
 //! connection. Every other command retains the remote entry's original policy.
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use cmux_link::token::VmKind;
 use serde::Deserialize;
 
@@ -75,6 +78,8 @@ const COMMANDS: &[&str] = &[
     "agent-transfer-commit",
     "agent-transfer-abort",
     "agent-transfer-source",
+    "agent-transfer-info",
+    "agent-transfer-preflight",
     "agent-inventory",
     "agent-inventory-refresh",
     "agent-inventory-watch",
@@ -170,6 +175,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::CREDENTIAL_WITHDRAWAL_CAPABILITY,
     agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY,
     agent_session_attach::agent_session_start::CLAUDE_TEAM_ROUTE_CAPABILITY,
+    agent_session_attach::agent_session_start::HOSTED_MCP_CAPABILITY,
     // A start with no folder (`agent-session-start`, already admitted): the machine makes
     // `~/chats/<id>`. Without it here the app refuses a no-folder start before sending it.
     AGENT_SESSION_START_NO_CWD_CAPABILITY,
@@ -249,11 +255,17 @@ pub(super) fn admits(frame: &str) -> bool {
         })
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxNativeOwnerExt {
     /// Signed connection metadata only; no request or local guest marker can
     /// manufacture this authority. Revocation and host policy are read again
     /// on every request, including read/attach/transfer continuation requests.
-    pub(super) fn is_native_agent_owner(&self, client: u64) -> bool {
+    fn is_native_agent_owner(&self, client: u64) -> bool;
+    fn agent_carrier_allowed(&self, client: u64) -> bool;
+}
+
+impl MuxNativeOwnerExt for Mux {
+    fn is_native_agent_owner(&self, client: u64) -> bool {
         let signed_owner = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
@@ -265,7 +277,7 @@ impl Mux {
             && self.agent_host_gate(client, None).is_ok()
     }
 
-    pub(super) fn agent_carrier_allowed(&self, client: u64) -> bool {
+    fn agent_carrier_allowed(&self, client: u64) -> bool {
         (self.control_clients().is_unix(client) && !self.is_remote_client(client))
             || self.is_native_agent_owner(client)
     }

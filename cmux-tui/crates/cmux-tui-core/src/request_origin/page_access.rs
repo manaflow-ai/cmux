@@ -489,6 +489,7 @@ const fn access(operation: Op) -> Access {
         | Op::CloudArtifactsRead
         | Op::CloudMachineChatAccess
         | Op::CloudMachineShareChat
+        | Op::CloudMachineChatSecrets
         | Op::CloudMachineChiefStart
         | Op::CloudMachineChiefResize
         | Op::CloudMachineSetupDesktop
