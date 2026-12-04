@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
-import type { FolderManifest, MachineFolderRestoreRequest, MachineFolderRestoreResponse } from "@cloud-ts/protocol/ext/folder";
+import type { FolderManifest, MachineFolderProjectRequest, MachineFolderRestoreRequest, MachineFolderRestoreResponse } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_NS } from "@cloud-ts/protocol/ext/folder";
 import type { BlobRef } from "@cloud-ts/protocol/ext/move";
 import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-git.ts";
@@ -10,6 +10,7 @@ import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-g
 /** Where a move keeps the state both sides agree on (move-git.ts). */
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
+import { projectFolder, unprojectAll } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
@@ -99,6 +100,11 @@ export const folder: MachineExt = {
   ns: FOLDER_NS,
   async handle(msg: Ext, api: MachineApi) {
     if (msg.type === "restore") return api.reply(msg, await restore(msg.body as MachineFolderRestoreRequest, api));
+    // A folder too big to copy: shown from the person's computer as it is read (projection.ts).
+    if (msg.type === "project") return api.reply(msg, await projectFolder(msg.body as MachineFolderProjectRequest, api));
     if (msg.id) api.reply(msg, { error: `unknown folder request ${msg.type}` });
+  },
+  shutdown() {
+    void unprojectAll();
   },
 };

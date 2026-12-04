@@ -21,7 +21,7 @@ import { SIZES } from "@cloud-ts/protocol";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
-import { bringsFolder, folderStart } from "./folders.ts";
+import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
@@ -161,6 +161,8 @@ export class Bridge {
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
     this.client = new CloudClient(opts);
     this.store = new SessionStore(o.statePath);
+    // Folders too big to copy are served from this computer as their machines read them (folders.ts).
+    resumeProjections(this.client, o.statePath, (line) => this.log(line));
     this.extras = new Extras(
       {
         client: this.client,
@@ -540,7 +542,7 @@ export class Bridge {
         }
         let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
         try {
-          folder = brings && s.cwd ? await folderStart(this.client, s.cwd, (l) => this.log(l)) : undefined;
+          folder = brings && s.cwd ? await folderStart(this.client, s.cwd, (l) => this.log(l), { statePath: this.o.statePath, env: this.o.env }) : undefined;
         } catch (e) {
           // A folder Cloud cannot bring (too big, unreadable) is the chat's answer in its own words, with what to
           // do next: as a failed request the pane drew only "ran into a problem" over them.

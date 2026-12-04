@@ -329,9 +329,10 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   console.log(`folder start through the bridge: ${ms} ms to the first reply; ${b.logs.find((l) => l.startsWith("folder site:"))}`);
 }, 120_000);
 
-test("through the bridge: a folder over the cap is answered in the chat in words and starts nothing", async () => {
+test("through the bridge: with projection off, a folder over the cap is answered in the chat in words and starts nothing", async () => {
   const f = join(dir, "huge-files"); // made above: over the cap
-  const b = bridge();
+  // Projection on (the default) starts the chat with the folder shown from here: test/projection.test.ts.
+  const b = bridge({ CMUX_CLOUD_V2_PROJECTION: "off" });
   await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
   const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
   const before = app.control.listThreads().length;

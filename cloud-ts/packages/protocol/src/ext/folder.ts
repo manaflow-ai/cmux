@@ -21,7 +21,42 @@ export const FOLDER_MAX_BYTES = 256 * 1024 * 1024;
 export const FOLDER_MAX_FILES = 100_000;
 
 /** On `CreateThreadRequest.folder`: the folder whose manifest `POST /v1/folders/:id` brings. */
-export type FolderStart = { id: string; name: string };
+/** `projected`: the folder is not copied; the machine reads it from the computer as it goes (below). */
+export type FolderStart = { id: string; name: string; projected?: boolean };
+
+// ---- projection: a folder too big to copy ----
+//
+// A folder over the caps is not copied. The machine shows it as it is on the person's computer
+// and reads from there as the agent goes: a directory is listed the first time it is opened, a
+// file's bytes are fetched the first time they are read, and both are kept on the machine from
+// then on. Everything the agent writes lands in a folder of the machine's own, over the
+// projected one (a kernel overlay): nothing is ever written to the person's computer.
+//
+// The computer serves its folder over its live socket (Ext `serve`, ns "folder"): the machine
+// asks the control plane (`POST /v1/folders/machine/:id/fetch`, its link token), the control
+// plane hands the question to the computer (Ext `fetch`), and the computer answers over HTTP
+// (`POST /v1/folders/:id/answers/:req`). While the computer is away, what the machine already
+// holds still reads; anything else fails with an I/O error within `PROJECTION_FETCH_MS`.
+
+/** How long one question to the person's computer may take before the read fails. */
+export const PROJECTION_FETCH_MS = 15_000;
+/** The most bytes of a file one fetch brings. */
+export const PROJECTION_READ_BYTES = 4 * 1024 * 1024;
+/** The most entries one listing answer brings (the asked directory and directories below it). */
+export const PROJECTION_LIST_ENTRIES = 6000;
+
+/** One name in a projected directory: `t` file, directory or link; `m` the mode bits; `s` bytes; `mt` modified, in ms; `l` a link's target. */
+export type ProjectedEntry = { n: string; t: "f" | "d" | "l"; m: number; s: number; mt: number; l?: string };
+/** What the folder itself is: sent once, with the start. */
+export type FolderProjection = { v: 1; name: string; root: ProjectedEntry };
+
+export type ProjectionFetch = { op: "list"; path: string } | { op: "read"; path: string; off: number; len: number };
+/** The Ext `fetch` body the computer gets. */
+export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
+/** A `list` answer: the asked directory, and as many directories below it as fit, each by its path from the folder ("" for the folder). */
+export type ProjectionListing = { dirs: Record<string, ProjectedEntry[]> };
+/** Why a fetch failed, as the errno the machine's read ends with. */
+export type ProjectionErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EACCES" | "EIO";
 
 export type FolderGit = {
   branch: string | null;
@@ -53,8 +88,9 @@ export type FolderManifest = {
 };
 
 /** `POST /v1/folders/:id`: the manifest once the chunks are up, or why the folder cannot come. */
-export type FolderPutRequest = { manifest: FolderManifest } | { error: string; code?: string };
+export type FolderPutRequest = { manifest: FolderManifest } | { projection: FolderProjection } | { error: string; code?: string };
 
 // ---- control plane <-> machine (Ext bodies, ns "folder") ----
 export type MachineFolderRestoreRequest = { sessionId: string; manifest: FolderManifest };
 export type MachineFolderRestoreResponse = { cwd: string; ms: number };
+export type MachineFolderProjectRequest = { sessionId: string; id: string; projection: FolderProjection };

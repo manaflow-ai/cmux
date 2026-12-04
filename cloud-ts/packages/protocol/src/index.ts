@@ -278,7 +278,7 @@ export type CreateThreadRequest = {
   cwd?: string; // a folder on the machine
   repo?: RepoRef; // clone and start there (environments/repos workstream)
   /** A folder of the person's computer to start in; its manifest arrives by `POST /v1/folders/:id` (ext/folder.ts). */
-  folder?: { id: string; name: string };
+  folder?: { id: string; name: string; projected?: boolean };
   environmentId?: string; // boot from this environment's snapshot
   projectId?: string;
   /**

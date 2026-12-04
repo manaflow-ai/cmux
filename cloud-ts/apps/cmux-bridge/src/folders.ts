@@ -1,22 +1,85 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import { newId } from "@cloud-ts/protocol";
 import type { FolderStart } from "@cloud-ts/protocol/ext/folder";
-import { isProjectFolder, prepareFolder, sendFolder } from "../../../packages/client/src/folder.ts";
+import { FolderError, isProjectFolder, prepareFolder, sendFolder } from "../../../packages/client/src/folder.ts";
+import { type ProjectionServer, serveProjections } from "../../../packages/client/src/projection.ts";
 
 // The chat's folder on this computer, brought to the machine as the thread's working folder
-// (packages/client/src/folder.ts). What goes is decided before the thread is asked for, so a
-// folder over the cap fails the prompt with nothing started; the pack streams up while the
-// control plane places the machine.
+// (packages/client/src/folder.ts). What goes is decided before the thread is asked for; the
+// pack streams up while the control plane places the machine.
+//
+// A folder over the copy's caps is not refused: it is projected (packages/client/src/projection.ts).
+// Nothing of it is sent up front; the machine shows it and this bridge answers for each
+// directory and file as the agent reads them, for as long as a bridge of this computer runs.
+// `CMUX_CLOUD_V2_PROJECTION=off` refuses such a folder in words instead, as before.
 
 /** Whether chats started in `cwd` bring it along. `CMUX_CLOUD_V2_FOLDERS=off` names the GitHub remote to clone instead. */
 export function bringsFolder(cwd: string | undefined, env: Record<string, string | undefined>): cwd is string {
   return env.CMUX_CLOUD_V2_FOLDERS !== "off" && isProjectFolder(cwd);
 }
 
+// ---- projected folders this computer serves ----
+
+/** How long a projected folder is served after its chat started (its machine does not live longer). */
+const SERVE_FOR_MS = 14 * 24 * 3600_000;
+type Served = Record<string, { cwd: string; at: number }>;
+const registryPath = (statePath: string) => join(dirname(statePath), "cloud-v2-projections.json");
+
+function readServed(statePath: string): Served {
+  try {
+    const p = registryPath(statePath);
+    if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as Served;
+  } catch {}
+  return {};
+}
+
+function remember(statePath: string, id: string, cwd: string) {
+  const now = Date.now();
+  const all = Object.fromEntries(Object.entries(readServed(statePath)).filter(([, v]) => now - v.at < SERVE_FOR_MS));
+  all[id] = { cwd, at: now };
+  const p = registryPath(statePath);
+  mkdirSync(dirname(p), { recursive: true });
+  const tmp = `${p}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
+  renameSync(tmp, p);
+}
+
+let server: ProjectionServer | null = null;
+const serving = (client: CloudClient, log: (line: string) => void) => (server ??= serveProjections(client, { log }));
+
+/**
+ * Serve again the projected folders of chats started earlier (by this bridge process or
+ * another): a bridge that restarted, or one cmux started for another chat, answers for them too.
+ */
+export function resumeProjections(client: CloudClient, statePath: string, log: (line: string) => void) {
+  const now = Date.now();
+  for (const [id, v] of Object.entries(readServed(statePath))) {
+    if (now - v.at >= SERVE_FOR_MS) continue;
+    try {
+      serving(client, log).add(id, v.cwd);
+    } catch (e) {
+      log(`projected folder ${v.cwd}: ${(e as Error).message}`);
+    }
+  }
+}
+
 /** Prepare `cwd`; the field for the start, and `send` to call once the thread exists. */
-export async function folderStart(client: CloudClient, cwd: string, log: (line: string) => void): Promise<{ field: FolderStart; send(): void }> {
+export async function folderStart(
+  client: CloudClient,
+  cwd: string,
+  log: (line: string) => void,
+  o: { statePath?: string; env?: Record<string, string | undefined> } = {},
+): Promise<{ field: FolderStart; send(): void }> {
   const t0 = performance.now();
-  const prepared = await prepareFolder(cwd);
+  let prepared: Awaited<ReturnType<typeof prepareFolder>>;
+  try {
+    prepared = await prepareFolder(cwd);
+  } catch (e) {
+    if (!(e instanceof FolderError) || e.code !== "too_big" || (o.env ?? process.env).CMUX_CLOUD_V2_PROJECTION === "off") throw e;
+    return projectedStart(client, cwd, log, o.statePath, Math.round(performance.now() - t0));
+  }
   const prepMs = Math.round(performance.now() - t0);
   const field: FolderStart = { id: newId("fd"), name: prepared.name };
   // A start that never asked for its thread (the request failed) leaves no scratch behind.
@@ -33,6 +96,24 @@ export async function folderStart(client: CloudClient, cwd: string, log: (line: 
               `prepared in ${prepMs} ms, packed and sent in ${r.packMs} ms${prepared.skipped.length ? `; left here: ${prepared.skipped.join(", ")}` : ""}`,
           ),
         (e) => log(`folder ${prepared.name}: ${(e as Error).message}`),
+      );
+    },
+  };
+}
+
+/** A folder over the caps: served from here as the machine reads it. */
+function projectedStart(client: CloudClient, cwd: string, log: (line: string) => void, statePath: string | undefined, measuredMs: number) {
+  const id = newId("fd");
+  const src = serving(client, log).add(id, cwd);
+  if (statePath) remember(statePath, id, src.root);
+  const field: FolderStart = { id, name: src.name, projected: true };
+  return {
+    field,
+    send() {
+      const url = `/v1/folders/${encodeURIComponent(id)}`;
+      void client.call("POST", url, { projection: src.projection() }).then(
+        () => log(`folder ${src.name}: over the copy's caps (found in ${measuredMs} ms), projected: the machine reads it from here as it goes`),
+        (e) => log(`folder ${src.name}: ${(e as Error).message}`),
       );
     },
   };
