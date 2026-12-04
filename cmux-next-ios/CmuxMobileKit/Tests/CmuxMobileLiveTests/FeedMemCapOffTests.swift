@@ -59,7 +59,7 @@ import UIKit
 
         // Mark All as Read and a memory warning: the base's.
         store.markAllRead()
-        #expect(store.items.allSatisfy(\.isRead))
+        #expect(store.items.allSatisfy { $0.isRead })
         store.relieveMemoryPressure()
         let kept = store.items.prefix(FeedStore.pressureLimit)
         #expect(store.items.count == FeedStore.pressureLimit + store.items.dropFirst(FeedStore.pressureLimit).count)
