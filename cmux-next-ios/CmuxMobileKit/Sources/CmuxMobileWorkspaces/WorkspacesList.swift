@@ -340,6 +340,21 @@ public struct WorkspacesList: View {
         open(workspace)
     }
 
+    /// New Agent Chat ▸ Other Folder…: a new workspace whose only tab is a chat in `folder`, opened.
+    func startChat(inFolder folder: String, start: AgentChatStart, on macID: String) async -> String? {
+        guard let browsing = creator.backend as? any MacFolderBrowsing else { return FolderText.notConnected }
+        do {
+            let created = try await browsing.startChat(inFolder: folder, start: start, on: macID)
+            if let tab = created.tabs.first { store.requestOpen(tabID: tab.id, in: created.id) }
+            theme.haptics.success()
+            open(created)
+            return nil
+        } catch {
+            theme.haptics.error()
+            return UserFacingError.message(error)
+        }
+    }
+
     /// New Workspace's plain tap (the empty list's button too): `WorkspaceCreator.tapStart`.
     func createTapStart(on macID: String) {
         let tap = creator.tapStart(on: macID)
@@ -1334,7 +1349,8 @@ struct WorkspacesToolbar: View, Equatable {
                                        macs: model.availableMacs, canNewGroup: model.canNewGroup,
                                        newGroup: { if let id = model.target?.id { host.startNewEmptyGroup(on: id) } },
                                        agentDestinations: model.agentDestinations,
-                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) }) { start, directory in
+                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) },
+                                       startInFolder: { macID, folder, start in await host.startChat(inFolder: folder, start: start, on: macID) }) { start, directory in
                         host.create(start, directory: directory, on: model.target?.id)
                     }
                     .equatable()
@@ -2043,7 +2059,9 @@ struct NewAgentChatDestination: Equatable, Identifiable {
         creator.availableMacs.compactMap { mac in
             guard creator.options(on: mac.id).agents.contains("") else { return nil }
             let folders = creator.recentDirectories(on: mac.id)
-            return folders.isEmpty ? nil : NewAgentChatDestination(mac: mac, folders: folders)
+            // A Mac whose folders this phone browses is offered with none yet (Other Folder…).
+            let browses = (creator.backend as? any MacFolderBrowsing)?.canBrowseFolders(on: mac.id) == true
+            return folders.isEmpty && !browses ? nil : NewAgentChatDestination(mac: mac, folders: folders)
         }
     }
 }
@@ -2073,6 +2091,9 @@ struct NewWorkspaceButton: View, Equatable {
     var agentDestinations: [NewAgentChatDestination] = []
     /// Creates on a named Mac (New Agent Chat ▸ a Mac ▸ a folder).
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
+    /// New Agent Chat ▸ Other Folder…: starts a chat in a folder picked on that Mac (its id),
+    /// then opens it; returns a refusal to show.
+    var startInFolder: @MainActor (String, String, AgentChatStart) async -> String? = { _, _, _ in nil }
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or `create` (actions only).
@@ -2085,6 +2106,8 @@ struct NewWorkspaceButton: View, Equatable {
     @State private var openingFolder = false
     @State private var folderText = ""
     @State private var folderRefusal: String?
+    /// Other Folder…: the Mac whose folders are browsed now.
+    @State private var browsingMac: MacDevice?
 
     func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
 
@@ -2124,6 +2147,13 @@ struct NewWorkspaceButton: View, Equatable {
                 .keyboardShortcut(.defaultAction)
         } message: {
             Text(target.map { "The new workspace's terminal opens in this folder on \(displayName($0))." } ?? "")
+        }
+        .sheet(item: $browsingMac) { mac in
+            if let browsing = creator.backend as? any MacFolderBrowsing {
+                MacFolderBrowserSheet(macID: mac.id, macName: displayName(mac), browsing: browsing) { folder, start in
+                    await startInFolder(mac.id, folder, start)
+                }
+            }
         }
         .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
             Button("OK", role: .cancel) {}
@@ -2248,6 +2278,10 @@ struct NewWorkspaceButton: View, Equatable {
                 }
             }
             .accessibilityIdentifier("\(idPrefix).\(Self.folderName(directory))")
+        }
+        if (creator.backend as? any MacFolderBrowsing)?.canBrowseFolders(on: destination.mac.id) == true {
+            Button(FolderText.otherFolder, systemImage: "folder.badge.plus") { browsingMac = destination.mac }
+                .accessibilityIdentifier("\(idPrefix).otherFolder")
         }
     }
 
