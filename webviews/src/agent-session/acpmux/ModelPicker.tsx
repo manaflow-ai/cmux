@@ -1403,9 +1403,13 @@ export function ModelPicker(props: ModelPickerProps) {
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
+      // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
+      // default, start_defaults.rs), else the catalog's.
+      const startEffort = cloudServed ? undefined : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
       list.push({
         id: entry.id,
         name: entry.name,
+        ...(startEffort ? { startEffort } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
         ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
