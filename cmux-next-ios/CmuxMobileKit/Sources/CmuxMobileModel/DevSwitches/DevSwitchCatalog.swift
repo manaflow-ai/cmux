@@ -19,5 +19,6 @@ extension DevSwitches {
         // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
         // Declared in FeedGate.swift, which reads its own default; `switch.sh` lists only literal switches.
         FeedGate.devSwitch,
+        .chatGallery,
     ]
 }
