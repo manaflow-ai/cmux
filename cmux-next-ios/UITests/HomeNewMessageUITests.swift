@@ -6,6 +6,13 @@ import XCTest
 /// new-message`) has the Cloud Chief Atlas, the Mac's Chief, Builder and
 /// Reviewer, and a demo team. Each test runs in light, then dark.
 final class HomeNewMessageUITests: XCTestCase {
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03: "also remove everything cloud related
+    /// on iOS. we will reimplement it at a much later time."): its teammates, typed addresses and invites are the Cloud's. Kept for when Cloud comes back;
+    /// `NoCloudUITests` checks the app as it ships.
+    override func setUpWithError() throws {
+        throw XCTSkip("Cloud is removed from the iPhone app (CloudGate)")
+    }
+
     override func setUp() {
         continueAfterFailure = true
     }
