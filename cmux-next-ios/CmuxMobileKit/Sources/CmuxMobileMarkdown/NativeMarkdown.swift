@@ -489,10 +489,15 @@ public final class NativeMarkdownView: UIView {
             + tables.filter { !$0.isHidden }.flatMap(\.cellLabels)
     }
 
-    /// The link at `point` (in this view), if a label's text has one there.
+    /// The link at `point` (in this view), if a label's text has one there: a paragraph's, a
+    /// quote's or a table cell's.
     public func link(at point: CGPoint) -> URL? {
         for label in labels where !label.isHidden && label.frame.contains(point) {
             if let url = Self.link(in: label, at: CGPoint(x: point.x - label.frame.minX, y: point.y - label.frame.minY)) { return url }
+        }
+        // A table scrolls sideways: the point goes into its scrolled content.
+        for table in tables where !table.isHidden && table.frame.contains(point) {
+            if let url = table.link(at: convert(point, to: table)) { return url }
         }
         return nil
     }
@@ -667,6 +672,15 @@ final class NativeTableView: UIScrollView {
     private var rules: [UIView] = []
     /// The shown cells' labels, for in-place selection.
     var cellLabels: [UILabel] { labels.filter { !$0.isHidden } }
+
+    /// The link at `point` (in the table's content, its scroll offset included), if a cell's text has one there.
+    func link(at point: CGPoint) -> URL? {
+        for label in cellLabels where label.frame.contains(point) {
+            let inLabel = CGPoint(x: point.x - label.frame.minX, y: point.y - label.frame.minY)
+            if let url = NativeMarkdownView.link(in: label, at: inLabel) { return url }
+        }
+        return nil
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

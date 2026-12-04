@@ -9,7 +9,6 @@ import CmuxMobileMarkdown
 import CmuxMobileModel
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 /// What a Feed row asks of its list (`FeedListController`): every action
 /// goes through the row's event id, so a recycled cell never acts on the
@@ -722,19 +721,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     @objc private func openTapped(_ tap: UITapGestureRecognizer) {
         // A tap while text is selected only clears the selection (`InPlaceTextSelection`).
         guard !selection.isSelecting else { return }
-        // A link in the body: a web link opens in Safari; a file link opens the event, whose chat previews it.
+        // A link in the body opens (`openLink`); anywhere else the tap opens the event.
         var url: URL?
         // Only inside the shown body (its hidden overflow under Show more holds links too).
         guard body.bounds.contains(tap.location(in: body)) else { return delegate?.rowOpen(id) ?? () }
         if !inlineText.isHidden { url = NativeMarkdownView.link(in: inlineText, at: tap.location(in: inlineText)) }
         if url == nil, made.contains("markdown"), !markdown.isHidden { url = markdown.link(at: tap.location(in: markdown)) }
-        // A cmux link (`cmux://tab/…`) opens what it names in the app.
-        if let url, CmuxLinkOpener.shared.open(url) { return }
-        if let url, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel", "sms", "facetime"].contains(scheme) {
-            UIApplication.shared.open(url)
-            return
-        }
-        delegate?.rowOpen(id)
+        guard let url else { return delegate?.rowOpen(id) ?? () }
+        openLink(url)
     }
 
     @objc private func headerTapped(_ tap: UITapGestureRecognizer) {
@@ -774,13 +768,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     // MARK: Hold on content
 
     /// Every shown label whose text a hold selects: the quoted message, the body (inline or markdown, its code cards
-    /// and tables), the reply and answer bubbles, the answer, the command, the error and a failed
-    /// reply's reason. Not the header (a tap opens the tab) or the footer's buttons.
+    /// and tables), a question's prompt, the reply and answer bubbles, the answer, the command, the error and a
+    /// failed reply's reason. Not the header (a tap opens the tab), the footer's buttons or a question's controls.
     var selectableLabels: [UILabel] {
         var labels: [UILabel] = []
         if made.contains("quote"), !quote.isHidden { labels.append(quote.textLabel) }
         labels.append(inlineText)
         if made.contains("markdown"), !markdown.isHidden { labels += markdown.selectableLabels }
+        if made.contains("question"), !question.isHidden { labels += question.selectableLabels }
         labels += [answerLabel, answeredCaption, errorLabel, failureLabel]
         if made.contains("command"), !command.isHidden { labels.append(command.codeLabel) }
         labels += bubbles.filter { !$0.isHidden }.map(\.textLabel)
@@ -807,20 +802,24 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return view as? UITableView
     }
 
-    /// Opens a link as a tap on it does: a cmux link in the app, a web link in Safari.
+    /// The schemes the system opens: the web in the person's browser (a universal link in its app), mail, calls, messages.
+    static let externalSchemes: Set<String> = ["http", "https", "mailto", "tel", "sms", "facetime"]
+
+    /// Opens a link in the row's text, from a tap on it or the hold menu's Open Link: a cmux link
+    /// (`cmux://tab/…`) opens what it names in the app, a web or system link opens through the system,
+    /// and anything else (a file link: a path or `file://`) opens the event, whose chat previews it.
     func openLink(_ url: URL) {
         if CmuxLinkOpener.shared.open(url) { return }
-        UIApplication.shared.open(url)
+        if let scheme = url.scheme?.lowercased(), Self.externalSchemes.contains(scheme) {
+            UIApplication.shared.open(url)
+            return
+        }
+        delegate?.rowOpen(id)
     }
 
-    /// A link's hold rows: Open Link, then Copy Link (as the chat's).
+    /// A link's hold rows: the chat's Open Link and Copy Link, in the person's language.
     static func linkMenu(_ url: URL, open: @escaping (URL) -> Void) -> [UIMenuElement] {
-        [
-            UIAction(title: "Open Link", image: UIImage(systemName: "arrow.up.right.square")) { _ in open(url) },
-            UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
-                UIPasteboard.general.items = [[UTType.url.identifier: url, UTType.plainText.identifier: url.absoluteString]]
-            },
-        ]
+        ChatLinkMenu.rows(url, open: open)
     }
 
     /// The menu's title: the link's address without its scheme (a file link: its name).
@@ -1250,6 +1249,11 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
     private var buttons: [FeedCapsuleButton] = []
     private var otherRow = 0
     var onInput: ((AgentQuestionCardState.Input) -> Void)?
+
+    /// The card's text a hold selects in place, as the row's: the question's prompt. Its option rows,
+    /// Other and the buttons are controls (a hold on a button never selects its title), and its
+    /// section title, pager ("1 of 3") and "Choose any" are the card's captions, as the row's header is.
+    var selectableLabels: [UILabel] { [prompt] }
 
     /// The Other field takes the keyboard (only when the person opened it: `.beginOtherEditing`).
     func focusOther() {
