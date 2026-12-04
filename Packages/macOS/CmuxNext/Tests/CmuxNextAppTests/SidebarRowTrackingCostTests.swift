@@ -56,7 +56,7 @@ import Testing
     func oneRowsStatusFiveTimesMapsThatRowFiveTimes() throws {
         var runs: [Int: Run] = [:]
         for size in SidebarSharedReadWakeTests.sizes {
-            let flips = (1...5).map { k in { (fixture: Fixture) in fixture.lanes.set("s-\(Self.acted)", Fixture.lane(Self.acted, working: k % 2 == 1)) } }
+            let flips: [(Fixture) -> Void] = (1...5).map { k in { (fixture: Fixture) in fixture.lanes.set("s-\(Self.acted)", Fixture.lane(Self.acted, working: k % 2 == 1)) } }
             let (run, acted, others) = Self.run(size: size, flips)
             print("SIDEBAR-ROW-TRACKING status x5 n=\(size) | \(run)")
             #expect(run.mapped == 5, "5 changes of one row's lane with \(size) rows mapped \(run.mapped) rows")
@@ -75,7 +75,7 @@ import Testing
     func oneRowsTitleFiveTimesMapsThatRowWholeFiveTimes() throws {
         var runs: [Int: Run] = [:]
         for size in SidebarSharedReadWakeTests.sizes {
-            let titles = (1...5).map { k in { (fixture: Fixture) in
+            let titles: [(Fixture) -> Void] = (1...5).map { k in { (fixture: Fixture) in
                 fixture.store.apply(snapshot: Fixture.tree(count: fixture.count, titles: [Self.acted: "Step \(k)"]))
             } }
             let (run, _, others) = Self.run(size: size, titles)
