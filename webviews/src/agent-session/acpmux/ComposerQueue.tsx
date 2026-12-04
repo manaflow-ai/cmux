@@ -753,7 +753,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         entry.author === undefined && entry.id !== editing && canSendNow(entry) && !steersAsked.current.has(entry.id),
     );
     if (!sendNow || waiting.length === 0) return false;
-    const steered = running && !canSteer ? waiting.slice(0, 1) : waiting;
+    // Not on `running`: the turn's hysteresis may draw it idle a moment, and a second steer to an
+    // agent that cannot steer would stop the turn the first one started.
+    const steered = canSteer ? waiting : waiting.slice(0, 1);
     void steered.reduce<Promise<void>>((before, entry) => before.then(() => sendNow(entry)), Promise.resolve());
     return true;
   };
