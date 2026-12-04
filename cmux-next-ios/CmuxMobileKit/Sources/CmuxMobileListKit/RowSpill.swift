@@ -13,10 +13,23 @@ import Foundation
 /// It is a cache, not an archive: its pages are entries of one ``ListDiskQuota`` of the cache, so
 /// the quota's cap bounds it, and the cache may evict its pages (least recently used first: the
 /// oldest pages of the spill written longest ago), trim them on a memory warning or low disk, or
-/// drop them all at sign-out. A pop skips a page that is gone, and answers empty once none is left.
-/// It also holds at most `maxRows` rows: past that the oldest page is dropped, the way the list
-/// dropped it before there was a spill.
+/// drop them all at sign-out. A pop skips a page that is gone and says how many rows went with it
+/// (``Page/lostRows``), so its owner can keep its own count of the rows on disk; it answers empty
+/// once none is left. It also holds at most `maxRows` rows: past that the oldest page is dropped,
+/// the way the list dropped it before there was a spill.
+///
+/// Each spill has keys of its own (a fresh id in its prefix): two spills of one list, such as the
+/// one a sign-in replaces and the one replacing it, never read, overwrite or delete each other's
+/// pages, whatever order their queues run in.
 public struct RowSpill<Row: Codable & Sendable>: Sendable {
+    /// One pop: the newest page left, and the rows of the newer pages the cache had evicted.
+    public struct Page: Sendable {
+        /// The rows, newest first (empty: the spill is empty).
+        public var rows: [Row]
+        /// Rows of pages above it that were gone (evicted, trimmed), skipped by this pop.
+        public var lostRows: Int
+    }
+
     /// The cache the pages live in.
     public let cache: ListDiskCache
     /// The quota they count against.
@@ -51,12 +64,13 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         init(epoch: Int) { self.epoch = epoch }
     }
 
-    /// A spill under `keyPrefix` in `quota` of `cache`.
+    /// A spill under `keyPrefix` (and an id of its own) in `quota` of `cache`.
     public init(cache: ListDiskCache, quota: ListDiskQuota, keyPrefix: String, pageSize: Int = 100, maxRows: Int = 20_000) {
         precondition(pageSize > 0 && maxRows >= pageSize, "a spill holds at least one page")
         self.cache = cache
         self.quota = quota
-        self.keyPrefix = keyPrefix.hasSuffix("/") ? keyPrefix : keyPrefix + "/"
+        let base = keyPrefix.hasSuffix("/") ? keyPrefix : keyPrefix + "/"
+        self.keyPrefix = base + id.uuidString + "/"
         self.pageSize = pageSize
         self.maxRows = maxRows
         stack = Stack(epoch: cache.epoch)
@@ -65,33 +79,19 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
 
     /// A spill in a cache of its own in `directory` (tests and measurements).
     public init(directory: URL, pageSize: Int = 100, maxRows: Int = 20_000) {
-        self.init(cache: ListDiskCache(directory: directory), quota: .other, keyPrefix: "rowspill", pageSize: pageSize, maxRows: maxRows)
+        // Its quota holds the whole cache: a test's spill is bound by the 200 MB total, not by `.other`'s share.
+        self.init(cache: ListDiskCache(directory: directory, caps: [.other: ListDiskCache.totalCapBytes]), quota: .other,
+                  keyPrefix: "rowspill", pageSize: pageSize, maxRows: maxRows)
     }
 
-    /// The spill for one list in the app's list cache: `name` is the list ("feed"), `scope` its owner
-    /// (an account or a chat id). It starts with whatever the cache kept under that name and scope;
-    /// its owner resets it to start empty.
-    public static func inCaches(_ name: String, scope: String, quota: ListDiskQuota, cache: ListDiskCache = .standard,
-                                pageSize: Int = 100, maxRows: Int = 20_000) -> RowSpill {
-        RowSpill(cache: cache, quota: quota, keyPrefix: "rowspill.\(name)/\(scope)", pageSize: pageSize, maxRows: maxRows)
-    }
-
-    /// A spill for one owner that lives only for this run of the app. The first one of a run for
-    /// `name` deletes what earlier runs left under it (a killed app never deleted its spills); this
-    /// run's pages are never among them.
-    @MainActor
+    /// A spill for one list (`name`, "feed") of one owner (`scope`: an account, a chat) in `quota` of
+    /// the app's list cache, for this run of the app only: its keys are under the cache's
+    /// ``ListDiskCache/perRunKeyPrefix``, so what a killed app left is deleted when the next run first
+    /// uses the cache, and never counts against the quota after.
     public static func forThisRun(_ name: String, scope: String, quota: ListDiskQuota, cache: ListDiskCache = .standard,
                                   pageSize: Int = 100, maxRows: Int = 20_000) -> RowSpill {
-        let spill = RowSpill(cache: cache, quota: quota, keyPrefix: "rowspill.\(name)/\(RowSpillRun.id)/\(scope)",
-                             pageSize: pageSize, maxRows: maxRows)
-        if RowSpillRun.purged.insert(name).inserted {
-            let run = RowSpillRun.id
-            let names = "rowspill.\(name)/"
-            Task.detached(priority: .utility) {
-                cache.removeAll(in: quota, where: { $0.hasPrefix(names) && !$0.hasPrefix(names + run + "/") })
-            }
-        }
-        return spill
+        RowSpill(cache: cache, quota: quota, keyPrefix: ListDiskCache.perRunKeyPrefix + "rowspill.\(name)/\(scope)",
+                 pageSize: pageSize, maxRows: maxRows)
     }
 
     /// Deletes the spill without waiting (its owner is going away). Writes queued before it run first.
@@ -113,6 +113,11 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
 
     /// Takes the newest page off disk (newest first), or nothing when the spill is empty.
     public func pop() async -> [Row] {
+        await popPage().rows
+    }
+
+    /// Takes the newest page off disk, with the rows of the evicted pages it skipped.
+    public func popPage() async -> Page {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: read()) }
         }
@@ -177,9 +182,10 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
             if let data = try? JSONEncoder().encode(Array(pending[start..<end])) {
                 let sequence = stack.next
                 stack.next += 1
-                if cache.write(data, key: key(sequence), quota: quota, epoch: stack.epoch) {
-                    stack.pages.append(sequence)
-                }
+                // A page the cache refuses (a sign-out since, an entry over its quota) is a page it
+                // evicted at once: still counted, so a pop reports its rows lost.
+                cache.write(data, key: key(sequence), quota: quota, epoch: stack.epoch)
+                stack.pages.append(sequence)
             }
             end = start
         }
@@ -191,25 +197,20 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         }
     }
 
-    private func read() -> [Row] {
+    private func read() -> Page {
         if !stack.rows.isEmpty {
             defer { stack.rows = [] }
-            return stack.rows
+            return Page(rows: stack.rows, lostRows: 0)
         }
-        // A page the cache evicted is skipped: the next one down is the newest left.
+        // A page the cache evicted is skipped (each held `pageSize` rows): the next one down is the
+        // newest left.
+        var lost = 0
         while let top = stack.pages.popLast() {
             let rows = load(top)
             cache.remove(key(top), quota: quota)
-            if let rows { return rows }
+            if let rows { return Page(rows: rows, lostRows: lost) }
+            lost += pageSize
         }
-        return []
+        return Page(rows: [], lostRows: lost)
     }
-}
-
-/// This run of the app, for spills that must not outlive it (`RowSpill.forThisRun`).
-@MainActor
-final class RowSpillRun {
-    static let id = UUID().uuidString
-    /// Lists whose earlier runs' spills were deleted in this run.
-    static var purged: Set<String> = []
 }

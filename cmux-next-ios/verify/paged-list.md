@@ -132,7 +132,8 @@ an index in memory, one serial queue off the main thread) and values that enter 
 The list shows the contiguous run in memory and an edge (spinner) at a side still reading from disk, the
 same edge a page read shows. Every list's spill shares the quota's 32 MB cap: past it, and on a memory
 warning or low disk, the cache evicts the chunks used longest ago, and their rows read back as lost (the
-model drops them, `lostRows`). Chunks go with their model, and the quota starts empty on each launch. A live arrival beyond
+model drops them, `lostRows`). A chunk left at most half live is written again with only its live rows,
+so dead rows never hold the quota. Chunks go with their model, and the quota starts empty on each launch. A live arrival beyond
 the window counts toward the indicator's `unseen`; the jump brings the newest rows back first.
 
 The window's own guards:

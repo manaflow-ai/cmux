@@ -358,7 +358,7 @@ public final class LiveCoordinator {
         let archive = FeedArchive.forAccount(userID)
         feedStore.useReadMarks(readMarks ?? .forAccount(userID))
         // Events past the Feed's window wait on disk while the app runs, not in memory.
-        feedStore.useSpill(.inCaches("feed", scope: userID, quota: .feed))
+        feedStore.useSpill(.forThisRun("feed", scope: userID, quota: .feed))
         feedStore.replaceAll(archive.load())
         // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
         // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.

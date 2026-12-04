@@ -1,5 +1,6 @@
 import CmuxConversationCore
 import CmuxMobileAgentChat
+import CmuxMobileChief
 import CmuxMobileFeed
 import CmuxMobileListKit
 import CmuxMobileModel
@@ -106,7 +107,7 @@ import Testing
         await Task.detached {
             for quota in ListDiskQuota.allCases { lists.write(Data(repeating: 7, count: 4_096), key: "k", quota: quota) }
         }.value
-        let spill = RowSpill<FeedItem>.inCaches("feed", scope: "acct", quota: .feed, cache: lists, pageSize: 2)
+        let spill = RowSpill<FeedItem>.forThisRun("feed", scope: "acct", quota: .feed, cache: lists, pageSize: 2)
         spill.push([Self.item("a"), Self.item("b")])
         spill.flush()
         chief.activate(account: "acct")

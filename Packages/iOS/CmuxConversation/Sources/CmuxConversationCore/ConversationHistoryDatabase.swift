@@ -271,7 +271,10 @@ final class ConversationHistoryDatabase {
                 try dropOldest(of: last, keeping: try count(last) / 2)
             }
         }
-        try exec("PRAGMA incremental_vacuum")
+        // The file shrinks to what is kept: each step of `incremental_vacuum` frees one page, so it
+        // runs to the end, and the write-ahead log goes back into the file and is truncated.
+        try execToEnd("PRAGMA incremental_vacuum")
+        try exec("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     /// Deletes `conversation`'s oldest messages down to its newest `keeping`, and moves its synced
@@ -328,6 +331,15 @@ final class ConversationHistoryDatabase {
         defer { sqlite3_finalize(statement) }
         let result = sqlite3_step(statement)
         guard result == SQLITE_DONE || result == SQLITE_ROW else { throw Failure.statement("\(lastError): \(sql)") }
+    }
+
+    /// Steps `sql` until it is done (a pragma that does one unit of work a row).
+    private func execToEnd(_ sql: String) throws {
+        let statement = try prepare(sql, [])
+        defer { sqlite3_finalize(statement) }
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW { result = sqlite3_step(statement) }
+        guard result == SQLITE_DONE else { throw Failure.statement("\(lastError): \(sql)") }
     }
 
     private func queryInt(_ sql: String, _ values: [Value] = []) throws -> Int? {

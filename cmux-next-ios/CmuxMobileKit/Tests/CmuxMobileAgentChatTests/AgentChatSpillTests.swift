@@ -70,6 +70,31 @@ import Testing
         #expect(!store.isLoadingEarlier)
     }
 
+    /// Pages the list cache evicted (another chat's spill filled the quota, a memory warning) are
+    /// skipped and counted: the chat's count of turns on disk and its bookkeeping of them stay right,
+    /// and scrolling up reads every page left, in order.
+    @Test func evictedPagesAreSkippedAndCounted() async throws {
+        let store = AgentChatStore(source: Source())
+        let folder = FileManager.default.temporaryDirectory.appending(path: "agentspill-evict-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ListDiskCache(directory: folder)
+        store.makeSpill = { RowSpill(cache: cache, quota: .agentTranscripts, keyPrefix: "chat", pageSize: 20, maxRows: 100_000) }
+        Self.fill(store, count: 300)
+        #expect(store.spillOlder(keeping: AgentChatStore.windowKeep) == 220)
+        let spill = try #require(store.spill)
+        spill.flush()
+        // Pages are written oldest first: 9 and 10 hold t180...t219, the newest turns on disk.
+        for page in [9, 10] { cache.remove(spill.keyPrefix + String(format: "%012d", page), quota: .agentTranscripts) }
+
+        await store.loadEarlierFromDisk()
+        #expect(store.turns.first?.id == "t160")
+        #expect(store.turnsOnDisk == 160)
+        while store.turnsOnDisk > 0 { await store.loadEarlierFromDisk() }
+        #expect(store.turns.map(\.id) == (0..<160).map { "t\($0)" } + (220..<300).map { "t\($0)" })
+        #expect(!store.hasEarlierHistory)
+        #expect(!store.isLoadingEarlier)
+    }
+
     /// A source that replays its whole log (a reattach, the mock and polish sources) brings
     /// turns that are on disk again: they are not added at the bottom, and their records do
     /// not land in the newest turn.

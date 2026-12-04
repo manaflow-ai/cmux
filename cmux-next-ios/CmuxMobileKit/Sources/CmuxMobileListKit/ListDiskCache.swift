@@ -14,17 +14,22 @@ import Synchronization
 ///   (``observeSystemSignals(center:)``; ``trim(_:)`` and ``checkDiskSpace()`` are the seams).
 /// - Sign-out empties it (``removeAll()``); an owner that started before can no longer write when
 ///   it passes the ``epoch`` it started under.
-/// - The per-run quota (``ListDiskQuota/windowSpill``) starts empty on each run.
+/// - The per-run quota (``ListDiskQuota/windowSpill``), and every key of any quota under
+///   ``perRunKeyPrefix``, start empty on each run.
 ///
 /// Threading: every method but ``removeAll()``, ``epoch`` and ``observeSystemSignals(center:)`` reads
 /// or writes files on the caller's thread, and must be called off the main thread (a spill's own
-/// serial queue, or ``measuredUsage()``). The index is guarded by a `Mutex` held only for index work
-/// (and the first use's directory scan), never for a file write: the cache is called synchronously from
-/// the serial queues of the spills that keep their own order (a push before a pop), which an actor
-/// would not keep across separate calls.
+/// serial queue, or ``measuredUsage()``). The index is guarded by a `Mutex` held only for index work,
+/// never for a file read, write or the first use's directory scan, so ``removeAll()`` and ``epoch``
+/// (the main thread's calls) never wait on the disk. The cache is called synchronously from the serial
+/// queues of the spills that keep their own order (a push before a pop), which an actor would not keep
+/// across separate calls.
 public final class ListDiskCache: Sendable {
     /// The most bytes every quota together holds.
     public static let totalCapBytes = 200 << 20
+    /// Keys under this prefix live for one run of the app, in any quota: an earlier run's are deleted
+    /// when the cache is first used (a spill that holds rows only while the app runs).
+    public static let perRunKeyPrefix = "~run/"
     /// Free disk below which the cache trims itself (``TrimReason/lowDisk``).
     public static let defaultLowDiskBytes: Int64 = 1 << 30
     /// Bytes written between two free-disk checks.
@@ -64,10 +69,19 @@ public final class ListDiskCache: Sendable {
     private let caps: [ListDiskQuota: Int]
     private let availableCapacity: @Sendable (URL) -> Int64?
     private let state = Mutex(State())
+    /// Held while the first use scans the disk (never with `state`): one scan, and the index's lock free.
+    private let loader = Mutex(())
+    /// `State.epoch`, read without the lock.
+    private let currentEpoch = Atomic<Int>(0)
 
     private struct Entry {
         var bytes: Int
+        /// Last use: the least recently used entry goes first.
         var tick: UInt64
+        /// The write that made it (a read moves `tick`, never this).
+        var write: UInt64
+        /// Its file is being written: a read of it finds nothing yet, and does not drop it.
+        var writing = false
     }
 
     private struct State {
@@ -107,16 +121,16 @@ public final class ListDiskCache: Sendable {
 
     /// The folder `quota`'s entries are files in (tests and measurements). Off the main thread.
     public func directory(for quota: ListDiskQuota) -> URL {
-        state.withLock { s in
-            loadIfNeeded(&s)
-            return self.directory.appending(path: s.store, directoryHint: .isDirectory)
+        loadIfNeeded()
+        return state.withLock { s in
+            self.directory.appending(path: s.store, directoryHint: .isDirectory)
                 .appending(path: quota.rawValue, directoryHint: .isDirectory)
         }
     }
 
     /// Bumps on every ``removeAll()``: a writer that passes the epoch it started under writes nothing
-    /// after a sign-out.
-    public var epoch: Int { state.withLock { $0.epoch } }
+    /// after a sign-out. Never waits on the disk (the main thread reads it).
+    public var epoch: Int { currentEpoch.load(ordering: .acquiring) }
 
     // MARK: Entries
 
@@ -129,54 +143,77 @@ public final class ListDiskCache: Sendable {
         guard let name = Self.fileName(key) else { return false }
         let cap = capBytes(quota)
         let fits = data.count <= cap && data.count <= totalCapBytes
-        let plan: (url: URL, tick: UInt64, evicted: [URL], checkDisk: Bool)? = state.withLock { s in
-            loadIfNeeded(&s)
+        loadIfNeeded()
+        let plan: (url: URL, store: String, write: UInt64, evicted: [URL], checkDisk: Bool)? = state.withLock { s in
             if let epoch, epoch != s.epoch { return nil }
             var evicted: [URL] = []
             if let old = s.entries[quota]?.removeValue(forKey: key) {
                 s.used[quota, default: 0] -= old.bytes
                 if !fits { evicted.append(url(s, quota, name)) }
             }
-            guard fits else { return (url(s, quota, name), 0, evicted, false) }
+            guard fits else { return (url(s, quota, name), s.store, 0, evicted, false) }
             evicted += evict(&s, quota: quota, downTo: cap - data.count, sparing: nil)
             let tick = s.nextTick()
-            s.entries[quota, default: [:]][key] = Entry(bytes: data.count, tick: tick)
+            s.entries[quota, default: [:]][key] = Entry(bytes: data.count, tick: tick, write: tick, writing: true)
             s.used[quota, default: 0] += data.count
             evicted += evictTotal(&s, sparing: (quota, key))
             s.writtenSinceDiskCheck += data.count
             let checkDisk = s.writtenSinceDiskCheck >= Self.diskCheckInterval
             if checkDisk { s.writtenSinceDiskCheck = 0 }
-            return (url(s, quota, name), tick, evicted, checkDisk)
+            return (url(s, quota, name), s.store, tick, evicted, checkDisk)
         }
         guard let plan else { return false }
         delete(plan.evicted)
         guard fits else { return false }
+        var written = true
         do {
             try FileManager.default.createDirectory(at: plan.url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: plan.url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
-            forget(key, quota: quota, tick: plan.tick)
-            return false
+            written = false
         }
+        // The file is on disk now: keep it only when its entry is still this write's. A sign-out while
+        // it was written (a new store), or an eviction or removal of the key, would otherwise leave an
+        // uncounted file, or the signed-out account's rows in a folder the next launch could read.
+        let kept: Bool = state.withLock { s in
+            guard s.store == plan.store, let entry = s.entries[quota]?[key], entry.write == plan.write else {
+                return false
+            }
+            guard written else {
+                s.entries[quota]?[key] = nil
+                s.used[quota, default: 0] -= entry.bytes
+                return false
+            }
+            s.entries[quota]?[key]?.writing = false
+            return true
+        }
+        if written, !kept, !replaced(key, quota: quota, since: plan.write, store: plan.store) { delete([plan.url]) }
         if plan.checkDisk { checkDiskSpace() }
-        return true
+        return kept
+    }
+
+    /// Whether a later write of `key` holds its entry now (its file is the same path: not deleted).
+    private func replaced(_ key: String, quota: ListDiskQuota, since write: UInt64, store: String) -> Bool {
+        state.withLock { s in
+            guard s.store == store, let entry = s.entries[quota]?[key] else { return false }
+            return entry.write > write
+        }
     }
 
     /// The data under `key` in `quota`, and the entry counts as used now; nil when the key holds
     /// nothing (never written, evicted, removed). Off the main thread.
     public func read(_ key: String, quota: ListDiskQuota) -> Data? {
         guard let name = Self.fileName(key) else { return nil }
-        let found: (url: URL, tick: UInt64)? = state.withLock { s in
-            loadIfNeeded(&s)
-            guard s.entries[quota]?[key] != nil else { return nil }
-            let tick = s.nextTick()
-            s.entries[quota]?[key]?.tick = tick
-            return (url(s, quota, name), tick)
+        loadIfNeeded()
+        let found: (url: URL, write: UInt64)? = state.withLock { s in
+            guard let entry = s.entries[quota]?[key], !entry.writing else { return nil }
+            s.entries[quota]?[key]?.tick = s.nextTick()
+            return (url(s, quota, name), entry.write)
         }
         guard let found else { return nil }
         guard let data = try? Data(contentsOf: found.url) else {
             // Purged by the system, or deleted by a sign-out while the read ran.
-            forget(key, quota: quota, tick: found.tick)
+            forget(key, quota: quota, write: found.write)
             return nil
         }
         // Across launches the file's date is its use: a kept quota's eviction order survives a relaunch.
@@ -188,17 +225,17 @@ public final class ListDiskCache: Sendable {
 
     /// Whether `key` holds an entry in `quota` (no file is read). Off the main thread.
     public func contains(_ key: String, quota: ListDiskQuota) -> Bool {
-        state.withLock { s in
-            loadIfNeeded(&s)
-            return s.entries[quota]?[key] != nil
+        loadIfNeeded()
+        return state.withLock { s in
+            s.entries[quota]?[key] != nil
         }
     }
 
     /// Deletes the entry under `key` in `quota`. Off the main thread.
     public func remove(_ key: String, quota: ListDiskQuota) {
         guard let name = Self.fileName(key) else { return }
+        loadIfNeeded()
         let gone: URL? = state.withLock { s in
-            loadIfNeeded(&s)
             guard let old = s.entries[quota]?.removeValue(forKey: key) else { return nil }
             s.used[quota, default: 0] -= old.bytes
             return url(s, quota, name)
@@ -214,8 +251,8 @@ public final class ListDiskCache: Sendable {
 
     /// Deletes every entry of `quota` whose key `matches`. Off the main thread.
     public func removeAll(in quota: ListDiskQuota, where matches: (String) -> Bool) {
+        loadIfNeeded()
         let gone: [URL] = state.withLock { s in
-            loadIfNeeded(&s)
             guard let entries = s.entries[quota] else { return [] }
             var gone: [URL] = []
             for (key, entry) in entries where matches(key) {
@@ -241,11 +278,17 @@ public final class ListDiskCache: Sendable {
             s.entries = [:]
             s.used = [:]
             s.epoch += 1
+            currentEpoch.store(s.epoch, ordering: .releasing)
             s.writtenSinceDiskCheck = 0
             let previous = s.cleanup
             s.cleanup = Task.detached(priority: .utility) {
                 await previous?.value
                 let manager = FileManager.default
+                // The new store first: it sorts after every older one, so a launch that follows a kill
+                // before the old folders are gone still picks it (and deletes them), never the
+                // signed-out account's. A write that lands in an old folder after this deletes its own file.
+                try? manager.createDirectory(at: directory.appending(path: store, directoryHint: .isDirectory),
+                                             withIntermediateDirectories: true)
                 let folders = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
                 for folder in folders where folder.lastPathComponent != store {
                     try? manager.removeItem(at: folder)
@@ -264,8 +307,8 @@ public final class ListDiskCache: Sendable {
     /// Each quota's bytes and entries against its cap, and the total. Off the main thread; from the
     /// main actor, ``measuredUsage()``.
     public func usage() -> ListDiskUsage {
-        state.withLock { s in
-            loadIfNeeded(&s)
+        loadIfNeeded()
+        return state.withLock { s in
             let quotas = ListDiskQuota.allCases.map { quota in
                 ListDiskUsage.Quota(quota: quota, bytes: s.used[quota] ?? 0, capBytes: capBytes(quota),
                                     entries: s.entries[quota]?.count ?? 0)
@@ -280,8 +323,8 @@ public final class ListDiskCache: Sendable {
     /// Deletes each quota's least recently used entries down to `reason`'s share of its cap.
     /// Off the main thread.
     public func trim(_ reason: TrimReason) {
+        loadIfNeeded()
         let gone: [URL] = state.withLock { s in
-            loadIfNeeded(&s)
             var gone: [URL] = []
             for quota in ListDiskQuota.allCases {
                 gone += evict(&s, quota: quota, downTo: Int(Double(capBytes(quota)) * reason.keptFraction), sparing: nil)
@@ -331,13 +374,38 @@ public final class ListDiskCache: Sendable {
             .volumeAvailableCapacityForImportantUsage
     }
 
-    // MARK: Under the lock
+    // MARK: First use
 
     /// The first use: picks this device's store folder (deleting any other a sign-out left), drops
-    /// the per-run quotas an earlier run left, and indexes what is on disk, the oldest file first.
-    private func loadIfNeeded(_ s: inout State) {
-        guard !s.loaded else { return }
-        s.loaded = true
+    /// what an earlier run kept for its run only (the per-run quotas, ``perRunKeyPrefix`` keys), and
+    /// indexes what is on disk, the oldest file first. The scan runs outside the index's lock; a
+    /// sign-out during it wins (its new, empty store is kept, the scan dropped).
+    private func loadIfNeeded() {
+        if state.withLock({ $0.loaded }) { return }
+        loader.withLock { _ in
+            if state.withLock({ $0.loaded }) { return }
+            let scan = scanDisk()
+            let over: [URL] = state.withLock { s in
+                guard !s.loaded else { return [] }
+                s.loaded = true
+                s.store = scan.store
+                for item in scan.found.sorted(by: { $0.date < $1.date }) {
+                    let tick = s.nextTick()
+                    s.entries[item.quota, default: [:]][item.key] = Entry(bytes: item.bytes, tick: tick, write: tick)
+                    s.used[item.quota, default: 0] += item.bytes
+                }
+                // A cap lowered since the files were written (or a purge that left the index larger) holds now.
+                var over: [URL] = []
+                for quota in ListDiskQuota.allCases { over += evict(&s, quota: quota, downTo: capBytes(quota), sparing: nil) }
+                over += evictTotal(&s, sparing: nil)
+                return over
+            }
+            delete(over)
+        }
+    }
+
+    /// What is on disk: the store folder to use, and its entries (file I/O, no lock).
+    private func scanDisk() -> (store: String, found: [(quota: ListDiskQuota, key: String, bytes: Int, date: Date)]) {
         let manager = FileManager.default
         let stores = ((try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
             .map(\.lastPathComponent).filter { $0.hasPrefix("s-") }.sorted()
@@ -345,7 +413,6 @@ public final class ListDiskCache: Sendable {
         for old in stores where old != current {
             try? manager.removeItem(at: directory.appending(path: old, directoryHint: .isDirectory))
         }
-        s.store = current
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
         var found: [(quota: ListDiskQuota, key: String, bytes: Int, date: Date)] = []
         for quota in ListDiskQuota.allCases {
@@ -360,19 +427,17 @@ public final class ListDiskCache: Sendable {
                 let name = file.lastPathComponent
                 guard !name.hasPrefix("."), let key = name.removingPercentEncoding,
                       let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+                if key.hasPrefix(Self.perRunKeyPrefix) {
+                    try? manager.removeItem(at: file)
+                    continue
+                }
                 found.append((quota, key, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast))
             }
         }
-        for item in found.sorted(by: { $0.date < $1.date }) {
-            s.entries[item.quota, default: [:]][item.key] = Entry(bytes: item.bytes, tick: s.nextTick())
-            s.used[item.quota, default: 0] += item.bytes
-        }
-        // A cap lowered since the files were written (or a purge that left the index larger) holds now.
-        var over: [URL] = []
-        for quota in ListDiskQuota.allCases { over += evict(&s, quota: quota, downTo: capBytes(quota), sparing: nil) }
-        over += evictTotal(&s, sparing: nil)
-        for url in over { try? manager.removeItem(at: url) }
+        return (current, found)
     }
+
+    // MARK: Under the lock
 
     /// Removes `quota`'s least recently used entries from the index until it holds at most `limit`
     /// bytes; returns their files.
@@ -417,10 +482,10 @@ public final class ListDiskCache: Sendable {
 
     // MARK: Files
 
-    /// Drops `key`'s entry from the index when it is still the one used at `tick` (its file is gone).
-    private func forget(_ key: String, quota: ListDiskQuota, tick: UInt64) {
+    /// Drops `key`'s entry from the index when it is still the one `write` made (its file is gone).
+    private func forget(_ key: String, quota: ListDiskQuota, write: UInt64) {
         state.withLock { s in
-            guard let entry = s.entries[quota]?[key], entry.tick == tick else { return }
+            guard let entry = s.entries[quota]?[key], entry.write == write else { return }
             s.entries[quota]?[key] = nil
             s.used[quota, default: 0] -= entry.bytes
         }

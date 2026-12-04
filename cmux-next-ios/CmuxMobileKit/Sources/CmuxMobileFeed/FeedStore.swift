@@ -419,7 +419,8 @@ public final class FeedStore {
         isLoadingOlder = true
         defer { isLoadingOlder = false }
         while olderOnDisk > 0 {
-            let page = await spill.pop()
+            let popped = await spill.popPage()
+            let page = popped.rows
             // Another account's spill (sign-out, then sign-in) never takes this page.
             guard self.spill?.id == spill.id else { return }
             guard !page.isEmpty else {
@@ -427,7 +428,8 @@ public final class FeedStore {
                 spilledIDs = []
                 return
             }
-            olderOnDisk = max(0, olderOnDisk - page.count)
+            // Pages the list cache evicted above it are gone (older events the Feed no longer reaches).
+            olderOnDisk = max(0, olderOnDisk - popped.lostRows - page.count)
             spilledIDs.subtract(page.map(\.id))
             // A newer copy already in memory (the Mac re-reported it) wins; one the source
             // withdrew stays gone; what the person read while it was on disk comes back read.

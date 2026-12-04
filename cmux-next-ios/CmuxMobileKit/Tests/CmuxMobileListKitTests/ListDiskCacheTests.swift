@@ -176,6 +176,32 @@ import Testing
         #expect(second.usage()[.windowSpill].bytes == 0)
     }
 
+    /// Keys under the per-run prefix (a Feed or agent chat spill) are an earlier run's on the next
+    /// launch: dropped, so they never count against a kept quota.
+    @Test func aRelaunchDropsPerRunKeysOfAKeptQuota() throws {
+        let folder = Folder()
+        let first = ListDiskCache(directory: folder.url)
+        first.write(Self.blob(100), key: ListDiskCache.perRunKeyPrefix + "rowspill.feed/acct/1", quota: .feed)
+        first.write(Self.blob(100), key: "feed/kept", quota: .feed)
+        let second = ListDiskCache(directory: folder.url)
+        #expect(second.usage()[.feed].entries == 1)
+        #expect(second.usage()[.feed].bytes == 100)
+        #expect(try Self.bytesOnDisk(folder.url) == 100)
+    }
+
+    /// After a sign-out the next launch finds only the new, empty store, even before anything is
+    /// written to it: the signed-out account's entries never come back.
+    @Test func aRelaunchAfterSignOutStartsEmpty() async throws {
+        let folder = Folder()
+        let first = ListDiskCache(directory: folder.url)
+        first.write(Self.blob(100), key: "chief/1", quota: .chiefTranscripts)
+        first.removeAll()
+        await first.settle()
+        let second = ListDiskCache(directory: folder.url)
+        #expect(second.usage().totalBytes == 0)
+        #expect(second.read("chief/1", quota: .chiefTranscripts) == nil)
+    }
+
     @Test func removeAllUnderAPrefixKeepsTheRest() {
         let folder = Folder()
         let cache = ListDiskCache(directory: folder.url)

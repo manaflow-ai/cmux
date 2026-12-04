@@ -1209,7 +1209,7 @@ public final class AgentChatStore {
         // back first, from disk, and only then does the Mac read further back.
         if let spill, turnsOnDisk > 0 {
             Task { @MainActor [weak self] in
-                let page = await spill.pop()
+                let page = await spill.popPage()
                 self?.restoreSpilled(page)
             }
             return
@@ -1221,7 +1221,7 @@ public final class AgentChatStore {
     func loadEarlierFromDisk() async {
         guard let spill, turnsOnDisk > 0, !isLoadingEarlier else { return }
         isLoadingEarlier = true
-        restoreSpilled(await spill.pop())
+        restoreSpilled(await spill.popPage())
     }
 
     // MARK: Spill
@@ -1272,7 +1272,8 @@ public final class AgentChatStore {
         // Turns are heavy (tool output, diffs): small pages, in the list cache's agent transcripts
         // quota (48 MB for every chat). The row cap is far above any chat; the quota evicts the
         // pages used longest ago (another chat's first) once every chat together passes it, and a
-        // pop then skips what was evicted.
+        // pop then skips what was evicted and reports its turns (`restoreSpilled`). The evicted turns
+        // are not read back from the Mac: scrolling up past them continues with the older history.
         .forThisRun("agent-chat", scope: UUID().uuidString, quota: .agentTranscripts, pageSize: 20, maxRows: 100_000)
     }
 
@@ -1381,11 +1382,17 @@ public final class AgentChatStore {
     }
 
     /// A page of spilled turns (newest first) goes back in front of the shown ones.
-    private func restoreSpilled(_ page: [AgentTurn]) {
+    private func restoreSpilled(_ popped: RowSpill<AgentTurn>.Page) {
         let start = ContinuousClock.now
         defer { earlierApplyTime += start.duration(to: .now) }
         isLoadingEarlier = false
-        turnsOnDisk = page.isEmpty ? 0 : max(0, turnsOnDisk - page.count)
+        let page = popped.rows
+        turnsOnDisk = page.isEmpty ? 0 : max(0, turnsOnDisk - popped.lostRows - page.count)
+        // Pages the list cache evicted above this one held the newest turns on disk: they leave the
+        // bookkeeping first, so `spilledTurns` still ends with the newest turn left there (Edit and
+        // Resend fork through it). Their ids stay in `spilledTurnIDs` until the spill is empty, so a
+        // replay of them is not added at the bottom.
+        spilledTurns.removeLast(min(popped.lostRows, spilledTurns.count))
         spilledTurnIDs.subtract(page.map(\.id))
         spilledTurns.removeLast(min(page.count, spilledTurns.count))
         if turnsOnDisk == 0 {
