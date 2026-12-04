@@ -1130,6 +1130,12 @@
       "title" : "Codex Model for New Chats",
       "type" : "string"
     },
+    "agents.desktopSessions.enabled" : {
+      "default" : true,
+      "description" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+      "title" : "Show Desktop App Chats",
+      "type" : "boolean"
+    },
     "agents.env" : {
       "default" : {
 
@@ -4223,7 +4229,7 @@
     },
     "cloud.useMyGitHubLogin" : {
       "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "description" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -6784,10 +6790,28 @@
       "title" : "More Screenshot Folders",
       "type" : "array"
     },
+    "sessions.agentResumeNeverAsk" : {
+      "description" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]. Nested; see `cmux settings schema` for its shape.",
+      "items" : {
+        "maxLength" : 64,
+        "minLength" : 1,
+        "type" : "string"
+      },
+      "maxItems" : 64,
+      "title" : "Never Offer Resume For",
+      "type" : "array",
+      "uniqueItems" : true
+    },
     "sessions.allowFullAccess" : {
       "default" : true,
       "description" : "Off, cmux won't switch an agent into a mode that skips approvals.",
       "title" : "Allow Full-Access Modes",
+      "type" : "boolean"
+    },
+    "sessions.askAgentResume" : {
+      "default" : true,
+      "description" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
+      "title" : "Offer Resume for Other Agents",
       "type" : "boolean"
     },
     "sessions.keepAwake" : {

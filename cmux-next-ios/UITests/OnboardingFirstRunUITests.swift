@@ -16,6 +16,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     private static let firstRun = ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"]
     private static let axText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
     private static let largeText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+    /// The plans page exists only with billing on (BillingGate: off as v1 ships; the DEBUG switch turns it on).
+    private static let billingOn = ["-devswitch.billing.enabled", "on"]
 
     private static func at(_ step: String, _ extra: [String] = []) -> [String] {
         firstRun + ["-cmux-mobile-setup-step", step] + extra
@@ -458,41 +460,41 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let free = Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "free"]) { $1 }
         capture([
             // Pro, yearly: what the page opens on.
-            Scene(group: g, id: "plans-pro-yearly", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "plans-pro-yearly", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "plans-pro-monthly", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "plans-pro-monthly", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button") },
                     { C.tap(C.any(app, "setup.plans.period.monthly"), "Monthly card") },
                 ])
             },
-            Scene(group: g, id: "plans-max", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "plans-max", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button") },
                     { C.tap(app.segmentedControls.buttons["Max"], "Max tier") },
                 ])
             },
-            Scene(group: g, id: "plans-large-text", args: Self.at("plan", Self.largeText), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "plans-large-text", args: Self.at("plan", Self.largeText + Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "plans-ax-text", args: Self.at("plan", Self.axText), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "plans-ax-text", args: Self.at("plan", Self.axText + Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "after-subscribe-home", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "after-subscribe-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.subscribe"), "Subscribe") },
                     { C.wait(app.tabBars.firstMatch, "Home after the purchase") },
                 ])
             },
-            Scene(group: g, id: "after-not-now-home", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "after-not-now-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.free"), "Not now") },
                     { C.wait(app.tabBars.firstMatch, "Home") },
                 ])
             },
             // Billed on the web: nothing to buy here, so setup moves on by itself.
-            Scene(group: g, id: "web-billed-skips", args: Self.at("plan"), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
+            Scene(group: g, id: "web-billed-skips", args: Self.at("plan", Self.billingOn), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
                   signedIn: false, settle: 3) { app in
                 C.wait(app.tabBars.firstMatch, "Home")
             },

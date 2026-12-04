@@ -1,4 +1,4 @@
-#if os(iOS)  // ShellLaunchOptions is iOS only (RootView.swift): the kit's macOS swift test builds this file too.
+#if os(iOS)  // ShellLaunchOptions is iOS only (ShellLaunchOptions.swift): the kit's macOS swift test builds this file too.
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import Foundation

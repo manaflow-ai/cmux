@@ -383,6 +383,10 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
     orphaned to launchd by an earlier run (ppid 1). For a caller that launched the app with no ACPMUX_HOME of its own:
     the guesses from the bundle id under the account's ~/.acpmux and from lsof names found nothing in 90 s beside a
     daemon that was up, because the app ran with a scratch HOME (graceful-swap-fleet, step 842906877aee, 2026-11-30).
+    Among live daemons, the one the app launched (`--ready-fd`, its readiness pipe) comes before any other: Chief runs
+    its own acpmux daemon of the same bundle (a bare `daemon run`, a live parent too), and `agent.harness.add` reaches
+    only the app's. Picked by process-table order, the CLI asked Chief's for `acp new` and every chat was refused with
+    `unknown harness "bench-memory-fake"`, so memory-agents opened 1 of 10 chats (step 5da3bd7b1d70, 2026-12-03).
     `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
     if read_env is None:
         def read_env(pid):
@@ -397,9 +401,9 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
         except (OSError, subprocess.TimeoutExpired):
             continue
         if sock and not sock.endswith(".mcp.sock"):
-            found.append((ppid == 1, sock))
+            found.append(((ppid == 1, " --ready-fd" not in cmd), sock))
     ordered = []
-    for _orphan, sock in sorted(found, key=lambda row: row[0]):
+    for _rank, sock in sorted(found, key=lambda row: row[0]):
         if sock not in ordered:
             ordered.append(sock)
     return ordered
@@ -647,8 +651,10 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
     child_start = {}
     io_start = {}
     gpu = None
+    owned_before = {}
     if measure > 0:
-        for pid in owned(app_pid, bundle):
+        owned_before = owned(app_pid, bundle)
+        for pid in owned_before:
             got = usage(pid)
             if got is not None:
                 start[pid] = got
@@ -665,7 +671,8 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
         tracer = FsUsage.start(list(start)) if os.environ.get("CMUX_BENCH_FS_USAGE") == "1" else None
         time.sleep(measure)  # sleep-ok: the measured idle CPU/wakeup window (`measure` s between the two rusage reads)
     rows = []
-    for pid, (kind, cmd) in owned(app_pid, bundle).items():
+    owned_after = owned(app_pid, bundle)
+    for pid, (kind, cmd) in owned_after.items():
         got = usage(pid)
         if got is None:
             continue
@@ -683,7 +690,8 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
                 # MB per hour of the window: a process that writes 1 MB a minute reads 60.
                 per_hour = 3600 / measure / MB
                 row["disk_read_mb_per_h"] = round((io_end[0] - io_start[pid][0]) * per_hour, 2)
-                row["disk_write_mb_per_h"] = round((io_end[1] - io_start[pid][1]) * per_hour, 2)
+                row["disk_write_bytes"] = io_end[1] - io_start[pid][1]
+                row["disk_write_mb_per_h"] = round(row["disk_write_bytes"] * per_hour, 2)
                 row["logical_write_mb_per_h"] = round((io_end[2] - io_start[pid][2]) * per_hour, 2)
         if kind == "cef-renderer":
             row["priority"] = task_priority(pid)
@@ -713,6 +721,9 @@ def sample(app_pid: int, bundle: str, label: str, workspaces: int, measure: floa
               "total_footprint_mb": round(sum(r["footprint_mb"] for r in rows), 1),
               "kinds": dict(sorted(kinds.items(), key=lambda item: -item[1]["footprint_mb"])),
               "processes": rows}
+    if measure > 0:
+        measured_pids = {r["pid"] for r in rows if "disk_write_bytes" in r}
+        result["disk_write_unmeasured_pids"] = sorted((owned_before.keys() | owned_after.keys()) - measured_pids)
     if gpu is not None:
         result["gpu"] = gpu.finish()
         result["files_written"] = files_written(files_before, store_files(bundle))
@@ -1019,35 +1030,50 @@ def parse_open_for_write(out: str, kinds: dict[int, str]) -> dict[str, list[str]
     return {kind: sorted(paths) for kind, paths in sorted(found.items())}
 
 
-def keep_daemon_logs(bundle: str, out: str | None) -> None:
-    """Copies acpmux's daemon.log (scratch HOME and the saved state) beside --out before the scratch goes, and
-    prints how often its sessions hibernated and woke: a wake and hibernate cycle is the idle disk suspect."""
+def keep_daemon_logs(bundle: str, out: str | None, *, samples=()) -> None:
+    """Archive logs from the scratch, saved state and sampled isolated DEV daemons before cleanup."""
     if not out:
         return
-    dest = os.path.join(os.path.dirname(os.path.abspath(out)), "acpmux-logs")
-    counts = {"hibernated": 0, "woke": 0, "causes": {}}
-    for root in store_roots(bundle):
-        if not (STORE_HOME and root.startswith(os.path.realpath(os.path.dirname(STORE_HOME)))) and root != os.path.realpath(saved_state_dir(bundle) or "/nonexistent"):
-            continue
+    saved = saved_state_dir(bundle)
+    scratch = os.path.dirname(STORE_HOME) if STORE_HOME else None
+    paths = set()
+    for root in {os.path.realpath(path) for path in (scratch, saved) if path}:
         for top, _, names in os.walk(root):
             for name in names:
-                if not name.startswith("daemon.log"):
-                    continue
-                path = os.path.join(top, name)
-                os.makedirs(dest, exist_ok=True)
-                shutil.copy2(path, os.path.join(dest, path.replace(os.sep, "_").strip("_")[-150:]))
-                try:
-                    with open(path, errors="replace") as handle:
-                        for line in handle:
-                            if "hibernated:" in line:
-                                counts["hibernated"] += 1
-                            elif " woke" in line:
-                                counts["woke"] += 1
-                                cause = re.search(r"cause=(\S+)", line)
-                                key = cause.group(1) if cause else "?"
-                                counts["causes"][key] = counts["causes"].get(key, 0) + 1
-                except OSError:
-                    pass
+                if name.startswith("daemon.log"):
+                    paths.add(os.path.join(top, name))
+    if scratch and saved and samples:
+        # A synthetic DEV launch can use the account's real home. Archive only logs held by the
+        # measured daemons in isolated build/Chief homes. The shared acpmux and Chief homes can hold user chats.
+        import pwd
+        real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+        prefixes = (os.path.join(real_home, ".acpmux", "builds") + os.sep,
+                    os.path.join(real_home, ".cmux", "chief", "isolated") + os.sep)
+        for sample in samples:
+            held = sample.get("files_written", {}).get("open_for_write", {})
+            for path in held.get("acpmux-daemon", []):
+                resolved = os.path.realpath(path)
+                if resolved.startswith(prefixes) and os.path.basename(resolved) in ("daemon.log", "daemon.log.1"):
+                    paths.add(resolved)
+    dest = os.path.join(os.path.dirname(os.path.abspath(out)), "acpmux-logs")
+    counts = {"hibernated": 0, "woke": 0, "causes": {}}
+    for path in sorted(paths):
+        if not os.path.isfile(path):  # a daemon can rotate or remove it between the window and cleanup
+            continue
+        os.makedirs(dest, exist_ok=True)
+        shutil.copy2(path, os.path.join(dest, path.replace(os.sep, "_").strip("_")[-150:]))
+        try:
+            with open(path, errors="replace") as handle:
+                for line in handle:
+                    if "hibernated:" in line:
+                        counts["hibernated"] += 1
+                    elif " woke" in line:
+                        counts["woke"] += 1
+                        cause = re.search(r"cause=(\S+)", line)
+                        key = cause.group(1) if cause else "?"
+                        counts["causes"][key] = counts["causes"].get(key, 0) + 1
+        except OSError:
+            pass
     print(f"PERF-IDLE-WAKES {json.dumps(counts)} logs={dest}", flush=True)
 
 
@@ -3387,7 +3413,7 @@ def main():
                 json.dump(report, handle, indent=2)
             print(f"bench-memory: wrote {args.out}")
         if scratch and SAMPLE_GPU:
-            keep_daemon_logs(bundle, args.out)
+            keep_daemon_logs(bundle, args.out, samples=report["samples"] if args.fake_agent else ())
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
         if diff_scratch and diff_scratch != scratch:
