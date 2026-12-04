@@ -16,8 +16,10 @@ name: classic deploy guard
 # at the commit cmux.com serves instead when that commit is newer than the green baseline and older than the
 # push, and its own guard run has finished: commits production serves have shipped and are not judged again, so
 # a refused commit that went live before its cancel passes the next push unless production is rolled back
-# first. The docs caller judges from its own last green docs-channels run. workflow_dispatch judges one commit
-# and never cancels anything (a dry run). A passed push run then makes sure Vercel deploys the push (`ensure`).
+# first. The docs caller judges from its own last green docs-channels run, and also skips what cmux.com serves:
+# what classic production serves is approved for the docs projects, which build the same tree.
+# workflow_dispatch judges one commit and never cancels anything (a dry run). A passed push run then makes sure
+# Vercel deploys the push (`ensure`).
 on:
   push:
     branches: [main]
@@ -38,7 +40,7 @@ on:
         description: "the cmux bot App key: the guard's reads go out on the App's own hour, not the job token's shared pool"
         required: false
       VERCEL_TOKEN:
-        description: "the push run's check reads the live production commit with it and its cancel step cancels; the docs caller passes none"
+        description: "the check reads the live production commit with it (push run and docs caller); only the push run's cancel step cancels"
         required: false
       VERCEL_ORG_ID:
         description: "as VERCEL_TOKEN"
@@ -103,7 +105,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.event.after }}
           BASELINE: ${{ github.event_name == 'workflow_dispatch' && 'before' || 'auto' }}
-          # The docs projects have shipped only what a green docs-channels run deployed.
+          # The docs projects have shipped only what a green docs-channels run deployed; the live read below then
+          # skips what cmux.com already serves, for both roles.
           BASELINE_WORKFLOW: ${{ inputs.role == 'docs' && 'docs-channels.yml' || 'classic-deploy-guard.yml' }}
           # Used here only to read the commit cmux.com serves now: commits production already serves are not
           # judged again. A dispatch dry run judges one commit and never reads it.

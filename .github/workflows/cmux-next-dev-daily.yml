@@ -26,6 +26,13 @@ on:
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && inputs.pr_head_sha != '' && format('cmux NEXT DEV candidate · {0} · source {1}', inputs.pr_head_sha, inputs.source_run_id) || github.event_name == 'workflow_dispatch' && format('cmux NEXT DEV daily · publish {0}', inputs.source_run_id) || 'cmux NEXT DEV daily' }}
 
+# The source workflow and the backstop can both hand off one source run.
+# Serialize copies of that source while letting newer sources and candidates
+# proceed independently. If one copy fails, the pending copy can still retry.
+concurrency:
+  group: ${{ inputs.pr_head_sha == '' && format('cmux-next-dev-publish-source-{0}', inputs.source_run_id) || format('cmux-next-dev-publish-candidate-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 permissions: {}
 
 env:
@@ -38,7 +45,7 @@ jobs:
   sign:
     needs: rcodesign
     # The source run is checked again by id in the first step.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.rcodesign.outputs.sha256 != ''
     name: Sign cmux NEXT DEV
     # No concurrency group: a group keeps one pending run and replaces it with
     # each newer handoff, so while the signer waited for a runner every newer
@@ -481,7 +488,9 @@ jobs:
             scripts/ci/classic_nightly_build_runner.py
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
+            scripts/ci/warm_distance.py
             scripts/ci/simple_pool_picker.py
+            scripts/ci/mac_grants.py
             .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -1211,6 +1220,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
@@ -1218,7 +1228,39 @@ jobs:
       # attempt, so the artifact name travels with them.
       artifact: rcodesign-${{ github.run_attempt }}
     steps:
+      - name: Check whether this source already published
+        id: publication
+        if: inputs.pr_head_sha == '' && github.run_attempt == 1
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        with:
+          script: |
+            const source = process.env.SOURCE_RUN_ID;
+            if (!/^[0-9]+$/.test(source)) return;
+            const title = `cmux NEXT DEV daily · publish ${source}`;
+            const { owner, repo } = context.repo;
+            const { data: { workflow_runs: runs } } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'cmux-next-dev-daily.yml',
+              branch: 'main', event: 'workflow_dispatch', status: 'completed', per_page: 100,
+            });
+            for (const run of runs) {
+              if (run.id === context.runId || (run.display_title !== title && run.name !== title)) continue;
+              const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+                owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+              });
+              const succeeded = (name) => jobs.some((job) => job.name === name && job.conclusion === 'success');
+              if (succeeded('Publish cmux NEXT DEV') && succeeded('Publish the cmux NEXT DEV tip feed')) {
+                core.notice(`Source run ${source} already published both channels in run ${run.id}`);
+                core.setOutput('published', 'true');
+                return;
+              }
+            }
+
       - name: Checkout trusted build scripts
+        if: steps.publication.outputs.published != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -1227,6 +1269,7 @@ jobs:
 
       - name: Restore the signer
         id: cache
+        if: steps.publication.outputs.published != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/rcodesign
@@ -1234,7 +1277,7 @@ jobs:
 
       # The runner image's rustup only; never a fetched installer script.
       - name: Set up Rust
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.publication.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -1243,17 +1286,19 @@ jobs:
           dirname "$(rustup which --toolchain 1.95.0 cargo)" >> "$GITHUB_PATH"
 
       - name: Build rcodesign with our patch
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.publication.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: ./scripts/ci/build-rcodesign.sh "$RUNNER_TEMP/rcodesign"
 
       - name: Digest the signer
         id: digest
+        if: steps.publication.outputs.published != 'true'
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/rcodesign/rcodesign" --version
           echo "sha256=$(sha256sum "$RUNNER_TEMP/rcodesign/rcodesign" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the signer
+        if: steps.publication.outputs.published != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rcodesign-${{ github.run_attempt }}

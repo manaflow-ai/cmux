@@ -211,6 +211,49 @@ const EXEC_DEFAULT_TIMEOUT_MS = 30_000;
 const SCP_PREPARE_EXEC_TIMEOUT_MS = 20_000;
 /** Cloud machines are durable boxes; only an explicit pause/stop should put one to sleep. */
 export const FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS = -1;
+/**
+ * Outside production the provider's own idle timer pauses a machine after 12
+ * hours without network or exec traffic. A dev backend or preview deployment
+ * creates with the shared key, and its vm-idle-pause cron (idlePause.ts) stops
+ * with the stack, so without this nothing ever paused its machines: on Dec 2,
+ * 2026, 77 machines with no row in any database had run for 35 to 84 days.
+ * While the stack lives its own cron pauses first (30 minutes by default); 12
+ * hours is long enough that the timer almost never cuts quiet work (an agent
+ * turn talks to its model, so it is not quiet), and short enough to stop a
+ * leak within a day. Production and staging keep
+ * FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS; their cron decides.
+ */
+export const FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS = 12 * 60 * 60;
+
+/**
+ * Vercel project of cmux-staging. It deploys to that project's production
+ * environment, so it runs with VERCEL_ENV=production; keep in step with
+ * scripts/cloud-vm/projects.mjs and billing/apple/config.ts.
+ */
+const STAGING_VERCEL_PROJECT_ID = "prj_804LTAUdOwulMvEfcmfnU8bvGo3T";
+
+/** The deployment variables the idle policy reads; tests pass their own. */
+export type FreestyleDeploymentEnvironment = { readonly VERCEL_ENV?: string; readonly VERCEL_PROJECT_ID?: string };
+
+function isProductionDeployment(environment: FreestyleDeploymentEnvironment): boolean {
+  return environment.VERCEL_ENV === "production";
+}
+
+/** The create-time idle timeout for a machine of this deployment. */
+export function freestyleIdleTimeoutSeconds(environment: FreestyleDeploymentEnvironment): number {
+  return isProductionDeployment(environment) ? FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS : FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS;
+}
+
+/** The deployment that creates a machine: production, staging, preview or development. */
+function freestyleDeploymentName(environment: FreestyleDeploymentEnvironment): string {
+  if (isProductionDeployment(environment) && environment.VERCEL_PROJECT_ID === STAGING_VERCEL_PROJECT_ID) return "staging";
+  return environment.VERCEL_ENV || "development";
+}
+
+/** Provider metadata every Cloud machine carries: `cmuxDeployment` names the deployment that made it. */
+export function freestyleCloudMetadata(environment: FreestyleDeploymentEnvironment): Record<string, string> {
+  return { cmux: "cloud", cmuxDeployment: freestyleDeploymentName(environment) };
+}
 /** Metadata key tying a Freestyle VM to the one create call that asked for it. */
 export const FREESTYLE_CREATE_ATTEMPT_METADATA_KEY = "cmuxCreateAttempt";
 /** The exec API rejects timeoutMs above 300000 (5 minutes per exec). */
@@ -247,6 +290,8 @@ const EDGE_DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9
 export type FreestyleProviderDependencies = {
   /** `signal` aborts every request of a bounded read (an uncached client). */
   readonly client: (timeoutMs?: number, signal?: AbortSignal) => Freestyle;
+  /** The deployment variables for the idle policy; defaults to process.env. */
+  readonly environment?: FreestyleDeploymentEnvironment;
 };
 
 const FREESTYLE_CLIENT_CACHE_LIMIT = 8;
@@ -1174,12 +1219,14 @@ export class FreestyleProvider implements VMProvider {
   readonly privateNetworking: VMPrivateNetworking;
   private readonly resourceStats: FreestyleResourceStatsReader;
   readonly healthInventory: VmHealthInventory;
+  private readonly environment: FreestyleDeploymentEnvironment;
 
   constructor(
     private readonly deps: FreestyleProviderDependencies = {
       client: freestyleClient,
     },
   ) {
+    this.environment = this.deps.environment ?? { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID };
     this.privateNetworking = new FreestylePrivateNetworking(this.deps.client);
     this.resourceStats = new FreestyleResourceStatsReader(this.deps.client);
     this.healthInventory = freestyleHealthInventory(this.deps.client);
@@ -1244,9 +1291,10 @@ export class FreestyleProvider implements VMProvider {
           const { vm, vmId, data } = await createTrackedFreestyleVm(this.deps.client, fs, {
             snapshotId: image,
             displayName: "cmux Cloud VM",
-            // Do not let an account/provider idle default turn a persistent
-            // machine into a one-shot box. Explicit pause/stop still works.
-            idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
+            // Production: do not let an account/provider idle default turn a
+            // persistent machine into a one-shot box. Explicit pause/stop
+            // still works. Elsewhere the provider timer is the backstop.
+            idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
             // Be explicit even for normal machines: images created under an
             // account default with automatic restart disabled must not remain
             // unrecoverable after a provider/VMM failure.
@@ -1254,7 +1302,7 @@ export class FreestyleProvider implements VMProvider {
             ...(options.runtimeBudgetSeconds !== undefined
               ? { maxRunTotalSeconds: Math.max(0, Math.floor(options.runtimeBudgetSeconds)) }
               : {}),
-            metadata: { cmux: "cloud" },
+            metadata: freestyleCloudMetadata(this.environment),
             ...freestyleCreateCustomer(options.customer),
             firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options.network?.memberIngress ? networkId : undefined, networkRules: options.networkRules }) },
             ...(networkId ? { vpcs: [{ vpcId: networkId, ipv4: true, ipv6: true }] } : {}),
@@ -1486,7 +1534,8 @@ export class FreestyleProvider implements VMProvider {
           // the first time the user wakes one so the box stays available after
           // this explicit wake. A provider rejection is non-fatal: the VM is
           // still awake and the next attach can retry the policy update.
-          if (typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
+          // Outside production the finite timeout is the backstop; keep it.
+          if (isProductionDeployment(this.environment) && typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
             try {
               await vm.update({ idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS });
               span.setAttribute("cmux.vm.idle_timeout_seconds", FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS);
@@ -1759,8 +1808,8 @@ export class FreestyleProvider implements VMProvider {
             snapshotId,
             displayName: "cmux Cloud VM",
             automaticRestart: true,
-            idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
-            metadata: { cmux: "cloud" },
+            idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
+            metadata: freestyleCloudMetadata(this.environment),
             ...freestyleCreateCustomer(options?.customer),
             firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options?.network?.memberIngress ? networkId : undefined, networkRules: options?.networkRules }) },
             ...(networkId ? { vpcs: [{ vpcId: networkId, ipv4: true, ipv6: true }] } : {}),
