@@ -67,7 +67,7 @@ def bundled_acpmux(bundle: Path) -> Path:
 
 def route_file(home: Path, name: str = ROUTE_NAME, config_file: Path | None = None) -> Path:
     """The route acpmux writes: beside `config_file` when the run names one, else beside the default settings file
-    (cmux-config location.rs: `~/.config/cmux-next` on macOS, `~/.config/cmux` elsewhere)."""
+    (cmux-config location.rs: `~/.config/cmux-next` on macOS, the Linux default folder elsewhere)."""
     if config_file is not None:
         return Path(config_file).parent / "routes" / name
     folder = "cmux-next" if sys.platform == "darwin" else "cmux"
