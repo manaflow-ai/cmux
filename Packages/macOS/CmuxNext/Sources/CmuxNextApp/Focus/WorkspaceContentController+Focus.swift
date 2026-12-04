@@ -67,9 +67,9 @@ extension WorkspaceContentController {
         }
         let screens = layoutModel.screens.map { screen -> [FocusTopology.Column] in
             switch screen.layout {
-            case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue))]
-            case .columns:
-                screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue)) }
+            case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: [root]))]
+            case .columns: // each pane's close sibling inside its column's trees (close-focus.md, the pane rule's second step)
+                screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: $0.trees)) }
             }
         }
         return FocusTopology(workspace: workspace.id, panes: panes, screens: screens)

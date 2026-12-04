@@ -56,10 +56,14 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     public struct Column: Hashable, Sendable, Codable {
         public var id: String
         public var panes: [String]
+        /// Each pane's close sibling (close-focus.md, `close_focus::pane_or_sibling`): the first pane of its split's other
+        /// side. A pane with none (alone in its tree) is not a key.
+        public var siblings: [String: String]
 
-        public init(id: String, panes: [String]) {
+        public init(id: String, panes: [String], siblings: [String: String] = [:]) {
             self.id = id
             self.panes = panes
+            self.siblings = siblings
         }
     }
 

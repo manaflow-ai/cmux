@@ -28,6 +28,21 @@ public nonisolated indirect enum SplitNode: Hashable, Sendable {
         }
     }
 
+    /// Each leaf's close sibling: the first pane of the other side of the split that holds the leaf (the daemon's
+    /// `sibling_of`, close-focus.md). A tree that is one leaf has none.
+    public var closeSiblings: [PaneID: PaneID] {
+        guard case let .split(_, _, _, a, b) = self else { return [:] }
+        var result = a.closeSiblings.merging(b.closeSiblings) { first, _ in first }
+        if case let .leaf(pane) = a, let other = b.panes.first { result[pane] = other }
+        if case let .leaf(pane) = b, let other = a.panes.first { result[pane] = other }
+        return result
+    }
+
+    /// ``closeSiblings`` of every tree of one column (its rows), by pane id: what the focus topology carries.
+    public static func closeSiblingIDs(of trees: [SplitNode]) -> [String: String] {
+        trees.reduce(into: [:]) { result, tree in for (pane, other) in tree.closeSiblings { result[pane.rawValue] = other.rawValue } }
+    }
+
     /// Every split id in the tree, depth first.
     public var splits: [SplitID] {
         switch self {
