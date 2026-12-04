@@ -14,7 +14,7 @@ Leo: "who cares about 26? we have 27.2 xcode and 27 ios simulators".
 
 A runner with an available iOS runtime but no available iPhone on it gets one made (`simctl create`, on the pinned
 runtime else the newest, the newest iPhone type the runtime supports), and that one is used. 2026-12-04: step
-ios-kit on cmux7s-guest failed with "no available iPhone simulator on this runner (iOS runtimes with devices:
+ios-kit on a fleet Mac's guest user failed with "no available iPhone simulator on this runner (iOS runtimes with devices:
 iOS-26-5, iOS-27-0, iOS-27-2)": the runtimes were there, the guest user's device set had no iPhone.
 
 Exits 1 with a GitHub error line naming the runtimes it saw when the runner has no iPhone and none can be made.

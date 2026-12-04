@@ -60,7 +60,7 @@ class PickTest(unittest.TestCase):
 
 
 class MakeTargetTest(unittest.TestCase):
-    """2026-12-04 cmux7s-guest: iOS runtimes present, no iPhone in the user's device set: make one."""
+    """2026-12-04, a fleet Mac's guest user: iOS runtimes present, no iPhone in the user's device set: make one."""
 
     @staticmethod
     def runtime(ident: str, build: str, phones: list[str], available: bool = True) -> dict:
