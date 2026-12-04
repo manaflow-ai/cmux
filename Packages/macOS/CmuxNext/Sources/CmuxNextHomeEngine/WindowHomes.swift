@@ -64,6 +64,8 @@ public final class WindowHomes {
     /// Workspace events can arrive after a failed creation. Keep the claim until the late workspace
     /// becomes observable, then close it before releasing the claim so reconciliation cannot place it.
     private var pendingClose: Set<String> = []
+    /// The workspaces whose Home kind `closeSurplus` read (tests: a workspace that joins a window reads none).
+    public private(set) var surplusReads = 0
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
 
     /// The app's one ``HomeDockSettle``: the store's Home's dock steps and every window Home's dock move
@@ -193,8 +195,12 @@ public final class WindowHomes {
             host.windowHomeDropClaim(id)
         }
         pendingClose = pendingClose.filter { host.windowHomeWorkspace($0) == nil }
-        // Only a window whose membership changed can have gained a Home.
+        // Only a window whose membership changed can have gained a Home, and only a window Home this app made that another
+        // window listed before closes: the window's workspaces are read only when one such Home is among them (a new
+        // workspace in a long window read the Home kind of every workspace there).
         for (window, members) in host.windowHomeWindows where previous[window] != members {
+            guard made.contains(where: { id in members.contains(id) && previous.contains { $0.key != window && $0.value.contains(id) } }) else { continue }
+            surplusReads += members.count
             let homes = members.compactMap { host.windowHomeWorkspace($0) }.filter(\.isAnyHome)
             guard homes.count > 1 else { continue }
             let keep = homes.first { $0.kind == "home" }

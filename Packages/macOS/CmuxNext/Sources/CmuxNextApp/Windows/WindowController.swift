@@ -248,8 +248,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
                         ?? self.services.windows.isIncognito(window: self.state.id),
                     showsWorkspaceChrome: self.state.page == nil && self.content != nil)
         }, fallbackName: Strings.appName, incognitoName: RoomStrings.incognitoName) { [weak self] title, workspace, showsChrome in
-            self?.window?.title = title
-            if showsChrome, let workspace { self?.root.titlebar.title = workspace }
+            if let window = self?.window, window.title != title { window.title = title } // a set lays the title bar out again, an equal one too
+            if showsChrome, let workspace, let titlebar = self?.root.titlebar, titlebar.title != workspace { titlebar.title = workspace }
         }
     }
 
@@ -315,6 +315,11 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         if state.machineID != daemon.machineID { state.machineID = daemon.machineID }
         openChiefPanelOnLeave(for: workspace.id) // a link from the Chief (WindowDockFrame+ChiefPanel): the floating Chief
         guard content?.workspace !== workspace else { return arrangeOnScreen() }
+        // Every pane of both workspaces reports its presence and selection: hibernation refreshes its neighbors and replans once, at the end.
+        services.cache.hibernationBatch { swapContent(to: workspace, on: daemon) }
+    }
+
+    private func swapContent(to workspace: WorkspaceModel, on daemon: DaemonService) {
         // Parking the current one never trims the one to show; a current one of the same id (a rebuilt model) is torn down below.
         if let current = content { park(current, leaving: workspace.id) }
         DebugWorkspaceSwitch.mark(self, "park")
@@ -402,18 +407,6 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowWillBeginSheet(_ notification: Notification) { focus.send(.overlayOpened(.sheet)) }
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
 
-    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
-    func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
-    /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
-    /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
-    func windowDidResize(_ notification: Notification) {
-        guard window?.inLiveResize != true else { return }
-        services.windows.recordSaver.geometryDidChange(state)
-    }
-    func windowDidChangeScreen(_ notification: Notification) {
-        services.windows.recordSaver.geometryDidChange(state)
-        BackdropImageStore.shared.desktop.windowDidChange()
-    }
     /// Shown, unhidden or uncovered: the desktop picture behind it may be another one now, and tabs an agent drove off screen come back.
     func windowDidChangeOcclusionState(_ notification: Notification) { BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.browserHost?.tabs.windowDidChangeOcclusion(window) }; services.windows.recordSaver.launchImages.windowsChanged() }
 

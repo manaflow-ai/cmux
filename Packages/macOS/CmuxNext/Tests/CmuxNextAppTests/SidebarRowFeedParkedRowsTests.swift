@@ -231,4 +231,36 @@ import Testing
         fixture.frame()
         #expect(fixture.show(a).map(\.id) == a)
     }
+
+    /// What a batched row keeps of its stage (in the app, the stage's facts: its tab and workspace records).
+    final class Facts {}
+    final class WeakFacts { weak var facts: Facts? }
+    @Observable final class StageInput { var value = 0 }
+
+    /// A parked row whose stage heard a change maps its stage again when a pass names it, never from its kept facts:
+    /// the feed drops them then, so a parked row holds no record of a tab or workspace that closed meanwhile.
+    @Test func aParkedRowWhoseStageChangedHoldsNoKeptFacts() {
+        let fixture = Fixture(), id = WorkspaceID("x0")
+        let input = StageInput(), batch = Batch(), weak = WeakFacts() // `Batch` runs by default: it maps every staged row
+        let make = SidebarRowFeed.Make(batch: batch, stage: { input.value }, finish: { SidebarWorkspace(id: id, machineID: .local, title: "v\($0)") },
+                                       staged: { _ in
+                                           let facts = Facts()
+                                           weak.facts = facts
+                                           return facts
+                                       }, restage: { _ in 0 })
+        fixture.held = [id]
+        func show(_ ids: [WorkspaceID]) {
+            fixture.feed.beginPass(inputs: 0)
+            let rows = ids.map { fixture.feed.row($0, machine: .local, make: make) }
+            _ = fixture.feed.fill([SidebarSection(kind: .machine(Self.machine), nodes: rows.map { .workspace($0) })])
+        }
+        show([id])
+        fixture.frame()
+        #expect(weak.facts != nil, "fixture: the batch kept the row's stage")
+        show([]) // the row's space is hidden: it parks
+        fixture.frame()
+        input.value = 1 // a value its stage read changes (its tab closed)
+        fixture.frame()
+        #expect(weak.facts == nil, "the parked row still holds its stage's facts")
+    }
 }

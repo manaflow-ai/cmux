@@ -277,4 +277,47 @@ struct AgentPaneShownPushesTests {
         #expect(counts["parked spare", default: 0] == 0, "the painted parked spare evaluated \(counts["parked spare", default: 0]) push scripts")
         #expect(counts["seen chat", default: 0] == changes, "the seen chat gets the attention list once per change, and no New Tab data")
     }
+
+    /// A chat whose pane switched to another tab waits drawn, off screen in its window (``AgentPageDrawnParking``):
+    /// nobody sees it, so a change of Computer Use's state waits. A pane that takes it back moves it inside the same
+    /// window: no window move, no hide or unhide, no occlusion change, none of the events the pane's probe hears. The
+    /// chat still gets the state once as it comes back, and a later change goes at once (no watch is left holding it).
+    @Test func aChatTakenBackInItsWindowGetsTheStateThatChangedWhileItWaited() throws {
+        _ = NSApplication.shared
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
+                                 backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = content
+        let pane = NSView(frame: content.bounds)
+        let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: content.bounds, size: content.bounds.size))
+        for view in [pane, parking] { content.addSubview(view) }
+        let follower = AgentPaneComputerUse(read: nil)
+        let model = AgentPaneModel(host: NoHost())
+        model.computerUse = follower
+        let view = try #require(AgentPaneView(model: model, source: .bundled(URL(filePath: "/dev/null"))))
+        defer { view.close() }
+        view.frame = pane.bounds
+        pane.addSubview(view)
+        var scripts: [String] = []
+        view.evaluateScript = { scripts.append($0) }
+        // A flush runs in its push's turn; whether someone sees the pane is the real check.
+        view.shownPushes.nextTurn = { $0() }
+        follower.push(to: view) // the page's load
+        let states = { scripts.filter { $0.hasPrefix("window.cmuxAcpmuxComputerUseState?.(") } }
+        scripts.removeAll()
+
+        parking.addSubview(view)
+        follower.set(.ready)
+        #expect(states().isEmpty, "a chat parked off screen got \(states().count) state pushes")
+
+        pane.addSubview(view)
+        #expect(view.window === window && !AgentPaneFramePacer.nobodySees(view), "fixture: the chat shows in its pane")
+        #expect(states() == [AgentPaneComputerUse.oldHostScript(.ready)],
+                "the chat taken back got \(states().count) state pushes, not 1: nothing flushed its held push on a move inside its window")
+        follower.set(.needsSetup)
+        #expect(states() == [AgentPaneComputerUse.oldHostScript(.ready), AgentPaneComputerUse.oldHostScript(.needsSetup)],
+                "a change after the chat came back waited: a watch still held its pushes")
+    }
 }

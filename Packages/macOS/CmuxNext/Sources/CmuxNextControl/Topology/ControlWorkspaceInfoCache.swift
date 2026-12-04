@@ -1,5 +1,4 @@
 public import CmuxNextDaemon
-import Observation
 import CmuxNextCompat
 
 /// Keeps each workspace's control value between snapshot publishes
@@ -36,14 +35,17 @@ public final class ControlWorkspaceInfoCache {
         let info: ControlWorkspaceInfo
         let slots: [[ControlPaneSlot]]
         let generation: UInt64
+        /// The tracking of this build: its wake is counted (`ObservationWakes`) under this instance.
+        let tracking: SingleArmedTracking
         /// The last `retain` pass that looked this entry up.
         var pass: UInt64 = 0
 
-        init(model: WorkspaceModel, info: ControlWorkspaceInfo, slots: [[ControlPaneSlot]], generation: UInt64) {
+        init(model: WorkspaceModel, info: ControlWorkspaceInfo, slots: [[ControlPaneSlot]], generation: UInt64, tracking: SingleArmedTracking) {
             self.model = model
             self.info = info
             self.slots = slots
             self.generation = generation
+            self.tracking = tracking
         }
     }
 
@@ -58,8 +60,10 @@ public final class ControlWorkspaceInfoCache {
     /// Runs after an entry went stale: cached entries are not re-read by the
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
+    /// Runs synchronously inside the mutation that staled an entry, a memo, a list or chat titles (any thread).
+    private nonisolated let markStale: @Sendable () -> Void
     /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish.
-    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.onStale() }
+    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.scheduleStale() }
     /// Workspaces a topology pass looked up, rebuilt or applied app facts
     /// to, since the cache was made (tests read the per-publish delta).
     private(set) var workspaceVisits = 0
@@ -68,8 +72,14 @@ public final class ControlWorkspaceInfoCache {
     public var tabCount: Int { lists.values.reduce(0) { $0 + $1.tabCount } }
     /// Memo values built (not reused) since the cache was made (tests read the per-publish delta).
     private(set) var memoBuilds = 0
+    /// Workspace entries built (not reused) since the cache was made (tests read the per-publish delta).
+    private(set) var entryBuilds = 0
 
-    public init() {}
+    /// - Parameter markStale: marks the snapshot stale inside the mutation (`ControlSnapshotStore.markStale()`), so a
+    ///   read on any thread builds it before the main-actor hop to ``onStale`` runs.
+    public init(markStale: @escaping @Sendable () -> Void = {}) {
+        self.markStale = markStale
+    }
 
     /// The control value of `model` and its pane slots, from the cache when
     /// nothing their build read changed.
@@ -89,11 +99,14 @@ public final class ControlWorkspaceInfoCache {
             return entry
         }
         if let old = entries[key] { forgetEntry(old) }
+        entryBuilds += 1
         let generation = track()
-        let (info, slots) = withObservationTracking { build(model) } onChange: { [weak self] in
+        // Through the counted wrapper: a change that stales many entries shows in a wake count, one wake per entry.
+        let tracking = SingleArmedTracking()
+        let (info, slots) = tracking.track(shape: []) { build(model) } onChange: { [weak self] in
             self?.fired(generation)
         }
-        let entry = Entry(model: model, info: info, slots: slots, generation: generation)
+        let entry = Entry(model: model, info: info, slots: slots, generation: generation, tracking: tracking)
         entries[key] = entry
         owners[generation] = key
         return entry
@@ -109,9 +122,26 @@ public final class ControlWorkspaceInfoCache {
     /// inside the mutation that fired the tracking.
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
-        // Runs synchronously inside the mutation; publish after it lands.
-        // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-        Task { @MainActor [weak self] in self?.onStale() }
+        scheduleStale()
+    }
+
+    /// A hop to ``onStale`` is queued and has not run yet.
+    private nonisolated let staleHop = Atomic<Bool>(false)
+
+    /// Runs ``onStale`` on the main actor after the mutation that staled an entry, a memo or a workspace's chat titles:
+    /// once for every one of them that went stale before the hop runs, since the publish it schedules reads them all.
+    /// One write that every entry read (a map's key set the chat titles look up) staled each of 1,200 workspaces at
+    /// once and queued one main-actor task per workspace. Runs synchronously inside the mutation; any thread.
+    nonisolated func scheduleStale() {
+        markStale()
+        guard !staleHop.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        // task-owner: none needed; one hop per burst of stale marks, holds the cache weakly and ends after one publish.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            // Cleared before the publish is scheduled: a mark after this queues the next hop.
+            staleHop.store(false, ordering: .releasing)
+            onStale()
+        }
     }
 
     private func forgetEntry(_ entry: Entry) {
@@ -148,7 +178,7 @@ public final class ControlWorkspaceInfoCache {
         let listChanged = list.generation.map { generation in stale.withLock { $0.remove(generation) != nil } } ?? true
         if listChanged {
             let generation = track()
-            let models = withObservationTracking(read, onChange: { [weak self] in self?.fired(generation) })
+            let models = SingleArmedTracking().track(shape: [], read, onChange: { [weak self] in self?.fired(generation) })
             list.generation = generation
             if !models.elementsEqual(list.models, by: ===) { remap(list, to: models, build: build) }
         }
@@ -165,7 +195,8 @@ public final class ControlWorkspaceInfoCache {
             guard let position = list.index[key], let entry = entries[key] else { continue }
             workspaceVisits += 1
             let info = scoped.contains(key) ? appFacts(entry.model, entry.info, entry.slots) : entry.info
-            list.infos.modify(checked: position) { $0 = info }
+            // Written only when it differs: the last snapshot shares the array, so a write copies all of it.
+            if list.infos[checked: position] != info { list.infos.modify(checked: position) { $0 = info } }
         }
         list.applied = scoped
         return list.infos
@@ -317,15 +348,14 @@ public final class ControlWorkspaceInfoCache {
         nextGeneration += 1
         let generation = nextGeneration
         memoGenerations.withLock { _ = $0.live.insert(generation) }
-        let value = withObservationTracking { build() } onChange: { [weak self] in
+        let value = SingleArmedTracking().track(shape: []) { build() } onChange: { [weak self] in
             guard let self else { return }
             let live = self.memoGenerations.withLock { state in
                 guard state.live.contains(generation) else { return false }
                 state.stale.insert(generation)
                 return true
             }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            if live { Task { @MainActor [weak self] in self?.onStale() } }
+            if live { self.scheduleStale() }
         }
         memos[slot] = Memo(key: key, value: value, generation: generation)
         return value

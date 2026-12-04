@@ -14,6 +14,8 @@ package protocol HiddenChatPagesHost: AnyObject {
 
     /// Every tab's page by its stored key; nil while the App has made no agent tab store.
     func hibernationPages() -> [String: Page]?
+    /// Whether ``hibernationPages()`` is not nil, without building it (a walk of every chat's page).
+    func hasHibernationPages() -> Bool
     /// Tab `key`'s page, through the tab's aliases; nil when it has none.
     func hibernationPage(_ key: String) -> Page?
     /// Whether tab `key` draws now (`TabContentCache.isRendering`).
@@ -242,8 +244,8 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     /// (A release checks the window again.)
     /// `changed`: the tabs this change is about (nil: every page), so a switch is O(changed tabs).
     package func sync(_ changed: Set<String>? = nil, _ isRendering: (String) -> Bool) {
-        guard let host, let pages = host.hibernationPages() else { return }
-        for key in changed ?? Set(pages.keys) where host.hibernationPage(key) != nil {
+        guard let host, host.hasHibernationPages(), let keys = changed ?? host.hibernationPages().map({ Set($0.keys) }) else { return }
+        for key in keys where host.hibernationPage(key) != nil {
             let visible = isRendering(key)
             if visible != shown.contains(key) { pageVisibility(key, visible: visible) }
         }
@@ -254,7 +256,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
 
     /// Tab `key`'s page started or stopped drawing.
     package func pageVisibility(_ key: String, visible: Bool) {
-        guard let host, host.hibernationPages() != nil else { return }
+        guard let host, host.hasHibernationPages() else { return }
         noteNewTab(key, visible: visible)
         if visible {
             thaw(key)
@@ -466,7 +468,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
             freezeDeadline.cancel()
             return
         }
-        guard let host, host.hibernationPages() != nil else { return freezeDeadline.cancel() }
+        guard let host, host.hasHibernationPages() else { return freezeDeadline.cancel() }
         let current = host.pageClock()
         var next: Double?
         // Pages, not keys: a page can be under two keys (a provisional tab's alias resolves until the
@@ -578,9 +580,4 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         weak var page: Host.Page?
         let control: Host.FreezeControl
     }
-}
-
-extension Duration {
-    /// The duration in seconds, fractions included (the planners' clocks).
-    package var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
 }

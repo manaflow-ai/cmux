@@ -3,6 +3,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextTerminalFind
 import Observation
+import CmuxNextCompat
 
 /// The inline find bar over a terminal's top-trailing corner: the shared
 /// ``FindPillView`` (the same Liquid Glass capsule as the browser's and the
@@ -71,7 +72,7 @@ final class TerminalFindBarView: NSView {
 
     /// Re-renders whenever the controller state it reads changes.
     private func observe() {
-        withObservationTracking {
+        SingleArmedTracking().track(shape: []) {
             render()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }

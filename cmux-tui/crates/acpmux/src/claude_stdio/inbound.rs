@@ -517,9 +517,9 @@ impl Translator {
                                 }
                             }
                         }
-                        // ACP content replaces the call's content: a finished edit
-                        // keeps its diff, and a failed one says why.
-                        let content = match self.edits.lock().await.remove(tool) {
+                        // The call's ACP content: an edit keeps its diff, a failed call says why.
+                        let edits = self.edits.lock().await.remove(tool); // lock not held below
+                        let content = match edits {
                             Some(diffs) if !is_err => {
                                 settle_write(diffs, &text, line.get("tool_use_result"))
                             }

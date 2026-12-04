@@ -6,27 +6,44 @@ import CmuxNextCompat
 @MainActor
 public final class NewTabPageIDs {
     private let pages = ObservedMap<String, Bool>()
+    /// By bare tab id (the machine left out): true while exactly one page tab has that id, false while several
+    /// machines' do. What ``contains(_:)`` reads: that id's entry only. It read every key, so each New Tab page opened
+    /// or closed on any machine woke every reader that knew no machine (each sidebar row's New Tab test).
+    private let unique = ObservedMap<String, Bool>()
+    /// The keys in `pages` and how many of them each bare id has, unobserved: what `set` compares against.
+    private var present: Set<String> = []
+    private var counts: [String: Int] = [:]
 
     public init() {}
 
     /// Makes `ids` the page tabs; writes only the keys that change. The machine-qualified form
     /// keeps two daemons' reused tab ids independent while the legacy overload remains for callers
     /// that truly have no machine identity.
-    public func set(_ ids: Set<String>) {
-        for key in pages.keys where !ids.contains(key) { pages[key] = nil }
-        for key in ids { pages[key] = true }
-    }
+    public func set(_ ids: Set<String>) { apply(ids) }
 
     public func set(_ ids: [(machine: String, key: String)]) {
-        let encoded = Set(ids.map { Self.encode(machine: $0.machine, key: $0.key) })
-        for key in pages.keys where !encoded.contains(key) { pages[key] = nil }
-        for key in encoded { pages[key] = true }
+        apply(Set(ids.map { Self.encode(machine: $0.machine, key: $0.key) }))
     }
 
-    public func contains(_ key: String) -> Bool {
-        let matches = pages.keys.filter { Self.key($0) == key }
-        return matches.count == 1 && pages[matches[0]] == true
+    private func apply(_ keys: Set<String>) {
+        for key in present where !keys.contains(key) {
+            pages[key] = nil
+            count(Self.key(key), by: -1)
+        }
+        for key in keys where !present.contains(key) {
+            pages[key] = true
+            count(Self.key(key), by: 1)
+        }
+        present = keys
     }
+
+    private func count(_ id: String, by delta: Int) {
+        let next = (counts[id] ?? 0) + delta
+        counts[id] = next > 0 ? next : nil
+        unique[id] = next > 0 ? next == 1 : nil
+    }
+
+    public func contains(_ key: String) -> Bool { unique[key] == true }
 
     public func contains(_ key: String, machine: String?) -> Bool {
         guard let machine else { return contains(key) }

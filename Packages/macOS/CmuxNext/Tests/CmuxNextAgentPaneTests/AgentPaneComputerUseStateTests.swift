@@ -65,6 +65,9 @@ struct AgentPaneComputerUseStateTests {
         try #require(view.pageEvents == nil, "setup: not the pane's own WebKit host")
         var scripts: [String] = []
         view.evaluateScript = { scripts.append($0) }
+        // A page someone sees, whose held pushes run at once (a change goes to a page nobody sees when it shows).
+        view.shownPushes.isHidden = { _ in false }
+        view.shownPushes.nextTurn = { $0() }
         let pushes = { scripts.filter { $0.hasPrefix("window.cmuxAcpmuxComputerUseState?.(") } }
         follower.set(.needsSetup)
         #expect(pushes().isEmpty, "a page that never shook hands was told")
@@ -79,6 +82,42 @@ struct AgentPaneComputerUseStateTests {
         _ = await AgentPaneBridge(view: view).reply(to: .ready)
         #expect(pushes().count == 3 && pushes().last == AgentPaneComputerUse.oldHostScript(.ready))
         view.close()
+    }
+
+    /// A change of the setup goes only to the pages someone sees. With 10 agent pages nobody sees (behind other tabs,
+    /// parked), a change sends nothing; a page that shows gets one push, with the state of that moment.
+    @Test func aChangeReachesOnlyThePagesSomeoneSeesAndAShownPageGetsTheLastValueOnce() throws {
+        _ = NSApplication.shared
+        let follower = AgentPaneComputerUse(read: nil)
+        var hidden = Array(repeating: true, count: 10)
+        var later: [@MainActor () -> Void] = []
+        var scripts = Array(repeating: [String](), count: 10)
+        var views: [AgentPaneView] = []
+        for index in 0..<10 {
+            let model = AgentPaneModel(host: NoHost())
+            model.computerUse = follower
+            let view = try #require(AgentPaneView(model: model, source: .bundled(URL(filePath: "/dev/null"))))
+            view.evaluateScript = { scripts[index].append($0) }
+            view.shownPushes.isHidden = { _ in hidden[index] }
+            view.shownPushes.nextTurn = { later.append($0) }
+            follower.push(to: view) // the page's load: it gets the state now
+            views.append(view)
+        }
+        let pushes = { (index: Int) in scripts[index].filter { $0.hasPrefix("window.cmuxAcpmuxComputerUseState?.(") } }
+        scripts = Array(repeating: [], count: 10)
+
+        for state: AgentPaneComputerUseState in [.starting, .needsSetup, .ready] {
+            follower.set(state)
+            while !later.isEmpty { later.removeFirst()() }
+        }
+        #expect((0..<10).allSatisfy { pushes($0).isEmpty }, "a page nobody sees got a push")
+
+        // The page shows: what its visibility probe calls.
+        hidden[3] = false
+        views[3].shownPushes.flush(views[3])
+        #expect(pushes(3) == [AgentPaneComputerUse.oldHostScript(.ready)], "the shown page did not get the last state once")
+        #expect((0..<10).filter { $0 != 3 }.allSatisfy { pushes($0).isEmpty })
+        for view in views { view.close() }
     }
 
     @Test func thePaneNoLongerAnswersAStateQuery() {

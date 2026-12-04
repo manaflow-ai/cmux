@@ -22,10 +22,14 @@ extension LayoutModel {
     /// empties leaves the column). The screen's last pane leaves with
     /// the daemon's tree.
     ///
-    /// - Parameter pane: The pane whose last tab (or which) closes.
+    /// - Parameters:
+    ///   - pane: The pane whose last tab (or which) closes.
+    ///   - movesFocus: Whether a focused `pane` hands the focus to the pane that takes its space. The app passes
+    ///     false: its focus coordinator picks the successor by the one close rule (close-focus.md) and the layout
+    ///     mirrors that pick, so the ring and the camera never go to a pane the keyboard does not.
     /// - Returns: The pending close, for ``settlePaneClose(_:)`` or ``cancelPaneClose(_:)``; nil when
     ///   the pane is not shown, is zoomed, or nothing stays to take its space.
-    public func showPaneClose(_ pane: PaneID) -> PendingPaneClose? {
+    public func showPaneClose(_ pane: PaneID, movesFocus: Bool = true) -> PendingPaneClose? {
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout, sizing: PaneCloseReply.Sizing }
         guard let screen = closableScreen(pane),
               let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: screen.layout, sizing: closeSizing))?.shown
@@ -39,7 +43,7 @@ extension LayoutModel {
         supersedeSentRatios(Set(shown.splits))
         supersedeSentWidths(Set(shown.columns))
         showOverlaid()
-        if focusedPane == pane, let successor = close.successor { focus(successor, notify: false) }
+        if movesFocus, focusedPane == pane, let successor = close.successor { focus(successor, notify: false) }
         return close
     }
 

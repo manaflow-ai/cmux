@@ -82,15 +82,24 @@ package final class GlobalHotKeyService {
         let startAgentEnabled = startAgentEnabled
         let captureEnabled = captureEnabled
         tasks.append(Task { [weak self] in
-            // Suspension reads the whole focus context, so skip the changes
-            // that move neither the keys nor the suspension.
-            var last: (keys: [ActionID: [Shortcut]], suspended: Bool, enabled: Bool, startAgent: Bool, capture: Bool, qwerty: Bool)?
+            // Skip the changes that move none of the keys.
+            var last: (keys: [ActionID: [Shortcut]], enabled: Bool, startAgent: Bool, capture: Bool, qwerty: Bool)?
             for await next in ObservationStream({
-                (keys: registry.globalHotKeys(), suspended: registry.globalHotKeysSuspended, enabled: showHideEnabled(),
+                (keys: registry.globalHotKeys(), enabled: showHideEnabled(),
                  startAgent: startAgentEnabled(), capture: captureEnabled(), qwerty: registry.matchesQwertyPositions)
             }) {
                 if let last, last == next { continue }
                 last = next
+                self?.apply()
+            }
+        })
+        // Suspension reads the whole focus context (`registry.context`), which the App writes on most focus moves: its
+        // own stream, so such a write compares one Bool instead of walking the catalog for `globalHotKeys()` again.
+        let applied = registry.globalHotKeysSuspended // what `apply()` above read
+        tasks.append(Task { [weak self] in
+            var suspended = applied
+            for await next in ObservationStream({ registry.globalHotKeysSuspended }) where next != suspended {
+                suspended = next
                 self?.apply()
             }
         })

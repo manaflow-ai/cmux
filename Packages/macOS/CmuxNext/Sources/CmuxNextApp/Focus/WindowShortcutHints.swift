@@ -70,34 +70,34 @@ final class WindowShortcutHints {
         let context = controller.services.keyRouter.keyContext(for: controller.focus.state, facts: KeyRouter.Facts())
         let bindings = RegistryKeyBindings(registry)
         let table = bindings.table
+        // The resolved table's entries a chip can name (keybindings.json removals and rebindings too): one key that holds `held`, kept once per refresh, not walked for every label.
+        let chips = table.entries.filter { $0.keys.count == 1 && $0.keys[0].modifiers.contains(held) && KeyRouter.isChord($0.keys[0].modifiers) }
         func label(_ action: ActionID, digit: Int? = nil) -> String? {
             guard KeyRouter.allows(registry.keyTier(for: action), id: action, focus: controller.focus.state) else { return nil }
-            // Use the resolved table, including keybindings.json removals and rebindings.
-            for entry in table.entries.reversed() where entry.command == action && entry.keys.count == 1 {
-                guard let shortcut = entry.keys.first, shortcut.modifiers.contains(held), KeyRouter.isChord(shortcut.modifiers),
-                      digit.map({ entry.argument == String($0) }) ?? (entry.argument == nil),
+            for entry in chips.reversed() where entry.command == action {
+                guard digit.map({ entry.argument == String($0) }) ?? (entry.argument == nil),
                       table.resolve(entry.keys, in: context, isRunnable: { bindings.canPerform($0, in: context.bits) }).winner == entry else { continue }
-                return shortcut.displayString
+                return entry.keys[0].displayString
             }
             return nil
         }
         var hints: [ShortcutHintOverlayView.Hint] = []
         let sidebar = controller.sidebar.container.sidebarView
-        // One source of truth: the digit Cmd-digit selects (SidebarItemOrder.pick's inverse), for every sidebar destination
-        // drawn. A sidebar frame is the row's content, so its chip ends on the one trailing edge with no inset; a rail tick's keeps 2.
-        let order = controller.sidebar.model.itemOrder, navigation = SidebarNavigation.settings(controller.services)
+        // One source of truth: the digit Cmd-digit selects (SidebarItemOrder.pick's inverse: `number(for:)`'s answers, made once here; it listed and
+        // searched the whole order for every drawn row). A sidebar frame is the row's content, so its chip ends on the one trailing edge with no inset; a rail tick's keeps 2.
+        let navigation = SidebarNavigation.settings(controller.services), listed = controller.sidebar.model.itemOrder.items(navigation.numbering)
+        var digits: [SidebarItem: Int] = [:]; for (index, item) in listed.prefix(navigation.cmd9 == .ninth ? 9 : 8).enumerated() where digits[item] == nil { digits[item] = index + 1 }
+        if navigation.cmd9 == .last, listed.count > 8, let last = listed.last, digits[last] == nil, listed.firstIndex(of: last) == listed.count - 1 { digits[last] = 9 }
         // The thin rail (`sidebar.style` = rail) draws each chip beside its tick.
         let container = controller.sidebar.container, rail = container.railView
         let frames: [SidebarItem: CGRect] = container.isRailShown
             ? rail.shortcutHintItemFrames.mapValues { sidebar.convert($0, from: rail) } : sidebar.shortcutHintItemFrames
         for (item, rect) in frames.sorted(by: { $0.value.minY < $1.value.minY }) {
-            guard let digit = order.number(for: item, navigation), let text = label("selectWorkspaceByNumber", digit: digit) else { continue }
+            guard let digit = digits[item], let text = label("selectWorkspaceByNumber", digit: digit) else { continue }
             hints.append(.init(text: text, rect: root.convert(rect, from: sidebar), target: Self.target(item), trailingInset: container.isRailShown ? 2 : 0))
         }
         for (digit, rect) in sidebar.shortcutHintSpaceFrames {
-            if let text = label("space.selectByNumber", digit: digit) {
-                hints.append(.init(text: text, rect: root.convert(rect, from: sidebar)))
-            }
+            if let text = label("space.selectByNumber", digit: digit) { hints.append(.init(text: text, rect: root.convert(rect, from: sidebar))) }
         }
         if let pane = controller.content?.panes.values.first(where: { $0.paneKey == controller.focus.state.pane }) {
             let strip = pane.view.stripView

@@ -101,6 +101,7 @@ extension CEFTab {
     /// must never show the previous page's color).
     func resetPageBackdrop() {
         pageBackdropDocument += 1
+        backgroundSent.forgetDocument()
         let settled = documentSettled
         documentSettled = false
         pageCanvasDark = false

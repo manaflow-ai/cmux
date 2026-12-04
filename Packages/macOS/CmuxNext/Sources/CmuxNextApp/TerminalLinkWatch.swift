@@ -2,6 +2,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextTerminal
 import Observation
+import CmuxNextCompat
 
 extension TerminalCursorDefault {
     /// The user's Ghostty `cursor-style` and `cursor-style-blink`.
@@ -56,7 +57,7 @@ final class TerminalLinkWatch {
     private func arm() {
         guard !stopped, let store else { return }
         let surface = surface
-        withObservationTracking {
+        SingleArmedTracking().track(shape: []) {
             _ = store.connectionState
             _ = store.tab(surface: surface)?.dead
             _ = store.tab(surface: surface)?.end

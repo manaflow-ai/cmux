@@ -128,9 +128,10 @@ extension AppActionContext {
     }
 
     /// The explicit target among `candidates` (the target, then arguments): the first of one of
-    /// `kinds` (cmux-window-rules `targets::explicit`).
+    /// `kinds` (cmux-window-rules `targets::explicit`). A run that names nothing (every key run) asks no rule: the FFI's JSON round trip
+    /// ran 1 to 3 times per pane or tab key, and its answer can only be an index of a nil candidate.
     nonisolated static func explicitTarget(_ candidates: [ActionTargetRef?], kinds: Set<ActionTargetKind>) -> ActionTargetRef? {
-        let refs = candidates.map { $0.map { WindowRules.TargetRef(kind: $0.kind.rawValue, id: $0.id) } }
+        guard candidates.contains(where: { $0 != nil }) else { return nil }; let refs = candidates.map { $0.map { WindowRules.TargetRef(kind: $0.kind.rawValue, id: $0.id) } }
         return WindowRules().explicitTarget(refs, kinds: kinds.map(\.rawValue).sorted()).flatMap { candidates.indices.contains($0) ? candidates[$0] : nil }
     }
 
@@ -154,8 +155,9 @@ extension AppActionContext {
         return refuse(RefusalStrings.notShownInAnyWindow(String(describing: target)))
     }
 
-    /// The targeted tab (with its controller), else the focused pane's selected tab.
+    /// The targeted tab (with its controller), else the focused pane's selected tab once lagging strips map and their topologies reduce (as `select`).
     func tab(_ invocation: ActionInvocation) -> (pane: PaneController, id: StripTabID)? {
+        if explicitTarget(invocation, kinds: [.tab, .pane]) == nil, let content = focusedContent { content.syncStaleStrips(); _ = content.focus.currentState() }
         guard let pane = paneController(invocation) else { return nil }
         if let target = explicitTarget(invocation, kinds: [.tab]) { return (pane, StripTabID(target.id)) }
         guard let id = pane.stripModel.selectedID else { return refuseQuietly(RefusalStrings.focusedPaneHasNoTab) }

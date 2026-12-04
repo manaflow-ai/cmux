@@ -519,9 +519,8 @@ impl Mux {
         let state = self.state.lock().unwrap();
         let workspace = match workspace {
             Some(workspace) => state
-                .workspaces
-                .iter()
-                .find(|candidate| candidate.id == workspace)
+                .workspace_position(workspace)
+                .and_then(|index| state.workspaces.get(index))
                 .context("workspace does not exist")?,
             None => state
                 .workspaces

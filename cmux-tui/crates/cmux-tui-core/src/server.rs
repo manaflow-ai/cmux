@@ -2779,11 +2779,10 @@ fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>
         refs.iter()
             .map(|reference| match reference {
                 TabRef::Surface(surface) => Ok(*surface),
-                TabRef::Public(id) => state
-                    .resource_indexes
-                    .tabs
-                    .iter()
-                    .find_map(|(tab, surface)| (tab.as_str() == id).then_some(*surface))
+                // One read of the index (each key is a parsed id), not a walk of every tab.
+                TabRef::Public(id) => crate::resource::TabPublicId::parse(id.as_str())
+                    .ok()
+                    .and_then(|tab| state.resource_indexes.tabs.get(&tab).copied())
                     .ok_or_else(|| anyhow::anyhow!("unknown tab {id}")),
             })
             .collect()

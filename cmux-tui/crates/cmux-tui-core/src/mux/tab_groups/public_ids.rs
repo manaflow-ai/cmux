@@ -18,12 +18,11 @@ pub(crate) fn pane_public_id(state: &State, pane: PaneId) -> anyhow::Result<Stri
         .with_context(|| format!("unknown pane {pane}"))
 }
 
+/// One read of the index, not a walk of every pane: each key is a parsed id, so a text that does
+/// not parse names no pane.
 pub(crate) fn pane_by_public_id(state: &State, pane: &str) -> Option<PaneId> {
-    state
-        .resource_indexes
-        .panes
-        .iter()
-        .find_map(|(id, slot)| (id.as_str() == pane).then_some(*slot))
+    let pane = PanePublicId::parse(pane).ok()?;
+    state.resource_indexes.panes.get(&pane).copied()
 }
 
 pub(crate) fn is_pinned(

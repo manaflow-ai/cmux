@@ -77,7 +77,12 @@ public final class AgentPriorityMarks {
         "\(lane.state.rawValue)@\(lane.markKey ?? String(lane.since.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0))"
     }
 
-    public func markRead(_ lane: AgentActivityLane) { state.read[lane.id] = Self.stamp(lane) }
+    /// A write through `state` notifies every reader of the marks (each agent row's Done pill) even when it changes
+    /// nothing, so a mark already held (Mark All Read over chats already read) writes nothing.
+    public func markRead(_ lane: AgentActivityLane) {
+        let stamp = Self.stamp(lane)
+        if state.read[lane.id] != stamp { state.read[lane.id] = stamp }
+    }
 
     public func togglePin(_ id: String) {
         if state.pinned.remove(id) == nil { state.pinned.insert(id) }
@@ -88,17 +93,17 @@ public final class AgentPriorityMarks {
     }
 
     /// Hides the chat; its pin stays until acpmux stops listing it, so a refused archive keeps it.
-    public func archive(_ id: String) { state.archived.insert(id) }
+    public func archive(_ id: String) { if !state.archived.contains(id) { state.archived.insert(id) } }
 
     /// Undoes `archive` when acpmux refused it, so the chat is not hidden here only.
-    public func unarchive(_ id: String) { state.archived.remove(id) }
+    public func unarchive(_ id: String) { if state.archived.contains(id) { state.archived.remove(id) } }
 
-    public func setCollapsed(_ collapsed: Bool) { state.collapsed = collapsed }
+    public func setCollapsed(_ collapsed: Bool) { if state.collapsed != collapsed { state.collapsed = collapsed } }
 
-    public func setFilter(_ filter: SidebarPriorityFilter) { state.filter = filter }
+    public func setFilter(_ filter: SidebarPriorityFilter) { if state.filter != filter { state.filter = filter } }
 
     /// Opens or folds the Archived fold.
-    public func setArchivedOpen(_ open: Bool) { state.archivedOpen = open }
+    public func setArchivedOpen(_ open: Bool) { if state.archivedOpen != open { state.archivedOpen = open } }
 
     /// The person dragged `id` in the Priority view, which now shows `order`: it keeps that place,
     /// and each chat dragged before keeps the place it shows at now. `moved` are other chats whose
@@ -109,7 +114,7 @@ public final class AgentPriorityMarks {
         for (index, other) in order.enumerated() where other == id || moved.contains(other) || placed[other] != nil {
             placed[other] = index
         }
-        state.placed = placed
+        if state.placed != placed { state.placed = placed }
     }
 
     /// Drops the marks of sessions acpmux no longer lists, so the saved marks stay small.

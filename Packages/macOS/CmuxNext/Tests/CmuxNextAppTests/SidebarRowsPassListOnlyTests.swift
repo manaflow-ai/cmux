@@ -114,6 +114,26 @@ import Testing
         #expect(maps <= 1, "a tab opened in one workspace mapped \(maps) rows")
     }
 
+    /// A pass that runs while one workspace's listing waits for its check (the workspace's first tab changed, the
+    /// frame did not run yet) does not observe that workspace: its next change runs no rows pass. Before, the pass
+    /// ran the stale listing's rule itself, its reads stayed in the pass's observation, and the next change inside
+    /// that one workspace ran the pass over every workspace (a split after a pass that ran before the frame).
+    @Test func aPassBeforeAListingsCheckDoesNotObserveThatWorkspace() throws {
+        let fixture = try Fixture()
+        defer { fixture.feed.reset() }
+        let store = fixture.services.machines.local.store
+        let first = TabSnapshot(surface: SurfaceID(rawValue: 9_003), kind: .pty, cwd: "/tmp/front-1")
+        _ = store.apply(batch: [Self.openedFirst(first, in: Self.changed, sequence: 1)])
+        fixture.run() // before the frame: the listing waits for its check
+        fixture.frame()
+        #expect(fixture.lists(Self.keys[Self.changed]), "the workspace whose first tab changed still lists")
+        let second = TabSnapshot(surface: SurfaceID(rawValue: 9_004), kind: .pty, cwd: "/tmp/front-2")
+        _ = store.apply(batch: [Self.openedFirst(second, in: Self.changed, sequence: 2)])
+        fixture.frame()
+        print("SIDEBAR-ROWS-PASS stale listing n=\(Self.count) woke=\(fixture.woke)")
+        #expect(!fixture.woke, "a change inside one workspace ran the rows pass over all \(Self.count) workspaces after a pass ran before its listing's check")
+    }
+
     /// What the listing reads still reaches the list: a workspace whose first tab becomes Home's docked page is a
     /// window's Home, which the Home item shows, so its row leaves the list on the pass that its flip runs.
     @Test func aWorkspaceThatBecomesAWindowHomeLeavesTheList() throws {

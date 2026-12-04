@@ -17,9 +17,9 @@ extension PageWebView {
             backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
     }
 
-    /// Re-syncs every Chromium page in a view subtree with its AppKit state.
+    /// Re-syncs every page in a view subtree with its AppKit state: what it holds while hidden, then Chromium's view.
     public static func syncChromiumVisibility(in root: NSView) {
-        if let page = root as? PageWebView { page.setChromiumVisibility(true) }
+        if let page = root as? PageWebView { page.sightMayHaveChanged(); page.setChromiumVisibility(true) }
         for child in root.subviews { syncChromiumVisibility(in: child) }
     }
 
@@ -251,7 +251,7 @@ extension PageWebView {
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
-        bridge.install { [weak self] message in await self?.receive(message) }
+        bridge.install { [weak self] message in await self?.receive(message, asText: true) }
         bridge.onMessage = { [weak self] name, body in self?.chromiumMessage(name, body: body) }
         bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
         inputReadiness.editor = { [weak self, weak page] edit, expectedEpoch in

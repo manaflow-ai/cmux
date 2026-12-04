@@ -17,19 +17,19 @@ extension PaneController {
     /// close-focus.md), among the panes still shown: keys never go to a pane that left, and the
     /// daemon's echo finds the focus where its own topology would put it. No pane is named here (a
     /// run that may not move the view still has the focus taken off the closed pane: a topology is
-    /// no view change).
+    /// no view change). The layout makes no pick of its own (`movesFocus: false`): it shows the reducer's.
     func showPaneClose() -> PendingPaneClose? {
         // The held topology, what this turn queued built while this pane still shows (else it lacks the pane and its moved tabs).
-        guard let workspace, case let held = workspace.focus.currentState().topology, let close = workspace.layoutModel.showPaneClose(layoutPaneID) else { return nil }
-        let focused = isFocusedInWorkspace, store = daemon.store
+        guard let workspace, case let held = workspace.focus.currentState().topology, case let store = daemon.store,
+              let close = workspace.layoutModel.showPaneClose(layoutPaneID, movesFocus: false) else { return nil }
         // Sent with this pane taken out: no rebuild over every pane (the echo's apply sends the close's one
         // built topology, the perf gate's split budget); its tabs the store shows in another pane (moves of
         // this turn) go there, with the store's kind. A background close updates it too: a later close of
         // the focused pane, before this one's echo, must not pick this hidden pane.
         if held.contains(pane: paneKey) { workspace.focus.send(.topology(held.removing(pane: paneKey) { tab in store.tab(idOrResource: tab.id).flatMap { model in
             store.pane(holding: model).flatMap { $0 === pane ? nil : workspace.pane(for: $0.handle)?.paneKey }.map { (pane: $0, tab: FocusTopology.Tab(id: tab.id, surface: tab.surface, kind: .of(model))) } } })) }
-        // The layout shows the reducer's pick in this frame, with or without the window's applier.
-        if focused, let pane = workspace.focus.state.pane, pane != paneKey { workspace.layoutModel.focus(LayoutPaneID(pane), notify: false) }
+        // The layout (ring, camera) shows the reducer's pane in this frame, with or without the window's applier, whatever it had.
+        if let pane = workspace.focus.state.pane, pane != paneKey { workspace.layoutModel.focus(LayoutPaneID(pane), notify: false) }
         // The view's springs take the hidden pane now and the next frame tick presents it once (S1B, as a resize key);
         // the daemon's echo is the close's one apply and topology (the perf gate's split budget).
         workspace.layoutView.syncWithModelForNextFrame()

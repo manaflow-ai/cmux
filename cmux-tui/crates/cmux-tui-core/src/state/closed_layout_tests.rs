@@ -641,8 +641,10 @@ fn a_reopened_workspace_preserves_docked_viewport_columns_and_half_half_widths()
 fn a_reopened_screen_preserves_viewport_columns_with_inner_splits_and_band_dock() {
     let mux = Mux::new_for_test("closed-layout-viewport-screen", SurfaceOptions::default());
     let anchor = mux.new_workspace(Some("multi".into()), None).unwrap().id;
+    // `pane_of` takes the state lock itself, so it runs before this one.
+    let anchor_pane = pane_of(&mux, anchor);
     let workspace = mux.with_state(|state| {
-        let (index, _) = state.screen_of(pane_of(&mux, anchor)).unwrap();
+        let (index, _) = state.screen_of(anchor_pane).unwrap();
         state.workspaces[index].id
     });
     let first = mux.new_screen(Some(workspace), None).unwrap().id;

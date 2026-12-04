@@ -1,21 +1,32 @@
-import CmuxNextAppCore
-import CmuxNextDaemon
-import CmuxNextLayout
-import CoreGraphics
-import Foundation
+public import CmuxNextBridge
+public import CmuxNextDaemon
+public import CmuxNextLayout
 
 // Persistence: the registry is saved in the daemon's `personal` window
 // projection (`WindowStateStore`), one `WindowRecord` per window, together
-// with that window's own `WindowState` fields. Rebuilding it from them: CmuxNextAppCore's `WindowRegistry+SavedRecords`.
+// with that window's own `WindowState` fields. Rebuilding it from them: `WindowRegistry+SavedRecords`.
 
-extension WindowRegistry {
+/// What a window record reads of the window's own state (the App's `WindowState`), as values.
+public struct WindowRecordState: Equatable, Sendable {
+    public var workspaceID: String?, machineID: String, activeScreenID: String?, sidebarWidth: Double?, sidebarHidden: Bool
+    public var profileID: ProfileID, profileWorkspaces: [ProfileID: String], page: String?, viewSet: WorkspaceViewSet?
+    public var chiefPanel: ChiefPanel, docks: WindowDocks, stageWorkspaceID: String?
+
+    public init(workspaceID: String?, machineID: String, activeScreenID: String?, sidebarWidth: Double?, sidebarHidden: Bool, profileID: ProfileID,
+                profileWorkspaces: [ProfileID: String], page: String?, viewSet: WorkspaceViewSet?, chiefPanel: ChiefPanel, docks: WindowDocks, stageWorkspaceID: String?) {
+        (self.workspaceID, self.machineID, self.activeScreenID, self.sidebarWidth, self.sidebarHidden, self.profileID) = (workspaceID, machineID, activeScreenID, sidebarWidth, sidebarHidden, profileID)
+        (self.profileWorkspaces, self.page, self.viewSet, self.chiefPanel, self.docks, self.stageWorkspaceID) = (profileWorkspaces, page, viewSet, chiefPanel, docks, stageWorkspaceID)
+    }
+}
+
+@MainActor extension WindowRegistry {
     /// The saved record of window `id` (nil for an incognito window), with the window-local fields from
     /// `state` (nil when no state exists yet) and `order` (front = 0).
     /// `selectedTabs` is the remembered tab per pane of its workspaces; `machines` the machine each
     /// workspace was last seen on (`WindowManager.seenMachine`), of which the record keeps those
-    /// that are not this Mac.
-    func record(_ id: String, state: WindowState?, order: Int, isFullScreen: Bool = false,
-                selectedTabs: [String: String] = [:], machines: [String: String] = [:]) -> WindowRecord? {
+    /// that are not this Mac (`localMachine`).
+    public func record(_ id: String, state: WindowRecordState?, localMachine: String, order: Int, isFullScreen: Bool = false,
+                       selectedTabs: [String: String] = [:], machines: [String: String] = [:]) -> WindowRecord? {
         // Incognito windows are never restored: nothing of them is saved.
         // A window that owns nothing is only a view of other windows' workspaces (`openView`): they are saved with their
         // owners, and a record that named one would take it from its owner at the next launch (`init(records:)`).
@@ -25,7 +36,7 @@ extension WindowRegistry {
             id: id,
             workspaceKey: selected.map(WorkspaceKey.init(rawValue:)),
             workspaceKeys: window.ownedIDs.map(WorkspaceKey.init(rawValue:)), // a guest is its owner's to save
-            machine: state.flatMap { $0.machineID == MachineRegistry.localID ? nil : $0.machineID },
+            machine: state.flatMap { $0.machineID == localMachine ? nil : $0.machineID },
             screenID: state?.activeScreenID.map(ResourceID.init(rawValue:)),
             frame: window.frame.map(WindowFrame.init(rect:)),
             display: window.display,
@@ -39,11 +50,11 @@ extension WindowRegistry {
                 (state?.profileWorkspaces ?? [:]).compactMap { profile, workspace in
                     window.workspaceIDs.contains(workspace) ? (profile.rawValue, WorkspaceKey(rawValue: workspace)) : nil
                 }, uniquingKeysWith: { first, _ in first }),
-            page: state?.page?.rawValue,
+            page: state?.page,
             isClosed: !window.isOpen
         )
         for workspace in window.workspaceIDs {
-            if let machine = machines[workspace], machine != MachineRegistry.localID { record.workspaceMachines[workspace] = machine }
+            if let machine = machines[workspace], machine != localMachine { record.workspaceMachines[workspace] = machine }
         }
         // The workspaces shown side by side (`sidebar.multiView`), those the window still lists.
         let shown = state?.viewSet?.pruned(keeping: window.workspaceIDs.contains)
@@ -55,39 +66,5 @@ extension WindowRegistry {
             docks.store(into: &record, stage: state?.stageWorkspaceID.flatMap { window.workspaceIDs.contains($0) ? $0 : nil })
         }
         return record
-    }
-}
-
-// MARK: Docked workspaces (plans/cmux-next/docked-workspace-DESIGN.md)
-
-extension WindowDocks {
-    /// The docks a saved window had; unknown edges are skipped and extents clamped.
-    init(record: WindowRecord) {
-        self.init()
-        if record.dockOrientation == "rowMajor" { orientation = .rowMajor }
-        for saved in record.docks ?? [] {
-            guard let edge = DockEdge(rawValue: saved.edge) else { continue }
-            dock(saved.workspaceKey.rawValue, at: edge, mode: saved.mode == "floating" ? .overlay : .docked,
-                 extentPermille: saved.extentPermille)
-            if saved.hidden { _ = toggle(edge) }
-            if saved.hidesTabBar { setHidesTabBar(true, of: saved.workspaceKey.rawValue) }
-        }
-    }
-
-    /// Writes the docks, orientation and stage into `record`; no docks write no field.
-    func store(into record: inout WindowRecord, stage: String?) {
-        guard !all.isEmpty else {
-            record.docks = nil
-            record.dockOrientation = nil
-            record.stageKey = nil
-            return
-        }
-        record.docks = all.map {
-            WindowDockRecord(edge: $0.edge.rawValue, workspaceKey: WorkspaceKey(rawValue: $0.workspace),
-                             mode: $0.mode == .overlay ? "floating" : "docked", extentPermille: $0.extentPermille, hidden: $0.hidden,
-                             hidesTabBar: $0.hidesTabBar)
-        }
-        record.dockOrientation = orientation == .columnMajor ? nil : orientation.rawValue
-        record.stageKey = stage.map(WorkspaceKey.init(rawValue:))
     }
 }

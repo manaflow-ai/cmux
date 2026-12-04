@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import Metal
 import QuartzCore
 
@@ -19,6 +20,8 @@ final class MetalFramePresenter: RemoteFramePresenter {
     private nonisolated let mailbox = LatestFrameMailbox<RemoteDecodedFrame>()
     private nonisolated let renderer: MetalYUVRenderer
     private var frameSize: CGSize = .zero
+    /// The size of the last frame drawn, read and written on the render queue only (under its lock for the checker).
+    private nonisolated let renderedSize = Mutex(CGSize.zero)
 
     init?() {
         metalLayer.pixelFormat = .bgra8Unorm
@@ -48,6 +51,8 @@ final class MetalFramePresenter: RemoteFramePresenter {
     private nonisolated func drainOnRenderQueue() {
         guard let frame = mailbox.take(), renderer.render(frame) else { return }
         let size = frame.pixelSize
+        // The size changes once per stream or resize: a main-actor task per frame only to compare it was one wake per frame.
+        guard renderedSize.withLock({ last in let changed = last != size; last = size; return changed }) else { return }
         Task { @MainActor [weak self] in self?.reportSize(size) }
     }
 

@@ -115,6 +115,10 @@ extension CEFTab {
             }
         case .address(_, let url):
             machine.apply(.urlChanged(URL(string: url)))
+            // Each main-frame commit reports its address, also one with no `loadStart` (a back/forward-cache restore, a
+            // prerender activation), which can show a renderer that never got this tab's color: the next apply (a show,
+            // a theme change) sends it again, as every show did before the memo. It sends nothing by itself.
+            backgroundSent.forgetDocument()
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }
@@ -150,6 +154,9 @@ extension CEFTab {
             emit(.takeFocus(forward: forward))
         case .renderTerminated(_, let status, let code, _):
             rendererTerminated(.cef(status: status, code: code))
+            // The renderer that heard the background color and see-through switch is gone (a crash, a kill, a hang
+            // end): the next apply sends both again, as for a new document. The reload's commit forgets them too.
+            backgroundSent.forgetDocument()
         case .renderUnresponsive: machine.apply(.unresponsiveChanged(true)); hiddenHangChanged()
         case .renderResponsive: machine.apply(.unresponsiveChanged(false)); hiddenHangChanged()
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
@@ -216,7 +223,7 @@ extension CEFTab {
         let loader = BrowserFaviconLoader.shared
         if let cached = loader.cachedFavicon(at: url, profile: profileID) { return cached }
         if let browserID, let png = await runtime.favicon(browserID, url: url, maxPixels: BrowserFaviconLoader.maximumPixels),
-           let image = loader.store(png, at: url, profile: profileID) {
+           let image = await loader.storeDecoding(png, at: url, profile: profileID) {
             return image
         }
         return await loader.favicon(at: url, profile: profileID)

@@ -226,9 +226,8 @@ impl Mux {
             }
             ConversationTabTarget::Workspace(workspace) => {
                 let id = state
-                    .workspaces
-                    .iter()
-                    .find(|item| item.id == *workspace)
+                    .workspace_position(*workspace)
+                    .and_then(|index| state.workspaces.get(index))
                     .map(|item| item.public_id.to_string())
                     .with_context(|| format!("unknown workspace {workspace}"))?;
                 Ok(serde_json::json!({"workspace": id}))

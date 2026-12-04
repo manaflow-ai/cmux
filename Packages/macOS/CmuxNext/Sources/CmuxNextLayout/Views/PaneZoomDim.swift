@@ -232,6 +232,8 @@ final class PaneZoomDim {
     /// One frame tick of the dim's time, and of the panes' move. A dim that goes leaves when its time is spent; a
     /// zoom's dim leaves in the tick that ends the move of its pane.
     func step(_ dt: Double) {
+        // A probe's record while `debug.motion` records: the pictures that this frame of a pane's move shows.
+        if MotionTrace.isEnabled, motion.inFlight { motion.notePictures() }
         motion.step(dt)
         switch phase {
         case .off: return

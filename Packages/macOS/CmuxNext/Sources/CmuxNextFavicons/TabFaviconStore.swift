@@ -29,10 +29,11 @@ public final class TabFaviconStore {
     }
 
     /// Icons per profile and URL. `TabImage` identity is stable per entry,
-    /// so a strip redraws an icon only when it changes.
-    private var images = LRUCache<Key, TabImage>(capacity: 256)
-    /// Counts landed icons: a reader outside an observed strip (Search Tabs, the bookmarks
-    /// bars) re-reads when it moves.
+    /// so a strip redraws an icon only when it changes. Not observed: every sidebar row with a page read it, so each
+    /// landed (or evicted) icon mapped every such row again. A read that misses observes ``revision`` instead.
+    @ObservationIgnored private var images = LRUCache<Key, TabImage>(capacity: 256)
+    /// Counts landed icons: a scope that read a missing icon re-renders when it moves, and a reader outside an
+    /// observed strip (Search Tabs, the bookmarks bars) re-reads when it moves.
     public private(set) var revision = 0
     /// One fetch per missing icon; each ends on its own (the loader's timeout).
     @ObservationIgnored private var pending: [Key: Task<Void, Never>] = [:]
@@ -110,6 +111,7 @@ public final class TabFaviconStore {
         else { return nil }
         let key = Key(profile: profile, url: url)
         if let image = images.peek(key) ?? adopt(key, tab: tab) { return image }
+        _ = revision
         load(key, tab: tab)
         return nil
     }
@@ -133,7 +135,10 @@ public final class TabFaviconStore {
     /// The icon at `address` for `profile` when it is already here; never fetches (a list
     /// of every bookmark must not fetch every site's icon).
     public func cachedImage(for address: String, profile: BrowserProfileID) -> TabImage? {
-        URL(string: address).flatMap { images.peek(Key(profile: profile, url: $0)) }
+        guard let url = URL(string: address) else { return nil }
+        if let image = images.peek(Key(profile: profile, url: url)) { return image }
+        _ = revision
+        return nil
     }
 
     /// True while the icon at `address` for `profile` is being fetched.

@@ -320,7 +320,7 @@ enum CloudHandlers {
     }
 
     @MainActor static func anchor(id: String, on session: CloudMachineSession) -> (id: String, key: WorkspaceKey, pane: PaneModel)? {
-        guard let workspace = session.daemon.store.workspaces.first(where: { $0.id == id }),
+        guard let workspace = session.daemon.store.workspace(id: id),
               let key = workspace.key,
               let pane = workspace.screens.first?.panes.first else { return nil }
         return (id, key, pane)

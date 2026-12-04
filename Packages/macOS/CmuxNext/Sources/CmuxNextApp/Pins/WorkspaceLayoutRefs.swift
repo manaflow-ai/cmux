@@ -37,11 +37,12 @@ struct WorkspaceLayoutRefs {
         machines.workspace(id: id).flatMap { ref(for: $0.0, on: $0.1) }
     }
 
-    /// The open workspace a ref names, or nil (closed, another device's session, or not a workspace ref), O(1): the store's index.
+    /// The open workspace a ref names, or nil (closed, another device's session, or not a workspace ref). O(1): the
+    /// pass's session map and the store's index (a sidebar pass asks once per row); a caller hears only that id's changes.
     func workspace(for ref: LayoutItemRef) -> (WorkspaceModel, DaemonService)? {
         guard ref.kind == LayoutItemRef.workspaceKind, let (session, resource) = Self.split(ref.value) else { return nil }
         for daemon in sessions.daemons(session: session) {
-            if let workspace = daemon.store.workspace(resourceID: ResourceID(rawValue: resource)) { return (workspace, daemon) }
+            if let workspace = daemon.store.listedWorkspace(resourceID: ResourceID(rawValue: resource)) { return (workspace, daemon) }
         }
         return nil
     }

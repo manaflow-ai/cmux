@@ -24,9 +24,10 @@ public nonisolated enum BrowserNewTabPage {
         return isNewTabPage(url.absoluteString)
     }
 
-    /// The rule is Rust's (cmux-browser-rules `link_routes.rs`, over BrowserLinkRulesFFI).
+    /// The rule is Rust's (cmux-browser-rules `link_routes.rs`, over BrowserLinkRulesFFI), asked without Foundation's
+    /// JSON objects (``BrowserLinkRulesFFI/callBool(_:text:)``): the sidebar asks per row on every pass.
     public static func isNewTabPage(_ text: String) -> Bool {
-        isNewTabPage(text, answer: BrowserLinkRulesFFI.call("is_new_tab_page", ["text": text]))
+        isNewTabPage(text, answer: BrowserLinkRulesFFI.callBool("is_new_tab_page", text: text))
     }
 
     /// `answer` is the library's reply. With none (an app FFI release pinned

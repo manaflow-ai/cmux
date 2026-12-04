@@ -80,7 +80,7 @@ enum AgentSessionWorkspace {
         // A caller's key that names a listed workspace already shows the session (a launcher run again), or its stand-in (the key's first run in flight);
         // a session a live tab of any workspace shows (an agent's open-tab, an open under another key) gets no second workspace either: one session, one
         // sidebar row (ask-e3ce1c3684). Nothing is opened twice: it answers that chat tab (shown when the run may change the view), else the workspace.
-        let listed = services.machines.workspace(id: key.rawValue)?.0 ?? daemon.store.workspaces.first(where: { $0.key == key })
+        let listed = services.machines.workspace(id: key.rawValue)?.0 ?? daemon.store.workspace(key: key)
         let live = AgentSessionTab.liveTab(showing: session, host: host, services: services, in: listed == nil ? nil : key.rawValue)
         if listed != nil || live != nil {
             if focus, listed == nil, let live { _ = services.revealTab(live.tab.id) }

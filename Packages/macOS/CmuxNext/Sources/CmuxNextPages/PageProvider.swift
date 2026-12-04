@@ -16,6 +16,10 @@ public protocol PageProvider: AnyObject {
 
     func eventDeliveryDropped(stream: String, data: JSONValue, publicationID: UInt64?)
     var eventDeliveryID: UInt64? { get }
+    /// Whether each event of `stream` is the whole newest state, so a hidden page needs only the last one: it waits
+    /// while the page is hidden and goes when the page shows (``PageRouter/holdsPushes``). False (the default) for
+    /// a stream whose events each matter (an appended row, a delta, a one-time signal).
+    func keepsNewestOnly(stream: String) -> Bool
     /// Ends page-owned resources (for example app mounts) when the page closes
     /// or is rebound.
     func pageDidClose()
@@ -30,6 +34,7 @@ public extension PageProvider {
     }
 
     var eventDeliveryID: UInt64? { nil }
+    func keepsNewestOnly(stream: String) -> Bool { false }
     func eventDeliveryDropped(stream: String, data: JSONValue) {}
     func eventDeliveryDropped(stream: String, data: JSONValue, publicationID: UInt64?) {}
     func pageDidClose() {}

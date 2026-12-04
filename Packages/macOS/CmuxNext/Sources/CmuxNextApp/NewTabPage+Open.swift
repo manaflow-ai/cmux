@@ -92,17 +92,13 @@ extension NewTabPage {
         services.keyRouter.newTabInputCoordinator.didShow(in: pane.view.window)
         // The adopted page (a spare, or an idle page that the tab took at its show) is alive: show it this frame and give it
         // the keyboard now, so the first key typed after the open reaches its field (fleet test: it went to the old responder).
-        //
-        // `showNow` already syncs the strip as part of presenting the adopted spare. Repeating
-        // that full reconciliation on the same main-actor turn adds directly to the Cmd-T p95
-        // budget (cx-98s). A cold page still gets the strip sync now: its view is made by the
-        // scheduler at the next frame (`PaneController.apply`, the frame rule, decision 2026-11-16).
+        // `showNow` syncs the strip with the page in one transaction. A cold page gets no strip sync here: its view is
+        // made by the scheduler at the next frame (the frame rule, decision 2026-11-16), and the strip holds its new cell
+        // until that show (`presentSelection`), so the cell and the page appear in the same frame.
         let showedSpare = pane.selectedContentIsAlive && services.presentation.showNow(pane)
         if showedSpare {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
-        } else {
-            BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
         }
         services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
                                            milliseconds: NewTabSparePool.milliseconds(since: start), refit: spare?.refit == true))

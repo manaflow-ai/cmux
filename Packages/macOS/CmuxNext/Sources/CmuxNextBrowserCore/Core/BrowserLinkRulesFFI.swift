@@ -13,6 +13,21 @@ package nonisolated struct BrowserLinkRulesFFI {
         return try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])
     }
 
+    /// ``call(_:_:)`` for an op that takes `{"text": text}` and answers a bool, with the request written and the reply
+    /// read as bytes for the common address (printable ASCII with no quote or backslash, which JSON writes as is):
+    /// Foundation's JSON objects were half of each call's time. Other text goes through ``call(_:_:)``.
+    package static func callBool(_ name: String, text: String) -> Bool? {
+        let plain = text.utf8.allSatisfy { $0 >= 0x20 && $0 < 0x7F && $0 != UInt8(ascii: "\"") && $0 != UInt8(ascii: "\\") }
+        guard plain else { return call(name, ["text": text]) as? Bool }
+        var request = Data(#"{"text":""#.utf8)
+        request.append(contentsOf: text.utf8)
+        request.append(contentsOf: #""}"#.utf8)
+        guard let reply = callData("browser_rules_linkroute_" + name, request) else { return nil }
+        if reply.elementsEqual("true".utf8) { return true }
+        if reply.elementsEqual("false".utf8) { return false }
+        return (try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])) as? Bool
+    }
+
     /// One `cmux_layout_reducer_json` call, retried once at the size it asks for.
     private static func callData(_ operation: String, _ data: Data) -> Data? {
         var capacity = 512

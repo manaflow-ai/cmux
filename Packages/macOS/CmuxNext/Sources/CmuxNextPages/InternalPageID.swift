@@ -21,6 +21,12 @@ package nonisolated struct InternalPageID: RawRepresentable, Hashable, Sendable 
     package static let debugSettings = InternalPageID(rawValue: "debug-settings")
     /// The Automations page (docs/automations-platonic-ideal.md section 8): `automations.show`, the sidebar item.
     package static let automations = InternalPageID(rawValue: "automations")
+    /// The markdown page (diff-host S6), a pane tab.
+    package static let markdown = InternalPageID(rawValue: "markdown")
+    /// The code editor page (diff-host S7), a pane tab.
+    package static let editor = InternalPageID(rawValue: "editor")
+    /// The diff viewer (diff-host.md Q4: a pane tab in the workspace).
+    package static let diff = InternalPageID(rawValue: "diff")
 }
 
 /// Ids of internal page tabs.

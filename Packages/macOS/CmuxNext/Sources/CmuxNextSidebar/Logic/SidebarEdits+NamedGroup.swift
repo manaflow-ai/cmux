@@ -49,9 +49,18 @@ public extension SidebarEdits {
 
     /// `sections` without the workspace rows `ids`: rows another row stands in for (a pending create's, at its slot), or
     /// held out of the list (``GroupJoinHold``).
+    /// A section that lists none of `ids` is kept as it is, not rebuilt node by node (a pending create's stand-in is in
+    /// one section; the others hold every other row of the window).
     static func removing(_ ids: Set<String>, from sections: [SidebarSection]) -> [SidebarSection] {
         guard !ids.isEmpty else { return sections }
         return sections.map { section in
+            guard section.nodes.contains(where: { node in
+                switch node {
+                case let .workspace(workspace): ids.contains(workspace.id.rawValue)
+                case let .group(group): group.workspaces.contains { ids.contains($0.id.rawValue) }
+                case .item: false
+                }
+            }) else { return section }
             var section = section
             section.nodes = section.nodes.compactMap { node in
                 switch node {

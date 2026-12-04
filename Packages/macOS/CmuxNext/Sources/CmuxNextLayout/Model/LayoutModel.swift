@@ -245,8 +245,9 @@ public final class LayoutModel {
     // MARK: Daemon input
 
     /// Replaces the tree with a daemon snapshot. Keeps client-local focus and
-    /// active screen when they still exist. A closed focused pane falls back to
-    /// its nearest surviving neighbor before it (else after it, else the first).
+    /// active screen when they still exist. A closed focused pane stays named
+    /// until the focus owner names its successor; a layout with no focus yet
+    /// starts on its active screen's first pane.
     public func apply(screens newScreens: [LayoutScreen]) {
         let previous = daemonScreens
         // Shown closes whose pane leaves the daemon's tree now: their column widths are reconciled
@@ -272,24 +273,13 @@ public final class LayoutModel {
         if let focusedPane, screens.contains(where: { $0.contains(focusedPane) }) {
             return
         }
-        // The focused pane closed. The app's focus coordinator picks the successor right after
-        // (close-focus.md); until then the nearest surviving pane before it (after it at the
-        // start) stands in, not the screen's first: the close's first frame already moves the
-        // camera toward it (Lawrence 2026-10-20, closing the last column).
-        let fallback = focusedPane.flatMap { Self.neighbor(of: $0, in: previous, on: activeScreen) } ?? activeScreen?.layout.panes.first
-        if focusedPane != fallback {
-            dismissFocusRing() // nobody keyed the stand-in
-            focusedPane = fallback
-        }
-    }
-
-    /// The pane of `screen` nearest before `closed` in its old order (`old`), else the nearest
-    /// after it; nil when the old screen did not hold it.
-    private static func neighbor(of closed: PaneID, in old: [LayoutScreen], on screen: LayoutScreen?) -> PaneID? {
-        guard let screen, let order = old.first(where: { $0.id == screen.id })?.layout.panes,
-              let index = order.firstIndex(of: closed) else { return nil }
-        let live = Set(screen.layout.panes)
-        return order[..<index].last(where: live.contains) ?? order[(index + 1)...].first(where: live.contains)
+        // The focused pane closed (a close this window did not show: a zoomed screen, the CLI, a
+        // program that exited). The app's focus coordinator picks the successor in this same turn by
+        // the one close rule (close-focus.md) and the layout mirrors it. No pane stands in
+        // meanwhile: the view syncs before that pick, and a stand-in sent the camera and the ring
+        // toward a pane the keyboard then did not take (Cmd-W after a visit to another column).
+        guard focusedPane == nil else { return dismissFocusRing() }
+        focusedPane = activeScreen?.layout.panes.first
     }
 
     /// The daemon accepted the command carrying `transaction`. An ended

@@ -144,16 +144,24 @@ public struct TabItemMapping {
     /// none of its own (see ``item(_:fallbackTitle:isNewTabPage:)``). The
     /// App's `TabTitleResolver` picks the fallback.
     public func title(_ tab: TabModel, fallbackTitle: String) -> String {
+        title(tab, fallbackTitle: { fallbackTitle })
+    }
+
+    /// ``title(_:fallbackTitle:)`` that makes the fallback only for a tab that shows it. A sidebar row titles every
+    /// tab of its workspace, and an agent tab's fallback reads stores every row shares (subagent names, Cloud starts,
+    /// New Tab pages): made for a titled tab too, a change in one of them mapped every row again for a title it never showed.
+    public func title(_ tab: TabModel, fallbackTitle: () -> String) -> String {
         let isBrowser = tab.kind == .browser
         let isConversation = tab.kind == .conversation
         let untitled = tab.displayTitle.isEmpty
             || (!isBrowser && !isConversation && (tab.name?.isEmpty ?? true) && TerminalTitle.isBareShell(tab.titleText))
             || ((isBrowser || isConversation) && Self.isBlankPageAddress(tab.displayTitle))
+        guard untitled else { return isBrowser ? Self.browserTitle(tab) : tab.displayTitle }
         // A terminal its shell has not titled yet shows its folder, which the
         // shell's first title usually is, so the label does not change a
         // frame after the tab opens.
-        let folder = untitled && !isBrowser && !isConversation ? tab.cwd.map(SidebarMapping.shared.abbreviate) : nil
-        return untitled ? folder ?? fallbackTitle : isBrowser ? Self.browserTitle(tab) : tab.displayTitle
+        if !isBrowser, !isConversation, let folder = tab.cwd.map(SidebarMapping.shared.abbreviate) { return folder }
+        return fallbackTitle()
     }
 
     /// The New Tab page's and the blank page's addresses

@@ -360,9 +360,10 @@ extension AgentTabStore {
     }
 
     /// A tab this client closed (``TabContentCache/release(_:)``). A tab the trees still list (the
-    /// close failed, or its event has not arrived) keeps its page until its tree drops it.
+    /// close failed, or its event has not arrived) keeps its page until its tree drops it. Every closed tab of any kind
+    /// comes here: the maps' id index answers which machines hold `key`, never a copy and walk of each map.
     func releaseIfGone(_ key: String) {
-        var candidates = Set<AgentTabKey>(); views.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }; tabStores.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }; sessions.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }; newTabPages.entries.filter { $0.key.key == key }.forEach { candidates.insert($0.key) }
+        let candidates = Set(views.keys(ofTab: key) + tabStores.keys(ofTab: key) + sessions.keys(ofTab: key) + newTabPages.keys(ofTab: key))
         if candidates.isEmpty {
             if record(for: tabKey(key)) == nil { release(resolve(key)) }
         } else {
@@ -385,14 +386,12 @@ extension AgentTabStore {
                 retirer.retire(view, keeping: newTabPages[scoped] == nil && !view.model.remoteChat && !view.model.neverPooled ? view.model.sessionId : nil)
             }
         }
-        notices[scoped] = nil
-        sessions[scoped] = nil
-        newTabPages[scoped] = nil
-        seeds[scoped] = nil
+        notices[scoped] = nil; sessions[scoped] = nil; seeds[scoped] = nil
+        if newTabPages[scoped] != nil { newTabPages[scoped] = nil } // its didSet lists every page again: never for a tab that was none (a terminal, a page)
         remoteSeeds[scoped] = nil
         remoteCreations[scoped] = nil
         remoteStarts.removeValue(forKey: scoped)?.cancel()
-        adoptions = adoptions.filter { $0.value != scoped.relaunchKeyCandidates[0] }
+        if adoptions.values.contains(scoped.relaunchKeyCandidates[0]) { adoptions = adoptions.filter { $0.value != scoped.relaunchKeyCandidates[0] } } // no write (and its encode) for a tab no chat adopted
         aliases.removeAliases(of: key, machine: scoped.machine)
         remoteAliases.removeAliases(of: key, machine: scoped.machine)
         linkedSessions.remove(tabKey(key, machine: machine))
@@ -413,8 +412,7 @@ extension AgentTabStore {
     /// not listed yet (its creation just answered) is kept.
     func releaseGoneTabs(in store: DaemonStore) {
         guard store.liveTabListRevision != nil else { return }
-        for entry in tabStores.entries where entry.value === store {
-            let scoped = entry.key
+        for scoped in tabStores.keys(holding: ObjectIdentifier(store)) { // the store's own keys, from the map's value index
             if store.liveTreeLists(tab: scoped.key) == true {
                 seenLive.insert(scoped); openedInPane[scoped] = nil // a pane lists it now
             } else if seenLive.contains(scoped) {
@@ -446,9 +444,8 @@ extension AgentTabStore {
         }
     }
 
-    private func forgetUnusedStores() {
-        let used = Set(tabStores.values.map { ObjectIdentifier($0) })
-        for id in watches.keys where !used.contains(id) {
+    private func forgetUnusedStores() { // one index read per watched store (a machine), never a walk of every tab
+        for id in watches.keys where tabStores.keys(holding: id).isEmpty {
             watches.removeValue(forKey: id)?.cancel()
         }
     }

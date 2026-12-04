@@ -35,7 +35,10 @@ struct NewTabWakesDoNotGrowWithSessionTests {
         }
     }
 
-    private static func tree(panes: Int, tabs: Int, mix: Mix = .terminals) -> DaemonTree {
+    /// One workspace, `wakes-ws`, of `panes` panes of `tabs` tabs (the session sizes are its panes: 2 x 6 is 12 tabs in
+    /// that one workspace, 14 x 6 is 84), and with `neighbor` > 0 a second workspace, `wakes-neighbor`, of one pane of
+    /// that many terminals, the same in every size.
+    private static func tree(panes: Int, tabs: Int, mix: Mix = .terminals, neighbor: Int = 0) -> DaemonTree {
         var surface: UInt64 = 0
         let snapshots = (1...panes).map { pane in
             PaneSnapshot(id: PaneID(rawValue: UInt64(pane)), tabs: (0..<tabs).map { index in
@@ -48,10 +51,16 @@ struct NewTabWakesDoNotGrowWithSessionTests {
             .split(id: nil, resourceID: nil, direction: .right, ratio: 1.0 / Double(panes), a: .leaf(pane.id), b: rest)
         }
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: layout, panes: snapshots)
-        var tree = DaemonTree(registryID: "s-local", workspaces: [
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "wakes-ws"), name: "wakes", screens: [screen]),
-        ])
-        tree.personal = PersonalState(workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: WorkspaceKey(rawValue: "wakes-ws"), index: 0)])
+        var workspaces = [WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "wakes-ws"), name: "wakes", screens: [screen])]
+        if neighbor > 0 {
+            let pane = PaneSnapshot(id: PaneID(rawValue: 1_000), tabs: (0..<neighbor).map { TabSnapshot(surface: SurfaceID(rawValue: 10_000 + UInt64($0)), title: "~") })
+            workspaces.append(WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 2), key: WorkspaceKey(rawValue: Self.neighborKey), name: "neighbor",
+                                                screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), layout: .leaf(pane.id), panes: [pane])]))
+        }
+        var tree = DaemonTree(registryID: "s-local", workspaces: workspaces)
+        tree.personal = PersonalState(workspaces: workspaces.enumerated().map { index, workspace in
+            PersonalWorkspace(sessionID: "s-local", workspaceKey: workspace.key ?? WorkspaceKey(rawValue: ""), index: index)
+        })
         return tree
     }
 
@@ -60,9 +69,12 @@ struct NewTabWakesDoNotGrowWithSessionTests {
         for _ in 0..<80 { await Task.yield() }
     }
 
-    /// Runs `body` on a whole window showing `panes` panes of `tabs` tabs (its store and its content), then closes it.
-    private static func withWindow<T>(panes: Int, tabs: Int, mix: Mix = .terminals,
-                                      _ body: @MainActor (DaemonStore, WorkspaceContentController) async throws -> T) async throws -> T {
+    static let neighborKey = "wakes-neighbor"
+
+    /// Runs `body` on a whole window showing `panes` panes of `tabs` tabs (its store, its content and its controller), then
+    /// closes it. The window lists the neighbor workspace too, when there is one (``tree(panes:tabs:mix:neighbor:)``).
+    private static func withWindow<T>(panes: Int, tabs: Int, mix: Mix = .terminals, neighbor: Int = 0,
+                                      _ body: @MainActor (DaemonStore, WorkspaceContentController, WindowController) async throws -> T) async throws -> T {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -71,21 +83,29 @@ struct NewTabWakesDoNotGrowWithSessionTests {
         let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
         store.noteHandshake(identity)
         store.connectionState = .connected(identity)
-        store.apply(snapshot: tree(panes: panes, tabs: tabs, mix: mix))
-        let controller = try #require(services.windows.openWindow(workspaces: ["wakes-ws"], frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
+        store.apply(snapshot: tree(panes: panes, tabs: tabs, mix: mix, neighbor: neighbor))
+        let controller = try #require(services.windows.openWindow(workspaces: ["wakes-ws"] + (neighbor > 0 ? [Self.neighborKey] : []), frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
         defer { controller.teardown(); controller.window?.close() }
         for _ in 0..<50 where controller.workspaceContent?.panes.count != panes { await drainMain() }
         let content = try #require(controller.workspaceContent)
         try #require(content.panes.count == panes, "fixture: the window shows \(content.panes.count) of \(panes) panes")
         content.contentView.layoutSubtreeIfNeeded()
-        await drainMain()
-        return try await body(store, content)
+        // At rest before `body` measures: the queued hops run and the window's sidebar comes to rest
+        // (`WindowController.settleSidebar`: a row tracking the window's opening woke is armed again now, not on a
+        // display frame), twice, so the hops the sidebar's own writes queued run too, with no suspension after the last.
+        // Before, a row tracking woken while the window opened was armed again only if a display frame had run by the
+        // measured action: the new tab woke its row's two trackings in one window and one in the other.
+        for _ in 0..<2 {
+            await drainMain()
+            controller.settleSidebar()
+        }
+        return try await body(store, content, controller)
     }
 
     /// The wakes of one New Terminal Tab on the first pane of a window showing `panes` panes of `tabs` tabs, by the
     /// `#fileID:#line` of each woken observer.
     private static func wakesOfNewTab(panes: Int, tabs: Int) async throws -> [String: Int] {
-        try await withWindow(panes: panes, tabs: tabs) { store, content in
+        try await withWindow(panes: panes, tabs: tabs) { store, content, _ in
         let pane = try #require(content.panes.values.first { $0.pane.handle == PaneID(rawValue: 1) })
         let workspace = try #require(store.workspaces.first)
         @MainActor func tabCount() -> Int { workspace.screens.flatMap(\.panes).reduce(0) { $0 + $1.tabs.count } }
@@ -104,21 +124,47 @@ struct NewTabWakesDoNotGrowWithSessionTests {
         }
     }
 
-    /// How many tabs each woken observer reads, by site: every tab's title changes once, in turn, and each change counts
-    /// for every observer instance it wakes. An observer's count is the number of tabs whose change wakes it (the tab
-    /// registrations it holds); the largest instance of each site is kept.
-    private static func tabsReadPerObserver(panes: Int, tabs: Int) async throws -> [String: Int] {
-        try await withWindow(panes: panes, tabs: tabs) { store, _ in
-            let models = try #require(store.workspaces.first).screens.flatMap(\.panes).flatMap(\.tabs)
-            try #require(models.count == panes * tabs, "fixture: \(models.count) tabs, not \(panes * tabs)")
-            var reads: [ObjectIdentifier: (site: String, tabs: Int)] = [:]
+    /// What each woken observer instance read (``tabsReadPerObserver(panes:tabs:)``): its site and the tabs whose
+    /// change woke it, with the workspace of each tab and the tab count of each workspace.
+    struct TabReads {
+        var instances: [(site: String, tabs: Set<String>)] = []
+        var workspaceOf: [String: String] = [:]
+        var tabCount: [String: Int] = [:]
+
+        /// The most tabs one instance of each site read.
+        var bySite: [String: Int] { instances.reduce(into: [:]) { $0[$1.site] = max($0[$1.site, default: 0], $1.tabs.count) } }
+    }
+
+    /// The tabs each woken observer reads: every tab's title (both workspaces', the neighbor's of 6 tabs too) changes
+    /// once, in turn, and each change counts for every observer instance it wakes. An instance's tabs are the tabs whose
+    /// change woke it: the tab registrations it holds. Between two changes every observer arms again: the queued hops
+    /// run, and the window's sidebar comes to rest in that turn (`WindowController.settleSidebar`: the row feed's flush
+    /// runs now, not on a display frame). Before, the row feed armed its rows again only on a display frame, so a row
+    /// counted only the changes that found it armed: 2, 7 or 11 of its tabs, as the frames fell.
+    private static func tabsReadPerObserver(panes: Int, tabs: Int) async throws -> TabReads {
+        try await withWindow(panes: panes, tabs: tabs, neighbor: 6) { store, _, controller in
+            var reads = TabReads()
+            var models: [TabModel] = []
+            for workspace in store.workspaces {
+                let own = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
+                for tab in own { reads.workspaceOf[tab.id] = workspace.id }
+                reads.tabCount[workspace.id] = own.count
+                models += own
+            }
+            try #require(models.count == panes * tabs + 6, "fixture: \(models.count) tabs, not \(panes * tabs + 6)")
+            await drainMain()
+            controller.settleSidebar()
+            var byInstance: [ObjectIdentifier: (site: String, tabs: Set<String>)] = [:]
             for (index, tab) in models.enumerated() {
                 let wakes = ObservationWakes()
                 ObservationWakes.$current.withValue(wakes) { tab.titleText = "tab \(index)" }
-                for (instance, site) in wakes.woken { reads[instance, default: (site, 0)].tabs += 1 }
-                await drainMain() // the woken observers re-arm before the next tab changes
+                for (instance, site) in wakes.woken { byInstance[instance, default: (site, [])].tabs.insert(tab.id) }
+                await drainMain() // the woken observers' hops
+                controller.settleSidebar() // the woken sidebar rows and passes, armed again in this turn
+                await drainMain()
             }
-            return reads.values.reduce(into: [:]) { $0[$1.site] = max($0[$1.site, default: 0], $1.tabs) }
+            reads.instances = Array(byInstance.values)
+            return reads
         }
     }
 
@@ -160,7 +206,7 @@ struct NewTabWakesDoNotGrowWithSessionTests {
 
     /// The observer instances one New Terminal Tab (the key's intent) in pane 1 wakes, counted per site.
     private static func instancesWokenByOneNewTab(panes: Int, tabs: Int, mix: Mix) async throws -> [String: Int] {
-        try await withWindow(panes: panes, tabs: tabs, mix: mix) { store, content in
+        try await withWindow(panes: panes, tabs: tabs, mix: mix) { store, content, _ in
             let pane = try #require(content.panes.values.first { $0.pane.handle == PaneID(rawValue: 1) })
             let wakes = ObservationWakes()
             ObservationWakes.$current.withValue(wakes) {
@@ -173,14 +219,36 @@ struct NewTabWakesDoNotGrowWithSessionTests {
 
     @Test(.timeLimit(.minutes(3)))
     func noObserverReadsMoreTabsInAStressSessionThanInASmallOne() async throws {
-        let small = try await Self.tabsReadPerObserver(panes: 2, tabs: 6)
-        let stress = try await Self.tabsReadPerObserver(panes: 14, tabs: 6)
+        let smallReads = try await Self.tabsReadPerObserver(panes: 2, tabs: 6)
+        let stressReads = try await Self.tabsReadPerObserver(panes: 14, tabs: 6)
+        let (small, stress) = (smallReads.bySite, stressReads.bySite)
         for site in Set(small.keys).union(stress.keys).sorted() {
             print("tabs read \(site): 2x6 \(small[site, default: 0]), 14x6 \(stress[site, default: 0])")
         }
-        let grew = stress.filter { $0.value > small[$0.key, default: 0] }.sorted { $0.value > $1.value }
+        // A sidebar row lists each tab of its own workspace by title (its stage asks every tab's title,
+        // `SidebarFaceRowBatch`), so the row of `wakes-ws`, the one workspace that grows with the size (12 tabs, then
+        // 84), reads more tabs in the larger session by design. Its site is checked below by the invariant instead: a
+        // row reads only its own workspace's tabs, and the neighbor's row reads as many in both.
+        let rowSite = "CmuxNextSidebar/SidebarRowFeed.swift:"
+        let grew = stress.filter { $0.value > small[$0.key, default: 0] && !$0.key.hasPrefix(rowSite) }.sorted { $0.value > $1.value }
             .map { "\($0.key) \(small[$0.key, default: 0]) -> \($0.value)" }
         #expect(!small.isEmpty, "fixture: no observer read a tab (the counter is not wired)")
         #expect(grew.isEmpty, "observers that read more tabs with 14 panes x 6 tabs than with 2 x 6 (they read the whole session): \(grew)")
+
+        var neighborRead: [String: Int] = [:]
+        for (size, reads) in [("2x6", smallReads), ("14x6", stressReads)] {
+            let rows = reads.instances.filter { $0.site.hasPrefix(rowSite) }
+            #expect(!rows.isEmpty, "\(size): fixture: no sidebar row tracking woke (the row feed's trackings are not counted)")
+            for row in rows {
+                let workspaces = Set(row.tabs.compactMap { reads.workspaceOf[$0] })
+                print("tabs read row \(size) \(row.site): workspaces \(workspaces.sorted()), \(row.tabs.count) tabs of "
+                    + "\(workspaces.map { reads.tabCount[$0] ?? 0 })")
+                #expect(workspaces.count == 1, "\(size): one sidebar row tracking read tabs of \(workspaces.count) workspaces: \(workspaces.sorted())")
+                guard workspaces.count == 1, let workspace = workspaces.first else { continue }
+                if workspace == Self.neighborKey { neighborRead[size] = max(neighborRead[size, default: 0], row.tabs.count) }
+            }
+        }
+        #expect(neighborRead["2x6"] != nil && neighborRead["2x6"] == neighborRead["14x6"],
+                "the row of the neighbor workspace (6 tabs in both sizes) read a different number of tabs: \(neighborRead)")
     }
 }

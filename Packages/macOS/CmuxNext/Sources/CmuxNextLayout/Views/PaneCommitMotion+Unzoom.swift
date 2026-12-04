@@ -7,10 +7,11 @@ extension PaneCommitMotion {
     /// The identifier of the view that shows an unzoom's last frame.
     static let lastFrameName = "pane.commit.lastFrame"
 
-    /// A pane's last frame, taken before the pane's content heard a new size: the picture, and where it showed in
-    /// the pane's host.
+    /// A pane's last frame, taken before the pane's content heard a new size: the picture, the view that gave it, and
+    /// where it showed in the pane's host.
     struct Taken {
         let host: PaneHostView
+        let giver: NSView
         let frame: PaneCommitMotionLastFrame
         let rect: CGRect
     }
@@ -18,7 +19,7 @@ extension PaneCommitMotion {
     /// The last frame of `host`'s content as it shows now; nil: the content gives none.
     static func takeLastFrame(of host: PaneHostView) -> Taken? {
         guard let giver = host.content.paneCommitMotionLastFrameGiver, let frame = giver.paneCommitMotionLastFrame else { return nil }
-        return Taken(host: host, frame: frame, rect: host.convert(frame.rect, from: giver))
+        return Taken(host: host, giver: giver, frame: frame, rect: host.convert(frame.rect, from: giver))
     }
 
     /// The pane of `change` closes from its screen's size over the panes that came back (`others`), which show at
@@ -26,7 +27,8 @@ extension PaneCommitMotion {
     /// `last` shows over its content where it showed before, at its old size, not scaled, so the pane's top leading
     /// corner keeps its picture and the moving clip cuts it: it is in the clip, so the clip's inset and rounded corners
     /// cut it, not the host's square edge, a padding outside the outline; a content that keeps its own picture has none. The
-    /// rings of the others come with the move, so none shows over the pane at the start.
+    /// view that gave `last` does not show while `last` does (``PaneLastFrameView/cover(_:)``): each point of the pane
+    /// shows one picture. The rings of the others come with the move, so none shows over the pane at the start.
     func closeOver(_ change: Change, last: Taken?, others: [PaneHostView], _ token: MotionSpring) {
         guard let layer = change.host.layer else { return }
         if raised?.host !== change.host {
@@ -39,6 +41,9 @@ extension PaneCommitMotion {
             let view = PaneLastFrameView(last.frame, frame: clip.convert(last.rect, from: change.host))
             clip.addSubview(view, positioned: .above, relativeTo: nil)
             view.layer?.zPosition = 1
+            // The content under the picture has its new size already. In a see-through window the picture's ground is
+            // clear, so that content's new text showed through its old text for the whole move.
+            if let content = last.giver.layer { view.cover(content) }
             lastFrame = view
         }
         for host in others {
@@ -47,8 +52,10 @@ extension PaneCommitMotion {
         }
     }
 
-    /// Takes an unzoom's last frame away: the motion ends, or a second act shows another layout.
+    /// Takes an unzoom's last frame away: the motion ends, or a second act shows another layout. The content under it
+    /// shows again in the same transaction (the callers open one), so no frame shows both or neither.
     func dropLastFrame() {
+        (lastFrame as? PaneLastFrameView)?.uncover()
         lastFrame?.removeFromSuperview()
         lastFrame = nil
     }
@@ -89,4 +96,31 @@ final class PaneLastFrameView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// The key of the step that hides the content under the picture (``cover(_:)``).
+    static let coverKey = "pane.commit.lastFrame.cover"
+    /// The layer of the content that this picture hides while it shows.
+    private weak var covered: CALayer?
+
+    /// Hides `layer`, the content that gave this picture, while the picture shows over it. Nothing can rely on the
+    /// picture's ground to cover that content: in a see-through window it is clear. The step adds -1 to the layer's
+    /// opacity on the render server and holds it until ``uncover()``: no model value changes, the content keeps
+    /// drawing, and no clock ends the step before the picture goes.
+    func cover(_ layer: CALayer) {
+        // motion: allow a constant hide with no time of its own, held until uncover(); it only runs inside a gated move
+        let hide = CABasicAnimation(keyPath: "opacity")
+        hide.fromValue = NSNumber(value: Float(-1))
+        hide.toValue = NSNumber(value: Float(-1))
+        hide.isAdditive = true
+        hide.fillMode = .forwards
+        hide.isRemovedOnCompletion = false
+        layer.add(hide, forKey: Self.coverKey)
+        covered = layer
+    }
+
+    /// The content under the picture shows again: the picture goes.
+    func uncover() {
+        covered?.removeAnimation(forKey: Self.coverKey)
+        covered = nil
+    }
 }

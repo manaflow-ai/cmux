@@ -361,7 +361,7 @@ struct SidebarMultiViewWindowTests {
             let f = try await Fixture()
             try f.dragRow("k1", to: .left)
             try #require(f.shown == ["k0", "k1"])
-            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state, order: 0))
+            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state.recordState, localMachine: MachineRegistry.localID, order: 0))
             let json = try #require(String(data: try JSONEncoder().encode(record), encoding: .utf8))
             f.close()
 

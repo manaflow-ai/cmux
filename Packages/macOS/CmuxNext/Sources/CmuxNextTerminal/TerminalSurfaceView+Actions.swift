@@ -67,6 +67,10 @@ extension TerminalSurfaceView {
             (superview as? TerminalHostView)?.programBackgroundDidChange(self)
         case .scrollbar(let scrollbar):
             model.scrollbar = scrollbar
+            // The host's scroller follows the surface it shows, told here in the action's turn: a printing terminal
+            // reports a new scrollbar in every frame it draws, and an observation of the model re-armed and hopped a
+            // main-actor task for each report.
+            (superview as? TerminalHostView)?.surfaceScrollbarDidChange(self)
             // Output or a mouse scroll moved the viewport under the cursor box.
             copyMode.syncCursor()
             // ...and under a wrapped link's underlines.

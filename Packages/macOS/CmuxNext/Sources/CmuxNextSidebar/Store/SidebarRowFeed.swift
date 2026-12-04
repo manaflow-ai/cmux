@@ -6,13 +6,7 @@ import Observation
 /// Read by every row mapping of `SidebarRowFeed` under its observation;
 /// writing it fires (and so removes) that observation.
 @Observable
-fileprivate final class SidebarRowWatchCancel {
-    var epoch: UInt64 = 0
-}
-
-/// Read by the structural pass once (``SidebarRowFeed/lists(_:rule:)``); moves when a workspace's listing flips.
-@Observable
-fileprivate final class SidebarListingFlips {
+final class SidebarRowWatchCancel {
     var epoch: UInt64 = 0
 }
 
@@ -40,6 +34,10 @@ fileprivate final class SidebarListingFlips {
 /// cancel call; without this every inputs change left one registration per
 /// unchanged row behind.
 ///
+/// A batched row is observed in two parts, its stage and its finish, each by one tracking the row keeps. When only
+/// its finish's observation fired, the next map keeps the stage's, still armed, and the stage's kept facts: the row
+/// is encoded and asked of the rules again only when a value its stage read changed.
+///
 /// A row the pass names no longer (its space is not the one the window shows) is parked while
 /// ``keeps`` says its workspace may list here again: it stays mapped and observed, a change it hears only marks it
 /// for its next map, and the pass that names it again gets it as it is, at no cost. A space switch then maps the
@@ -47,71 +45,6 @@ fileprivate final class SidebarListingFlips {
 /// with its own observation, for a list that draws about 29: "changing spaces in sidebar also feels kinda slow").
 @MainActor
 public final class SidebarRowFeed {
-    /// Maps one row from its store; runs on the main actor (the feed and its callers are main-actor). A row in a
-    /// batch (``SidebarRowBatch``, the sidebar row face) maps in two steps around its batch's one call: `stage` adds
-    /// it and gives its slot, `finish` reads the reply's slot into the row. Every row the feed maps in one turn (a
-    /// pass's new rows, a flush's dirty ones) stages, each batch runs once, then the rows finish.
-    public struct Make {
-        /// The batch the row maps in; nil: `finish` maps it alone.
-        public let batch: (any SidebarRowBatch)?
-        let stage: () -> Int
-        let finish: (Int) -> SidebarWorkspace
-
-        /// A row mapped alone, with no batch.
-        public init(_ map: @escaping () -> SidebarWorkspace) {
-            batch = nil
-            stage = { 0 }
-            finish = { _ in map() }
-        }
-
-        /// A row of `batch`: `stage` adds it and returns its slot, `finish` maps it from the reply's slot.
-        public init(batch: any SidebarRowBatch, stage: @escaping () -> Int, finish: @escaping (Int) -> SidebarWorkspace) {
-            self.batch = batch
-            self.stage = stage
-            self.finish = finish
-        }
-
-        /// This make with `transform` run on its row (in the finish step, so what it reads is the row's to observe).
-        public func then(_ transform: @escaping (SidebarWorkspace) -> SidebarWorkspace) -> Self {
-            let stage = stage, finish = finish
-            guard let batch else { return Self { transform(finish(stage())) } }
-            return Self(batch: batch, stage: stage, finish: { transform(finish($0)) })
-        }
-
-        /// The row now, in a batch of one; nil when its batch could not run.
-        public func callAsFunction() -> SidebarWorkspace? { Self.rows([self]).first ?? nil }
-
-        /// The rows of `makes` in order: each batch begun, its rows staged, run once, then its rows finished, one
-        /// batch at a time (batches may share buffers). Nil for a row whose batch could not run. `observing` runs each
-        /// row's stage and finish (the feed observes each under the row's own observation).
-        public static func rows(_ makes: [Self], observing: (Int, () -> Void) -> Void = { _, body in body() }) -> [SidebarWorkspace?] {
-            SidebarPerfCounters.add(.rowsMade, makes.count)
-            var rows = [SidebarWorkspace?](repeating: nil, count: makes.count)
-            var batches: [(batch: any SidebarRowBatch, members: [Int])] = []
-            for (index, make) in makes.enumerated() {
-                guard let batch = make.batch else {
-                    observing(index) { rows[index] = make.finish(make.stage()) }
-                    continue
-                }
-                if let at = batches.firstIndex(where: { $0.batch === batch }) {
-                    batches[at].members.append(index)
-                } else {
-                    batches.append((batch, [index]))
-                }
-            }
-            for (batch, members) in batches {
-                batch.begin()
-                var slots: [Int] = []
-                slots.reserveCapacity(members.count)
-                for index in members { observing(index) { slots.append(makes[index].stage()) } }
-                SidebarPerfCounters.add(.rowBatchRuns)
-                guard batch.run() else { continue }
-                for (index, slot) in zip(members, slots) { observing(index) { rows[index] = makes[index].finish(slot) } }
-            }
-            return rows
-        }
-    }
-
     private final class Entry {
         var make: Make
         /// The last mapped row; each write moves `revision`.
@@ -124,11 +57,22 @@ public final class SidebarRowFeed {
         /// The row's mapping has its observations armed (none fired since it mapped).
         var armed = false
         /// One of its observations fired and another may still be registered (a batched row observes its stage
-        /// and its finish apart): the next `disarm` fires the cancel signal to drop it.
+        /// and its finish apart): the next `disarm` fires the cancel signal to drop it, unless only the finish fired.
         var lingering = false
-        /// The armed observation's generation; a callback of an older one is stale.
+        /// The stage's observation fired since the row mapped (a row with no batch: its one observation).
+        var stageFired = false
+        /// The stage's armed observation was made with the row's current `make` (a pass that names the row hands a
+        /// new one, whose stage may read other values: its next map stages and observes again).
+        var stageCurrent = false
+        /// The generation of its registrations (`disarm` moves it); a callback of an older one is stale.
         var generation: UInt64 = 0
         let cancel = SidebarRowWatchCancel()
+        /// Its stage's and its finish's observations, each armed at most once, kept from map to map: a map after
+        /// only the finish's fired runs the stage under its still armed one (no new registration, no cancel).
+        let stageTracking = SingleArmedTracking(), finishTracking = SingleArmedTracking()
+        /// What its batch kept of its last stage (``Make/staged``): a map after only the finish's fired adds the row
+        /// again from it, with no stage. Nil after a `disarm`.
+        var kept: Any?
         /// Its last map got no row (its batch could not run): nothing it read may tell it to map again.
         var unmapped = false
         /// The pass that last named the row.
@@ -143,40 +87,16 @@ public final class SidebarRowFeed {
         }
     }
 
-    /// Whether one workspace lists (``lists(_:rule:)``), observed apart from the structural pass.
-    @MainActor private final class Listing {
-        var value: Bool
-        var rule: () -> Bool
-        /// What the rule read changed since it last ran: the next pass or check runs it again.
-        var stale = false
-        /// The rule's observation is armed.
-        var armed = false
-        /// The armed observation's generation; a callback of an older one is stale.
-        var generation: UInt64 = 0
-        let cancel = SidebarRowWatchCancel()
-        let tracking = SingleArmedTracking()
-        /// The pass that last asked.
-        var pass: UInt64
-        /// No pass asks now and `keeps` held it: a change marks it stale and wakes nothing.
-        var parked = false
-
-        init(value: Bool, rule: @escaping () -> Bool, pass: UInt64) {
-            self.value = value
-            self.rule = rule
-            self.pass = pass
-        }
-    }
-
     private var entries: [WorkspaceID: Entry] = [:]
-    private var listings: [WorkspaceID: Listing] = [:]
+    var listings: [WorkspaceID: Listing] = [:]
     /// Listings the pass ran (new or stale) that `fill` observes; listings whose observation fired, for the check.
-    private var unarmedListings: [WorkspaceID] = []
-    private var staleListings: Set<WorkspaceID> = []
-    private var listingCheckScheduled = false
-    private let listingFlips = SidebarListingFlips()
+    var unarmedListings: [WorkspaceID] = []
+    var staleListings: Set<WorkspaceID> = []
+    var listingCheckScheduled = false
+    let listingFlips = SidebarListingFlips()
     private var dirty: Set<WorkspaceID> = []
     private var flushScheduled = false
-    private var pass: UInt64 = 0
+    private(set) var pass: UInt64 = 0
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
     private var inputsChanged = false
@@ -189,15 +109,19 @@ public final class SidebarRowFeed {
     /// the frame has one commit (a main-actor task ran them between frames, a second commit that
     /// delayed the next frame's scroll update: scroll hitches with ticking rows, perf round 2).
     public typealias Schedule = (@escaping @MainActor @Sendable () -> Void) -> Void
-    private let schedule: Schedule
+    let schedule: Schedule
     /// Whether a workspace no pass names now may list here again (the app: this window still owns it), so its row
     /// and its listing stay parked. False forgets them: a closed workspace, one moved to another window.
-    private let keeps: @MainActor (WorkspaceID) -> Bool
+    let keeps: @MainActor (WorkspaceID) -> Bool
     /// The parked rows and listings, apart from the ones the last pass named: a pass and its fill walk only the rows
     /// they list. And whether a check of the parked ones against `keeps` is scheduled.
     private var parkedEntries: [WorkspaceID: Entry] = [:]
-    private var parkedListings: [WorkspaceID: Listing] = [:]
+    var parkedListings: [WorkspaceID: Listing] = [:]
     private var parkedCheckScheduled = false
+    /// The values every row may read one key of (``sharedInput(_:read:)``), by key.
+    private var sharedInputs: [AnyHashable: SidebarRowSharedInput] = [:]
+    /// Observation registrations the row mappings armed (a stage or a finish each), for tests.
+    private(set) var registrations = 0
 
     /// `schedule` defaults to the next main-actor turn. `keeps` defaults to no workspace: a row no pass names is
     /// forgotten at once.
@@ -239,6 +163,23 @@ public final class SidebarRowFeed {
         unarmedListings.removeAll()
         staleListings.removeAll()
         forgetParked()
+        sharedInputs.removeAll()
+    }
+
+    /// The input `key` (made with `read` on first ask; `read` runs outside every row's tracking, never in the pass's).
+    /// A row's mapping reads one key of it (``SidebarRowSharedInput/value(_:)``) in place of the shared dictionary.
+    public func sharedInput(_ key: AnyHashable, read: @escaping () -> [String: String]) -> SidebarRowSharedInput {
+        if let input = sharedInputs[key] { return input }
+        let input = SidebarRowSharedInput(read: read) { [weak self] in self?.sharedInputChanged() }
+        sharedInputs[key] = input
+        return input
+    }
+
+    /// A shared input's dictionary changed: the next flush reads it again before it maps a row.
+    private func sharedInputChanged() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        schedule { [weak self] in self?.flush() }
     }
 
     private func forgetParked() {
@@ -246,30 +187,6 @@ public final class SidebarRowFeed {
         parkedEntries.removeAll()
         for listing in parkedListings.values { disarm(listing) }
         parkedListings.removeAll()
-    }
-
-    /// Whether workspace `id` lists, by `rule`, for the structural pass. `rule` reads the workspace's own records (its
-    /// tabs: a window's Home that the Home item shows, a chat whose session ended), and the pass must not: it walks
-    /// every workspace, so a change inside ONE workspace (a tab opened, Cmd-N's first tab replacing its stand-in) ran
-    /// the whole pass again (SIDEBAR ROWS STATUS 15571 cause b). The pass reads one flip counter here instead. The
-    /// rule runs in the pass only for a new workspace or one whose records changed (its reads join that pass once);
-    /// `fill` observes it apart, and a change it hears runs that one rule on the next flush, waking the pass only
-    /// when the answer flips.
-    public func lists(_ id: WorkspaceID, rule: @escaping () -> Bool) -> Bool {
-        _ = listingFlips.epoch
-        if let listing = listings[id] ?? unparkedListing(id) {
-            listing.pass = pass
-            listing.rule = rule
-            guard listing.stale else { return listing.value }
-            listing.stale = false
-            listing.value = rule()
-            if !listing.armed { unarmedListings.append(id) }
-            return listing.value
-        }
-        let value = rule()
-        listings[id] = Listing(value: value, rule: rule, pass: pass)
-        unarmedListings.append(id)
-        return value
     }
 
     /// The row of `id` for the structural pass: the last mapped row, or a
@@ -284,6 +201,7 @@ public final class SidebarRowFeed {
         named.append(id)
         if let entry = entries[id] ?? unparkedEntry(id) {
             entry.make = make
+            entry.stageCurrent = false
             entry.pass = pass
             entry.namedRevision = entry.revision
             return entry.row
@@ -343,75 +261,62 @@ public final class SidebarRowFeed {
     }
 
     /// Maps the rows of `ids` (each once) under observations that mark each dirty on its next change, every batch in
-    /// one call (``Make/rows(_:observing:)``); a row's observations still armed are removed first. A batched row is
-    /// observed twice, its stage and its finish, both under its cancel signal. A row whose batch could not run is not
-    /// in the result: it keeps its last row, its stage stays observed, and the next change it read maps it again
-    /// (or the pass that shows its space again: `unparkedEntry`).
+    /// one call (``Make/rows(_:kept:observing:keep:)``). A batched row is observed twice, its stage and its finish, both
+    /// under its cancel signal. A row whose finish alone heard a change since its make staged it keeps its stage: the
+    /// stage's observation is still armed and covers every value the stage read, none of which changed, so the row
+    /// comes back from its kept stage (or its stage runs untracked) and only its finish is observed again. Any other
+    /// row's observations still armed are removed first. A row whose batch could not run is not in the result: it
+    /// keeps its last row, its stage stays observed, and the next change it read maps it again (or the pass that
+    /// shows its space again: `unparkedEntry`).
     private func map(_ ids: [WorkspaceID]) -> [(Entry, SidebarWorkspace)] {
-        var seen = Set<WorkspaceID>(), picked: [(id: WorkspaceID, entry: Entry)] = []
+        for input in sharedInputs.values { input.refresh() } // the rows below read their keys as they are now
+        var seen = Set<WorkspaceID>(), picked: [(id: WorkspaceID, entry: Entry)] = [], kept: [Any?] = []
         for id in ids where seen.insert(id).inserted {
             guard let entry = entries[id] else { continue }
-            disarm(entry)
-            entry.armed = true
+            let keepsStage = entry.stageCurrent && entry.lingering && !entry.armed && !entry.stageFired
+            if !keepsStage { disarm(entry) }
+            kept.append(keepsStage ? entry.kept : nil)
+            (entry.armed, entry.lingering, entry.stageCurrent) = (true, false, true)
             SidebarPerfCounters.add(.rowMaps)
             picked.append((id, entry))
         }
-        let rows = Make.rows(picked.map(\.entry.make)) { index, body in
+        let rows = Make.rows(picked.map(\.entry.make), kept: kept) { index, step, body in
             let (id, entry) = picked[index]
-            let generation = entry.generation
-            let cancel = entry.cancel
-            withObservationTracking {
+            let generation = entry.generation, cancel = entry.cancel, stage = step == .stage
+            let tracking = stage ? entry.stageTracking : entry.finishTracking, armings = tracking.armings
+            tracking.track(shape: []) {
                 _ = cancel.epoch
-                body()
+                body(tracking.armings != armings) // `track` counts an arming before it runs the step
             } onChange: { [weak self] in
-                MainDelivery().run { self?.markDirty(id, generation: generation) }
+                MainDelivery().run { self?.markDirty(id, generation: generation, stage: stage) }
             }
+            registrations += tracking.armings - armings
+        } keep: { index, facts in
+            let entry = picked[index].entry
+            entry.kept = facts
         }
         return zip(picked, rows).compactMap { pick, row in
             pick.entry.unmapped = row == nil
+            if row == nil { pick.entry.kept = nil }
             return row.map { (pick.entry, $0) }
         }
     }
 
     /// Removes `entry`'s armed observations: the write fires them (the registrar
-    /// drops them) and the new generation makes their callbacks no-ops.
+    /// drops them) and the new generation makes their callbacks no-ops. Its kept stage goes with them.
     private func disarm(_ entry: Entry) {
         entry.generation &+= 1
+        entry.kept = nil
+        defer { (entry.stageFired, entry.stageCurrent) = (false, false) }
         guard entry.armed || entry.lingering else { return }
         entry.armed = false
         entry.lingering = false
         entry.cancel.epoch &+= 1
     }
 
-    /// Parks or forgets the listings the last pass did not ask for (true when it parked one) and observes the ones
-    /// it ran.
-    private func armListings() -> Bool {
-        var parkedNow = false
-        for (id, listing) in listings where listing.pass != pass {
-            listings[id] = nil
-            guard keeps(id) else {
-                disarm(listing)
-                continue
-            }
-            (listing.parked, parkedNow) = (true, true)
-            staleListings.remove(id)
-            parkedListings[id] = listing
-        }
-        let ids = unarmedListings
-        unarmedListings.removeAll(keepingCapacity: true)
-        var flipped = false
-        for id in ids {
-            guard let listing = listings[id], !listing.armed else { continue }
-            let value = arm(id, listing)
-            if value != listing.value { (listing.value, flipped) = (value, true) }
-        }
-        if flipped { listingFlips.epoch &+= 1 }
-        return parkedNow
-    }
-
     /// The parked rows and listings whose workspace `keeps` holds no longer are forgotten. It runs after a fill
     /// while any is parked and after a change one of them heard, never in an input's turn.
-    private func scheduleParkedCheck() {
+    func scheduleParkedCheck() {
         guard !parkedCheckScheduled else { return }
         parkedCheckScheduled = true
         schedule { [weak self] in self?.checkParked() }
@@ -438,65 +343,13 @@ public final class SidebarRowFeed {
         return entry
     }
 
-    private func unparkedListing(_ id: WorkspaceID) -> Listing? {
-        guard let listing = parkedListings.removeValue(forKey: id) else { return nil }
-        listing.parked = false
-        listings[id] = listing
-        return listing
-    }
-
-    /// Runs `listing`'s rule under an observation that marks it stale on its next change (one armed at most).
-    private func arm(_ id: WorkspaceID, _ listing: Listing) -> Bool {
-        disarm(listing)
-        listing.armed = true
-        listing.stale = false
-        let generation = listing.generation
-        let cancel = listing.cancel
-        let rule = listing.rule
-        return listing.tracking.track(shape: []) {
-            _ = cancel.epoch
-            return rule()
-        } onChange: { [weak self] in
-            MainDelivery().run { self?.markStale(id, generation: generation) }
-        }
-    }
-
-    private func disarm(_ listing: Listing) {
-        listing.generation &+= 1
-        guard listing.armed else { return }
-        listing.armed = false
-        listing.cancel.epoch &+= 1
-    }
-
-    private func markStale(_ id: WorkspaceID, generation: UInt64) {
-        guard let listing = listings[id] ?? parkedListings[id], listing.generation == generation else { return }
-        listing.armed = false
-        listing.stale = true
-        // No pass reads a parked listing: the pass that asks again runs its rule (`lists`).
-        guard !listing.parked else { return scheduleParkedCheck() }
-        staleListings.insert(id)
-        guard !listingCheckScheduled else { return }
-        listingCheckScheduled = true
-        schedule { [weak self] in self?.checkListings() }
-    }
-
-    /// Runs the stale listings' rules again (a pass may have run them first) and wakes the pass once if one flipped.
-    private func checkListings() {
-        listingCheckScheduled = false
-        let ids = staleListings
-        staleListings.removeAll(keepingCapacity: true)
-        var flipped = false
-        for id in ids {
-            guard let listing = listings[id], listing.stale else { continue }
-            let value = arm(id, listing)
-            if value != listing.value { (listing.value, flipped) = (value, true) }
-        }
-        if flipped { listingFlips.epoch &+= 1 }
-    }
-
-    private func markDirty(_ id: WorkspaceID, generation: UInt64) {
+    private func markDirty(_ id: WorkspaceID, generation: UInt64, stage: Bool) {
+        guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation else { return }
+        // Its next map stages it again (and observes the finish again, whose reads follow from the stage's reply), so
+        // its kept stage is never read again: dropped now, a parked row holds no record of a tab that closed.
+        if stage { (entry.stageFired, entry.kept) = (true, nil) }
         // A batched row's other observation firing on the same change finds it already dirty.
-        guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation, entry.armed else { return }
+        guard entry.armed else { return }
         entry.armed = false
         entry.lingering = true
         SidebarPerfCounters.add(.rowInvalidations)
@@ -508,7 +361,19 @@ public final class SidebarRowFeed {
         schedule { [weak self] in self?.flush() }
     }
 
+    /// Runs now the flush and the listing check that wait for the next frame: every row and listing whose observation
+    /// fired maps or runs again and is armed. True when there was such work. The frame that was asked for finds nothing.
+    /// A test that counts wakes per step settles here, so the count does not depend on how many display frames ran.
+    @discardableResult func settleNow() -> Bool {
+        let pending = flushScheduled || listingCheckScheduled
+        if flushScheduled { flush() }
+        if listingCheckScheduled { checkListings() }
+        return pending
+    }
+
     private func flush() {
+        // A changed key marks its rows dirty here, for this flush (`flushScheduled` is still set: no second flush).
+        for input in sharedInputs.values { input.refresh() }
         flushScheduled = false
         guard !dirty.isEmpty else { return }
         let ids = dirty

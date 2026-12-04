@@ -360,9 +360,9 @@ final class HomeService {
         homeCloudInbox.note(event)
         switch event {
         case .conversationChanged(let changed):
-            if case .message(let message) = changed.change { brain.ask(after: message, in: conversations.first { $0.id == changed.conversation }) }
-            updateList(changed)
-            homeSource.publish(changed, summary: conversations.first { $0.id == changed.conversation })
+            let index = conversations.firstIndex { $0.id == changed.conversation } // one search per event; updateList takes it
+            if case .message(let message) = changed.change { brain.ask(after: message, in: index.map { conversations[$0] }) }
+            homeSource.publish(changed, summary: updateList(changed, at: index))
             guard let session = sessions[changed.conversation] else { return }
             if !session.apply(changed), let connection { session.load(from: connection) }
         case .conversationTyping(let typing):
@@ -388,15 +388,14 @@ final class HomeService {
         }
     }
 
-    /// Keeps the list's heads current without a refetch; an unknown
-    /// conversation (created elsewhere) refetches the list.
-    private func updateList(_ event: ConversationEvent) {
-        guard let index = conversations.firstIndex(where: { $0.id == event.conversation }) else {
+    /// Keeps the list's heads current without a refetch (an unknown conversation, `index` nil, refetches the list); returns its head.
+    private func updateList(_ event: ConversationEvent, at index: Int?) -> CmuxNextDaemon.ConversationSummary? {
+        guard let index else {
             if let connection { reloadList(connection) }
-            return
+            return nil
         }
         var summary = conversations[index]
-        guard event.rev > summary.rev else { return }
+        guard event.rev > summary.rev else { return summary }
         if event.rev > summary.rev + 1, let connection { reloadList(connection) }
         summary.rev = event.rev
         switch event.change {
@@ -416,6 +415,7 @@ final class HomeService {
         conversations.remove(at: index)
         let insertion = conversations.firstIndex(where: { $0.updatedAt <= summary.updatedAt }) ?? conversations.endIndex
         conversations.insert(summary, at: insertion)
+        return summary
     }
 
     // MARK: Intents (user origin)

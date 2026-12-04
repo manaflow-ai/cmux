@@ -21,7 +21,7 @@ final class CEFPaneHost {
         case live(window: Int32)
     }
 
-    var window: WindowState = .none
+    var window: WindowState = .none { didSet { runtime.windowHosts.hostWindowChanged(self, from: oldValue, to: window) } } // the runtime's index
     /// Tabs of this host, in creation order.
     private(set) var tabs: [CEFTab] = []
     /// The tab whose creation created the window.
@@ -155,16 +155,19 @@ final class CEFPaneHost {
         // The fork orders the page window of a hidden host, or of one in no window, out by the end of that turn.
         let windowOut = hostView.isHidden || hostView.window == nil || hostView.window !== container.window
         hostView.inTree.willPresent(browser: tab.browserID) // Before the move: another tab's page never shows here.
+        let hides = Self.hidesHost(tab)
         if hostView.superview !== container {
             // A direct addSubview moves the view without taking it out of the window: the page's child window is not
-            // re-added (about 3 ms of window ordering on each tab switch).
+            // re-added (about 3 ms of window ordering on each tab switch). A host that stays hidden hides first: moved
+            // shown into the shown container and hidden right after, Chromium showed and hid its page in one switch.
             hostView.frame = container.bounds
             hostView.autoresizingMask = [] // The tab's content view lays it out (page frame beside a docked DevTools).
+            if hides, !hostView.isHidden { hostView.isHidden = true }
             container.addSubview(hostView, positioned: .below, relativeTo: nil)
         }
         // The content lifecycle decides visibility; entering a window does not override a hide it applied (a pane
         // parked off screen). Only then may the in-tree container show this tab's own page again.
-        hostView.isHidden = Self.hidesHost(tab)
+        hostView.isHidden = hides
         hostView.inTree.didPresent(browser: tab.browserID)
         visibleTab = tab
         // A page given its address before any pane showed it loads from this frame; its browser comes after it.
@@ -253,8 +256,8 @@ final class CEFPaneHost {
                 // An in-memory profile: no directory, released when the
                 // incognito session ends.
                 runtime.offTheRecordContexts[key.profile, default: []].insert(contextKey)
-            } else {
-                // CEF refuses a request context whose cache directory is missing.
+            } else if !runtime.contextDirectories.take(contextKey) {
+                // CEF refuses a request context whose cache directory is missing (not made off the main thread yet).
                 try? FileManager.default.createDirectory(at: URL(filePath: contextKey), withIntermediateDirectories: true)
             }
             // A remote-localhost store: its context must use the proxy before
@@ -489,10 +492,4 @@ final class CEFPaneHost {
     func refreshExtensionActions() {
         for tab in tabs { runtime.extensionActionReads.refresh(tab) }
     }
-}
-
-/// A tab a host creates after the frame commits; weak, so a tab closed meanwhile goes.
-struct WeakCEFTab {
-    weak var tab: CEFTab?
-    init(_ tab: CEFTab) { self.tab = tab }
 }

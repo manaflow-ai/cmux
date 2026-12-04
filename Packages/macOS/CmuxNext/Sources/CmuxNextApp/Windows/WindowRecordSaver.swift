@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAppCore
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -60,6 +61,10 @@ final class WindowRecordSaver {
     private(set) lazy var layoutCache = LayoutCacheWriter(bundleID: host?.environment.launch.bundleID, work: work,
         restored: { [weak self] in self?.host?.windows.restored ?? false }, snapshot: { [weak self] in self?.host?.layoutCacheJSON() })
     private var selectedTabsCache: [String: TabSelectionRecord] = [:]
+    /// Each window's last record and what it was built from: a save after a switch builds no record whole.
+    private var memo = WindowRecordMemo()
+    /// Records built whole since launch (tests: a switch builds none).
+    var recordBuilds: Int { memo.builds }
     /// Panes whose remembered tab a record build read on the main thread (`SpaceSwitchRecordSaveTests`).
     var paneReads: Int { selectedTabsCache.values.reduce(0) { $0 + $1.paneReads } }
     private var services: AppServices? { host }
@@ -186,8 +191,8 @@ final class WindowRecordSaver {
         let front = records.filter { !$0.isClosed && $0.frame != nil }.min { $0.order < $1.order }
         // Keys on every machine, plus those whose machine has not loaded yet
         // (they must survive until it reconnects).
-        let live = Set(services.machines.allWorkspaces.compactMap(\.0.key))
-            .union(records.flatMap(\.workspaceKeys).filter { !manager.isDead($0.rawValue) })
+        let listed = Set(services.machines.allWorkspaces.compactMap(\.0.key)) // only a key no machine lists is asked whether it is gone
+        let live = listed.union(records.flatMap(\.workspaceKeys).filter { !listed.contains($0) && !manager.isDead($0.rawValue) })
         do {
             try await windowState.update { document in
                 document.windows = records
@@ -223,15 +228,19 @@ final class WindowRecordSaver {
         let value = manager.registry.value
         let states = manager.states
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        defer { memo.keep(value.windows) }
         return value.windows.compactMap { window in
-            let controller = manager.controller(for: window.id)
-            var record = value.record(window.id, state: states[window.id], order: order[window.id] ?? order.count,
-                                      isFullScreen: (controller?.window?.styleMask.contains(.fullScreen) == true
-                                          // full screen only for a page's fullscreen is not the window's own
-                                          && controller?.pagePresentation?.entersWindowFullScreen != true)
-                                          || states[window.id]?.restoresFullScreen == true,
-                                      selectedTabs: selectedTabs(window: window, in: value), machines: manager.seenMachine)
-            record?.focusedPane = states[window.id].flatMap { $0.focus.state.pane ?? $0.savedFocusedPane }
+            let controller = manager.controller(for: window.id), state = states[window.id]
+            let inputs = WindowRecordInputs(window: window, incognito: value.isIncognito(window.id), state: state.map(\.recordState), order: order[window.id] ?? order.count,
+                                            isFullScreen: (controller?.window?.styleMask.contains(.fullScreen) == true
+                                                // full screen only for a page's fullscreen is not the window's own
+                                                && controller?.pagePresentation?.entersWindowFullScreen != true) || state?.restoresFullScreen == true,
+                                            selectedTabs: selectedTabs(window: window, in: value), machines: manager.seenMachine, docks: LayoutTunables.dockedWorkspaces.value)
+            var record = memo.record(inputs) {
+                value.record(window.id, state: inputs.state, localMachine: MachineRegistry.localID, order: inputs.order, isFullScreen: inputs.isFullScreen,
+                             selectedTabs: inputs.selectedTabs, machines: inputs.machines)
+            }
+            record?.focusedPane = state.flatMap { $0.focus.state.pane ?? $0.savedFocusedPane }
             record?.focusedPanes = focusedPanes(window: window)
             return record
         }
@@ -244,7 +253,7 @@ final class WindowRecordSaver {
         let focus = state.focus.state
         var panes = state.focus.rememberedPanes()
         if let workspace = focus.topology.workspace, let pane = focus.pane { panes[workspace] = pane }
-        let listed = Set(window.workspaceIDs)
+        let listed = memo.listedSet(window)
         return panes.filter { listed.contains($0.key) }
     }
 
@@ -259,6 +268,15 @@ final class WindowRecordSaver {
             workspace: { services.workspace(id: $0) },
             // The registry names the first window that lists a workspace: this one's list only for another's.
             lists: { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) })
+    }
+}
+
+extension WindowState {
+    /// What the window's saved record reads of this state (`WindowRegistry.record`).
+    var recordState: WindowRecordState {
+        WindowRecordState(workspaceID: workspaceID, machineID: machineID, activeScreenID: activeScreenID, sidebarWidth: sidebarWidth, sidebarHidden: sidebarHidden,
+                          profileID: profileID, profileWorkspaces: profileWorkspaces, page: page?.rawValue, viewSet: viewSet, chiefPanel: chiefPanel, docks: docks,
+                          stageWorkspaceID: stageWorkspaceID)
     }
 }
 

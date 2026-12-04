@@ -2,11 +2,6 @@ public import CmuxNextDaemon
 import CmuxNextDesign
 public import CmuxNextSidebar
 import Foundation
-import os
-
-/// When the face rules could not read a batch: no row of it is remapped (`SidebarRowFeed` keeps each row's last
-/// mapped one), and this says so.
-private let faceLog = Logger(subsystem: "com.cmuxterm.app.next", category: "sidebar.face")
 
 /// Every sidebar row is mapped here: its face (which tab names it, its folder, process, status line, kinds, unread
 /// mark, folder bucket, notice, agent and chat tabs, the tab list's titles and kinds) from the Rust rules
@@ -42,82 +37,8 @@ extension SidebarMapping {
         var faces: SidebarFaceBatch?
     }
 
-    /// The rows of one `sections` call (or one `faceRows`) as a ``SidebarRowBatch``: each row stages into the
-    /// `SidebarFaceBatch` buffers (the window's, reused), one Rust call answers every face, each row finishes from its own.
-    final class FaceRowBatch: SidebarRowBatch {
-        private let mapping: SidebarMapping
-        let options: FaceOptions
-        private var requests: [FaceRowRequest] = []
-        private var icons: [HarnessIconLookup] = []
-        private var replies: [(face: SidebarFace, tabs: [TabModel], listTitles: [String])] = []
-        /// The buffers between `begin` and `run`: the options' (made with the mapping's home), unless another batch
-        /// holds them (a row mapped while another batch stages); else a batch of its own.
-        private var faces: SidebarFaceBatch?
-
-        init(mapping: SidebarMapping, options: FaceOptions) {
-            self.mapping = mapping
-            self.options = options
-        }
-
-        func begin() {
-            requests.removeAll(keepingCapacity: true)
-            icons.removeAll(keepingCapacity: true)
-            replies.removeAll(keepingCapacity: true)
-            let batch = options.faces.flatMap { $0.inUse || !$0.home.elementsEqual(mapping.home.utf8) ? nil : $0 }
-                ?? SidebarFaceBatch(home: mapping.home)
-            batch.inUse = true
-            batch.reset(showsUnread: options.showsUnread, newTabTitled: !options.newTabTitle.isEmpty)
-            faces = batch
-        }
-
-        /// Adds `request`'s row and returns its slot.
-        func stage(_ request: FaceRowRequest) -> Int {
-            let icons = options.harnessIcons(), workspace = request.workspace, newTabPages = request.newTabPages
-            let newTabTitle = options.newTabTitle, tabTitle = options.tabTitle
-            faces?.append(workspace, local: options.machine == .local, status: request.status, selectedTab: options.selectedTab,
-                          focusedPane: options.focusedPane(workspace),
-                          newTabPages: newTabPages,
-                          listTitle: { SidebarMapping.listTitle($0, of: workspace, newTabPages: newTabPages, newTabTitle: newTabTitle, tabTitle: tabTitle) },
-                          branded: { $0.agentBrand != nil || icons.custom(for: $0.agentSession?.harness) != nil })
-            requests.append(request)
-            self.icons.append(icons)
-            return requests.count - 1
-        }
-
-        func run() -> Bool {
-            guard let faces else { return false }
-            defer {
-                faces.inUse = false
-                self.faces = nil
-            }
-            let count = faces.count
-            guard let decoded = faces.run().map({ reply in (0 ..< count).map { reply.face($0, tabCount: faces.tabRange($0).count) } }) else {
-                faceLog.error("sidebar face rules could not read a batch of \(count, privacy: .public) rows; their rows keep their last mapping")
-                return false
-            }
-            replies = decoded.enumerated().map { index, face in
-                let range = faces.tabRange(index)
-                return (face, Array(faces.tabs[range]), Array(faces.listTitles[range]))
-            }
-            return true
-        }
-
-        /// The row in `slot`, from the batch's reply.
-        func finish(_ slot: Int) -> SidebarWorkspace {
-            guard requests.indices.contains(slot) else { return SidebarWorkspace(id: SidebarWorkspaceID(""), machineID: options.machine, title: "") }
-            guard replies.indices.contains(slot), icons.indices.contains(slot) else {
-                return SidebarMapping.unmapped(requests[slot].workspace, machine: options.machine)
-            }
-            let reply = replies[slot]
-            return mapping.faceRow(requests[slot], face: reply.face, tabs: reply.tabs, listTitles: reply.listTitles,
-                                   harnessIcons: icons[slot], options: options)
-        }
-
-        /// The row of `workspace` as a feed's make: staged into this batch, finished from its reply.
-        func make(_ request: @escaping () -> FaceRowRequest) -> SidebarRowFeed.Make {
-            SidebarRowFeed.Make(batch: self, stage: { self.stage(request()) }, finish: { self.finish($0) })
-        }
-    }
+    /// The face batch of a `sections` call (``SidebarFaceRowBatch``).
+    typealias FaceRowBatch = SidebarFaceRowBatch
 
     /// A row of `workspace` with nothing mapped (the face rules could not read its batch): its name, no face.
     public static func unmapped(_ workspace: WorkspaceModel, machine: MachineID) -> SidebarWorkspace {
@@ -145,7 +66,9 @@ extension SidebarMapping {
                  harnessIcons: HarnessIconLookup, options: FaceOptions) -> SidebarWorkspace {
         let workspace = request.workspace, newTabPages = request.newTabPages, machine = options.machine
         func at(_ index: Int?) -> TabModel? { index.flatMap { tabs.indices.contains($0) ? tabs[$0] : nil } }
-        let statuses = StatusMapping.shared.summaries(tabs: tabs, status: workspace.status, workspaceID: workspace.id)
+        // Each observed value read once and passed down: every read is an access the row's tracking records.
+        let status = workspace.status, kinds = tabs.map(\.kind)
+        let statuses = StatusMapping.shared.summaries(tabs: tabs, status: status, workspaceID: workspace.id)
         let indicator = statuses.workspace
         // The focused tab; the label tab the row is named for (a chat over an idle shell); the face tab (the
         // label, or the work a page beside it was opened from) whose name, icon and kind the row shows.
@@ -153,7 +76,7 @@ extension SidebarMapping {
         let page = face.flatMap { options.pageFace(workspace, $0, nil) }
         // Each browser tab's face once: its favicon in the tab list, its sound on the row.
         var browserFaces: [String: PageFace] = [:]
-        for tab in tabs where tab.kind == .browser {
+        for (tab, kind) in zip(tabs, kinds) where kind == .browser {
             browserFaces[tab.id] = tab.id == face?.id ? page : options.pageFace(workspace, tab, nil)
         }
         // The row's icon is the favicon of the tab last focused in the workspace (user 23802: "workspace favicon
@@ -162,8 +85,10 @@ extension SidebarMapping {
         // page opened in a split no longer keeps the mark after a click back into the work (Leo, 2026-10-21:
         // "why did this turn into the githb favicon?" came from the daemon's stale focus stamp).
         let iconTab = focused ?? face
-        let iconPage = iconTab?.id == face?.id ? page : iconTab.flatMap { browserFaces[$0.id] ?? options.pageFace(workspace, $0, nil) }
-        let entries = workspace.status?.entries ?? []
+        // Every browser tab's face is in `browserFaces`; a focused tab of another kind lends no favicon or page icon, so
+        // its face is not asked: that ask named it (the auto namer's reads, each tracked by this row) and dropped the name.
+        let iconPage = iconTab?.id == face?.id ? page : iconTab.flatMap { browserFaces[$0.id] }
+        let entries = status?.entries ?? []
         func entry(_ index: Int?) -> String? { index.flatMap { entries.indices.contains($0) ? entries[$0].text : nil } }
         // An unnamed Cloud workspace whose shell idles at its home reads "Terminal" (`homeShellTitle`), its header
         // naming the machine (Leo 2026-10-30: "JUST DEPICT IT SIMILARLY TO EVERYTHING ELSE"). A caller whose
@@ -172,10 +97,10 @@ extension SidebarMapping {
         let title = Self.homeShellName(options.homeShellTitle, workspace: workspace, label: label, face: face,
                                        home: options.machine == .local ? home : nil)
             ?? Self.sidebarTitle(workspace, page: page)
-        let agentTab = at(facts.agent)
+        let agentTab = at(facts.agent), agentRef = agentTab?.agentSession, chatRef = at(facts.chat)?.agentSession
         let rowAgent = Self.agentMark(agentTab, harnessIcons: harnessIcons)
         // The user's icon or color, before the shown tab's marks (`iconFromShownTab`).
-        let ownIcon = Self.icon(color: workspace.color, icon: workspace.icon, asset: options.iconAsset)
+        let tint = workspace.color, ownIcon = Self.icon(color: tint, icon: workspace.icon, asset: options.iconAsset)
         var row = SidebarWorkspace(
             id: SidebarWorkspaceID(workspace.id),
             machineID: machine,
@@ -196,7 +121,7 @@ extension SidebarMapping {
                 ?? iconPage?.icon.map(WorkspaceIcon.page)
                 ?? iconPage?.favicon.map(WorkspaceIcon.favicon)
                 ?? (Self.isSite(iconTab, newTabPages: newTabPages) ? .pagePlaceholder : nil),
-            color: color(workspace.color), kind: facts.kind,
+            color: color(tint), kind: facts.kind,
             kindBrand: face?.agentBrand,
             unread: facts.unread == 2 ? .count(workspace.unreadCount) : facts.unread == 1 ? .dot : .none,
             activity: indicator.state,
@@ -210,10 +135,11 @@ extension SidebarMapping {
                 let listed = facts.listed.indices.contains(index) ? facts.listed[index] : nil
                 let blank = listed?.blank ?? false
                 let listTitle = listTitles.indices.contains(index) ? listTitles[index] : tab.displayTitle
+                let record = kinds[index]
                 let kind: SidebarTabKind = switch listed?.kind {
                 case 1?: .newTab
                 case 2?: .agentChat
-                default: Self.tabKind(tab.kind)
+                default: Self.tabKind(record)
                 }
                 // The hover card's tab rows show each tab's own folder and status; a New Tab page shows neither.
                 var item = SidebarTab(id: TabID(tab.id), title: listed?.title ?? listTitle,
@@ -221,13 +147,13 @@ extension SidebarMapping {
                                       brand: tab.agentBrand, favicon: browserFaces[tab.id]?.favicon,
                                       folder: listed?.folder,
                                       state: blank ? .idle : state,
-                                      host: blank || tab.kind != .browser ? nil : Self.pageHost(tab.url),
+                                      host: blank || record != .browser ? nil : Self.pageHost(tab.url),
                                       branch: tab.gitBranch.flatMap { $0.isEmpty ? nil : $0 },
                                       lastActivity: (listed?.lastActivityMs ?? 0) == 0 ? nil : Self.date(ms: listed?.lastActivityMs ?? 0))
                 // Its chat's running subagents and commands, which the tab row counts.
                 item.pageIcon = browserFaces[tab.id]?.icon
                 (item.subagentsRunning, item.commandsRunning) = Self.running(tab)
-                item.isFreed = tab.kind == .pty && tab.dead && tab.relaunch?.onShow == true
+                item.isFreed = record == .pty && tab.dead && tab.relaunch?.onShow == true
                 // What the tab row's line says beyond its folder (Leo 2026-11-01: "not much metadata").
                 if !blank { Self.listedFacts(&item, of: tab, process: process(tab)) }
                 return item
@@ -240,9 +166,9 @@ extension SidebarMapping {
         )
         row.focusedTab = focused.map { TabID($0.id) }
         // The row's agent chat's acpmux session, whose dot glyph `appearance.agentSignature` draws.
-        row.agentSessionID = agentTab?.agentSession?.session.flatMap { $0.isEmpty ? nil : $0 }
+        row.agentSessionID = agentRef?.session.flatMap { $0.isEmpty ? nil : $0 }
         // Who the row's agent is (acpmux `displayName`, `formerNames`): its hover card's agent line.
-        if let ref = agentTab?.agentSession {
+        if let ref = agentRef {
             row.agentDisplayName = AgentTurnStateStore.shared.displayName(for: ref)
             row.agentFormerName = AgentTurnStateStore.shared.formerName(for: ref)
         }
@@ -251,10 +177,10 @@ extension SidebarMapping {
         row.activityFromProgram = indicator.primary?.source == .program
         row.presence = presence(tabs)
         row.audio = SidebarWorkspaceAudio.merge(tabs.lazy.map { browserFaces[$0.id]?.audio })
-        row.lastMessage = at(facts.chat)?.agentSession.flatMap(AgentTurnStateStore.shared.lastMessage(for:))
+        row.lastMessage = chatRef.flatMap(AgentTurnStateStore.shared.lastMessage(for:))
         // The chat the face picked: when it last changed what it does, its row's age (`SidebarWorkspace.rowAge`).
         // The row already reads this chat's detail (`detail(tabs:...)`), so this adds no observation.
-        row.chatActivity = at(facts.chat)?.agentSession.flatMap(AgentTurnStateStore.shared.detail(for:))?.laneSinceMs
+        row.chatActivity = chatRef.flatMap(AgentTurnStateStore.shared.detail(for:))?.laneSinceMs
             .flatMap { $0 == 0 ? nil : Self.date(ms: $0) }
         // What an agent needs the person to do in a tab says why the row is marked; it comes
         // before the newest notification's text (tab-attention-v1).
@@ -265,7 +191,7 @@ extension SidebarMapping {
             case nil: nil
             }
         }
-        row.reported = Self.reported(workspace.status, asset: options.iconAsset)
+        row.reported = Self.reported(status, asset: options.iconAsset)
         row.workspaceDescription = workspace.workspaceDescription
         row.taskStatus = workspace.taskStatus.map(Self.taskStatus)
         row.checklist = workspace.checklist.map(Self.checklistItem)

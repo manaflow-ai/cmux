@@ -21,7 +21,7 @@ extension ControlMethod {
             guard case .object(var answer) = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null else { return .null }
             answer["cef_fences"] = .object(await fences().filter { $0.key.hasPrefix("fence") }.mapValues { .number($0) })
             return .object(answer)
-        }
+        }.readingNoSnapshot()
     }
 }
 #endif

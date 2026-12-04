@@ -2,6 +2,7 @@ import CmuxNextBrowser
 import CmuxNextWakeups
 import Foundation
 import Observation
+import CmuxNextCompat
 
 /// Watches a driven tab, no polling:
 /// - its navigation events (`WebKitTab.observeNavigationEvents`) go to the
@@ -77,7 +78,7 @@ final class TabWatcher {
 
     private func observe() {
         guard !stopped, let tab else { return }
-        let state = withObservationTracking {
+        let state = SingleArmedTracking().track(shape: []) {
             tab.state
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }

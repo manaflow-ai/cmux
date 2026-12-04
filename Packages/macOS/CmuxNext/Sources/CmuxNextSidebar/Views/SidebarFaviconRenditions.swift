@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import CmuxNextCompat
 
 /// The one path every sidebar surface draws a page favicon through (a workspace row's icon, a band item, the hover
 /// card's tab rows; Lawrence msg 19869, "also see if we can make these favicons look better"): the favicon as
@@ -88,7 +89,7 @@ import Observation
     private func watchStyle() {
         guard !watchesStyle else { return }
         watchesStyle = true
-        withObservationTracking {
+        SingleArmedTracking().track(shape: []) {
             _ = SidebarFaviconStyle.tunable.value
         } onChange: { [weak self] in
             Task { @MainActor in

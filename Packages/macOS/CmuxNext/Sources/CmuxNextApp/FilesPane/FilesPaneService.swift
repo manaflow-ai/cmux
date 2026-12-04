@@ -124,8 +124,7 @@ final class FilesPaneService: InternalPageProvider {
             var last = model.folder
             for await folder in ObservationStream({ [model] in model.folder }) where folder != last {
                 last = folder
-                guard let self, let pane = self.services?.paneController(showingTab: key) else { continue }
-                pane.apply(pane.snapshot())
+                self?.services?.retitlePageTab(key)
             }
         }
         return view

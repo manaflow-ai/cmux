@@ -145,7 +145,7 @@ struct WindowDockWindowTests {
             f.controller.dockWorkspace("k2", at: .bottom) // Dock Workspace Bottom: the person's choice
             f.frame()
             try #require(f.state.docks.dock(at: .bottom)?.workspace == "k2")
-            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state, order: 0))
+            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state.recordState, localMachine: MachineRegistry.localID, order: 0))
             var json = try #require(String(data: try JSONEncoder().encode(record), encoding: .utf8))
             // An older build's record: Home docked at the left beside k2's dock.
             let home = #"{"edge":"left","workspace_key":"k0","mode":"docked","extent_permille":300,"hidden":false"# +

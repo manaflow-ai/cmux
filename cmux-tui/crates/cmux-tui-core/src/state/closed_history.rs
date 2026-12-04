@@ -535,13 +535,7 @@ impl Mux {
             let members = self.with_state(|state| {
                 let open = wanted
                     .iter()
-                    .filter_map(|tab| {
-                        state
-                            .resource_indexes
-                            .tab_ids
-                            .iter()
-                            .find_map(|(surface, id)| (id.as_str() == tab).then_some(*surface))
-                    })
+                    .filter_map(|tab| state.tab_slot_by_public_text(tab))
                     .collect::<Vec<_>>();
                 if live {
                     return open;

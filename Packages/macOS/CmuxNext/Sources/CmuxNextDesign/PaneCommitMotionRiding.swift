@@ -19,11 +19,16 @@ public protocol PaneCommitMotionRiding: NSView {
     func paneCommitMotionDidBegin()
     /// The motion ended (or a change showed in one frame): the pane is at rest.
     func paneCommitMotionDidEnd()
+    /// Before each act that moves the pane, also one that comes while it rides: whether the content keeps its last
+    /// whole picture to the motion's end (`true`: a zoom or an unzoom, whose one pane covers the others) or shows its
+    /// new picture at once (`false`: a split or a close, whose panes only uncover what they show at their new size).
+    func paneCommitMotionKeepsLastPicture(_ keeps: Bool)
 }
 
 public extension PaneCommitMotionRiding {
     func paneCommitMotionDidBegin() {}
     func paneCommitMotionDidEnd() {}
+    func paneCommitMotionKeepsLastPicture(_ keeps: Bool) {}
 }
 
 public extension NSView {

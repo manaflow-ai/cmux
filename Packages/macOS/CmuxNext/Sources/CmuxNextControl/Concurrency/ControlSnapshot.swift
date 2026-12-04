@@ -76,31 +76,43 @@ public final class ControlSnapshotStore: Sendable {
     }
 
     private let state = Mutex(State())
-    /// Main-actor state changed since the last publish and nothing has built it yet (a control work-queue frame):
-    /// ``fresh()`` builds it first. Set on the main actor, read by connection tasks.
-    private let stale = Atomic<Bool>(false)
+    /// ``markStale()`` calls since the store was made, and the count the last topology build covered (``staleMarks``
+    /// when it started): the snapshot is stale while they differ. A mark made while a build runs is not covered by it.
+    private let marks = Atomic<UInt64>(0)
+    private let built = Atomic<UInt64>(0)
     /// Builds and publishes a stale snapshot on the main actor (the App's publisher); nil: none.
-    private let refresher = Mutex<(@Sendable () async -> Void)?>(nil)
+    private let refresher = Mutex<(@MainActor @Sendable () -> Void)?>(nil)
 
     public init() {}
 
     /// The latest published snapshot.
     public var current: ControlSnapshot { state.withLock { $0.snapshot } }
 
-    /// Whether main-actor state changed since the last publish and has not been built yet.
-    public var isStale: Bool { stale.load(ordering: .acquiring) }
+    /// Whether main-actor state changed since the last topology build started and has not been built yet.
+    public var isStale: Bool { marks.load(ordering: .acquiring) != built.load(ordering: .acquiring) }
+
+    /// The ``markStale()`` count now: a build reads it before it starts and passes it to ``publish(rebuilt:asOf:_:)``.
+    public var staleMarks: UInt64 { marks.load(ordering: .acquiring) }
 
     /// Main-actor state changed: the next ``fresh()`` builds the snapshot first (a lazy publish: nothing is built
-    /// until a read needs it).
-    public func markStale() { stale.store(true, ordering: .releasing) }
+    /// until a read needs it). Any thread; runs inside the mutation that made the change.
+    public func markStale() { _ = marks.wrappingAdd(1, ordering: .acquiringAndReleasing) }
 
     /// Sets the closure that builds and publishes a stale snapshot on the main actor.
-    public func setRefresher(_ refresh: (@Sendable () async -> Void)?) { refresher.store(refresh) }
+    public func setRefresher(_ refresh: (@MainActor @Sendable () -> Void)?) { refresher.store(refresh) }
 
     /// The latest snapshot, built first when main-actor state changed since the last publish (``markStale()``):
     /// what a control call reads, so it covers the writes of the calls before it.
     public func fresh() async -> ControlSnapshot {
         if isStale, let refresh = refresher.load() { await refresh() }
+        return current
+    }
+
+    /// ``fresh()`` for a reader on the main actor (Search Tabs, Go to Workspace): a stale snapshot is built on this
+    /// turn. Nil while no publisher builds this store (not started yet, or stopped): the caller builds what it reads.
+    @MainActor public func freshOnMain() -> ControlSnapshot? {
+        guard let refresh = refresher.load() else { return nil }
+        if isStale { refresh() }
         return current
     }
 
@@ -112,15 +124,17 @@ public final class ControlSnapshotStore: Sendable {
     /// result. Build expensive values before calling: the lock is held for
     /// the closure's duration.
     ///
-    /// - Parameter rebuilt: The update holds a topology built from main-actor state now (the App's
-    ///   publisher): it ends the stale mark (``markStale()``). A publish of one field (the context mask,
-    ///   the catalog, settings, the daemon sequences) leaves the mark, so the next ``fresh()`` still
-    ///   builds the topology: a focus change followed by a context-mask publish kept the old focus.
+    /// - Parameters:
+    ///   - rebuilt: The update holds a topology built from main-actor state now (the App's
+    ///     publisher): it ends the stale mark (``markStale()``). A publish of one field (the context mask,
+    ///     the catalog, settings, the daemon sequences) leaves the mark, so the next ``fresh()`` still
+    ///     builds the topology: a focus change followed by a context-mask publish kept the old focus.
+    ///   - asOf: ``staleMarks`` when the build started: only the marks made before it end; nil: every mark so far.
     @discardableResult
-    public func publish(rebuilt: Bool = false, _ update: (inout ControlSnapshot) -> Void) -> UInt64 {
+    public func publish(rebuilt: Bool = false, asOf: UInt64? = nil, _ update: (inout ControlSnapshot) -> Void) -> UInt64 {
         let (generation, snapshot, ready) = state.withLock { state -> (UInt64, ControlSnapshot, [Waiter]) in
             update(&state.snapshot)
-            if rebuilt { stale.store(false, ordering: .releasing) }
+            if rebuilt { built.store(asOf ?? marks.load(ordering: .acquiring), ordering: .releasing) }
             state.snapshot.generation &+= 1
             state.snapshot.publishedAtUptimeNanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
             guard !state.waiters.isEmpty else { return (state.snapshot.generation, state.snapshot, []) }
@@ -149,8 +163,12 @@ public final class ControlSnapshotStore: Sendable {
     /// The first published snapshot for which `isReady` holds (the current
     /// one when it already does), or nil at `deadline` or on cancellation.
     /// `isReady` runs under the store's lock: keep it a cheap read.
+    ///
+    /// A stale snapshot is built first (the publisher builds a change at once only while a reader waits). A change
+    /// marked after that build and before this reader waits found no waiter: the reader asks for its build itself.
     public func snapshot(where isReady: @escaping @Sendable (ControlSnapshot) -> Bool,
                          deadline: ContinuousClock.Instant) async -> ControlSnapshot? {
+        if isStale, let refresh = refresher.load() { await refresh() }
         let (ready, id) = state.withLock { state -> (ControlSnapshot?, UInt64) in
             if isReady(state.snapshot) { return (state.snapshot, 0) }
             state.nextWaiter &+= 1
@@ -174,7 +192,12 @@ public final class ControlSnapshotStore: Sendable {
                     state.waiters.append(Waiter(id: id, isReady: isReady, continuation: continuation))
                     return .none
                 }
-                if case .some(let result) = now { continuation.resume(returning: result) }
+                if case .some(let result) = now {
+                    continuation.resume(returning: result)
+                } else if isStale, let refresh = refresher.load() {
+                    // task-owner: none needed; one main-actor build for this waiter, it ends with the build
+                    Task { await refresh() }
+                }
             }
         } onCancel: {
             resolve(id, with: nil)

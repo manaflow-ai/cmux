@@ -1,5 +1,6 @@
 import CmuxNextAgentPane
 import Observation
+import CmuxNextCompat
 
 /// Pushes a chat header's state to its page whenever it changes (cx-00n1): a split the user closes
 /// from its own tab or the strip turns its header button off at once, not on the next pointer move.
@@ -35,7 +36,7 @@ final class AgentChatHeaderWatch {
         generation += 1
         let armed = generation
         let state = state
-        var next = withObservationTracking { state() } onChange: { [weak self] in
+        var next = SingleArmedTracking().track(shape: []) { state() } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the watch
             Task { @MainActor [weak self] in
                 guard let self, generation == armed else { return }

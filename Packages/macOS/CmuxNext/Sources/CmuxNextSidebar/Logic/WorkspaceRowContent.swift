@@ -229,8 +229,6 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// chat says nothing in words (Leo 2026-10-21, "WHO BROUGHT BACK THE DONE AND THE TIMERS"): its
     /// unread dot is the cue. Working and idle never reach a row (`SidebarLaneStatus.chip`).
     static func rowChip(_ state: SidebarPriorityEntry.State?) -> SidebarPriorityEntry.State? {
-        struct Request: Encodable { let op = "row_chip"; var state: String? }
-        struct Answer: Decodable { var state: String? }
         let name: String? = switch state {
         case .needsYou?: "needsYou"
         case .failed?: "failed"
@@ -241,8 +239,19 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         case .idle?: "idle"
         case nil: nil
         }
-        return RowContentFFI.call(Request(state: name), as: Answer.self)?.state == nil ? nil : state
+        guard let name, chipNames.contains(name) else { return nil }
+        return state
     }
+
+    /// The state names the rule draws a chip for, asked of it once: its answer depends on the name alone, and the
+    /// row layout asked it for every row (an encode, a call and a decode each: 15 main-thread samples in 10 s live).
+    private static let chipNames: Set<String> = {
+        struct Request: Encodable { let op = "row_chip"; var state: String? }
+        struct Answer: Decodable { var state: String? }
+        return Set(["needsYou", "failed", "lost", "ciFailing", "done", "working", "idle"].filter {
+            RowContentFFI.call(Request(state: $0), as: Answer.self)?.state != nil
+        })
+    }()
 
     /// A time today, else a short date: a fixed label needs no timer.
     static func activityText(_ date: Date, now: Date, calendar: Calendar = .current) -> String {

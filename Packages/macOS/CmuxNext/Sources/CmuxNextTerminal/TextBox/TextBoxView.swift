@@ -2,6 +2,7 @@ package import AppKit
 package import CmuxNextDesign
 package import CmuxNextIcons
 package import Observation
+import CmuxNextCompat
 
 /// The TextBox strip under a terminal: the submit action button (click or Shift-Tab changes it),
 /// the multi-line editor with its placeholder, and Add Files. It grows with its lines up to
@@ -18,6 +19,8 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
     private let actionButton = NSButton()
     private let attachButton = NSButton()
     private let separator = NSBox()
+    /// The submit action the button shows (``follow()``); nil before the first.
+    private var shownAction: TextBoxSubmitAction?
     /// Runs a registry action through the App (the cycle and attach buttons).
     package var perform: @MainActor (TextBoxCommand) -> Void = { _ in }
 
@@ -74,19 +77,24 @@ package final class TextBoxView: NSView, NSTextViewDelegate {
 
     /// Shows the model's text, action and visibility now and on every change.
     private func follow() {
-        let (text, action, visible) = withObservationTracking {
+        let (text, action, visible) = SingleArmedTracking().track(shape: []) {
             (model.text, model.action, model.isVisible)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
         if textView.string != text { textView.replaceText(text) }
-        actionButton.image = NSImage.icon(symbol: action.symbol, size: 14)
-        actionButton.setAccessibilityLabel(action.title)
-        // The tooltip names the action (a1315: a name and a shortcut, one line); VoiceOver hears how to change it.
-        actionButton.themedToolTip = action.title
-        // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
-        actionButton.themedToolTipShortcut = "⇧⇥"
-        actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
+        // Every key the person types in the editor writes the draft and runs this again: the button changes only
+        // with the action (Shift-Tab, a click), not per key.
+        if shownAction != action {
+            shownAction = action
+            actionButton.image = NSImage.icon(symbol: action.symbol, size: 14)
+            actionButton.setAccessibilityLabel(action.title)
+            // The tooltip names the action (a1315: a name and a shortcut, one line); VoiceOver hears how to change it.
+            actionButton.themedToolTip = action.title
+            // Shift-Tab picks the next action: the tooltip shows it as the action's shortcut.
+            actionButton.themedToolTipShortcut = "⇧⇥"
+            actionButton.setAccessibilityHelp(TextBoxStrings.cycleHelp)
+        }
         if isHidden == visible { isHidden = !visible }
         refreshHeight()
     }

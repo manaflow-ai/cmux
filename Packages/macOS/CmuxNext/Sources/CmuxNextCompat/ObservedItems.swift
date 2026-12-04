@@ -28,6 +28,8 @@
         let task: Task<Void, Never>
         /// The item's index in the items handed out last.
         var position: Int
+        /// Its model changed while the list was suspended (``suspend()``): `item` is old and no observation is armed.
+        var isStale = false
         init(model: Model, item: Item, task: Task<Void, Never>, position: Int) {
             self.model = model
             self.item = item
@@ -42,6 +44,10 @@
     /// one id, or one model is at 2 places: then the place of a ``Change`` is not the only place of its item, and
     /// an owner that keeps the items passes over its list again.
     public private(set) var listsEachIDOnce = true
+    /// Set by ``suspend()``: a model's change marks its watch stale and maps nothing.
+    private var isSuspended = false
+    /// Models mapped since init: an instance counter for tests (a mapping per changed model, never per listed one).
+    public private(set) var mapped = 0
     private let item: @MainActor @Sendable (Model) -> Item?
     private let same: (Item, Item) -> Bool
     private let changed: (Change) -> Void
@@ -57,8 +63,8 @@
     /// (`same` false: an item's equality may be main-actor isolated, so it is passed in). For an owner whose
     /// list does not grow with the session (one strip's tabs): it reads ``items(for:id:refresh:)`` again after a
     /// change. An owner that joins the items of every workspace takes ``init(item:same:changedItem:fileID:line:)``.
-    /// Two owners of a session-sized list still take this one and so still pass over their list after one
-    /// change: `SidebarSessionTreeFeed` and `AgentPaneLinkPlaces`. Do not add one.
+    /// One owner of a session-sized list still takes this one and so still passes over its list after one
+    /// change: `SidebarSessionTreeFeed`. Do not add one.
     public convenience init(item: @escaping @MainActor @Sendable (Model) -> Item?, same: @escaping (Item, Item) -> Bool,
                             changed: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
         self.init(item: item, same: same, changedItem: { _ in changed() }, fileID: fileID, line: line)
@@ -87,12 +93,12 @@
         let items = models.compactMap { model -> Item? in
             let key = id(model)
             listed.insert(key)
-            guard let watch = watches[key], watch.model === model else {
+            guard let watch = watches[key], watch.model === model, !watch.isStale else {
                 guard let first = start(model, key: key, position: position) else { return nil }
                 position += 1
                 return first
             }
-            if refresh, let fresh = item(model) { watch.item = fresh }
+            if refresh, let fresh = item(model) { mapped += 1; watch.item = fresh }
             if watch.position != position { watch.position = position }
             position += 1
             return watch.item
@@ -107,17 +113,36 @@
         watches = [:]
     }
 
+    /// Stops mapping while the owner draws nothing (a parked workspace's strip). Each model keeps its armed
+    /// observation and no new one is armed: a change of a model maps nothing, it only marks the model's watch stale
+    /// and ends its observation. ``cancelAll()`` cannot do this: a cancelled observation stays registered on what it
+    /// read until that changes (``ObservationStream``), so cancelling on every suspend and starting over on every
+    /// resume left one more registration per item each time, and mapped every item again.
+    public func suspend() { isSuspended = true }
+
+    /// Maps again. ``items(for:id:refresh:)`` hands out the kept item of each model that did not change (its
+    /// observation is still armed) and maps and observes again only the ones that changed while suspended.
+    public func resume() { isSuspended = false }
+
     private func start(_ model: Model, key: String, position: Int) -> Item? {
         watches.removeValue(forKey: key)?.task.cancel()
         let map = self.item
         // Each map of a model is counted (``ObservationWork``): one model's change maps that model only.
-        let counted: @MainActor @Sendable (Model) -> Item? = { model in
+        let counted: @MainActor @Sendable (Model) -> Item? = { [weak self] model in
             ObservationWork.visited(1, "ObservedItems.map")
+            self?.mapped += 1
             return map(model)
         }
-        // A trigger, compared with the item handed out (not the one emitted last): `refresh` moves it.
-        let (first, later) = ObservationStream.current({ [weak model] in ObservationTrigger(model.flatMap(counted)) },
-                                                       fileID: site.fileID, line: site.line)
+        // A trigger, compared with the item handed out (not the one emitted last): `refresh` moves it. A change while
+        // suspended reads nothing (no observation is armed again): the watch is marked stale (this model's watch only:
+        // the first evaluation runs before the watch is stored).
+        let (first, later) = ObservationStream.current({ [weak self, weak model] () -> ObservationTrigger<Item?> in
+            if let self, self.isSuspended, let model, let watch = self.watches[key], watch.model === model {
+                watch.isStale = true
+                return ObservationTrigger(nil)
+            }
+            return ObservationTrigger(model.flatMap(counted))
+        }, fileID: site.fileID, line: site.line)
         guard let value = first.value else { return nil }
         let task = Task { [weak self] in
             for await next in later {

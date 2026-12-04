@@ -344,7 +344,7 @@ public final class TerminalHostView: NSView {
         addSubview(surfaceView, positioned: .below, relativeTo: nil)
         current = surfaceView
         old?.removeFromSuperview()
-        followScrollbar(of: surfaceView)
+        surfaceScrollbarDidChange(surfaceView)
         // Beside the surface the host shows the program's own background when it set one (``programBackgroundDidChange(_:)``).
         if surfaceView.session?.model.backgroundOverride != nil || old?.session?.model.backgroundOverride != nil { paintBackground() }
     }
@@ -356,17 +356,11 @@ public final class TerminalHostView: NSView {
         paintBackground()
     }
 
-    /// Shows the surface's scrollbar state (Ghostty's scrollbar action) on the scroller, now and on
-    /// every change, while the surface is the current one.
-    private func followScrollbar(of surfaceView: TerminalSurfaceView) {
+    /// Shows the surface's scrollbar state (Ghostty's scrollbar action) on the scroller while the surface is the
+    /// current one: at its install, and from each scrollbar action of that surface (`applyAction`), its only writer.
+    func surfaceScrollbarDidChange(_ surfaceView: TerminalSurfaceView) {
         guard current === surfaceView, let model = surfaceView.session?.model else { return }
-        let bar = withObservationTracking { model.scrollbar } onChange: { [weak self, weak surfaceView] in
-            Task { @MainActor in
-                guard let self, let surfaceView else { return }
-                self.followScrollbar(of: surfaceView)
-            }
-        }
-        showScrollbar(bar)
+        showScrollbar(model.scrollbar)
     }
 
     /// Shows `bar` on the scroller. With none built yet, it is built on the first move through the
@@ -448,9 +442,9 @@ public final class TerminalHostView: NSView {
     /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``): the surface it shows follows.
     var followsResizeGesture = false
     /// How many split, close, zoom or unzoom motions move this host's pane now (``PaneCommitMotionRiding``; two when one
-    /// screen's motion begins it before another's ends): while any does, the surface's grid goes with the size asked of
-    /// Ghostty, and it keeps its last whole picture over a frame of its new size only (``ridesCommitMotion``).
-    var commitMotionRides = 0
+    /// screen's motion begins it before another's ends; its grid goes with the size asked of Ghostty), and whether the
+    /// last act keeps its last whole picture over a frame of its new size only (a zoom, an unzoom: ``ridesCommitMotion``).
+    var commitMotionRides = 0, commitMotionKeepsPicture = false
 
     /// Keeps the surface at `size`, the size it will have when its pane's layout spring lands (a split or a
     /// close, Lawrence 2026-10-23): the terminal draws its final grid on every frame of the spring and reflows

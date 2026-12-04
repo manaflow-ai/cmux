@@ -39,9 +39,9 @@ final class InternalPageTabStore {
         // Every event the daemon sent before the reply: the provisional tab settles there.
         return (created, await connection.eventSequence())
     }
-    /// Store page tabs: each store (or provisional) tab id and the provider
-    /// key its view and state live under.
-    @ObservationIgnored private var storeKeys: [String: String] = [:]
+    /// Store page tabs: each store (or provisional) tab id and the provider key its view and state live under, with
+    /// the cells a title reads (a first show and ``AppServices/retitlePageTab(_:)`` wake its readers).
+    @ObservationIgnored let storeKeys = StoreTabKeys()
     /// The daemon tree each store page tab belongs to.
     @ObservationIgnored private var storeTabStores: [String: DaemonStore] = [:]
     /// Store page tabs a live tree has listed; gone from it, they closed.
@@ -162,12 +162,12 @@ final class InternalPageTabStore {
     /// A store page tab's strip title and icon, from the page it shows.
     func storeTabItem(_ tab: TabModel, page: InternalPageID? = nil) -> (title: String, icon: TabIcon)? {
         guard let page = page ?? tab.page.map(InternalPageID.init(rawValue:)) else { return nil }
-        let provider = providers[page]
+        let provider = providers[page], key = storeKeys.observedKey(of: tab.id, owner: tab)
         // A restored tab before its first show has no key yet: its route names what it shows.
-        if storeKeys[tab.id] == nil, let route = tab.pageRoute, let title = provider?.title(forRoute: route) {
+        if key == nil, let route = tab.pageRoute, let title = provider?.title(forRoute: route) {
             return (title, Self.tabIcon(provider))
         }
-        return (Self.tabTitle(provider, key: storeKeys[tab.id] ?? "", page: page), Self.tabIcon(provider))
+        return (Self.tabTitle(provider, key: key ?? "", page: page), Self.tabIcon(provider))
     }
 
     /// The view of store page tab `tab` (its `page` source, or `page` for an
@@ -406,10 +406,4 @@ final class InternalPageTabStore {
             watches.removeValue(forKey: id)?.cancel()
         }
     }
-}
-
-/// The store tab a page tab's `new-conversation-tab` created.
-struct PageTabCreated: Sendable, Equatable {
-    var key: String
-    var surface: SurfaceID
 }

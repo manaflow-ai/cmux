@@ -14,11 +14,6 @@ import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextSettings
 
-extension InternalPageID {
-    /// The diff viewer (diff-host.md Q4: a pane tab in the workspace).
-    nonisolated static let diff = InternalPageID(rawValue: "diff")
-}
-
 /// Owns the diff viewer tabs: `cmux-page://cmux.diff/` pages, one per tab, each
 /// with its own provider, grant and patch source (``DiffPageProvider``,
 /// ``DiffSessionGrant``, ``DiffPatchSource``).
@@ -214,6 +209,7 @@ final class DiffPageService: InternalPageProvider {
         }
         guard before.contains(key), tabs[key]?.source.chatPatch != patch else { return key }
         tabs[key]?.source = .chat(patch)
+        services.retitlePageTab(key) // the tab is named for its patch
         tabs[key]?.provider?.show(patch, from: tabs[key]?.runtime ?? runtime) { [weak page = tabs[key]?.page] in page?.reload() }
         return key
     }
@@ -351,24 +347,7 @@ final class DiffPageService: InternalPageProvider {
         if tabs[key]?.repository?.root != repository.root { tabs[key]?.turn = nil }
         tabs[key]?.repository = repository
         tabs[key]?.source = source
-        if let pane = services.paneController(showingTab: key) { pane.apply(pane.snapshot()) }
-    }
-
-    /// The page a file of the diff opens on in a tab (D4): its source in the code editor, at the
-    /// line, so a web page (HTML, SVG) never renders and runs a repository's script there; a
-    /// Markdown file its page, unless a line was asked for (the page has no lines); images, PDFs
-    /// and media the browser tab's preview, which runs nothing.
-    enum FilePage: Equatable {
-        case editor
-        case viewer
-    }
-
-    nonisolated static func filePage(for file: URL, line: Int?) -> FilePage {
-        switch FilePageOpener.kind(for: file) {
-        case .editor?: .editor
-        case .markdown?: line == nil ? .viewer : .editor
-        case nil: .viewer
-        }
+        services.retitlePageTab(key)
     }
 
     /// `cmux.diff.openFile` (D4): a file of tab `key`'s repository, checked by its provider.

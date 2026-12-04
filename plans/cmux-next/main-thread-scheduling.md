@@ -140,6 +140,27 @@ Terminal frames do not wait for any of these (section 4).
   hide a session-wide walk. These are `guardrails.py` rules (`scripts/cmux-next/guardrails.py --list`); they are not
   CI jobs, steps or perf-gate rows. The rule is lexical: it does not find a walk in a function that the closure calls
   (`Self.chats(models)`, O1-O7 below), so the runtime check stays the proof.
+- **Pre-push, session-scale wakes (2026-12-03):** a session of about 1,200 workspaces kept main busy in 95% of the
+  samples while the person did nothing. The causes were a few classes of small mistakes, each in many places: a
+  change to one item did work that grows with the session. These `guardrails.py` rules refuse the classes a line
+  shows. Like every line rule, they judge only the lines a push adds: existing hits never refuse, and there is no
+  baseline file. `scripts/cmux-next/guardrails.py --tree-hits RULE[,RULE]` lists the hits in the tree.
+
+  | Rule | Refuses | Escape | Hits on 2026-12-03 |
+  | --- | --- | --- | --- |
+  | `quiet-write` | A write to an observed stored collection of an `@Observable` class that may change nothing: `removeValue(forKey:)`, `[key] = nil`, `remove(_:)`, `removeAll(where:)`, `x = x.filter { }`, with no condition before it that reads the collection. The class is found in the same file, or in `Name.swift` for an extension. A toggle, a loop over the collection's own keys, the removal of a key the function just put in, `init` and `@ObservationIgnored` pass. | `// quiet-write-allow:` | 60 (1 false) |
+  | `observable-generic` | An `@Observable` class generic by itself or by context: each property access makes a key path at run time. | `// observable-generic-allow:` | 3 |
+  | `per-call-formatter` | A formatter, or a regex from a fixed pattern, made in a function body or a computed property. A `static let`, a stored property, `init` and a pattern from an argument pass. | `// per-call-formatter-allow:` | 70 |
+  | `hot-path-ffi` | A JSON coder or an FFI rules call in a `// perf-hot:` function or a list row view. | `// hot-path-ffi-allow:` | 0 |
+  | `store-scan` | A find by an indexed key (`id`, `resourceID`, `key`, `===`) over `store.workspaces`, `allWorkspaces` or `topology.workspaces`, or their screens, panes and tabs. A group's own list, a wire reply, `firstIndex` and an unkeyed field pass. | `// store-scan-allow:` | 35 (2 false) |
+  | `item-shared-read` | A read of a shared value (a settings `snapshot`, `windows.active`, `registry.value.<call>`, the session's `workspaces`) in an `ObservedItems` / `ObservedItemsFeed` item closure. | `// item-shared-read-allow:` | 1 |
+  | `nested-tracking` | An observation opener in an observation closure, or a call there to a function of the same file that arms one. | `// nested-tracking-allow:` | 0 |
+  | `main-hop-per-item` | Warning only: a `Task { @MainActor in` or `MainActor.run` directly in a `for` loop (not `for await`) or a `.forEach` closure. | `// main-hop-per-item-allow:` | 5 (2 bounded loops) |
+
+  Not lexical, so the runtime record and `scripts/cmux-next/scale-interaction-bench.py` guard them: a write of an
+  unchanged value to a plain observed property, a mutating call on an observed struct property, a shared read in a
+  helper that a per-item closure calls, a tracking that a function of another file arms, and a hop per entry from a
+  per-entry tracking's `onChange:`.
 - **Runtime (Debug, bench builds and NIGHTLY):** G3's per-owner record; a task over 8 ms writes one `stall` record with
   its owner and stack (the watchdog does this today for scheduled tasks at its threshold: 50 ms by default, 8 ms in
   the benches; this design makes 8 ms the threshold in Debug, bench builds and NIGHTLY, which step 0 owns with G3; G1

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextPages
 
 /// App-wide state pushes to one agent pane's page (the New Tab cards' device chats, Now Playing):
 /// each is the whole latest value, so only the newest matters. A change waits for the next turn,
@@ -43,8 +44,10 @@ import AppKit
     /// Names of the pushes owed (tests).
     var owedNames: [String] { owed.map(\.name) }
 
+    /// A watch waits for the pane to show, but a pane can come into sight with no event its probe hears (a move inside
+    /// its window): a push that finds it seen flushes as when nothing is watched, so it never waits on that event.
     private func schedule(_ view: AgentPaneView) {
-        guard !scheduled, probe == nil else { return }
+        guard !scheduled, probe == nil || !isHidden(view) else { return }
         scheduled = true
         nextTurn { [weak self, weak view] in
             guard let self else { return }
@@ -66,6 +69,13 @@ import AppKit
         for push in sends { push.send(view) }
     }
 
+    /// `view` may have come into sight with no event the probe hears (``AgentPaneView/sightMayHaveChanged()``): what
+    /// waits for it goes now when someone sees it. Nothing to do while nothing waits.
+    func sightMayHaveChanged(_ view: AgentPaneView) {
+        guard probe != nil else { return }
+        flush(view)
+    }
+
     private func stopWatching() {
         probe?.removeFromSuperview()
         probe = nil
@@ -85,6 +95,16 @@ import AppKit
 }
 
 extension AgentPaneView {
+    /// The pane may have come into sight with no event its probes hear: it moved inside its window (a pane took it back
+    /// from the drawn keep or its parked set, a spare was adopted, a tab came from another pane), or it is no longer
+    /// drawn away. The transport's held frames, the pushes the pane owes and the ones its page holds go now when someone
+    /// sees it. Each check is one walk up the pane's ancestors.
+    func sightMayHaveChanged() {
+        transportPacer?.visibilityChanged()
+        shownPushes.sightMayHaveChanged(self)
+        page?.sightMayHaveChanged()
+    }
+
     /// Runs `work` once while someone can see this pane: on a later turn when it shows now, else
     /// when it shows. Work of the same `name` still owed is replaced, so only the newest runs. For
     /// work whose result only a person at this chat uses (the diff warm of a turn's end): as Chrome

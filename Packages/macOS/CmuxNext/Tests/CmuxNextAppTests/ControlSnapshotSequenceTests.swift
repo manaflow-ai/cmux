@@ -10,8 +10,8 @@ import Testing
 /// - a daemon batch that changes nothing the topology shows (a busy terminal's activity, a status tick in another
 ///   workspace) moves the published sequence, so a CLI read waiting on its write barrier still wakes, but maps no
 ///   topology: each such batch rebuilt it (10 printing terminals in STRESS; perf-lead.md issue 5);
-/// - a model change publishes on the next frame with one frame asked for: it waited for 100 ms after the last
-///   publish (`modelChangeInterval`), asking for a frame on every display frame until then.
+/// - a model change with no reader builds nothing and asks for no frame (it built the snapshot on the next frame); the
+///   next read builds it once and shows the change.
 @MainActor @Suite(.serialized)
 struct ControlSnapshotSequenceTests {
     @MainActor final class Executor: ControlActionExecutor {
@@ -61,6 +61,7 @@ struct ControlSnapshotSequenceTests {
         publisher.start()
         let rig = Rig(services: services, router: router, frames: frames, publisher: publisher)
         await Self.settle(rig)
+        _ = await router.snapshots.fresh() // a change the first build's reads made is built: the rig starts fresh
         return rig
     }
 
@@ -86,18 +87,17 @@ struct ControlSnapshotSequenceTests {
         #expect(rig.publisher.sequencePublishes > 0)
     }
 
-    @Test func aModelChangePublishesOnTheNextFrame() async {
+    @Test func aModelChangeBuildsNothingUntilAReadAndTheReadShowsIt() async {
         let rig = await Self.rig()
         defer { rig.publisher.stop() }
-        func title() -> String? { rig.router.snapshots.current.topology.workspaces.first?.panes.first?.tabs.first?.title }
-        let asked = rig.frames.asked
+        let (asked, builds) = (rig.frames.asked, rig.publisher.builds)
         rig.store.apply(.titleChanged(surface: 1, title: "changed"))
-        for _ in 0..<8 { await Task.yield() } // the observation hop that asks for the frame
-        #expect(rig.frames.asked - asked == 1, "\(rig.frames.asked - asked) frames asked for one change (want 1)")
-        rig.frames.fire() // the next display frame
-        #expect(title() == "changed", "the change was not published on the next frame")
-        for _ in 0..<8 { await Task.yield() }
-        #expect(rig.frames.isEmpty, "the publisher asked for another frame after publishing (a re-arm)")
-        #expect(rig.frames.asked - asked == 1)
+        await Self.settle(rig)
+        #expect(rig.frames.asked == asked, "\(rig.frames.asked - asked) frames asked for a change with no reader (want 0)")
+        #expect(rig.publisher.builds == builds, "\(rig.publisher.builds - builds) builds for a change with no reader (want 0)")
+        #expect(rig.router.snapshots.isStale, "the change did not mark the snapshot stale")
+        let read = await rig.router.snapshots.fresh()
+        #expect(read.topology.workspaces.first?.panes.first?.tabs.first?.title == "changed", "the read after the change shows the old title")
+        #expect(rig.publisher.builds == builds + 1, "\(rig.publisher.builds - builds) builds for one read (want 1)")
     }
 }
