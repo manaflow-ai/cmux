@@ -161,8 +161,8 @@ class NotesTests(FakeAscCase):
                 self.assertIn(label, strings, f"the notes quote {label!r}, which the app does not show")
 
     def test_template_walks_sign_in_chief_and_account_deletion(self):
-        for label in ('"Continue with email"', '"Check your email"', '"Chief Is Off"', '"Turn On"', '"Delete Account"',
-                      '"Delete your cmux account?"', "Settings", '"Account"', '"Not now"'):
+        for label in ('"Continue with email"', '"Check your email"', '"Agree and Send"', '"Delete Account"',
+                      '"Delete your cmux account?"', '"Settings"', '"Not now"'):
             self.assertIn(label, self.TEMPLATE)
 
     def test_template_promises_no_purchase_while_billing_is_off(self):
@@ -249,10 +249,12 @@ class NotesTests(FakeAscCase):
         block = self.TEMPLATE[start:self.TEMPLATE.index("## REVIEW DEMO STEPS: END")]
         for text in ("simulated Mac", "not a real computer", "Workspaces", "website", "terminal", "git status", "Tabs"):
             self.assertIn(text, block)
-        # Chief is still described, outside the required path, with its Turn On step.
+        # Chief is still described, outside the required path: the demo Mac's Chief, and the AI
+        # consent and report controls other accounts see (5.1.2(i), 1.2). Cloud is not in v1.
         rest = self.TEMPLATE[self.TEMPLATE.index("## REVIEW DEMO STEPS: END"):]
-        for text in ("Main · Cloud", '"Chief Is Off"', '"Turn On"'):
+        for text in ("MacBook Pro's Chief", '"Chief Uses AI"', '"Agree and Send"', '"Report a Response…"'):
             self.assertIn(text, rest)
+        self.assertNotIn("Cloud", pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE))
         self.assertNotIn("Chief named", block)
         self.assertNotIn("replaces the earlier", self.TEMPLATE)
 
