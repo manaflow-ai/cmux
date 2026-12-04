@@ -217,7 +217,8 @@ extension PaneCommitMotionTests {
         switch acts {
         case "close, then close": return (screen(["a", "b", "c", "d"]), screen(["a", "c", "d"]), screen(["a", "d"]), ["b", "c"])
         case "split, then close": return (screen(["a", "c"]), screen(["a", "b", "c"]), screen(["a", "c"]), ["b"])
-        default: return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), ["b"])
+        // A split's pass hides the panes that a close before took out (`PaneZoomDim.hidesDeparted`): none stays under.
+        default: return (screen(["a", "b", "c"]), screen(["a", "c"]), screen(["a", "d", "c"]), [])
         }
     }
 
@@ -233,7 +234,7 @@ extension PaneCommitMotionTests {
         defer { harness.window.closeAfterTest() }
         Self.show(first, in: harness, frames: 2)
         try #require(Self.inFlight(screen), "SETUP: the first act shows in one frame")
-        let gone = leaving.compactMap { harness.root.context.hosts[$0] ?? Self.hosts(of: screen)[$0] }
+        let gone = leaving.compactMap { Self.hosts(of: screen)[$0] ?? harness.root.context.hosts[$0] }
         Self.show(second, in: harness)
         try #require(Self.inFlight(screen), "SETUP: the second act ends the motion")
         let shown = Self.hosts(of: screen).values
