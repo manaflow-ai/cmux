@@ -205,6 +205,13 @@ jobs:
           python3 tests/test_check_mcp_config_urls.py
           python3 scripts/ci/check_mcp_config_urls.py
 
+      # Lawrence, 2026-12-03: "no LLM ever gets called (including evals etc) in CI/CD at ALL ... and it stays
+      # true in the future". No workflow, composite action or CI script runs an agent CLI, an LLM action, a model
+      # key or a model host; an agent test talks to a local fake model server.
+      - name: Refuse language-model calls in CI/CD
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 -I scripts/ci/check_no_llm_in_ci.py
+
       - name: Validate the repository variable check
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_check_repo_variables.py
