@@ -76,14 +76,14 @@ public final class LiveFeedFixture {
                 let rows = allSessions
                 let end = limit.map { min(rows.count, start + $0) } ?? rows.count
                 let slice = start < end ? Array(rows[start..<end]) : []
-                return ["sessions": slice, "nextCursor": end < rows.count ? "c\(end)" as Any : NSNull()]
+                let next: Any = end < rows.count ? "c\(end)" : NSNull()
+                return ["sessions": slice, "nextCursor": next] as [String: Any]
             }
             switch method {
             case "initialize":
                 guard fillerCount > 0 else { return [reply(["protocolVersion": 1])] }
-                return [reply(["protocolVersion": 1, "_meta": ["acpmux": ["capabilities": [
-                    "session-list-pending-v1", "session-list-ids-v1",
-                ]]]])]
+                let capabilities: [String: Any] = ["capabilities": ["session-list-pending-v1", "session-list-ids-v1"]]
+                return [reply(["protocolVersion": 1, "_meta": ["acpmux": capabilities]] as [String: Any])]
             case "_acpmux/watch": return [reply(page(0, params["limit"] as? Int))]
             case "_acpmux/sessions" where params["pendingOnly"] as? Bool == true:
                 return [reply(["sessions": allSessions.filter { ($0["pendingPermissions"] as? Int ?? 0) > 0 }])]
@@ -91,7 +91,7 @@ public final class LiveFeedFixture {
                 let ids = Set(params["ids"] as? [String] ?? [])
                 let found = allSessions.filter { ids.contains($0["sessionId"] as? String ?? "") }
                 let named = Set(found.compactMap { $0["sessionId"] as? String })
-                return [reply(["sessions": found, "missing": ids.subtracting(named).sorted()])]
+                return [reply(["sessions": found, "missing": ids.subtracting(named).sorted()] as [String: Any])]
             case "_acpmux/sessions":
                 let start = (params["cursor"] as? String).flatMap { Int($0.dropFirst()) } ?? 0
                 return [reply(page(start, params["limit"] as? Int))]
@@ -113,7 +113,7 @@ public final class LiveFeedFixture {
     /// fillers' times count from launch, so every read of the list agrees.
     nonisolated static var allSessions: [[String: Any]] {
         let now = launched
-        let fillers: [[String: Any]] = (0..<fillerCount).map { i in
+        let fillers: [[String: Any]] = (0..<fillerCount).map { i -> [String: Any] in
             let waits = fillerWaits(i)
             let ended = now - Double(3600 + i * 60) * 1000
             return ["sessionId": "s-fill-\(i)", "name": "chat-\(i)", "harness": i % 2 == 0 ? "claude" : "codex",
