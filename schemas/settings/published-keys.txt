@@ -619,6 +619,7 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.autoCloud
 labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
