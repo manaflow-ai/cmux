@@ -17,14 +17,8 @@ if [ "${1:-}" != --pr ]; then
 fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
-CHECK_CONCURRENCY_ONLY=crash-class scripts/cmux-next/check-concurrency.sh "$ROOT/Packages/macOS/CmuxNext" 2>&1 | tee "$log"
-status=${PIPESTATUS[0]}
-[ "$status" -eq 0 ] && exit 0
-# Killed (SIGKILL or SIGTERM, a lane VM's memory cap): no verdict, so no "failed without a finding" red either.
-if [ "$status" -eq 137 ] || [ "$status" -eq 143 ]; then
-  echo "crash-class rules (concurrency): check-concurrency.sh was killed (exit $status): an infra error, not a finding" >&2
-  exit "$status"
-fi
+CHECK_CONCURRENCY_ONLY=crash-class scripts/cmux-next/check-concurrency.sh "$ROOT/Packages/macOS/CmuxNext" 2>&1 | tee "$log" \
+  && exit 0
 python3 scripts/ci/pr_owned_findings.py \
   --finding '^concurrency: (?P<path>[^:]+):\d+: ' \
   --context 'generic context: (?P<path>[^\s:;)]+):\d+' \

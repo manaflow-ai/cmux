@@ -14,12 +14,6 @@
  *   bun prod-promote.ts recheck --candidate SHA
  *       Right before the deploy: hold released, spacing, and production's changes are in SHA
  *       (strict ancestry or patch-equivalent cherry-picks; a re-run never downgrades). Exit 0 = deploy; 3 = hold.
- *   bun prod-promote.ts do-tags --base REF [--config FILE] [--approvals FILE]
- *       G3 before merge (hq#44000, hosted#1677): the Durable Object migration tags the tree's wrangler.jsonc
- *       adds over REF's, each with its production-approvals.json `do_tags` entry (lawrence: true for a rename,
- *       delete or transfer), and no tag REF has changed or dropped. Same check as the promote's G3 (doMigrationGate),
- *       run on the pull request (backend.yml `test`) so a missing approval is red there, not a production hold after
- *       the merge. Exit 0 = pass, 1 = refused (each tag printed), 2 = error.
  *   bun prod-promote.ts serving
  *       Prints the full source commit of the code production serves (from its version tag).
  *   bun prod-promote.ts rollback [--execute] [--force] [--wrangler BIN]
@@ -664,21 +658,6 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     const i = rest.indexOf(name)
     return i >= 0 ? rest[i + 1] : undefined
   }
-  if (cmd === "do-tags") {
-    const base = opt("--base")
-    if (!base) {
-      console.error("prod-promote do-tags: --base REF is required")
-      return 2
-    }
-    const approvals = JSON.parse(readFileSync(opt("--approvals") ?? APPROVALS_ON_DISK, "utf8")) as Approvals
-    const g3 = doMigrationGate(productionEnv(fileAt(base, WRANGLER)), productionEnv(readFileSync(opt("--config") ?? WRANGLER, "utf8")), approvals)
-    if (g3.refused.length) {
-      for (const r of g3.refused) console.error(`::error file=${WRANGLER},title=Durable Object migration without a production approval (G3)::${r}. Add its do_tags entry (reviewer, and lawrence: true for a rename, delete or transfer) to ${APPROVALS} in this pull request; the production promote holds on it otherwise.`)
-      return 1
-    }
-    console.log(`prod-promote do-tags: ok; new DO tags over ${base}: ${g3.added.join(", ") || "none"}`)
-    return 0
-  }
   if (cmd === "config") {
     const env = productionEnv(readFileSync(opt("--config") ?? WRANGLER, "utf8"))
     const missing = missingSecrets(env, loadApprovals(), await secretNames(PRODUCTION))
@@ -833,7 +812,7 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     }
     return stale ? 1 : state === "unknown" ? 4 : 0
   }
-  console.error("usage: prod-promote.ts config|do-tags|gates|recheck|serving|rollback|stale (see the header)")
+  console.error("usage: prod-promote.ts config|gates|recheck|serving|rollback|stale (see the header)")
   return 2
 }
 

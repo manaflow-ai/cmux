@@ -312,9 +312,7 @@ extension AgentPaneView {
     /// The page shows and the loading state goes (``AgentPaneLoadingView/leave(over:fades:)``).
     func endLoadingState() {
         endOpenTiming()
-        // The ground paints again with the page, unless a picture of the chat still stands in below
-        // (``standOverPicture()``): it comes back when that picture goes (``pictureBelowWent()``).
-        if !ground.standsOverPicture { ground.isHidden = false }
+        ground.isHidden = false // a picture that stood in below (``standOverPicture()``) ends with the page's paint
         #if DEBUG || CMUX_BENCH_HOOKS
         // The handshake's painted answer ends the loading state in the same turn.
         ChatOpenTrace.shared.mark(.panePainted, view: self)
@@ -329,8 +327,6 @@ extension AgentPaneView {
         // render (rAF, then a task), so its frame is in by that turn. Keep the ordinary fade for
         // the watchdog, which has no drawn-frame report.
         let replacesSavedFrame = loadingView.isHidden && model.pageReportedPaint
-        // Over a picture of the chat, the picture comes up over the page first (``whenPageShowsOverPicture(_:)``).
-        if ground.standsOverPicture { ground.pageShowsNow() }
         loadingView.leave(over: pageContent,
                           fades: !replacesSavedFrame && Self.pageFades(hasNewTab: model.newTab != nil, isVisible: isOpaqueUpToItsWindow,
                                                                        fromKeptTail: model.paintedFromKeptTail,

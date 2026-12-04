@@ -23,6 +23,7 @@ const BARE_SPINNER_OK: Record<string, string> = {
   "conversation/BackgroundTurnLine.tsx": "running work: a background turn",
   "conversation/CapacityWaitCard.tsx": "a long queue wait with its own card",
   "conversation/Thinking.tsx": "running work: the turn's start mark",
+  "conversation/VersionSwitcher.tsx": "running work: the shown version still streams",
   "session-info/ChildSessionRows.tsx": "running work: a child session working",
   "session-info/WorkflowTasks.tsx": "running work: a workflow task",
   "shell/ShellRow.tsx": "running work: a shell command",
@@ -45,7 +46,7 @@ function* sources(dir: string): Generator<string> {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
       if (name !== "node_modules" && name !== "generated") yield* sources(path);
-    } else if (name.endsWith(".tsx") && !/\.(?:test|gallery)\.tsx$/.test(name)) yield path;
+    } else if (/\.tsx$/.test(name) && !/\.(?:test|gallery)\.tsx$/.test(name)) yield path;
   }
 }
 

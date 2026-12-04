@@ -8,7 +8,6 @@ use super::agent_session_attach_tests::{
 };
 use super::*;
 use crate::server::AgentStartHost;
-use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "sk-ant-api03-owner-key";
@@ -359,103 +358,6 @@ fn the_owners_prewarm_hints_the_starts_own_agent_and_binds_nothing() {
     assert_eq!(new[0]["params"]["cwd"], hint["cwd"]);
     assert_eq!(meta["harness"], hint["harness"]);
     assert_eq!(meta.get("workspaceId"), hint.get("workspaceId"));
-}
-
-/// A Cloud start's copied folder: the prewarm records its trust as `agent-session-trust` would
-/// (`acp.trust.set`, before the trust check and the hint) and says so, over one call; a start
-/// and a no-folder prewarm refuse it (`agent-session-prewarm-trust-v1`).
-#[test]
-fn a_prewarm_records_the_copied_folders_trust_before_it_warms() {
-    let mut chat = connect("prewarm-trust", AgentStartHost::OwnerCloud, false);
-    let frame = json!({"cmd":"agent-session-prewarm","surface":chat.surface,"cwd":chat.cwd,
-        "harness":"claude","vm_kind":"owner","trust_copied":true});
-    let warmed = chat.client.request(frame);
-    assert_eq!(warmed["ok"], json!(true), "{warmed}");
-    assert_eq!(warmed["data"], json!({"accepted": true, "trusted": true}), "{warmed}");
-    let mut methods = Vec::new();
-    while let Ok(frame) = chat.fake.frames.recv_timeout(Duration::from_millis(300)) {
-        if let Some(method) = frame["method"].as_str() {
-            if method == "acp.trust.set" {
-                assert_eq!(frame["params"], json!({"cwd": chat.cwd, "level": "trusted"}));
-            }
-            methods.push(method.to_owned());
-        }
-    }
-    let at = |name: &str| methods.iter().position(|m| m == name);
-    let (set, get, hint) = (at("acp.trust.set"), at("acp.trust.get"), at("_acpmux/prewarm"));
-    assert!(
-        set.is_some() && set < get && get < hint,
-        "trust, then its check, then the hint: {methods:?}"
-    );
-
-    // Without it, a prewarm records no trust and answers as before.
-    let plain = chat.prewarm(Value::Null, json!("owner"));
-    assert_eq!(plain["data"], json!({"accepted": true}), "{plain}");
-    assert!(chat.sent("acp.trust.set").is_empty());
-
-    // Endpoint or unbound-token credentials skip warming, yet `trust_copied` still records the
-    // copied folder's trust so the caller saves the separate trust RPC.
-    let unbound = json!({"cmd":"agent-session-prewarm","surface":chat.surface,"cwd":chat.cwd,
-        "harness":"claude","vm_kind":"owner","trust_copied":true,
-        "credentials":{"env":{"ANTHROPIC_API_KEY":TOKEN}}});
-    let unbound_res = chat.client.request(unbound);
-    assert_eq!(unbound_res["ok"], json!(true), "{unbound_res}");
-    assert_eq!(unbound_res["data"], json!({"accepted": false, "trusted": true}), "{unbound_res}");
-    assert_eq!(chat.sent("acp.trust.set").len(), 1);
-    assert!(chat.sent("_acpmux/prewarm").is_empty());
-
-    // Never on a start, nor for a chat's own folder.
-    let start = json!({"cmd":"agent-session-start","surface":chat.surface,"cwd":chat.cwd,
-        "harness":"claude","vm_kind":"owner","trust_copied":true});
-    assert_code(&chat.client.request(start), "agent_session.bad_request");
-    let no_folder = json!({"cmd":"agent-session-prewarm","surface":chat.surface,
-        "harness":"claude","vm_kind":"owner","trust_copied":true});
-    assert_code(&chat.client.request(no_folder), "agent_session.bad_request");
-    assert!(chat.sent("acp.trust.set").is_empty());
-}
-
-/// An early prewarm names `workspace_key` instead of `surface` for an explicit folder so the agent
-/// can trust and start booting while the app creates the workspace and tab (`agent-session-prewarm-early-v1`).
-#[test]
-fn an_early_prewarm_warms_by_workspace_key_without_a_surface() {
-    let mut chat = connect("prewarm-early", AgentStartHost::OwnerCloud, false);
-    let workspace_key = "11111111-2222-3333-4444-555555555555";
-    let early = json!({"cmd":"agent-session-prewarm","workspace_key":workspace_key,
-        "cwd":chat.cwd,"harness":"claude","vm_kind":"owner","trust_copied":true});
-    let warmed = chat.client.request(early);
-    assert_eq!(warmed["ok"], json!(true), "{warmed}");
-    assert_eq!(warmed["data"], json!({"accepted": true, "trusted": true}), "{warmed}");
-    let mut methods = Vec::new();
-    while let Ok(frame) = chat.fake.frames.recv_timeout(Duration::from_millis(300)) {
-        if let Some(method) = frame["method"].as_str() {
-            if method == "acp.trust.set" {
-                assert_eq!(frame["params"], json!({"cwd": chat.cwd, "level": "trusted"}));
-            }
-            if method == "_acpmux/prewarm" {
-                assert_eq!(frame["params"]["workspaceId"], json!(workspace_key));
-                assert_eq!(frame["params"]["cwd"], json!(chat.cwd));
-            }
-            methods.push(method.to_owned());
-        }
-    }
-    let at = |name: &str| methods.iter().position(|m| m == name);
-    assert_eq!(methods.iter().filter(|m| m.as_str() == "acp.trust.set").count(), 1);
-    assert_eq!(methods.iter().filter(|m| m.as_str() == "_acpmux/prewarm").count(), 1);
-    assert!(at("acp.trust.set") < at("_acpmux/prewarm"), "{methods:?}");
-
-    // Rejects non-canonical workspace_key, missing cwd, missing both, or both supplied together.
-    let non_canonical = json!({"cmd":"agent-session-prewarm","workspace_key":"chat-early-1",
-        "cwd":chat.cwd,"harness":"claude","vm_kind":"owner"});
-    assert_code(&chat.client.request(non_canonical), "agent_session.bad_request");
-    let no_cwd = json!({"cmd":"agent-session-prewarm","workspace_key":workspace_key,
-        "harness":"claude","vm_kind":"owner"});
-    assert_code(&chat.client.request(no_cwd), "agent_session.bad_request");
-    let neither = json!({"cmd":"agent-session-prewarm","cwd":chat.cwd,
-        "harness":"claude","vm_kind":"owner"});
-    assert_code(&chat.client.request(neither), "agent_session.bad_request");
-    let both = json!({"cmd":"agent-session-prewarm","surface":chat.surface,
-        "workspace_key":workspace_key,"cwd":chat.cwd,"harness":"claude","vm_kind":"owner"});
-    assert_code(&chat.client.request(both), "agent_session.bad_request");
 }
 
 #[test]

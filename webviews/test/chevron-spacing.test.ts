@@ -15,6 +15,7 @@ await requireBrowserLane("chevron-spacing.test.ts", async () => {
   const PAGERS = [
     { entry: "agent-pane.hat-questions", variant: "three", pager: ".acpmux-hat-questions__pager" },
     { entry: "agent-pane.question-card", variant: "pending-paging-uneven", pager: ".acpmux-question-navigation" },
+    { entry: "agent-pane.fork-switcher", variant: "b-pill", pager: '.cv-user__versions[data-version-slot="footer"]' },
   ] as const;
   setDefaultTimeout(240_000);
   try {

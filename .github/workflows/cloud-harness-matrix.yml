@@ -118,8 +118,6 @@ jobs:
           bun scripts/cmux-next/cloud-chat-matrix.ts --backend staging --cells "$CELLS" --out "$out"
           code=$?
           cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "(no matrix written)" >> "$GITHUB_STEP_SUMMARY"
-          # Exit 4: staging turned every cell that ran away at create (provider 503, create_overdue): not verified, not a product red.
-          if [ "$code" = 4 ]; then echo "**Not verified:** staging turned every cell away before it had a machine; see the STAGING rows." >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$code"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

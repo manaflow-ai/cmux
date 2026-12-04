@@ -42,13 +42,6 @@ use super::client::{CloudClient, Http};
 use crate::carrier_entry::{CARRIER_FILE, CarrierRoute, parse_file, with_keyset};
 use crate::config::Paths;
 
-/// The kid of a `{"carrier_keyset": {"kid": ...}}` line (checked): the
-/// session host's verifier saw a grant signed by a kid it does not hold.
-pub(super) fn ask_of_line(line: &str) -> Option<Result<String, String>> {
-    let msg: Value = serde_json::from_str(line).ok()?;
-    msg.get(REQUEST_KEY).map(check_ask)
-}
-
 /// The agent socket line's key.
 pub const REQUEST_KEY: &str = "carrier_keyset";
 

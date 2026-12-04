@@ -319,51 +319,6 @@ pub enum PeerCmd {
         #[arg(long)]
         allow_downgrade: bool,
     },
-    /// Empty a machine of its chats without losing anything, before it is
-    /// serviced, retired or replaced. It first holds the machine (this
-    /// daemon places no new work there), then moves every chat that can
-    /// leave with its history, folder, queue, draft and uncommitted
-    /// changes, starts its waits again where it lands, waits (with a bound)
-    /// for what ends by itself, and says of every chat that stays what
-    /// holds it. Nothing is ever ended unnamed. Run again, it resumes.
-    /// --dry-run prints the plan and changes nothing. It ends with a
-    /// report: what moved and how long each chat could not take a prompt,
-    /// what stays, and what is still only on the machine.
-    Drain {
-        /// The machine to empty: this one, or a machine of this daemon.
-        name: String,
-        /// Where its chats go: `auto` (each to a machine with room) or one machine.
-        #[arg(long, value_name = "MACHINE", default_value = "auto")]
-        to: String,
-        /// Say what would happen and change nothing.
-        #[arg(long)]
-        dry_run: bool,
-        /// Empty it within this long (30m, 2h): a running turn then moves
-        /// between two of its tool calls instead of being waited for.
-        #[arg(long, value_name = "DURATION")]
-        deadline: Option<String>,
-        /// Let a task with a recorded command be stopped and started again
-        /// where its chat lands, once a build carries that.
-        #[arg(long)]
-        restart_tasks: bool,
-        /// Let what cannot be carried end with the move. Each such thing is
-        /// named in the plan first.
-        #[arg(long)]
-        allow_loss: bool,
-        /// The longest to wait for a thing that ends by itself (default 10m).
-        #[arg(long, value_name = "DURATION")]
-        wait: Option<String>,
-        /// Once empty, keep watching and move what arrives, until `machine
-        /// undrain` ends the hold.
-        #[arg(long, conflicts_with = "dry_run")]
-        sweep: bool,
-    },
-    /// End a drain's hold on a machine: work is placed there again. The
-    /// chats the drain moved stay where they are.
-    Undrain {
-        /// The machine that was being emptied.
-        name: String,
-    },
     /// Hold a machine (a machine name or its ssh host) off `machine update`: the
     /// update, `--all` and the app's own update queue leave it alone (`held`)
     /// and never reach it, so its daemon is never restarted. For a machine

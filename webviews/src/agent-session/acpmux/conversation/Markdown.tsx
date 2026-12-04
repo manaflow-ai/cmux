@@ -376,17 +376,6 @@ function closedInline(prefix: string): boolean {
   );
 }
 
-/// A fresh span's delay, fixed when the span first draws. A running animation whose delay changes
-/// jumps ahead by the change, and `now` moves on every token: rewriting it each render played each
-/// fade up to twice as fast, and dirtied every fading span's inline style once a token (StyleRecalc
-/// "Inline CSS style declaration was mutated" 2.8 a token in transcript-replay INVALIDATIONS=1).
-const freshDelays = new WeakMap<Reveal, { animationDelay: string }>();
-function freshDelay(step: Reveal, now: number): { animationDelay: string } {
-  let style = freshDelays.get(step);
-  if (!style) freshDelays.set(step, (style = { animationDelay: `${-(now - step.born)}ms` }));
-  return style;
-}
-
 /// `text` with its newest characters in spans that fade in (`.cv-fresh`). Each span keeps its key
 /// and a negative animation delay, so a re-render never restarts its fade. Only plain trailing
 /// text fades by step: when the newest text has Markdown syntax or a line break in it, the plain
@@ -413,7 +402,7 @@ function renderFresh(text: string, tail: FreshTail, opts: InlineOptions): ReactN
     const step = tail.steps[index]!;
     const start = Math.max(0, end - step.count);
     spans.unshift(
-      <span key={`f${step.id}`} className="cv-fresh" style={freshDelay(step, tail.now)}>
+      <span key={`f${step.id}`} className="cv-fresh" style={{ animationDelay: `${-(tail.now - step.born)}ms` }}>
         {fresh.slice(start, end)}
       </span>,
     );

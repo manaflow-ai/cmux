@@ -44,21 +44,7 @@ def act(sock: str, action: str, target: str | None = None, args: dict | None = N
         params["args"] = args
     t0 = time.monotonic()
     reply = lkr.rpc(sock, "action.run", params, timeout=timeout)
-    return answer(reply), round(time.monotonic() - t0, 2)
-
-
-def answer(reply) -> dict:
-    """The handler's fields of an action.run reply. The app puts them under `result` (ControlRouter+ActionRun.swift),
-    next to the run's own fields; the walk's first fleet run (cmux run 46599568375) read the top level and saw no list."""
-    if not isinstance(reply, dict):
-        return {"error": f"action.run answered {type(reply).__name__}: {str(reply)[:200]}"}
-    out = dict(reply)
-    inner = out.pop("result", None)
-    if isinstance(inner, dict):
-        if isinstance(inner.get("result"), dict):  # a JSON-RPC envelope around the run's reply
-            inner = answer(inner)
-        out.update(inner)
-    return out
+    return reply, round(time.monotonic() - t0, 2)
 
 
 def machines(sock: str) -> dict:
@@ -130,7 +116,7 @@ def run(a) -> int:
                f"loaded={listed.get('loaded')} signed_in={(listed.get('account') or {}).get('signed_in')} count={listed.get('count')}",
                machines=before)
         if not listed.get("loaded"):
-            raise cmr.ProductFailure(f"the machine list never loaded: {brief(listed)}")
+            raise cmr.ProductFailure("the machine list never loaded")
 
         name = f"p4walk-{pas}-{int(time.time()) % 100000}"
         reply, secs = act(sock, "newCloudMachine", None, {"name": name, "size": "small"}, timeout=180)

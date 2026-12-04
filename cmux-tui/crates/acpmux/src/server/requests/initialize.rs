@@ -57,7 +57,6 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_FILE_PUT_FINISH,
     method::MUX_FILE_PUT_STATUS,
     method::MUX_FLEET_HOLD,
-    method::MUX_FORK_MERGE,
     method::MUX_GITHUB_ACTION,
     method::MUX_GITHUB_APP_LEASE,
     method::MUX_GITHUB_REST,

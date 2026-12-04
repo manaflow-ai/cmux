@@ -15,7 +15,7 @@
   { "key": "cmd+shift+a", "command": "workspace.toggleArchive" },
   { "key": "cmd+alt+p", "command": "palette.toggleWorkspacePin" },
   { "key": "cmd+shift+u", "command": "palette.markWorkspaceUnread" },
-  { "key": "cmd+alt+a", "command": "agent.jumpToNextNeedingInput" },
+  { "key": "cmd+alt+a", "command": "jumpToUnread" },
   { "key": "cmd+alt+l", "command": "palette.copyWorkspaceLink" },
   { "key": "cmd+shift+c", "command": "workspace.copyPath" },
   { "key": "cmd+shift+t", "command": "reopenClosedWorkspace" },

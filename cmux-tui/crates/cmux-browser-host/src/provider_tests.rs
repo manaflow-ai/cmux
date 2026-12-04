@@ -5,7 +5,6 @@ use serde_json::json;
 fn hello() -> Frame {
     Frame::Hello {
         version: PROVIDER_VERSION,
-        version_min: None,
         provider_id: "app".into(),
         install_id: "inst_1".into(),
         secret: ProviderSecret::new("s3cret-value"),
@@ -20,7 +19,6 @@ fn hello() -> Frame {
             visible: false,
             input_scale: 1.0,
             touch: false,
-            incognito: false,
         }],
     }
 }

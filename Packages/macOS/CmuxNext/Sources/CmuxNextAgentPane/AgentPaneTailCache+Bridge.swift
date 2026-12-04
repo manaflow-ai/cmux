@@ -54,7 +54,6 @@ extension AgentPaneTailCache {
         // even if a new sign-in already resumed reads while the socket was answering.
         guard shared.generation == generation else { return .value(.null) }
         if shared.tail(for: session) == nil, let data, let value = try? JSONValue.parse(data) {
-            if value["savedCopy"] != nil { shared.rememberIfNewer(value, for: session) }
             return .value(value)
         }
         return answer(to: method, params: params)

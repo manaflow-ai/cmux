@@ -69,7 +69,6 @@
     "closed.reopen",
     "cloud.artifacts.read",
     "cloud.machine.chat_access",
-    "cloud.machine.chat_secrets",
     "cloud.machine.chief_resize",
     "cloud.machine.chief_start",
     "cloud.machine.fork",

@@ -166,37 +166,3 @@ fn nothing_to_carry_on_this_mac_reads_as_no_login() {
     let line = run(Setting::On, false, None, (Local::NoGh, None, None)).err().unwrap();
     assert_eq!((&line["ok"], &line["error_code"]), (&json!(false), &json!("no_gh_login")));
 }
-
-#[test]
-fn a_teammates_machine_by_the_grant_forgets_instead_of_carrying() {
-    use super::super::contract::Vmk;
-    // The app said nothing (`shared` false); the grant says `team`.
-    let planned = run(Setting::On, false, None, valid("octocat", "f1")).ok().unwrap();
-    assert_eq!(planned.step.action, Action::Carry);
-    let after = for_role(planned, Some(Vmk::Team));
-    assert_eq!((after.step.action, after.step.state), (Action::Forget, State::SharedMachine));
-    assert!(after.token.is_none(), "the token is never sealed to a teammate's machine");
-    assert!(after.login.is_none() && after.carried.is_none());
-    // Forgotten on yes: the record goes, and the app reads `forgotten` with the state.
-    let dir = tempfile::tempdir().unwrap();
-    store_record(dir.path(), MACHINE, Some(&record("octocat", "f1"))).unwrap();
-    let line = finish(Some(dir.path()), MACHINE, &after.step, after.carried, json!({"ok": true}));
-    assert_eq!(load_record(Some(dir.path()), MACHINE), None);
-    assert_eq!((&line["carry"], &line["state"]), (&json!("forgotten"), &json!("shared_machine")));
-    assert_eq!(line["next_step"], "Team machines use the GitHub App");
-}
-
-#[test]
-fn the_owner_or_no_claim_keeps_the_planned_step() {
-    use super::super::contract::Vmk;
-    for vmk in [Some(Vmk::Owner), None] {
-        let planned = run(Setting::On, false, None, valid("octocat", "f1")).ok().unwrap();
-        let after = for_role(planned, vmk);
-        assert_eq!((after.step.action, after.step.state), (Action::Carry, State::Syncing));
-        assert_eq!(after.token.as_deref().map(String::as_str), Some(TOKEN));
-    }
-    // A forget stays a forget (setting off), whatever the role.
-    let off = run(Setting::Off, false, Some(record("octocat", "f1")), valid("octocat", "f1"));
-    let after = for_role(off.ok().unwrap(), Some(Vmk::Team));
-    assert_eq!(after.step.action, Action::Forget);
-}

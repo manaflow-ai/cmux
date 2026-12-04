@@ -128,32 +128,9 @@ pub struct CreateParams {
 }
 
 pub const CREATE_OP: &str = "cloud.machine.create";
-/// Server-owned placement (cmux-platform ChatPlacement.ts): create's params, and the server picks
-/// the machine, so a placement change needs only a deploy.
-pub const PLACE_OP: &str = "cloud.machine.place";
 pub const BOOT_OP: &str = "cloud.environment.boot";
 
-/// The op to ask instead when `op` was refused as unknown (an older app catalog, Cloud app server or
-/// API that has no `cloud.machine.place`): `cloud.machine.create` with the same args and key. Nothing
-/// ran for a refused unknown op, so the same key is safe. `None` for any other refusal.
-pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> {
-    if op != PLACE_OP {
-        return None;
-    }
-    let unknown_code = matches!(code, "apps.op.unknown" | "cmux.cloud.unknown_op");
-    let unknown_text = [
-        "has no op cloud.machine.place",
-        "unknown mutation cloud.machine.place",
-        "cloud.machine.place is not a Cloud op",
-        "cloud.machine.place has no handler",
-    ]
-    .iter()
-    .any(|text| message.contains(text));
-    (unknown_code || unknown_text).then_some(CREATE_OP)
-}
-
-/// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.place`
-/// (create's args; [`fallback_op`] names `cloud.machine.create` for a server without it).
+/// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.create`.
 pub fn create_params(input: &CreateInput) -> CreateParams {
     let machine = named(input.name.as_deref());
     let mut args = Map::new();
@@ -191,7 +168,7 @@ pub fn create_params(input: &CreateInput) -> CreateParams {
         options.insert("machine_config_base64".into(), json!(config));
     }
     CreateParams {
-        op: if input.environment.is_none() { PLACE_OP } else { BOOT_OP },
+        op: if input.environment.is_none() { CREATE_OP } else { BOOT_OP },
         args: Value::Object(args),
         options: Value::Object(options),
     }

@@ -16,7 +16,6 @@
 //! - `agent-session-host-reply {surface, call_id, result | error}`: the app's answer, accepted only
 //!   from the connection and tab the call went to.
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 pub const AGENT_SESSION_HOST_CALL_CAPABILITY: &str = "agent-session-host-call-v1";

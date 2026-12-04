@@ -1,7 +1,6 @@
 //! Workspace selector conflicts, provider-managed locking, identify capabilities, protocol key input and window titles.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn stale_workspace_selectors_report_revision_conflicts_before_lookup() {

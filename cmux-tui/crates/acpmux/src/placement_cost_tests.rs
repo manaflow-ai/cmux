@@ -24,41 +24,12 @@ fn rent_reads_the_machine_type_price_and_owned_machines_are_free() {
 }
 
 #[test]
-fn host_rows_hand_the_program_rent_and_take_its_costs_in_order() {
+fn a_host_row_cost_prices_a_lanes_two_hours() {
     let r = registry();
-    let seen = std::cell::RefCell::new(Value::Null);
-    let program = |req: &Value| {
-        *seen.borrow_mut() = req.clone();
-        Some(json!({"costs": [{"totalUsd": 1.0}, {"totalUsd": 0.0}]}))
-    };
-    let costs = host_costs_with(
-        Some(&r),
-        &[("gcp-lane-a", false), ("studio", true)],
-        Work::Agent,
-        &program,
-    );
-    assert_eq!(costs, vec![json!({"totalUsd": 1.0}), json!({"totalUsd": 0.0})]);
-    assert_eq!(
-        *seen.borrow(),
-        json!({"work": "agent", "nodes": [
-            {"name": "gcp-lane-a", "rentUsdPerHour": 0.756, "rttMs": null},
-            {"name": "studio", "rentUsdPerHour": 0.0, "rttMs": 0.0},
-        ]})
-    );
-}
-
-#[test]
-fn without_the_program_or_with_a_short_answer_every_cost_is_null() {
-    let r = registry();
-    let hosts = [("gcp-lane-a", false), ("studio", true)];
-    assert_eq!(
-        host_costs_with(Some(&r), &hosts, Work::Build, &|_| None),
-        vec![Value::Null, Value::Null]
-    );
-    let short = |_: &Value| Some(json!({"costs": [{"totalUsd": 1.0}]}));
-    assert_eq!(
-        host_costs_with(Some(&r), &hosts, Work::Build, &short),
-        vec![Value::Null, Value::Null]
-    );
-    assert!(host_costs_with(Some(&r), &[], Work::Build, &|_| None).is_empty());
+    let c = host_cost(Some(&r), "gcp-lane-a", false, Work::Agent);
+    assert!((c["rentUsd"].as_f64().unwrap() - 1.512).abs() < 1e-9, "{c}");
+    assert_eq!(c["unknown"], json!(["cold_start", "rtt"]));
+    let local = host_cost(Some(&r), "studio", true, Work::Agent);
+    assert_eq!(local["totalUsd"], json!(0.0));
+    assert_eq!(local["unknown"], json!(["cold_start"]));
 }

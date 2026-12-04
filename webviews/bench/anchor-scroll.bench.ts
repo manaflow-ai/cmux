@@ -6,7 +6,7 @@
 // Prints p50 and the spread (min..max) of RUNS runs.
 //   bun bench/anchor-scroll.bench.ts [updates] [runs]   (default 200 5)
 /// <reference types="bun" />
-import { chromium } from "./browsers";
+import { chromium } from "playwright";
 
 const [updatesArg, runsArg] = process.argv.slice(2).map(Number);
 const UPDATES = updatesArg || 200;

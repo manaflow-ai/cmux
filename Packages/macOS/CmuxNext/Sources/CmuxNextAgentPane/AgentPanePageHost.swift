@@ -31,7 +31,6 @@ enum AgentPanePageHost {
                                documentAttributes: AgentPaneTunables.pageDocument.attributes,
                                options: PageEngineOptions(fullFrameRate: renderRate != .capped,
                                                                   chromiumAgentChat: AgentPaneTunables.chromium.value),
-                               surface: chatModel?.newTab != nil ? .newTabPage : .agentPane,
                                // Granted video and audio, in byte ranges (`__media/`), and the
                                // chat's drawn copy (`__snapshot/`, AgentPageResources).
                                dynamicResources: resources ?? AgentPageMediaResource.shared,

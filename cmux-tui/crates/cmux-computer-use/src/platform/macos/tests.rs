@@ -3650,10 +3650,7 @@ fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
     let stack = vec![own, cmux, calc];
 
     // Point inside calc that is covered by cmux in front: cursor hides.
-    assert_eq!(
-        placement_for(Point { x: 300.0, y: 200.0 }, Some(20), &stack, 999),
-        Placement::Hidden
-    );
+    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, Some(20), &stack, 999), Placement::Hidden);
     // Point inside calc peeking out to the right of cmux: cursor sits right above calc.
     assert_eq!(
         placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stack, 999),
@@ -3665,13 +3662,7 @@ fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
         Placement::AboveWindow { window_id: 10, level: 0 }
     );
     // Target window not on screen (minimized, hidden, or another Space): cursor hides.
-    assert_eq!(
-        placement_for(Point { x: 300.0, y: 200.0 }, Some(99), &stack, 999),
-        Placement::Hidden
-    );
+    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, Some(99), &stack, 999), Placement::Hidden);
     // No target window (Show Cursor spotlight): floats on top.
-    assert_eq!(
-        placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999),
-        Placement::AlwaysOnTop
-    );
+    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999), Placement::AlwaysOnTop);
 }

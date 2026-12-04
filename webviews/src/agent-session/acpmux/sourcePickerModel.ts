@@ -1,12 +1,5 @@
 import { isCloudChatFolder } from "./folderlessCloud";
-import {
-  githubFolder,
-  githubFolderRepo,
-  githubFullName,
-  gitURLFolder,
-  isGitURLFolder,
-  type GitHubPickerState,
-} from "./githubRepos";
+import { githubFolder, githubFolderRepo, githubFullName, gitURLFolder, isGitURLFolder, type GitHubPickerState } from "./githubRepos";
 import { githubRepository } from "./githubRepository";
 import type { StringKey } from "./i18n";
 import { isAgentHome, projectLabel } from "./sessionList";

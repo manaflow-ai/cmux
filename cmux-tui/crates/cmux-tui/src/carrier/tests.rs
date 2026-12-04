@@ -970,30 +970,3 @@ fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
     );
     assert_eq!(with_ticket_split(line.to_owned(), None), line);
 }
-
-#[test]
-fn mux_open_role_unavailable_retries_while_role_not_taken_stays_fatal() {
-    use super::contract::mux_open_failure;
-    use cmux_remote::bridge::BridgeError;
-
-    let unavailable = mux_open_failure(
-        &BridgeError::Rejected(
-            "mux_control.role_unavailable: the session daemon did not answer the role stamp".into(),
-        ),
-        false,
-    );
-    assert!(unavailable.retryable && !unavailable.fresh_session, "{}", unavailable.detail);
-    assert_eq!(unavailable.step, Step::Handshake);
-
-    let not_taken = mux_open_failure(
-        &BridgeError::Rejected(
-            "mux_control.role_not_taken: the session daemon did not take this grant's role".into(),
-        ),
-        false,
-    );
-    assert!(!not_taken.retryable && !not_taken.fresh_session, "{}", not_taken.detail);
-    assert_eq!(not_taken.step, Step::Handshake);
-
-    let gone = mux_open_failure(&BridgeError::Rejected("closed".into()), true);
-    assert!(gone.retryable && gone.fresh_session, "{}", gone.detail);
-}

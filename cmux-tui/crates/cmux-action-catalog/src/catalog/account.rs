@@ -34,21 +34,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "accounts.createTeam",
-        group: GROUP,
-        title: t("AccountsActions", "action.accounts.createTeam", "Create Team…"),
-        description: Some("Makes a new team the signed-in person owns and makes it the active team, as Settings > Accounts > Create Team does. With --name it creates the team at once and returns team (its id) and name; without, it opens Settings > Accounts at the new team's name field. Refused signed out."),
-        keywords: &["team", "new", "add", "organization", "org", "members", "shared", "cloud"],
-        category: "cloud",
-        symbol: "person.3",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        requires: &["signedIn"],
-        arguments: &[args::NAME.optional()],
-        cli_name: "accounts create-team",
-        waits_for_result: true,
-        ..Action::DEFAULT
-    },
-    Action {
         id: "accounts.refresh",
         group: GROUP,
         title: t("AccountsActions", "action.accounts.refresh", "Refresh Accounts"),

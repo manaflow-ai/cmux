@@ -77,40 +77,19 @@ class SignInProbe(base.Probe):
         return any(needle in (n.get("name", "") + " " + str(n.get("value", ""))).casefold()
                    for w in self.windows() for n in self.nodes(w["window_id"]))
 
-    def origin(self, window):
-        """The window's cmux sign-in origin, else None. The native read-only omnibar elides the scheme until it is
-        focused (accounts-nightly-probe.py location()), so an omnibar showing a value with no https:// is clicked
-        once and read again. Another HTTPS origin raises."""
-        nodes = self.nodes(window)
-        found = cmux_origin(nodes)
-        if found:
-            return found
-        bars = [n for n in nodes if n.get("identifier") == base.OMNIBAR]
-        if len(bars) != 1:
-            return None
-        fields = [n for n in base.flatten(bars[0]) if n.get("role") == "text_field"]
-        if len(fields) != 1 or not str(fields[0].get("value", "")).strip():
-            return None
-        self.click((window, fields[0]))
-        return cmux_origin(self.nodes(window))
-
     def hosted_window(self):
-        """The one window on the cmux hosted sign-in. A window on another HTTPS origin (a docs page, a link the app
-        opened) is not the sign-in and is skipped here; fill() still refuses to type a secret into one."""
         found = []
         for w in self.windows():
             try:
-                if self.origin(w["window_id"]):
+                if cmux_origin(self.nodes(w["window_id"])):
                     found.append(w["window_id"])
             except ProbeError:
-                continue
+                raise
         if len(found) > 1:
             raise ProbeError("Hosted sign-in open in more than one window")
         return found[0] if found else None
 
     def fill(self, window, node, value):
-        if not self.origin(window):
-            raise ProbeError("Hosted sign-in origin changed before secret input")
         current = self.nodes(window)
         if not cmux_origin(current):
             raise ProbeError("Hosted sign-in origin changed before secret input")
@@ -199,18 +178,11 @@ class SignInProbe(base.Probe):
         self.click(found)
         confirm_deadline = time.monotonic() + 5
         while time.monotonic() < confirm_deadline:
-            # A confirmation sheet, if any, repeats Sign Out as its destructive button. The Accounts button just
-            # clicked may still be on screen (a sheet can share its window), so it is never the confirmation.
-            if self.control(SIGN_IN_ID, SIGN_IN_NAMES):
+            # A confirmation sheet, if any, repeats Sign Out as its destructive button.
+            again = [w for w in self.windows() if base.one(self.nodes(w["window_id"]), SIGN_OUT_NAMES, {"button"})]
+            if not again or self.control(SIGN_IN_ID, SIGN_IN_NAMES):
                 break
-            confirms = [(w["window_id"], n) for w in self.windows() for n in self.nodes(w["window_id"])
-                        if n.get("role") == "button" and n.get("name", "").strip() in SIGN_OUT_NAMES
-                        and n.get("identifier") != SIGN_OUT_ID and (w["window_id"], n.get("id")) != (found[0], found[1].get("id"))
-                        and n.get("_visible", True) and not n.get("disabled")]
-            if len(confirms) > 1:
-                raise ProbeError("10: more than one Sign Out confirmation on screen")
-            if confirms:
-                self.click(confirms[0])
+            self.click((again[0]["window_id"], base.one(self.nodes(again[0]["window_id"]), SIGN_OUT_NAMES, {"button"})))
             time.sleep(0.5)
         out_started = time.monotonic()
         sign_in = self.wait(lambda: self.control(SIGN_IN_ID, SIGN_IN_NAMES), 15)

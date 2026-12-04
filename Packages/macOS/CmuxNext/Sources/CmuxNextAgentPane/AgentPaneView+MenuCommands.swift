@@ -24,19 +24,3 @@ extension AgentPaneView {
         deliver([.command(value)], scripts: [script])
     }
 }
-
-extension AgentPaneView {
-    /// The page's method for a chat menu table command (cmux-window-rules `chat::agent::tables`).
-    public static func pageCommand(_ command: String) -> (@MainActor (AgentPaneView) -> Void)? {
-        switch command {
-        case "toggleDisplaySettings": { $0.toggleDisplaySettings() }
-        case "replayConversation": { $0.replayConversation() }
-        case "editProjectInstructions": { $0.editProjectInstructions() }
-        case "addProjectFiles": { $0.addProjectFiles() }
-        case "moveToFloatingChat": { $0.moveToFloatingChat() }
-        case "toggleThreadMinimap": { $0.toggleThreadMinimap() }
-        case "continueAfterError": { $0.continueAfterError() }
-        default: nil
-        }
-    }
-}

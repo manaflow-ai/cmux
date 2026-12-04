@@ -42,9 +42,7 @@ struct Held {
     until: Instant,
 }
 
-/// The person's sign-in, asked of the cmux app through the `cmux` CLI. A clone shares what
-/// the app last said.
-#[derive(Clone)]
+/// The person's sign-in, asked of the cmux app through the `cmux` CLI.
 pub(super) struct AppSignIn {
     cmux: OsString,
     /// Whether this daemon is a DEV build's own (it runs from inside that app's bundle).

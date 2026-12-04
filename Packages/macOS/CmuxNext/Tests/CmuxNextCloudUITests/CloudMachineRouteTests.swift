@@ -383,29 +383,4 @@ import Testing
         var count = 0
         func add() { count += 1 }
     }
-
-    private actor RecordedCommands {
-        var list: [String] = []
-        func record(_ command: String) { list.append(command) }
-    }
-
-    @Test func warmHomePassesClaudeAuthFlagWithOldVMFallback() async {
-        let recorded = RecordedCommands()
-        let route = CloudMachineRoute(exec: { command, _ in
-            await recorded.record(command)
-            return CloudExecResult(exitCode: 0, stdout: #"{"accepted":true,"state":"ready"}"#, stderr: "")
-        })
-        #expect(await route.warmHome(claudeAuth: .team))
-        #expect(await route.warmHome(claudeAuth: .own))
-        #expect(await route.warmHome(claudeAuth: nil))
-        let commands = await recorded.list
-        #expect(commands.count == 3)
-        #expect(commands[0].contains("warm-home --wait") && commands[0].contains("--claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"))
-        #expect(commands[1].contains("warm-home --wait") && commands[1].contains("--claude-machine-login 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"))
-        #expect(!commands[2].contains("--claude-team-route") && !commands[2].contains("--claude-machine-login"))
-        // Setup text mentioning the flag before the warm invocation must not suppress appending the flag.
-        let withSetup = "\"$@\" sh -c 'echo --claude-team-route' 2>/dev/null; \"$@\" \"$c\" acp --json warm-home --wait 2>/dev/null; true"
-        let applied = CloudMachineRoute.applyingClaudeAuth(withSetup, claudeAuth: .team)
-        #expect(applied.contains("warm-home --wait --claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"))
-    }
 }

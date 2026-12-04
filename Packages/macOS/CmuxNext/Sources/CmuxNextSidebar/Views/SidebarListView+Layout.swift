@@ -112,7 +112,7 @@ extension SidebarListViewComponents {
         o.pullRequests = SidebarSessionTree.shared.pullRequests
         if let tree = SidebarSessionTree.shared.drawn(keeping: model.selection) {
             o.sessionTree = tree
-            o.parentTitles = model.parentTitles(tree.parents)
+            o.parentTitles = SidebarLayout.parentTitles(tree.parents, workspaces: model.allWorkspaces)
             // Lineage alone (an agent started a session) nests or hides rows; the keycaps and the chat history
             // stay `sidebar.sessionTree`'s.
             if DesignSettings.shared.sidebarSections.sessionTree {

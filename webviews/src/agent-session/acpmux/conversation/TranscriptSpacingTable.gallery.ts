@@ -160,7 +160,7 @@ const WAITING = [
 
 /// Another agent's message, as acpmux hands it in from a lane on another machine: the sender named
 /// `<machine>/<name>` (hub/peers.rs), its chat listed on that machine.
-const PEER = "work-vm-01";
+const PEER = "lane-vm-01";
 const received = (text: string, minutes: number, continues = false) =>
   user(text, minutes, {
     ...(continues && { continues: true }),
@@ -225,8 +225,8 @@ const peerLines = () => {
 /// one of those status rows sits on the tool rows' 22 pitch, 16 from the prose around them
 /// (design/transcript-spacing.md rules 3 and 4); transcript-spacing-kinds.test.ts measures them
 /// against transcriptSpacing.ts TRANSCRIPT_STATUS_ROWS.
-const SPACING_PEER = "work-vm-02";
-const OWNER_PEER = "work-vm-03";
+const SPACING_PEER = "lane-vm-02";
+const OWNER_PEER = "lane-vm-03";
 const statusSessions = () => [
   session({ sessionId: SESSION_ID, title: "spacing-coordinator", name: "spacing-coordinator" }),
   session({

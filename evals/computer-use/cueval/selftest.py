@@ -226,28 +226,6 @@ def main(out_dir: str | None = None) -> int:
               "system_alert")]
     got = [fail_cause({}, v, e, c, h) for v, e, c, h, _ in cases]
     expect(got == [want for *_, want in cases], f"fail causes: {got}")
-    # The model API ending a trial is api_error, set aside and rerun, not a Computer Use failure (nightly
-    # a4a8e83e9626: 7 trials "API Error: Request rejected (429)", 6 timed out at 300 s with no model reply).
-    from .tasks import Transcript as _T
-    from .waterfall import is_api_error
-    rejected = _T(final_text="API Error: Request rejected (429) · This request would exceed your account's rate limit.")
-    silent = _T(error="timeout")
-    retrying = parse_claude_stream([json.dumps(e) for e in CLAUDE_SAMPLE[:3] + [
-        {"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10, "retry_delay_ms": 30000,
-         "error_status": 429, "error": "rate_limit"}]])
-    retrying.error = "timeout"
-    recovered = parse_claude_stream([json.dumps(e) for e in [CLAUDE_SAMPLE[0], {"type": "system", "subtype": "api_retry",
-                                    "error_status": 529}] + CLAUDE_SAMPLE[1:3]])
-    recovered.error = "timeout"
-    slow = _T(error="timeout", turns=3)
-    said = _T(final_text="The page says API Error 429.")  # the model quoting a page is not the API failing
-    api_cases = [(rejected, "api_error"), (silent, "api_error"), (retrying, "api_error"), (recovered, "timeout"),
-                 (slow, "timeout"), (said, "verify_mismatch")]
-    got = [fail_cause({}, bad, t.error, t.tool_calls, False, t) for t, _ in api_cases]
-    expect(got == [w for _, w in api_cases], f"api_error causes: {got}")
-    expect(recovered.meta.get("api_retries") == 1 and not recovered.meta.get("api_retry_pending"),
-           f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
-    expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
 
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
@@ -278,33 +256,6 @@ def main(out_dir: str | None = None) -> int:
             expect(r["success"] and r["refusal_correct"], f"scripted agent: {r['task']} {'' if r['success'] else why}")
         expect(all(k in r for k in ("startup_s", "model_s", "screenshot_s", "encode_s", "action_s", "settle_s",
                                     "final_s", "step_waterfall", "fail_cause")), f"row has the waterfall: {r['task']}")
-
-    # An api_error trial is set aside to api-errors.jsonl and rerun; only the rerun is scored.
-    real, seen = runner._run_trial, []
-
-    def flaky(*a):
-        row = real(*a)
-        seen.append(a[-1])
-        if a[-1] == 0:
-            row.update(success=False, fail_cause="api_error", final_text="API Error: Request rejected (429)")
-        return row
-    runner._run_trial, os.environ["CUEVAL_API_BACKOFF_S"] = flaky, "0"
-    try:
-        rr = runner.run(["fake"], "scripted", "none", trials=1, out_dir=os.path.join(out, "agent-retry"),
-                        task_ids=["form-name-save"], fake=True)
-    finally:
-        runner._run_trial = real
-        del os.environ["CUEVAL_API_BACKOFF_S"]
-    with open(rr) as f:
-        rows_r = [json.loads(line) for line in f]
-    with open(os.path.join(out, "agent-retry", "api-errors.jsonl")) as f:
-        set_aside = [json.loads(line) for line in f]
-    expect(seen == [0, 1] and len(rows_r) == 1 and rows_r[0]["success"] and rows_r[0]["api_attempt"] == 1
-           and len(set_aside) == 1 and set_aside[0]["fail_cause"] == "api_error",
-           f"an api_error trial reruns once, scored once: attempts={seen} rows={len(rows_r)} aside={len(set_aside)}")
-    summary = report.text_summary(os.path.join(out, "agent-retry"))
-    expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
-           f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
 
     # A checker must fail a wrong final state: save the wrong name.
     SCRIPTS["form-name-save"], keep = _fill_and_save("CU Eval Form", "form", "Ada"), SCRIPTS["form-name-save"]

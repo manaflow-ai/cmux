@@ -5,7 +5,6 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> Value {
     let command: Command = serde_json::from_value(request).unwrap();

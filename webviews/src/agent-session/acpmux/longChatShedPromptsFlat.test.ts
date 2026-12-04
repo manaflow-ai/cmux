@@ -121,8 +121,7 @@ async function grownLive(count: number, window: number) {
     () => new Chat() as unknown as WebSocket,
   );
   const inner = client as unknown as {
-    shownEarlierPrompts: () => unknown;
-    shedPrompts: import("./promptHeads").PromptHeads;
+    shownEarlierPrompts: () => unknown; shedPrompts: import("./promptHeads").PromptHeads;
   };
   // The time the earlier prompts list takes, per span of `window` records.
   let spent = 0;

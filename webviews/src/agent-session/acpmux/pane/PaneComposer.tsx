@@ -1041,7 +1041,6 @@ export function drawPaneComposer({
               statusCardOpen ||
               hatShows(hatQuestionList)
             }
-            hasRunningSubagents={trayList.some((item) => item.kind === "agent")}
             chips={ComposerChips}
             // The quiet row's Reconnect asks acpmux to reconnect the chat's peer.
             onReconnectMachine={(link) => reconnectPeer(link.machine)}
@@ -1730,7 +1729,6 @@ export function drawPaneComposer({
                   offloadReasons,
                   moveTargets,
                   onMoveTo: (id: string) => moveChatToMachine(id, snapshot.sessionId),
-                  onMachineNotice: notices.transient,
                 })}
             // The list opened: machine status and the chat's moves are read again.
             onRefreshMachines={() => {

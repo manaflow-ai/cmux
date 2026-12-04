@@ -123,7 +123,7 @@ final class AgentCursorOverlay {
         } else {
             return false
         }
-        cursor.spotlight(animated: animates, speed: motion.speed, primaryHeight: screens().first?.frame.height ?? 0)
+        cursor.spotlight(animated: animates, speed: motion.speed)
         cursor.runTail(animated: animates, speed: motion.speed)
         // A live session's cursor stays; one that ended shows only for the spotlight.
         if ended { armHide(cursor, session: session, after: Self.spotlightHold) }
@@ -184,7 +184,7 @@ final class AgentCursorOverlay {
     static func renderSpotlight(label: String, size: CGSize, scale: CGFloat, at point: CGPoint,
                                 backdrop: [(CGRect, NSColor)] = []) -> CGImage? {
         render([AgentCursorEvent(kind: .move, session: "s", label: label, at: point)], label: label, size: size,
-               scale: scale, backdrop: backdrop) { $0.spotlight(animated: false, speed: 1, primaryHeight: size.height) }
+               scale: scale, backdrop: backdrop) { $0.spotlight(animated: false, speed: 1) }
     }
 
     /// A glide's trail drawn offscreen as a still: the cursor at the end of a move from `from`
@@ -395,7 +395,6 @@ private final class SessionCursor {
     /// The tip, in AppKit screen points.
     private var tip: CGPoint?
     private var hideTimer: Timer?
-    private let zOrder = AgentCursorZOrder.Tracker()
     private var scale: CGFloat = 2
     /// The living tail (``AgentCursorTail``) and when it is stepped or played ahead
     /// (``AgentCursorTailDriver``), driven by `tailLink` while the cursor shows and motion is
@@ -667,7 +666,6 @@ private final class SessionCursor {
 
     /// Shows one event (AppKit points through `geometry`).
     func apply(_ event: AgentCursorEvent, geometry: AgentCursorGeometry, animated: Bool, speed: Double) {
-        zOrder.note(event)
         let point = event.at.map { geometry.appKit($0) }
         noteTailEvent(event.kind)
         switch event.kind {
@@ -779,7 +777,7 @@ private final class SessionCursor {
                   duration: move.duration, speed: speed)
         }
         body.removeAnimation(forKey: "fade")
-        zOrder.apply(to: panel)
+        panel?.orderFrontRegardless()
     }
 
     /// A fading trail of the path the cursor just travelled, like a comet's tail: it follows
@@ -1188,10 +1186,9 @@ private final class SessionCursor {
     var currentTip: CGPoint? { tip }
 
     /// Rings spread from the tip three times and the pointer squishes: "here I am".
-    func spotlight(animated: Bool, speed: Double, primaryHeight: CGFloat) {
+    func spotlight(animated: Bool, speed: Double) {
         guard let tip else { return }
-        zOrder.noteSpotlight(desktopTip: CGPoint(x: tip.x, y: primaryHeight - tip.y), duration: AgentCursorOverlay.spotlightHold)
-        zOrder.apply(to: panel)
+        panel?.orderFrontRegardless()
         let center = local(tip)
         let lifetime = 0.9 / max(speed, 0.25)
         for n in 0..<3 {
@@ -1401,7 +1398,12 @@ private final class SessionCursor {
     }
 
     func close(animated: Bool, speed: Double) {
-        hideTimer?.invalidate(); hideTimer = nil; zOrder.stop(); stopTail(); chipTimer?.invalidate(); chipTimer = nil
+        hideTimer?.invalidate()
+        hideTimer = nil
+        stopTail()
+        chipTimer?.invalidate()
+        chipTimer = nil
+        // A cursor shown again later makes a new panel and sizes it to its screen.
         screenFrame = nil
         guard let panel else { return }
         self.panel = nil
@@ -1448,9 +1450,9 @@ private final class SessionCursor {
 
     static func makePanel(root: CALayer) -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        panel.isFloatingPanel = false
-        panel.level = .normal
-        panel.collectionBehavior = [.stationary, .ignoresCycle]
+        panel.isFloatingPanel = true
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.overlayWindow)))
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true

@@ -107,8 +107,6 @@ export interface RetentionEdit {
   saving: boolean;
   /** Team numbers are a team admin's (`auth.forbidden`). */
   forbidden?: boolean;
-  /** A spend limit above $0 requires cmux NEXT Max (`cloud.spend_limit.plan_required`). */
-  planRequired?: boolean;
   error?: string;
 }
 
@@ -534,15 +532,6 @@ export class CloudStore {
     return this.account.checkout();
   }
 
-  /**
-   * "See plans" with a plan: the host confirms, then opens that plan's checkout (`cloud.billing.checkout {plan}`),
-   * which the platform answers with cmux.com's classic checkout (`/api/billing/checkout?plan=next_*`) when
-   * CLOUD_BILLING_CLASSIC_CHECKOUT is on. Payments not open (`cloud.billing.off`) turn "See plans" back into the link.
-   */
-  checkoutPlan(plan: string): Promise<void> {
-    return this.account.checkout(plan);
-  }
-
   /** Manage Billing beside the payment notice. */
   manageBilling(): Promise<void> {
     return this.account.manageBilling();
@@ -854,14 +843,7 @@ export class CloudStore {
         return this.markUnavailable(SPEND_LIMIT_SET);
       }
       this.set({
-        spendLimit: {
-          saving: false,
-          ...(refusal === "forbidden"
-            ? { forbidden: true }
-            : refusal === "plan_required"
-              ? { planRequired: true }
-              : { error: message(error) }),
-        },
+        spendLimit: { saving: false, ...(refusal === "forbidden" ? { forbidden: true } : { error: message(error) }) },
       });
     }
   }

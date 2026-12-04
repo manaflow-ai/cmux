@@ -10,7 +10,6 @@ name: Chat move Nightly readback
 # Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and from and whatever autocloud and
 # such".
 #   gh workflow run chat-move-nightly-readback.yml --ref feat-cmux-next -f build=4612541169301
-#   gh workflow run chat-move-nightly-readback.yml --ref feat-cmux-next -f check=cloud-api-idle-spawns [-f seed=handoffs:30]
 
 on:
   push:
@@ -29,18 +28,13 @@ on:
         required: false
         default: chat-move
         type: choice
-        options: [chat-move, autocloud-toggle, cloud-api-idle-spawns]
-      seed:
-        description: "cloud-api-idle-spawns only: seed=handoffs:N before launch (empty = none)"
-        required: false
-        default: ""
-        type: string
+        options: [chat-move, autocloud-toggle]
 
 permissions:
   contents: read
 
 concurrency:
-  group: chat-move-nightly-readback-${{ inputs.check || 'chat-move' }}-${{ inputs.seed }}-${{ inputs.build || github.run_id }}
+  group: chat-move-nightly-readback-${{ inputs.check || 'chat-move' }}-${{ inputs.build || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -88,7 +82,6 @@ jobs:
         env:
           BUILD: ${{ inputs.build }}
           CHECK: ${{ inputs.check || 'chat-move' }}
-          SEED: ${{ inputs.seed }}
           REF_SHA: ${{ github.sha }}
           # The client's `--sign-in agent` account, and the Stack project a NIGHTLY signs in to (production;
           # scripts/cmux-next/dev-signin-token.py BACKENDS; a publishable key is public).
@@ -116,22 +109,12 @@ jobs:
           case "$CHECK" in
             chat-move) script=scripts/measure/chat-move-nightly-readback.sh; report=.build/chat-move-nightly-readback/report.tgz ;;
             autocloud-toggle) script=scripts/measure/autocloud-toggle-look.sh; report=.build/autocloud-toggle-look/report.tgz ;;
-            # How many `cmux cloud api` children an idle signed-in NIGHTLY starts (Leo's did ~13/s; lane
-            # cloud-api-spawn-churn). No fleet Mac and no lane holds the agent account, so this job is its route.
-            cloud-api-idle-spawns) script=scripts/measure/cloud-api-idle-spawns.sh; report=.build/cloud-api-idle-spawns/report.tgz ;;
             *) echo "::error::unknown check: $CHECK"; exit 1 ;;
           esac
           out="$RUNNER_TEMP/chat-move-nightly-readback"
           mkdir -p "$out"
           args=()
           if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
-          if [ -n "$SEED" ]; then
-            if [ "$CHECK" != cloud-api-idle-spawns ] || ! printf '%s' "$SEED" | grep -Eqx 'handoffs:[0-9]{1,4}'; then
-              echo "::error::seed takes handoffs:N and only with check=cloud-api-idle-spawns"
-              exit 1
-            fi
-            args+=("--arg=seed=$SEED")
-          fi
           # Every readback is urgent: the exclusive display queue's p90 wait (517-846 min, line ~45) outlasts the
           # 3 h queue wait, so an ordinary step never starts (exit 75): dispatched runs 46145802408 and 46163427711,
           # then push run 46208592783 (ordinary because "this file changed"), whose red then stood on base.
@@ -153,7 +136,7 @@ jobs:
             "$client" artifact "$step" "$out/report.tgz" || "$client" artifact --failed "$step" "$out/report.tgz" || true
           fi
           echo "fleet step ${step:-none} exited $status; report: $([[ -s "$out/report.tgz" ]] && echo returned || echo none)"
-          grep -E '^(CMV |CHAT_MOVE_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK |CAS |CLOUD_API_IDLE_SPAWNS )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(CMV |CHAT_MOVE_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
           # No step id means the controller never took the step (a refusal, no route): that is the rig, whatever the
           # client's exit code. Run 46086119436 reported a refused step (HTTP 400) as a product failure.
           if [[ -z "$step" && "$status" != 0 ]]; then

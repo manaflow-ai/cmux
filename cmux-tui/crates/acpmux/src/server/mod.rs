@@ -99,16 +99,12 @@ mod fanout_encode_tests;
 mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
-#[path = "ephemeral_restart_tests.rs"]
-mod ephemeral_restart_tests;
-#[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
 mod fanout_interest_tests;
 mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
-mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;
@@ -2284,7 +2280,7 @@ fn mux_meta(params: &Value) -> Option<&Value> {
 pub(crate) use crate::clock_text::{civil_from_days, iso};
 use crate::hub::is_permission_ask;
 pub use crate::ws_auth;
-pub(crate) use agent_login::{claude_machine_login_env, login_store};
+pub(crate) use agent_login::claude_machine_login_env;
 pub(crate) use change_kind::session_change_kind;
 pub use chat_windows::live_tasks as live_chat_window_tasks;
 pub(crate) use chats::usage_upload_loop;

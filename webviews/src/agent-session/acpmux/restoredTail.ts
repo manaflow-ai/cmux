@@ -13,9 +13,7 @@ export function restoredChatSession(): string | undefined {
   return typeof session === "string" && session ? session : undefined;
 }
 
-/// `draw` gets the tail's rows and whether the chat was running when it was kept: the rows say
-/// nothing of what it does now (`retainedSnapshot` strips its status), so they never draw it working.
-export function watchRestoredTail(draw: (snapshot: AcpmuxSnapshot, keptRunning: boolean) => void): () => void {
+export function watchRestoredTail(draw: (snapshot: AcpmuxSnapshot) => void): () => void {
   let stopRead: (() => void) | undefined;
   let requested = false;
   const read = () => {
@@ -24,7 +22,7 @@ export function watchRestoredTail(draw: (snapshot: AcpmuxSnapshot, keptRunning: 
     requested = true;
     stopRead = observeHostTail(session, (tail) => {
       const snapshot = AcpmuxDirectClient.retainedSnapshot(session, tail);
-      if (snapshot?.rows.length) draw(snapshot, tail.summary?.status === "running");
+      if (snapshot?.rows.length) draw(snapshot);
     });
   };
   window.addEventListener(RESTORED_EVENT, read);

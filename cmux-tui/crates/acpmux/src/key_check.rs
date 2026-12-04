@@ -107,12 +107,6 @@ fn loopback_base(value: Option<&str>) -> Option<String> {
 /// What a Claude Code setup token starts with.
 pub const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
 
-/// The made-up Claude login of the shared model stub (scripts/cmux-next/proof_model_stub.py
-/// `claude_login`; a test pins the two). Anthropic never issued it and always refuses it, so it is
-/// saved unasked, as when Anthropic is not reached: the proof's chat talks to the stub, not
-/// Anthropic (run 46450242852: the nightly Cloud chat proof could not add its connection).
-pub const MODEL_STUB_CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat01-proofstub";
-
 /// The prefix a provider's keys start with; None: no shape is checked.
 fn prefix(provider: &str) -> Option<&'static str> {
     match provider {
@@ -178,11 +172,6 @@ fn probe(
 pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Duration) -> Verdict {
     if !shape_ok(provider, key) {
         return Verdict::BadShape;
-    }
-    if provider == "anthropic" && key.starts_with(MODEL_STUB_CLAUDE_TOKEN_PREFIX) {
-        return Verdict::Unreachable(
-            "the model stub's made-up login: not asked of Anthropic".into(),
-        );
     }
     #[cfg(test)]
     let overridden = test_base::get();

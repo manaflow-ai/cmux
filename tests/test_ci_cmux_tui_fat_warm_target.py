@@ -387,18 +387,6 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertNotEqual(self.pool_dir(RUNNER_NAME="cmux-runner-pool-e1c-0137-2"), str(self.disk))
         self.assertEqual(self.pool_dir(RUNNER_NAME="blacksmith-16vcpu-ubuntu-2404"), "")
 
-    def test_an_owned_server_slot_is_a_pool_runner_by_its_job_done_hook(self) -> None:
-        # Run 46640264235 (2026-12-01): the darwin leg on an owned server's pool-startup.sh slot that keeps
-        # HOME, was not recognized by name and rebuilt every workspace crate (65 min).
-        hook = "/usr/local/sbin/cmux-runner-job-done.sh"
-        self.assertEqual(self.pool_dir(RUNNER_NAME="owned-2-2"), "")
-        self.assertEqual(
-            self.pool_dir(RUNNER_NAME="owned-2-2", ACTIONS_RUNNER_HOOK_JOB_COMPLETED=hook),
-            f"{self.tmp}/home/.cache/cmux-next-ci/cmux-tui-fat-warm/owned-2-2/aarch64-apple-darwin",
-        )
-        self.assertEqual(self.pool_dir(RUNNER_NAME="../x", ACTIONS_RUNNER_HOOK_JOB_COMPLETED=hook), "")
-        self.assertEqual(self.pool_dir(RUNNER_NAME="owned-2-2", ACTIONS_RUNNER_HOOK_JOB_COMPLETED="/tmp/x.sh"), "")
-
     def test_a_recorded_pool_tree_is_a_hit_and_probes_as_one(self) -> None:
         self.assertEqual(self.warm("probe", self.STAMP).strip(), "miss")
         obj = self.build_once(self.STAMP)
@@ -539,8 +527,7 @@ class PoolRunnerWarmTarget(ToolchainStamp):
     def test_workflow_routes_the_pool_darwin_leg_to_its_own_tree(self) -> None:
         locate = step("Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)")
         cond = str(locate["if"])
-        self.assertNotIn("cmux-runner-pool-", cond)  # the script decides: owned servers keep HOME too
-        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
+        for part in ("startsWith(runner.name, 'cmux-runner-pool-')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
             self.assertIn(part, cond)
         self.assertIn("pool-dir", str(locate["run"]))
         self.assertIn("probe", str(locate["run"]))

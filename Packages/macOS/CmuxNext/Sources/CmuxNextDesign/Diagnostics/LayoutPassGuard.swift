@@ -2,7 +2,6 @@ public import AppKit
 import CoreFoundation
 import ObjectiveC
 import os
-import QuartzCore
 
 /// Catches a layout feedback loop before AppKit does.
 ///
@@ -130,10 +129,6 @@ public final class LayoutPassGuard {
         classCounts.values.map { (String(describing: $0.type), $0.count) }.sorted { $0.1 > $1.1 }
     }
 
-    /// The launch's first window layout pass by view class (`LayoutPassGuard+FirstPass.swift`).
-    public var onFirstPass: (([String: Double]) -> Void)?
-    var firstPass = FirstPassTiming()
-
     /// Clears the counts and reports (`debug.layers` `reset`, stress runs).
     public func reset() {
         classCounts.removeAll()
@@ -232,7 +227,7 @@ public final class LayoutPassGuard {
     }
     #endif
 
-    func record(_ view: NSView) {
+    fileprivate func record(_ view: NSView) {
         viewLayoutCalls &+= 1
         let type: AnyClass = Swift.type(of: view)
         let typeID = ObjectIdentifier(type)
@@ -304,11 +299,9 @@ public final class LayoutPassGuard {
     /// elsewhere is passed through uncounted.
     private nonisolated static func override(calling original: Layout, _ selector: Selector) -> @convention(block) (NSView) -> Void {
         { view in
-            guard Thread.isMainThread else { return original(view, selector) }
-            let began = CACurrentMediaTime()
             original(view, selector)
-            let ended = CACurrentMediaTime()
-            MainActor.assumeIsolated { LayoutPassGuard.shared.laid(view, began: began, ended: ended) } // main-proof: checked above
+            guard Thread.isMainThread else { return }
+            MainActor.assumeIsolated { LayoutPassGuard.shared.record(view) } // main-proof: checked above
         }
     }
 

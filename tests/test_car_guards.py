@@ -40,15 +40,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
-
-
 def write(root: Path, files: dict[str, str]) -> None:
     for name, text in files.items():
         path = root / name
@@ -673,7 +664,12 @@ class EntryTimeouts(unittest.TestCase):
         result = car_guards.run_one(Path(self.tmp.name), entry)
         self.assertEqual(result["status"], "retry")
         pid = int(pid_file.read_text())
-        alive = not process_gone.died(pid)
+        try:
+            os.kill(pid, 0)
+            state = Path(f"/proc/{pid}/stat").read_text().split()[2] if Path(f"/proc/{pid}/stat").exists() else "?"
+            alive = state != "Z"
+        except ProcessLookupError:
+            alive = False
         if alive:
             os.kill(pid, 9)  # the sleeper this test started
         self.assertFalse(alive, "the timed-out guard's child is still running")

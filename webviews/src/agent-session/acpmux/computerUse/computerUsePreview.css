@@ -38,15 +38,13 @@
   --cu-preview-close-fill: color-mix(in srgb, black 52%, transparent);
   --cu-preview-close-hover: color-mix(in srgb, color-mix(in srgb, black 76%, white) 66%, transparent);
   --cu-preview-close-press: color-mix(in srgb, black 64%, transparent);
-  --cu-max-w: var(--cu-preview-small);
-  --cu-max-h: min(var(--cu-preview-small), 40vh);
   position: absolute;
   top: calc(var(--acpmux-header-height, 44px) + 8px);
   right: var(--ds-space-3, 12px);
   z-index: var(--layer-sticky);
-  /* max-content (never fit-content) so dragging `left` toward the right edge never shrinks the card's available width. */
-  width: max-content;
-  max-width: calc(100vw - 2 * var(--ds-space-3, 12px));
+  /* As wide as the frame, at most the small width (the column's reserve): a tall window gets a narrow card. */
+  width: fit-content;
+  max-width: var(--cu-preview-small);
   color: var(--agent-text);
   transform-origin: top right;
 }
@@ -86,20 +84,40 @@
   translate: calc(var(--cu-x, 1) * -100%) calc(var(--cu-y, 0) * -100%);
   transform-origin: center;
 }
-/* A drag or resize: no text selection, grab/grabbing cursor on move. */
-.acpmux-cu-preview[data-dragging],
-.acpmux-cu-preview[data-resizing] {
+/* A drag: the grab cursor, no easing (the card follows the pointer), and no text selection. */
+.acpmux-cu-preview[data-dragging] {
   user-select: none;
-}
-.acpmux-cu-preview[data-movable] .acpmux-cu-preview__open {
-  cursor: grab;
 }
 .acpmux-cu-preview[data-dragging] .acpmux-cu-preview__open {
   cursor: grabbing;
 }
+/* Full size: the card fills the pane under the header (Leo: "why can't I full screen this picture?"),
+   the frame scaled to fit. Its button, or a click on it, brings it back small. */
+.acpmux-shell .acpmux-cu-preview[data-full] {
+  --cu-top: calc(var(--acpmux-header-height, 44px) + 8px);
+  top: var(--cu-top);
+  right: var(--ds-space-3, 12px);
+  bottom: var(--ds-space-3, 12px);
+  left: var(--ds-space-3, 12px);
+  width: auto;
+  max-width: none;
+  translate: none;
+  z-index: var(--layer-overlay, var(--layer-sticky));
+}
+.acpmux-cu-preview[data-full] .acpmux-cu-preview__open,
+.acpmux-cu-preview[data-full] .acpmux-cu-preview__frame {
+  height: 100%;
+  cursor: zoom-out;
+}
+.acpmux-cu-preview[data-full] .acpmux-cu-preview__frame > img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
 .acpmux-cu-preview__open {
-  display: block;
-  width: fit-content;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -116,117 +134,39 @@
   border-radius: var(--grid-cards-radius, 12px);
 }
 
-/* Always wraps the image 1:1 with no letterboxing so cursor fractions land on the exact pixel. */
 .acpmux-cu-preview__frame {
   position: relative;
-  display: block;
-  width: fit-content;
-  height: fit-content;
+  display: grid;
+  place-items: center;
 }
 .acpmux-cu-preview__frame > img {
   display: block;
   width: auto;
-  height: auto;
-  max-width: var(--cu-max-w);
-  max-height: var(--cu-max-h);
+  max-width: 100%;
+  max-height: min(var(--cu-preview-small), 40vh);
   filter: var(--cu-preview-shadow);
 }
 .acpmux-cu-preview[data-done] .acpmux-cu-preview__frame > img {
   opacity: 0.4;
 }
-/* Enlarged (the expand button, or a click when controls are off): a larger floating card (up to 60%
-   of the pane), tightly hugging the window, still draggable and resizable — never taking over the
-   whole pane. */
+/* Enlarged (a click on the card, as the Codex app enlarges its preview): 60% of the pane's width and
+   height, over the chat's top right (a choice the person made; the column keeps only the small card's
+   room). Relative only, so a wide pane gets a large preview. A second click shrinks it back. */
 .acpmux-cu-preview[data-expanded] {
-  --cu-max-w: min(60vw, calc(100vw - 2 * var(--ds-space-3, 12px)));
-  --cu-max-h: min(60vh, calc(100vh - var(--acpmux-header-height, 44px) - 20px));
+  max-width: 60vw;
 }
-.acpmux-cu-preview[data-expanded]:not([data-movable]) .acpmux-cu-preview__open {
+.acpmux-cu-preview[data-expanded] .acpmux-cu-preview__frame > img {
+  max-height: 60vh;
+}
+.acpmux-cu-preview[data-expanded] .acpmux-cu-preview__open {
   cursor: zoom-out;
-}
-/* Manually resized by dragging an edge or corner: explicit width with automatic aspect-preserving
-   height, clamped so it never overflows the pane horizontally or vertically. */
-.acpmux-cu-preview[data-resized] .acpmux-cu-preview__frame > img {
-  width: min(
-    var(--cu-width),
-    calc(100vw - 2 * var(--ds-space-3, 12px)),
-    calc((100vh - var(--acpmux-header-height, 44px) - 20px) / var(--cu-aspect, 0.625))
-  );
-  height: auto;
-  max-width: none;
-  max-height: none;
-}
-
-/* Edge and corner resize handles around the card perimeter; buttons sit above them (z-index: 2). */
-.acpmux-cu-preview__resize {
-  position: absolute;
-  z-index: 1;
-  touch-action: none;
-  --cu-resize-edge: var(--ds-space-2, 8px);
-  --cu-resize-corner: var(--ds-space-3, 12px);
-  --cu-resize-outset: calc(-1 * var(--ds-space-1, 4px));
-}
-.acpmux-cu-preview__resize[data-resize="n"] {
-  top: var(--cu-resize-outset);
-  left: var(--cu-resize-corner);
-  right: var(--cu-resize-corner);
-  height: var(--cu-resize-edge);
-  cursor: ns-resize;
-}
-.acpmux-cu-preview__resize[data-resize="s"] {
-  bottom: var(--cu-resize-outset);
-  left: var(--cu-resize-corner);
-  right: var(--cu-resize-corner);
-  height: var(--cu-resize-edge);
-  cursor: ns-resize;
-}
-.acpmux-cu-preview__resize[data-resize="e"] {
-  top: var(--cu-resize-corner);
-  right: var(--cu-resize-outset);
-  bottom: var(--cu-resize-corner);
-  width: var(--cu-resize-edge);
-  cursor: ew-resize;
-}
-.acpmux-cu-preview__resize[data-resize="w"] {
-  top: var(--cu-resize-corner);
-  left: var(--cu-resize-outset);
-  bottom: var(--cu-resize-corner);
-  width: var(--cu-resize-edge);
-  cursor: ew-resize;
-}
-.acpmux-cu-preview__resize[data-resize="nw"] {
-  top: var(--cu-resize-outset);
-  left: var(--cu-resize-outset);
-  width: var(--cu-resize-corner);
-  height: var(--cu-resize-corner);
-  cursor: nwse-resize;
-}
-.acpmux-cu-preview__resize[data-resize="ne"] {
-  top: var(--cu-resize-outset);
-  right: var(--cu-resize-outset);
-  width: var(--cu-resize-corner);
-  height: var(--cu-resize-corner);
-  cursor: nesw-resize;
-}
-.acpmux-cu-preview__resize[data-resize="sw"] {
-  bottom: var(--cu-resize-outset);
-  left: var(--cu-resize-outset);
-  width: var(--cu-resize-corner);
-  height: var(--cu-resize-corner);
-  cursor: nesw-resize;
-}
-.acpmux-cu-preview__resize[data-resize="se"] {
-  bottom: var(--cu-resize-outset);
-  right: var(--cu-resize-outset);
-  width: var(--cu-resize-corner);
-  height: var(--cu-resize-corner);
-  cursor: nwse-resize;
 }
 
 /* The agent's cursor where the helper draws it (the frame's fractions: the frame box is the image's
-   box), the helper's own kite (cursorArt.tsx) at the window's scale: --cu-pointer-width is a share of
-   the frame's width. The tip is the point: the viewBox puts it 1 point in, 1/19 of the width. Clean
-   cmux NEXT kite with no white rim, matching macOS overlay.rs and AgentCursorOverlay.swift. */
+   box), the helper's own dart (cursorArt.tsx) at the window's scale: --cu-pointer-width is a share of
+   the frame's width. The tip is the point: the viewBox puts it 1 point in, 1/19 of the width. A soft
+   shadow lifts it off the window. Each new click plays one soft ripple (keyed by the click), a light
+   wash of the cursor's blue with a thin ring. */
 .acpmux-cu-preview__arrow {
   position: absolute;
   left: calc(var(--cu-pointer-x) * 100%);
@@ -237,6 +177,12 @@
   transform: translate(-5.263%, -5.263%);
   filter: drop-shadow(var(--elevation-1, 0 1px 2px color-mix(in srgb, black 7%, transparent)));
   pointer-events: none;
+}
+.acpmux-cu-preview__arrow > path {
+  stroke: white;
+  stroke-width: 1.7px;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 .acpmux-cu-preview__ripple {
   position: absolute;
@@ -346,7 +292,6 @@
   position: absolute;
   top: var(--ds-space-2, 8px);
   left: var(--ds-space-2, 8px);
-  z-index: 2;
   display: grid;
   place-items: center;
   width: 20px;
@@ -371,12 +316,11 @@
   box-shadow: 0 0 0 3px var(--cu-preview-close-press);
 }
 
-/* Expand/shrink: the close button's twin on the window's top right corner. */
+/* Full size: the close button's twin on the window's top right corner. */
 .acpmux-cu-preview__full {
   position: absolute;
   top: var(--ds-space-2, 8px);
   right: var(--ds-space-2, 8px);
-  z-index: 2;
   display: grid;
   place-items: center;
   width: 20px;

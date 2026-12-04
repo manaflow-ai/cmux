@@ -489,40 +489,6 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     );
 }
 
-/// The composer's Cloud options choose a chat's hosted MCP servers (`hosted_mcp_select.rs`):
-/// the choice reaches the `cmux-hosted` server's env, and choosing none takes the server out.
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn a_chats_chosen_hosted_mcp_servers_reach_its_hosted_server_or_take_it_out() {
-    let root = std::env::temp_dir().join(format!("acpmux-hosted-pick-{}", uuid::Uuid::now_v7()));
-    std::fs::create_dir_all(&root).unwrap();
-    let inputs = super::Inputs {
-        acpmux: Some(crate::self_command::SelfCommand::new(
-            std::path::PathBuf::from("/usr/local/bin/acpmux"),
-            vec![],
-        )),
-        hosted: true,
-        hosted_cloud: true,
-        ..memory_inputs(&root, None)
-    };
-    let name = crate::hosted_mcp::SERVER_NAME;
-    let key = crate::hosted_mcp_select::SESSION_SERVERS_ENV;
-    let env = |v: &str| std::collections::BTreeMap::from([(key.to_owned(), v.to_owned())]);
-    // Unset: as before.
-    let all = resolve(&inputs).scoped(&Default::default()).for_session("s1");
-    let server = all.servers.iter().find(|s| s.name == name).expect("the hosted server");
-    assert!(server.env.is_empty(), "{:?}", server.env);
-    // A choice: the server filters by it.
-    let some = resolve(&inputs).scoped(&env("cmux-hosted,linear")).for_session("s1");
-    let server = some.servers.iter().find(|s| s.name == name).expect("the hosted server");
-    assert_eq!(server.env, [(key.to_owned(), "cmux-hosted,linear".to_owned())]);
-    // None chosen: no hosted server at all; the other servers stay.
-    let none = resolve(&inputs).scoped(&env("")).for_session("s1");
-    assert!(none.servers.iter().all(|s| s.name != name), "{:?}", none.servers);
-    assert!(!none.servers.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// cmux's hosted MCP server (`hosted_mcp.rs`) reaches a session only while it is on (the
 /// default), as an acpmux subcommand whose env holds the `cmux` CLI's path and nothing that signs in;
 /// folded behind `cmux`, its upstream spec carries the same.

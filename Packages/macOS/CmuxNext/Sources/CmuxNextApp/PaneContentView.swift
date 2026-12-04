@@ -449,7 +449,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // The pins need both views in one window (v4 note 1).
         updateBand()
         reparentRootedThemeScope()
-        stripView.reparentRootedThemeScope(); if window != nil { themeDidChange() }
+        stripView.reparentRootedThemeScope()
     }
 
     /// Its parked workspace shows: content an agent drove off screen meanwhile (`AgentRenderWindows`) comes back.
@@ -460,7 +460,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         reparentRootedThemeScope()
-        stripView.reparentRootedThemeScope(); if superview != nil { themeDidChange() }
+        stripView.reparentRootedThemeScope()
     }
 
     override func viewDidChangeEffectiveAppearance() {

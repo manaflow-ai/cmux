@@ -55,8 +55,6 @@ extension PageChromiumPage {
     public var windowClip: CGPath? { nil }
     /// Not hosted: the page draws in Chromium's child window.
     public var drawsInHostLayer: Bool { false }
-    /// No detached state: the page's frames show where its view is.
-    public var drawsInWindow: Bool { true }
     /// No docked DevTools: the page has its whole view.
     public var dockedDevTools: (page: CGRect, devTools: CGRect)? { nil }
     /// No DevTools image.
@@ -108,10 +106,6 @@ public protocol PageChromiumPage: AnyObject {
     /// `CALayerHost` under ``contentView``), so a layer clip over the page cuts them; false while they show in
     /// Chromium's child window, which no layer clip cuts (``PageWebView/drawsInOwnWindow``).
     var drawsInHostLayer: Bool { get }
-    /// Whether Chromium's frames for the page reach the host window where the page's view is now: the page is the
-    /// shown tab of a host view in a window, and that view is attached and inside the window (not detached or parked
-    /// outside it). A frame the page reports while this is false is not on screen. Default: true (no such state).
-    var drawsInWindow: Bool { get }
     /// The page's own area and its docked DevTools' area, in ``contentView``'s coordinates, while
     /// DevTools are docked beside the page (Inspect Element); nil otherwise. A window image paints
     /// the page's image only in the page's area, and the DevTools' own image in theirs.
@@ -134,10 +128,6 @@ public protocol PageChromiumPage: AnyObject {
     func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String
     /// Runs a bounded long-lived evaluation (a DEBUG DOM waiter) beyond the ordinary short-call deadline.
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String
-    /// Calls the function text `declaration` with `texts` as its one array argument in the page's main world, without
-    /// a DevTools envelope for the main thread to parse (RFD 0226). False when this host cannot (the caller uses
-    /// `Runtime.callFunctionOn`); throws when the page did not answer or the function did not run.
-    func pageCall(_ declaration: String, texts: [String]) async throws -> Bool
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Posts native AppKit input to this page, in view points from its top-left. False when no page window is shown.
     func debugPress(at point: NSPoint) -> Bool
@@ -221,9 +211,6 @@ extension PageChromiumPage {
     public func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String {
         try await devTools(method, params: params)
     }
-
-    /// Hosts without page calls push over DevTools.
-    public func pageCall(_ declaration: String, texts: [String]) async throws -> Bool { false }
 
     #if DEBUG || CMUX_BENCH_HOOKS
     /// A host must explicitly provide native input; a placement view is not necessarily the renderer's input view.

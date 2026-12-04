@@ -31,7 +31,6 @@ use serde_json::{Value, json};
 use super::agent_session_trust::own_agent_tab;
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
-use crate::server::agent_transfer::MuxAgentTransferExt;
 
 pub const AGENT_SESSION_FOLDERS_CAPABILITY: &str = "agent-session-folders-v1";
 

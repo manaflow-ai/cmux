@@ -80,9 +80,10 @@ test("a member reads the status and that admins manage it, with no controls", as
   page.unmount();
 });
 
-test("signed out hides Team agent keys; a personal team has nothing to share", async () => {
+test("signed out offers Sign In; a personal team has nothing to share", async () => {
   const signedOut = await render(mockAgentKeys.signedOut);
-  expect(signedOut.container.querySelector('[data-card="team-agent-keys"]')).toBeNull();
+  expect(card(signedOut).querySelector('[data-action="sign-in"]')?.textContent).toBe("Sign In");
+  expect(card(signedOut).querySelector("[data-agent-key]")).toBeNull();
   signedOut.unmount();
   const personal = await render(mockAgentKeys.personal);
   expect(card(personal).querySelector("[data-agent-keys-note]")?.textContent).toContain("personal team");

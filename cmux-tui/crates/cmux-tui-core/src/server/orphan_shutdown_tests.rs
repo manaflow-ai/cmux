@@ -3,7 +3,6 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::server::orphan_shutdown::MuxOrphanShutdownExt;
 use crate::server::*;
 
 fn mux(label: &str) -> Arc<Mux> {

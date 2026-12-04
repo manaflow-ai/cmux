@@ -52,8 +52,6 @@ use super::Teammate;
 use crate::apps::timer::{TimerId, Timers};
 use crate::mux::{Mux, MuxEvent};
 use crate::server::agent_transfer::state_file::{read_trusted, save};
-use crate::server::native_owner::MuxNativeOwnerExt;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[path = "agent_session_share_link.rs"]
 mod link;

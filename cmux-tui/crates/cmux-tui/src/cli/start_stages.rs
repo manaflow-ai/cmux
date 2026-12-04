@@ -8,13 +8,6 @@
 //! `claim_to_bound` is the journey's `claimToBoundSplit` of a create answer that carries the broker's own stage
 //! times (`stages_ms`): `claim_answer_ms`, `join_ms`, `guest_bind_ms`, `connect_info_ms`, `bound_ms`.
 //!
-//! A machine that exists is not a machine that runs, and a link that waits for it is not a slow link (Leo,
-//! 2026-12-01: "the p95s are also partially on our side"; that start read `created` at 27 s and its link step as
-//! 76 s, of which 69 s was the dial held for a machine whose daemon had not registered and 0.6 s the link). So the
-//! marks keep four things apart: `created` (the record), `running` (the provider says it runs), `daemon_up` (its
-//! daemon registered) and `connect` (linked). `link` beside them is the dial's own split of the connect
-//! ([`crate::carrier::link_split`]): `attempts`, `machine_wait_ms` and `link_ms`.
-//!
 //! `--timings` prints the same marks as a short table on stderr, so stdout stays the command's answer.
 
 #[cfg(test)]
@@ -31,13 +24,9 @@ pub(super) const FLAG: &str = "--timings";
 
 /// Every mark, in the order a start reaches them, and what it means.
 pub(super) const MARKS: &[(&str, &str)] = &[
-    (
-        "created",
-        "the create answered: the machine's record exists, which is not yet a machine that runs",
-    ),
-    ("running", "the provider reports the machine running"),
-    ("daemon_up", "the machine's daemon registered: the dial's hold on it ended"),
-    ("connect", "linked to the machine: the dial's handshake and mux stream done"),
+    ("created", "the create answered"),
+    ("running", "the machine is running"),
+    ("connect", "linked to the machine: connect_info and the carrier dial"),
     ("machine_config", "its machine config applied"),
     ("secrets", "its secrets delivered"),
     ("session_start", "the chat's tab open; the agent starts"),
@@ -163,23 +152,7 @@ pub(super) fn table(answer: &Value) -> String {
             }
         }
     }
-    if let Some(link) = answer.get("link") {
-        let ms = |key: &str| link.get(key).and_then(Value::as_u64).unwrap_or(0);
-        out.push_str(&format!(
-            "link: {} dial(s), {} ms held for the machine's daemon, {} ms linking\n",
-            ms("attempts"),
-            ms("machine_wait_ms"),
-            ms("link_ms")
-        ));
-    }
     out
-}
-
-/// When the provider reported the machine running, from the command's start: the machine record's `running_since`
-/// (epoch ms, the platform's clock) against the wall clock the command began at. A machine that ran before the
-/// command began (one taken, not made) was running at 0.
-pub(super) fn running_at(running_since_ms: u64, began_wall_ms: u64) -> Duration {
-    Duration::from_millis(running_since_ms.saturating_sub(began_wall_ms))
 }
 
 /// With `--timings`, the table on stderr; the answer's own printing is unchanged.
@@ -264,16 +237,7 @@ pub(super) fn with_create_stages(mut answer: Value, began: Instant, now: Instant
 /// made with `--environment`). The start-session parts are the app's steps in order (CloudStartSession.swift:
 /// `machine`, `connect`, `copy`, `approvals`, `anchor`, `tab`, `start`, `gateway`; a dotted name is a sub-step of the
 /// one after it), so each mark is the step's start plus the parts up to it.
-///
-/// `link` is the dial's own split of the connect ([`crate::carrier::link_split`]): `daemon_up` is the `connect` mark
-/// less the handshake and mux stream of the dial that connected, so the wait for the machine's daemon ends there and
-/// only the link's own time is left between it and `connect`.
-pub(super) fn chat(
-    trace: &Value,
-    taken: &Marks,
-    answer: &Value,
-    link: Option<&crate::carrier::link_split::Split>,
-) -> Marks {
+pub(super) fn chat(trace: &Value, taken: &Marks, answer: &Value) -> Marks {
     let mut marks = taken.clone();
     let steps = trace.get("steps").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     // The start that answered: a start given up on (a stuck fresh machine) is followed by another.
@@ -297,13 +261,6 @@ pub(super) fn chat(
                 "start" => "session_ready",
                 _ => continue,
             };
-            if mark == "connect"
-                && let Some(joined) = link.and_then(|link| link.joined_ms)
-            {
-                // Never before the mark the connect step began at (`created`, or the step's start).
-                let began = at.saturating_sub(part.get("ms").and_then(Value::as_u64).unwrap_or(0));
-                marks.set("daemon_up", Duration::from_millis(at.saturating_sub(joined).max(began)));
-            }
             marks.set(mark, Duration::from_millis(at));
         }
         if parts.is_empty()

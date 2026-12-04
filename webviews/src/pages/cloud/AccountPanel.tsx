@@ -301,7 +301,7 @@ export function AccountPanel({ store, state, strings }: { store: CloudStore; sta
             )}
           </div>
           <MonthUsage store={store} state={state} strings={strings} showAllowance={spendLimitEnabled() && !pool} />
-          {pool && <PoolPanel store={store} state={state} pool={pool} planId={plan.plan_id} strings={strings} />}
+          {pool && <PoolPanel store={store} state={state} pool={pool} strings={strings} />}
           {plan.retention && !unavailable.includes(CloudOps.retentionSet) && (
             <CleanupSettings store={store} state={state} retention={plan.retention} strings={strings} />
           )}

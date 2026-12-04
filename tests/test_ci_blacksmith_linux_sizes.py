@@ -107,6 +107,13 @@ class BlacksmithLinuxSizesTest(unittest.TestCase):
         self.assertEqual(len(pending), PENDING,
                          f"{len(pending)} jobs are pending (allowed {PENDING}); lower PENDING when one moves: {pending}")
 
+    def test_every_size_has_a_price(self) -> None:
+        declared = table()
+        prices = {int(size) for size in declared["prices_usd_per_minute"]}
+        used = {entry[field] for entry in declared["jobs"].values() for field in ("size", "failover", "target")
+                if field in entry}
+        self.assertLessEqual(used, prices)
+
     def test_the_checker(self) -> None:
         fake = {"a.yml#small": "'blacksmith-4vcpu-ubuntu-2404'", "a.yml#big": f"'{BIG}'",
                 "a.yml#map": "fromJSON(needs.runners.outputs.map).linux_32"}

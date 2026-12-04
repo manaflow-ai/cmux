@@ -627,11 +627,6 @@ pub(super) async fn join(
     if let Some(old) = &pending.prior {
         body.set("replaceCredential", json!(old.credential));
     }
-    // On a cmux Cloud machine the hub takes only the platform's own mesh-enroll token
-    // (join_input::hub_refused_cloud_vm says why).
-    if crate::cloud_host::is_cloud_vm() {
-        body.set("cloudVm", json!(true));
-    }
     let refused = || {
         error(
             3,
@@ -649,11 +644,6 @@ pub(super) async fn join(
         hub_client(&pending.hub, None).map_err(|_| hub_error())?.machine_redeem_redeem(&body).await;
     if let Err(e) = answer {
         let e = cmux_cloud_client::ApiError::from_api(e).await;
-        if let Some(refusal) =
-            crate::cli::join_input::hub_refused_cloud_vm(e.status, e.code.as_deref())
-        {
-            return Err(refusal);
-        }
         return Err(match e.status {
             Some(400 | 401 | 404 | 409 | 410) => refused(),
             _ => error(

@@ -37,13 +37,10 @@ pub(super) fn run<C: ControlPlane>(
             Ok(json!({ "snapshot": answer.snapshot }))
         }
         "cloud.snapshot.restore" => {
-            // `size`: a ladder name the restored machine grows to, never below the snapshot's own (cmux-platform
-            // Snapshot.ts `forkSize`); the composer's Cloud options send their picked size with a snapshot.
-            let map = args::object(raw, &["snapshot", "name", "size"])?;
+            let map = args::object(raw, &["snapshot", "name"])?;
             args::id(map, "snapshot")?;
             args::name(map, "name")?;
-            ladder_size(map)?;
-            machine_mutation(ctx, name, trimmed(map, &["snapshot", "name", "size"]))
+            machine_mutation(ctx, name, trimmed(map, &["snapshot", "name"]))
         }
         "cloud.snapshot.delete" => {
             let map = args::object(raw, &["snapshot"])?;
@@ -52,17 +49,5 @@ pub(super) fn run<C: ControlPlane>(
             Ok(json!({ "deleted": true }))
         }
         _ => Err(CloudError::new(codes::UNKNOWN_OP, format!("{name} has no handler"))),
-    }
-}
-
-/// The sizes a restore may name (cmux-platform `CHAT_SIZE_NAMES`).
-const LADDER: &[&str] = &["sm", "md", "lg", "xl", "2xl"];
-
-/// An optional `size` that is a [`LADDER`] name.
-fn ladder_size(map: &serde_json::Map<String, Value>) -> Result<(), CloudError> {
-    match map.get("size") {
-        None => Ok(()),
-        Some(Value::String(size)) if LADDER.contains(&size.as_str()) => Ok(()),
-        Some(_) => Err(CloudError::invalid(format!("size must be one of {}", LADDER.join(", ")))),
     }
 }

@@ -58,18 +58,6 @@ test("an empty prompt in the copy gets a field that takes focus and holds Enter"
   expect(line.defaultPrevented).toBe(false);
 });
 
-// The copy's composer box is a picture of the page: it never grows. The field over its prompt grew down from
-// the prompt's line as the typed text wrapped (up to a third of the window), and its second line drew under
-// the box, over the footer's controls, until the live composer came (seconds in a busy app). It keeps the
-// prompt's size and scrolls inside it, as the live prompt does at its cap.
-test("the field keeps the copy's prompt size as its text wraps", () => {
-  const { doc, copy } = page(PROMPT(EDITABLE));
-  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
-  expect(field.style.height).toBe("48px");
-  expect(field.style.maxHeight).toBe("48px");
-  expect(field.style.overflow).toBe("auto");
-});
-
 test("typing hides the copy's placeholder", () => {
   const { doc, copy } = page(PROMPT(EDITABLE));
   const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;

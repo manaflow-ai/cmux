@@ -143,10 +143,6 @@ public final class HangLog: Sendable {
 
     public var summary: Summary { state.withLock { $0.summary } }
 
-    /// The sequence of the newest record ever appended (0 before the first), cleared or not:
-    /// `records(after:)` with it returns only what comes later.
-    public var lastSequence: UInt64 { state.withLock { $0.nextSequence - 1 } }
-
     public func clear() {
         state.withLock { state in
             state.records.removeAll()

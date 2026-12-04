@@ -29,7 +29,6 @@ use serde_json::Value;
 use super::{ClientTransport, MessageWriter, Mux, Response, send_response};
 use crate::conversation_store::LOCAL_USER;
 use crate::request_origin::ORIGIN_FORBIDDEN;
-use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub(super) const CAPABILITY: &str = "chief-inspect-v1";
 /// The `error_code` for the owner when this daemon has no tools socket.

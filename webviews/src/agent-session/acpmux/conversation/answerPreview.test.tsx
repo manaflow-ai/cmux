@@ -5,21 +5,17 @@
 // and React Doctor check…" ("odd looking"): every one-line preview of a prompt shows the answer, the
 // question muted after it where there is room, never the raw `>` quote.
 import { afterEach, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { Root } from "react-dom/client";
+import { ComposerQueue } from "../ComposerQueue";
+import { shownText } from "../composerQueueModel";
 import type { AcpmuxRow } from "../model";
+import { askText } from "../needsYou/needsYouModel";
 import type { NeedsYouItem } from "../needsYou/model";
+import { minimapTurns } from "../threadMinimap/model";
+import { answerPrompt } from "./nextStepAsk";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { importWithDom } from "../../../../test/support/importWithDom";
-
-// Loaded with a document in place, since this file installs its own DOM per test (import-order-lint).
-const { act } = await importWithDom(() => import("react"));
-const { createRoot } = await importWithDom(() => import("react-dom/client"));
-const { ComposerQueue } = await importWithDom(() => import("../ComposerQueue"));
-const { shownText } = await importWithDom(() => import("../composerQueueModel"));
-const { askText } = await importWithDom(() => import("../needsYou/needsYouModel"));
-const { minimapTurns } = await importWithDom(() => import("../threadMinimap/model"));
-const { answerPrompt } = await importWithDom(() => import("./nextStepAsk"));
 
 const QUESTION = "[trust] Let our pool's results count for the required clippy and React Doctor checks?";
 const SENT = answerPrompt(QUESTION, "Yes", "Claude Code");

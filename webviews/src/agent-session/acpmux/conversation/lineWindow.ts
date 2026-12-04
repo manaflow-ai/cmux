@@ -55,18 +55,6 @@ export type LineWindow = {
 /// the lines it holds.
 type Range = { from: number; to: number; line: number; armed: boolean };
 
-/// The element `box` holds now. A plain function, so a callback that reads it depends on `box` (as the
-/// caller lists it), not on what `box` held when the callback was made.
-function boxNow(box: RefObject<HTMLElement | null>): HTMLElement | null {
-  return box.current;
-}
-
-/// Moves `scroller`'s content by `moved` px. A plain function: the React Compiler treats a hook's
-/// argument (`box`) as read-only and leaves a hook that writes through one uncompiled.
-function scrollBy(scroller: HTMLElement, moved: number): void {
-  scroller.scrollTop += moved;
-}
-
 const chunkFloor = (line: number) => Math.max(0, Math.floor(line / WINDOW_CHUNK) * WINDOW_CHUNK);
 const chunkCeil = (line: number, total: number) => Math.min(total, Math.ceil(line / WINDOW_CHUNK) * WINDOW_CHUNK);
 
@@ -113,15 +101,14 @@ export function useLineWindow(
 
   // The mounted line `line`: the host holds the top spacer (at `base`, after a cut mark), the lines,
   // then the bottom spacer.
-  // Reads only refs, so one function for the hook's life: the callbacks and effects below list it.
-  const lineNode = useCallback((line: number): Element | undefined => {
+  const lineNode = (line: number): Element | undefined => {
     const shown = drawn.current;
     if (line < shown.from || line >= shown.to) return undefined;
     return topNode.current?.parentElement?.children[shown.base + 1 + line - shown.from];
-  }, []);
+  };
 
   const measure = useCallback(() => {
-    const scroller = boxNow(box);
+    const scroller = box.current;
     const head = topNode.current;
     const tail = bottomNode.current;
     if (!scroller || !head || !tail) return;
@@ -171,7 +158,8 @@ export function useLineWindow(
       ? { line: anchor, offset: node.getBoundingClientRect().top - view.top + scroller.scrollTop }
       : null;
     setRange({ ...next, line, armed: true });
-  }, [box, lineNode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `lineNode` reads only refs.
+  }, [box]);
 
   useLayoutEffect(() => {
     const host = topNode.current?.parentElement;
@@ -185,8 +173,9 @@ export function useLineWindow(
     if (!node) return;
     const moved =
       node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - held.offset;
-    if (Math.abs(moved) >= 0.5) scrollBy(scroller, moved);
-  }, [from, to, total, range.line, windowed, box, lineNode]);
+    if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, total, range.line, windowed, box]);
 
   useLayoutEffect(() => {
     const scroller = box.current;

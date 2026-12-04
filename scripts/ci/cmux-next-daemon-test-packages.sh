@@ -19,7 +19,7 @@
 # acpmux's ~300 included, and each window's run died "No space left on device"
 # on the pool: the feat-cmux-next channel stayed at 2b2b65097 (22:57Z).
 # Falls back to the members alone (all their test targets) when a match is in
-# a file it cannot place in one target (a tests/ file no target of its own names), and to `--workspace` when a match is
+# a file it cannot place in one target, and to `--workspace` when a match is
 # outside a member it can name.
 # Usage (from the repository root or cmux-tui/): scripts/ci/cmux-next-daemon-test-packages.sh [MEMBER_DIR]
 # MEMBER_DIR (a member's directory under cmux-tui/, e.g. crates/acpmux) prints that one member's package and

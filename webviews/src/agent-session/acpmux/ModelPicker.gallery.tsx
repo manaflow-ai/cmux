@@ -317,11 +317,8 @@ const accounts: ChatAccounts = {
     ],
     active: "max",
     scope: "chat",
-    family: "claude",
   }),
   set: async () => undefined,
-  // The card's Add account row, as the app's chats have it.
-  add: async () => undefined,
 };
 
 const quick: ModelPickerProps = {

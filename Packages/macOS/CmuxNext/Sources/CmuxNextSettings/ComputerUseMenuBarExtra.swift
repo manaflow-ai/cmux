@@ -27,12 +27,12 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
 
     var isShown: Bool { item != nil }
 
-    /// Shows the dedicated Computer Use item while Computer Use is available and has an active
-    /// (non-stopped) session or is actively acting, and hides it otherwise. Refreshes an open menu in place.
+    /// Shows the dedicated Computer Use item while Computer Use is available and has an active session (or is acting),
+    /// and hides it otherwise. Refreshes an open menu in place.
     func sync(active: Bool) {
         guard let host else { return hide() }
-        let hasActiveSession = host.menuBarComputerUseSessions.contains { !$0.stopped }
-        let shouldShow = host.menuBarComputerUseAvailable && (active || hasActiveSession)
+        let sessions = host.menuBarComputerUseSessions
+        let shouldShow = host.menuBarComputerUseAvailable && (active || !sessions.isEmpty)
         if shouldShow {
             show()
             if let menu = openMenu { fill(menu) }
@@ -42,8 +42,6 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
     }
 
     func hide() {
-        openMenu?.cancelTracking()
-        openMenu = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
     }

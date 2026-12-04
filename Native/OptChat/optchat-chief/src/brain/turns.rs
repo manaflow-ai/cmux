@@ -31,16 +31,6 @@ use optchat_host::{Appended, NewMessage};
 /// `turn_harness` is the harness the Chief's turns run on: a line stuck
 /// because that one is not installed is the Set Up card's to show.
 pub fn stuck_notice(status: &optchat_host::Status, turn_harness: &str) -> Option<String> {
-    stuck_notice_for(status, turn_harness, None)
-}
-
-/// [`stuck_notice`], with the compactor's actual harness (`None` for the direct API route):
-/// generic sign-in failures only stay quiet when the compactor shares `turn_harness`.
-pub fn stuck_notice_for(
-    status: &optchat_host::Status,
-    turn_harness: &str,
-    compactor_harness: Option<&str>,
-) -> Option<String> {
     let error = |node: &optchat_core::NodeId| {
         status
             .failures
@@ -48,10 +38,9 @@ pub fn stuck_notice_for(
             .find(|f| f.node == *node)
             .map(|f| f.error.as_str())
     };
-    // The turns' own agent missing or signed out is handled by the Set Up / sign-in card, not a memory notice.
+    // The turns' own agent not installed is the Set Up card's to say, not a memory notice.
     let lasting = |e: &str| {
         !crate::harness_gate::turn_agent_missing(e, turn_harness)
-            && !crate::harness_gate::turn_agent_signed_out(e, turn_harness, compactor_harness)
             && (e.starts_with(optchat_host::SETUP_ERROR)
                 || optchat_host::error_class(e).is_some_and(|c| c.permanent()))
     };
@@ -127,12 +116,11 @@ impl Brain {
             self.interrupt.clone(),
             self.marker_refused.clone(),
         );
-        let (ttl_refused, ttl_stale, session_dir, turn_harness, compactor_harness) = (
+        let (ttl_refused, ttl_stale, session_dir, turn_harness) = (
             self.ttl_refused.clone(),
             self.ttl_stale.clone(),
             self.settings.session_dir.clone(),
             self.turn_harness().to_owned(),
-            self.compactor_harness().map(str::to_owned),
         );
         let spawned = std::thread::Builder::new()
             .name("turn".into())
@@ -187,8 +175,7 @@ impl Brain {
                     // retracted once no such line is left, even while
                     // another line waits out timeouts (issue 36026).
                     let status = chat.status();
-                    let notice =
-                        stuck_notice_for(&status, &turn_harness, compactor_harness.as_deref());
+                    let notice = stuck_notice(&status, &turn_harness);
                     let cleared = notice.is_none();
                     let _ = tx.send(Input::CompactorStuck(notice));
                     // Every stuck node built: the compactor works, which

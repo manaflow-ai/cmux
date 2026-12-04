@@ -213,10 +213,10 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     }
     private var assistiveRequests = AssistiveClientRequests(environment: ProcessInfo.processInfo.environment)
 
-    /// Always AppKit's too, so WebKit pages (Make cmux Yours, cmux#66788) build their tree for a client.
     nonisolated override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
-        super.accessibilitySetValue(value, forAttribute: attribute)
-        guard AssistiveClientRequests.attributes.contains(attribute.rawValue), Thread.isMainThread else { return }
+        guard AssistiveClientRequests.attributes.contains(attribute.rawValue), Thread.isMainThread else {
+            return super.accessibilitySetValue(value, forAttribute: attribute)
+        }
         let number = value as? NSNumber
         MainActor.assumeIsolated { // main-proof: checked Thread.isMainThread above
             let wanted = assistiveRequests.wantsAccessibility

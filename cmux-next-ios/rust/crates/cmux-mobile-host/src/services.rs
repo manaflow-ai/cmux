@@ -818,12 +818,6 @@ async fn splice(
     let requests = Arc::clone(&account);
     let (daemon_read, mut daemon_write) = socket.into_split();
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
-    // What this channel asked, what the daemon answered, what was dropped and why
-    // (daemon_trace.rs): never a terminal's text.
-    let trace = Arc::new(crate::daemon_trace::Trace::new(label));
-    let reader_trace = Arc::clone(&trace);
-    let side_trace = Arc::clone(&trace);
-    let input_trace = Arc::clone(&trace);
     // The daemon lane: the phone's terminal size claims, released when it
     // leaves on purpose (size_release.rs).
     let claims = terminal_folders.is_some();
@@ -859,7 +853,6 @@ async fn splice(
             let mut line = Vec::new();
             match reader.read_until(b'\n', &mut line).await {
                 Ok(0) | Err(_) => {
-                    reader_trace.end(crate::daemon_trace::End::DaemonClosed);
                     // Every sync's last lines, in order, before the stream ends.
                     if let Some(viewport) = &mut viewport {
                         let _ = viewport.finish().await;
@@ -871,25 +864,16 @@ async fn splice(
                     if answers.answer(&line) {
                         continue;
                     }
-                    // Before `completed` restores a phone's own id: the id hostd sent.
-                    reader_trace.reply(&line);
                     let line = completed.answer(line);
-                    let Some(line) = reply_policy.reply(line) else {
-                        reader_trace.dropped("policy");
-                        continue;
-                    };
+                    let Some(line) = reply_policy.reply(line) else { continue };
                     let line = match &trim_replies {
                         Some(trim) => trim.reply(line),
                         None => line,
                     };
-                    let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else {
-                        reader_trace.dropped("exposure");
-                        continue;
-                    };
+                    let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
                     if let Some(viewport) = &mut viewport {
                         // Its own lines and this one, stamped when asked, in order.
                         if viewport.on_line(line).await.is_err() {
-                            reader_trace.end(crate::daemon_trace::End::PhoneGone);
                             return;
                         }
                         continue;
@@ -900,7 +884,6 @@ async fn splice(
                         stamps.line(&line);
                     }
                     if daemon_lines.send(line).await.is_err() {
-                        reader_trace.end(crate::daemon_trace::End::PhoneGone);
                         return;
                     }
                 }
@@ -949,16 +932,8 @@ async fn splice(
                     }
                     // Only this worker waits. Terminal sends, daemon replies,
                     // close handling and size release remain live on their tasks.
-                    match tokio::time::timeout(SIDE_COMPLETION_WAIT, completion).await {
-                        Ok(Ok(())) => {}
-                        // The scope closed: the splice is already ending.
-                        Ok(Err(_)) => return,
-                        // No reply in its bound. The splice ends, and says so: before,
-                        // this closed the channel as a plain end of file, no line logged.
-                        Err(_) => {
-                            side_trace.end(crate::daemon_trace::End::Unanswered);
-                            return;
-                        }
+                    if !matches!(tokio::time::timeout(SIDE_COMPLETION_WAIT, completion).await, Ok(Ok(()))) {
+                        return;
                     }
                 }
             }
@@ -979,20 +954,14 @@ async fn splice(
                     match ready {
                         Verdict::Rewrite(mut line) => {
                             if let Some(answer) = daemon_exposure_refusal(&line, request_exposure.as_ref()) {
-                                input_trace.refused(&line, &answer);
                                 if refusals.send(answer).await.is_err() { return; }
                                 continue;
                             }
                             sized.observe(&line);
-                            input_trace.request(&line);
                             line.push(b'\n');
-                            if daemon_write.write_all(&line).await.is_err() {
-                                input_trace.end(crate::daemon_trace::End::DaemonClosed);
-                                return;
-                            }
+                            if daemon_write.write_all(&line).await.is_err() { return; }
                         }
                         Verdict::Refuse(answer) => {
-                            input_trace.refused(b"", answer.as_bytes());
                             let mut answer = answer.into_bytes();
                             answer.push(b'\n');
                             if refusals.send(answer).await.is_err() { return; }
@@ -1004,7 +973,6 @@ async fn splice(
                 event = receiver.recv() => event,
                 // hostd is stopping (iPhone connections off, the app quitting).
                 () = async { drop(stopping.wait_for(|stopping| *stopping).await) }, if claims => {
-                    input_trace.end(crate::daemon_trace::End::Stopping);
                     release_claims(&sized, &releases, &mut daemon_write, crate::size_release::ReleaseReason::Stopping).await;
                     return;
                 }
@@ -1012,16 +980,12 @@ async fn splice(
             let bytes = match event {
                 Some(ChannelEvent::Data(bytes)) => bytes,
                 Some(ChannelEvent::Closed(info)) => {
-                    input_trace.end(crate::daemon_trace::End::PhoneClosed);
                     if claims && let Some(reason) = crate::size_release::ReleaseReason::for_close(&info) {
                         release_claims(&sized, &releases, &mut daemon_write, reason).await;
                     }
                     return;
                 }
-                None => {
-                    input_trace.end(crate::daemon_trace::End::PhoneClosed);
-                    return;
-                }
+                None => return,
             };
             // Only the new bytes are scanned: the bytes held from earlier chunks have no
             // newline, so a long line in many chunks costs one pass, not one per chunk.
@@ -1085,9 +1049,7 @@ async fn splice(
                 {
                     let request = checked.unwrap().clone();
                     if side_tx.try_send((request, verdict)).is_err() {
-                        let answer = side_busy(&line);
-                        input_trace.refused(&line, answer.as_bytes());
-                        let mut answer = answer.into_bytes();
+                        let mut answer = side_busy(&line).into_bytes();
                         answer.push(b'\n');
                         if refusals.send(answer).await.is_err() {
                             return;
@@ -1100,10 +1062,8 @@ async fn splice(
                         if claims {
                             sized.observe(&line);
                         }
-                        input_trace.request(&line);
                         line.push(b'\n');
                         if daemon_write.write_all(&line).await.is_err() {
-                            input_trace.end(crate::daemon_trace::End::DaemonClosed);
                             return;
                         }
                     }
@@ -1111,15 +1071,12 @@ async fn splice(
                         if claims {
                             sized.observe(&line);
                         }
-                        input_trace.request(&line);
                         line.push(b'\n');
                         if daemon_write.write_all(&line).await.is_err() {
-                            input_trace.end(crate::daemon_trace::End::DaemonClosed);
                             return;
                         }
                     }
                     Verdict::Refuse(answer) => {
-                        input_trace.refused(&line, answer.as_bytes());
                         let mut answer = answer.into_bytes();
                         answer.push(b'\n');
                         if refusals.send(answer).await.is_err() {
@@ -1133,7 +1090,6 @@ async fn splice(
                     crate::policy::error_line(None, "too_large", "request exceeds 4 MiB").into_bytes();
                 answer.push(b'\n');
                 let _ = refusals.send(answer).await;
-                input_trace.end(crate::daemon_trace::End::TooLarge);
                 return;
             }
         }
@@ -1147,7 +1103,6 @@ async fn splice(
                     let mark = crate::paint_latency::flush_mark(&line);
                     account.reply(&line, line.len());
                     if sender.send_marked(Bytes::from(line), mark).await.is_err() {
-                        trace.end(crate::daemon_trace::End::PhoneGone);
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
                         // sizes: let that finish (bounded) instead of aborting it,
@@ -1194,17 +1149,6 @@ async fn splice(
     side_workers.abort_all();
     to_daemon.abort();
     from_daemon.abort();
-    trace.summary();
-    if trace.ended() == Some(crate::daemon_trace::End::Unanswered) {
-        // A known code for the phone, and serve's "refused or failed" line in the log.
-        return Err(Refusal::new(
-            "unavailable",
-            format!(
-                "cmux-tui session {label}: no reply to an ordered request in {}s",
-                SIDE_COMPLETION_WAIT.as_secs()
-            ),
-        ));
-    }
     Ok(())
 }
 

@@ -391,20 +391,6 @@ fn ready_for(machine: &str, op: Op) -> Result<(Ready, Option<Sync>), Value> {
     Ok((ready, Some(Sync { step: prepared.step, carried: prepared.carried })))
 }
 
-/// `op` and its step once the dial named the person's role on the machine
-/// ([`super::github_login_carry::for_role`]): on a teammate's machine a
-/// `sync-github-login` carry turns into a forget. Every other op is kept.
-fn for_role(op: Ready, sync: Option<Sync>, vmk: Option<contract::Vmk>) -> (Ready, Option<Sync>) {
-    let Some(Sync { step, carried }) = sync else { return (op, None) };
-    let Ready::GitHost { host, token, login } = op else {
-        return (op, Some(Sync { step, carried }));
-    };
-    let prepared = super::github_login_carry::Prepared { step, token, login, carried };
-    let prepared = super::github_login_carry::for_role(prepared, vmk);
-    let op = Ready::GitHost { host, token: prepared.token, login: prepared.login };
-    (op, Some(Sync { step: prepared.step, carried: prepared.carried }))
-}
-
 /// Seal `op` to `daemon_key` for `machine`.
 fn sealed(daemon_key: &[u8; 32], machine: &str, op: Ready) -> Result<WorkspaceRequest, Value> {
     match op {
@@ -477,15 +463,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(source) => Arc::new(source),
         Err(failure) => return dial_failed(&failure),
     };
-    // Sealed to the machine daemon's key, never to this one: a dial key of
-    // its own serves as well (`noise_key::dial_identity`).
-    let identity = match noise_key::dial_identity() {
-        Ok((identity, why)) => {
-            if let Some(why) = why {
-                eprintln!("cmux carrier: dialing with a key for this session only: {why}");
-            }
-            identity
-        }
+    let identity = match noise_key::device_identity() {
+        Ok(identity) => identity,
         Err(why) => return dial_failed(&Failure::fatal(contract::Step::Handshake, why)),
     };
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else {
@@ -515,16 +494,13 @@ pub(super) fn run(args: &[String]) -> i32 {
         let dialed = match client::dial(&plan).await {
             Ok(dialed) => dialed,
             Err(failure) => {
-                return (self::failure(failure.step.error_code(), None, failure.retryable), sync);
+                return self::failure(failure.step.error_code(), None, failure.retryable);
             }
         };
-        // A teammate's machine (the grant's `vmk`): never this person's login.
-        let (op, sync) = for_role(op, sync, dialed.vmk);
         // The exchange and the shutdown stay inside the same deadline.
-        (exchange(dialed, &machine, op, plan.deadline).await, sync)
+        exchange(dialed, &machine, op, plan.deadline).await
     });
     runtime.shutdown_timeout(super::STDIO_SHUTDOWN_TIMEOUT);
-    let (line, sync) = line;
     let line = match sync {
         Some(Sync { step, carried }) => {
             let dir = super::github_login_carry::records_dir();

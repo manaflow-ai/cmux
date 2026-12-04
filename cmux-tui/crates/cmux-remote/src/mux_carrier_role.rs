@@ -14,9 +14,8 @@ use cmux_link::carrier_role;
 use cmux_link::token::VmKind;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// How long the daemon has to answer the stamp. Wide enough for a resuming or
-/// checkpointing session daemon without stalling a broken stream indefinitely.
-pub(crate) const STAMP_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the daemon has to answer the stamp.
+pub(crate) const STAMP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Why a stream was refused before any of the person's bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

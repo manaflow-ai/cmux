@@ -10,12 +10,8 @@ build can be omitted when no app input is reachable.
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import re
 import sys
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 
@@ -100,57 +96,7 @@ def affected(root: Path, changed: list[str]) -> tuple[bool, str]:
     return False, "all changed packages are outside the Xcode app dependency closure"
 
 
-_SHA = re.compile(r"[0-9a-f]{40}")
-
-
-def last_green_sha(runs: list[dict], before_run: int) -> str:
-    """The head of the newest successful push run older than ``before_run``, or ``""``.
-
-    A cancelled run (the push group drops pending runs) or a red one does not count, so the
-    next push still builds everything that changed since the last tree that passed.
-    """
-    for run in sorted(runs, key=lambda r: int(r.get("run_number") or 0), reverse=True):
-        if int(run.get("id") or 0) == before_run:
-            continue
-        if run.get("event") != "push" or run.get("conclusion") != "success":
-            continue
-        sha = str(run.get("head_sha") or "")
-        if _SHA.fullmatch(sha):
-            return sha
-    return ""
-
-
-def last_green(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="ios_simulator_inputs.py last-green")
-    parser.add_argument("--repo", required=True)
-    parser.add_argument("--workflow", required=True)
-    parser.add_argument("--branch", required=True)
-    parser.add_argument("--before-run", type=int, default=0)
-    args = parser.parse_args(argv)
-    query = urllib.parse.urlencode({"branch": args.branch, "event": "push", "status": "success", "per_page": "20"})
-    url = (f"https://api.github.com/repos/{args.repo}/actions/workflows/"
-           f"{urllib.parse.quote(args.workflow, safe='')}/runs?{query}")
-    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
-            runs = json.load(response).get("workflow_runs") or []
-    except (OSError, ValueError) as error:
-        print(f"last-green: {error}", file=sys.stderr)
-        return 1
-    sha = last_green_sha(runs, args.before_run)
-    if not sha:
-        print("last-green: no successful push run", file=sys.stderr)
-        return 1
-    print(sha)
-    return 0
-
-
 def main() -> int:
-    if sys.argv[1:2] == ["last-green"]:
-        return last_green(sys.argv[2:])
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--changed-files", type=Path, required=True)

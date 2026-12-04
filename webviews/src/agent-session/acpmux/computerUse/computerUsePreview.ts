@@ -31,8 +31,6 @@ import { usePaneView, viewStore } from "../paneViewStore";
 /// The small card's width: a share of the pane's width, kept between a floor and a ceiling
 /// (computerUsePreview.css --cu-preview-small: clamp(180px, 28vw, 320px)).
 export const COMPUTER_USE_PREVIEW_WIDTH = { min: 180, share: 0.28, max: 320 } as const;
-/// The narrowest width the person can drag-resize the preview card down to.
-export const COMPUTER_USE_PREVIEW_MIN_WIDTH = 140;
 /// The room the card keeps beyond its width: 12px from the pane edge and a 12px gap to the column.
 const COMPUTER_USE_PREVIEW_MARGINS = 24;
 
@@ -71,17 +69,12 @@ export type ComputerUsePreview = {
 };
 
 export type ComputerUsePreviewSize = "small" | "large" | "full";
-/// Which edge or corner handle the person drags to manually resize the card.
-export type ComputerUsePreviewResizeEdge = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
-/// Fractions (0 left/top, 1 right/bottom) of the room around the card, so it stays in the pane at any size; plus its size and optional manual pixel width.
-export type ComputerUsePreviewPlace = { x: number; y: number; size: ComputerUsePreviewSize; width?: number };
+/// Fractions (0 left/top, 1 right/bottom) of the room around the card, so it stays in the pane at any size; plus its size.
+export type ComputerUsePreviewPlace = { x: number; y: number; size: ComputerUsePreviewSize };
 /// A new session's place: top right, small.
 export const DEFAULT_COMPUTER_USE_PREVIEW_PLACE: ComputerUsePreviewPlace = { x: 1, y: 0, size: "small" };
-/// The person's change, the page's own until the host's push agrees. `width: null` clears a manual resize width.
-export type ComputerUsePreviewMove = Partial<Omit<ComputerUsePreviewPlace, "width">> & {
-  width?: number | null;
-  hidden?: boolean;
-};
+/// The person's change, the page's own until the host's push agrees.
+export type ComputerUsePreviewMove = Partial<ComputerUsePreviewPlace> & { hidden?: boolean };
 
 export type ComputerUsePreviewPointer = { x: number; y: number; click: number; windowWidth?: number };
 
@@ -158,26 +151,8 @@ const sameTelepointers = (a?: ComputerUsePreviewTelepointers, b?: ComputerUsePre
 const cards = viewStore<ComputerUsePreview | null>(null);
 /// Moving and full size; on by default so the person can drag the preview anywhere in the pane.
 let controls = true;
-/// Sessions closed in each view: hidden permanently at once, before the host's push.
-const closedByView = new Map<string | null, Set<string>>();
-function closedOf(view: string | null): Set<string> {
-  let closed = closedByView.get(view);
-  if (!closed) {
-    closed = new Set();
-    closedByView.set(view, closed);
-  }
-  return closed;
-}
-/// Manual drag-resize widths (px) chosen by the person, by view and session: kept across host frame pushes.
-const widthsByView = new Map<string | null, Map<string, number>>();
-function widthsOf(view: string | null): Map<string, number> {
-  let widths = widthsByView.get(view);
-  if (!widths) {
-    widths = new Map();
-    widthsByView.set(view, widths);
-  }
-  return widths;
-}
+/// The session closed in a view: hidden at once, before the host's push.
+const closedBy = viewStore<string | undefined>(undefined);
 /// The person's moves the host has not echoed, by view and session: drawn in that view until its push agrees.
 const movesByView = new Map<string | null, Map<string, ComputerUsePreviewMove>>();
 function movesOf(view: string | null): Map<string, ComputerUsePreviewMove> {
@@ -202,44 +177,32 @@ function notify(view?: string | null): void {
 
 function withMoves(view: string | null): ComputerUsePreview | null {
   const card = cards.get(view);
-  if (!card) return null;
-  return withMove(
-    card,
-    movesOf(view).get(card.session),
-    widthsOf(view).get(card.session),
-    closedOf(view).has(card.session),
-    controls,
-  );
+  return card && withMove(card, movesOf(view).get(card.session), card.session === closedBy.get(view), controls);
 }
 
-/// `card` with `move` and manual `width` over it; `closedHere`: closed on this page; `movable`: Labs controls on.
+/// `card` with `move` over it; `closedHere`: closed on this page; `movable`: Labs controls on.
 function withMove(
   card: ComputerUsePreview,
   move: ComputerUsePreviewMove | undefined,
-  width: number | undefined,
   closedHere: boolean,
   movable: boolean,
 ): ComputerUsePreview | null {
-  // Dismissed here or by the host: gone forever for this session, nothing left in its place.
+  // Dismissed here or by the host: gone, nothing left in its place.
   if (closedHere || card.hidden === true || move?.hidden === true) return null;
   if (!movable) {
     // Top right card: only size follows the person.
     const size = move?.size ?? card.place?.size;
     return { ...card, place: { ...DEFAULT_COMPUTER_USE_PREVIEW_PLACE, size: size === "large" ? "large" : "small" } };
   }
-  if (!move && width === undefined) return card;
-  const base = card.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE;
-  const { hidden: _hidden, width: _width, ...place } = move ?? {};
-  const nextPlace: ComputerUsePreviewPlace = { ...base, ...place };
-  if (width !== undefined) nextPlace.width = width;
-  else delete nextPlace.width;
-  return { ...card, place: nextPlace };
+  if (!move) return card;
+  const { hidden: _hidden, ...place } = move;
+  return { ...card, place: { ...(card.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE), ...place } };
 }
 
 /// Whether the host's card already matches the person's move.
 function echoes(card: ComputerUsePreview, move: ComputerUsePreviewMove): boolean {
   if (!card.place) return false;
-  const { hidden, width: _width, ...place } = move;
+  const { hidden, ...place } = move;
   if (hidden !== undefined && (card.hidden === true) !== hidden) return false;
   return samePlace(card.place, { ...card.place, ...place });
 }
@@ -288,13 +251,13 @@ export function setComputerUsePreview(value: unknown, view: string | null = null
   // Host had it hidden as asked here, now shows it with nothing pending: another surface restored it, so this page's close is over.
   if (
     next &&
-    closedOf(view).has(next.session) &&
+    closedBy.get(view) === next.session &&
     current?.session === next.session &&
     current.hidden === true &&
     next.hidden !== true &&
     !movesOf(view).has(next.session)
   )
-    closedOf(view).delete(next.session);
+    closedBy.set(undefined, view);
   cards.set(next, view);
   // The host speaks for the place once its push matches the person's ask.
   const moves = movesOf(view);
@@ -309,10 +272,8 @@ export function currentComputerUsePreview(view: string | null = null): ComputerU
 
 /// Hides `session`'s card here at once (close button); the host's push agrees later.
 export function closeComputerUsePreview(session: string, view: string | null = null): void {
-  const closed = closedOf(view);
-  if (closed.has(session) && movesOf(view).get(session)?.hidden === true) return;
-  if (closed.size >= 64) closed.clear();
-  closed.add(session);
+  if (closedBy.get(view) === session && movesOf(view).get(session)?.hidden === true) return;
+  closedBy.set(session, view);
   moveComputerUsePreview(session, { hidden: true }, view);
 }
 
@@ -322,19 +283,9 @@ export function moveComputerUsePreview(
   move: ComputerUsePreviewMove,
   view: string | null = null,
 ): void {
-  const widths = widthsOf(view);
-  if (move.width === null) {
-    widths.delete(session);
-  } else if (typeof move.width === "number" && Number.isFinite(move.width) && move.width > 0) {
-    if (widths.size >= 16 && !widths.has(session)) widths.clear();
-    widths.set(session, Math.round(move.width));
-  }
-  const { width: _width, ...hostMove } = move;
-  if (Object.keys(hostMove).length > 0) {
-    const moves = movesOf(view);
-    if (moves.size >= 16 && !moves.has(session)) moves.clear();
-    moves.set(session, { ...moves.get(session), ...hostMove });
-  }
+  const moves = movesOf(view);
+  if (moves.size >= 16 && !moves.has(session)) moves.clear();
+  moves.set(session, { ...moves.get(session), ...move });
   notify(view);
 }
 
@@ -342,12 +293,11 @@ export function moveComputerUsePreview(
 export const computerUsePreviewPlace = (preview: ComputerUsePreview): ComputerUsePreviewPlace =>
   preview.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE;
 
-/// Whether the card sits where the column keeps its room (top right, small, default width, shown); moved, larger, resized or hidden, the column reclaims it. With Labs controls off (`movable` false) the column keeps room at either size.
+/// Whether the card sits where the column keeps its room (top right, small, shown); moved, larger or hidden, the column reclaims it. With Labs controls off (`movable` false) the column keeps room at either size.
 export function computerUsePreviewDocked(preview: ComputerUsePreview, movable = true): boolean {
   if (preview.hidden) return false;
   if (!movable) return true;
-  const place = computerUsePreviewPlace(preview);
-  return place.width === undefined && samePlace(place, DEFAULT_COMPUTER_USE_PREVIEW_PLACE);
+  return samePlace(computerUsePreviewPlace(preview), DEFAULT_COMPUTER_USE_PREVIEW_PLACE);
 }
 
 /// Pixels a press may move before it is a drag, not a click.
@@ -357,59 +307,6 @@ export const COMPUTER_USE_PREVIEW_DRAG_SLOP = 4;
 export function dragFraction(from: number, delta: number, room: number): number {
   if (!(room > 0)) return clampFraction(from);
   return clampFraction(from + delta / room);
-}
-
-/// Computes the new clamped `(x, y)` fractions and pixel `width` when dragging a resize edge or
-/// corner, preserving the card's aspect ratio and keeping the opposite edge/corner anchored.
-export function resizePreviewBox({
-  edge,
-  dx,
-  dy,
-  start,
-  pane,
-  minWidth = COMPUTER_USE_PREVIEW_MIN_WIDTH,
-}: {
-  edge: ComputerUsePreviewResizeEdge;
-  dx: number;
-  dy: number;
-  start: { left: number; top: number; width: number; height: number };
-  pane: { width: number; height: number; top: number; margin: number };
-  minWidth?: number;
-}): { x: number; y: number; width: number } {
-  const aspect = start.width > 0 && start.height > 0 ? start.height / start.width : 0.625;
-  const maxByPaneW = Math.max(minWidth, pane.width - 2 * pane.margin);
-  const maxByPaneH = Math.max(minWidth, (pane.height - pane.top - pane.margin) / aspect);
-  const maxWidth = Math.max(minWidth, Math.min(maxByPaneW, maxByPaneH));
-  const hasE = edge.includes("e");
-  const hasW = edge.includes("w");
-  const hasS = edge.includes("s");
-  const hasN = edge.includes("n");
-  let dw = 0;
-  if ((hasE || hasW) && (hasN || hasS)) {
-    const dwX = hasE ? dx : -dx;
-    const dwY = (hasS ? dy : -dy) / aspect;
-    dw = Math.abs(dwX) >= Math.abs(dwY) ? dwX : dwY;
-  } else if (hasE) {
-    dw = dx;
-  } else if (hasW) {
-    dw = -dx;
-  } else if (hasS) {
-    dw = dy / aspect;
-  } else if (hasN) {
-    dw = -dy / aspect;
-  }
-  const width = Math.round(Math.min(maxWidth, Math.max(minWidth, start.width + dw)));
-  const height = width * aspect;
-  let left = start.left;
-  if (hasW) left = start.left + (start.width - width);
-  else if (!hasE) left = start.left + (start.width - width) / 2;
-  let top = start.top;
-  if (hasN) top = start.top + (start.height - height);
-  const roomW = pane.width - width - 2 * pane.margin;
-  const roomH = pane.height - height - pane.top - pane.margin;
-  const x = roomW > 0 ? clampFraction((left - pane.margin) / roomW) : 0;
-  const y = roomH > 0 ? clampFraction((top - pane.top) / roomH) : 0;
-  return { x, y, width };
 }
 
 /// The app's name the card's label says: trimmed, or none.
@@ -467,17 +364,15 @@ export function useComputerUsePreviewControls(): boolean {
 
 /// `card` with the person's moves over it, redrawn on each move, whoever supplied the card.
 export function useComputerUsePreviewMoves(card: ComputerUsePreview | null): ComputerUsePreview | null {
-  // The session's move, manual width and closed flag are the snapshots (a move stores a new object), so a memoized render (React Compiler) keys on them; an unused store read let the compiler keep the pre-move card.
+  // The session's move and closed flag are the snapshots (a move stores a new object), so a memoized render (React Compiler) keys on them; an unused store read let the compiler keep the pre-move card.
   const view = usePaneView();
   const session = card?.session;
   const moveOf = () => (session === undefined ? undefined : movesOf(view).get(session));
-  const widthOf = () => (session === undefined ? undefined : widthsOf(view).get(session));
-  const closedOfSession = () => session !== undefined && closedOf(view).has(session);
+  const closedOf = () => session !== undefined && session === closedBy.get(view);
   const move = useSyncExternalStore(subscribe, moveOf, moveOf);
-  const width = useSyncExternalStore(subscribe, widthOf, widthOf);
-  const closedHere = useSyncExternalStore(subscribe, closedOfSession, closedOfSession);
+  const closedHere = useSyncExternalStore(subscribe, closedOf, closedOf);
   const movable = useComputerUsePreviewControls();
-  return card && withMove(card, move, width, closedHere, movable);
+  return card && withMove(card, move, closedHere, movable);
 }
 
 declare global {

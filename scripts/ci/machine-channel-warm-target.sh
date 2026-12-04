@@ -69,15 +69,7 @@
 # fingerprint is pinned to the triple, so it keeps this output on every host.
 set -euo pipefail
 
-# A persistent runner is a pool-startup.sh slot (cmuxterm-hq build-fleet/swift-linux-builder/gha-runners): it
-# keeps HOME across jobs. GCP pool VMs name theirs cmux-runner-pool-*; owned dedicated servers run the same
-# script under their host's own name and every slot's .env sets the job-done
-# hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
-# owned server) found no warm target and rebuilt every workspace crate: 65 min.
-pool_runner() {
-  [[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "${HOME:-}" == /* ]] || return 1
-  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
-}
+pool_runner() { [[ "${RUNNER_NAME:-}" =~ ^cmux-runner-pool-[A-Za-z0-9_.-]+$ && "${HOME:-}" == /* ]]; }
 pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then

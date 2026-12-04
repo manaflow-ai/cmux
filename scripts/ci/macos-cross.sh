@@ -341,28 +341,25 @@ cmd_all() {
     # --timings: cargo-groups.sh prints each long group's slowest and last units (compile vs
     # the fat-LTO link of the "bin" unit). It changes no output.
     local build="cargo build --release --locked --timings --target $t"
-    # The cmux-tui workspace's groups also take the release profile's arguments
-    # (scripts/ci/cmux-tui-release-profile.sh: nothing for `release`, 16 codegen units for the four
-    # giant crates for `nightly`). The Cloud server and the screen detector are other workspaces.
-    local tui_build="$build${CMUX_TUI_RELEASE_PROFILE_ARGS:-}"
     local preread_group=()
     if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
-      preread_group=("cmux-launch-preread" "cd $(q "$tui") && $tui_build -p cmux-launch-preread --bin cmux-launch-preread")
+      preread_group=("cmux-launch-preread" "cd $(q "$tui") && $build -p cmux-launch-preread --bin cmux-launch-preread")
     fi
     # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
     # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
     # 95 min leg (job 141196300186, 2026-11-29).
     "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
-      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
       ${preread_group[@]+"${preread_group[@]}"} \
-      "cmux-holder" "cd $(q "$tui") && $stamps $tui_build -p cmux-holder --bin cmux-holder" \
-      "cmux-app-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-app-host --bin cmux-app-host" \
-      "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $tui_build -p cmux-browser-host --bin cmux-browser-host" \
+      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+      ${preread_group[@]+"${preread_group[@]}"} \
+      "cmux-holder" "cd $(q "$tui") && $stamps $build -p cmux-holder --bin cmux-holder" \
+      "cmux-app-host" "cd $(q "$tui") && $stamps $build -p cmux-app-host --bin cmux-app-host" \
+      "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
       "cmux-cloud" "cd $(q "$repo_root/first-party-apps/cloud/server") && $build --bin cmux-cloud" \
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
-      "cmux-relay" "cd $(q "$tui") && $stamps $tui_build -p cmux-relay --bin cmux-relay" \
-      "chatmux-relay" "cd $(q "$tui") && $stamps $tui_build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $tui_build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
+      "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
+      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
     # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit

@@ -56,8 +56,7 @@ def all_guards_no_release():
 
 # ci.yml skips label events for labels it does not read (tests/test_ci_label_events_skip_full_ci.py).
 LABEL_EVENT_GUARD = (
-    # Removing a coverage label (full-ci, dev-build, ready-to-land) re-runs nothing (#58222).
-    "!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"dev-build\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))"
+    "!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('[\"full-ci\",\"dev-build\"]'), github.event.label.name))"
 )
 
 
@@ -146,12 +145,10 @@ class LinuxGuardRoutingTests(unittest.TestCase):
                 helper = root / "scripts/ci/detect_linux_guard_changes.py"
                 helper.parent.mkdir(parents=True)
                 helper.write_text('raise SystemExit("candidate helper must not run")\n')
-                # The step reads the changed-file list from $RUNNER_TEMP (#52813).
-                (root / "cmux-ci-changed-files.txt").write_text(changed + "\n")
                 actual_script = script.replace("/tmp/cmux-ci-changed-files.txt", str(changed_file))
                 result = subprocess.run(
                     ["bash", "-c", actual_script], cwd=root, capture_output=True, text=True,
-                    env={**os.environ, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(root),
+                    env={**os.environ, "GITHUB_OUTPUT": str(output),
                          "EVENT_NAME": "pull_request", "MACOS": "false"},
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -328,10 +325,8 @@ class LinuxGuardRoutingTests(unittest.TestCase):
     def test_linux_preflight_skips_when_macos_route_is_false(self):
         block = workflow_job_block("linux-preflight")
         self.assertIn(
-            "if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
-            + LABEL_EVENT_GUARD
-            # A failed router skips its jobs on a PR (#58306).
-            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}",
+            "if: ${{ (!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
+            + LABEL_EVENT_GUARD + " }}",
             block,
         )
 

@@ -6,7 +6,7 @@
 // comes from the host lists' `computer_use`, live through cmux.settings.host.changed; every
 // setting is a schema row (`settings.group.computerUse`), which SectionView does not draw a
 // second time (COMPUTER_USE_ROWS).
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useRowState, useSettingsState, useStore } from "../context";
@@ -39,43 +39,14 @@ function statusText(state: ComputerUseState): string {
   return t(`settingsWindow.computerUse.phase.${state.phase}`);
 }
 
-/** Core switches shown by default; secondary fine-tuning switches sit under Advanced options. */
-const CORE_SWITCHES = new Set<string>([
-  "computerUse.allowOwnMachines",
-  "computerUse.pauseOnTakeover",
-  "computerUse.showCursor",
-  "computerUse.livePreview",
-  "computerUse.whileLocked",
-]);
-
-/** Schema rows kept off the Computer Use page. */
-const HIDDEN_SWITCHES = new Set<string>(["computerUse.cursorTag"]);
-
 function Grant({ granted }: { granted: boolean | null }) {
-  if (granted === null) {
-    return <span className="computer-use-status-text">{t("settingsWindow.computerUse.unknown")}</span>;
-  }
+  if (granted === null) return <span className="badge">{t("settingsWindow.computerUse.unknown")}</span>;
   return granted ? (
-    <span className="computer-use-status-text" data-granted="true">
-      <svg
-        className="agent-tools-check"
-        width="14"
-        height="14"
-        viewBox="0 0 14 14"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M2.8 7.4 5.7 10.3 11.2 4.2" />
-      </svg>
+    <span className="badge" data-granted="true">
       {t("settingsWindow.computerUse.allowed")}
     </span>
   ) : (
-    <span className="computer-use-status-text" data-granted="false">
-      <span className="computer-use-dot" aria-hidden="true" />
+    <span className="badge badge-warning" data-granted="false">
       {t("settingsWindow.computerUse.notAllowed")}
     </span>
   );
@@ -83,7 +54,7 @@ function Grant({ granted }: { granted: boolean | null }) {
 
 type Run = (action: SettingsPageAction, args?: Record<string, unknown>) => void;
 
-/** Engine and macOS permissions. A policy lock or Off leaves only the status line. */
+/** Engine, permissions and worker. A policy lock or Off leaves only the status line. */
 function StatusRows({ state, mode, run }: { state: ComputerUseState | null; mode: unknown; run: Run }) {
   const locked = state?.phase === "disabled_by_policy";
   const failed = state?.phase === "failed";
@@ -102,6 +73,7 @@ function StatusRows({ state, mode, run }: { state: ComputerUseState | null; mode
       )}
     </ActionRow>
   );
+  const worker = state?.worker;
   return (
     <>
       <ActionRow
@@ -114,7 +86,7 @@ function StatusRows({ state, mode, run }: { state: ComputerUseState | null; mode
               : t("settingsWindow.computerUse.phase.starting")
         }
       >
-        {state?.engine && <span className="computer-use-status-text">{state.engine}</span>}
+        {state?.engine && <span className="badge">{state.engine}</span>}
         {failed && (
           <Button
             type="button"
@@ -132,26 +104,21 @@ function StatusRows({ state, mode, run }: { state: ComputerUseState | null; mode
           {grant("screenRecording", state.screen_recording, "palette.computerUse.screenRecording")}
         </>
       )}
+      {worker && !locked && !off && (
+        <ActionRow
+          title={t("settingsWindow.computerUse.worker")}
+          help={
+            worker.pid != null && worker.state === "running"
+              ? t("settingsWindow.computerUse.workerPid", worker.pid)
+              : ""
+          }
+        >
+          <span className="badge" data-worker={worker.state}>
+            {t(`settingsWindow.computerUse.worker.${worker.state}`)}
+          </span>
+        </ActionRow>
+      )}
     </>
-  );
-}
-
-function WorkerRow({ state, mode }: { state: ComputerUseState | null; mode: unknown }) {
-  const locked = state?.phase === "disabled_by_policy";
-  const off = mode === "off" || state?.phase === "off";
-  const worker = state?.worker;
-  if (!worker || locked || off) return null;
-  return (
-    <ActionRow
-      title={t("settingsWindow.computerUse.worker")}
-      help={
-        worker.pid != null && worker.state === "running" ? t("settingsWindow.computerUse.workerPid", worker.pid) : ""
-      }
-    >
-      <span className="computer-use-status-text" data-worker={worker.state}>
-        {t(`settingsWindow.computerUse.worker.${worker.state}`)}
-      </span>
-    </ActionRow>
   );
 }
 
@@ -383,72 +350,28 @@ export function ComputerUseCard({ focus = null }: { focus?: string | null }) {
   const mode = useRowState(COMPUTER_USE_MODE);
   const run: Run = (action, args = {}) => void store.runAction(action, args);
   const locked = state?.phase === "disabled_by_policy";
-  const coreSwitches = COMPUTER_USE_SWITCHES.filter((key) => CORE_SWITCHES.has(key));
-  const extraSwitches = COMPUTER_USE_SWITCHES.filter((key) => !CORE_SWITCHES.has(key) && !HIDDEN_SWITCHES.has(key));
-  const focusInMore =
-    focus === COMPUTER_USE_DENIED_APPS ||
-    focus === COMPUTER_USE_MENUS ||
-    (focus !== null && extraSwitches.includes(focus as (typeof COMPUTER_USE_SWITCHES)[number]));
-  const [showMore, setShowMore] = useState(focusInMore);
-  useEffect(() => {
-    if (focusInMore) setShowMore(true);
-  }, [focusInMore, focus]);
-  const expanded = showMore;
-  const approvals = state?.approvals ?? [];
   const row = (key: string) => {
     const schemaRow = rowsByKey.get(key);
     return schemaRow ? <SettingRow key={key} row={schemaRow} focused={focus === key} /> : null;
   };
   return (
     <section className="group" data-card="computer-use" data-phase={state?.phase ?? "unknown"}>
+      <h3 className="group-title">{t("settings.group.computerUse")}</h3>
       <p className="computer-use-builtin" data-builtin="">
         {t("settingsWindow.computerUse.builtIn")}
       </p>
       <div className="rows">
         <StatusRows state={state} mode={mode.value} run={run} />
         <ModePicker focused={focus === COMPUTER_USE_MODE} />
-        {coreSwitches.map(row)}
-        {approvals.length > 0 && (
-          <Approvals approvals={approvals} run={run} disabled={locked || !mode.connected || mode.value === "off"} />
-        )}
+        <DeniedApps runningApps={state?.running_apps ?? []} />
+        <Approvals
+          approvals={state?.approvals ?? []}
+          run={run}
+          disabled={locked || !mode.connected || mode.value === "off"}
+        />
+        {row(COMPUTER_USE_MENUS)}
+        {COMPUTER_USE_SWITCHES.map(row)}
       </div>
-      <div className="computer-use-more-bar">
-        <Button
-          bare
-          type="button"
-          className="devices-advanced-toggle"
-          aria-expanded={expanded}
-          data-computer-use-more-toggle=""
-          onClick={() => setShowMore((was) => !was)}
-        >
-          <span>{expanded ? "Hide advanced options" : "Advanced options"}</span>
-          <svg
-            className="bg-shelf-chevron"
-            width="12"
-            height="12"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.65"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m4.2 6.2 3.8 3.8 3.8-3.8" />
-          </svg>
-        </Button>
-      </div>
-      {expanded && (
-        <div className="rows computer-use-more-rows" data-computer-use-more="">
-          <WorkerRow state={state} mode={mode.value} />
-          <DeniedApps runningApps={state?.running_apps ?? []} />
-          {approvals.length === 0 && (
-            <Approvals approvals={approvals} run={run} disabled={locked || !mode.connected || mode.value === "off"} />
-          )}
-          {row(COMPUTER_USE_MENUS)}
-          {extraSwitches.map(row)}
-        </div>
-      )}
     </section>
   );
 }

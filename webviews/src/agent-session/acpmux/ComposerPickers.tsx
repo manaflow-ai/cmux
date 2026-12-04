@@ -69,7 +69,6 @@ import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
-import { selectedChatPlace, useSelectedChatPick } from "./selectedChatPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -162,9 +161,6 @@ import {
   modelFamily,
   reasoningChoices,
   effortTakes,
-  nearestLevel,
-  carriedEffortForModel,
-  sessionDroppedModel,
   hintIsKey,
 } from "./composerPickerModel";
 /// A permission mode row: a choice with the harness's own badge and icon (harnessModes.ts).
@@ -526,12 +522,10 @@ export function ComposerPickers({
       return;
     }
     if (current === wanted.model) wanted.reached = true;
-    const offered = effortValues ? effortValues.split("\u0000") : [];
-    const takes = effortTakes(wanted.effort, offered, hasUltracode);
-    const resolvedEffort = takes ? wanted.effort : nearestLevel(wanted.effort, efforts);
-    if (current !== wanted.model || !effortId || !resolvedEffort) return;
+    const takes = effortTakes(wanted.effort, effortValues.split("\u0000"), hasUltracode);
+    if (current !== wanted.model || !effortId || !takes) return;
     pending.current = undefined;
-    if (resolvedEffort !== currentEffort) onEffort(effortId, resolvedEffort);
+    if (wanted.effort !== currentEffort) onEffort(effortId, wanted.effort);
   }, [
     summary?.sessionId,
     summary?.model,
@@ -540,7 +534,6 @@ export function ComposerPickers({
     currentEffort,
     effortId,
     effortValues,
-    efforts,
     hasUltracode,
     onEffort,
   ]);
@@ -548,31 +541,6 @@ export function ComposerPickers({
   // A pick in a chat on another machine names that machine's models: this one's new chats keep theirs. A Cloud machine's pick is the machine's (cloudAgentPick.ts), never this Mac's remembered pick.
   // Only a New Tab's pick is New Tab's (lastPick.ts): a started chat's pick is that chat's, which acpmux saves as the next chat's start (Leo 2026-11-27: "it should purely just be new tab"). A New Tab's chips and its pre-start chat name no session (newTabStart).
   const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (onNewTab || !summary?.sessionId);
-  // The chat the person is on is what Cmd+N, Cmd+D and Cmd+Shift+D start as (selectedChatPick.ts): a
-  // started chat notes its agent, model, level, Fast, permission mode and place while it has the
-  // keyboard. A harness still switching reports nothing it runs yet.
-  const selectedPlace = sessionId && !onNewTab && !startsChat ? selectedChatPlace(snapshot) : undefined;
-  const selectedUltracode = ultracode !== undefined && ultracode.current === ultracode.on;
-  const selectedEffort = selectedUltracode ? "ultracode" : currentEffort;
-  const reportedFastOption = summary?.configOptions?.find(isFastModeOption);
-  const selectedFast =
-    reportedFastOption && fastMode ? (fastModeIsOn(fastMode) ? fastMode.currentValue : fastMode.offValue) : undefined;
-  const selectedMode = summary?.modes?.currentModeId;
-  useSelectedChatPick(
-    selectedPlace && harness && current && !switching
-      ? {
-          harness,
-          model: current,
-          ...(selectedEffort ? { effort: selectedEffort } : {}),
-          ...(selectedFast ? { fast: selectedFast } : {}),
-          ...(selectedMode ? { mode: selectedMode } : {}),
-          optionsLoaded: summary?.configOptions !== undefined,
-          ...((folder ?? summary?.cwd) ? { folder: folder ?? summary?.cwd } : {}),
-          place: selectedPlace,
-        }
-      : undefined,
-    sessionId,
-  );
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts), so a combo's effort
   // and Fast go with it. An option with no row yet is held under its kind's id; the switch maps it
@@ -600,13 +568,9 @@ export function ComposerPickers({
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
   }, [forks, sessionId]);
-  // A harness that can't run here is never held. A same-harness pick is held only when the live
-  // session's model option dropped that model (e.g. `agy acp` dropping a model mid-session), so
-  // the next message forks onto a fresh process that runs it.
+  // A harness that can't run here is never held.
   const hold = (picked: { harness: string; model?: string; effort?: string; fast?: boolean; name?: string }) => {
-    const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
-    if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
-      return;
+    if (!forks || !sessionId || !forkTargets.some((target) => target.id === picked.harness)) return;
     holdFork({
       sessionId,
       harness: picked.harness,
@@ -616,23 +580,7 @@ export function ComposerPickers({
       ...(picked.name ? { name: picked.name } : {}),
     });
   };
-  const resolvedEffortFor = (pickedModel: string, pickedEffort?: string) => {
-    if (pickedEffort) return pickedEffort;
-    const targetRow = catalogRow(
-      pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness)?.models,
-      pickedModel,
-    );
-    return carriedEffortForModel(currentEffort, targetRow);
-  };
   const land = (pickedModel: string, pickedEffort?: string) => {
-    const targetEffort = pickedModel !== shown ? resolvedEffortFor(pickedModel, pickedEffort) : pickedEffort;
-    // If the live session dropped this model from its advertised model configOption (e.g. `agy acp`
-    // dropping `gemini-4-neon` mid-session), an in-place `set_config_option` would fail with
-    // `Unknown model ID`; hold a same-harness fork so the next message starts a fresh process on it.
-    if (forks && harness && sessionDroppedModel(pickedModel, summary?.configOptions)) {
-      hold({ harness, model: pickedModel, ...(targetEffort ? { effort: targetEffort } : {}) });
-      return;
-    }
     // Picking the chat's own harness drops another harness's held pick.
     if (forks) clearHeldFork(sessionId);
     // A new pick replaces a combo waiting on its effort, except a second pick of the model that combo
@@ -652,19 +600,19 @@ export function ComposerPickers({
       rememberChatChips(summary.sessionId, { harness, model: pickedModel });
     if (pickedModel !== shown) {
       pending.current =
-        targetEffort && !presession
-          ? { sessionId: summary?.sessionId, from: current, model: pickedModel, effort: targetEffort }
+        pickedEffort && !presession
+          ? { sessionId: summary?.sessionId, from: current, model: pickedModel, effort: pickedEffort }
           : undefined;
       onModel(pickedModel);
-      if (targetEffort && presession) pickEffort(targetEffort);
+      if (pickedEffort && presession) pickEffort(pickedEffort);
     } else if (waiting && current !== pickedModel) {
-      pending.current = targetEffort ? { ...waiting, effort: targetEffort } : waiting;
+      pending.current = pickedEffort ? { ...waiting, effort: pickedEffort } : waiting;
     } else if (
-      targetEffort &&
-      targetEffort !== currentEffort &&
-      (effort ? efforts.some((choice) => choice.id === targetEffort) : presession)
+      pickedEffort &&
+      pickedEffort !== currentEffort &&
+      (effort ? efforts.some((choice) => choice.id === pickedEffort) : presession)
     )
-      pickEffort(targetEffort);
+      pickEffort(pickedEffort);
   };
   // A typed combo ("gpt medium fast", ModelPicker): model and effort land as a pick does; fast mode
   // turns on once the agent reports the model and offers it. A combo for another harness starts it
@@ -703,11 +651,6 @@ export function ComposerPickers({
         ...(picked.fast ? { [HELD_FAST_ID]: HELD_FAST_ON } : {}),
       };
       switchHarness(picked.harness, picked.model, Object.keys(held).length > 0 ? held : undefined);
-      return;
-    }
-    if (picked.harness === harness && forks && sessionDroppedModel(picked.model, summary?.configOptions)) {
-      const targetEffort = resolvedEffortFor(picked.model, picked.effort);
-      hold({ ...picked, ...(targetEffort ? { effort: targetEffort } : {}) });
       return;
     }
     land(picked.model, picked.effort);
@@ -1024,16 +967,7 @@ export function ComposerPickers({
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
         : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
-  const pendingEffort =
-    (summary?.pendingEffort
-      ? summary.pendingEffort === "ultracode"
-        ? t("effort.level.ultracode")
-        : startEffortKey
-          ? t(startEffortKey)
-          : undefined
-      : undefined) ??
-    lastChips?.effort ??
-    (startEffortKey ? t(startEffortKey) : undefined);
+  const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
   // level the effort value is (one the model's row lacks), else what this harness's chats last
   // showed, else acpmux's start level. Unknown: the button names the model alone.
@@ -1096,9 +1030,7 @@ export function ComposerPickers({
           ? heldLevels.find((choice) => choice.id === heldModel?.defaultEffort)?.id
           : undefined)));
   // The held chip steps down like the reported one: "Med" in a narrow row (composerRowFit.ts).
-  const heldChoice =
-    heldLevels.find((choice) => choice.id === heldValue) ??
-    (heldValue === "ultracode" ? { id: "ultracode", name: t("effort.level.ultracode") } : undefined);
+  const heldChoice = heldLevels.find((choice) => choice.id === heldValue);
   const heldShort = heldChoice && heldChoice.id !== "ultracode" ? shortLevel(heldChoice, t) : undefined;
   // Before a chat reports its modes, the access chip names the mode acpmux says it will start in
   // (`_acpmux/start_mode`: kept answer first, then the asked one), never the harness's last chat's

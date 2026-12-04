@@ -449,6 +449,7 @@ test/user-message-actions.test.tsx
 test/waiting-on-you-row-renders.test.tsx
 test/woken-turn-gap.test.ts
 src/agent-session/acpmux/AutoWhere.test.tsx
+src/agent-session/acpmux/ComposerStatusDot.test.tsx
 src/agent-session/acpmux/PaletteMenu.keyStyle.test.tsx
 src/agent-session/acpmux/PerfPanel.test.tsx
 src/agent-session/acpmux/SlashMenu.test.tsx

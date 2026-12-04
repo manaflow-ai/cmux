@@ -63,7 +63,7 @@ Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22)
    archive job, which has no secrets. A push to `feat-cmux-next` cannot change
    what runs with the signing key. Changing the builder means an admin
    fast-forwards `rc/cnx-ios-builder` (see "Operations").
-5. **Trigger: every `feat-cmux-next` push that changes the app.**
+5. **Trigger: every `feat-cmux-next` push, plus a periodic fallback.**
    `ios-internal-nightly-trigger.yml` runs on each `feat-cmux-next` push (and
    on a 2-hour schedule once the file reaches the default branch, and on
    dispatch). Its `decide` job (`ios_internal_builder.py plan`, Ubuntu, no
@@ -71,24 +71,14 @@ Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22)
    - `cmux-next-ios/` exists at the head (until a191's merge lands, it skips);
    - the head is not the last uploaded SHA, and no build of the head is queued
      or running, and the head did not already fail (a failed head is retried
-     only after 12 hours);
-   - a file that ships in the app changed since the last upload
-     (`shipped_prefixes` and `ships`): `cmux-next-ios/` without its tests,
-     UI tests, `verify/`, `FlowSuite/`, `AppStoreReview/`, `backend/`, `design/`,
-     `contract/` and scripts other than `testflight-build.sh`; `AppIcon.icon`;
-     the Xcode pins; every local Swift package `project.yml` and
-     `CmuxMobileKit/Package.swift` reach, transitively, and the repo files their
-     build plugins read; and every input of the Rust FFI build
-     (`ios_link_ffi_key.py`: the crates `cmux-mobile-link-ffi` compiles, the
-     workspace manifests, lock and toolchain). Tests, benchmarks and documents
-     never count, and neither do the builder's own workflow and scripts.
-   There is no time-based fallback (removed 2026-11-30; Leo: "why did i get a
-   testflight build with "no new app changes since last update" why would it
-   say that if it's true why would it even build"): build 20261130213252
-   (`9ed01ae57b09`) uploaded for one Rust test file and told testers "No app
-   changes since the last build". A person who wants a build of an unchanged
-   app dispatches `ios-internal-nightly.yml` with the SHA. The "What to Test"
-   note lists commits from the same shipped set.
+     only after the fallback interval);
+   - the change since the last upload touches an iOS path: `cmux-next-ios/`, every
+     local package `cmux-next-ios/CmuxMobileKit/Package.swift` names (today
+     `Packages/Shared/*`, `Packages/iOS/CmuxTabsKit`, `CmuxConversation`,
+     `vendor/stack-auth-swift-sdk-prerelease`), `cmux-tui/crates/cmux-wg`,
+     `cmux-tui/crates/cmux-transport`, `AppIcon.icon`, and the builder files; or
+   - **fallback:** the last upload is older than 12 hours and the head moved
+     (any change), so non-iOS shared changes still ship twice a day.
    An unknown diff (compare failed, history missing) builds (fail open).
    **A failing builder holds** (cmuxterm-hq#5424: 58 failures in a row, every
    new head rebuilt, 23.2 Mac hours a day). (Until 2026-11-11 the plan and the

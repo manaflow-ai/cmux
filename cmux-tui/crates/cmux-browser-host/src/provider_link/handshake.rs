@@ -23,9 +23,7 @@ pub fn accept(
     let first = read_frame_limited(reader, MAX_HELLO_BYTES)
         .map_err(|e| DriverError::closed(format!("provider hello: {e}")))?
         .ok_or_else(|| DriverError::closed("provider closed before hello"))?;
-    let Frame::Hello { version, provider_id, install_id, secret, engines, tabs, version_min } =
-        first
-    else {
+    let Frame::Hello { version, provider_id, install_id, secret, engines, tabs } = first else {
         return Err(DriverError::new(
             crate::protocol::ErrorCode::Forbidden,
             "provider must start with hello",
@@ -37,8 +35,9 @@ pub fn accept(
             "provider secret does not match",
         ));
     }
-    // A range, not an equality (hq RFD 0246 rule 2): a provider one protocol apart is still served.
-    crate::provider::negotiate(version, version_min)?;
+    if version != crate::provider::PROVIDER_VERSION {
+        return Err(DriverError::invalid(format!("provider version {version} is not supported")));
+    }
     let sha = format!("{:016x}", fnv1a(agent_bundle.as_bytes()));
     write_frame(
         writer,

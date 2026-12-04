@@ -40,9 +40,8 @@ class RoutedJobsCheckTheirNeeds(unittest.TestCase):
                     for need in needs(workflow_jobs[name]):
                         self.assertIn(f"needs.{need}.result == 'success'", condition)
 
-    def test_the_web_rollup_gate_runs_unless_cancelled(self):
-        # Not always(): a superseded run's cancel would start the gate and hold the newer head pending (cmux#47223).
-        self.assertEqual(jobs("web-validation.yml")["web-validation"]["if"], "${{ !cancelled() }}")
+    def test_the_web_rollup_gate_always_runs(self):
+        self.assertEqual(jobs("web-validation.yml")["web-validation"]["if"], "always()")
 
 
 if __name__ == "__main__":

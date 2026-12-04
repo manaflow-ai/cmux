@@ -869,25 +869,6 @@ wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash sc
   || fail "a tip that does not fetch must not fail the writer:" "$wout"
 [[ -f "$cdn/tree-commits/$head.json" && ! -f "$cdn/tree-commits/$app.json" ]] && grep -q "could not fetch no-such-branch" <<<"$wout" \
   || fail "a tip that does not fetch marks from HEAD alone, with a warning:" "$wout"
-# --unpromoted-from: a commit in neither window (its tree was published after newer commits landed,
-# 0645b23e on 2026-12-01) is marked when the promoted branch does not hold it yet.
-late=$(cd "$src" && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit-tree -p "$app" -m "late tip" "$app^{tree}")
-git_q -C "$src" update-ref refs/heads/marker-late "$late"
-git_q -C "$src" update-ref refs/heads/marker-promoted "$head"
-wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash scripts/cmux-next/tree-commit-marker.sh write --window 1 --tip-branch marker-late 2>&1) \
-  || fail "the writer failed:" "$wout"
-[[ -f "$cdn/tree-commits/$late.json" && ! -f "$cdn/tree-commits/$app.json" ]] \
-  || fail "without --unpromoted-from a commit between the windows stays unmarked:" "$wout"
-wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash scripts/cmux-next/tree-commit-marker.sh write --window 1 --tip-branch marker-late --unpromoted-from marker-promoted 2>&1) \
-  || fail "the writer with --unpromoted-from failed:" "$wout"
-[[ -f "$cdn/tree-commits/$app.json" ]] && grep -q "outside the windows: 1" <<<"$wout" && grep -q "1 written" <<<"$wout" \
-  || fail "--unpromoted-from must mark the commit the promoted branch does not hold, once:" "$wout"
-rm -f "$cdn/tree-commits/$app.json"
-wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid CMUX_TREE_MARK_BUDGET_SECONDS=0 SECONDS=5 bash -c 'SECONDS=5; . /dev/null; exec bash scripts/cmux-next/tree-commit-marker.sh write --window 1 --tip-branch marker-late --unpromoted-from no-such-branch' 2>&1) \
-  || fail "a promoted branch that does not fetch must not fail the writer:" "$wout"
-[[ ! -f "$cdn/tree-commits/$app.json" ]] && grep -q "marking the windows only" <<<"$wout" \
-  || fail "a promoted branch that does not fetch marks the windows alone, with a warning:" "$wout"
-rm -f "$cdn/tree-commits/$late.json"
 rc=0; (cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash scripts/cmux-next/tree-commit-marker.sh write --tip-branch 'bad name' >/dev/null 2>&1) || rc=$?
 [[ "$rc" == 2 ]] || fail "a --tip-branch that is not a branch name is a usage error (exit 2), got $rc"
 # A tip commit whose tree key definition (key script or input list) differs from

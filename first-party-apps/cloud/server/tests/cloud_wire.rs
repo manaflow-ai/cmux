@@ -729,35 +729,6 @@ fn snapshots_plan_billing_migration_and_upgrade() {
     ));
     assert!(restored.is_ok(), "{restored:?}");
     assert!(s.projection().get(&vm(6)).is_some(), "the restored machine is projected");
-    // The composer's Cloud options send their picked size with a snapshot, and it reaches the platform
-    // (RED before: `unknown argument size`).
-    let made = restored.as_ref().map(|v| v["machine"].clone()).unwrap_or_default();
-    let params = json!({ "snapshot": snap(1), "size": "lg" });
-    s.control_plane_mut().answer(
-        "cloud.snapshot.restore",
-        params.clone(),
-        Some("key-restore-sized-1"),
-        json!({ "machine": made }),
-    );
-    let sized = s.handle(&mutation(
-        "cloud.snapshot.restore",
-        json!({ "snapshot": snap(1), "size": "lg" }),
-        "key-restore-sized-1",
-    ));
-    assert!(sized.is_ok(), "{sized:?}");
-    assert!(
-        s.control_plane_mut()
-            .calls
-            .iter()
-            .any(|c| c.op == "cloud.snapshot.restore" && c.params == params),
-        "the size is forwarded"
-    );
-    let bad = err_json(s.handle(&mutation(
-        "cloud.snapshot.restore",
-        json!({ "snapshot": snap(1), "size": "huge" }),
-        "key-restore-sized-2",
-    )));
-    assert_eq!(bad["code"], "cmux.cloud.invalid_args", "{bad}");
     let deleted = s.handle(&mutation(
         "cloud.snapshot.delete",
         json!({ "snapshot": snap(1) }),

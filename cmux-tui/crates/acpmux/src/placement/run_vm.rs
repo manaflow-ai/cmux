@@ -540,24 +540,6 @@ pub async fn fork_or_here(
             )
         })
         .flatten();
-    // AutoCloud's per-plan caps (`autocloud.tierCaps`, off until measured): past the cap the start
-    // waits in line and says why; one the plan cannot hold runs here.
-    if super::tier_gate::on() {
-        let ram_mb = sized.as_ref().map(|s| (s.mem_gib * 1024.0) as u64);
-        let gate = super::tier_gate::admit(
-            &*machines,
-            machine,
-            ram_mb,
-            |n| eprintln!("{n}"),
-            tokio::time::sleep,
-            (super::tier_gate::POLL, super::tier_gate::WAIT_MAX),
-        )
-        .await;
-        if let super::tier_gate::Gate::Here(why) = gate {
-            eprintln!("{NOTE_RAN_HERE}{why}");
-            return Ok(None);
-        }
-    }
     eprintln!("{}", start_notice(class, sized.as_ref()));
     let (mut stdout, mut stderr) = (tokio::io::stdout(), tokio::io::stderr());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u8, Vec<u8>)>();

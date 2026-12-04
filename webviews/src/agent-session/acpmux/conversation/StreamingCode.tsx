@@ -77,10 +77,6 @@ export function PlainCodeLines({
     () => (trimTrailingLine ? code.replace(/\n$/, "") : code).split("\n"),
     [code, trimTrailingLine],
   );
-  // Read off the window once: `ref={lineWindow.top}` makes the compiler treat `lineWindow` as a ref.
-  const top = lineWindow?.top;
-  const bottom = lineWindow?.bottom;
-  const setsize = lineWindow?.setsize;
   const from = lineWindow?.from ?? 0;
   const drawn = lineWindow ? lines.slice(from, lineWindow.to) : lines;
   return (
@@ -89,21 +85,26 @@ export function PlainCodeLines({
       style={wrap ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } : undefined}
     >
       {lineWindow && (
-        <div ref={top} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.before }} />
+        <div ref={lineWindow.top} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.before }} />
       )}
       {drawn.map((line, index) => (
         <div
           key={from + index}
           className="cv-code-plain__line"
-          role={setsize ? "listitem" : undefined}
-          aria-posinset={setsize ? from + index + 1 : undefined}
-          aria-setsize={setsize}
+          role={lineWindow?.setsize ? "listitem" : undefined}
+          aria-posinset={lineWindow?.setsize ? from + index + 1 : undefined}
+          aria-setsize={lineWindow?.setsize}
         >
           {line || "​"}
         </div>
       ))}
       {lineWindow && (
-        <div ref={bottom} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.after }} />
+        <div
+          ref={lineWindow.bottom}
+          className="cv-line-spacer"
+          aria-hidden="true"
+          style={{ height: lineWindow.after }}
+        />
       )}
     </pre>
   );

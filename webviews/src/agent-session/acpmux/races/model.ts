@@ -26,3 +26,11 @@ export type RaceStart = {
   candidates: RaceTarget[];
   reviewer: RaceTarget;
 };
+export type RaceClient = {
+  startRace(request: RaceStart): Promise<RaceRecord>;
+  getRace(parent: string, raceId: string): Promise<RaceRecord>;
+  getRaceStats(parent: string): Promise<unknown>;
+  listRaces(parent: string): Promise<RaceRecord[]>;
+  cancelRace(parent: string, raceId: string): Promise<RaceRecord>;
+  watchRaces(listener: (race: RaceRecord) => void): () => void;
+};

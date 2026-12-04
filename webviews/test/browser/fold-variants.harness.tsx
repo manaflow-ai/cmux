@@ -463,11 +463,9 @@ async function run(
           scroller.scrollTop =
             "scrollBy" in reader
               ? scroller.scrollTop + reader.scrollBy
-              : "scroll" in reader
-                ? reader.scroll === "top"
-                  ? 0
-                  : scroller.scrollHeight
-                : scroller.scrollTop;
+              : reader.scroll === "top"
+                ? 0
+                : scroller.scrollHeight;
       }
       if (sampling) {
         marks.push({ step: index, t: performance.now(), label: step.label });

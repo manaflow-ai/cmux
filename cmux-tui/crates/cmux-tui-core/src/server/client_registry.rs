@@ -714,9 +714,9 @@ impl ClientRegistry {
             record.kind = Some(clamp_client_label(kind));
         }
         if let Some(capabilities) = capabilities {
-            let byte_clean = matches!(record.transport, ClientTransport::Unix)
-                && record.native_vm_kind.is_none()
-                && record.owner_phone.is_none();
+            // Binary frames only where every byte reaches the client as written: a local Unix
+            // socket. A WebSocket writes text messages and the remote entry's bridges cut lines.
+            let byte_clean = matches!(record.transport, ClientTransport::Unix);
             record.capabilities.extend(capabilities.into_iter().filter(|capability| {
                 (byte_clean && capability == super::ATTACH_FRAMES_CAPABILITY)
                     || capability == GUARDED_BROWSER_POINTER_CAPABILITY

@@ -21,6 +21,7 @@ const cloudEnvTag = (environment: string | undefined): string | null =>
  * CHIEF_CC_ENABLED is "1" and both secrets and the snapshot are set. These turns use no Cloud model route
  * and are not charged to Cloud credits.
  */
+const API = "https://api.freestyle.sh"
 const CALL_MS = 30_000
 export const BOOT_MS = 60_000
 /** One turn's time: the agent is told it (turn.ts ccAddendum) and the runner stops Claude Code at it; Freestyle's run cap is above it. */
@@ -46,6 +47,16 @@ export const ccRoute = (env: Env, owner: string | null | undefined): boolean => 
 }
 
 export class CcError extends Error {}
+
+const base = (env: Env) => (ccApiUrl(env) || API).replace(/\/+$/, "")
+/** One Freestyle API call with the route's key (sandbox.ts uses it too; the key never leaves the Worker). */
+export const freestyle = async (env: Env, method: string, path: string, body?: unknown, ms = CALL_MS, headers: Record<string, string> = {}): Promise<Response> => {
+  try {
+    return await fetch(`${base(env)}${path}`, { method, redirect: "manual", signal: AbortSignal.timeout(ms), headers: { ...headers, authorization: `Bearer ${ccKey(env)}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  } catch {
+    throw new CcError(`${method} ${path.split("/").slice(0, 3).join("/")}: no answer`)
+  }
+}
 
 /** The VM's provider name: cmuxnp-<env>-ccb-<12 random> (FREESTYLE-NAMES; its own lane, no other sweep owns it). */
 export const vmName = (env: Env): string => `cmuxnp-${cloudEnvTag(env.ENVIRONMENT)}-ccb-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`

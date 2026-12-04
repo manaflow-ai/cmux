@@ -20,12 +20,6 @@ async function open() {
   return page;
 }
 
-async function openAdvanced() {
-  const page = await open();
-  await click(card(page.container).querySelector<HTMLElement>("[data-devices-advanced-toggle]")!);
-  return page;
-}
-
 test("the card shows this Mac with its badge and fingerprint and reads again when it opens", async () => {
   const page = await open();
   const element = card(page.container);
@@ -152,7 +146,7 @@ test("the agents switch is off by default and sends setAgentsMayShare", async ()
 });
 
 test("Add Relay… switches its secret fields by mode, sends saveRelay once and clears the secret", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="relays"]')!;
   const form = () => group().querySelector<HTMLElement>('[data-relay-editor="new"]');
   const field = (name: string) => form()!.querySelector<HTMLInputElement>(`[data-relay-field="${name}"]`);
@@ -197,7 +191,7 @@ test("Add Relay… switches its secret fields by mode, sends saveRelay once and 
 });
 
 test("a refused save keeps the form, shows the host's error and clears the secret", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="relays"]')!;
   await click(group().querySelector('[data-devices-action="addRelay"]')!);
   const form = () => group().querySelector<HTMLElement>('[data-relay-editor="new"]')!;
@@ -213,7 +207,7 @@ test("a refused save keeps the form, shows the host's error and clears the secre
 });
 
 test("Edit… with an empty secret keeps the saved one (the draft leaves it out)", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const row = () => card(page.container).querySelector<HTMLElement>('[data-relay="relay-1"]')!;
   await click(row().querySelector('[data-relay-action="edit"]')!);
   const form = () => row().querySelector<HTMLElement>('[data-relay-editor="relay-1"]')!;
@@ -238,7 +232,7 @@ test("Edit… with an empty secret keeps the saved one (the draft leaves it out)
 });
 
 test("Check Relay sends checkRelay and shows the returned text; a relay without a secret cannot be checked", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const row = (id: string) => card(page.container).querySelector<HTMLElement>(`[data-relay="${id}"]`)!;
   expect(row("relay-2").querySelector("[data-relay-off]")!.textContent).toBe("Off");
   expect(row("relay-2").querySelector<HTMLButtonElement>('[data-relay-action="check"]')!.disabled).toBe(true);
@@ -253,7 +247,7 @@ test("Check Relay sends checkRelay and shows the returned text; a relay without 
 });
 
 test("Delete asks for confirmation before it sends deleteRelay", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const row = () => card(page.container).querySelector<HTMLElement>('[data-relay="relay-2"]');
   await click(row()!.querySelector('[data-relay-action="delete"]')!);
   expect(row()!.querySelector("[data-devices-confirm]")!.textContent).toContain("Delete this relay?");
@@ -265,7 +259,7 @@ test("Delete asks for confirmation before it sends deleteRelay", async () => {
 });
 
 test("the history table has the seven columns and a pill per event, colored by tone", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const table = card(page.container).querySelector<HTMLTableElement>('[data-devices-group="history"] table')!;
   expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual([
     "Time",
@@ -293,7 +287,7 @@ test("the history table has the seven columns and a pill per event, colored by t
 });
 
 test("a change from the host shows without a reload; Sign In shows when the host offers it", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const state = mockDevicesState();
   await act(async () =>
     page.provider.setDevices({
@@ -365,7 +359,7 @@ test("a fingerprint shows the whole key on hover and Copy writes it", async () =
 });
 
 test("history fits its card: fixed columns, names wrap at word boundaries, their whole text shown", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const table = card(page.container).querySelector<HTMLElement>(".devices-history")!;
   expect(table.classList.contains("devices-history-fixed")).toBe(true);
   expect(table.querySelectorAll("colgroup col").length).toBe(7);
@@ -378,7 +372,7 @@ test("history fits its card: fixed columns, names wrap at word boundaries, their
 });
 
 test("history cells wrap instead of widening the table", async () => {
-  const page = await openAdvanced();
+  const page = await open();
   const table = card(page.container).querySelector<HTMLElement>(".devices-history")!;
   const first = table.querySelector("tbody tr")!;
   expect(first.querySelectorAll("td.devices-wrap").length).toBe(3);

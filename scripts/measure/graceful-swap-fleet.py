@@ -840,28 +840,20 @@ def main():
     GS = load("graceful_swap", harness)
     s = Scenario(opts)
     status = 0
-    stage = "launch"
     try:
         s.launch()
-        stage = "build"
         s.build()
         if opts.films:
-            stage = "films"
             s.films()
         if opts.series:
-            stage = "latency"
             s.latency()
     except SystemExit as error:
         log(f"GSW-FLEET stopped: {error}")
-        # summary.json carries why it stopped, and where: the perf cron's hot-swap part read only "exited 1" for all
-        # three surfaces (step 842906877aee, 2026-11-30) while the reason sat in a Mac log nobody could read.
-        s.results["stopped"] = {"stage": stage, "cause": str(error)[:400]}
         status = 1
     except Exception as error:  # noqa: BLE001
         import traceback
         traceback.print_exc()
         log(f"GSW-FLEET failed: {error}")
-        s.results["stopped"] = {"stage": stage, "cause": f"{type(error).__name__}: {error}"[:400]}
         status = 1
     finally:
         (Path(opts.out) / "summary.json").write_text(json.dumps(s.results, indent=2, default=str) + "\n")

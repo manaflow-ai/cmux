@@ -271,7 +271,7 @@ def main(argv: list[str]) -> int:
     if not token:
         log("no GH_TOKEN")
         return 0
-    api = _load("pr_head", "cmux_machine_channel_pr_head.py").github_api(args.repo, token, os.environ.get("GH_FALLBACK_TOKEN", ""))
+    api = _load("pr_head", "cmux_machine_channel_pr_head.py").github_api(args.repo, token)
     try:
         if args.cmd == "find":
             run = find(api, args.sha, _key())
