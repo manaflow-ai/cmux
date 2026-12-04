@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextPages
 
 /// The agent pane on the shared page host (react-pages.md, agent pane move P2): the bundled page at
@@ -102,5 +103,15 @@ extension AgentPaneView {
         model.transport.beforePageWork?()
         if let page { return try await page.callPageScript(body, arguments: arguments, timeout: timeout) }
         return try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
+    }
+}
+
+/// Exposes the hosted Chromium page's commit surface so structural splits and closes
+/// (`ScreenContentView+SnapFrame`) notify the composer/agent page ahead of the commit,
+/// matching `BrowserChromeView`.
+extension AgentPaneView: PaneCommitSurfaceHosting {
+    public var commitSurfaces: [any PaneCommitSurface] {
+        guard let page, page.superview != nil, !page.isHidden else { return [] }
+        return page.commitSurfaces
     }
 }

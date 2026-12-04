@@ -50,12 +50,14 @@ extension AgentPaneView {
     func popCustomizationsMenu(at point: CGPoint) -> Bool {
         guard let shown = Self.menuBarSubmenu(NSUserInterfaceItemIdentifier("cmux.menu.customizations"),
                                               in: NSApp.mainMenu) else { return false }
-        let local = CGPoint(x: point.x * webView.pageZoom, y: point.y * webView.pageZoom)
-        MainDelivery().later { [weak webView] in
+        let anchorView: NSView = page?.focusView ?? webView
+        let zoom: CGFloat = page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom
+        let local = CGPoint(x: point.x * zoom, y: point.y * zoom)
+        MainDelivery().later { [weak anchorView] in
             // A view in no window cannot anchor a menu (AppKit raises).
-            guard let webView, webView.window != nil else { return }
-            let at = webView.isFlipped ? local : CGPoint(x: local.x, y: webView.bounds.height - local.y)
-            shown.popUpAtPointer(at, in: webView)
+            guard let anchorView, anchorView.window != nil else { return }
+            let at = anchorView.isFlipped ? local : CGPoint(x: local.x, y: anchorView.bounds.height - local.y)
+            shown.popUpAtPointer(at, in: anchorView)
         }
         return true
     }

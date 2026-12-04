@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextSettings
 import Foundation
 
@@ -45,24 +46,28 @@ extension AgentPaneView {
     }
 
     /// A pane shows `content` as tab `key`: a New Tab page gets its row; the morph from `rowBefore`, run once the
-    /// content is in the pane.
+    /// content is in the pane (skipped when animations are off so no redundant constraint flip or layout runs).
     static func showOmnibarRow(_ content: TabContent?, key: String?, after rowBefore: BrowserChromeView?, machine: String?,
                                services: AppServices) -> OmnibarRowMorph? {
         if case .agent(let page) = content, let key, page.model.newTab != nil { page.attachOmnibarRow(key: key, machine: machine, services: services) }
-        return OmnibarRowMorph(from: rowBefore, to: omnibarRow(of: content?.view))
+        guard let from = rowBefore, let to = omnibarRow(of: content?.view),
+              MotionMove.spring(.move, in: Motion.overlays, window: from.window ?? to.window) != nil else { return nil }
+        return OmnibarRowMorph(from: from, to: to)
     }
 
-    /// Made once per page view; a spare page adopted by another tab, or moved to another machine's pane, follows its tab.
-    private func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
+    /// Made once per page view (pre-attached on parked spares so first-show adoption neither builds
+    /// a `BrowserChromeView` on the keypress nor changes the page area height); a spare page adopted
+    /// by another tab, or moved to another machine's pane, follows its tab.
+    func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
         if let row = topBar.view as? NewTabOmnibarRow {
             (row.key, row.machine) = (key, machine)
-            row.entry.state.profileBadge = services.cache.profileBadge?(key)
+            row.entry.state.profileBadge = key.isEmpty ? nil : services.cache.profileBadge?(key)
             row.findExtensions()
             return
         }
         weak var row: NewTabOmnibarRow?
         let actions = NewTabOmnibarRow.Actions(open: { [weak services] url, beside in
-            guard let row, let handler = services?.agentTabs.newTabPage(row.key, machine: row.machine)?.handler else { return }
+            guard let row, !row.key.isEmpty, let handler = services?.agentTabs.newTabPage(row.key, machine: row.machine)?.handler else { return }
             handler.open(row.key, AgentPaneOpenTab(kind: .browser, text: url.absoluteString, picked: true, beside: beside))
         }, focusPage: { [weak self] in
             if let self, window != nil { focusChat() }
@@ -75,8 +80,16 @@ extension AgentPaneView {
         made.entry.state.configureToolbar = { [weak services] buttons in
             buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback }
         }
-        made.entry.state.profileBadge = services.cache.profileBadge?(key)
+        made.entry.state.profileBadge = key.isEmpty ? nil : services.cache.profileBadge?(key)
         row = made
         topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() })
+    }
+
+    /// Clears the closed tab's identity when a New Tab page is recycled back to the spare pool.
+    func clearOmnibarRowTab() {
+        guard let row = topBar.view as? NewTabOmnibarRow else { return }
+        row.key = ""
+        row.machine = nil
+        row.entry.state.profileBadge = nil
     }
 }

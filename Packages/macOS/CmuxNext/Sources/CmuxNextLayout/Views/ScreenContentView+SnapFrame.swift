@@ -38,6 +38,7 @@ extension ScreenContentView {
         // The panes a change that still waits asked: one this change no longer resizes takes its ask back (below).
         let asked = frameInput.snapWaitsForContent ? frameInput.commitAwaited : []
         frameInput.commitAwaited = []
+        frameInput.snapResizedPanes = []
         for (pane, frame) in paneFrames {
             guard let host = context.hosts[pane], host.superview === self, host.frame.width >= 1, host.frame.height >= 1 else { continue }
             // As `applyPresentation` places it: on the pixel grid where it shows.
@@ -45,6 +46,7 @@ extension ScreenContentView {
                 .pixelEdges(scale)
             guard placed.size != host.frame.size else { continue }
             resized = true
+            frameInput.snapResizedPanes.insert(pane)
             let change = CGSize(width: placed.width - host.frame.width, height: placed.height - host.frame.height)
             host.drawAhead(sizeChange: change, keyPress: keyPress)
             // A newer change of the pane replaces the size an older one gave: the older reports are void. A pane with
@@ -134,8 +136,17 @@ extension ScreenContentView {
             host.showsLateGround = late
         }
         frameInput.commitAwaited = []
+        let resizedPanes = frameInput.snapResizedPanes
+        frameInput.snapResizedPanes = []
         applyPresentation()
         releaseUntakenAhead()
+        // A structural snap runs no spring, so `paneMotionDidSettle()` would never fire on resized panes.
+        // Notify them now so in-tree Chromium pages flush their geometry immediately instead of waiting
+        // for the fork's 100-500 ms headless-widget rest delay.
+        for pane in resizedPanes {
+            guard let host = context.hosts[pane], host.superview === self else { continue }
+            host.content.notifyPaneMotionSettled()
+        }
     }
 
     /// Each pane host of this screen lets a size drawn ahead go that no placement took (``PaneHostView/snapDidShow()``):
