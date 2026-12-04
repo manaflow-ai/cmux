@@ -40,7 +40,7 @@ use std::path::Path;
 /// The size of `sun_path`, including the trailing NUL.
 #[cfg(unix)]
 pub const SUN_PATH_CAPACITY: usize =
-    std::mem::size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);
+    size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);
 
 /// The longest socket path in bytes, without the trailing NUL.
 #[cfg(unix)]
