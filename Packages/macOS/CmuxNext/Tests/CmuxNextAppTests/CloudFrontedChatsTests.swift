@@ -28,6 +28,39 @@ struct CloudFrontedChatsTests {
         #expect(fronts.front(of: AgentTabKey(machine: "vm-1", key: "mac-tab")) == nil)
     }
 
+    /// cmux#73990: on a slow Mac daemon a new chat tab is still provisional (`pending_tab_…`) when its Send starts a
+    /// Cloud chat, and the store answers its creation before the start fronts it. The front lands on the tab it
+    /// became: kept under the provisional id, no Mac tab looked it up (a blank chat, session nil) and the Cloud
+    /// chat's workspace, held out of every window, showed nowhere.
+    @Test func aStartBegunOnAProvisionalTabFrontsTheTabItBecame() {
+        let fronts = CloudFrontedChats()
+        let provisional = AgentTabKey(machine: "local", key: "pending_tab_1"), real = AgentTabKey(machine: "local", key: "tab_1")
+        fronts.hold("cloud-ws")
+        fronts.rekey(provisional, to: real) // the creation answered while the machine came up
+        fronts.front(provisional, with: front) // the start, which captured the provisional tab at its Send
+        #expect(fronts.front(of: real) == front)
+        #expect(fronts.front(of: provisional) == nil)
+        #expect(fronts.mac(showingWorkspace: "cloud-ws") == real)
+        #expect(fronts.current(provisional) == real)
+        #expect(fronts.current(mac) == mac)
+    }
+
+    /// The creation answering after the start fronted the provisional tab moves the front with it, and the
+    /// provisional tab going then ends nothing: the Cloud chat is the store tab's.
+    @Test func aFrontOnAProvisionalTabMovesWhenItsCreationAnswers() {
+        let fronts = CloudFrontedChats()
+        var closed: [CloudFrontedChats.Front] = []
+        fronts.closeCloud = { closed.append($0) }
+        let provisional = AgentTabKey(machine: "local", key: "pending_tab_2"), real = AgentTabKey(machine: "local", key: "tab_2")
+        fronts.front(provisional, with: front)
+        fronts.rekey(provisional, to: real)
+        #expect(fronts.front(of: real) == front)
+        #expect(fronts.front(of: provisional) == nil)
+        fronts.gone(provisional)
+        #expect(closed.isEmpty)
+        #expect(fronts.front(of: real) == front)
+    }
+
     @Test func closingTheMacTabEndsTheCloudChat() {
         let fronts = CloudFrontedChats()
         var closed: [CloudFrontedChats.Front] = [], reshown: [AgentTabKey] = []

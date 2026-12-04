@@ -27,6 +27,9 @@ public final class CloudFrontedChats {
     private var fronts: [AgentTabKey: Front] = [:]
     /// Workspaces a start is making for a Mac tab, held before they list (``hold(_:)``).
     private var making: Set<String> = []
+    /// Provisional Mac tab ids the store renamed, to the id it gave each (``rekey(_:to:)``): kept past the tab
+    /// store's own alias, which goes once the provisional tab does, long before a slow Cloud start fronts it.
+    @ObservationIgnored private var renamed: [AgentTabKey: AgentTabKey] = [:]
     /// Where the fronts are kept; nil keeps them in memory (tests).
     @ObservationIgnored public var defaults: @MainActor () -> UserDefaults? = { nil }
     /// Ends a Cloud chat whose Mac tab closed: its workspace on its machine.
@@ -143,12 +146,32 @@ public final class CloudFrontedChats {
     /// opens the same workspace, which never shows as a row.
     public func hold(_ workspace: String) { making.insert(workspace) }
 
-    /// Mac tab `mac` shows `front` from now on.
+    /// Mac tab `mac` shows `front` from now on. A start begun on a provisional tab (`pending_tab_…`, its creation
+    /// not answered yet) fronts the tab it became (``rekey(_:to:)``).
     public func front(_ mac: AgentTabKey, with front: Front) {
         making.remove(front.workspace)
-        fronts[mac] = front
+        fronts[current(mac)] = front
         persist()
     }
+
+    /// The store answered provisional Mac tab `old`'s creation as `new`: its front moves with it, and a start that
+    /// fronts `old` later fronts `new`. A front kept under a provisional id is one no Mac tab ever looks up: the Mac
+    /// tab drew its own blank page (session nil), and the Cloud chat's workspace, held out of every window for that
+    /// front, showed nowhere (cmux#73990: a slow Mac daemon answers a new tab's creation after a Cloud start began).
+    public func rekey(_ old: AgentTabKey, to new: AgentTabKey) {
+        guard old != new else { return }
+        if renamed.count >= Self.renamedLimit { renamed.removeAll() }
+        renamed[old] = new
+        guard let front = fronts.removeValue(forKey: old) else { return }
+        fronts[new] = front
+        persist()
+    }
+
+    /// `mac` as it is now: the store's id of a provisional tab it renamed (``rekey(_:to:)``), else `mac`.
+    public func current(_ mac: AgentTabKey) -> AgentTabKey { renamed.isEmpty ? mac : renamed[mac] ?? mac }
+
+    /// The most renames kept for a start still on its way: a start runs for minutes at most, far fewer renames.
+    static let renamedLimit = 256
 
     /// A tab went (no store lists it): a Mac tab's Cloud chat ends with it; a Cloud tab's Mac tab shows its own page.
     public func gone(_ tab: AgentTabKey) {

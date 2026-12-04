@@ -128,6 +128,8 @@ extension CloudStartChat {
 
     /// Mac tab `mac` shows the started chat `front` from now on: its own page goes, and each pane listing it draws the chat's.
     @MainActor static func front(_ mac: AgentTabKey, with front: CloudFrontedChats.Front, services: AppServices) {
+        // The start began on a provisional tab whose creation answered meanwhile: the tab it became shows the chat (cmux#73990).
+        let mac = services.agentTabs.frontedChats.current(mac)
         services.agentTabs.release(mac.key, machine: mac.machine)
         services.agentTabs.frontedChats.front(mac, with: front)
         CloudFrontedChats.showSelected(mac.key, services: services)

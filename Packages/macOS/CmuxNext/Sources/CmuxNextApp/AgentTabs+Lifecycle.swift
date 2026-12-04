@@ -223,6 +223,7 @@ extension AgentTabStore {
         if let value = pendingTurns.removeValue(forKey: scoped) { pendingTurns[realKey] = value }
         if let value = wakeStates.removeValue(forKey: scoped) { wakeStates[realKey] = value }
         if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }
+        frontedChats.rekey(scoped, to: realKey) // a Cloud start begun on this provisional tab fronts the store's tab (cmux#73990)
         adoptions = adoptions.mapValues { $0 == scoped.relaunchKeyCandidates[0] ? realKey.relaunchKeyCandidates[0] : $0 }
         if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }; if let value = openedInPane.removeValue(forKey: scoped) { openedInPane[realKey] = value }
         if checkpointFocusTab == key { checkpointFocusTab = real }
