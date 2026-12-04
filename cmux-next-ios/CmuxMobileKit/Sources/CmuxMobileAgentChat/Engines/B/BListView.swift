@@ -91,6 +91,10 @@ final class BListView: UIScrollView {
         holds.values.reduce(visibleRect.union(drawnRect)) { $0.union($1) }
     }
 
+    /// `guardedRect` as of the last layout pass: what the store's distance reads (scheduling and
+    /// eviction ask it once per row, and the presentation layer is not free to read that often).
+    private(set) var lastGuardedRect: CGRect?
+
     // MARK: Layout
 
     func syncContentSize() {
@@ -133,6 +137,7 @@ final class BListView: UIScrollView {
         var band = index.rows(from: visible.minY - margin, to: visible.maxY + margin)
         var wanted = IndexSet(integersIn: band)
         let guarded = guardedRect
+        lastGuardedRect = guarded
         for rect in holds.values {
             let rows = index.rows(from: rect.minY, to: rect.maxY)
             wanted.insert(integersIn: rows)

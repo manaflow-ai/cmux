@@ -124,7 +124,7 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     private func distance(_ id: String) -> CGFloat {
         // A row not placed yet (an older page held out until it is laid out) comes after the screen's.
         guard let top = index.top(of: id), let height = index.height(of: id) else { return 100_000 }
-        let visible = view.guardedRect
+        let visible = view.lastGuardedRect ?? view.guardedRect
         if top + height < visible.minY { return visible.minY - (top + height) }
         if top > visible.maxY { return top - visible.maxY }
         return 0
