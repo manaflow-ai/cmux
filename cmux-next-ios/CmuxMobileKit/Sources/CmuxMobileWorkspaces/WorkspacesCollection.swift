@@ -728,7 +728,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             var travelled: Set<String> = []
             var snapshot: NSDiffableDataSourceSnapshot<String, String>
             if let moved, !moved.isEmpty, !plan.membershipChanged {
-                travelled = moved
+                // The snapshot below moves every row of `moved`, but the rows that travelled are only
+                // the ones that changed order. A patch's `moved` also holds each changed row whose
+                // index shifted because another row moved past it (a busy Mac: every working agent's
+                // spinner title changes a few times a second, so every row on screen can be in it).
+                // Skipping those left `restore` no row to keep, and the rows on screen jumped one
+                // row's height (61 pt on the stress rig, 2026-12-04).
+                travelled = Self.movedItems(from: shownSections, to: sections)
                 snapshot = dataSource.snapshot()
                 var places: [(section: Int, index: Int, id: String)] = []
                 for (s, section) in sections.enumerated() {
