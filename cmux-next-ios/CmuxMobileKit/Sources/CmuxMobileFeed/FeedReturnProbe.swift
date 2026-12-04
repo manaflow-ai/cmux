@@ -65,13 +65,113 @@ final class FeedReturnProbe {
         }
         await pause(4)
         note("MEMCAP-TOP rows=\(rows) first=\(first()?.id ?? "none") \(spillLabel())")
-        for round in 0..<rounds {
-            await deep(round: round)
-            await statusBar(round: round)
-            await deep(round: round)
-            await pill(round: round)
-        }
+        // Parity stages, one per item, labeled on screen for the clips.
+        stage("2 status bar")
+        await deep(round: 0)
+        await statusBar(round: 0)
+        stage("1 pill")
+        await deep(round: 1)
+        await pill(round: 1)
+        stage("3 window top")
+        await deep(round: 2)
+        await windowTop()
+        stage("1 pill back")
+        await pill(round: 2)
+        stage("4 filter")
+        await filters()
+        stage("done")
         note("MEMCAP-DONE")
+    }
+
+    private var label: UILabel?
+
+    /// Names the stage on screen (the clips are cut by it) and in the lines.
+    private func stage(_ name: String) {
+        note("MEMCAP-STAGE \(name) t=\(String(format: "%.2f", Date().timeIntervalSince(started)))")
+        guard let window = table?.window else { return }
+        let label = self.label ?? {
+            let label = UILabel()
+            label.font = .monospacedSystemFont(ofSize: 13, weight: .bold)
+            label.textColor = .white
+            label.backgroundColor = UIColor.systemRed.withAlphaComponent(0.85)
+            label.textAlignment = .center
+            window.addSubview(label)
+            self.label = label
+            return label
+        }()
+        label.text = " \(name) "
+        label.sizeToFit()
+        label.frame.origin = CGPoint(x: 8, y: window.safeAreaInsets.top + 2)
+        window.bringSubviewToFront(label)
+    }
+
+    private let started = Date()
+
+    /// Rests at the window's top: the offset at the list's top while deep, then 3 s of the first row
+    /// (its id and top) and the offset. A move is the reader's row moving; a return is the first row
+    /// becoming another without a touch.
+    private func windowTop() async {
+        guard let table else { return }
+        table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
+        await pause(0.2)
+        guard let start = first() else {
+            note("MEMCAP-WINDOWTOP no-first-row \(spillLabel())")
+            return
+        }
+        var rowSlide: CGFloat = 0, offsetSlide: CGFloat = 0, changes: [String] = []
+        var last = start.id
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 3 {
+            await pause(1.0 / 60)
+            offsetSlide = max(offsetSlide, abs(table.contentOffset.y - topOffset))
+            if let y = y(of: start.id) { rowSlide = max(rowSlide, abs(y - start.y)) }
+            if let now = first()?.id, now != last {
+                changes.append("\(String(format: "%.2f", Date().timeIntervalSince(t0))):\(now)")
+                last = now
+            }
+        }
+        note("MEMCAP-WINDOWTOP first=\(start.id)@\(String(format: "%.1f", start.y)) rowSlide=\(String(format: "%.1f", rowSlide))pt offsetSlide=\(String(format: "%.1f", offsetSlide))pt firstRowChanges=\(changes.count) [\(changes.joined(separator: " "))] \(spillLabel())")
+    }
+
+    /// The top on screen of the row `id` when it is on screen.
+    private func y(of id: String) -> CGFloat? {
+        guard let table else { return nil }
+        for path in table.indexPathsForVisibleRows ?? [] where self.id(at: path) == id {
+            return table.rectForRow(at: path).minY - table.contentOffset.y
+        }
+        return nil
+    }
+
+    /// At the top: a filter most events match (`.finished`: every plain event), read to its end; then
+    /// one nothing matches (`.errors` on a plain seed: "No matching events"); then all again.
+    private func filters() async {
+        guard let table, let store = list?.context.store else { return }
+        table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
+        await pause(1)
+        store.filter = .finished
+        await pause(1.5)
+        note("MEMCAP-FILTER finished at-top first=\(first()?.id ?? "none") visible=\(store.visibleItems.count) \(spillLabel())")
+        var steps = 0, still = 0, deepestSeen = deepest()
+        while steps < 600, still < 6 {
+            for _ in 0..<4 {
+                let bottom = max(topOffset, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+                table.setContentOffset(CGPoint(x: 0, y: min(bottom, table.contentOffset.y + table.bounds.height * 1.5)), animated: false)
+                steps += 1
+                await pause(0.05)
+            }
+            await pause(0.4)
+            let d = deepest()
+            if d > deepestSeen { deepestSeen = d; still = 0 } else { still += 1 }
+        }
+        note("MEMCAP-FILTER finished end deepest=#\(deepestSeen) last=\(store.visibleItems.last?.id ?? "none") visible=\(store.visibleItems.count) steps=\(steps) \(spillLabel())")
+        table.setContentOffset(CGPoint(x: 0, y: topOffset), animated: false)
+        await pause(1)
+        store.filter = .errors
+        await pause(3)
+        note("MEMCAP-FILTER errors visible=\(store.visibleItems.count) rows=\(table.numberOfSections > 1 ? table.numberOfRows(inSection: 1) : -1) \(spillLabel())")
+        store.filter = .all
+        await pause(2)
+        note("MEMCAP-FILTER all first=\(first()?.id ?? "none") \(spillLabel())")
     }
 
     /// The id of the event row on screen (`feed.row.<id>`), or nil.
@@ -118,8 +218,13 @@ final class FeedReturnProbe {
 
     /// Reads down to `depth`; where the store has a newer spill (the head), on until its newest went to
     /// disk (`newerOnDisk > 0`), at most to #2,900, so the return reads them back.
+    private var drift: CGFloat = 0
+    private var lost = 0
+
     private func deep(round: Int) async {
         guard let table else { return }
+        drift = 0
+        lost = 0
         let t0 = Date()
         var steps = 0
         func done() -> Bool {
@@ -135,8 +240,15 @@ final class FeedReturnProbe {
                 steps += 1
                 await pause(0.05)
             }
-            // A reader's pause: the list rests and the pages near the edges come in.
+            // A reader's pause: the list rests and the pages near the edges come in. The row in the
+            // middle of the screen must not move meanwhile (pages land above and below the reader).
+            let mid = (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted().dropFirst(1).first.flatMap { path in
+                id(at: path).map { ($0, table.rectForRow(at: path).minY - table.contentOffset.y) }
+            }
             await pause(0.4)
+            if let mid {
+                if let y = y(of: mid.0) { drift = max(drift, abs(y - mid.1)) } else { lost += 1 }
+            }
         }
         await pause(1)
         let d = deepest()
@@ -145,7 +257,7 @@ final class FeedReturnProbe {
         // where neither side is extended); `n/a` on a store that spilled older rows may also mean the
         // reflection lost `newerOnDisk` (the head has it).
         let flag = d < depth ? " shallow" : (newer == 0 ? " no-newer-on-disk" : "") + (d > depth + 100 && newer != nil ? " extended" : "")
-        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(d)\(flag) \(spillLabel()) seconds=\(Int(Date().timeIntervalSince(t0)))")
+        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(d)\(flag) \(spillLabel()) seconds=\(Int(Date().timeIntervalSince(t0))) readerDrift=\(String(format: "%.1f", drift))pt readerLost=\(lost)")
     }
 
     /// A status-bar tap's own path in UIKit (`_scrollToTopIfPossible:`, which asks the delegate's
