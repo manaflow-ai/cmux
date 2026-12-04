@@ -88,7 +88,7 @@ extension RemoteTerminalService {
             // Kept first: closing the old tab must never end it. A failed keep fails the move; the tab stays.
             let kept = try await terminalConnection?.keepTerminalIfReaping(ref.terminalID)
             if let known = kept ?? resource { self?.remember(ref, resource: known) }
-            return try await destinationConnection.newRemoteTerminalTab(ref, in: targetHandle, title: title).surface
+            return try await destinationConnection.newRemoteTerminalTab(ref, in: try await destination.store.daemonTarget(targetHandle), title: title).surface
         }
     }
 
@@ -139,11 +139,11 @@ extension RemoteTerminalService {
                 }
                 let ref = RemoteTerminalRef(sessionID: session, terminalID: terminal, sessionName: name)
                 if let resource { self?.remember(ref, resource: resource) }
-                let created = try await homeConnection.newRemoteTerminalTab(ref, in: paneHandle, title: RemoteStrings.terminalOn(name))
+                let target = try await home.store.daemonTarget(paneHandle), created = try await homeConnection.newRemoteTerminalTab(ref, in: target, title: RemoteStrings.terminalOn(name)) // a pane still opening: its daemon pane, never the stand-in (#74465)
                 if let tabName { try await homeConnection.renameTab(created.surface, to: tabName) }
                 // Placed by moving the new tab to a split of its pane (move-tab-to-split): no local seed shell.
                 if let direction {
-                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
+                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: target, edge: direction == .right ? .right : .bottom,
                                                                 ratio: ratio, keepFocus: keepFocus)
                 }
                 createdSurface = created.surface; placed?(created.surface)
