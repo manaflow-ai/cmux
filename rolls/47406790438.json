@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47406790438",
+  "recorded_at": "2026-12-04T19:28:27Z",
+  "reason": "cmux-tui edbca4efd0c1 changes the image's cmux-tui (pinned c4c433c9270b)",
+  "dry_run": false,
+  "cmux_tui": "edbca4efd0c1a81827b71531bcd995586cc75b9c",
+  "fixes": [
+    {
+      "sha": "edbca4efd0c1a81827b71531bcd995586cc75b9c",
+      "mergedAt": "2026-12-04T10:51:14-08:00",
+      "subject": "acpmux: initialize names the v2 surfaces this daemon serves (#74032)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T19:28:27Z",
+    "snapshot_id": "sh-2d86727ce9ba4147b22561b4192563f3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47406790438): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4c87dedfa3fbee03d8734a4b69327e52ee1b6d6e",
+    "image": "cloud-native-auto-edbca4ef-47406790438-1",
+    "revision": "ci-47406790438-1",
+    "at": "2026-12-04T19:28:27Z"
+  },
+  "rolled_back": false
+}
