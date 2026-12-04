@@ -2,11 +2,12 @@
 import CmuxMobileModel
 import SwiftUI
 
-/// The Chats list (``AgentChatsList``, on the shared ``PagedList``) on fixed chats, for screenshots
-/// and UI tests of every state (verify/paged-list.md). Scenarios: `pages` (three pages of 20 chats,
-/// 0.6 s each, then the end), `edgefail` (the second page fails once; Try Again reads it), `slow`
-/// (6 s older pages: the edge's spinner), `stall` (older pages never answer: the spinner stays while a
-/// test looks at it), `empty`, `firstfail` (no chats: the screen's failure),
+/// The Chats list (``AgentChatsList``, the screen's own `List`) on fixed chats, for screenshots and
+/// UI tests of every state (`-cmux-mobile-paged-screen agentchats:SCENARIO`). Scenarios: `pages`
+/// (three pages of 20 chats, 0.6 s each, then the end; Show Older Chats reads the next), `edgefail`
+/// (the second page fails once: an alert, and Show Older Chats reads it again), `slow` (6 s older
+/// pages: Show Older Chats spins), `stall` (older pages never answer: the spinner stays while a test
+/// looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
 /// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
@@ -33,6 +34,11 @@ public struct AgentChatsGallery: View {
                     ContentUnavailableView("Couldn't load chats", systemImage: "exclamationmark.triangle", description: Text(message))
                         .accessibilityIdentifier("agentChats.failed")
                 }
+            }
+            .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.failure ?? "")
             }
             .navigationTitle("Agent Chats")
             .navigationBarTitleDisplayMode(.inline)

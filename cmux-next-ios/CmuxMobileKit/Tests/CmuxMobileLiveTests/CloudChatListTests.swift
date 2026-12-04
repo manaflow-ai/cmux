@@ -1,5 +1,4 @@
 import CmuxMobileAgentChat
-import CmuxMobileDesign
 import Foundation
 import Testing
 @testable import CmuxMobileLive
@@ -23,20 +22,6 @@ import Testing
         #expect(all.rows.count == 250)
         #expect(all.rows.last?.id == "s0")
         #expect(!all.hasOlder)
-    }
-
-    /// The list's end, from acpmux's page: more chats after it load as the reader nears the end; a
-    /// page more spins while it is read, offers Try Again when that read failed, and the list ends
-    /// once acpmux sent the machine's last chat.
-    @Test func theEndFollowsAcpmuxsPage() {
-        #expect(CloudChatList.edge(hasOlder: true, readingMore: false, failure: nil) == .more)
-        #expect(CloudChatList.edge(hasOlder: true, readingMore: true, failure: nil) == .loading)
-        #expect(CloudChatList.edge(hasOlder: false, readingMore: false, failure: nil) == .end)
-        #expect(CloudChatList.edge(hasOlder: false, readingMore: true, failure: "timeout") == .end)
-        guard case .failed = CloudChatList.edge(hasOlder: true, readingMore: true, failure: "timeout") else {
-            Issue.record("a failed read of older chats does not offer Try Again")
-            return
-        }
     }
 
     static func session(_ index: Int) -> AcpmuxSession {
