@@ -872,10 +872,13 @@ final class TerminalTabSlot {
             guard host !== oldValue else { return }
             outgoing = Self.holdsOver(replacedShowedLive: oldValue.model.showsLiveScreen,
                                       incomingShowsLive: host.model.showsLiveScreen) ? oldValue : nil
+            outgoingFading = false
         }
     }
     /// The page `host` replaced, kept drawn over it until `host` shows the Mac's screen.
     private(set) var outgoing: TerminalTabHost?
+    /// The held page is fading out; it goes when the fade ends.
+    var outgoingFading = false
 
     init(host: TerminalTabHost) {
         self.host = host
@@ -903,7 +906,16 @@ final class TerminalTabSlot {
     /// The longest a page is held over its replacement: past it the new page shows as it is.
     static let holdCap: Duration = .seconds(3)
 
-    func releaseOutgoing() { outgoing = nil }
+    /// The held page's fade, the app's 120 ms step. It waits two frames, so the frame that first
+    /// draws the held page (the new page under it) shows it whole.
+    static let fade = Animation.easeOut(duration: 0.12).delay(0.034)
+    /// When the faded page goes: the fade's delay and length, and a frame.
+    static let fadeLasts: Duration = .milliseconds(170)
+
+    func releaseOutgoing() {
+        outgoing = nil
+        outgoingFading = false
+    }
 }
 
 struct TerminalTabSlotPage: View {
@@ -922,19 +934,37 @@ struct TerminalTabSlotPage: View {
                 let held = host !== slot.host
                 TerminalTabPage(host: host, insets: insets, isInteractive: isInteractive && !held, heldOver: held)
                     .allowsHitTesting(!held || host.model.composerFocused)
-                    // Only the held page fades as it goes; any other page change is the cut it was.
-                    .transition(held ? .opacity.animation(.easeOut(duration: 0.12)) : .identity)
+                    // Only the held page fades as it goes, by its own opacity: a removal transition
+                    // did not run here (the page went in one frame on 17 Pro, I24 lane b8b433b9).
+                    // Any other page change is the cut it was.
+                    .opacity(held && slot.outgoingFading ? 0 : 1)
+                    .animation(held ? TerminalTabSlot.fade : nil, value: slot.outgoingFading)
+                    .transition(.identity)
             }
         }
         .onChange(of: TerminalTabSlot.releasesHeld(showsLiveScreen: slot.host.model.showsLiveScreen,
                                                     keepsWarmFrame: slot.host.model.connectionState.keepsWarmFrame),
                   initial: true) { _, release in
-            if release, slot.outgoing != nil { slot.releaseOutgoing() }
+            if release { fadeHeld() }
         }
         .task(id: slot.outgoing?.identity) {
             guard slot.outgoing != nil else { return }
             try? await Task.sleep(for: TerminalTabSlot.holdCap)
-            if !Task.isCancelled { slot.releaseOutgoing() }
+            if !Task.isCancelled { fadeHeld() }
+        }
+    }
+
+    /// Fades the held page out, then lets it go. Started on the next main-actor turn: set in the
+    /// update that first draws the held page, its opacity would start at 0 and the page would cut.
+    /// The fade is the page's own animation on the flag, whatever transaction the update runs in.
+    private func fadeHeld() {
+        guard let going = slot.outgoing, !slot.outgoingFading else { return }
+        let slot = slot
+        Task { @MainActor in
+            guard slot.outgoing === going, !slot.outgoingFading else { return }
+            slot.outgoingFading = true
+            try? await Task.sleep(for: TerminalTabSlot.fadeLasts)
+            if slot.outgoing === going { slot.releaseOutgoing() }
         }
     }
 }
