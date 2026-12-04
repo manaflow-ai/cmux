@@ -157,6 +157,7 @@ impl HostedReader {
             pty.record_output(journal_target, &journal_output, history);
         }
         drop(journal_update.take());
+        surface.apply_program_resume_reports();
         // Durable publications commit on the mux's terminal publisher: the
         // next frame (a key's echo) must not wait for the registry (#35413).
         surface.queue_pending_publications();

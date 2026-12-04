@@ -194,6 +194,118 @@ ALLOWED: dict[str, str] = {
         'retry only: mobile_old_phones.py fetch_runs returns on the first read; a spent quota switches to the other token at once, a 403/429/5xx retries 5/20/60 s, then fails (#64353)',
     'reload-build.yml: Install and validate matching published cmux-tui client (macOS)':
         'retry only: pin-cmux-tui.sh github_get returns on a 2xx and sleeps only through a rate-limit refusal, switching to a spare token first',
+    # Found when the scan moved onto tests/shell_invocations.py (sweep of cmux#40784 F1). The old word scan missed
+    # each: a call inside a function called from a substitution, a script run through a path held in a variable
+    # (now unreadable, so it counts as an API call: fail closed), `gh "${args[@]}"`, or a `--script PATH` operand.
+    'cmux-next-tip-test-compile.yml: Compile the planned test targets on a fleet Mac':
+        "while the fleet step is queued: one workflow-runs read (gh_api, curl to api.github.com) every TIP_POLL_SECONDS "
+        "(30 s) to see whether a newer push supersedes this one; a candidate for a concurrency group",
+    "cmux-next.yml: Wait for this commit's cmux-tui tree":
+        "the DEV compile's wait for its cmux-tui tree: one pin-cmux-tui.sh probe every 60 s, up to 55 min; the probe "
+        "runs through a path in a variable ($probe), which the reader cannot follow",
+    "gateway-e2e.yml: Install this commit's published cmux-tui client":
+        "pin-cmux-tui.sh resolve-exact waits up to 30 min for this commit's tree; its GitHub reads retry only after a "
+        "rate-limit answer (rate_limit_wait)",
+    'nightly.yml: Bundle the cmux-tui client':
+        "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
+        "runs-state, through a path in a variable) every 300 s",
+    'nightly-next-canary.yml: Write the verdict to R2':
+        "retry only: one workflow dispatch, retried only after a 403/429 or rate-limit answer, at most 3 tries, 15 and "
+        "30 s apart",
+    'cmux-next-perf-bench.yml: xbench on a fleet mini':
+        "xbench.py runs on a fleet mini (cmux-ci run --script); its sleeping loops wait on the app's local DevTools "
+        "port and control socket, which the scan counts as API calls (urlopen)",
+    'ci-macos.yml: Select package tests':
+        "the scan reads every loop of a script the step runs; `select` runs no test loop, and the loops it reads run "
+        "pin-cmux-tui.sh through a path in a variable and source helpers, which the reader cannot follow",
+    # Found once a command the reader cannot read counts as a possible sleep, as well as a possible API call.
+    'cmux-next.yml: Request nightly-next promotion after this gate':
+        "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
+    'cmux-next.yml: Request nightly-next promotion on main':
+        "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
+    'cmux-tui-artifacts.yml: Request nightly-next promotion on main':
+        "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
+    'nightly-next-tick.yml: Request nightly-next promotion on main':
+        "a walk, not a wait: at most 120 first-parent commits, request-nightly-next.sh once each, no sleep; it stops "
+        "at the first requested or already-promoted build",
+    'auto-resume-nightly-notarization.yml: Generate one from-version delta and revised appcast':
+        "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
+        "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
+    # Found once #71550's shared reader met steps that landed while it was in review: rate-limit retries the word scan
+    # missed (gh through a wrapper, a path or a variable), and loops with a command the reader cannot read (fail closed).
+    'cmux-next-fast-gates.yml: Post the cmux-next/fast-gates status':
+        "retry only: one status POST on the cmux-bot App token, then each CI pool token, then github.token; only when "
+        "every token is refused for the rate limit does it wait for the soonest reset (rate_limit reads are free, at "
+        "least 30 s apart), within POST_WAIT_SECONDS (14 min) and the job's deadline (#57936)",
+    'cmux-next-ios-verify-auto.yml: Check the pull request':
+        "bounded: one pull request read on each token in turn (github.token, the CI pool's, the cmux-bot spare), "
+        "at most IOS_VERIFY_READ_TRIES (3) rounds while no token got a well-formed answer, sleeping 20/40/60 s after each; then at "
+        "most one wait for the soonest reset (rate_limit reads are free), at most 15 min",
+    'cmux-tui-artifacts.yml: Back off before the second attestation try':
+        "retry only: gh_budget_wait.sh --backoff-probe reads the attestation's probe only while GitHub refuses it for "
+        "the rate limit, waiting the reset each refusal names, within GH_BUDGET_WAIT_MAX_SECONDS and the job's "
+        "deadline; the scan reads the wrapper's retry loop too, which this mode never runs",
+    'cmux-tui-artifacts.yml: Back off before the third attestation try':
+        "retry only: gh_budget_wait.sh --backoff-probe reads the attestation's probe only while GitHub refuses it for "
+        "the rate limit, waiting the reset each refusal names, within GH_BUDGET_WAIT_MAX_SECONDS and the job's "
+        "deadline; the scan reads the wrapper's retry loop too, which this mode never runs",
+    'cmux-tui-artifacts.yml: Back off before the last attestation try':
+        "retry only: gh_budget_wait.sh --backoff-probe reads the attestation's probe only while GitHub refuses it for "
+        "the rate limit, waiting the reset each refusal names, within GH_BUDGET_WAIT_MAX_SECONDS and the job's "
+        "deadline; the scan reads the wrapper's retry loop too, which this mode never runs",
+    'cmux-tui-artifacts.yml: Dispatch cmux-tui-team-signed.yml on nightly-next':
+        "retry only: one dispatch through gh_budget_wait.sh, tried again only after a rate-limit refusal (on the "
+        "cmux-bot and CI pool tokens first, at once) or a request that never reached GitHub, at most 6 tries within "
+        "GH_BUDGET_WAIT_MAX_SECONDS",
+    'cmux-tui-artifacts.yml: Dispatch the image roll':
+        "retry only: one dispatch through gh_budget_wait.sh, tried again only after a rate-limit refusal (on the "
+        "cmux-bot and CI pool tokens first, at once) or a request that never reached GitHub, at most 6 tries within "
+        "GH_BUDGET_WAIT_MAX_SECONDS",
+    "nightly.yml: Wait through GitHub API rate limits in this job's gh calls":
+        "the scan reads every loop of a script the step runs; gh_budget_wait.sh --install only puts the wrapper on "
+        "PATH, and the wrapper retries a later gh call only after a rate-limit refusal or a request that never reached "
+        "GitHub, at most 6 tries within GH_BUDGET_WAIT_MAX_SECONDS (3600 s) and the job's deadline",
+    'cmux-tui-artifacts.yml: Sign and upload the Linux release file':
+        "retry only: linux-release-sign.sh runs gh run download only when actions/download-artifact left "
+        "LINUX_RELEASE_ARTIFACTS empty, retried after a failure, at most 4 tries, 60/120/180 s apart",
+    'cmux-tui-artifacts.yml: Sign and upload the channel':
+        "retry only: linux-release-sign.sh runs gh run download only when actions/download-artifact left "
+        "LINUX_RELEASE_ARTIFACTS empty, retried after a failure, at most 4 tries, 60/120/180 s apart",
+    'ios-review-gate.yml: Screen diff':
+        "retry only: ios_gate_screen_diff.py _api tries a listing again only after a 403, 429 or 5xx, at most 2 "
+        "more tries, each wait at most API_RETRY_CAP_S (20 s), inside the listings' one deadline",
+    'cmux-tui-build-package.yml: Build the macOS binaries on Linux (no Apple SDK)':
+        "the scan reads every loop of a script the step runs; macos-cross.sh's target loops run cargo and its own "
+        "helpers through `$repo_root` paths, call no GitHub API and never sleep; a command the reader cannot read "
+        "counts as both (fail closed)",
+    'nightly.yml: Leave the build slot to a newer nightly-next push':
+        "the scan reads every loop of a script the step runs; this step runs resolve-leave-build-slot.sh without "
+        "IN_SLOT, so it makes at most a few single reads and never reaches newer_marked, the one loop (each newer "
+        "commit checked once, at most NEWER_CHECK_MAX (60) inside NEWER_CHECK_SECONDS (90 s), no sleep), where "
+        "tree-commit-marker.sh runs through a path in a variable the reader counts as both a call and a sleep (fail closed)",
+    'release.yml: Generate Sparkle appcast':
+        "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
+        "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
+    # Steps added since, each read by the same scan.
+    'screen-share-remote-commands-timing.yml: Resolve the pull request head':
+        "retry only (#69529, #70401): when git ls-remote (no API budget) cannot resolve the head, one pull request "
+        "read, tried again only after a rate-limit refusal, every 30 s, at most 10 tries (5 min)",
+    "first-run-decisions-check.yml: Put the count in the PR's status comment":
+        'pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds',
+    'nightly.yml: Download the live code overlay (parallel ranges)':
+        'retry only: an artifact download is retried after a failure, at most 4 tries per range, 1-8 s apart',
+    'cmux-next-merged-before-compile.yml: Ask whether any compile gate was late at the merge':
+        "the scan reads every loop of a script the step runs; --gate reads the head's check runs and statuses once "
+        "and never reaches act's waits (#71757)",
+    'cmux-next-merged-before-compile.yml: Page the lane, then revert with no ack':
+        "only when a compile was red or running at the merge (every other merge ends at one read: the gate's, or act's "
+        "own first read when the gate is off or failed): act reads the head's check runs and statuses every 60 s while a late compile runs, at most "
+        "MERGED_COMPILE_WAIT_S (80 min), then the comments and open pull requests every 60 s for the 15-min ack wait; "
+        "on the cmux-bot App's token; github.token only when the App is not configured or its mint fails (#70002)",
+    "cmux-next-tip-compile.yml: Comment on the culprit's pull request, once":
+        "the scan reads every loop of a script the step runs; tip_compile_watch.py comment never runs "
+        "init-submodule.sh (only watch's bisect probe does), whose one loop retries a git submodule fetch, not the "
+        "API, through a timeout held in an array the reader cannot read (fail closed)",
 }
 
 
@@ -328,6 +440,35 @@ class ShellTests(unittest.TestCase):
                                       "  sleep 5\ndone\n"))
         # A one-line helper ends at its closing brace.
         self.assertIsNone(shell_polls("nap() { sleep 5; }\n  gh api x\nfor i in 1 2; do nap; done\n"))
+
+    def test_a_call_or_sleep_through_a_wrapper_path_or_shell_is_read(self) -> None:
+        # Sweep of cmux#40784 F1: the loop's commands were matched by a hand-rolled word scan, so a wrapper, a path
+        # or a shell's -c text hid the call or the sleep. They are read by tests/shell_invocations.py now.
+        for form, body in (
+                ("env", "env GH_PAGER= gh api x; sleep 5"),
+                ("a path", "/usr/bin/gh run list; sleep 5"),
+                ("timeout", "timeout 30 gh api x; sleep 5"),
+                ("command in a substitution", 's="$(command gh run view 1)"; sleep 5'),
+                ("bash -c", "bash -c 'gh api x'; sleep 5"),
+                ("eval", "eval 'gh api x'; sleep 5"),
+                ("a sleep through nice", "gh api x; nice -n 5 sleep 5"),
+                ("a sleep at a path", "gh api x; /bin/sleep 5"),
+                ("curl through env", "env -u X curl -s https://api.github.com/repos/o/r; sleep 5"),
+                ("an option before the verb", "gh -R o/r run list; sleep 5"),
+                ("a helper through command", "command state; sleep 5")):
+            with self.subTest(form):
+                script = f"state() {{ gh api x; }}\nwhile true; do\n  {body}\ndone\n"
+                self.assertTrue(shell_polls(script), script)
+        # Content the reader cannot read may call the API and may sleep (fail closed).
+        for form, body in (("a script at a variable path", 'bash "$probe" look; sleep 5'),
+                           ("a sourced file", 'source "$lib"; sleep 5'),
+                           ("eval of a variable, with a call", 'gh api x; eval "$wait"')):
+            with self.subTest(form):
+                self.assertTrue(shell_polls(f"while true; do\n  {body}\ndone\n"))
+        for form, body in (("gh echoed", "echo gh api x; sleep 5"), ("sleep echoed", "gh api x; echo sleep 5"),
+                           ("gh in a string", "printf '%s' 'gh api x'; sleep 5")):
+            with self.subTest(form):
+                self.assertIsNone(shell_polls(f"while true; do\n  {body}\ndone\n"))
 
     def test_a_python_heredoc_is_read_as_python(self) -> None:
         script = ("python3 - <<'PY'\nimport time, subprocess\nfor _ in range(5):\n"

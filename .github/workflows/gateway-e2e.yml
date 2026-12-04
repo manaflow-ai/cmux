@@ -29,11 +29,13 @@ on:
     branches: [feat-cmux-next]
     paths:
       - .github/gateway-e2e/request
+      - .github/workflows/gateway-e2e.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
       - .github/actions/zig-global-cache/action.yml
       - scripts/ci/toolchain-r2.sh
       - scripts/cmux-next/cloud-journey.ts
+      - scripts/cmux-next/cloud-key-probe.py
 
 permissions:
   contents: read
@@ -317,12 +319,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+          # resolve-newest-published searches the last 50 commits when this push was superseded before publishing.
+          fetch-depth: 60
 
       - name: Reach sr over the tailnet
         env:
           RUNNER_LABEL: ${{ needs.runner.outputs.label }}
         run: |
-          if ! curl -fsS -m 15 -o /dev/null http://100.89.225.106:31415/v1/models; then
+          if ! curl -fsS -m 15 --retry 3 --retry-delay 5 --retry-all-errors -o /dev/null http://100.89.225.106:31415/v1/models; then
             echo "::error::sr is not reachable from this runner (${RUNNER_LABEL:-Blacksmith macOS}); only an owned Mac on the tailnet reaches it. Run it again (edit .github/gateway-e2e/request) when an owned Mac is free."
             exit 1
           fi
@@ -333,12 +337,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The client must be built from this commit's cmux-tui. cmux-tui artifacts publishes a client per source
-          # tree, under the commit whose run built it, so a commit whose tree an earlier commit already published has
-          # no manifest of its own (run 9: tree 70fc2edd, published by 77a50e53). resolve-exact names that commit for
-          # HEAD's tree key, as release builds do; an equal key means the same cmux-tui inputs. A tree still being
-          # built is waited for, up to 30 minutes, and the wait ends early when no artifacts run is building it.
-          resolved="$(CMUX_TUI_TREE_WAIT_SECONDS=1800 CMUX_TUI_TREE_PUBLISHER_SHA="$GITHUB_SHA" scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"
+          # Prefer the published client of this commit's cmux-tui tree (resolve-exact). Because mac starts after the
+          # Linux e2e job and feat-cmux-next pushes coalesce in cmux-tui artifacts, this commit is often superseded
+          # without publishing its own tree (run 46654388524); fall back to the newest published feat-cmux-next tree
+          # (same pattern as customize-prompts-cold-model.yml) so the gateway proof still runs.
+          if ! resolved="$(CMUX_TUI_TREE_WAIT_SECONDS=600 CMUX_TUI_TREE_PUBLISHER_SHA="$GITHUB_SHA" scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"; then
+            echo "tree of ${GITHUB_SHA:0:12} not published within 10 min; resolving the newest published feat-cmux-next tree"
+            resolved="$(CMUX_TUI_TREE_CHANNEL_LOOK=1 CMUX_TUI_TREE_MAX_AGE_HOURS=72 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)" || {
+              echo "::error::no published cmux-tui tree in feat-cmux-next's last 50 commits or its channel (72 h)"
+              exit 1
+            }
+          fi
           printf '%s\n' "$resolved"
           client_commit="$(sed -n 's/^commit=//p' <<<"$resolved")"
           [[ "$client_commit" =~ ^[0-9a-f]{40}$ ]]

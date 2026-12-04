@@ -43,6 +43,10 @@ default hot-verify, under $CMUX_SIDE_ROOT), and writes into --out:
                                       --no-video: with --kit, CuaDriver's recording of the display (its
                                       Screen Recording grant) cut to the window (ffmpeg, else AVFoundation);
                                       else media/record-window.swift
+  flow/before.mp4, flow/after.mp4     with --kit and no --state, when the change touches a look-flows/*.json flow's
+  flow/before.gif, flow/after.gif     paths (look_flow.py): the flow's steps on NIGHTLY's copy and on the copy with the
+  flow/before-NAME.png, after-NAME.png  change in, each as window-cut video, a GIF and its shots; receipt.flow says
+                                      which flow, which paths matched, and what failed (receipt.errors too)
   steps.json, receipt.json
   proof-record.md                     with --pr N --record: the proof record posted on the PR (every after and
                                       step shot with its sha256 and its pixel diff against the before shot of
@@ -112,6 +116,7 @@ from xml.etree import ElementTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
+import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
@@ -252,9 +257,28 @@ def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     return said or f"exited {done.returncode} and printed nothing"
 
 
+# A git call that the network cut short says one of these. A partial clone's checkout fetches its blobs then, so
+# one dropped transfer failed the whole look. cmux#72362's ui-proof at d1a7d874 (2026-12-02 12:41Z) ended with
+# 0 screens: "git checkout -q d1a7d874...: error: RPC failed; curl 18 Transferred a partial file | fatal: early EOF".
+TRANSIENT_GIT = re.compile(r"RPC failed|curl \d+|early EOF|unexpected disconnect|the remote end hung up|"
+                           r"Connection (?:reset|timed out|refused)|Could not resolve host|SSL_read|"
+                           r"index-pack failed|could not fetch .* from promisor remote", re.IGNORECASE)
+# How many times a git call the network cut short runs in all, and the wait before each retry (seconds, doubled).
+GIT_TRIES = 3
+GIT_RETRY_WAIT = 2.0
+
+
 def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, timeout: float = GIT_SECONDS) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+    """git ARGS in REPO, its stdout stripped. A run the network cut short (TRANSIENT_GIT) runs again, GIT_TRIES in
+    all; any other failure is final at once."""
+    for attempt in range(GIT_TRIES):
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+        if done.returncode == 0 or attempt == GIT_TRIES - 1 or not TRANSIENT_GIT.search(done.stderr or ""):
+            break
+        log(f"git {' '.join(args[:2])}: the network cut it short ({why_failed(done.stderr, 120)}); "
+            f"try {attempt + 2} of {GIT_TRIES}")
+        time.sleep(GIT_RETRY_WAIT * (2 ** attempt))
     if check and done.returncode != 0:
         raise Usage(f"git {' '.join(args[:3])}: {why_failed(done.stderr, 300)}")
     return done.stdout.strip() if done.returncode == 0 else ""
@@ -270,6 +294,48 @@ def upstream(repo: Path) -> str:
     return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
 
 
+# One remote's fetch ends when it moves no byte for this long, so the next remote gets its turn (fetch-commit.sh's
+# CMUX_MEASURE_FETCH_STALL_S), and an attempt never runs past FETCH_SECONDS.
+FETCH_STALL_S = os.environ.get("CMUX_MEASURE_FETCH_STALL_S") or "60"
+FETCH_SECONDS = 300
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a fetch of the upstream repository goes, in order: origin when REPO has one, else the fleet's git cache
+    when the worker names it (CMUX_CI_GIT_PROXY, as measure/fetch-commit.sh and ui-proof-look.sh read it), then the
+    public repository as the bounded fallback. 2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 (step
+    36a14415) fetched afaeee23 straight from GitHub, which stalled 600 s, and the look ended with 0 shots while the
+    same run's step source came through the cache."""
+    if git(repo, "remote", "get-url", "origin", check=False):
+        return ["origin"]
+    proxy = os.environ.get("CMUX_CI_GIT_PROXY", "").rstrip("/")
+    return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
+
+
+def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: bool = False) -> None:
+    """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
+    (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
+    error, or nothing when not CHECK.
+
+    ONE_COMMIT (a look at one commit, `--source sha:`) in a shallow clone fetches that commit alone (--depth=1):
+    2026-12-02 a NIGHTLY look on cmux26 fetched def23940 into a step's shallow source with no depth, git negotiated
+    the history behind it, and the fetch ran out its 600 s with no shot. A look reads that commit's tree, not its
+    history."""
+    depth = ["--depth=1"] if one_commit and git(repo, "rev-parse", "--is-shallow-repository",
+                                                check=False) == "true" else []
+    errors = []
+    for remote in fetch_remotes(repo):
+        try:
+            git(repo, "fetch", "-q", "--no-tags", *depth, remote, *refspecs, timeout=FETCH_SECONDS,
+                env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
+            return
+        except (Usage, subprocess.TimeoutExpired) as error:
+            errors.append(f"{remote}: {str(error)[-200:]}")
+            log(f"fetch {' '.join(refspecs)[:60]} from {remote} failed ({len(errors)} remote(s) tried)")
+    if check:
+        raise Usage(f"git fetch {' '.join(refspecs)[:80]}: every remote failed: {' || '.join(errors)}")
+
+
 def has_commit(repo: Path, sha: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
@@ -281,6 +347,46 @@ def cache_dir() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library/Caches/cmux-next/hot-verify"
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-next/hot-verify"
+
+
+# Flocks this process keeps until it ends: a rules tree's in-use lock (rules_root) and a side's web pool lock
+# (web_checkout). Another process's recycle, prune or look leaves alone what one of them holds.
+HELD = contextlib.ExitStack()
+_HELD_PATHS: set[Path] = set()
+
+
+def hold_lock(path: Path, shared: bool = False) -> bool:
+    """PATH's flock, taken without waiting and kept until this process ends (HELD); False when another holds it."""
+    if path in _HELD_PATHS:
+        return True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    held = open(path, "a")
+    try:
+        fcntl.flock(held, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held.close()
+        return False
+    _HELD_PATHS.add(path)
+    HELD.callback(held.close)
+    HELD.callback(_HELD_PATHS.discard, path)
+    return True
+
+
+def lock_held(path: Path) -> bool:
+    """Whether this process or another holds PATH's flock (hold_lock)."""
+    if path in _HELD_PATHS:
+        return True
+    try:
+        probe = open(path, "r")
+    except FileNotFoundError:
+        return False
+    with probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(probe, fcntl.LOCK_UN)
+    return False
 
 
 _HOT = None
@@ -306,7 +412,7 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
@@ -490,7 +596,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
+        fetch_upstream(repo, f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -499,7 +605,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
+            fetch_upstream(repo, value, one_commit=True)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
@@ -529,9 +635,45 @@ def needs_rules_root(repo: Path) -> bool:
                 and (repo / "cmux.xcodeproj/project.pbxproj").is_file())
 
 
+def rules_use(cache: Path, tip: str) -> Path:
+    """The in-use lock of rules tree TIP: a process reading it holds this shared (rules_root) until it ends, so no
+    other caller moves or removes the tree under it. Beside the tree, not in it, so a move takes nothing along."""
+    return cache / f".{tip}.use"
+
+
+def drop_rules_tree(repo: Path, cache: Path, old: Path) -> None:
+    git(repo, "worktree", "remove", "--force", str(old), check=False)
+    shutil.rmtree(old, ignore_errors=True)
+    rules_use(cache, old.name).unlink(missing_ok=True)
+
+
+def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str) -> bool:
+    """Moves the oldest kept rules worktree no process reads (rules_use) to DEST and checks TIP out there, once
+    RULES_KEEP of them exist: git rewrites only the files that differ between the two tips (tens), not the ~3.9k a
+    fresh checkout writes, which fseventsd counts one by one (2026-12-01: this cache's trees were ~7k new paths in a
+    32k-event minute). RULES_SPARSE is set again first, so a tree made under older patterns takes today's.
+    False when there is nothing to reuse or git refused: the caller makes a fresh one."""
+    trees = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name) and (p / ROUTE).is_file()),
+                   key=lambda p: p.stat().st_mtime)
+    free = [p for p in trees if not lock_held(rules_use(cache, p.name))]
+    if len(trees) < RULES_KEEP or not free:
+        return False
+    try:
+        git(repo, "worktree", "move", str(free[0]), str(dest))
+        rules_use(cache, free[0].name).unlink(missing_ok=True)
+        git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
+        git(dest, "checkout", "-q", "-f", "--detach", tip)
+    except (Usage, RuntimeError, OSError, subprocess.SubprocessError):
+        git(repo, "worktree", "remove", "--force", str(dest), check=False)
+        shutil.rmtree(dest, ignore_errors=True)
+        return False
+    return (dest / ROUTE).is_file()
+
+
 def rules_root(repo: Path) -> Path:
     """A sparse worktree of REPO at origin/feat-cmux-next with RULES_SPARSE, made once per tip under the cache
-    (the newest RULES_KEEP kept). It shares REPO's objects and refs, so git answers there as in REPO."""
+    (the newest RULES_KEEP kept, besides any another process still reads). It shares REPO's objects and refs, so git
+    answers there as in REPO. This process holds the tree's in-use lock until it ends."""
     tip = base_tip(repo)
     cache = cache_dir() / "rules"
     cache.mkdir(parents=True, exist_ok=True)
@@ -541,16 +683,17 @@ def rules_root(repo: Path) -> Path:
         if not (dest / ROUTE).is_file():
             git(repo, "worktree", "remove", "--force", str(dest), check=False)
             shutil.rmtree(dest, ignore_errors=True)
-            git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
-            git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
-            git(dest, "checkout", "-q", tip)
+            if not recycle_rules_root(repo, cache, dest, tip):
+                git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
+                git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
+                git(dest, "checkout", "-q", tip)
         os.utime(dest)
+        hold_lock(rules_use(cache, tip), shared=True)
         kept = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
                       reverse=True)
         for old in kept[RULES_KEEP:]:
-            if old != dest:
-                git(repo, "worktree", "remove", "--force", str(old), check=False)
-                shutil.rmtree(old, ignore_errors=True)
+            if old != dest and not lock_held(rules_use(cache, old.name)):
+                drop_rules_tree(repo, cache, old)
     return dest
 
 
@@ -640,7 +783,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {},
+               "layers": [], "needs_build": False, "build": {}, "changed": [],
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -694,7 +837,10 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # The web checks' router decides the web layer too: a change it routes the webview suite on (land-judge's
     # webview_routes) is a change to what the web bundles show, wherever its path lies (the settings schema,
     # the model catalog, the acpmux protocol IR ...).
-    web += [path for path in webview_routed(rules, changed_paths(repo, fork, head)) if path not in web]
+    changed = changed_paths(repo, fork, head)
+    # The change's own paths, for the look's flow (look_flow.select): what the PR touches picks what the look drives.
+    out["changed"] = list(changed)
+    web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
         out["build"][REASONS.get(kind, kind)] = list(paths)
@@ -872,7 +1018,9 @@ def plan_text(planned: dict) -> str:
 def marker(head: str, app: str, layers: list[str], source: str) -> str:
     """The look's marker line (cmuxterm-hq build-fleet/hot-verify MARKER): checked before it is written."""
     app = re.sub(r"\s+", "-", app.strip()) or "unknown"
-    line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers)} source={source} -->"
+    # No layers is "none", as plan_text says it: a look at the NIGHTLY's own commit (scripts/measure/nightly-look.sh)
+    # has none, and 2026-12-03 its read-back on cmux31 stopped at "not a hot-verify marker: ... layers= ..." with 0 shots.
+    line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers) or 'none'} source={source} -->"
     if not MARKER.fullmatch(line):
         raise ValueError(f"not a hot-verify marker: {line}")
     return line
@@ -997,12 +1145,14 @@ class Side:
             except (RuntimeError, OSError, ValueError, ImportError) as error:
                 errors.append(f"capture home cleanup: {error}")
         tree, repo = state.get("worktree"), state.get("repo")
-        if tree and repo:
+        if tree and repo and not pooled_web_tree(Path(tree)):
+            # A pooled tree (web_checkout) stays for the side's next look to move; a scratch one goes.
             git(Path(repo), "worktree", "remove", "--force", tree, check=False)
         with contextlib.suppress(LookError):
             self.remember(recorder_pid=None, recorder_name=None, worktree=None,
                           **({} if keep_server else {"dev_server": False, "dev_server_starter_pid": None,
-                                                     "dev_server_tree": None, "dev_server_port": None}))
+                                                     "dev_server_tree": None, "dev_server_port": None,
+                                                     "dev_server_head": None}))
         return errors
 
 
@@ -1015,7 +1165,19 @@ def dev_server_answers(port: int) -> bool:
         return False
 
 
-def kept_dev_server(state: dict, tree: Path | None) -> int | None:
+def pooled_web_tree(tree: Path) -> bool:
+    """Whether TREE is a side's pooled web tree (web_checkout): one path for every head it is moved to."""
+    return (cache_dir() / "web-trees") in Path(tree).parents
+
+
+def pool_serving(state: dict, tree: Path) -> bool:
+    """Whether the side's dev server (a run's kept one, a --watch look's) still answers from TREE: moving TREE to
+    another head would change the files under it."""
+    port = state.get("dev_server_port")
+    return state.get("dev_server_tree") == str(tree) and isinstance(port, int) and dev_server_answers(port)
+
+
+def kept_dev_server(state: dict, tree: Path | None, head: str | None = None) -> int | None:
     """The port of the dev server a last run started for checkout TREE (side state `dev_server_tree`, `dev_server_port`)
     when it still answers, else None. It serves the checkout's files as they are, so a repeat try of the same
     checkout, edited or not, needs no new server (goal team-dev-build-is-swap, probe run 46229652160: the first
@@ -1023,6 +1185,11 @@ def kept_dev_server(state: dict, tree: Path | None) -> int | None:
     repeat try started that server again: apply 9.3 s of 19.3 s)."""
     port = state.get("dev_server_port")
     if tree is None or not isinstance(port, int) or state.get("dev_server_tree") != str(tree):
+        return None
+    # A pooled tree's path is the same for every head: its server is kept only for the head it was started on
+    # (side state `dev_server_head`), never one checked out there since. A person's own checkout keeps its path as
+    # its identity: its server serves its files live, edited or not.
+    if pooled_web_tree(tree) and (head is None or state.get("dev_server_head") != head):
         return None
     return port if dev_server_answers(port) else None
 
@@ -1241,9 +1408,11 @@ class Video:
     held the grant on the same minis. Without a kit (a person's Mac, whose terminal holds the grant),
     media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4."""
 
-    def __init__(self, out: Path, kit=None):
+    def __init__(self, out: Path, kit=None, stem: str = "video"):
         self.out = out
-        self.mov = out / ".video.mov"
+        self.stem = stem
+        self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
+        self.mov = out / f".{stem}.mov"
         self.process = None
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
@@ -1262,7 +1431,7 @@ class Video:
         self.pid = pid
         if self.recorder is not None:
             try:
-                self.recorder.start(self.out, LOOK_CLIP)
+                self.recorder.start(self.out, self.clip)
             except (OSError, ValueError, RuntimeError) as error:
                 raise LookError(f"CuaDriver's recording did not start: {str(error)[:300]}") from error
             return self.recorder.process.pid
@@ -1304,7 +1473,7 @@ class Video:
         said = self.stop_process()
         if not self.mov.is_file() or self.mov.stat().st_size == 0:
             raise LookError(f"the window recording wrote nothing: {said}")
-        mp4 = self.out / "video.mp4"
+        mp4 = self.out / f"{self.stem}.mp4"
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
@@ -1338,7 +1507,7 @@ class Video:
             if capped is not None:
                 kit.MAX_CLIP_BYTES = capped
         clip = self.out / made["clip"]
-        mp4 = self.out / "video.mp4"
+        mp4 = self.out / f"{self.stem}.mp4"
         try:
             os.replace(clip, mp4)
             with contextlib.suppress(OSError):
@@ -1797,17 +1966,66 @@ def published_web_key(repo: Path, planned: dict) -> str | None:
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
-def web_checkout(repo: Path, head: str, scratch: Path) -> Path:
-    """A sparse checkout of HEAD with its webviews and every input its bundles import."""
+# What webviews' packages come from: a head whose copy differs needs them installed again (refresh_packages).
+WEB_PACKAGES = ["webviews/bun.lock", "webviews/package.json"]
+
+
+def refresh_packages(tree: Path, before: str, head: str) -> None:
+    """web-overlay.sh's start installs webviews' packages only when node_modules is missing, so a pooled tree moved
+    from BEFORE to a HEAD whose lockfile differs gets them installed here, or loses node_modules for that start."""
+    modules = tree / "webviews/node_modules"
+    if not before or before == head or not modules.is_dir():
+        return
+    if not git(tree, "diff", "--name-only", before, head, "--", *WEB_PACKAGES, check=False):
+        return
+    if shutil.which("bun"):
+        try:
+            done = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=tree / "webviews", capture_output=True,
+                                  text=True, timeout=APPLY_SECONDS)
+            if done.returncode == 0:
+                return
+            log(f"bun install for {head[:12]}'s lockfile: {why_exited(done)}; the dev server's start installs anew")
+        except (OSError, subprocess.SubprocessError) as error:
+            log(f"bun install for {head[:12]}'s lockfile: {error}; the dev server's start installs anew")
+    shutil.rmtree(modules, ignore_errors=True)
+
+
+def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:
+    """A sparse checkout of HEAD with its webviews and every input its bundles import. POOL (a side's): the tree
+    there, moved to HEAD, unless STATE (the side's) says its dev server still serves from it (a run's kept one, a
+    --watch look's) or another look of the side holds the pool's lock: then a scratch tree, as before the pool."""
     tree = scratch / "web-tree"
-    git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
-    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
-    git(tree, "checkout", "-q", head)
+    if pool is not None:
+        pooled = pool / "web-tree"
+        if pool_serving(state or {}, pooled):
+            log(f"the side's dev server still serves {pooled}: {head[:12]} goes to a scratch tree")
+        elif not hold_lock(pool / ".lock"):
+            log(f"another look of this side holds {pool}: {head[:12]} goes to a scratch tree")
+        else:
+            tree = pooled
+    if tree != scratch / "web-tree" and (tree / ".git").exists():
+        # The side's last tree, moved to HEAD: git rewrites only the files that differ, where a new worktree wrote
+        # every one of them (a fresh tree per look was the /var/folders churn fseventsd counted, 2026-12-01). -f and
+        # clean: the last head's edits to tracked files and its untracked files do not carry over; ignored files
+        # stay (node_modules, refreshed below when the lockfile differs; gen-strings' tables, each start rewrites).
+        try:
+            before = git(tree, "rev-parse", "HEAD", check=False)
+            git(tree, "checkout", "-q", "-f", "--detach", head)
+            git(tree, "clean", "-q", "-fd")
+            refresh_packages(tree, before, head)
+        except (Usage, RuntimeError, OSError, subprocess.SubprocessError):
+            git(repo, "worktree", "remove", "--force", str(tree), check=False)
+            shutil.rmtree(tree, ignore_errors=True)
+    if not (tree / ".git").exists():
+        tree.parent.mkdir(parents=True, exist_ok=True)
+        git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
+        git(tree, "checkout", "-q", head)
     named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
                            capture_output=True, text=True, timeout=120).stdout.split()
     extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
-    if extra:
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
+    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
     return tree
 
 
@@ -2035,11 +2253,11 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             merged = squash_landed(repo, planned.get("pr"))
         if head not in tips and not merged:
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
-        tree = web_checkout(repo, head, scratch)
+        tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name, side.state())
         side.remember(worktree=str(tree), repo=str(repo))
     # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
     # so web-overlay.sh finds it already running and only points the copy at it again.
-    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree)
+    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree, head)
     reused = port is not None
     if port is None:
         port = free_port()
@@ -2048,8 +2266,9 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
-    if not settle and src_tree is not None:
-        side.remember(dev_server_tree=str(tree), dev_server_port=port)
+    # Every server, a look's too: a --watch look's server outlives it, and the next look of this side must see that
+    # it still serves the pooled tree (web_checkout) and which head it serves (kept_dev_server).
+    side.remember(dev_server_tree=str(tree), dev_server_port=port, dev_server_head=head)
     return {"how": "dev server", "port": port, **({"reused": "the last run's dev server of this checkout"} if reused else {})}
 
 
@@ -2444,15 +2663,151 @@ def stop_video(video: Video, receipt: dict, side, phases) -> None:
     return None
 
 
+
+# ---------------------------------------------------------------- the look's flow (look-flows/NAME.json)
+
+
+def make_flow_gif(mp4: Path, gif: Path) -> str | None:
+    """GIF from MP4 within look_flow.GIF_MAX_BYTES: ffmpeg when it is here, else media/make-gif.swift (AVFoundation and
+    ImageIO, on every Mac: no display worker has ffmpeg). None when GIF was written; else why not."""
+    if shutil.which("ffmpeg"):
+        return look_flow.make_gif(mp4, gif)
+    why = "no GIF made"
+    for fps, width in ((look_flow.GIF_FPS, look_flow.GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+        try:
+            tool = swift_tool(HERE / "media/make-gif.swift")
+            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
+                                  timeout=300)
+        except LookError as error:
+            return f"no ffmpeg, and {error}"
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"make-gif: {error}"
+        if done.returncode != 0 or not gif.is_file() or gif.stat().st_size == 0:
+            why = why_failed(done.stderr or done.stdout, 200) or f"make-gif exited {done.returncode}"
+            continue
+        if gif.stat().st_size <= look_flow.GIF_MAX_BYTES:
+            return None
+        why = f"the GIF was {gif.stat().st_size >> 10} KiB at {width} px, over {look_flow.GIF_MAX_BYTES >> 10}"
+    gif.unlink(missing_ok=True)
+    return why
+
+
+def choose_flow(args, planned: dict, kit, scratch: Path):
+    """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
+    {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
+    change touches (look_flow.select); else the generic walk. A broken flow file, or a flow the capture kit's
+    validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
+    info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
+    if args.state:
+        info["steps_source"] = "--state"
+        return None, load_steps(args.state, kit), info
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError as error:
+        info["errors"].append(f"look-flows: {error}")
+        return None, load_steps(None, kit), info
+    flow, paths = look_flow.select(flows, list(planned.get("changed") or []))
+    if flow is None:
+        return None, load_steps(None, kit), info
+    steps = look_flow.materialize(flow["steps"], scratch / "look-fixture.png")
+    if kit is None:
+        needs = sorted({next((k for k in step if k not in ("name", "record")), "?") for step in steps}
+                       - set(STEP_KINDS))
+        if needs:
+            info["name"], info["matched_paths"] = flow["name"], paths
+            info["steps_source"] = (f"generic walk: flow {flow['name']} needs the capture kit for its "
+                                    f"{', '.join(needs)} steps")
+            return None, load_steps(None, kit), info
+    else:
+        try:
+            steps = kit.validate({"steps": steps, **({"engine": flow["engine"]} if flow.get("engine") else {})})
+        except (ValueError, KeyError, TypeError) as error:
+            info["name"], info["matched_paths"] = flow["name"], paths
+            info["errors"].append(f"flow {flow['name']}: the capture kit refused its steps: {str(error)[:300]}")
+            return None, load_steps(None, kit), info
+    look_flow.fixture_png(scratch / "look-fixture.png")
+    info.update(name=flow["name"], matched_paths=paths, steps_source=f"look-flows/{flow['name']}.json")
+    return flow, steps, info
+
+
+def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> list[dict]:
+    """The flow's STEPS once on the copy (STAGE "before" or "after"), recorded as out/flow/STAGE.mp4 (the copy's window)
+    and STAGE.gif, its shots as out/flow/STAGE-NAME.png, then the flow's cleanup steps (the copy as the next pass
+    needs it). Returns the steps' results; what went wrong goes in info["errors"]."""
+    out, kit, pid = ctx["out"], ctx["kit"], ctx["pid"]
+    work = ctx["scratch"] / f"flow-{stage}"
+    folder = out / "flow"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = None
+    if not ctx["no_video"]:
+        video = Video(folder, kit, stage)
+        try:
+            video.start(pid)
+        except LookError as error:
+            info["errors"].append(f"flow {stage} video: {error}")
+            video = None
+    results: list[dict] = []
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        results = run_kit_steps(kit, steps, pid, ctx["sock"], ctx["app"], work, env=ctx["env"],
+                                prepared=ctx["prepared"])
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        info["errors"].append(f"flow {stage} steps: {type(error).__name__}: {str(error)[:300]}")
+    finally:
+        mp4 = None
+        if video is not None:
+            try:
+                mp4 = video.stop()
+            except LookError as error:
+                info["errors"].append(f"flow {stage} video: {error}")
+            if video.running:
+                video.abandon()
+            info.setdefault("video", {})[stage] = video.facts
+            if mp4 is not None and not video.facts.get("window"):
+                # A clip that is still the whole display shows what else runs on that Mac: never shipped.
+                mp4.unlink(missing_ok=True)
+                mp4 = None
+                info["errors"].append(f"flow {stage} video: withheld, it is not the copy's window alone "
+                                      f"({video.facts.get('display', 'unknown')})")
+        if mp4 is not None:
+            why = make_flow_gif(mp4, folder / f"{stage}.gif")
+            if why is not None:
+                info["errors"].append(f"flow {stage} gif: {why}")
+            else:
+                info["gif"] = True
+        elif video is None and ctx["no_video"]:
+            info["errors"].append(f"flow {stage}: no video and no GIF (--no-video)")
+    for index, entry in enumerate(results):
+        if entry.get("ok") is False:
+            info["errors"].append(f"flow {stage} step {index} ({entry.get('name')}): "
+                                  f"{str(entry.get('answer') or 'failed')[:200]}")
+    if len(results) < len(steps):
+        info["errors"].append(f"flow {stage}: {len(results)} of {len(steps)} steps ran")
+    shots = work / "steps"
+    for png in sorted(shots.glob("*.png")) if shots.is_dir() else []:
+        os.replace(png, folder / f"{stage}-{png.name}")
+    for entry in results:
+        if entry.get("shot"):
+            entry["shot"] = f"flow/{stage}-{Path(entry['shot']).name}"
+    if flow.get("cleanup"):
+        try:
+            run_kit_steps(kit, kit.validate({"steps": flow["cleanup"]}), pid, ctx["sock"], ctx["app"],
+                          work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            info["errors"].append(f"flow {stage} cleanup: {str(error)[:300]}")
+    return results
+
+
 def look(args, repo, planned, side, the_app, out, receipt, phases, began, built: bool = False) -> int:
     kit = load_kit(args.kit)
-    steps = load_steps(args.state, kit)
+    scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
+    flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    receipt["flow"] = flow_info
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
     rules = rules_for(repo)
     src_tree = resolve_tree(planned, args.source)
-    scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     video = None
     prepared = None
     step_env = None
@@ -2515,6 +2870,14 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
                 shoot(pid, out / "before" / f"{mode}.png")
                 repaint.saw(out / "before" / f"{mode}.png")
+        def flow_ctx() -> dict:
+            return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
+                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video}
+
+        if flow is not None:
+            # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
+            with phases("flow-before"):
+                flow_pass("before", flow, steps, flow_info, flow_ctx())
         def start_video():
             with phases("video"):
                 started = Video(out, kit)
@@ -2565,14 +2928,18 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     pushed = commit_time(repo, planned["head"])
                     if pushed is not None:
                         receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
-        if video is not None and video.recorder is not None and any("recording" in s for s in steps):
+        if video is not None and video.recorder is not None and (flow is not None
+                                                                 or any("recording" in s for s in steps)):
             # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
-            receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
-                                              env=step_env, prepared=prepared) if kit is not None
-                                else run_steps(steps, pid, sock, side.app(), out, shoot))
+            if flow is not None:
+                receipt["steps"] = flow_pass("after", flow, steps, flow_info, flow_ctx())
+            else:
+                receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
+                                                  env=step_env, prepared=prepared) if kit is not None
+                                    else run_steps(steps, pid, sock, side.app(), out, shoot))
         if video is not None:
             video = stop_video(video, receipt, side, phases)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -2601,6 +2968,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             shutil.rmtree(scratch, ignore_errors=True)
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
+    if flow is not None and "steps" not in receipt:
+        flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
+    receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
     looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
     return finish(out, receipt, phases, began, EXIT_LOOKED if looked else EXIT_FAILED)
 
@@ -2704,8 +3074,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
-            check=False)
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}", check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
         commit = git(repo, "rev-parse", "--verify", "-q", f"{build['commit']}^{{commit}}", check=False)

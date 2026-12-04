@@ -37,8 +37,8 @@ concurrency:
 
 permissions:
   contents: read
-  # The fail-fast steps cancel their own run (POST .../actions/runs/ID/cancel).
-  actions: write
+  # actions: write is on each job whose "Fail fast (cancel the run)" step cancels the run
+  # (tests/test_ci_workflow_permissions_are_job_scoped.py).
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -106,6 +106,9 @@ jobs:
     needs: validate-inputs
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -197,6 +200,9 @@ jobs:
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -276,6 +282,9 @@ jobs:
     needs: validate-inputs
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -371,6 +380,9 @@ jobs:
             # runs use the available 32-vCPU Blacksmith lane. Honor a repository
             # override only when it names another 32-vCPU lane.
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -633,6 +645,9 @@ jobs:
     # Full behavior stays in the normal macOS and Linux suites. Valgrind owns
     # the bounded startup parsers and terminal replay state only.
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -873,6 +888,9 @@ jobs:
     needs: valgrind-leak-check-shard
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - name: Require every Valgrind shard
         env:
@@ -933,6 +951,9 @@ jobs:
     # host group's build and were still building the upgrade-adoption test when 40 min cancelled them with no
     # verdict; 5 of 20 runs that day ended that way, and two were re-run whole.
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1192,6 +1213,9 @@ jobs:
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1359,6 +1383,9 @@ jobs:
         include:
           - os: linux
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1641,6 +1668,9 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1882,6 +1912,9 @@ jobs:
         include:
           - os: linux
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -2019,6 +2052,9 @@ jobs:
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

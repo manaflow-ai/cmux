@@ -364,12 +364,18 @@ export function EnvironmentPicker({
   // Its row's count: machines a chat can start on now, including ones still dialing.
   const devicesReady = devices.filter((environment) => environmentPickable(environment)).length;
   // Other devices keeps own machines in its list; only agent machines (acpmux `group: agent`, or a numbered pool by name: environmentSections) sit behind one row opening to the side. Main list stays This Mac, AutoCloud, Cloud, Other devices (Leo 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or whatever it was before").
+  // The person's own Cloud machines (live or kept, last seen) are theirs, not agent machines: environmentSections files
+  // them as "fleet" for its section order, but Other devices lists them inline (`cloudDevices`, the user 2026-11-24;
+  // Leo 2026-11-26: "Only the 47 agent machines cascade").
+  const isAgentMachine = (environment: Environment) =>
+    sections.get(environment.id) === "fleet" && environment.kind !== "cloud" && !isCloudMachineRow(environment);
   const ownDevices = useMemo(
-    () => devices.filter((environment) => sections.get(environment.id) !== "fleet"),
+    () => devices.filter((environment) => !isAgentMachine(environment)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- isAgentMachine reads only sections
     [devices, sections],
   );
   const agentMachines = useMemo(
-    () => devices.filter((environment) => sections.get(environment.id) === "fleet"),
+    () => devices.filter((environment) => isAgentMachine(environment)),
     [devices, sections],
   );
   const agentsReady = agentMachines.filter((environment) => environmentPickable(environment)).length;

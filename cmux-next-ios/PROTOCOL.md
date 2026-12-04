@@ -69,13 +69,6 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
 - Devices: `deviceId` is a client-generated UUID persisted in Keychain;
   `kind` is `mac` or `phone`. A phone keeps one pair of ids (link, presence)
   per account and keeps them across sign-out (`verify/persistence.md`).
-- Model kind: optional `modelKind` on registration and device records says which
-  glyph to draw (`macbook`, `mac-mini`, `imac`, `mac-studio`, `mac-pro`, `iphone`,
-  `ipad`, or a future lowercase `word(-word)*` name, at most 32 characters).
-  It is separate from admission's `kind: mac|phone`. Omitted, null, or malformed strings
-  preserve the stored model; another non-string value is `400 bad_request`. Older rows
-  have a null model. Mac-only REST lists and signaling `hello`/`presence` expose
-  the model as optional `kind`; unknown or absent models keep the app's fallback.
 - Machine id (added 2026-10-21): each cmux build on a Mac is its own device
   (its own id in its own Application Support folder, its own identity key and
   paired phones), so a Mac running Stable and NIGHTLY, or a dev build, is on the
@@ -1251,6 +1244,23 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `new-conversation-tab` is allowed only for an `agent_session` tab. The Mac
   sets its `host` to its own agent tab host, and refuses any other host,
   source or field.
+  `agent-session-start` (`agent-session-start-app-tab-v1`) starts an unbound
+  agent tab of this Mac's app from the phone, as the Mac's own first send
+  would: the phone's first prompt to any agent tab of the Mac, with nothing
+  done on the Mac. The phone sends `{surface, harness?, model?, cwd?,
+  home_confirmed?}`; hostd adds `app_host`, this Mac's own agent tab host, and
+  refuses any other field (`app_host`, `vm_kind`, `mode`, credentials, Cloud
+  routes, hosted MCP servers) or a Mac app without that host (`unavailable`).
+  The daemon starts acpmux `session/new` with no policy (the person's default
+  permission mode, as on the Mac), in `cwd` or else the store's start folder
+  for the tab's workspace, binds the session to the tab and answers `{surface,
+  session, harness, conversation, timings_ms}`. Refusals the phone acts on:
+  `agent_session.bound` with `data.session` (the Mac started it first: attach
+  to that session), `agent_session.untrusted_folder` with `data.cwd` (ask the
+  person, answer acpmux `acp.trust.set`, start again),
+  `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
+  `home_confirmed: true`), `agent_session.harness_missing`. Spec:
+  cmux-tui/spec/commands.md, agent-session-start.
 - `acpmux`: splice to the acpmux loopback WebSocket. One WebSocket text
   message (a JSON value) is one write in each direction. A message above
   256 KiB arrives as several data frames, and the receiver joins frames until
@@ -1581,9 +1591,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   its own channel's tag, strips the SEI before decoding, and starts at its
   first keyframe; it never learns when the lane switched tabs otherwise.
 - `appearance` (`appearance-v1`, 2026-11-12): the Mac's theme and wallpaper. Since
-  2026-11-22 the phone's chrome (backgrounds, surfaces, text, fills, accent) follows it again
-  and the wallpaper shows behind the sidebar and Home, while Match Mac theme is on (the
-  default); off, the phone's stock look (2026-11-13 to 11-22 the chrome stayed stock). Since 2026-11-17 its agent chat takes `chat` (below). One JSON frame now and on every change, nothing before the
+  2026-11-13 the phone's chrome takes only the accent and the terminal theme from it: its
+  own backgrounds stay the stock ones. Since 2026-11-17 its agent chat takes `chat` (below). One JSON frame now and on every change, nothing before the
   Mac app sent its first one: `{"theme": {"background", "foreground", "palette": [8 or
   16 "#rrggbb"], "selection_background"?, "selection_foreground"?, "cursor"?, "accent",
   "accent_color"?, "background_opacity", "background_blur"?}, "wallpaper": {"id", "bytes", "tint_opacity"} |
@@ -1602,9 +1611,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   selection, bold, contrast, faint and cursor opacity, palette generation, blending,
   colorspace, search colors). hostd drops any other key and any value that is not a plain
   color, number, flag, enum or palette entry. The phone's terminals of that Mac reset each
-  of those keys and load these lines, live, whatever Mac the phone focuses, while its
-  Match Mac theme switch is on (the default; off, terminals show the phone's stock black,
-  since 2026-11-22); a frame without `terminal` (an
+  of those keys and load these lines, live, whatever Mac the phone focuses and whatever its
+  Match Mac theme switch says (that switch is the accent's); a frame without `terminal` (an
   older Mac) stands in with `theme`'s colors. Since 2026-11-14 a frame may also carry
   `"look"`, the rest of what the Mac's windows show, every field optional (absent: the
   phone's own default): `{"chrome_style"?: appearance.chromeStyle (`default`, `card`,
@@ -1631,13 +1639,12 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   Mac's `ThemeScope.shownWindowOpacity`), 1 without. A Mac at its defaults (Ghostty's
   colors `#282c34`/`#ffffff`, no picture, no bubble colors) sends no `chat`, and the phone
   keeps its stock chat. The phone draws it in the agent chat only while Match Mac theme is
-  on.
+  on; the rest of its chrome stays stock.
 - `appearance-wallpaper` (`appearance-v1`): `{"id"}` streams that picture's bytes (a JPEG
   or PNG, at most 8 MB), then `eof`; `stale` when the Mac shows another one now,
   `not_found` when it shows none. Machines need the View grant for both. The phone
-  stopped reading this service on 2026-11-13 and reads it again since 2026-11-17 (the picture a frame's `chat` names) and since 2026-11-22
-  for any frame's `wallpaper` while Match Mac theme is on, once per id (size and SHA-256
-  checked, one kept).
+  stopped reading this service on 2026-11-13 and reads it again since 2026-11-17, only for
+  the picture a frame's `chat` names, once per id (size and SHA-256 checked, one kept).
 - `phone-frames` (`phone-frames-v1`, 2026-11-22): how smoothly the phone drew each terminal
   scroll. The phone times every display frame of one pan of a terminal (the drag and its
   fling) and, when the pan ends, sends one data frame per pan, then `eof`:
@@ -1890,7 +1897,7 @@ link"). The limits and close codes the phone sees:
 | `busy` | an `auth` is already running on this link (one at a time), or 32 channels already wait behind it |
 | `rate_limited` | the Mac asked about this iPhone recently: 10 minutes after the person refused one of its keys, or after 3 new identity keys from that device id (6 from all phones) in 10 minutes; the reason names the wait |
 | `unavailable` | the Mac app has not sent its approved list within 10 s (hostd never asks before it has it) |
-| `timeout` | nobody answered the Mac's prompt within 120 s; opening `auth` again on the same link asks again |
+| `timeout` | nobody answered the Mac's prompt within 30 minutes; the phone asks again (`auth` on the same link) only when the person opens that Mac or on a new link, never on a timer |
 | `denied` / `unpaired` | the person refused this key / the signature or pairing failed |
 
 hostd → app, one JSON line on stdout (supervised mode, `control.rs`):

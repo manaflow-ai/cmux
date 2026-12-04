@@ -26,7 +26,8 @@ import Testing
         // Neither UDP nor the TURN host: cmux's WebSocket relay (PROTOCOL.md "WebSocket relay").
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .httpsRelay, rttMillis: nil))
         #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (cmux, HTTPS) · 40 ms")
-        // The header says Connected, on cmux's relay as on any path.
+        // The header says Connected on cmux's relay as on any path (11-22's line; #53778, which
+        // drops it for a connected link, is not on this tree).
         #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
         _ = machine.handle(.linkUpdated(generation: machine.generation, path: .noPath, rttMillis: nil))
         #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard no path · 40 ms")
@@ -162,16 +163,12 @@ import Testing
     }
 
     #if os(iOS)
-    /// Leo, 2026-11-22: "vacuous decisions like that should be just done". The link redials on
-    /// its own, so an offline banner offers no Retry; only signed out has a button (Sign in).
-    @Test func offlineBannerOffersNoRetryAndNoInertActionInText() {
+    @Test func offlineBannerOffersRetryWithoutEmbeddingAnInertActionInText() {
         #expect(ConnectionBannerState.connectionFailed.text == "Offline")
-        #expect(!ConnectionBannerState.connectionFailed.offersRetry)
-        #expect(ConnectionBannerState.offline.offersRetry, "Offline has Retry again (cmux#66923, the #46665 undo)")
-        #expect(!ConnectionBannerState.macOffline("Studio").offersRetry)
+        #expect(ConnectionBannerState.connectionFailed.offersRetry)
+        #expect(ConnectionBannerState.offline.offersRetry)
+        #expect(ConnectionBannerState.macOffline("Studio").offersRetry)
         #expect(!ConnectionBannerState.connected.offersRetry)
-        #expect(!ConnectionBannerState.refreshFailed().offersRetry)
-        #expect(ConnectionBannerState.signedOut.offersRetry && ConnectionBannerState.signedOut.actionTitle != nil)
         #expect(ConnectionBannerState.reconnecting(to: "Studio").text == "Reconnecting…")
     }
     #endif

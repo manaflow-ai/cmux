@@ -34,12 +34,22 @@ impl Call {
         body
     }
 
+    pub(super) fn timeout_secs(&self) -> u64 {
+        match self.action {
+            Action::Release => 10,
+            // Speculative composer reserve holds OpenLeaseGate across panes;
+            // cap at 30 s so a stalled API never blocks every tab for 2 min.
+            Action::Reserve => 30,
+            Action::Bind => 120,
+        }
+    }
+
     pub(super) fn post(&self, credential: &str) -> Result<Value, PlatformCallError> {
         let unreachable = PlatformCallError::Unreachable;
         let origin =
             crate::cli::platform_origin(self.platform.as_deref(), &|name| std::env::var(name).ok())
                 .map_err(unreachable)?;
-        let timeout = if self.action == Action::Release { 10 } else { 120 };
+        let timeout = self.timeout_secs();
         let platform =
             Platform::new(origin, credential.to_string(), std::time::Duration::from_secs(timeout))
                 .map_err(|error| unreachable(error.message))?
@@ -161,4 +171,27 @@ pub(super) fn machine(body: &Value) -> Option<&str> {
                 && suffix.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         })
     })
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    fn call(action: Action) -> Call {
+        Call {
+            action,
+            compose_key: "compose-1".into(),
+            send_key: None,
+            environment: None,
+            platform: None,
+            team: None,
+        }
+    }
+
+    #[test]
+    fn speculative_reserve_timeout_is_bounded_below_bind() {
+        assert_eq!(call(Action::Release).timeout_secs(), 10);
+        assert_eq!(call(Action::Reserve).timeout_secs(), 30);
+        assert_eq!(call(Action::Bind).timeout_secs(), 120);
+    }
 }

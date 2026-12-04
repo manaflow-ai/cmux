@@ -1426,6 +1426,39 @@
 			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
+			<string>When an agent without resume support starts in a terminal, cmux asks once to turn it on.</string>
+			<key>pfm_name</key>
+			<string>sessions.askAgentResume</string>
+			<key>pfm_title</key>
+			<string>Offer Resume for Other Agents</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<array/>
+			<key>pfm_description</key>
+			<string>Agents cmux never asks about turning on resume, such as ["antigravity"]. Nested; see `cmux settings schema` for its shape.</string>
+			<key>pfm_name</key>
+			<string>sessions.agentResumeNeverAsk</string>
+			<key>pfm_subkeys</key>
+			<array>
+				<dict>
+					<key>pfm_name</key>
+					<string>Item</string>
+					<key>pfm_type</key>
+					<string>string</string>
+				</dict>
+			</array>
+			<key>pfm_title</key>
+			<string>Never Offer Resume For</string>
+			<key>pfm_type</key>
+			<string>array</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
 			<string>Off, cmux won't switch an agent into a mode that skips approvals.</string>
 			<key>pfm_name</key>
 			<string>sessions.allowFullAccess</string>
@@ -1614,7 +1647,7 @@
 			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
-			<string>Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.</string>
+			<string>Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.</string>
 			<key>pfm_name</key>
 			<string>cloud.useMyGitHubLogin</string>
 			<key>pfm_title</key>
@@ -10685,6 +10718,27 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
+			<array/>
+			<key>pfm_description</key>
+			<string>Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.</string>
+			<key>pfm_name</key>
+			<string>browser.learnedWebKitSites</string>
+			<key>pfm_subkeys</key>
+			<array>
+				<dict>
+					<key>pfm_name</key>
+					<string>Item</string>
+					<key>pfm_type</key>
+					<string>string</string>
+				</dict>
+			</array>
+			<key>pfm_title</key>
+			<string>Sites Moved to WebKit</string>
+			<key>pfm_type</key>
+			<string>array</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
 			<string></string>
 			<key>pfm_description</key>
 			<string>An address such as https://example.com. Empty opens a blank page.</string>
@@ -11160,7 +11214,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>linkPlacement</string>
+			<string>backgroundTab</string>
 			<key>pfm_description</key>
 			<string>In Chromium tabs, Download keeps Chrome's default.</string>
 			<key>pfm_name</key>
@@ -13982,6 +14036,18 @@
 			<string>agents.claudeCodeInboxRelay</string>
 			<key>pfm_title</key>
 			<string>Add Message Relay to Claude Code</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.</string>
+			<key>pfm_name</key>
+			<string>agents.desktopSessions.enabled</string>
+			<key>pfm_title</key>
+			<string>Show Desktop App Chats</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
