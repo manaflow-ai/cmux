@@ -10,6 +10,8 @@ import CmuxNextHibernation
 @testable import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextSidebar
+import CmuxNextTabs
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -28,7 +30,8 @@ import Testing
 ///   and the window title (a parked workspace keeps its attention tracking; before, each switch back armed one more).
 ///
 /// And for a chat page parked in a pane while the pane springs to a new width: no resize in a frame of the motion, one
-/// size when it lands, and a show at the size it shows at (`PaneContentView.layoutParked`).
+/// size when it lands, and a show at the size it shows at (`PaneContentView.layoutParked`). The same for a divider or
+/// column-edge drag that a person ends with a still pointer: its release springs nothing, and the drag's end sizes it.
 @MainActor @Suite(.serialized)
 struct WorkspaceSwitchSessionTests {
     static let small = 200
@@ -262,5 +265,79 @@ struct WorkspaceSwitchSessionTests {
             #expect(chat.frame.size != parkedSize, "the chat shown in a frame of the spring kept the size it was parked at")
             _ = spring()
         }
+    }
+
+    /// Pane p1 is a pane as the app builds it (`PaneContentView`); the others are empty.
+    final class ChatPane: LayoutPaneContentProvider {
+        let view = PaneContentView(stripModel: TabStripModel())
+        func makeContentView(for pane: LayoutPaneID) -> NSView { pane == "p1" ? view : NSView() }
+    }
+
+    /// A chat parked in p1 while a person drags p1's split divider, then its column's edge, stops and lets go: the
+    /// release springs nothing, so no layout motion starts or lands. No resize in a frame of the drag, the size it shows
+    /// at once the drag ended, and a show that sets no size (it kept its old size, and its show resized its page).
+    @Test func aParkedChatTakesItsSizeWhenADragEndsWithNoSpring() throws {
+        try parkedChatAfterDrag(.split("r"))
+        try parkedChatAfterDrag(.columnEdge("c1"))
+    }
+
+    private func parkedChatAfterDrag(_ kind: DividerHandleView.Kind) throws {
+        _ = NSApplication.shared
+        let model = LayoutModel(screens: [LayoutScreen(id: "s", name: "s", layout: .columns([
+            LayoutColumn(id: "c1", width: 0.45, root: .split("r", axis: .horizontal, ratio: 0.5, a: .leaf("p1"), b: .leaf("p2"))),
+            LayoutColumn(id: "c2", width: 0.45, root: .leaf("p3")),
+        ]))], activeScreenID: "s", focusedPane: "p1")
+        let panes = ChatPane(), view = panes.view
+        let root = LayoutRootView(model: model, contentProvider: panes)
+        root.context.reduceMotionOverride = false
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 800), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        window.contentView = root
+        root.layoutSubtreeIfNeeded()
+        root.driver.isManual = true
+        let chat = RowChat()
+        view.install(chat)
+        view.retire(chat)
+        view.needsLayout = true
+        root.layoutSubtreeIfNeeded()
+        let before = try #require(view.parkedFrame(of: chat))
+        try #require(chat.isHidden && chat.frame == before, "fixture \(kind): the chat is not parked at its size")
+        var heard: [Bool] = []
+        let motion = root.observeLayoutMotion { heard.append($0) }
+        defer { _ = motion }
+
+        let screen = try #require(root.screenViews["s"])
+        let line: CGRect? = if case .columnEdge = kind {
+            screen.geometry.columns["c1"].map { CGRect(x: $0.maxX, y: $0.minY, width: root.context.style.stripGap, height: $0.height) }
+        } else { screen.geometry.dividers.first { $0.id == "r" }?.frame }
+        let grab = try #require(line, "fixture: no \(kind) to drag"), shift = screen.scrolls(kind) ? screen.stripShift : 0
+        func point(_ dx: CGFloat) -> NSPoint { screen.convert(CGPoint(x: grab.midX + shift + dx, y: grab.midY), to: nil) }
+        let resizes = chat.resizes
+        screen.handleDrag(kind: kind, event: .began(point(0), []))
+        for move in 1...5 {
+            screen.handleDrag(kind: kind, event: .moved(point(-8 * CGFloat(move)), []))
+            root.syncWithModel()
+            _ = root.advanceFrame(1.0 / 120)
+            root.layoutSubtreeIfNeeded()
+        }
+        #expect(chat.resizes == resizes, "\(kind): the parked chat was resized \(chat.resizes - resizes) times in the drag's frames")
+        // The pointer stopped a second before it let go: the release has no velocity to spring with.
+        screen.activeDrag?.pointer?.time -= 1
+        screen.handleDrag(kind: kind, event: .ended(point(-40), []))
+        root.syncWithModel()
+        root.layoutSubtreeIfNeeded()
+        var frames = 0
+        while frames < 240, root.advanceFrame(1.0 / 120) {
+            root.layoutSubtreeIfNeeded()
+            frames += 1
+        }
+        root.layoutSubtreeIfNeeded()
+        try #require(heard.isEmpty, "fixture \(kind): the release started a layout motion (\(heard))")
+        let after = try #require(view.parkedFrame(of: chat))
+        try #require(after.width < before.width, "fixture \(kind): the drag did not narrow p1 (\(before.width) -> \(after.width))")
+        #expect(chat.frame == after, "\(kind): the parked chat is \(chat.frame) after the drag, not \(after)")
+        let rested = chat.resizes
+        view.install(chat)
+        #expect(chat.resizes == rested, "\(kind): the show of the parked chat resized it")
     }
 }
