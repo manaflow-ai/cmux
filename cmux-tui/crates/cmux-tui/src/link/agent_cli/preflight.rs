@@ -160,3 +160,37 @@ pub(super) fn line(said: Result<Said, Refused>, total_ms: u128) -> (Value, i32) 
 #[cfg(test)]
 #[path = "preflight_tests.rs"]
 mod tests;
+
+/// The receive refusals of a rule a newer acpmux changed: an older target that gives one may take
+/// the chat once it runs this client's build (`transfer.harness`: a chat on a custom profile lands
+/// on the target's profile for the same agent since cmux#73327).
+const RULE_REFUSALS: [&str; 2] = ["transfer.harness:", "transfer.schema:"];
+
+impl super::Failed {
+    /// [`Self::judged_by_age`] by whether the daemon at `to` runs an older build than this client.
+    pub(super) fn judged_against(self, to: &Path) -> Self {
+        self.judged_by_age(|| super::super::machine_gate::older(to))
+    }
+
+    /// A target's refusal of the chat by a rule a newer acpmux changed ([`RULE_REFUSALS`]), from a
+    /// target `older` than this client: the machine is outdated, so the app updates it to its own
+    /// build and moves again (`CloudMove.updatingFirst`) instead of showing the old rule. Leo
+    /// 2026-12-03, after cmux#73327 shipped: his chat on a custom Claude profile was still refused
+    /// (`transfer.harness`) by a new Cloud machine whose image baked a build from before it, and
+    /// whose updater's staged rollout had not reached it. `older` is asked only for such a refusal.
+    pub(super) fn judged_by_age(self, older: impl FnOnce() -> bool) -> Self {
+        let ruled = RULE_REFUSALS.iter().any(|code| self.error.contains(code));
+        if self.code == super::super::machine_gate::OUTDATED || !ruled || !older() {
+            return self;
+        }
+        let mut failed = Self::new(
+            super::super::machine_gate::OUTDATED,
+            format!(
+                "the machine runs an older cmux-tui that refused this chat ({}); update it",
+                self.error
+            ),
+        );
+        failed.side = Some("target");
+        failed
+    }
+}
