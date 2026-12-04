@@ -13,7 +13,7 @@ import Testing
     }
 
     private static func unzoomed(without closed: String?) -> FocusTopology {
-        let ids = ["a", "b", "c", "d"].filter { $0 != closed }
+        let ids: [String] = ["a", "b", "c", "d"].filter { $0 != closed }  // typed: against the optional `closed`, [String?]
         return FocusTopology(workspace: "w", panes: ids.map { .init(id: $0, tabs: [.init(id: "t" + $0, kind: .terminal)], selected: "t" + $0) },
                              screens: [[.init(id: "s1", panes: ids)]])
     }

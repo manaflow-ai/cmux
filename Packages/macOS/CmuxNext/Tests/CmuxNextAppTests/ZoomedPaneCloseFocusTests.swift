@@ -20,8 +20,10 @@ private typealias DaemonPaneID = CmuxNextDaemon.PaneID
     private static func tree(zoomed: UInt64? = nil, without gone: UInt64? = nil) -> DaemonTree {
         let all = [ColumnSnapshot(id: 11, width: 0.25, layout: .leaf(1)), ColumnSnapshot(id: 12, width: 0.25, layout: .leaf(2)),
                    ColumnSnapshot(id: 13, width: 0.25, layout: .leaf(3)), ColumnSnapshot(id: 14, width: 0.25, layout: .leaf(4))]
-        let ids = [UInt64(1), 2, 3, 4].filter { $0 != gone }
-        let columns = zip([UInt64(1), 2, 3, 4], all).filter { $0.0 != gone }.map(\.1)
+        // Typed: compared with the optional `gone`, a bare literal would be inferred as [UInt64?].
+        let order: [UInt64] = [1, 2, 3, 4]
+        let ids: [UInt64] = order.filter { $0 != gone }
+        let columns = zip(order, all).filter { $0.0 != gone }.map(\.1)
         let panes = ids.map { PaneSnapshot(id: DaemonPaneID(rawValue: $0), tabs: [TabSnapshot(surface: SurfaceID(rawValue: $0), title: "~")]) }
         let screen = ScreenSnapshot(id: 1, zoomedPane: zoomed.map { DaemonPaneID(rawValue: $0) }, layout: .leaf(DaemonPaneID(rawValue: ids[0])),
                                     columns: columns, panes: panes)
