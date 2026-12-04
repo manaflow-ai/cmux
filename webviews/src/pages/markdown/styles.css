@@ -1026,54 +1026,146 @@ body {
   display: inline-block;
 }
 
-/* Front matter reads as a key and value table (frontmatter.ts) until it opens for editing: the
-   label's chevron or a click on the table shows the source, which is what a save writes. */
+/* Front matter reads as a header (frontmatter.ts) until it opens for editing: the label's chevron
+   or a click on the header shows the source, which is what a save writes. */
 .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-preview {
   display: block;
   cursor: text;
+  container-type: inline-size;
+}
+
+/* Folded, the header is the whole block: the "Front matter" label waits at its top right and shows on
+   hover or focus (a click on the header also opens the source). */
+.md-raw-frontmatter.md-raw-has-preview {
+  position: relative;
+}
+
+.md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-label {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active):is(:hover, :focus-within) .md-raw-label {
+  opacity: 1;
 }
 
 .md-raw-frontmatter.md-raw-has-preview:is(.md-open, .md-active) .md-raw-preview {
   display: none;
 }
 
-.md-frontmatter-table {
-  width: 100%;
-  margin: 0;
-  border-collapse: collapse;
-  border: 1px solid var(--cmux-md-border-color);
-  border-radius: var(--cmux-md-code-radius);
-  font-size: var(--cmux-md-toolbar-font-size);
-  line-height: 1.45;
-}
-
-.md-frontmatter-table th,
-.md-frontmatter-table td {
-  padding: var(--ds-space-1) var(--ds-space-3);
-  border-top: 1px solid var(--cmux-md-border-color);
-  text-align: start;
-  vertical-align: top;
+/* The header: the name or title, chips for short values beside it, the description under it in the
+   muted ink, longer values as key and value rows; no box, a hairline ends it above the body. */
+.md-frontmatter {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--cmux-md-border-color);
+  font-size: calc(var(--cmux-md-ui-font-size) * var(--cmux-md-zoom, 1));
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.md-frontmatter-table tr:first-child > * {
-  border-top: 0;
+.md-frontmatter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
 }
 
-.md-frontmatter-table th {
-  width: 1%;
-  white-space: nowrap;
+.md-frontmatter-title {
   font-weight: 600;
+  font-size: 1.077em;
+  color: var(--cmux-md-text-color);
+}
+
+.md-frontmatter-description {
+  margin: 0;
   color: var(--cmux-md-muted-color);
-  background: var(--cmux-md-code-background);
+  text-wrap: pretty;
+}
+
+.md-frontmatter-head + .md-frontmatter-description {
+  margin-top: 2px;
+}
+
+.md-frontmatter-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.md-frontmatter-chip {
+  display: inline-flex;
+  gap: 5px;
+  max-width: 40ch;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--cmux-md-accent-background);
+  font-size: 0.846em;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.md-frontmatter-chip-key {
+  color: var(--cmux-md-muted-color);
+}
+
+.md-frontmatter-chip-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cmux-md-text-color);
+}
+
+/* `true` is the key alone in the body ink; `false` is the key struck through. */
+.md-frontmatter-on .md-frontmatter-chip-key {
+  color: var(--cmux-md-text-color);
+}
+
+.md-frontmatter-off .md-frontmatter-chip-key {
+  text-decoration: line-through;
+}
+
+.md-frontmatter-rows {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 2px 16px;
+  margin: 8px 0 0;
+}
+
+.md-frontmatter-row {
+  display: contents;
+}
+
+.md-frontmatter-key {
+  color: var(--cmux-md-faint-color);
+  white-space: nowrap;
+}
+
+.md-frontmatter-value {
+  margin: 0;
+  color: var(--cmux-md-text-color);
 }
 
 .md-frontmatter-item {
   display: inline-block;
-  margin: 0 var(--ds-space-1) var(--grid-half-step) 0;
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
+  margin: 0 4px 2px 0;
+  padding: 0 7px;
+  border-radius: 999px;
   background: var(--cmux-md-accent-background);
+}
+
+/* A narrow pane stacks each key over its value. */
+@container (max-width: 420px) {
+  .md-frontmatter-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .md-frontmatter-value + .md-frontmatter-row .md-frontmatter-key,
+  .md-frontmatter-row + .md-frontmatter-row .md-frontmatter-key {
+    margin-top: 4px;
+  }
 }
 
 .md-raw-preview img {

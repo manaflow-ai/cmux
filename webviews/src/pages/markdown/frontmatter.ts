@@ -1,5 +1,6 @@
-// Front matter as a table (the rich view's metadata block): the YAML between the `---` fences read
-// into key and value rows. Only a view: the raw block keeps the text verbatim (sourceMap.ts), so a
+// Front matter as a quiet header (the rich view's metadata block): the YAML between the `---` fences
+// read into key and value rows, then shown as the name or title, the description under it, short
+// values as chips and anything longer as key and value rows. Only a view: the raw block keeps the text verbatim (sourceMap.ts), so a
 // save writes it back byte for byte. A small reader, not a YAML parser: top-level `key: value`
 // lines, with a nested map, a list or a block scalar under a key shown compactly on one row.
 
@@ -92,26 +93,102 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
-/** The table for `rows`: a key column and a value column; a list's items as small chips. */
-export function frontmatterTable(rows: readonly FrontmatterRow[]): HTMLTableElement {
-  const table = document.createElement("table");
-  table.className = "md-frontmatter-table";
-  const body = table.createTBody();
+/** Keys whose value names the document: the header's title. */
+const TITLE_KEYS = ["title", "name"];
+/** Keys whose value says what the document is: the line under the title. */
+const DESCRIPTION_KEYS = ["description", "summary", "subtitle", "excerpt"];
+/** A scalar this short (and a list this small) reads as a chip, not a row. */
+const CHIP_TEXT = 32;
+const CHIP_ITEMS = 6;
+
+/** Front matter sorted for a header: a title, a description, chips for short values, rows for the rest. */
+export interface FrontmatterParts {
+  title?: FrontmatterRow & { value: string };
+  description?: FrontmatterRow & { value: string };
+  /** Booleans, numbers, short words and small lists, in file order. */
+  chips: FrontmatterRow[];
+  /** Long scalars, nested maps and long lists, in file order. */
+  rows: FrontmatterRow[];
+}
+
+/** Sorts `rows` into the header's parts. Empty values are dropped; nothing else is. */
+export function frontmatterParts(rows: readonly FrontmatterRow[]): FrontmatterParts {
+  const parts: FrontmatterParts = { chips: [], rows: [] };
+  const pick = (keys: string[]) =>
+    rows.find((row) => keys.includes(row.key.toLowerCase()) && typeof row.value === "string" && row.value) as
+      | (FrontmatterRow & { value: string })
+      | undefined;
+  parts.title = pick(TITLE_KEYS);
+  parts.description = pick(DESCRIPTION_KEYS);
   for (const row of rows) {
-    const tr = body.insertRow();
-    const key = document.createElement("th");
-    key.scope = "row";
-    key.textContent = row.key;
-    const value = tr.insertCell();
-    tr.prepend(key);
-    if (Array.isArray(row.value)) {
-      for (const item of row.value) {
-        const chip = document.createElement("span");
-        chip.className = "md-frontmatter-item";
-        chip.textContent = item;
-        value.append(chip);
-      }
-    } else value.textContent = row.value;
+    if (row === parts.title || row === parts.description) continue;
+    if (Array.isArray(row.value) ? !row.value.length : !row.value) continue;
+    const short = Array.isArray(row.value)
+      ? row.value.length <= CHIP_ITEMS && row.value.every((item) => item.length <= CHIP_TEXT)
+      : row.value.length <= CHIP_TEXT;
+    (short ? parts.chips : parts.rows).push(row);
   }
-  return table;
+  return parts;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** A row's value: text, or a list's items as small chips. */
+function valueNode(value: string | string[], className: string): HTMLElement {
+  const node = el("span", className);
+  if (Array.isArray(value)) for (const item of value) node.append(el("span", "md-frontmatter-item", item));
+  else node.textContent = value;
+  return node;
+}
+
+/** One chip: `true` shows the key alone, `false` the key struck through; other values after the key. */
+function chip(row: FrontmatterRow): HTMLElement {
+  const node = el("span", "md-frontmatter-chip");
+  node.title = `${row.key}: ${Array.isArray(row.value) ? `[${row.value.join(", ")}]` : row.value}`;
+  if (row.value === "true" || row.value === "false") {
+    node.classList.add(row.value === "true" ? "md-frontmatter-on" : "md-frontmatter-off");
+    node.append(el("span", "md-frontmatter-chip-key", row.key));
+    return node;
+  }
+  node.append(el("span", "md-frontmatter-chip-key", row.key), el("span", "md-frontmatter-chip-value",
+    Array.isArray(row.value) ? row.value.join(", ") : row.value));
+  return node;
+}
+
+/** Key and value rows as a definition list: the values too long for a chip. */
+function list(rows: readonly FrontmatterRow[]): HTMLDListElement {
+  const dl = el("dl", "md-frontmatter-rows");
+  for (const row of rows) {
+    const item = el("div", "md-frontmatter-row");
+    item.append(el("dt", "md-frontmatter-key", row.key));
+    const dd = el("dd", "md-frontmatter-value");
+    dd.append(valueNode(row.value, "md-frontmatter-text"));
+    item.append(dd);
+    dl.append(item);
+  }
+  return dl;
+}
+
+/** The header for `rows`: title and chips on one line, the description under it, then the long rows. */
+export function frontmatterHeader(rows: readonly FrontmatterRow[]): HTMLElement {
+  const parts = frontmatterParts(rows);
+  const root = el("div", "md-frontmatter");
+  if (parts.title || parts.chips.length) {
+    const head = el("div", "md-frontmatter-head");
+    if (parts.title) head.append(el("span", "md-frontmatter-title", parts.title.value));
+    if (parts.chips.length) {
+      const chips = el("span", "md-frontmatter-chips");
+      for (const row of parts.chips) chips.append(chip(row));
+      head.append(chips);
+    }
+    root.append(head);
+  }
+  if (parts.description) root.append(el("p", "md-frontmatter-description", parts.description.value));
+  if (parts.rows.length) root.append(list(parts.rows));
+  return root;
 }
