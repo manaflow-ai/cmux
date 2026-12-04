@@ -140,7 +140,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // (a lag, a redial, a refresh): this screen stays on it, shows the opening tab only
             // until it is listed again, and never takes the stand-in as the person's choice (Leo,
             // 2026-11-21: "it brought me out of the terminal tab and into a browser tab").
-            if let chosen = store.chosenTab(for: workspace), !workspace.tabs.contains(where: { $0.id == chosen }) {
+            // The phone-side Screen Sharing tab is never a stand-in: it lists only once the screen
+            // offers Screen Sharing, and while that feature is hidden it never does.
+            if let chosen = store.chosenTab(for: workspace), chosen != Self.screenSharingTabID,
+               !workspace.tabs.contains(where: { $0.id == chosen }) {
                 selectedTabID = chosen
             }
         }
@@ -411,10 +414,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if case .agent = kind { options.append(Self.chooseAgentOption) }
         }
         // Launch Claude Teams and Launch Codex Teams (the Mac's palette rows): a terminal that
-        // runs the team, while this Mac opens terminals for the phone.
-        if kinds.contains(where: { if case .terminal = $0 { true } else { false } }), chatsBackend != nil {
-            options += AgentTeamsLaunch.allCases.map(Self.teamsOption)
-        }
+        // runs the team, while this Mac opens terminals for the phone. Each only while its
+        // feature shows (UnfinishedFeature, hidden for v1).
+        options += Self.teamsOptions(opensTerminals: kinds.contains(where: { if case .terminal = $0 { true } else { false } }),
+                                     launchesTeams: chatsBackend != nil, defaults: featureDefaults)
         for (kind, _) in creator.backend.unavailableTabKinds(on: workspace.macID)
         where !kinds.contains(where: { $0.family == kind.family }) {
             var option = Self.option(kind)
@@ -426,6 +429,15 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     static let teamsPrefix = "teams:"
+    /// Where the unfinished features' DEV switches are read (`UnfinishedFeature`); tests set their own.
+    @ObservationIgnored var featureDefaults: UserDefaults = .standard
+
+    /// + › Launch Claude Teams and Launch Codex Teams: while the Mac opens terminals for the phone
+    /// and launches teams, each whose feature shows (`AgentTeamsLaunch.offered`).
+    static func teamsOptions(opensTerminals: Bool, launchesTeams: Bool, defaults: UserDefaults) -> [TabsKitNewTabOption] {
+        guard opensTerminals, launchesTeams else { return [] }
+        return AgentTeamsLaunch.offered(in: defaults).map(teamsOption)
+    }
 
     static func teamsOption(_ teams: AgentTeamsLaunch) -> TabsKitNewTabOption {
         TabsKitNewTabOption(id: teamsPrefix + teams.rawValue, title: teams.title, systemImage: teams.systemImage, kind: .terminal)
@@ -434,7 +446,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Signed in with Screen Sharing set up: + offers the Mac's screen. Signed out, an open
     /// Screen Sharing tab is not listed.
     public var offersScreenSharing = false {
-        didSet { if offersScreenSharing != oldValue { refreshTabs() } }
+        didSet {
+            guard offersScreenSharing != oldValue else { return }
+            refreshTabs()
+            if !offersScreenSharing { screenSharingHidden() }
+        }
     }
     /// Screen Sharing is up (+ › Screen Sharing): the screen shows the account's Macs as a
     /// sheet and connects to this workspace's Mac. It is phone-side; the Mac opens no tab.
@@ -552,7 +568,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 navigation: TabsKitNavigationState(canGoBack: true, canGoForward: model?.canGoForward ?? false,
                                                    isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1,
                                                    canGoBackInPage: model?.canGoBack ?? false),
-                features: .web,
+                // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
+                features: [.web, .accessoryHistory],
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
             )
@@ -906,6 +923,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return nil
         }
         if option.id == Self.screenSharingOption.id {
+            // Hidden (UnfinishedFeature.screenSharing) or signed out: + never lists it; a stale
+            // option opens nothing.
+            guard offersScreenSharing else { return nil }
             // Its tab already open: show it, never a second Screen Sharing over it.
             if isScreenSharingTabListed { openScreenSharingTab() } else { showingScreenSharing = true }
             return nil
@@ -2134,7 +2154,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // Agent chats' actions: WorkspaceTabsSource+AgentChats.swift. Saved tab groups and the menus:
     // WorkspaceTabsSource+Menus.swift.
 }
-#endif
 
 extension EnvironmentValues {
     /// The live page's insets, for a tab card laid out as its page is (`WorkspaceTabCard`).
@@ -2143,4 +2162,4 @@ extension EnvironmentValues {
     /// page's own last frame where it has one, never the Mac's screen as plain text over it.
     @Entry public var workspaceTabCardPrefersFrame = false
 }
-
+#endif

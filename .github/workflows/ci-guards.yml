@@ -534,6 +534,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_router_areas.py
 
+      - name: Validate the iPhone source scanners route (advisory, every cmux-next-ios head)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_source_scanners_route.py
+
       - name: Validate repo scripts run after checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_repo_scripts_after_checkout.py
