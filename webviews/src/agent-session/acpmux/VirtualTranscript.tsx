@@ -812,6 +812,7 @@ function TranscriptView({
   rehearsal = false,
   canLoadOlder = false,
   noOlderTurns = false,
+  turnWindowHistory = false,
   historyFrom,
   canLoadNewer = false,
   historyThrough,
@@ -941,6 +942,9 @@ function TranscriptView({
   canLoadOlder?: boolean;
   /// True when `canLoadOlder` reflects only pre-turn metadata with zero older user turns left.
   noOlderTurns?: boolean;
+  /// Older history pages in as whole-turn windows (AcpmuxSnapshot.turnWindowHistory): the room above the rows
+  /// covers the next window only, so the scrollbar is sized to the loaded window, not the whole chat.
+  turnWindowHistory?: boolean;
   /// Oldest event seq held (AcpmuxSnapshot.historyFrom): a read that drew no row still moves it.
   historyFrom?: number;
   /// Pages older history in (canLoadOlder): asked once per loaded page near the top.
@@ -2124,7 +2128,7 @@ function TranscriptView({
   const sendScrollsToTop = useSendScrollsToTop();
   const measuredLook = useRef(chatLook);
   // The attachment view moves attachments between a prompt's bubble and the band above it (UserBubble.tsx), so a new one re-estimates every prompt (model.ts).
-  const { attachmentView, boundedChatWindow } = useComposerSettings();
+  const { attachmentView } = useComposerSettings();
   const measuredView = useRef(attachmentView);
   // Rows place by drawn height once drawn, by estimate until then; a layered map (conversation/layeredMap.ts) so a measured row changes its layer, not a copy of every entry.
   const [drawn, setDrawn] = useState(LayeredMap.empty<DrawnHeight>);
@@ -4091,10 +4095,10 @@ function TranscriptView({
           // Exact where this chat was held whole before at this width (transcriptHeights.ts); the bounded
           // window holds room for its next window only, never the whole chat's.
           knownAbove:
-            !boundedChatWindow && hasPromptTops(sessionId, rowWidth)
+            !turnWindowHistory && hasPromptTops(sessionId, rowWidth)
               ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
               : undefined,
-          ...(boundedChatWindow ? { windowPrompts: OLDER_WINDOW_TURNS } : {}),
+          ...(turnWindowHistory ? { windowPrompts: OLDER_WINDOW_TURNS } : {}),
         });
     // A first page shorter than the view, with older history still to load, sits at the view's foot from its
     // first paint, where the end-pinned view puts it once the older room arrives. Drawn from the top, every
@@ -4147,7 +4151,7 @@ function TranscriptView({
     roomRose,
     canLoadNewer,
     draggedHeight,
-    boundedChatWindow,
+    turnWindowHistory,
   ]);
   // Decide whether a short cut chat waits out of sight for its fill read before painting (transcript/openHold.ts).
   const nextOpenHold = openHoldNext(restHold, {

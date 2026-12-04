@@ -2,8 +2,8 @@
 // `{turns, cursor}`, hub/turn_window.rs). A window starts at the prompt that opened its oldest turn,
 // so a page lands as whole turns and no turn is drawn half until the next page. The person's ask
 // (Leo): "size it per the loaded chat, and simply load "enough" and have that sliding window and
-// favour recency". Gated by the Debug Settings toggle `agent.boundedChatWindow` (composerSettings.ts:
-// on in DEV and NIGHTLY) and the daemon's capability; without either the read is the `beforeSeq` page.
+// favour recency". On wherever the daemon offers the capability (#71241); an older daemon keeps the
+// `beforeSeq` page.
 
 /// The daemon's capability for `_acpmux/events` `{turns, cursor}`.
 export const TURN_WINDOW_CAPABILITY = "turn-window-v1";

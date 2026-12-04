@@ -32,7 +32,6 @@ extension AgentPaneComposerSetting {
     var pageValueWithLook: JSONValue {
         var value = pageValue.objectValue ?? [:]
         value["plainFooter"] = .bool(AgentPaneTunables.composerPlainFooter.value)
-        value["boundedChatWindow"] = .bool(AgentPaneTunables.boundedChatWindowOn)
         value["harnessPlacement"] = .string(AgentPaneTunables.harnessPlacement.value.rawValue)
         value["modelMenu"] = .string(AgentPaneTunables.modelMenu.value.rawValue)
         value["harnessSwitch"] = .bool(AgentPaneTunables.harnessSwitchInStartedChat.value)
@@ -46,8 +45,7 @@ extension AgentPaneComposerSetting {
 
     /// Debug Settings' plain footer look, model menu and harness switch as the pages last got them,
     /// and whether a change is being pushed (``push(to:)`` then sends every page the event again).
-    @MainActor private static var lookShown = Look(plainFooter: false, modelMenu: .compact, harnessPlacement: .symbols, harnessSwitch: false,
-                                                     boundedChatWindow: false)
+    @MainActor private static var lookShown = Look(plainFooter: false, modelMenu: .compact, harnessPlacement: .symbols, harnessSwitch: false)
     @MainActor private static var lookChanging = false
     @MainActor private static var lookObservation: Task<Void, Never>?
 
@@ -59,8 +57,7 @@ extension AgentPaneComposerSetting {
         lookObservation = Task {
             for await on in ObservationStream({
                 Look(plainFooter: AgentPaneTunables.composerPlainFooter.value, modelMenu: AgentPaneTunables.modelMenu.value, harnessPlacement: AgentPaneTunables.harnessPlacement.value,
-                     harnessSwitch: AgentPaneTunables.harnessSwitchInStartedChat.value,
-                     boundedChatWindow: AgentPaneTunables.boundedChatWindowOn)
+                     harnessSwitch: AgentPaneTunables.harnessSwitchInStartedChat.value)
             }) {
                 guard on != lookShown else { continue }
                 lookShown = on
@@ -78,7 +75,6 @@ nonisolated private struct Look: Equatable, Sendable {
     var modelMenu: AgentPaneModelMenuStyle
     var harnessPlacement: AgentPaneHarnessPlacement
     var harnessSwitch: Bool
-    var boundedChatWindow: Bool
 }
 
 extension AgentPaneComposerSetting {

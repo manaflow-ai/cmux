@@ -115,7 +115,7 @@ pub const CHOICES: [(&str, &[(&str, &str)]); 9] = [
 ];
 
 /// Every declaration but `harnessPlacement`, whose label, help and titles are localized in Swift.
-pub const TUNABLES: [Declaration; 19] = [
+pub const TUNABLES: [Declaration; 18] = [
     Declaration {
         name: "pageHost",
         key: "agent.pageHost",
@@ -205,15 +205,6 @@ pub const TUNABLES: [Declaration; 19] = [
         help: "Place the answer footer's copy, retry and fork actions on the left, under the answer as Claude Code desktop does, or on the right.",
         default: Default::Choice("AgentPaneTurnActionsPlacement", "left"),
         code: "AgentPaneTunables.turnActionsPlacement",
-    },
-    Declaration {
-        name: "boundedChatWindow",
-        key: "agent.boundedChatWindow",
-        section: Section::Pages,
-        label: "Agent chat: bounded history window",
-        help: "Older turns page in as whole-turn windows and the scrollbar covers the loaded window, not the whole chat.",
-        default: Default::Bool(true),
-        code: "AgentPaneTunables.boundedChatWindow",
     },
     Declaration {
         name: "composerPlainFooter",

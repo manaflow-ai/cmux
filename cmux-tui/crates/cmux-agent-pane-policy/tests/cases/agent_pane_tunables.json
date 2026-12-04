@@ -227,16 +227,6 @@
    "default": "left"
   },
   {
-   "name": "boundedChatWindow",
-   "key": "agent.boundedChatWindow",
-   "section": "pages",
-   "label": "Agent chat: bounded history window",
-   "help": "Older turns page in as whole-turn windows and the scrollbar covers the loaded window, not the whole chat.",
-   "kind": "bool",
-   "code": "AgentPaneTunables.boundedChatWindow",
-   "default": true
-  },
-  {
    "name": "composerPlainFooter",
    "key": "agent.composerPlainFooter",
    "section": "pages",

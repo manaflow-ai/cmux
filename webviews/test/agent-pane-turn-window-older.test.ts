@@ -1,11 +1,10 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // Older history as windows of whole turns (direct/turnWindow.ts): Leo, "size it per the loaded chat,
-// and simply load "enough" and have that sliding window and favour recency". With Debug Settings'
-// bounded history window on and a daemon offering `turn-window-v1`, older reads ask `{turns, cursor}`
-// and chain the reply's cursor; off, or with a daemon that lacks the capability, they ask `beforeSeq`.
-import { afterEach, expect, test } from "bun:test";
+// and simply load "enough" and have that sliding window and favour recency". On by default: with a daemon
+// offering `turn-window-v1`, older reads ask `{turns, cursor}` and chain the reply's cursor; with a daemon
+// that lacks the capability, they ask `beforeSeq` as before.
+import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f1";
 const START = Date.UTC(2026, 11, 1, 9, 0, 0);
@@ -101,8 +100,7 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-async function open(capabilities: string[], bounded: boolean) {
-  setComposerSettings({ boundedChatWindow: bounded });
+async function open(capabilities: string[]) {
   const daemon = fakeDaemon(capabilities);
   let snapshot: any = { canLoadOlder: false };
   const client = await AcpmuxDirectClient.connect(
@@ -115,10 +113,8 @@ async function open(capabilities: string[], bounded: boolean) {
   return { client, daemon, snapshot: () => snapshot };
 }
 
-afterEach(() => setComposerSettings({ boundedChatWindow: false }));
-
-test("with the window on and the capability offered, older reads ask whole turns and chain the cursor", async () => {
-  const { client, daemon, snapshot } = await open(["turn-window-v1"], true);
+test("with the capability offered, older reads ask whole turns and chain the cursor", async () => {
+  const { client, daemon, snapshot } = await open(["turn-window-v1"]);
   const from = snapshot().historyFrom!;
   expect(from).toBeGreaterThan(1);
   daemon.asks.length = 0;
@@ -134,25 +130,17 @@ test("with the window on and the capability offered, older reads ask whole turns
   const seqs = windows.map((ask) => Number(ask.cursor.slice(3)));
   for (let i = 1; i < seqs.length; i++) expect(seqs[i]!).toBeLessThan(seqs[i - 1]!);
   expect(snapshot().historyFrom).toBeLessThan(from);
+  expect(snapshot().turnWindowHistory).toBe(true);
   client.close();
 });
 
-test("a daemon without the capability keeps the beforeSeq read", async () => {
-  const { client, daemon } = await open([], true);
+test("a daemon without the capability keeps the beforeSeq read and the whole-chat scrollbar", async () => {
+  const { client, daemon, snapshot } = await open([]);
   daemon.asks.length = 0;
   await client.loadOlder(undefined, false, true);
   await settle();
   expect(daemon.asks.length).toBeGreaterThan(0);
   expect(daemon.asks.some((ask) => ask.turns !== undefined)).toBe(false);
-  client.close();
-});
-
-test("with the window off, a daemon that offers it still gets the beforeSeq read", async () => {
-  const { client, daemon } = await open(["turn-window-v1"], false);
-  daemon.asks.length = 0;
-  await client.loadOlder(undefined, false, true);
-  await settle();
-  expect(daemon.asks.length).toBeGreaterThan(0);
-  expect(daemon.asks.some((ask) => ask.turns !== undefined)).toBe(false);
+  expect(snapshot().turnWindowHistory).toBeUndefined();
   client.close();
 });

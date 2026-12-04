@@ -31,12 +31,6 @@
 // `plainFooter` is no cmux.json key either: Debug Settings' "Agent composer: plain footer" (Swift
 // AgentPaneTunables.composerPlainFooter, DEV and NIGHTLY builds) rides the same event and draws the
 // footer's chips as plain text at rest (composerLocation.css, [data-footer-look="plain"]).
-// `boundedChatWindow` is no cmux.json key either: Debug Settings' "Agent chat: bounded history window"
-// (Swift AgentPaneTunables.boundedChatWindow), on by default in DEV and NIGHTLY and always off in Release
-// (the host sends false where Debug Settings do not exist). On, older turns page in through the daemon's
-// `turn-window-v1` read and the scrollbar covers the loaded window plus the next one (direct.ts
-// `olderPage`, conversation/olderReserve.ts `windowPrompts`). Off by default here, so a page with no host
-// (the gallery, tests) keeps the whole-chat scrollbar.
 // `harnessSwitch` is Debug Settings' "Allow switching harness in a started chat" (Swift
 // AgentPaneTunables.harnessSwitchInStartedChat, off by default; no cmux.json key): off, a chat with
 // a message keeps its harness and its model menu lists that harness's models alone (ComposerPickers).
@@ -98,7 +92,6 @@ export type ComposerSettings = {
   reasoningSlider: boolean;
   reasoningSliderStyle: ReasoningSliderStyle;
   plainFooter: boolean;
-  boundedChatWindow: boolean;
   harnessPlacement: HarnessPlacement;
   harnessSwitch: boolean;
   showMachineLoadWarnings: boolean;
@@ -124,7 +117,6 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   reasoningSlider: false,
   reasoningSliderStyle: "accent",
   plainFooter: true,
-  boundedChatWindow: false,
   harnessPlacement: "symbols",
   harnessSwitch: false,
   showMachineLoadWarnings: true,
@@ -145,7 +137,6 @@ type ComposerFlag =
   | "composerVimKeys"
   | "reasoningSlider"
   | "plainFooter"
-  | "boundedChatWindow"
   | "harnessSwitch"
   | "scrollToBottomOnSend"
   | "showMachineLoadWarnings"
@@ -174,7 +165,6 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     reasoningSlider: flag("reasoningSlider"),
     reasoningSliderStyle,
     plainFooter: flag("plainFooter"),
-    boundedChatWindow: flag("boundedChatWindow"),
     harnessPlacement:
       raw.harnessPlacement === "left" || raw.harnessPlacement === "top" || raw.harnessPlacement === "compact"
         ? raw.harnessPlacement

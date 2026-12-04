@@ -49,8 +49,8 @@ const SWITCHES = Math.min(COORDS - 1, Number(process.env.SWITCHES ?? 5));
 const SESSIONS = (process.env.COORD_SIM_SESSIONS ?? "").split(",").filter(Boolean);
 const TAIL_RECORDS = Number(process.env.TAIL_RECORDS ?? 20_000);
 const STREAM = process.env.STREAM !== "0";
-// TURN_WINDOW=1: the stand-in serves `turn-window-v1` (older pages as whole-turn windows) and every page turns on the
-// pane's bounded chat window (`agent.boundedChatWindow`), so one harness reads both arms.
+// TURN_WINDOW=1: the stand-in serves `turn-window-v1`, so older pages land as whole-turn windows and the scrollbar
+// covers the loaded window; TURN_WINDOW=0 is a daemon without it (the old read). One harness reads both arms.
 const TURN_WINDOW = process.env.TURN_WINDOW === "1";
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 if (process.platform !== "linux") {
@@ -371,12 +371,6 @@ try {
     const began = performance.now();
     const answeredBefore = attachAnswered.length;
     await page.goto(urlFor(id));
-    if (TURN_WINDOW)
-      await page.evaluate(() =>
-        (window as unknown as { cmuxAcpmuxComposer?: (value: unknown) => void }).cmuxAcpmuxComposer?.({
-          boundedChatWindow: true,
-        }),
-      );
     await page.waitForFunction(() => (window as unknown as { __firstRow?: number }).__firstRow, undefined, {
       timeout: 120_000,
       polling: 100,
