@@ -119,16 +119,35 @@ fn a_wide_folder_lists_the_same_every_time() {
 }
 
 /// A listing whose time bound has passed stops as at the file limit and says it ran out of time
-/// (the estimate takes that for a first pass), never a listing that looks whole.
+/// (the estimate takes that for a first pass), never a listing that looks whole. The clock is read
+/// once every 1,024 files, so it still holds the first 1,024 files of the folder, in order.
 #[test]
 fn a_listing_past_its_time_bound_stops_timed_out() {
+    let (_dir, top) = folder();
+    for index in 0..2200 {
+        write(&top, &format!("d{:02}/f{index:05}.txt", index / 110));
+    }
+    let (set, stopped) = listed(&top, Rules::Copy, Some(Cap::until(Instant::now()))).unwrap();
+    assert!(stopped);
+    assert!(set.cap.as_ref().is_some_and(Cap::timed_out));
+    assert_eq!(set.files.len(), 1024, "the first 1,024 files are listed before the clock is read");
+    // A prefix of the walk: the nine folders before d09 whole, the rest from d09.
+    assert_eq!(set.files.keys().filter(|name| name.as_str() < "d09/").count(), 990);
+    assert!(set.files.keys().all(|name| name.as_str() < "d10/"), "{:?}", set.files.keys().last());
+}
+
+/// A folder of fewer files than the clock is read at lists whole past its time bound, as a walk on
+/// one thread did: a whole listing, never an empty first pass.
+#[test]
+fn a_small_folder_past_its_time_bound_lists_whole() {
     let (_dir, top) = folder();
     for a in 0..20 {
         write(&top, &format!("d{a}/f.txt"));
     }
     let (set, stopped) = listed(&top, Rules::Copy, Some(Cap::until(Instant::now()))).unwrap();
-    assert!(stopped);
-    assert!(set.cap.as_ref().is_some_and(Cap::timed_out));
+    assert!(!stopped);
+    assert!(!set.cap.as_ref().is_some_and(Cap::timed_out));
+    assert_eq!(set.files.len(), 20);
 }
 
 /// A listing that enters only some folders (a held copy's head) never lists the others: one
