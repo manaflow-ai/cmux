@@ -515,6 +515,13 @@ test("an account out of usage or turned off says so, with its reset and the ways
   // acpmux's typed kinds (recovery.rs).
   expect(failureKind("anything", claude, "usage.limit")).toBe("usage-limit");
   expect(failureKind("anything", claude, "account.disabled")).toBe("account-disabled");
+  // A moved Cloud chat's first failures, as acpmux types them (turn_errors.rs `untyped_failure_code`).
+  expect(failureKind("remote chain refused: the sandbox canary shows no sandbox", claude, "spawn.failed")).toBe(
+    "spawn-failed",
+  );
+  expect(
+    failureKind("API Error: 400 No cmux inference gateway is online for this team", claude, "gateway.offline"),
+  ).toBe("unreachable");
   // A turned-off account.
   for (const message of ["API Error: 400 This organization has been disabled.", "Your account has been suspended."])
     expect(failureKind(message, claude), message).toBe("account-disabled");
