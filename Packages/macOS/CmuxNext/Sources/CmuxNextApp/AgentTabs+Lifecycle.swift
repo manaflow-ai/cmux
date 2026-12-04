@@ -172,21 +172,20 @@ extension AgentTabStore {
             pane.pendingDock.opened(pending.key)
             pane.apply(pane.snapshot())
         }
+        let previous = split == nil ? nil : pane.workspace?.pendingCreate
         let work: ActionWork = Task {
             do {
                 let created = try await pending.value()
                 content?.expectFocus(on: created.surface, generation: intent)
                 if hidden { pane.pendingDock.created(pending.key, as: created.key) }
-                // A remote store can answer before its tree lists the provisional tab (no selection took): select the store's now (cx-k21v).
-                if select, !hidden, !daemon.isLocal, pane.stripModel.selectedID?.rawValue != created.key {
-                    pane.selectWhenReported(surface: created.surface)
-                }
+                if select, !hidden, !daemon.isLocal, pane.stripModel.selectedID?.rawValue != created.key { pane.selectWhenReported(surface: created.surface) }
                 then?(created.key)
+                _ = await previous?.value
                 return nil
             } catch {
-                // A chat bound for a dock that never came: the pane stops waiting for it (cx-ihyx2).
                 if hidden { pane.dockFinished(pending.key) }
                 failed?()
+                _ = await previous?.value
                 guard !(error is CancellationError) else { return nil } // the person closed it first
                 daemon.logger.error("new-conversation-tab (agent) failed: \(String(describing: error), privacy: .public)")
                 return "\(RefusalStrings.agentTabCreateFailed)"

@@ -95,7 +95,8 @@ enum NewAtPlacement {
         case ("browser", .tab): return registry.perform("openBrowser", invocation: aimed)
         case ("newTabPage", .split(let edge)):
             // Left and above split right or below, then swap back, as Split Left does.
-            return NewTabPage.split(pane, edge: edge == "left" || edge == "right" ? .right : .bottom, swapsBack: edge == "left" || edge == "top")
+            return NewTabPage.split(pane, edge: edge == "left" || edge == "right" ? .right : .bottom, swapsBack: edge == "left" || edge == "top",
+                                    startAs: NewTabPage.startAs(from: pane))
         case ("newTabPage", .tab):
             pane.newTabPage()
             return true
@@ -159,7 +160,7 @@ enum NewAtPlacement {
             NewTabPage.split(pane, edge: .right, focusesPage: false, placed: { [weak pane] key in
                 guard let pane else { return }
                 place({ services.locateTab(key, onMachine: machineID) }, from: pane, op, ctx) { [weak pane] _ in pane?.dockFinished(key) }
-            })
+            }, startAs: NewTabPage.startAs(from: pane))
         default:
             break
         }

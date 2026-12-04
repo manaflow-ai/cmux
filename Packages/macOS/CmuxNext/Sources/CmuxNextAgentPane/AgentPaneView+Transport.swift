@@ -194,14 +194,14 @@ extension AgentPaneView {
         if let window, let eventWindow, eventWindow !== window, eventWindow.parent === window {
             return judgeChromium(event, eventWindow: eventWindow)
         }
-        guard let window, eventWindow === window else { return }
+        guard let window, eventWindow === window, let shown = (page as NSView?) ?? webKitViewIfLoaded else { return }
         switch event.type {
         case .keyDown:
             // A repeat (held or posted) ends the Set Up press: Send on a repeat never opens setup.
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
-            guard let wk = webKitViewIfLoaded, (window.firstResponder as? NSView)?.isDescendant(of: wk) == true, showsForInput else { return }
+            guard (window.firstResponder as? NSView)?.isDescendant(of: shown) == true, showsForInput else { return }
         default:
-            guard let wk = webKitViewIfLoaded, wk.bounds.contains(wk.convert(event.locationInWindow, from: nil)), showsForInput,
+            guard shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)), showsForInput,
                   ownsClick(at: event.locationInWindow, in: window) else { return }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input

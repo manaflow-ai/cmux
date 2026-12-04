@@ -13,11 +13,15 @@ import enum CmuxNextLayout.NewChatPlacement
 /// it hidden in the source pane and then moves it to a new split on `edge`, the way a new chat reaches
 /// its dock (NewChatPlacement.dock).
 extension NewTabPage {
+    private static func currentTab(in pane: PaneController) -> (key: String, tab: TabModel?)? {
+        guard let key = TabLifecycle.current(pane) ?? pane.currentTabKey ?? (pane.pane.tabs.indices.contains(pane.pane.defaultTabIndex) ? pane.pane.tabs[pane.pane.defaultTabIndex].id : pane.pane.tabs.first?.id) else { return nil }
+        return (key, pane.pane.tabs.first { $0.id == key } ?? pane.selectedTab)
+    }
+
     /// Whether a person's split or new column opens the New Tab page (browser, page, chat, Home; terminal stays terminal).
     static func opensPage(for pane: PaneController?, byPerson: Bool) -> Bool {
         guard byPerson, let pane, pane.services.settings?.snapshot.newTabTemplate != .terminal,
-              let key = TabLifecycle.current(pane) ?? pane.currentTabKey ?? (pane.pane.tabs.indices.contains(pane.pane.defaultTabIndex) ? pane.pane.tabs[pane.pane.defaultTabIndex].id : pane.pane.tabs.first?.id) else { return false }
-        let tab = pane.pane.tabs.first { $0.id == key } ?? pane.selectedTab
+              let (key, tab) = currentTab(in: pane) else { return false }
         return tab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: tab, services: pane.services, machine: pane.daemon.machineID) != .terminal
     }
     static func splitsToPage(_ pane: PaneController?, direction: PaneDirection, byPerson: Bool) -> Bool { (direction == .right || direction == .down) && opensPage(for: pane, byPerson: byPerson) }
@@ -28,15 +32,15 @@ extension NewTabPage {
     /// page and starts on Cloud, as the chat did; a page on another machine starts its chat there, so it
     /// names no place. nil when `source` shows no chat (the page starts on the remembered last pick, as Cmd-N).
     static func startAs(from source: PaneController?) -> AgentChatStartPick? {
-        guard let source, let tab = source.selectedTab else { return nil }
+        guard let source, let (key, tab) = currentTab(in: source) else { return nil }
         let services = source.services
-        let recorded = services.agentTabs.isAgentTab(tab.id, machine: source.daemon.machineID)
-        guard recorded || tab.agentSession != nil, !(recorded && services.agentTabs.isNewTabPage(tab.id, machine: source.daemon.machineID)) else { return nil }
-        let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: source.daemon.machineID, key: tab.id))
-        var pick = AgentChatStartPicks.shared.pick(for: front?.key ?? tab.id)
+        let recorded = services.agentTabs.isAgentTab(key, machine: source.daemon.machineID)
+        guard recorded || tab?.agentSession != nil, !(recorded && services.agentTabs.isNewTabPage(key, machine: source.daemon.machineID)) else { return nil }
+        let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: source.daemon.machineID, key: key))
+        var pick = AgentChatStartPicks.shared.pick(for: front?.key ?? key)
         // Before its page said: the agent the chat's own tab names (a Cloud chat's tab on its machine).
         let shown = front.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 } ?? tab
-        if pick == nil, let harness = shown.agentSession?.harness, !harness.isEmpty { pick = AgentChatStartPick(harness: harness) }
+        if pick == nil, let harness = shown?.agentSession?.harness, !harness.isEmpty { pick = AgentChatStartPick(harness: harness) }
         if front != nil {
             var cloud = pick ?? AgentChatStartPick()
             (cloud.place, cloud.peer) = (.cloud, nil)
