@@ -267,20 +267,6 @@ public nonisolated struct AgentPaneTunables {
         help: "The composer's model, effort and mode chips draw as plain text until hovered, focused or open.",
         default: true, code: "AgentPaneTunables.composerPlainFooter")
 
-    /// A long chat pages its older history in as windows of whole turns (the daemon's `turn-window-v1`
-    /// read) and its scrollbar is sized to the loaded window plus the next one, not the whole chat
-    /// (Leo: "size it per the loaded chat, and simply load "enough" and have that sliding window and
-    /// favour recency"). On by default where Debug Settings exist (DEV and NIGHTLY); a Release build
-    /// never activates the store, so ``AgentPaneComposerSetting`` sends it off there. It rides the
-    /// `composer` page event (`boundedChatWindow`, composerSettings.ts); no cmux.json key.
-    public static let boundedChatWindow = Tunable<Bool>.toggle(
-        "agent.boundedChatWindow", PageTunables.section, "Agent chat: bounded history window",
-        help: "Older turns page in as whole-turn windows and the scrollbar covers the loaded window, not the whole chat.",
-        default: true, code: "AgentPaneTunables.boundedChatWindow")
-
-    /// ``boundedChatWindow`` as the page gets it: off in a build without Debug Settings (Release).
-    static var boundedChatWindowOn: Bool { TunableStore.shared.isActive && boundedChatWindow.value }
-
     public static let harnessPlacement = Tunable<AgentPaneHarnessPlacement>.choice(
         "agent.harnessPlacement", PageTunables.section,
         String(localized: "agentPane.harnessPlacement.title", defaultValue: "Model picker harness placement", bundle: .localizedModule),
@@ -360,7 +346,6 @@ public nonisolated struct AgentPaneTunables {
             agentPairCap.descriptor,
             agentPairWindow.descriptor,
             chromium.descriptor,
-            boundedChatWindow.descriptor,
             composerPlainFooter.descriptor,
             harnessSwitchInStartedChat.descriptor,
             modelMenu.descriptor,

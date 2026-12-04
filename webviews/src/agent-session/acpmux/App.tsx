@@ -10542,6 +10542,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     !childRows &&
                                                                     snapshot.noOlderTurns === true
                                                                   }
+                                                                  turnWindowHistory={
+                                                                    !workflowTranscript.rows &&
+                                                                    !childRows &&
+                                                                    snapshot.turnWindowHistory === true
+                                                                  }
                                                                   historyFrom={
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.historyFrom

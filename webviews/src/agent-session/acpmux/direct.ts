@@ -348,7 +348,6 @@ import {
   TurnWindowCursors,
   windowReplyAsPage,
 } from "./direct/turnWindow";
-import { composerSettingsSnapshot } from "./composerSettings";
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
@@ -12380,6 +12379,7 @@ export class AcpmuxDirectClient {
       commands: this.commands,
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
+      ...(this.pagesByTurnWindow() ? { turnWindowHistory: true } : {}),
       ...(earlierPrompts.length ? { earlierPrompts } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
@@ -17779,10 +17779,10 @@ export class AcpmuxDirectClient {
   }
   /// Cursors of `turn-window-v1` replies (direct/turnWindow.ts), for the chat open now.
   private turnWindowCursors = new TurnWindowCursors();
-  /// Whether older pages read whole-turn windows: the daemon offers `turn-window-v1` and Debug
-  /// Settings' bounded history window is on (composerSettings.ts `boundedChatWindow`).
+  /// Whether older pages read whole-turn windows: the daemon offers `turn-window-v1` (#71241). An older
+  /// daemon without it keeps the `beforeSeq` page and the whole-chat scrollbar (snapshot `turnWindowHistory`).
   private pagesByTurnWindow(): boolean {
-    return this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true && composerSettingsSnapshot().boundedChatWindow;
+    return this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
   /// After an older read, reads OLDER_AHEAD_PAGES ahead for `olderPage`; failed pages are
   /// reread on ask.
