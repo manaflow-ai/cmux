@@ -5,6 +5,6 @@ import SwiftUI
 /// Its owner fills in `transcript`; nil shows the current engine.
 enum EngineDEntry {
     @MainActor
-    static func transcript(_ context: ChatEngineContext) -> AnyView? { nil }
+    static func transcript(_ context: ChatEngineContext) -> AnyView? { EngineDTranscript.make(context) }
 }
 #endif
