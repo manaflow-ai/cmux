@@ -205,7 +205,10 @@ fn read_log(path: &Path) -> io::Result<(Contents, u64)> {
 pub fn open(dir: &Path) -> io::Result<(Contents, File, u64)> {
     fs::create_dir_all(dir)?;
     let path = dir.join(LOG);
-    let _ = fs::remove_file(dir.join(COMPACT_TMP));
+    // A compaction that a crash cut short left its own temp log: the log
+    // it would have replaced is still whole.
+    let tmp = dir.join(COMPACT_TMP);
+    let _ = fs::remove_file(&tmp);
     let (contents, good) = read_log(&path)?;
     let mut file = OpenOptions::new().create(true).read(true).append(true).open(&path)?;
     let len = file.metadata()?.len();
