@@ -43,6 +43,8 @@ public struct WorkspacesList: View {
     var openAccount: (() -> Void)?
     /// The terminal pages: a pressed row starts its opening tab's attach ahead of the page.
     var terminal: (any TerminalTabContent)?
+    /// The rows a workspace page zooms out of and back into (`WorkspaceZoom`).
+    var zoom: WorkspaceZoom?
     @State private var filter: MacFilter
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
@@ -102,6 +104,7 @@ public struct WorkspacesList: View {
                 refresh: (() async -> Void)? = nil, retryLoad: (() async -> Void)? = nil,
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
                 terminal: (any TerminalTabContent)? = nil,
+                zoom: WorkspaceZoom? = nil,
                 filter: MacFilter = MacFilter(),
                 open: @escaping (Workspace) -> Void) {
         self.store = store
@@ -114,6 +117,7 @@ public struct WorkspacesList: View {
         self.switchTeam = switchTeam
         self.openAccount = openAccount
         self.terminal = terminal
+        self.zoom = zoom
         _filter = State(initialValue: filter)
         self.open = open
     }
@@ -1251,6 +1255,8 @@ struct WorkspaceListRow: View, Equatable {
         // Last-known rows (live mode), dimmed until the Mac answers on this link.
         .opacity(model.isStale ? 0.55 : 1)
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.isStale)
+        // The workspace page zooms out of this row and back into it.
+        .workspaceZoomSource(host.zoom, id: ws.id)
         .onAppear {
             #if DEBUG
             // The list rig's seeded rows, not the mock ones shown before it seeds (LaunchTTIUITests).
@@ -1264,8 +1270,13 @@ struct WorkspaceListRow: View, Equatable {
                 ConnectTimeline.shared.mark(model.isStale ? "workspace_row_cached" : "workspace_row_live")
             }
         }
-        // Where the row is, so the close popover can point at it.
-        .background { FrameProbe(id: ws.id) { host.rowFrames.rows[ws.id] = WeakProbe(view: $0) } }
+        // Where the row is, so the close popover can point at it and the page can zoom back into it.
+        .background {
+            FrameProbe(id: ws.id) { probe in
+                host.rowFrames.rows[ws.id] = WeakProbe(view: probe)
+                host.zoom?.sources.register(probe, for: ws.id)
+            }
+        }
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
