@@ -298,6 +298,10 @@ public final class AgentChatStore {
     public private(set) var approvingOptionID: String?
     /// A prompt that was not sent, for the composer to put back (then cleared).
     public var returnedDraft: ReturnedDraft?
+    /// What the working row of a turn the phone is starting the chat's session for says instead
+    /// of "Working" ("Starting Claude…", ``AgentSessionEvent/startState(turnId:label:)``), by turn
+    /// id. Kept beside the turns, not in them: a turn's value is what the Mac's record says.
+    public private(set) var startLabels: [String: String] = [:]
 
     public struct ReturnedDraft: Hashable, Sendable {
         public var id = UUID()
@@ -1144,6 +1148,14 @@ public final class AgentChatStore {
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
             if status == .disconnected { retryRequested = false }
+        case .startState(let turnId, let label):
+            startLabels[turnId] = label
+        case .startWithdrawn(let turnId, let promptIDs):
+            // Shown at once but never run: not a turn of the chat, and not a prompt the Mac saw.
+            turns.removeAll { $0.id == turnId }
+            startLabels[turnId] = nil
+            queue.removeAll { promptIDs.contains($0.id) }
+            seenPromptIDs.subtract(promptIDs)
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false
