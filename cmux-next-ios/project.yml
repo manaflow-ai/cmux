@@ -217,6 +217,13 @@ targets:
       - App
       - path: ../AppIcon.icon
         buildPhase: resources
+    # Chat engine E (chat.engine switch) shows the Mac's agent chat page from
+    # the app bundle (agent-pane/), never from a server. Debug and Demo only;
+    # the script never fails the build (Engines/E/EngineEPage.swift).
+    postCompileScripts:
+      - name: Chat engine E page
+        script: '"$SRCROOT/scripts/engine-e-web-bundle.sh"'
+        basedOnDependencyAnalysis: false
     dependencies:
       - package: CmuxMobileKit
         product: CmuxMobileShell
@@ -243,6 +250,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_MOBILE_APP_BUNDLE_ID)
         PRODUCT_NAME: CmuxMobileApp
+        # The chat engine E page script reads the repo and its cache.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         # Entitlements by App Group choice (CMUX_MOBILE_APP_GROUP above).
         CMUX_MOBILE_ENTITLEMENTS_NO: App/CmuxMobileApp-Keychain.entitlements
         CMUX_MOBILE_ENTITLEMENTS_YES: App/CmuxMobileApp-Group.entitlements

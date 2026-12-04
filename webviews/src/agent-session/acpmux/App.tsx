@@ -872,6 +872,7 @@ export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
+import { usePhoneTopInset } from "./phoneHost";
 import { usePaneHeld } from "./pane/paneHeld";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
@@ -5668,6 +5669,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
+  /// The iPhone app's header over the transcript's top (phoneHost.ts); 0 on every other host.
+  const phoneTopInset = usePhoneTopInset();
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -10512,7 +10515,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                               {(find) => (
                                                                 <VirtualTranscript
                                                                   key={chatPresentation}
-                                                                  topInset={soloUnder ? tabRow.height : 0}
+                                                                  topInset={
+                                                                    (soloUnder ? tabRow.height : 0) + phoneTopInset
+                                                                  }
                                                                   rows={transcriptRows}
                                                                   streams={!childRows}
                                                                   earlier={

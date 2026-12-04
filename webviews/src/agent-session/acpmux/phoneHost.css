@@ -1,0 +1,64 @@
+/* The iPhone app's host (phoneHost.ts, cmux-next-ios chat engine E): the app draws the chat's header, its
+   composer with the asks over it, the jump button and the keyboard natively, and this page draws the
+   transcript under them. Every rule is under `:root[data-cmux-host="phone"]`, which only the iPhone app
+   sets, so the Mac's pane is unchanged. */
+
+/* The app's navigation bar is the header. */
+:root[data-cmux-host="phone"] .acpmux-header {
+  display: none;
+}
+
+/* The app's composer stack is the dock. The page keeps the dock's box, empty, as tall as the native stack
+   reaches over the page (`--cmux-phone-dock`): the transcript keeps that room under its last row as it
+   keeps the Mac's floating stack's (VirtualTranscript `dock`). */
+:root[data-cmux-host="phone"] .acpmux-dock > * {
+  display: none !important;
+}
+:root[data-cmux-host="phone"] .acpmux-main[data-dock="float"] > .acpmux-dock {
+  height: var(--cmux-phone-dock, 0px);
+  max-height: none;
+  pointer-events: none;
+}
+
+/* The app's jump button stands for the page's disc (which it still clicks: phoneHost.ts). */
+:root[data-cmux-host="phone"] .acpmux-jump-latest:not(.acpmux-jump-up) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* Touch: native momentum and rubber-band on the transcript (WebKit's own scroll view), no grey tap flash,
+   no text inflation on rotation, and no long-press callout on controls (text keeps its selection). */
+:root[data-cmux-host="phone"] {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+:root[data-cmux-host="phone"] .acpmux-scroll {
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+:root[data-cmux-host="phone"] :is(button, [role="button"], summary) {
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+/* No hover on a phone: what the Mac reveals while the pointer rests on a row is drawn at rest here, so a
+   tap reaches it (a first tap is never spent revealing it). */
+@media (hover: none) {
+  :root[data-cmux-host="phone"] :is(
+      .cv-user__actions,
+      .cv-reply-actions,
+      .cv-received-actions,
+      .cv-received__hover,
+      .acpmux-turnSummary .cv-turn-actions,
+      .cv-sent-actions,
+      .cv-tool-output__actions,
+      .cv-subagent-done__actions,
+      .cv-media__actions,
+      .acpmux-queued-actions
+    ) {
+    opacity: 1 !important;
+  }
+  :root[data-cmux-host="phone"] .cv-turn-actions .cv-iconbtn {
+    opacity: 1 !important;
+  }
+}
