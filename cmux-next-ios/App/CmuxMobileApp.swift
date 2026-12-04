@@ -1,4 +1,7 @@
 import CmuxConversationUI
+#if DEBUG
+import CmuxMobileAgentChat
+#endif
 import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
@@ -42,6 +45,10 @@ struct CmuxMobileApp: App {
         // setting (mock data, a scripted demo, relay only) an earlier Debug
         // or Demo install left in this container, before anything reads them.
         DeveloperOptions.removeStoredValues()
+        #else
+        // Developer switches (`devswitch.*`): an old key moves to its switch, and a launch argument's
+        // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
+        DevSwitches.prepareAtLaunch()
         #endif
         // The build's dev tag (Info.plist CmuxMobileDevTag, Debug configuration only): its cloud
         // requests carry `X-Cmux-Build-Space: dev:<slug>` so dev builds never share cloud data. A
@@ -87,6 +94,8 @@ struct CmuxMobileApp: App {
                 BrowserPlacementDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if AgentChatGalleryRoot.isRequested {
+                AgentChatGalleryRoot()
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {
