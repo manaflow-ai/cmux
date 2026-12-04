@@ -407,9 +407,12 @@ final class FeedReturnProbe {
             guard let newer = spillCounts().newer else { return true }
             return newer > 0 || d >= 2900
         }
+        // A stall: in motion, the list at its end with older events still on disk (a blank or stopped edge).
+        var stalls = 0
         while steps < 1200, !done() {
             for _ in 0..<4 {
                 let bottom = max(topOffset, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
+                if table.contentOffset.y >= bottom - 1, (list?.context.store.olderOnDisk ?? 0) > 0 { stalls += 1 }
                 table.setContentOffset(CGPoint(x: 0, y: min(bottom, table.contentOffset.y + table.bounds.height * 1.5)), animated: false)
                 steps += 1
                 await pause(0.05)
@@ -431,7 +434,7 @@ final class FeedReturnProbe {
         // where neither side is extended); `n/a` on a store that spilled older rows may also mean the
         // reflection lost `newerOnDisk` (the head has it).
         let flag = d < depth ? " shallow" : (newer == 0 ? " no-newer-on-disk" : "") + (d > depth + 100 && newer != nil ? " extended" : "")
-        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(d)\(flag) \(spillLabel()) seconds=\(Int(Date().timeIntervalSince(t0))) readerDrift=\(String(format: "%.1f", drift))pt readerLost=\(lost)")
+        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(d)\(flag) \(spillLabel()) seconds=\(Int(Date().timeIntervalSince(t0))) edgeStalls=\(stalls) readerDrift=\(String(format: "%.1f", drift))pt readerLost=\(lost)")
     }
 
     /// A status-bar tap's own path in UIKit (`_scrollToTopIfPossible:`, which asks the delegate's
