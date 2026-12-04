@@ -217,6 +217,8 @@ jobs:
           --health-retries 30
     steps:
       - name: Point at the Postgres service's host port
+        # Why: runs before Checkout, so web/ does not exist yet (the job default would fail to start bash).
+        working-directory: .
         env:
           PG_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
