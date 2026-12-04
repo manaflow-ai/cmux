@@ -1015,6 +1015,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     /// Embedded: the chrome over the page changed (rotation, first layout).
+    /// The page is a takeover's held page: its cover is named apart in the frame probe.
+    func setHeldOver(_ held: Bool) {
+        if coverLayout.heldOver != held { coverLayout.heldOver = held }
+    }
+
     func setEmbeddedInsets(_ insets: UIEdgeInsets) {
         guard chrome == .embedded, insets != embeddedInsets else { return }
         embeddedInsets = insets
@@ -1365,7 +1370,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         stopBlankWatch()
         stopFollowFallback()
-        if chrome == .embedded, let image = snapshot() { model.snapshot = image }
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows something.
+        if chrome == .embedded, let image = snapshot(), model.snapshot == nil || !TerminalFrameKeep.isBlank(image) { model.snapshot = image }
     }
 
     /// The terminal or the composer gained or lost focus.

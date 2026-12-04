@@ -106,6 +106,25 @@ import UIKit
         #expect(!rig.neighbour.isUserInteractionEnabled)
     }
 
+    /// A takeover's held page (the placeholder's, drawn over the live page until it draws) stops
+    /// taking input while its composer holds the keyboard: it hands the keyboard over instead of
+    /// ending it, and keeps its touches until the new composer has taken it.
+    @Test func aHeldPageHandsItsKeyboardOverInsteadOfEndingIt() throws {
+        let rig = Rig()
+        defer { rig.close() }
+        TerminalTabPage.takeInput(rig.active, wasInteractive: nil, isInteractive: true)
+        try #require(rig.field.becomeFirstResponder(), "the test host can focus the field")
+
+        TerminalTabPage.takeInput(rig.active, wasInteractive: true, isInteractive: false, handsKeyboardOver: true)
+        #expect(rig.field.isFirstResponder, "the held page's keyboard stays for the new composer")
+        #expect(rig.active.isUserInteractionEnabled)
+
+        try #require(rig.neighbourField.becomeFirstResponder(), "the new composer takes the keyboard")
+        TerminalTabPage.takeInput(rig.active, wasInteractive: false, isInteractive: false, handsKeyboardOver: true)
+        #expect(!rig.active.isUserInteractionEnabled, "handed over, the held page takes no touches")
+        #expect(rig.neighbourField.isFirstResponder)
+    }
+
     /// The grid opens: a card's page is taken out of hit-testing, and a keyboard it held goes first.
     @Test func aCardPageLetsItsKeyboardGoBeforeLeavingHitTesting() throws {
         let rig = Rig()

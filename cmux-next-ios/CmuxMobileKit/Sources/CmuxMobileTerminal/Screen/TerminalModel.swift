@@ -67,11 +67,18 @@ public final class TerminalModel {
     /// Voice mode on this terminal's agent (set by the shell); the composer's
     /// voice button shows only when there is one.
     public var voiceSource: (any AgentVoiceSource)?
-    var composerFocused = false
+    /// Whether this terminal's composer field holds the keyboard. Read by the shell: a takeover's
+    /// held page keeps its touches until its composer hands the keyboard over.
+    public internal(set) var composerFocused = false
     /// Incremented to ask the composer field to take focus.
     var composerFocusRequest = 0
     /// Focus asked for before the composer was on screen (a new tab).
     var composerFocusOnAppear = false
+    /// Whether the tab page showing this terminal takes input (settled full screen: no zoom, swipe
+    /// or page menu); nil outside a tab page. A focus asked for while it does not waits for it: the
+    /// tab New Tab slides in raises its keyboard once it rests, not under the slide (I24: the
+    /// keyboard's first show held the main thread 300-550 ms and ate the slide's frames).
+    @ObservationIgnored var pageTakesInput: Bool?
     public internal(set) var attachments: [ComposerAttachment] = []
     var showPhotoPicker = false {
         didSet { updateCovered() }
@@ -187,6 +194,11 @@ public final class TerminalModel {
     /// replace the tab's cached frame (`TerminalFrameKeep`).
     @ObservationIgnored public private(set) var drewLiveOutput = false
 
+    /// The attached terminal's screen is on the page: its replay placed or its output drawn (set
+    /// once). Until then an attached page shows nothing of the Mac's, so a page put in a
+    /// placeholder's place stays under the placeholder's page until this (I24).
+    public private(set) var showsLiveScreen = false
+
     /// Set by the controller.
     weak var controller: TerminalViewController?
 
@@ -239,6 +251,7 @@ public final class TerminalModel {
         if connectionState.isAttached {
             if !drewLiveOutput { CmuxFrameProbeEvent.note("live-drawn:\(self.probeTag)") }
             drewLiveOutput = true
+            if !showsLiveScreen { showsLiveScreen = true }
             if coldFrame != nil { coldFrame = nil }
         }
         lastDrawnOutput = CACurrentMediaTime()
@@ -252,6 +265,7 @@ public final class TerminalModel {
     /// held last frame goes. Without this, an attach to an empty terminal
     /// left the cached frame over the live surface until the next output.
     func mirrorPlaced() {
+        if connectionState.isAttached, !showsLiveScreen { showsLiveScreen = true }
         if connectionState.isAttached, coldFrame != nil {
             CmuxFrameProbeEvent.note("mirror-placed:\(self.probeTag)")
             coldFrame = nil
@@ -548,7 +562,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page (the grid is about to show it).
     public func captureSnapshot() {
-        if let image = controller?.snapshot() {
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows rows.
+        if let image = controller?.snapshot(), snapshot == nil || !TerminalFrameKeep.isBlank(image) {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -570,7 +585,15 @@ public final class TerminalModel {
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()
         Task { @MainActor [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { capture.render() }.value
+            let hasCard = self?.snapshot != nil
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let image = capture.render()
+                // A blank frame (a page whose surface drew nothing yet: a live neighbour not
+                // streaming) never replaces a card that shows something: the dock's preview
+                // and the grid's card went empty (Aziz, 2026-12-03).
+                if hasCard, let image, TerminalFrameKeep.isBlank(image) { return nil }
+                return image
+            }.value
             // A newer card (another refresh, the grid opening) wins.
             guard let self, let image, serial == self.cardRenders else { return }
             self.snapshot = image
@@ -584,8 +607,31 @@ public final class TerminalModel {
         // The field may not exist yet (a new tab whose page just appeared):
         // it then takes focus once it is in a window.
         composerFocusOnAppear = true
-        composerFocusRequest += 1
+        // A page not taking input asks again once it does (`pageTakesInputChanged`).
+        if pageTakesInput != false { composerFocusRequest += 1 }
     }
+
+    /// The tab page showing this terminal takes input now (`takes`), or stops: a focus that waited
+    /// for it is taken now.
+    func pageTakesInputChanged(_ takes: Bool) {
+        let was = pageTakesInput
+        pageTakesInput = takes
+        if Self.takesWaitingFocus(wasTakingInput: was, takesInput: takes, focusWaits: composerFocusOnAppear && !composerFocused) {
+            CmuxFrameProbeEvent.note("focus-taken:\(self.probeTag)")
+            composerFocusRequest += 1
+        }
+    }
+
+    /// A focus asked for while the page did not take input is taken on the update it starts to.
+    static func takesWaitingFocus(wasTakingInput: Bool?, takesInput: Bool, focusWaits: Bool) -> Bool {
+        focusWaits && takesInput && wasTakingInput == false
+    }
+
+    /// Whether the composer takes a focus asked for before it was on screen as it reaches the window.
+    var composerFocusesOnAppear: Bool { composerFocusOnAppear && composerFocusAllowed }
+
+    /// Whether the composer may take focus now: not while its tab page takes no input.
+    var composerFocusAllowed: Bool { pageTakesInput != false }
 
     /// The send button: text plus Return; empty is a bare Return (Enter).
     /// With attachments, each is uploaded to the Mac first, then the real
@@ -773,6 +819,15 @@ public final class TerminalModel {
             addAttachment(ComposerAttachment(kind: .image, name: "Photo \(index + 1).png", thumbnail: image, data: image.pngData()))
         }
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
+    }
+
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload to no Mac, each taking `seconds`, so captures see the send button while it sends.
+    public func demoSlowUploads(seconds: Double) {
+        uploader = { _, name in
+            try await Task.sleep(for: .seconds(seconds))
+            return "/tmp/cmux-demo/\(name)"
+        }
     }
 
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a

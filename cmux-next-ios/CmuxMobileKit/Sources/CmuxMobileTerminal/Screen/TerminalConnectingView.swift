@@ -85,6 +85,11 @@ public struct TerminalConnectingView: View {
             }
         }
         .allowsHitTesting(false)
+        #if DEBUG
+        // An element of its own while it is up, so a UI test can tell a page still waiting from an
+        // attached one (TerminalAttachUITests); its children are all hidden.
+        .accessibilityElement(children: .ignore)
+        #endif
         .accessibilityIdentifier("terminal.connecting")
         .environment(\.colorScheme, .dark)
     }
@@ -93,6 +98,9 @@ public struct TerminalConnectingView: View {
 /// Where the page's cover goes: under the status bar area (the skeleton's first line).
 @MainActor @Observable final class TerminalCoverLayout {
     var topInset: CGFloat = 0
+    /// The page is a takeover's held page (`TerminalTabPage.heldOver`): its cover is named apart
+    /// in the frame probe.
+    var heldOver = false
 }
 
 /// The page's cover (``TerminalConnectingView``) as the controller places it: in the page,
@@ -138,7 +146,7 @@ struct TerminalPageCover: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .ignoresSafeArea()
                     .transition(fades ? .opacity : .identity)
-                    .cmuxFrameProbeMarker("terminal.cover")
+                    .cmuxFrameProbeMarker(layout.heldOver ? "terminal.heldcover" : "terminal.cover")
             case .nothing:
                 Color.clear
             }

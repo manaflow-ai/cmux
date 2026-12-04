@@ -102,9 +102,13 @@ struct FrameTraceReport: Codable, Equatable, Sendable {
             var previous: FrameTrace.Mark?
             var direction = 0.0
             var settledAt: Int?
+            let held = heldName(over: name)
             for (i, f) in trace.frames.enumerated() {
                 let mark = f.marks[name]
                 defer { previous = mark }
+                // A page held over its replacement (`terminal.held@page.X`, the placeholder's page a
+                // takeover keeps on top until the live page draws): what changes under it is not seen.
+                if let held, i > 0, covers(f.marks[held]) || covers(trace.frames[i - 1].marks[held]) { continue }
                 guard let mark else {
                     // Vanishing where it was seen: a page-wide view whose rect still overlapped the
                     // screen (a page beside the screen, one page width or more away, is not seen).
@@ -114,8 +118,9 @@ struct FrameTraceReport: Codable, Equatable, Sendable {
                     continue
                 }
                 guard let p = previous else {
-                    // Appearing at full opacity inside the screen (not sliding in from an edge).
-                    if i > 0, mark.alpha > 0.95, mark.x > -1, mark.x < 1 {
+                    // Appearing at full opacity inside the screen (not sliding in from an edge). A held
+                    // page's marker is the page already on screen under its new name, not a new view.
+                    if i > 0, mark.alpha > 0.95, mark.x > -1, mark.x < 1, !name.hasPrefix(Self.heldPrefix) {
                         problems.append(Problem(frame: i, t: f.t, marker: name, kind: "pop", amount: mark.alpha))
                     }
                     continue
@@ -168,4 +173,18 @@ struct FrameTraceReport: Codable, Equatable, Sendable {
                                 hitches: hitches, hitchMs: hitchMs, hitchRatio: duration > 0 ? hitchMs / (duration / 1000) : 0,
                                 mainBusyMs: trace.mainBusyMs, problems: problems, events: trace.events)
     }
+
+    /// The markers of a page held over its replacement (`TerminalTabPage`'s `heldOver`): its
+    /// terminal (`terminal.held@page.X`) and its cover (`terminal.heldcover@page.X`).
+    static let heldPrefix = "terminal.held"
+
+    /// The held page's terminal marker over a page's content marker (`terminal.surface@page.X` ->
+    /// `terminal.held@page.X`); nil for the held page's own markers and for markers of no page.
+    static func heldName(over name: String) -> String? {
+        guard name.hasPrefix("terminal."), !name.hasPrefix(heldPrefix), let at = name.firstIndex(of: "@") else { return nil }
+        return "terminal.held@" + name[name.index(after: at)...]
+    }
+
+    /// A held page drawn opaque enough that nothing under it is seen.
+    static func covers(_ mark: FrameTrace.Mark?) -> Bool { (mark?.alpha ?? 0) > 0.95 }
 }
