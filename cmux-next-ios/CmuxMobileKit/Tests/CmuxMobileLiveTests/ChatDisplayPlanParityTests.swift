@@ -53,6 +53,21 @@ import Testing
         #expect(phone.open == plan.open, "open \(name)\nphone:\n\(phone.open.map(\.description).joined(separator: "\n"))\nmac:\n\(plan.open.map(\.description).joined(separator: "\n"))")
     }
 
+    /// A harness's to-do tool and Codex's sleep draw nothing, as on the Mac (hiddenTools.ts); a
+    /// call merely titled like one still draws.
+    @Test func housekeepingCallsDrawNothing() throws {
+        let records = AcpmuxRecords(sessionID: "s")
+        func call(_ id: String, _ extra: String) throws -> [AgentSessionEvent] {
+            let line = #"{"seq":1,"at":1700000000000,"dir":"in","kind":"tool_call","msg":{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"\#(id)","title":"TodoWrite","kind":"other","status":"completed"\#(extra)}}}}"#
+            return records.map(try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)))
+        }
+        #expect(try call("a", #","_meta":{"claude":{"tool":"TodoWrite"}}"#).isEmpty)
+        #expect(try call("b", #","_meta":{"acpmux":{"planTool":true}}"#).isEmpty)
+        #expect(try call("c", #","name":"write_todos""#).isEmpty)
+        #expect(try call("d", #","_meta":{"codexAppServer":{"itemType":"sleep"}}"#).isEmpty)
+        #expect(try call("e", "").count == 1)
+    }
+
     // MARK: The Mac's plan
 
     static func macPlan(_ name: String) throws -> (closed: [Line], open: [Line]) {
