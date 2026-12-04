@@ -518,13 +518,14 @@ def message(j, label):
         dismiss(j)
         return out
     r.tap(j, "Send Message…")
-    field = j.sim.wait(ident="chief.messageAbout.field", timeout=8)
-    check(field, "no Message Chief sheet")
-    j.sim.tap_el(field)
+    # No sheet (I37): the Chief opens with the workspace's link in its message box.
+    field = j.sim.wait(ident="conversation.composer.text", timeout=8)
+    check(field, "no Chief message box")
+    check("cmux://workspace/" in (field.value or ""), f"no workspace link in the message box: {field.value!r}")
     pq.type_text("Which tabs are open in this workspace?")
     time.sleep(0.6)
-    pq.shot("message-after-sheet")
-    j.sim.tap_el(j.sim.wait(ident="chief.messageAbout.send", timeout=5))
+    pq.shot("message-after-composer")
+    j.sim.tap_el(j.sim.wait(ident="conversation.composer.send", timeout=5))
     time.sleep(6)
     pq.shot("message-after-chief")
     out["chief_after_workspace"] = chief_messages()
@@ -535,11 +536,11 @@ def message(j, label):
     out["page_menu"] = page_menu(j)
     pq.shot("message-after-page-menu")
     page_row(j, "Send Message…")
-    field = j.sim.wait(ident="chief.messageAbout.field", timeout=8)
-    check(field, "no Message Chief sheet from the tab")
-    j.sim.tap_el(field)
+    field = j.sim.wait(ident="conversation.composer.text", timeout=8)
+    check(field, "no Chief message box from the tab")
+    check("cmux://tab/" in (field.value or ""), f"no tab link in the message box: {field.value!r}")
     pq.type_text("What is running in this terminal?")
-    j.sim.tap_el(j.sim.wait(ident="chief.messageAbout.send", timeout=5))
+    j.sim.tap_el(j.sim.wait(ident="conversation.composer.send", timeout=5))
     time.sleep(6)
     pq.shot("message-after-chief-tab")
     out["chief_after_tab"] = chief_messages()
@@ -593,7 +594,8 @@ def shortcut(j, label):
 def stopall(j, label):
     """Two chats working on the Mac at once: one the phone started (a long turn sent from the
     phone) and one the Mac started (rig setup, over its local acpmux socket). The Agent Chats
-    list's Filter menu. After: Stop All Agents, confirmed: acpmux ends the phone's chat's turn
+    list's Filter menu (only Chats and Archived) and Stop All Agents, the top bar's own button
+    beside it. After: Stop All Agents, confirmed: acpmux ends the phone's chat's turn
     (`turn_result` cancelled) and keeps the Mac's running (only its owner stops it), and the
     phone says so."""
     st = chat_seed(j, key="crows_stop", turns=("ONE",))
@@ -618,21 +620,25 @@ def stopall(j, label):
     time.sleep(3)
     f = j.sim.wait(ident="agentChats.filter", timeout=10) or j.sim.wait(label="Filter", timeout=5)
     check(f, "no Agent Chats filter")
+    out["top_bar_stop_all"] = bool(j.sim.find(ident="agentChats.stopAll"))
     j.sim.tap_el(f)
     time.sleep(1.2)
     out["filter_menu"] = labels(j)
     pq.shot(f"stopall-{label}-menu")
+    dismiss(j)
     if label == "before":
-        out["has_stop_all"] = "Stop All Agents" in out["filter_menu"]
-        dismiss(j)
+        out["has_stop_all"] = out["top_bar_stop_all"] or "Stop All Agents" in out["filter_menu"]
         r.acpmux("session/cancel", {"sessionId": mac_sid})
         r.acpmux("session/cancel", {"sessionId": st["session"]})
         return out
-    r.tap(j, "Stop All Agents")
+    time.sleep(0.6)
+    stop = j.sim.wait(ident="agentChats.stopAll", timeout=5) or j.sim.wait(label="Stop All Agents", kind="Button", timeout=3)
+    check(stop, "no Stop All Agents in the top bar")
+    j.sim.tap_el(stop)
     time.sleep(1)
     pq.shot("stopall-after-confirm")
     out["confirm"] = labels(j)
-    # The confirmation (a popover from the menu's button): its Stop All Agents.
+    # The confirmation (a popover from the top bar's button): its Stop All Agents.
     check(j.sim.find(contains="Each agent stops its current turn"), "no confirmation")
     buttons = j.sim.find(label="Stop All Agents", kind="Button")
     check(buttons, "no confirmation button")

@@ -34,9 +34,9 @@ ai-gateway.vercel.sh
 # when: when an agent uses your Vertex key
 # off: remove the Google Cloud key
 aiplatform.googleapis.com
-# the Antigravity CLI installer reads its release manifest here (Google's own script runs this request, not cmux)
-# sends: a plain download request, no account data
-# when: when you install Antigravity
+# the Antigravity CLI's release manifest: Google's installer reads it to install `agy`, and cmux reads it to see whether an installed `agy` has an update (as it asks npm for other agent CLIs)
+# sends: a plain download request naming this Mac's platform (`darwin_arm64`), no account data
+# when: when you install Antigravity, and when cmux checks agent CLIs for updates while `agy` is installed from Google's installer
 # off: don't install Antigravity
 antigravity-cli-auto-updater-974169037036.us-central1.run.app
 # the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here

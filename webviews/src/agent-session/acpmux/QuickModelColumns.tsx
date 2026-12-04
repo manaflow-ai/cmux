@@ -797,7 +797,13 @@ function Columns({
   const carriedLevel = (model: QuickModel) => {
     const choices = levelsOf(model);
     if (!choices.length) return undefined;
-    const now = chosenLevel ?? held?.effort ?? effort?.current;
+    // Another harness's model comes back on that harness's own last level (cmux#74125: Antigravity's
+    // Extra High never carries onto Claude Code), unless a level was picked in this opening.
+    const own =
+      model.family !== families.current && heldFor?.family !== model.family
+        ? families.list.find((family) => family.id === model.family)?.startEffort
+        : undefined;
+    const now = chosenLevel ?? own ?? held?.effort ?? effort?.current;
     if (now === "ultracode" && choices.some((choice) => choice.id === "xhigh")) return "xhigh";
     return nearestLevel(now, choices) ?? model.defaultEffort ?? choices.find((choice) => choice.recommended)?.id;
   };

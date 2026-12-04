@@ -67,7 +67,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
     private let topFade = TopFadeView()
-    private let emptyHost: UIHostingController<AnyView>
+    let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
     /// The owned stack's host height: room for the tallest stack (queue,
@@ -77,7 +77,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// The bottom stack's frame (the hosted dock, or the external stack's
     /// computed place).
     private let dockGuide = UILayoutGuide()
-    private let openArea = UILayoutGuide()
+    let openArea = UILayoutGuide()
     private var openAreaTop: NSLayoutConstraint?
     private var dockHeightConstraint: NSLayoutConstraint?
     private var externalRestBottom: NSLayoutConstraint?
@@ -117,6 +117,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// A disclosure the person tapped is opening or closing (`holdForDisclosure`): until its
     /// animation completes, the tapped line stays where it is drawn.
     private var foldHolding = false
+    /// The tab grid holds this page (`AgentChatSurface.holdsTranscript`): the bottom inset waits for
+    /// the zoom and then follows it, so the keyboard leaving with Tabs moves nothing on the page.
+    private var zoomHold = TranscriptZoomHold()
+    private var zoomLink: CADisplayLink?
     /// A safety cap on the hold, should the animation's completion never come (a view torn down
     /// mid-animation). The hold normally ends on that completion (`toggleDisclosure`).
     private var foldHoldCap: Task<Void, Never>?
@@ -410,7 +414,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external, externalRest == nil { externalMetricsChanged() }
         let top = headerBottom
         if openAreaTop?.constant != top { openAreaTop?.constant = top }
-        updateStackCeiling(headerBottom: top)
+        fitEmptyState()
+        updateStackRoom(headerBottom: top)
         scrollView.edgeTopInset = top
         if placement == .external {
             let chromeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
@@ -445,16 +450,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         return max(0, top)
     }
 
-    /// The bottom stack's ceiling (window y) for the composer's slash-command list: under
-    /// the header, and for the pushed chat inside the dock's host, which draws nothing and
-    /// takes no touch past its top. The dock measures its stack at its ideal height and
-    /// proposes no height, so the list bounds itself by this.
-    private func updateStackCeiling(headerBottom: CGFloat) {
+    /// The bottom stack's room for the composer's slash-command list: from the stack's bottom
+    /// (the dock guide's, which only the keyboard or the resting place moves) up to under the
+    /// header and, for the pushed chat, the top of the dock's host, which draws nothing and
+    /// takes no touch past it. The dock measures its stack at its ideal height and proposes no
+    /// height, so the stack offers this to its composer as a height (`BottomStackColumn`). A
+    /// height from UIKit's layout alone: the list's cap was once read back from where the
+    /// stack was drawn, and on an iPhone 16e at AX5 the overflowing stack moved with its own
+    /// height, which hung the app on "/" (I35, I52).
+    private func updateStackRoom(headerBottom: CGFloat) {
         guard view.window != nil else { return }
         var top = headerBottom + Self.contentGap
         if let dock = dockContainer { top = max(top, dock.frame.minY) }
-        let ceiling = view.convert(CGPoint(x: 0, y: top), to: nil).y
-        if surface.stackCeiling.map({ abs($0 - ceiling) > 0.5 }) ?? true { surface.stackCeiling = ceiling }
+        let room = max(0, dockGuide.layoutFrame.maxY - top)
+        if surface.stackRoom.map({ abs($0 - room) > 0.5 }) ?? true { surface.stackRoom = room }
     }
 
     /// The stack's top is its bottom (which only the keyboard or the
@@ -498,7 +507,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the keyboard's animation when the keyboard moves the stack.
     private func updateInsets() {
         guard view.bounds.height > 0 else { return }
-        let bottom = bottomInset
+        let bottom = heldBottom(live: bottomInset)
         let headerBottom = self.headerBottom
         let visible = view.bounds.height - headerBottom - bottom
         let top = max(headerBottom, headerBottom + visible - contentHeight)
@@ -762,6 +771,44 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             dragLink?.invalidate()
             dragLink = nil
         }
+    }
+
+    // MARK: Tab grid zoom
+
+    /// The bottom inset to apply: the live one, or while the tab grid holds the page, the one
+    /// `zoomHold` carries along with the zoom (`TranscriptZoomHold`).
+    private func heldBottom(live: CGFloat) -> CGFloat {
+        if placement == .external, surface.holdsTranscript, positionedInitially {
+            zoomHold.hold(scrollView.contentInset.bottom)
+        } else if zoomHold.held != nil {
+            zoomHold.release()
+        }
+        followZoom(zoomHold.follows(live: live))
+        return zoomHold.bottom(live: live)
+    }
+
+    private func followZoom(_ on: Bool) {
+        guard on != (zoomLink != nil) else { return }
+        if on {
+            let link = CADisplayLink(target: ZoomLinkTarget(self), selector: #selector(ZoomLinkTarget.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            zoomLink = link
+        } else {
+            zoomLink?.invalidate()
+            zoomLink = nil
+        }
+    }
+
+    /// Each display frame while the held inset still has somewhere to go: how small the zoom draws the page.
+    fileprivate func zoomFrame() {
+        guard surface.holdsTranscript, let window = view.window, view.bounds.width > 0 else {
+            followZoom(false)
+            view.setNeedsLayout()
+            return
+        }
+        let drawn = view.convert(view.bounds, to: window).width / view.bounds.width
+        guard zoomHold.zoomed(drawnScale: drawn, cardScale: surface.zoomCardScale) else { return }
+        UIView.performWithoutAnimation { updateInsets() }
     }
 
     fileprivate func draggedKeyboardFrame() {
@@ -1065,6 +1112,17 @@ private final class DragLinkTarget: NSObject {
     weak var owner: ChatTranscriptController?
     init(_ owner: ChatTranscriptController) { self.owner = owner }
     @objc func tick() { owner?.draggedKeyboardFrame() }
+}
+
+/// Breaks the zoom's display link's retain of the controller.
+@MainActor
+private final class ZoomLinkTarget: NSObject {
+    weak var owner: ChatTranscriptController?
+    init(_ owner: ChatTranscriptController) { self.owner = owner }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        owner.zoomFrame()
+    }
 }
 
 /// The transcript's end-editing tap runs beside the rows' own taps, and never takes a touch

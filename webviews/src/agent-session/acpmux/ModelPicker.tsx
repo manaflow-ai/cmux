@@ -50,7 +50,7 @@ import {
   settledWords,
   type ParsedQuery,
 } from "./modelQuery";
-import { matchStrength, newestFirst, newestFirstBySection } from "./modelRank";
+import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
@@ -134,15 +134,13 @@ function quickSections(
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
-  const { shown, more } = relevantModelSections(all, entry?.top, model);
-  // A harness's own menu keeps its order (relevantModels.ts); the rest lists each line newest first.
-  return {
-    shown: entry?.top ? shown : [...newestFirst(shown, choiceName)],
-    more: [...newestFirst(more, choiceName)],
-  };
+  // The harness's lines in its order, each line's bigger version first (relevantModels.ts).
+  return relevantModelSections(all, entry?.top, model);
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
+/// Rows the picker's order never moves: the agent's Default and models the person can't pick.
+const fixedChoice = (choice: ModelChoice) => !!choice.unavailable || !!choice.defaultChoice || isDefaultChoice(choice);
 
 /// A harness's models, each once: curated top models, else each family's newest (`latest`), then
 /// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
@@ -192,11 +190,11 @@ function sectionsFor(
     ];
   });
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
-  // Each line newest first in its places (modelRank.ts), but a harness's own menu keeps its order.
-  const sections = {
-    latest: entry.top ? curated.latest : [...newestFirst(curated.latest, choiceName)],
-    older: [...newestFirst(curated.older, choiceName)],
-  };
+  // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
+  const { shown: latest, more: older } = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
+    fixed: fixedChoice,
+  });
+  const sections = { latest, older };
   choiceCache.set(entry, { lang, sections });
   return sections;
 }
@@ -212,9 +210,8 @@ function shownSections(
   const runs = sections.older.find((choice) => choice.id === model);
   if (!runs) return sections;
   return {
-    // The running older model joins its line's places, newest first (modelRank.ts), unless the
-    // harness's own menu sets the order.
-    latest: entry?.top ? [...sections.latest, runs] : [...newestFirst([...sections.latest, runs], choiceName)],
+    // The running older model joins its line's places, newest first (modelRank.ts).
+    latest: [...newestFirst([...sections.latest, runs], choiceName, undefined, fixedChoice)],
     older: sections.older.filter((choice) => choice !== runs),
   };
 }
@@ -1406,9 +1403,15 @@ export function ModelPicker(props: ModelPickerProps) {
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
+      // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
+      // default, start_defaults.rs), else the catalog's.
+      const startEffort = cloudServed
+        ? undefined
+        : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
       list.push({
         id: entry.id,
         name: entry.name,
+        ...(startEffort ? { startEffort } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
         ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
