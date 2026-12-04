@@ -110,21 +110,42 @@ struct NewTabPageAtItsFrameTests {
         }
     }
 
-    /// Cmd-T with no prewarmed page: the strip kept its new cell at the key (`TabStripSyncHold`, held for the content)
-    /// and shows it in the turn that shows the page, at the frame. Before, the strip showed the cell at the key and the
-    /// pane showed the page one frame or more later: two commits for one new tab.
+    /// Cmd-T with no prewarmed page: the strip keeps its new cell out until the pane SHOWS the page, in the transaction
+    /// that shows it. The page's view comes in at the frame, but under the pane's paint hold, which still draws the
+    /// tab before it until the page paints (or its limit). This row read the shown tab key and the strip's cells at the
+    /// frame: both change at the view's install, so it passed while the running app drew the new cell over the old tab
+    /// for 58 to 71 frames of a cold Cmd-T. It now judges the hold's real release (`PanePaintHold.afterHold`, run in
+    /// the transaction that ends the hold): no new cell while the hold keeps the tab before it, the cell at its end.
+    /// No check names the new tab by the id that it had at the key: the daemon's reply can give it its final id first.
+    /// The new tab is the tab that the pane shows and did not have before the key.
     @Test func theNewTabsCellAndItsPageShowAtOneFrame() async throws {
         try await Self.withAnEmptyPool("cn-page-at-frame-atomic") { services, _, pane, _ in
             let strip = pane.view.stripView
             try #require(strip.window != nil && !strip.isHiddenOrHasHiddenAncestor, "setup: the pane's strip is not shown")
+            let had = Set(pane.stripModel.tabs.map(\.id.rawValue))
+            let newCells: () -> [String] = { strip.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) } }
             NewTabPage.open(in: pane, seed: nil)
             let made = try #require(pane.stripModel.selectedID, "the open selected no tab")
             try #require(services.agentTabs.isNewTabPage(made.rawValue), "the open did not select its New Tab page")
-            #expect(pane.currentTabKey != made.rawValue, "the cold page showed in the key's own turn")
-            #expect(!strip.presentedTabIDs.contains(made), "the strip showed the new tab's cell at the key, before its page: \(strip.presentedTabIDs)")
+            #expect(pane.currentTabKey.map(had.contains) ?? true, "the cold page showed in the key's own turn")
+            #expect(newCells().isEmpty, "the strip showed the new tab's cell at the key, before its page: \(strip.presentedTabIDs)")
             await Self.frame(services)
-            #expect(pane.currentTabKey == made.rawValue, "the pane does not show the new tab at its frame")
-            #expect(strip.presentedTabIDs.contains(made), "the strip does not show the new tab's cell at its page's frame: \(strip.presentedTabIDs)")
+            let shown = try #require(pane.currentTabKey, "the pane shows no tab at the new tab's frame")
+            #expect(!had.contains(shown) && services.agentTabs.isNewTabPage(shown), "the pane does not show the new tab at its frame: \(shown)")
+            let page = try #require(pane.view.content, "the pane has no content at the new tab's frame")
+            guard let kept = pane.view.paintHold.kept else {
+                // The page drew at once: the cell and the page show now, together.
+                #expect(newCells().count == 1 && page.isOpaqueUpToItsWindow, "no hold, yet the cell \(newCells()) and the page (shown \(page.isOpaqueUpToItsWindow)) do not show together")
+                return
+            }
+            #expect(newCells().isEmpty, "the strip shows the new tab's cell \(newCells()) while the pane still draws the tab before it (the hold keeps \(type(of: kept)))")
+            let atTheEnd = await withCheckedContinuation { (ended: CheckedContinuation<(cells: [String], shown: String?, opaque: Bool)?, Never>) in
+                let waits = pane.view.paintHold.afterHold(of: kept) { ended.resume(returning: (newCells(), pane.currentTabKey, page.isOpaqueUpToItsWindow)) }
+                if !waits { ended.resume(returning: nil) }
+            }
+            let end = try #require(atTheEnd, "the hold ended before the row could wait for its end")
+            #expect(end.opaque, "the hold ended and the new tab's page is still clear")
+            #expect(end.cells.count == 1, "the transaction that shows the page (tab \(end.shown ?? "none")) shows new cells \(end.cells), not the new tab's one cell")
         }
     }
 
