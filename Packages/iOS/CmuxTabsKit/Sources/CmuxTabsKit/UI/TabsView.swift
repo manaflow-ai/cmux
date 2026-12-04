@@ -215,20 +215,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
             }
 
-            if activeTab != nil, !chrome.swiping || showsStrip, !chrome.editing {
-                // Above the toolbar, riding the keyboard while it is up. Part
-                // of the zoom: it stays laid out in every phase and is drawn
-                // through the page's own rect, fading over the first half
-                // (`AccessoryZoom`), so the tabs button no longer removes it
-                // in one frame and shifts the page before the zoom starts.
-                // The path reads the grid's scroll: only while the zoom moves,
-                // so a settled grid's scroll frame does not re-run this screen.
-                let moving = zoomState.phase == .animating || zoomState.phase == .interactive
-                let z = AccessoryZoom.presentation(zoomState, path: moving ? zoomPath() : ZoomRectPath(full: fullRect, card: fullRect))
-                #if DEBUG
-                let _ = AccessoryProbe.note(z, moving: moving,
-                                            bottom: size.height - (keyboard > 0 ? keyboard : size.height - layout.capsule.minY + 8))
-                #endif
+            if activeTab != nil, zoomState.phase == .page, !chrome.swiping || showsStrip, !chrome.editing {
+                // Above the toolbar, riding the keyboard while it is up; only on the settled page,
+                // gone when the zoom starts (#73905).
                 // With live pages beside the active one (`livePageTabs`), each has its own row, laid
                 // out with its page and sliding with it, so the row a landing shows was there (and
                 // measured) before. One row per tab, keyed by its view identity: another tab (a card
@@ -237,24 +226,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     let isActive = tab.id == activeID
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        // Held still while the zoom moves and on the grid: the
-                        // zoom re-runs this screen every frame, and a fresh
-                        // context re-ran the composer's body on each of them.
-                        DormantGate(dormant: zoomState.phase != .page) {
-                            source.accessory(for: tab, context: contentContext(for: tab.id))
-                        }
-                        .equatable()
+                        source.accessory(for: tab, context: contentContext(for: tab.id))
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .padding(.bottom, keyboard > 0 ? keyboard
                              : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
                     .frame(width: size.width, height: size.height)
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
-                    .scaleEffect(z.scale, anchor: .topLeading)
-                    .offset(x: z.origin.x, y: z.origin.y)
-                    .opacity(z.opacity)
-                    .allowsHitTesting(z.interactive && isActive && !(livePagesOn && chrome.swiping))
-                    .accessibilityHidden(!z.accessible || !isActive)
+                    .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
+                    .accessibilityHidden(!isActive)
                 }
             }
 
@@ -770,10 +750,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// Prepares the grid when it is about to appear from the page.
     private func prepareOverview(revealing index: Int, count: Int) {
         source.overviewWillAppear()
-        // The accessory row stays mounted through the zoom (it used to be
-        // removed here, which also ended its text field's editing): the
-        // keyboard goes down with the page, never stays up over the grid.
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount)
