@@ -531,10 +531,16 @@ impl Hub {
         session: &Arc<Session>,
         family: &str,
         early: Option<(&AdoptRequest, &PathBuf)>,
-        shown: Option<&AdoptShown>,
-    ) {
-        let Some((adopt, file)) = early.filter(|_| family == "claude") else { return };
-        self.replay_adopted(session, family, file.clone()).await;
+        (shown, kind): (Option<&AdoptShown>, crate::config::HarnessKind),
+    ) -> bool {
+        // Claude Code itself only (`claude-stdio`): another agent on Claude's store keeps the
+        // replay after its load, which leaves out a history that agent sent.
+        let claude = family == "claude" && kind == crate::config::HarnessKind::ClaudeStdio;
+        let Some((adopt, file)) = early.filter(|_| claude) else { return false };
+        // A transcript that gave no turn shows nothing: nobody is told, and the start replays it.
+        if !self.replay_adopted(session, family, file.clone()).await {
+            return false;
+        }
         // The creating connection learns the session's id here (`_acpmux/adopt_shown`): its
         // `session/new` answers only once the harness runs, and the chat reads from now on.
         if let Some(shown) = shown {
@@ -544,27 +550,37 @@ impl Hub {
                 "agentSessionId": adopt.agent_session_id,
             }));
         }
+        true
     }
 
     /// The adopted chat shows its past once its harness resumed it: Claude Code's resume replays
     /// nothing, and a Codex session/load's history is logged as `.replay` records no client shows,
     /// so both replay their own transcript (OpenCode's store is a database: not replayed). A
-    /// Claude Code chat shown early ([`Hub::show_adopted_early`]) has its past already, and
-    /// [`Hub::replay_adopted`] then writes nothing.
+    /// Claude Code chat shown early ([`Hub::show_adopted_early`], `shown_early`) has its past
+    /// already and is not replayed again: [`Hub::replay_adopted`]'s own check reads messages
+    /// only, and a past of tool calls alone has none.
     pub(super) async fn replay_adopted_own(
         &self,
         session: &Arc<Session>,
         family: &str,
         file: Option<PathBuf>,
+        shown_early: bool,
     ) {
-        if let (true, Some(file)) = (matches!(family, "claude" | "codex"), file) {
+        if let (false, true, Some(file)) = (shown_early, matches!(family, "claude" | "codex"), file)
+        {
             self.replay_adopted(session, family, file).await;
         }
     }
 
     /// Appends the adopted conversation's past turns (`adopt_replay::read`) as this session's
     /// history, unless the session already shows some (a harness that sent history after its load).
-    pub(super) async fn replay_adopted(&self, session: &Arc<Session>, family: &str, file: PathBuf) {
+    /// True when it wrote turns.
+    pub(super) async fn replay_adopted(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: PathBuf,
+    ) -> bool {
         // Stops at the first message; no other record is parsed.
         let mut has_history = false;
         let _ = self.store.scan_kinds(
@@ -576,7 +592,7 @@ impl Hub {
             },
         );
         if has_history {
-            return;
+            return false;
         }
         let fam = family.to_owned();
         // A Claude Code transcript is read from its end, one page (`adopt_replay_page.rs`): it can
@@ -598,9 +614,9 @@ impl Hub {
             }
         })
         .await;
-        let Ok((turns, before, mark)) = read else { return };
+        let Ok((turns, before, mark)) = read else { return false };
         if turns.is_empty() {
-            return;
+            return false;
         }
         // Older turns stay in the transcript: `before` is where the next older page ends.
         if before > 0 && mark.is_some() {
@@ -645,6 +661,7 @@ impl Hub {
                 }
             }
         }
+        true
     }
 }
 

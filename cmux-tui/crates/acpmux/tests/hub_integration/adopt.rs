@@ -750,6 +750,93 @@ async fn adopt_tells_its_connection_the_session_before_the_harness_starts() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A Claude Code chat whose newest page holds tool calls alone (a long run of tools, its prompt
+/// older than the page): the past is written once. The start does not replay a chat that showed
+/// early, and the replay's own check for history reads messages only.
+#[tokio::test]
+async fn adopt_writes_a_claude_past_of_tool_calls_alone_once() {
+    let root = std::path::PathBuf::from("/tmp")
+        .join(format!("acpmux-adopt-claude-tools-alone-{}", uuid::Uuid::now_v7()));
+    let claude = root.join("claude");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let chat = session_id();
+    let line = |kind: &str, content: Value, at: &str| {
+        json!({"type": kind, "isSidechain": false, "cwd": project, "sessionId": chat,
+               "timestamp": at, "message": {"role": kind, "content": content}})
+    };
+    let lines = [
+        line(
+            "assistant",
+            json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "cargo test -q"}}]),
+            "2026-10-02T10:00:03.000Z",
+        ),
+        line(
+            "user",
+            json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+            "2026-10-02T10:00:04.000Z",
+        ),
+    ];
+    let transcript = claude.join(format!("projects/p/{chat}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+        .unwrap();
+    let (hub, mut c) = super::fork_through::claude_setup(&claude, &[]).await;
+
+    let s = c.request(method::SESSION_NEW, adopt("claude", &chat)).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds.iter().filter(|k| **k == "tool_call").count(), 1, "logged once: {kinds:?}");
+    assert_eq!(kinds.iter().filter(|k| **k == "turn_started").count(), 1, "{kinds:?}");
+    assert_eq!(hub.resolve(&id).unwrap().meta().turn_count, 1, "one past turn, counted once");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Claude Code start that fails after the chat's past showed leaves no session behind: the
+/// connection was told the session's id, its `session/new` answers the error, and the session is
+/// removed with the records the early write logged.
+#[tokio::test]
+async fn adopt_of_a_claude_chat_whose_start_fails_after_it_showed_removes_the_session() {
+    let (root, claude, chat) = claude_chat_of_one_turn();
+    let (hub, mut c) = super::fork_through::claude_setup(&claude, &[]).await;
+    // The profile's program does not exist: the spawn fails, after the past was logged.
+    hub.config.write().await.harnesses.get_mut("claude").unwrap().argv =
+        vec!["/acpmux-test/no-such-claude".into()];
+    c.next += 1;
+    let request = c.next;
+    let new = Message::request(request, method::SESSION_NEW, adopt("claude", &chat));
+    c.tx.send(new.to_line()).await.unwrap();
+    let mut shown: Option<String> = None;
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(60), c.rx.recv())
+            .await
+            .expect("timeout waiting for the reply")
+            .expect("connection closed");
+        match Message::parse(&line).unwrap() {
+            Message::Notification { method: m, params } if m == acpmux::hub::AdoptShown::METHOD => {
+                let p = params.unwrap_or(Value::Null);
+                shown = Some(p["sessionId"].as_str().expect("the session's id").to_owned());
+            }
+            Message::Response { id, error, .. } if id == request => {
+                assert!(error.is_some(), "a start that fails answers an error");
+                break;
+            }
+            _ => {}
+        }
+    }
+    let id = shown.expect("the chat showed before its start failed");
+    // The removal runs after the reply (`CreationGuard`): bounded, never a fixed wait.
+    let gone = tokio::time::timeout(Duration::from_secs(20), async {
+        while hub.sessions().iter().any(|s| s.id == id) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(gone.is_ok(), "the session is removed: {:?}", hub.sessions().len());
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A process that holds `lock` the way a running Codex holds its thread writer lock (an
 /// exclusive `flock`), until it is killed; returns once the lock is held. The kernel releases
 /// it when the process ends, as it does for a `codex exec` that finished.

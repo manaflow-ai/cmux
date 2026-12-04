@@ -600,7 +600,8 @@ impl Hub {
         }
         // Claude Code's past shows before its harness starts (`adoption.rs` `show_adopted_early`).
         let early = adopt.as_ref().filter(|_| fork_from.is_none()).zip(adopted_file.as_ref());
-        self.show_adopted_early(&session, &store_family, early, adopt_shown.as_ref()).await;
+        let shown = (adopt_shown.as_ref(), profile.kind);
+        let early = self.show_adopted_early(&session, &store_family, early, shown).await;
         // A fresh Claude Code chat the person started spawns in its start mode (`--permission-mode`,
         // `claude_spawn_start_mode`), so `start_mode_for` below finds it there and sends no
         // `set_mode`, which Claude Code would answer only once booted. The chat's modes are the
@@ -646,7 +647,7 @@ impl Hub {
         if let Some(a) = adopt.as_ref().filter(|_| fork_from.is_none()) {
             self.check_resumed(&session, a, agent).await?;
             // The adopted chat shows its past at once (`adoption.rs` `replay_adopted_own`).
-            self.replay_adopted_own(&session, &store_family, adopted_file.clone()).await;
+            self.replay_adopted_own(&session, &store_family, adopted_file.clone(), early).await;
         }
         // Defaults and explicit values, applied once the harness is up. A bad
         // value fails creation loudly rather than starting a session that
