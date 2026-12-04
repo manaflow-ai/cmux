@@ -16,18 +16,18 @@ nonisolated extension AcpmuxEnvironment {
         (try? await AcpmuxStatusClient.call(socketPath: socketPath, method: Self.autoSessionWakeMethod, deadline: deadline)) != nil
     }
 
-    /// The wake notice for the acpmux this app runs (``resolvedApp(build:mock:)``), off the caller's
-    /// actor.
-    @concurrent public static func relaySystemWake(build: BuildIdentity?) async {
-        await resolvedApp(build: build, mock: false)?.autoSessionWake()
+    /// Move to Cloud of an Auto chat (CloudMove.swift; its session move is refused `transfer.auto`): acpmux decides (`ifAuto`, `auto_session/surface.rs`); nil runs the session move.
+    @concurrent public func moveAutoChatToCloud(session: String, deadline: Duration = .seconds(60)) async -> (machine: String?, refused: String?)? {
+        guard let answer = try? await AcpmuxStatusClient.call(socketPath: socketPath, method: "_acpmux/auto_session/move", params: ["sessionId": session, "to": "cloud", "ifAuto": true], deadline: deadline), answer["autoSession"] is [String: Any] || answer["refused"] is String else { return nil }
+        return ((answer["autoSession"] as? [String: Any])?["machine"] as? String, answer["refused"] as? String)
     }
 
-    /// The wake notice, sent while the caller's own wake work runs, so neither waits for the other.
-    /// The caller's task owns both and this returns when both ended: the Cloud service's wake
-    /// observer (CloudService.swift).
+    /// The wake notice for the acpmux this app runs (``resolvedApp(build:mock:)``), sent while the caller's own wake
+    /// work runs, so neither waits for the other. The caller's task owns both and this returns when both ended: the
+    /// Cloud service's wake observer (CloudService.swift).
     public static func relaySystemWake(build: BuildIdentity?, alongside work: () async -> Void) async {
-        async let told: Void = relaySystemWake(build: build)
+        async let told = resolvedApp(build: build, mock: false)?.autoSessionWake()
         await work()
-        await told
+        _ = await told
     }
 }

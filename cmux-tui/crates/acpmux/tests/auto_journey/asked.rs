@@ -40,9 +40,13 @@ async fn a_chat_the_laptop_is_asked_to_move_mid_turn_goes_on_once_there_and_once
     send(&laptop.hub, &session, "p-first", &build(&first)).await;
     let laptop_shell = shell_runs(&first).await;
 
-    // The laptop is asked to move it to the Cloud. The answer is the row with the chat on its
-    // way, and the laptop gives the chat with no renewal in between: no time passes here.
-    let row = ask_move(&laptop, &id, "cloud").await;
+    // The laptop is asked to move it to the Cloud, as the app's Move to Cloud asks (`ifAuto`).
+    // The answer is the row with the chat on its way, and no refusal; the laptop gives the chat
+    // with no renewal in between: no time passes here.
+    let ask = json!({"sessionId": id, "to": "cloud", "ifAuto": true});
+    let answer = laptop.request("_acpmux/auto_session/move", ask).await.expect("move to cloud");
+    assert_eq!(answer.get("refused"), None, "{answer}");
+    let row = answer["autoSession"].clone();
     assert_eq!(row["moving"], "cloud", "{row}");
     assert_eq!(row["mode"], "cloud", "a chat moved to the Cloud is kept there: {row}");
     world
