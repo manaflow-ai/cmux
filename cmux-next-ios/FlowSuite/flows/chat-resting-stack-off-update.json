@@ -1,0 +1,15 @@
+{
+  "id": "chat-resting-stack-off-update",
+  "title": "A chat transcript's update does not write the last resting stack to UserDefaults: the value is kept in memory, an unchanged set is skipped, and the write happens once, after the update",
+  "source": [
+    "pr:74495"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/RestingStackPersistTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift"
+  ]
+}
