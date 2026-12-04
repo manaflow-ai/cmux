@@ -143,6 +143,14 @@ public final class AgentPaneModel {
     @ObservationIgnored private var handoffSession: String?
     /// Shared web owns each compose's warm request; native only forwards it to Rust.
     @ObservationIgnored public var onCloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
+    /// Called when the person picks or chooses a local folder on a composer with an active Cloud
+    /// reservation so the host can pre-warm that folder's projection cache and spare VM size.
+    @ObservationIgnored public var onCloudFolderChanged: (@MainActor (_ folder: String) -> Void)?
+    /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
+    /// on this pane, if any.
+    public var composerFolder: String? { pickedFolder ?? chosenFolder }
+    /// Whether this pane currently holds an unsent Cloud compose reservation.
+    var hasActiveCloudReservation: Bool { cloudReservationComposeKey != nil && !cloudReservationSent }
     /// The one speculative Cloud lease this pane may own before its first chat. The page may
     /// retry the same compose key, but a second key must release the first one first.
     @ObservationIgnored private var cloudReservationComposeKey: String?
