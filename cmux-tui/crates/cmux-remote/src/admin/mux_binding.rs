@@ -53,8 +53,10 @@ pub async fn verify_mux_binding(
         serde_json::from_value(response.result.ok_or_else(|| {
             AdminError::Protocol("running sidecar omitted its mux binding".into())
         })?)?;
-    if std::fs::canonicalize(&binding.mux_socket)? != std::fs::canonicalize(expected_mux)?
-        || std::fs::canonicalize(&binding.link_socket)? != std::fs::canonicalize(expected_link)?
+    if tokio::fs::canonicalize(&binding.mux_socket).await?
+        != tokio::fs::canonicalize(expected_mux).await?
+        || tokio::fs::canonicalize(&binding.link_socket).await?
+            != tokio::fs::canonicalize(expected_link).await?
     {
         return Err(AdminError::Protocol(
             "running sidecar serves a different mux destination".into(),

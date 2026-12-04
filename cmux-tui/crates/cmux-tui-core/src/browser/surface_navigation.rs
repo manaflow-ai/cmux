@@ -92,7 +92,9 @@ impl BrowserSurface {
         }
         if !self.dead.swap(true, Ordering::AcqRel) {
             self.close_taps();
-            if let Some(session) = self.session.lock().unwrap().take() {
+            if let Some(session) =
+                self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+            {
                 if session.runtime.source() == BrowserSource::Provider {
                     session.runtime.close_surface_detached(&session.target_id, &session.session_id);
                 } else {

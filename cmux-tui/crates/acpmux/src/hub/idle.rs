@@ -109,7 +109,7 @@ impl Drop for AgentRequest {
 impl Hub {
     /// The hub clock's time, as stored in `Session::last_active`.
     pub(super) fn clock_now(&self) -> u64 {
-        self.clock.lock().unwrap().now().as_nanos() as u64
+        self.clock.lock().unwrap_or_else(std::sync::PoisonError::into_inner).now().as_nanos() as u64
     }
 
     /// Something happened in `session`: its idle period starts again.
@@ -390,7 +390,8 @@ impl Hub {
                 if hub.stopping.load(Ordering::SeqCst) {
                     return;
                 }
-                let clock = hub.clock.lock().unwrap().clone();
+                let clock =
+                    hub.clock.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                 // The same task ends stalled turns (`stalled_turn.rs`).
                 let stalled = hub.config.read().await.stalled_turn_end();
                 let stalled = stalled.and_then(|s| hub.next_stalled_deadline(s));
@@ -427,7 +428,7 @@ impl Hub {
 
     /// When the first live child's idle period ends, on the hub clock.
     pub(super) fn next_idle_deadline(&self) -> Option<std::time::Duration> {
-        let idle = (*self.idle_child.lock().unwrap())?;
+        let idle = (*self.idle_child.lock().unwrap_or_else(std::sync::PoisonError::into_inner))?;
         // The live sessions, unsorted: this runs on every wake of the reaper (each turn's start
         // and end, each sign of a model), and sorting every session's record, closed ones
         // included, to take a minimum cost O(N log N) with ~3,000 chats.
@@ -448,7 +449,10 @@ impl Hub {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let Some(idle) = *self.idle_child.lock().unwrap() else { return };
+        let Some(idle) = *self.idle_child.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        else {
+            return;
+        };
         let now = self.clock_now();
         // Each session's own period: shorter for one whose host moves (`host_level.rs`).
         // And under `adaptive-v1`, its own rhythm's (`residency.rs`).

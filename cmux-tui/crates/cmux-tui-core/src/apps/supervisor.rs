@@ -546,7 +546,9 @@ impl Supervisor {
             emit_pause: Mutex::new(None),
         });
         if seeded {
-            let _ = supervisor.persist(&supervisor.inner.lock().unwrap().mirror);
+            let _ = supervisor.persist(
+                &supervisor.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mirror,
+            );
         }
         supervisor.reconcile_sidebar();
         supervisor.start_always_servers();
@@ -563,14 +565,19 @@ impl Supervisor {
 
     /// Makes `client` receive `apps-changed` and `apps-host`.
     pub fn register_client(&self, client: u64, sink: Sink) {
-        self.inner.lock().unwrap().sinks.entry(client).or_insert(sink);
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sinks
+            .entry(client)
+            .or_insert(sink);
     }
 
     /// A control connection closed: its mounts unmount, its follows end, its
     /// runs are cancelled.
     pub fn disconnect(&self, client: u64) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.sinks.remove(&client);
             inner.pages.client_gone(client);
             let mut provider_outs = self.provider_disconnect_locked(&mut inner, client);
@@ -592,7 +599,7 @@ impl Supervisor {
     }
 
     pub fn list(&self) -> Value {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut ids: BTreeSet<&String> = inner.catalog.packages.keys().collect();
         ids.extend(inner.mirror.apps.iter().filter(|(_, r)| r.installed).map(|(id, _)| id));
         let apps: Vec<Value> = ids
@@ -780,7 +787,7 @@ impl Supervisor {
 
     /// `apps-logs`: the ring for `app`; `follow` streams `apps-log` events.
     pub fn logs(&self, client: u64, app: &str, follow: bool) -> Value {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if follow {
             inner.followers.entry(app.to_string()).or_default().insert(client);
         }
@@ -867,7 +874,7 @@ impl Supervisor {
 
     pub(super) fn emit(&self, mut outs: Vec<Out>) {
         let (sinks, kept_changed) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             outs.extend(Self::inventory_demand_locked(&mut inner));
             let kept = Self::kept_servers_locked(&inner);
             let changed = std::mem::replace(&mut inner.kept_servers_told, kept) != kept;
@@ -940,7 +947,7 @@ impl Supervisor {
     /// The storage database, opened on first use. Lock order: `inner`, then
     /// `storage`.
     pub(super) fn storage(&self) -> std::sync::MutexGuard<'_, Option<Storage>> {
-        let mut guard = self.storage.lock().unwrap();
+        let mut guard = self.storage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.is_none() {
             let path = self.config.state_dir.as_ref().map(|d| d.join("apps-storage.sqlite"));
             *guard = Storage::open(path.as_deref()).ok();
@@ -1024,7 +1031,7 @@ impl Supervisor {
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.timers.stop();
-        let inner = self.inner.get_mut().unwrap();
+        let inner = self.inner.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
         for host in inner.hosts.values() {
             if let Some(process) = &host.process {
                 process.shutdown();

@@ -829,7 +829,7 @@ impl Mux {
         let public = self
             .workspace_registry
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .terminal_resource_id(terminal_id)?
             .context("terminal has no public identity")?;
         let destination =

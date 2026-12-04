@@ -4,6 +4,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -448,59 +449,65 @@ pub unsafe extern "C" fn cmux_cu_engine_create(
     host: *const CmuxCuHost,
     error: *mut CmuxCuBuffer,
 ) -> *mut CmuxCuEngine {
-    // SAFETY: header contract.
-    let config_bytes = unsafe { bytes(config_json, config_len) };
-    let config: PolicyConfig = if config_bytes.is_empty() {
-        PolicyConfig::default()
-    } else {
-        match serde_json::from_slice(config_bytes) {
-            Ok(c) => c,
-            Err(e) => {
-                set_error(error, format!("bad config: {e}"));
-                return std::ptr::null_mut();
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: header contract.
+        let config_bytes = unsafe { bytes(config_json, config_len) };
+        let config: PolicyConfig = if config_bytes.is_empty() {
+            PolicyConfig::default()
+        } else {
+            match serde_json::from_slice(config_bytes) {
+                Ok(c) => c,
+                Err(e) => {
+                    set_error(error, format!("bad config: {e}"));
+                    return std::ptr::null_mut();
+                }
             }
-        }
-    };
-    if host.is_null() {
-        set_error(error, "host is required".into());
-        return std::ptr::null_mut();
-    }
-    // SAFETY: non-null, caller-provided; the fields its struct_size covers are copied.
-    let host = Host::new(unsafe { CmuxCuHost::copy_from(host) });
-    let host_arc: Arc<Host> = Arc::new(host);
-    #[cfg(target_os = "macos")]
-    let desktop: Arc<dyn cmux_computer_use::Desktop> =
-        Arc::new(cmux_computer_use::platform::macos::MacDesktop::new(Some(
-            host_arc.clone() as Arc<dyn HostServices>
-        )));
-    #[cfg(not(target_os = "macos"))]
-    let desktop: Arc<dyn cmux_computer_use::Desktop> = match cmux_computer_use::platform::open() {
-        Ok(d) => d,
-        Err(e) => {
-            set_error(error, e);
+        };
+        if host.is_null() {
+            set_error(error, "host is required".into());
             return std::ptr::null_mut();
         }
-    };
-    // SAFETY: header contract.
-    let dir = unsafe { text(state_dir, state_dir_len) };
-    let mut parts = EngineParts::new(desktop);
-    parts.config = config;
-    parts.state_dir = (!dir.is_empty()).then(|| std::path::PathBuf::from(dir));
-    parts.cursor = host_arc.clone();
-    parts.approver = host_arc.clone();
-    parts.preview = host_arc.clone();
-    parts.takeover = host_arc;
-    // SAFETY: header contract.
-    parts.machine_name = unsafe { text(machine_name, machine_name_len) }.to_string();
-    Box::into_raw(Box::new(CmuxCuEngine { engine: Arc::new(Engine::new(parts)) }))
+        // SAFETY: non-null, caller-provided; the fields its struct_size covers are copied.
+        let host = Host::new(unsafe { CmuxCuHost::copy_from(host) });
+        let host_arc: Arc<Host> = Arc::new(host);
+        #[cfg(target_os = "macos")]
+        let desktop: Arc<dyn cmux_computer_use::Desktop> =
+            Arc::new(cmux_computer_use::platform::macos::MacDesktop::new(Some(
+                host_arc.clone() as Arc<dyn HostServices>
+            )));
+        #[cfg(not(target_os = "macos"))]
+        let desktop: Arc<dyn cmux_computer_use::Desktop> = match cmux_computer_use::platform::open()
+        {
+            Ok(d) => d,
+            Err(e) => {
+                set_error(error, e);
+                return std::ptr::null_mut();
+            }
+        };
+        // SAFETY: header contract.
+        let dir = unsafe { text(state_dir, state_dir_len) };
+        let mut parts = EngineParts::new(desktop);
+        parts.config = config;
+        parts.state_dir = (!dir.is_empty()).then(|| std::path::PathBuf::from(dir));
+        parts.cursor = host_arc.clone();
+        parts.approver = host_arc.clone();
+        parts.preview = host_arc.clone();
+        parts.takeover = host_arc;
+        // SAFETY: header contract.
+        parts.machine_name = unsafe { text(machine_name, machine_name_len) }.to_string();
+        Box::into_raw(Box::new(CmuxCuEngine { engine: Arc::new(Engine::new(parts)) }))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_cu_engine_destroy(engine: *mut CmuxCuEngine) {
-    if !engine.is_null() {
-        // SAFETY: from cmux_cu_engine_create.
-        drop(unsafe { Box::from_raw(engine) });
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !engine.is_null() {
+            // SAFETY: from cmux_cu_engine_create.
+            drop(unsafe { Box::from_raw(engine) });
+        }
+    }));
 }
 
 #[unsafe(no_mangle)]
@@ -510,19 +517,22 @@ pub unsafe extern "C" fn cmux_cu_engine_set_config(
     config_len: usize,
     error: *mut CmuxCuBuffer,
 ) -> i32 {
-    // SAFETY: from create.
-    let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
-    // SAFETY: header contract.
-    match serde_json::from_slice::<PolicyConfig>(unsafe { bytes(config_json, config_len) }) {
-        Ok(c) => {
-            engine.engine.set_config(c);
-            0
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create.
+        let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
+        // SAFETY: header contract.
+        match serde_json::from_slice::<PolicyConfig>(unsafe { bytes(config_json, config_len) }) {
+            Ok(c) => {
+                engine.engine.set_config(c);
+                0
+            }
+            Err(e) => {
+                set_error(error, format!("bad config: {e}"));
+                1
+            }
         }
-        Err(e) => {
-            set_error(error, format!("bad config: {e}"));
-            1
-        }
-    }
+    }))
+    .unwrap_or(1)
 }
 
 /// Parses a call request into its context.
@@ -554,24 +564,30 @@ pub unsafe extern "C" fn cmux_cu_engine_call(
     request_json: *const u8,
     request_len: usize,
 ) -> CmuxCuBuffer {
-    // SAFETY: from create.
-    let Some(engine) = (unsafe { engine.as_ref() }) else { return CmuxCuBuffer::empty() };
-    // SAFETY: header contract.
-    let out = match serde_json::from_slice::<Value>(unsafe { bytes(request_json, request_len) })
-        .map_err(|e| e.to_string())
-        .and_then(|v| parse_request(&v))
-    {
-        // A panic must not unwind into Swift (undefined behavior) or abort
-        // cmux Remote: the call fails instead.
-        Ok((ctx, name, args)) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            engine.engine.call(&ctx, &name, &args)
-        }))
-        .unwrap_or_else(|_| {
-            cmux_computer_use::ToolOutput::error("failed", "Computer Use failed on this call")
-        }),
-        Err(e) => cmux_computer_use::ToolOutput::error("invalid_request", e),
-    };
-    CmuxCuBuffer::from_string(out.to_json().to_string())
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create.
+        let Some(engine) = (unsafe { engine.as_ref() }) else { return CmuxCuBuffer::empty() };
+        // SAFETY: header contract.
+        let out = match serde_json::from_slice::<Value>(unsafe { bytes(request_json, request_len) })
+            .map_err(|e| e.to_string())
+            .and_then(|v| parse_request(&v))
+        {
+            // A panic must not unwind into Swift (undefined behavior) or abort
+            // cmux Remote: the call fails instead.
+            Ok((ctx, name, args)) => {
+                catch_unwind(AssertUnwindSafe(|| engine.engine.call(&ctx, &name, &args)))
+                    .unwrap_or_else(|_| {
+                        cmux_computer_use::ToolOutput::error(
+                            "failed",
+                            "Computer Use failed on this call",
+                        )
+                    })
+            }
+            Err(e) => cmux_computer_use::ToolOutput::error("invalid_request", e),
+        };
+        CmuxCuBuffer::from_string(out.to_json().to_string())
+    }))
+    .unwrap_or_else(|_| CmuxCuBuffer::empty())
 }
 
 #[unsafe(no_mangle)]
@@ -580,10 +596,12 @@ pub unsafe extern "C" fn cmux_cu_engine_end_session(
     session: *const u8,
     session_len: usize,
 ) {
-    // SAFETY: from create / header contract.
-    if let Some(engine) = unsafe { engine.as_ref() } {
-        engine.engine.end_session(unsafe { text(session, session_len) });
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        if let Some(engine) = unsafe { engine.as_ref() } {
+            engine.engine.end_session(unsafe { text(session, session_len) });
+        }
+    }));
 }
 
 #[unsafe(no_mangle)]
@@ -594,12 +612,14 @@ pub unsafe extern "C" fn cmux_cu_engine_preview_frame(
     jpeg: *const u8,
     jpeg_len: usize,
 ) {
-    // SAFETY: from create / header contract.
-    if let Some(engine) = unsafe { engine.as_ref() } {
-        let window = unsafe { text(window, window_len) };
-        let jpeg = unsafe { bytes(jpeg, jpeg_len) };
-        engine.engine.preview().frame(window, jpeg);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        if let Some(engine) = unsafe { engine.as_ref() } {
+            let window = unsafe { text(window, window_len) };
+            let jpeg = unsafe { bytes(jpeg, jpeg_len) };
+            engine.engine.preview().frame(window, jpeg);
+        }
+    }));
 }
 
 /// A new frame carrying the source generation requested by the preview host.
@@ -613,12 +633,14 @@ pub unsafe extern "C" fn cmux_cu_engine_preview_frame_for_generation(
     jpeg: *const u8,
     jpeg_len: usize,
 ) {
-    // SAFETY: from create / header contract.
-    if let Some(engine) = unsafe { engine.as_ref() } {
-        let window = unsafe { text(window, window_len) };
-        let jpeg = unsafe { bytes(jpeg, jpeg_len) };
-        engine.engine.preview().frame_for_generation(window, generation, jpeg);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        if let Some(engine) = unsafe { engine.as_ref() } {
+            let window = unsafe { text(window, window_len) };
+            let jpeg = unsafe { bytes(jpeg, jpeg_len) };
+            engine.engine.preview().frame_for_generation(window, generation, jpeg);
+        }
+    }));
 }
 
 #[unsafe(no_mangle)]
@@ -627,10 +649,12 @@ pub unsafe extern "C" fn cmux_cu_engine_preview_closed(
     window: *const u8,
     window_len: usize,
 ) {
-    // SAFETY: from create / header contract.
-    if let Some(engine) = unsafe { engine.as_ref() } {
-        engine.engine.preview().window_closed(unsafe { text(window, window_len) });
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        if let Some(engine) = unsafe { engine.as_ref() } {
+            engine.engine.preview().window_closed(unsafe { text(window, window_len) });
+        }
+    }));
 }
 
 /// A stream closure carrying its source generation.
@@ -641,13 +665,15 @@ pub unsafe extern "C" fn cmux_cu_engine_preview_closed_for_generation(
     window_len: usize,
     generation: u64,
 ) {
-    // SAFETY: from create / header contract.
-    if let Some(engine) = unsafe { engine.as_ref() } {
-        engine
-            .engine
-            .preview()
-            .window_closed_for_generation(unsafe { text(window, window_len) }, generation);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        if let Some(engine) = unsafe { engine.as_ref() } {
+            engine
+                .engine
+                .preview()
+                .window_closed_for_generation(unsafe { text(window, window_len) }, generation);
+        }
+    }));
 }
 
 /// The person's Stop and Resume for one agent session (the cmux menu bar):
@@ -664,29 +690,35 @@ pub unsafe extern "C" fn cmux_cu_engine_session(
     label: *const u8,
     label_len: usize,
 ) -> i32 {
-    // SAFETY: from create / header contract.
-    let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
-    let action = unsafe { text(action, action_len) };
-    let session = unsafe { text(session, session_len) };
-    let label = unsafe { text(label, label_len) };
-    if session.is_empty() {
-        return 1;
-    }
-    let changed = match action {
-        "stop" => engine.engine.stop_session(session, label),
-        "resume" => engine.engine.resume_session(session),
-        _ => return 1,
-    };
-    if changed { 0 } else { 2 }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
+        let action = unsafe { text(action, action_len) };
+        let session = unsafe { text(session, session_len) };
+        let label = unsafe { text(label, label_len) };
+        if session.is_empty() {
+            return 1;
+        }
+        let changed = match action {
+            "stop" => engine.engine.stop_session(session, label),
+            "resume" => engine.engine.resume_session(session),
+            _ => return 1,
+        };
+        if changed { 0 } else { 2 }
+    }))
+    .unwrap_or(1)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_cu_engine_saved_approvals(engine: *mut CmuxCuEngine) -> CmuxCuBuffer {
-    // SAFETY: from create.
-    let Some(engine) = (unsafe { engine.as_ref() }) else { return CmuxCuBuffer::empty() };
-    CmuxCuBuffer::from_string(
-        serde_json::to_string(&engine.engine.sessions().saved()).unwrap_or_default(),
-    )
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create.
+        let Some(engine) = (unsafe { engine.as_ref() }) else { return CmuxCuBuffer::empty() };
+        CmuxCuBuffer::from_string(
+            serde_json::to_string(&engine.engine.sessions().saved()).unwrap_or_default(),
+        )
+    }))
+    .unwrap_or_else(|_| CmuxCuBuffer::empty())
 }
 
 #[unsafe(no_mangle)]
@@ -697,19 +729,22 @@ pub unsafe extern "C" fn cmux_cu_engine_edit_approvals(
     app_id: *const u8,
     app_id_len: usize,
 ) -> i32 {
-    // SAFETY: from create / header contract.
-    let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
-    let action = unsafe { text(action, action_len) };
-    let app = unsafe { text(app_id, app_id_len) }.to_string();
-    let sessions = engine.engine.sessions();
-    match action {
-        "forget" => sessions.update_saved(|s| s.forget(&app)),
-        "always" => sessions.update_saved(|s| s.set_always(&app)),
-        "never" => sessions.update_saved(|s| s.set_never(&app)),
-        "revoke_sessions" => engine.engine.revoke_sessions(),
-        _ => return 1,
-    }
-    0
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create / header contract.
+        let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
+        let action = unsafe { text(action, action_len) };
+        let app = unsafe { text(app_id, app_id_len) }.to_string();
+        let sessions = engine.engine.sessions();
+        match action {
+            "forget" => sessions.update_saved(|s| s.forget(&app)),
+            "always" => sessions.update_saved(|s| s.set_always(&app)),
+            "never" => sessions.update_saved(|s| s.set_never(&app)),
+            "revoke_sessions" => engine.engine.revoke_sessions(),
+            _ => return 1,
+        }
+        0
+    }))
+    .unwrap_or(1)
 }
 
 /// Serves `engine` on the agent socket (`cmux-computer-use-v1`, the same Rust
@@ -727,52 +762,61 @@ pub unsafe extern "C" fn cmux_cu_serve(
     secret_hex_len: usize,
     error: *mut CmuxCuBuffer,
 ) -> *mut CmuxCuServer {
-    // SAFETY: from create.
-    let Some(engine) = (unsafe { engine.as_ref() }) else {
-        set_error(error, "engine is required".into());
-        return std::ptr::null_mut();
-    };
-    // SAFETY: header contract.
-    let path = unsafe { text(socket_path, socket_path_len) };
-    // SAFETY: header contract.
-    let Some(secret) = cmux_computer_use::wire::unhex(unsafe { text(secret_hex, secret_hex_len) })
-    else {
-        set_error(error, "the secret is not hex".into());
-        return std::ptr::null_mut();
-    };
-    if path.is_empty() {
-        set_error(error, "socket_path is required".into());
-        return std::ptr::null_mut();
-    }
-    match cmux_computer_use::server::serve(Arc::clone(&engine.engine), path, &secret) {
-        Ok(server) => Box::into_raw(Box::new(CmuxCuServer { server: Some(server) })),
-        Err(e) => {
-            set_error(error, format!("cannot serve {path}: {e}"));
-            std::ptr::null_mut()
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: from create.
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            set_error(error, "engine is required".into());
+            return std::ptr::null_mut();
+        };
+        // SAFETY: header contract.
+        let path = unsafe { text(socket_path, socket_path_len) };
+        // SAFETY: header contract.
+        let Some(secret) =
+            cmux_computer_use::wire::unhex(unsafe { text(secret_hex, secret_hex_len) })
+        else {
+            set_error(error, "the secret is not hex".into());
+            return std::ptr::null_mut();
+        };
+        if path.is_empty() {
+            set_error(error, "socket_path is required".into());
+            return std::ptr::null_mut();
         }
-    }
+        match cmux_computer_use::server::serve(Arc::clone(&engine.engine), path, &secret) {
+            Ok(server) => Box::into_raw(Box::new(CmuxCuServer { server: Some(server) })),
+            Err(e) => {
+                set_error(error, format!("cannot serve {path}: {e}"));
+                std::ptr::null_mut()
+            }
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Stops serving: no new connections, live ones closed, the socket file
 /// removed. Calls already running finish first. Frees `server`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_cu_serve_stop(server: *mut CmuxCuServer) {
-    if !server.is_null() {
-        // SAFETY: from cmux_cu_serve, freed once.
-        let mut server = unsafe { Box::from_raw(server) };
-        if let Some(server) = server.server.take() {
-            server.stop();
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !server.is_null() {
+            // SAFETY: from cmux_cu_serve, freed once.
+            let mut server = unsafe { Box::from_raw(server) };
+            if let Some(server) = server.server.take() {
+                server.stop();
+            }
         }
-    }
+    }));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_cu_tools_list() -> CmuxCuBuffer {
-    let mut list = tools::mcp_list();
-    if let Some(object) = list.as_object_mut() {
-        object.insert("instructions".to_owned(), json!(tools::INSTRUCTIONS));
-    }
-    CmuxCuBuffer::from_string(list.to_string())
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut list = tools::mcp_list();
+        if let Some(object) = list.as_object_mut() {
+            object.insert("instructions".to_owned(), json!(tools::INSTRUCTIONS));
+        }
+        CmuxCuBuffer::from_string(list.to_string())
+    }))
+    .unwrap_or_else(|_| CmuxCuBuffer::empty())
 }
 
 #[unsafe(no_mangle)]

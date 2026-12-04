@@ -448,14 +448,21 @@ impl Hub {
         // Pick or check the name and insert under one lock, so concurrent
         // creations can never publish the same name twice.
         let session = {
-            let mut sessions = self.sessions.lock().unwrap();
+            let mut sessions =
+                self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // The shutdown reads the sessions after it starts: a session
             // inserted after that is never ended, so none is (shutdown.rs).
             // Nothing is made yet: the CLI sends the create to the next daemon.
             if self.shutting_down() {
                 return Err(super::shutting_down_before_create());
             }
-            if sessions.contains_key(&id) || self.importing.lock().unwrap().contains(&id) {
+            if sessions.contains_key(&id)
+                || self
+                    .importing
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(&id)
+            {
                 return Err(RpcError::invalid_params(format!(
                     "session id {id:?} is already in use"
                 )));
@@ -804,7 +811,11 @@ impl Hub {
     }
 
     pub(super) fn unique_name(&self, agent: &str) -> String {
-        unique_name_among(&self.sessions.lock().unwrap(), &self.evicted.names(), agent)
+        unique_name_among(
+            &self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            &self.evicted.names(),
+            agent,
+        )
     }
 
     /// The session's agent, for a request that came when the session had been stopped `stops`
@@ -1016,7 +1027,7 @@ impl Hub {
             || !self
                 .sessions
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&session.id)
                 .is_some_and(|current| Arc::ptr_eq(current, session))
         {
@@ -1336,7 +1347,8 @@ impl Hub {
         writes.extend(present("configOptions").map(ModeWrite::ConfigOptions));
         self.write_mode_state(session, writes);
         if let Some(models) = present("models") {
-            session.meta.lock().unwrap().models = Some(models);
+            session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).models =
+                Some(models);
         }
     }
 

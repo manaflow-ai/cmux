@@ -375,7 +375,8 @@ impl<T> Drop for SignaledMutexGuard<'_, T> {
         // by this older unlock.
         self.owner.stats.released(self.site, self.acquired_at.elapsed(), self.waited);
         drop(self.value.take());
-        let mut epoch = self.owner.release_epoch.lock().unwrap();
+        let mut epoch =
+            self.owner.release_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *epoch = epoch.wrapping_add(1);
         self.owner.released.notify_all();
     }

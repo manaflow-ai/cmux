@@ -77,14 +77,17 @@ mod unix {
                 return;
             }
             // Resolve every pending request with "no reply".
-            self.pending.lock().expect("control pending lock").clear();
+            self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
             // Both the writer and a paused reader wait on this state. Keep a
             // broadcast wakeup so either task can observe closure without
             // consuming the other's permit.
             self.closed_notify.notify_waiters();
             if !self.deliberate.load(Ordering::SeqCst)
-                && let Some(handler) =
-                    self.close_handler.lock().expect("control close lock").as_ref()
+                && let Some(handler) = self
+                    .close_handler
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
             {
                 handler();
             }
@@ -274,13 +277,20 @@ mod unix {
                 }
                 let id = parsed.get("id").and_then(Value::as_u64);
                 let waiting = id.and_then(|id| {
-                    shared.pending.lock().expect("control pending lock").remove(&id)
+                    shared
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&id)
                 });
                 if let Some(sender) = waiting {
                     let _ = sender.send(parsed);
                 } else if parsed.get("event").and_then(Value::as_str).is_some()
-                    && let Some(handler) =
-                        shared.event_handler.lock().expect("control event lock").as_ref()
+                    && let Some(handler) = shared
+                        .event_handler
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .as_ref()
                 {
                     handler(&parsed);
                 }
@@ -330,7 +340,11 @@ mod unix {
                 let id = self.next_id.fetch_add(1, Ordering::SeqCst);
                 let (sender, receiver) = oneshot::channel();
                 {
-                    let mut pending = self.shared.pending.lock().expect("control pending lock");
+                    let mut pending = self
+                        .shared
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if pending.len() >= MAX_PENDING_REQUESTS {
                         return None;
                     }
@@ -339,19 +353,31 @@ mod unix {
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(self.timeout_ms);
                 let (written, write_result) = oneshot::channel();
                 if !self.enqueue_line(id, &cmd, params, Some(written)) {
-                    self.shared.pending.lock().expect("control pending lock").remove(&id);
+                    self.shared
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&id);
                     return None;
                 }
                 let write_ok =
                     matches!(tokio::time::timeout_at(deadline, write_result).await, Ok(Ok(true)));
                 if !write_ok {
-                    self.shared.pending.lock().expect("control pending lock").remove(&id);
+                    self.shared
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&id);
                     return None;
                 }
                 if let Ok(Ok(value)) = tokio::time::timeout_at(deadline, receiver).await {
                     Some(value)
                 } else {
-                    self.shared.pending.lock().expect("control pending lock").remove(&id);
+                    self.shared
+                        .pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&id);
                     None
                 }
             })
@@ -366,11 +392,13 @@ mod unix {
         }
 
         fn on_event(&self, handler: EventHandler) {
-            *self.shared.event_handler.lock().expect("control event lock") = Some(handler);
+            *self.shared.event_handler.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(handler);
         }
 
         fn on_close(&self, handler: CloseHandler) {
-            *self.shared.close_handler.lock().expect("control close lock") = Some(handler);
+            *self.shared.close_handler.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(handler);
         }
 
         fn pause(&self) {

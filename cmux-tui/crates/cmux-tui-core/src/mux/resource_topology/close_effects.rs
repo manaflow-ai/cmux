@@ -41,8 +41,14 @@ impl Mux {
         operation_name: &str,
         fingerprint: &Value,
     ) -> anyhow::Result<ResourcePatchCommit> {
-        let _creation_handoff = self.resource_creation_handoff.write().unwrap();
-        let _creation_fence = self.resource_creation_execution.lock().unwrap();
+        let _creation_handoff = self
+            .resource_creation_handoff
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_fence = self
+            .resource_creation_execution
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let workspace =
             self.surface_workspace(surface).context("content close target has no workspace")?;
         let committed = self.commit_resource_close_with(
@@ -83,8 +89,14 @@ impl Mux {
         fingerprint: &Value,
         guard: TerminalCloseGuard,
     ) -> anyhow::Result<ResourcePatchCommit> {
-        let _creation_handoff = self.resource_creation_handoff.write().unwrap();
-        let _creation_fence = self.resource_creation_execution.lock().unwrap();
+        let _creation_handoff = self
+            .resource_creation_handoff
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_fence = self
+            .resource_creation_execution
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let terminal_id = terminal_id.clone();
         let committed = self.commit_resource_close_with(
             ResourceOperation::TerminalClose,
@@ -133,10 +145,17 @@ impl Mux {
         mutation: &WorkspaceMutation,
         guard: TerminalCloseGuard,
     ) -> anyhow::Result<Option<TerminalCloseResult>> {
-        let _creation_handoff = self.resource_creation_handoff.write().unwrap();
-        let _creation_fence = self.resource_creation_execution.lock().unwrap();
+        let _creation_handoff = self
+            .resource_creation_handoff
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_fence = self
+            .resource_creation_execution
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let notifications = self.tree_decorations();
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(terminal) =
             registry.replay_terminal_close(mutation, terminal_id, expected_incarnation)?
         {
@@ -532,9 +551,12 @@ impl Mux {
         resolve_slots: impl FnOnce(&State, &WorkspaceRegistry) -> anyhow::Result<EffectSlots>,
     ) -> anyhow::Result<CommittedResourceClose> {
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
-        let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
+        let workspace_lifecycle = lifecycle
+            .as_ref()
+            .map(|lifecycle| lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         let notifications = self.tree_decorations();
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.lock_state_pinned(&registry).unwrap();
         let slots = resolve_slots(&state, &registry)?;
         if let Some(workspace) = workspace {

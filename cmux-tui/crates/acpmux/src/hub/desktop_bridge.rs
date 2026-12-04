@@ -253,7 +253,8 @@ impl Hub {
         seen: &mut Option<SystemTime>,
     ) -> bool {
         // No folder: the app has no session (or is not installed).
-        let Ok(modified) = std::fs::metadata(app.folder(homes)).and_then(|m| m.modified()) else {
+        let Ok(modified) = tokio::fs::metadata(app.folder(homes)).await.and_then(|m| m.modified())
+        else {
             *seen = None;
             return false;
         };

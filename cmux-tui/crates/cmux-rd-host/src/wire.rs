@@ -16,14 +16,34 @@ pub use cmux_rd_proto::control::Control;
 #[derive(Default)]
 pub struct FrameReader {
     buf: Vec<u8>,
+    pos: usize,
 }
 
+const COMPACT_THRESHOLD: usize = 65536;
+
 impl FrameReader {
+    fn unread(&self) -> &[u8] {
+        self.buf.get(self.pos..).unwrap_or_default()
+    }
+
+    fn compact(&mut self) {
+        if self.pos >= self.buf.len() {
+            self.buf.clear();
+            self.pos = 0;
+        } else if self.pos > 0 {
+            self.buf.drain(..self.pos);
+            self.pos = 0;
+        }
+    }
+
     /// Reads what is available; returns Err on EOF or a hard error.
     pub fn fill<S: Read>(&mut self, s: &mut S) -> io::Result<()> {
+        if self.pos > 0 && (self.pos >= self.buf.len() || self.buf.len() > MAX_FRAME + 5) {
+            self.compact();
+        }
         let mut chunk = [0u8; 65536];
         // Bounded: process what is buffered before reading more from a fast sender.
-        while self.buf.len() <= MAX_FRAME + 5 {
+        while self.unread().len() <= MAX_FRAME + 5 {
             match s.read(&mut chunk) {
                 Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed")),
                 Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
@@ -39,33 +59,44 @@ impl FrameReader {
     /// every valid stream is a control frame (type 1). An HTTP request (for example a
     /// cross-protocol POST from a browser page) starts with an ASCII method instead.
     pub fn foreign_prefix(&self) -> bool {
-        self.buf.first().is_some_and(|&b| b != FRAME_CONTROL)
+        self.unread().first().is_some_and(|&b| b != FRAME_CONTROL)
     }
 
     pub fn next(&mut self) -> io::Result<Option<(u8, Vec<u8>)>> {
-        if self.buf.len() < 5 {
+        let unread = self.unread();
+        if unread.len() < 5 {
             return Ok(None);
         }
-        let len = u32::from_le_bytes([self.buf[1], self.buf[2], self.buf[3], self.buf[4]]) as usize;
+        let len = usize::try_from(u32::from_le_bytes([unread[1], unread[2], unread[3], unread[4]]))
+            .unwrap_or(usize::MAX);
         if len > MAX_FRAME {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
         }
-        if self.buf.len() < 5 + len {
+        let frame_len = 5 + len;
+        if unread.len() < frame_len {
             return Ok(None);
         }
-        let ty = self.buf[0];
-        let payload = self.buf[5..5 + len].to_vec();
-        self.buf.drain(..5 + len);
+        let ty = unread[0];
+        let payload = unread[5..frame_len].to_vec();
+        self.pos += frame_len;
+        if self.pos >= self.buf.len()
+            || (self.pos >= COMPACT_THRESHOLD && self.pos >= self.buf.len() / 2)
+        {
+            self.compact();
+        }
         Ok(Some((ty, payload)))
     }
 }
 
 pub fn write_frame<S: Write + AsRawFd>(s: &mut S, ty: u8, payload: &[u8]) -> io::Result<()> {
-    let mut out = Vec::with_capacity(5 + payload.len());
-    out.push(ty);
-    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    out.extend_from_slice(payload);
-    write_all_nb(s, &out)
+    if payload.len() > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "frame too large"));
+    }
+    let len = u32::try_from(payload.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "frame too large"))?;
+    let len_bytes = len.to_le_bytes();
+    let header = [ty, len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]];
+    write_pair_nb(s, &header, payload)
 }
 
 pub fn write_control<S: Write + AsRawFd>(s: &mut S, c: &Control) -> io::Result<()> {
@@ -73,19 +104,36 @@ pub fn write_control<S: Write + AsRawFd>(s: &mut S, c: &Control) -> io::Result<(
     write_frame(s, FRAME_CONTROL, &json)
 }
 
-/// Writes all bytes to a non-blocking stream, waiting for writability when the kernel
-/// buffer is full (flow control keeps this rare: at most one frame is in flight).
-fn write_all_nb<S: Write + AsRawFd>(s: &mut S, mut bytes: &[u8]) -> io::Result<()> {
+/// Writes `head` then `body` to a non-blocking stream without copying the payload into a
+/// temporary buffer, waiting for writability when the kernel buffer is full (flow control keeps
+/// this rare: at most one frame is in flight).
+fn write_pair_nb<S: Write + AsRawFd>(
+    s: &mut S,
+    mut head: &[u8],
+    mut body: &[u8],
+) -> io::Result<()> {
     // One deadline for the whole write: a viewer that drains slowly cannot hold the loop.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while !bytes.is_empty() {
+    while !head.is_empty() || !body.is_empty() {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "send stalled for 1 s"));
         }
-        match s.write(bytes) {
+        let written = if head.is_empty() {
+            s.write(body)
+        } else if body.is_empty() {
+            s.write(head)
+        } else {
+            s.write_vectored(&[io::IoSlice::new(head), io::IoSlice::new(body)])
+        };
+        match written {
             Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "closed")),
-            Ok(n) => bytes = &bytes[n..],
+            Ok(n) => {
+                let from_head = n.min(head.len());
+                head = &head[from_head..];
+                let from_body = (n - from_head).min(body.len());
+                body = &body[from_body..];
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 let mut pfd = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
                 // SAFETY: one valid pollfd; bounded wait.

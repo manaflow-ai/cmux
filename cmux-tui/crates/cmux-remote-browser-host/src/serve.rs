@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io::{BufRead, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -229,9 +230,14 @@ fn dispatch(f: impl FnOnce(&mut Host) + 'static) {
 }
 
 unsafe extern "C" fn on_work(ctx: *mut c_void) {
-    // SAFETY: `dispatch` leaked this box for exactly this call.
-    let work = unsafe { Box::from_raw(ctx.cast::<Work>()) };
-    dispatch(*work);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `dispatch` leaked this box for exactly this call.
+        let work = unsafe { Box::from_raw(ctx.cast::<Work>()) };
+        dispatch(*work);
+    }));
 }
 
 /// One stdout line for the supervisor (a short line to a reader that always
@@ -619,13 +625,18 @@ impl Host {
 }
 
 unsafe extern "C" fn on_net(ctx: *mut c_void) {
-    // SAFETY: `post_net` leaked this box for exactly this call.
-    let event = unsafe { Box::from_raw(ctx.cast::<(u32, u64, Net)>()) };
-    dispatch(move |h| {
-        let (key, conn, event) = *event;
-        h.net(key, conn, event);
-        h.arm();
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `post_net` leaked this box for exactly this call.
+        let event = unsafe { Box::from_raw(ctx.cast::<(u32, u64, Net)>()) };
+        dispatch(move |h| {
+            let (key, conn, event) = *event;
+            h.net(key, conn, event);
+            h.arm();
+        });
+    }));
 }
 
 fn post_net(key: u32, conn: u64, event: Net) {
@@ -635,9 +646,14 @@ fn post_net(key: u32, conn: u64, event: Net) {
 }
 
 unsafe extern "C" fn on_command(ctx: *mut c_void) {
-    // SAFETY: `post_command` leaked this box for exactly this call.
-    let command = unsafe { Box::from_raw(ctx.cast::<Command>()) };
-    dispatch(move |h| h.command(*command));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `post_command` leaked this box for exactly this call.
+        let command = unsafe { Box::from_raw(ctx.cast::<Command>()) };
+        dispatch(move |h| h.command(*command));
+    }));
 }
 
 fn post_command(command: Command) {
@@ -665,21 +681,25 @@ fn parse_command(line: &str) -> Option<Command> {
 }
 
 unsafe extern "C" fn on_timer(_: *mut c_void) {
-    dispatch(|h| {
-        h.timer = None;
-        let now = h.now();
-        for slot in h.slots.values_mut() {
-            if slot.deadline().is_some_and(|d| d <= now) {
-                slot.tick();
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(|h| {
+            h.timer = None;
+            let now = h.now();
+            for slot in h.slots.values_mut() {
+                if slot.deadline().is_some_and(|d| d <= now) {
+                    slot.tick();
+                }
             }
-        }
-        h.arm();
-    });
+            h.arm();
+        });
+    }));
 }
 
 unsafe extern "C" fn on_quit(_: *mut c_void) {
-    // SAFETY: UI thread (posted through `rb_shim_post`).
-    unsafe { rb_shim_quit() }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: UI thread (posted through `rb_shim_post`).
+        unsafe { rb_shim_quit() }
+    }));
 }
 
 fn quit_soon() {
@@ -688,36 +708,38 @@ fn quit_soon() {
 }
 
 unsafe extern "C" fn on_ready(_: *mut c_void) {
-    let Some(opts) = HOST.lock().ok().and_then(|g| g.as_ref().map(|h| h.opts.clone())) else {
-        return;
-    };
-    if opts.lifeline || opts.shared {
-        let shared = opts.shared;
-        // The lifeline; on a shared host it also carries the supervisor's lines.
-        std::thread::spawn(move || {
-            let stdin = std::io::stdin().lock();
-            if shared {
-                for line in stdin.lines() {
-                    let Ok(line) = line else { break };
-                    if let Some(command) = parse_command(&line) {
-                        post_command(command);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(opts) = HOST.lock().ok().and_then(|g| g.as_ref().map(|h| h.opts.clone())) else {
+            return;
+        };
+        if opts.lifeline || opts.shared {
+            let shared = opts.shared;
+            // The lifeline; on a shared host it also carries the supervisor's lines.
+            std::thread::spawn(move || {
+                let stdin = std::io::stdin().lock();
+                if shared {
+                    for line in stdin.lines() {
+                        let Ok(line) = line else { break };
+                        if let Some(command) = parse_command(&line) {
+                            post_command(command);
+                        }
                     }
+                } else {
+                    crate::launch::watch_lifeline(stdin, || {});
                 }
-            } else {
-                crate::launch::watch_lifeline(stdin, || {});
-            }
-            eprintln!("serve: lifeline closed, quitting");
-            quit_soon();
+                eprintln!("serve: lifeline closed, quitting");
+                quit_soon();
+            });
+        }
+        if opts.shared {
+            // It listens once the supervisor's first lines are in (`serve`).
+            return;
+        }
+        dispatch(|h| {
+            h.listening = true;
+            start_listening(&h.opts);
         });
-    }
-    if opts.shared {
-        // It listens once the supervisor's first lines are in (`serve`).
-        return;
-    }
-    dispatch(|h| {
-        h.listening = true;
-        start_listening(&h.opts);
-    });
+    }));
 }
 
 fn start_listening(opts: &Options) {
@@ -730,28 +752,32 @@ fn start_listening(opts: &Options) {
 }
 
 unsafe extern "C" fn on_tab_created(_: *mut c_void, request: c_int, browser: c_int) {
-    dispatch(move |h| {
-        let key = u32::try_from(request).unwrap_or(0);
-        let Some(slot) = h.slots.get_mut(&key) else {
-            // Its tab closed before the browser came: close the browser now.
-            if let Some(id) = h.closing_requests.remove(&key) {
-                h.closing.insert(browser, id);
-            }
-            // SAFETY: plain value; UI thread.
-            unsafe { rb_shim_close_tab(browser) };
-            return;
-        };
-        slot.tab.tab_created(browser, &mut slot.shim());
-        slot.refresh();
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(move |h| {
+            let key = u32::try_from(request).unwrap_or(0);
+            let Some(slot) = h.slots.get_mut(&key) else {
+                // Its tab closed before the browser came: close the browser now.
+                if let Some(id) = h.closing_requests.remove(&key) {
+                    h.closing.insert(browser, id);
+                }
+                // SAFETY: plain value; UI thread.
+                unsafe { rb_shim_close_tab(browser) };
+                return;
+            };
+            slot.tab.tab_created(browser, &mut slot.shim());
+            slot.refresh();
+        });
+    }));
 }
 
 unsafe extern "C" fn on_tab_closed(_: *mut c_void, browser: c_int) {
-    dispatch(move |h| {
-        if let Some(id) = h.closing.remove(&browser) {
-            emit(json!({"tab": id, "closed": true}));
-        }
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(move |h| {
+            if let Some(id) = h.closing.remove(&browser) {
+                emit(json!({"tab": id, "closed": true}));
+            }
+        });
+    }));
 }
 
 /// A page fact for the viewer (`rb.page`). Title and URL changes come once
@@ -771,13 +797,17 @@ fn page_changed(browser: c_int, change: PageChange) {
 }
 
 unsafe extern "C" fn on_title(_: *mut c_void, browser: c_int, title: *const c_char) {
-    page_changed(browser, PageChange::Title(text(title).unwrap_or_default()));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        page_changed(browser, PageChange::Title(text(title).unwrap_or_default()));
+    }));
 }
 
 unsafe extern "C" fn on_url(_: *mut c_void, browser: c_int, url: *const c_char) {
-    let url = text(url).unwrap_or_default();
-    eprintln!("serve: page {url}");
-    page_changed(browser, PageChange::Url(url));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let url = text(url).unwrap_or_default();
+        eprintln!("serve: page {url}");
+        page_changed(browser, PageChange::Url(url));
+    }));
 }
 
 unsafe extern "C" fn on_loading_state(
@@ -787,22 +817,26 @@ unsafe extern "C" fn on_loading_state(
     can_go_back: c_int,
     can_go_forward: c_int,
 ) {
-    page_changed(
-        browser,
-        PageChange::Loading {
-            loading: loading != 0,
-            can_go_back: can_go_back != 0,
-            can_go_forward: can_go_forward != 0,
-        },
-    );
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        page_changed(
+            browser,
+            PageChange::Loading {
+                loading: loading != 0,
+                can_go_back: can_go_back != 0,
+                can_go_forward: can_go_forward != 0,
+            },
+        );
+    }));
 }
 
 unsafe extern "C" fn on_cursor(_: *mut c_void, browser: c_int, cef_type: c_int) {
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let out = slot.tab.cursor_changed(cef_type);
-        slot.send_rb(out.into_iter().collect());
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let out = slot.tab.cursor_changed(cef_type);
+            slot.send_rb(out.into_iter().collect());
+        });
+    }));
 }
 
 /// A key the page did not handle: the viewer runs its own action for it
@@ -813,11 +847,13 @@ unsafe extern "C" fn on_key_unhandled(
     _code: *const c_char,
     _modifiers: c_int,
 ) {
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let out = slot.tab.key_unhandled();
-        slot.send_rb(out.into_iter().collect());
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let out = slot.tab.key_unhandled();
+            slot.send_rb(out.into_iter().collect());
+        });
+    }));
 }
 
 /// The page asked for a new tab or window (the shim cancelled the native
@@ -829,26 +865,31 @@ unsafe extern "C" fn on_open_tab(
     disposition: c_int,
     user_gesture: c_int,
 ) {
-    let url = text(url).unwrap_or_default();
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let out = slot.tab.popup_requested(&url, disposition, user_gesture != 0);
-        if out.is_none() {
-            eprintln!("serve: page open with disposition {disposition} opens no tab");
-        }
-        slot.send_rb(out.into_iter().collect());
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let url = text(url).unwrap_or_default();
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let out = slot.tab.popup_requested(&url, disposition, user_gesture != 0);
+            if out.is_none() {
+                eprintln!("serve: page open with disposition {disposition} opens no tab");
+            }
+            slot.send_rb(out.into_iter().collect());
+        });
+    }));
 }
 
 /// May this `file:` URL load (the shim's check before every file navigation or
 /// subresource; any thread)?
 unsafe extern "C" fn on_file_load(_: *mut c_void, url: *const c_char) -> c_int {
-    let url = text(url).unwrap_or_default();
-    let allowed = crate::file_policy::check(&url);
-    if !allowed {
-        eprintln!("serve: refused a file load outside the policy");
-    }
-    c_int::from(allowed)
+    catch_unwind(AssertUnwindSafe(|| {
+        let url = text(url).unwrap_or_default();
+        let allowed = crate::file_policy::check(&url);
+        if !allowed {
+            eprintln!("serve: refused a file load outside the policy");
+        }
+        c_int::from(allowed)
+    }))
+    .unwrap_or(0)
 }
 
 /// The focused field changed: the viewer raises its keyboard and keeps the
@@ -861,26 +902,28 @@ unsafe extern "C" fn on_text_input(
     rect_count: c_int,
     caret: *const c_int,
 ) {
-    let count = usize::try_from(rect_count).unwrap_or(0).min(64);
-    let rects: Vec<[i32; 4]> = if rects.is_null() || count == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: the shim passes `rect_count` rects of four ints, valid for the call.
-        unsafe { std::slice::from_raw_parts(rects, count * 4) }
-            .chunks_exact(4)
-            .map(|r| [r[0], r[1], r[2], r[3]])
-            .collect()
-    };
-    let caret = (!caret.is_null()).then(|| {
-        // SAFETY: a non-NULL caret is four ints, valid for the call.
-        let c = unsafe { std::slice::from_raw_parts(caret, 4) };
-        [c[0], c[1], c[2], c[3]]
-    });
-    let body = crate::file_policy::text_input(input_type, &rects, caret);
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        slot.send_rd(&RdControl::Service { service: SERVICE_REMOTE_BROWSER.into(), body });
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let count = usize::try_from(rect_count).unwrap_or(0).min(64);
+        let rects: Vec<[i32; 4]> = if rects.is_null() || count == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: the shim passes `rect_count` rects of four ints, valid for the call.
+            unsafe { std::slice::from_raw_parts(rects, count * 4) }
+                .chunks_exact(4)
+                .map(|r| [r[0], r[1], r[2], r[3]])
+                .collect()
+        };
+        let caret = (!caret.is_null()).then(|| {
+            // SAFETY: a non-NULL caret is four ints, valid for the call.
+            let c = unsafe { std::slice::from_raw_parts(caret, 4) };
+            [c[0], c[1], c[2], c[3]]
+        });
+        let body = crate::file_policy::text_input(input_type, &rects, caret);
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            slot.send_rd(&RdControl::Service { service: SERVICE_REMOTE_BROWSER.into(), body });
+        });
+    }));
 }
 
 /// A C string of a shim callback (valid for the call), or `None` for NULL.
@@ -899,23 +942,25 @@ unsafe extern "C" fn on_context_menu(
     y: c_int,
     items: *const c_char,
 ) {
-    let menu = shim_ui::context_menu(x, y, &text(items).unwrap_or_default());
-    dispatch(move |h| {
-        let slot = h.slot_of_browser(browser);
-        match (menu, slot) {
-            (Ok(menu), Some(slot)) => {
-                let out = slot.tab.menu_opened(token, menu, &mut slot.shim());
-                slot.send_rb(out);
-            }
-            (menu, _) => {
-                if let Err(e) = menu {
-                    eprintln!("serve: context menu JSON: {e}");
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let menu = shim_ui::context_menu(x, y, &text(items).unwrap_or_default());
+        dispatch(move |h| {
+            let slot = h.slot_of_browser(browser);
+            match (menu, slot) {
+                (Ok(menu), Some(slot)) => {
+                    let out = slot.tab.menu_opened(token, menu, &mut slot.shim());
+                    slot.send_rb(out);
                 }
-                // SAFETY: plain values; UI thread. Cancels so Chromium does not wait.
-                unsafe { rb_shim_context_menu_result(token, -1) };
+                (menu, _) => {
+                    if let Err(e) = menu {
+                        eprintln!("serve: context menu JSON: {e}");
+                    }
+                    // SAFETY: plain values; UI thread. Cancels so Chromium does not wait.
+                    unsafe { rb_shim_context_menu_result(token, -1) };
+                }
             }
-        }
-    });
+        });
+    }));
 }
 
 /// A `<select>` popup, or (NULL items) the page closed the popup itself.
@@ -932,31 +977,33 @@ unsafe extern "C" fn on_popup_menu(
     selected: c_int,
     multiple: c_int,
 ) {
-    let Some(items) = text(items) else {
-        dispatch(move |h| {
-            let Some(slot) = h.slot_of_browser(browser) else { return };
-            let out = slot.tab.menu_closed_by_page(token);
-            slot.send_rb(out);
-        });
-        return;
-    };
-    let menu = shim_ui::select_menu(x, y, width, height, &items, selected, multiple != 0);
-    dispatch(move |h| {
-        let slot = h.slot_of_browser(browser);
-        match (menu, slot) {
-            (Ok(menu), Some(slot)) => {
-                let out = slot.tab.menu_opened(token, menu, &mut slot.shim());
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(items) = text(items) else {
+            dispatch(move |h| {
+                let Some(slot) = h.slot_of_browser(browser) else { return };
+                let out = slot.tab.menu_closed_by_page(token);
                 slot.send_rb(out);
-            }
-            (menu, _) => {
-                if let Err(e) = menu {
-                    eprintln!("serve: popup menu JSON: {e}");
+            });
+            return;
+        };
+        let menu = shim_ui::select_menu(x, y, width, height, &items, selected, multiple != 0);
+        dispatch(move |h| {
+            let slot = h.slot_of_browser(browser);
+            match (menu, slot) {
+                (Ok(menu), Some(slot)) => {
+                    let out = slot.tab.menu_opened(token, menu, &mut slot.shim());
+                    slot.send_rb(out);
                 }
-                // SAFETY: a null array with a negative count cancels; UI thread.
-                unsafe { rb_shim_popup_menu_result(token, std::ptr::null(), -1) };
+                (menu, _) => {
+                    if let Err(e) = menu {
+                        eprintln!("serve: popup menu JSON: {e}");
+                    }
+                    // SAFETY: a null array with a negative count cancels; UI thread.
+                    unsafe { rb_shim_popup_menu_result(token, std::ptr::null(), -1) };
+                }
             }
-        }
-    });
+        });
+    }));
 }
 
 /// A JS dialog: shown on the viewer with an rb token (an unknown kind is
@@ -972,45 +1019,51 @@ unsafe extern "C" fn on_dialog(
     default_text: *const c_char,
     is_reload: c_int,
 ) {
-    let dialog = shim_ui::dialog(
-        &text(kind).unwrap_or_default(),
-        &text(origin).unwrap_or_default(),
-        &text(message).unwrap_or_default(),
-        text(default_text).as_deref(),
-        is_reload != 0,
-    );
-    dispatch(move |h| {
-        let slot = h.slot_of_browser(browser);
-        match (dialog, slot) {
-            (Some(dialog), Some(slot)) => {
-                let out = slot.tab.dialog_opened(token, dialog, &mut slot.shim());
-                slot.send_rb(out);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let dialog = shim_ui::dialog(
+            &text(kind).unwrap_or_default(),
+            &text(origin).unwrap_or_default(),
+            &text(message).unwrap_or_default(),
+            text(default_text).as_deref(),
+            is_reload != 0,
+        );
+        dispatch(move |h| {
+            let slot = h.slot_of_browser(browser);
+            match (dialog, slot) {
+                (Some(dialog), Some(slot)) => {
+                    let out = slot.tab.dialog_opened(token, dialog, &mut slot.shim());
+                    slot.send_rb(out);
+                }
+                _ => {
+                    // SAFETY: plain values; UI thread.
+                    unsafe { rb_shim_dialog_result(token, 0, std::ptr::null()) };
+                }
             }
-            _ => {
-                // SAFETY: plain values; UI thread.
-                unsafe { rb_shim_dialog_result(token, 0, std::ptr::null()) };
-            }
-        }
-    });
+        });
+    }));
 }
 
 unsafe extern "C" fn on_dialog_reset(_: *mut c_void, browser: c_int) {
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let out = slot.tab.dialog_reset();
-        slot.send_rb(out);
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let out = slot.tab.dialog_reset();
+            slot.send_rb(out);
+        });
+    }));
 }
 
 /// Chromium dropped one dialog without an answer (its frame went away, or
 /// the tab closed): the viewers close it (`rb.dialog.cancel`).
 unsafe extern "C" fn on_dialog_dropped(_: *mut c_void, browser: c_int, token: i64) {
-    eprintln!("serve: dialog {token} dropped by the page");
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let out = slot.tab.dialog_dropped(token);
-        slot.send_rb(out);
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        eprintln!("serve: dialog {token} dropped by the page");
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let out = slot.tab.dialog_dropped(token);
+            slot.send_rb(out);
+        });
+    }));
 }
 
 /// A find result of the running search (`rb.find.result` when it moved).
@@ -1021,42 +1074,49 @@ unsafe extern "C" fn on_find_result(
     active: c_int,
     _final_update: c_int,
 ) {
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let out = slot.tab.find_result(count, active);
-        slot.send_rb(out.into_iter().collect());
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let out = slot.tab.find_result(count, active);
+            slot.send_rb(out.into_iter().collect());
+        });
+    }));
 }
 
 unsafe extern "C" fn on_frame(_: *mut c_void, browser: c_int, f: *const RbFrame) {
-    // SAFETY: valid for the call.
-    let f = unsafe { &*f };
-    let lease = Lease {
-        lease: f.lease,
-        surface: f.io_surface,
-        width: u32::try_from(f.coded_width).unwrap_or(0),
-        height: u32::try_from(f.coded_height).unwrap_or(0),
-    };
-    if f.io_surface.is_null() {
-        return; // CPU frames are the Linux host's (dropping releases).
-    }
-    let damage = frame_damage(f, lease.width, lease.height);
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        if !slot.first_frame_seen {
-            slot.first_frame_seen = true;
-            let replies = slot.tab.first_frame(&mut slot.shim());
-            slot.send_rb(replies);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if f.is_null() {
+            return;
         }
-        let now = slot.now();
-        let Some(v) = slot.viewer.as_mut() else { return };
-        slot.refresh_wanted = false;
-        let call = Instant::now();
-        let out = v.pump.frame(lease, damage, now, now);
-        let call_us = u64::try_from(call.elapsed().as_micros()).unwrap_or(u64::MAX);
-        slot.apply_timed(out, Some(call_us));
-        h.arm();
-    });
+        // SAFETY: valid for the call.
+        let f = unsafe { &*f };
+        let lease = Lease {
+            lease: f.lease,
+            surface: f.io_surface,
+            width: u32::try_from(f.coded_width).unwrap_or(0),
+            height: u32::try_from(f.coded_height).unwrap_or(0),
+        };
+        if f.io_surface.is_null() {
+            return; // CPU frames are the Linux host's (dropping releases).
+        }
+        let damage = frame_damage(f, lease.width, lease.height);
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            if !slot.first_frame_seen {
+                slot.first_frame_seen = true;
+                let replies = slot.tab.first_frame(&mut slot.shim());
+                slot.send_rb(replies);
+            }
+            let now = slot.now();
+            let Some(v) = slot.viewer.as_mut() else { return };
+            slot.refresh_wanted = false;
+            let call = Instant::now();
+            let out = v.pump.frame(lease, damage, now, now);
+            let call_us = u64::try_from(call.elapsed().as_micros()).unwrap_or(u64::MAX);
+            slot.apply_timed(out, Some(call_us));
+            h.arm();
+        });
+    }));
 }
 
 /// A popup surface opened, moved or went (RP7).
@@ -1072,49 +1132,57 @@ unsafe extern "C" fn on_surface(
     width: c_int,
     height: c_int,
 ) {
-    let Ok(surface) = u32::try_from(surface) else { return };
-    let Some(kind) = fork_surface_kind(kind) else {
-        eprintln!("serve: surface {surface} kind {kind} ignored");
-        return;
-    };
-    let anchor = HostTab::anchor(x, y, width, height);
-    eprintln!("serve: surface {surface} visible {visible} at {x},{y} {width}x{height}");
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_browser(browser) else { return };
-        let outs = slot.tab.surface_changed(surface, kind, visible != 0, anchor, &mut slot.shim());
-        slot.surface_outs(outs);
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(surface) = u32::try_from(surface) else { return };
+        let Some(kind) = fork_surface_kind(kind) else {
+            eprintln!("serve: surface {surface} kind {kind} ignored");
+            return;
+        };
+        let anchor = HostTab::anchor(x, y, width, height);
+        eprintln!("serve: surface {surface} visible {visible} at {x},{y} {width}x{height}");
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_browser(browser) else { return };
+            let outs =
+                slot.tab.surface_changed(surface, kind, visible != 0, anchor, &mut slot.shim());
+            slot.surface_outs(outs);
+        });
+    }));
 }
 
 /// A captured frame of a popup surface: the first one (or one of a new
 /// size) shows the surface on its own stream; each is encoded there.
 unsafe extern "C" fn on_surface_frame(_: *mut c_void, surface: c_int, f: *const RbFrame) {
-    // SAFETY: valid for the call.
-    let f = unsafe { &*f };
-    let lease = Lease {
-        lease: f.lease,
-        surface: f.io_surface,
-        width: u32::try_from(f.coded_width).unwrap_or(0),
-        height: u32::try_from(f.coded_height).unwrap_or(0),
-    };
-    let Ok(surface) = u32::try_from(surface) else { return };
-    if f.io_surface.is_null() || lease.width == 0 || lease.height == 0 {
-        return;
-    }
-    let damage = frame_damage(f, lease.width, lease.height);
-    dispatch(move |h| {
-        let Some(slot) = h.slot_of_surface(surface) else { return };
-        let outs = slot.tab.surface_frame(surface, lease.width, lease.height);
-        slot.surface_outs(outs);
-        let Some(stream) = slot.tab.surface_stream(surface) else { return };
-        let now = slot.now();
-        let Some(v) = slot.viewer.as_mut() else { return };
-        let call = Instant::now();
-        let out = v.pump.frame_on(stream, lease, damage, now, now);
-        let call_us = u64::try_from(call.elapsed().as_micros()).unwrap_or(u64::MAX);
-        slot.apply_timed(out, Some(call_us));
-        h.arm();
-    });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if f.is_null() {
+            return;
+        }
+        // SAFETY: valid for the call.
+        let f = unsafe { &*f };
+        let lease = Lease {
+            lease: f.lease,
+            surface: f.io_surface,
+            width: u32::try_from(f.coded_width).unwrap_or(0),
+            height: u32::try_from(f.coded_height).unwrap_or(0),
+        };
+        let Ok(surface) = u32::try_from(surface) else { return };
+        if f.io_surface.is_null() || lease.width == 0 || lease.height == 0 {
+            return;
+        }
+        let damage = frame_damage(f, lease.width, lease.height);
+        dispatch(move |h| {
+            let Some(slot) = h.slot_of_surface(surface) else { return };
+            let outs = slot.tab.surface_frame(surface, lease.width, lease.height);
+            slot.surface_outs(outs);
+            let Some(stream) = slot.tab.surface_stream(surface) else { return };
+            let now = slot.now();
+            let Some(v) = slot.viewer.as_mut() else { return };
+            let call = Instant::now();
+            let out = v.pump.frame_on(stream, lease, damage, now, now);
+            let call_us = u64::try_from(call.elapsed().as_micros()).unwrap_or(u64::MAX);
+            slot.apply_timed(out, Some(call_us));
+            h.arm();
+        });
+    }));
 }
 
 /// Input after which the page may draw (stats: input to frame).

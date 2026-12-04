@@ -1080,7 +1080,7 @@ fn end_candidate(host: &ScannedHost<'_>, ops: &CensusOps<'_>) -> String {
     };
     let requested = lease.while_guarding(|| match (ops.liveness)(host.record_path, host.record) {
         TerminalHostLiveness::Live => Some((ops.end)(host.record, host.record_path)),
-        _ => None,
+        TerminalHostLiveness::Dead | TerminalHostLiveness::Indeterminate => None,
     });
     let ended = match requested {
         None => return "skipped: its session guard was replaced".into(),

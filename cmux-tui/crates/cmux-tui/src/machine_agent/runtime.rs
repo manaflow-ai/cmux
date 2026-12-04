@@ -795,7 +795,8 @@ fn spawn_local_connectors(
         let receiver = Arc::clone(&receiver);
         thread::Builder::new().name(format!("mx-local-open-{index}")).spawn(move || {
             loop {
-                let request = receiver.lock().unwrap().recv();
+                let request =
+                    receiver.lock().unwrap_or_else(std::sync::PoisonError::into_inner).recv();
                 let Ok(request) = request else { break };
                 let connection = local.open();
                 if let Err(error) = request.sender.send(WorkerInput::LocalOpenCompleted {

@@ -11,14 +11,14 @@
   "expect": {
    "acpmux": 3,
    "acpmux-tui": 2,
-   "chatmux-relay": 81,
+   "chatmux-relay": 14,
    "cmux-app-host": 2,
    "cmux-browser-host": 1,
-   "cmux-remote": 39,
+   "cmux-remote": 38,
    "cmux-terminal-client": 1,
-   "cmux-tui": 72,
+   "cmux-tui": 69,
    "cmux-tui-core": 184,
-   "cmux-tui-hooks": 11,
+   "cmux-tui-hooks": 7,
    "cmux-tui-platform": 1,
    "cmux-tui-remote-access": 1,
    "cmux-tui-util": 1,
@@ -29,19 +29,15 @@
    "chatmux-relay": 1,
    "cmux-remote": 11,
    "cmux-tui": 33,
-   "cmux-tui-core": 24
+   "cmux-tui-core": 23
   },
   "unwrap": {
-   "acpmux": 104,
+   "acpmux": 9,
    "chatmux-relay": 7,
    "cmux-remote": 4,
-   "cmux-terminal-client": 30,
-   "cmux-tui": 429,
-   "cmux-tui-core": 1099,
-   "cmux-tui-image-paste": 21,
-   "cmux-tui-platform": 16,
-   "cmux-tui-remote-access": 5,
-   "cmux-tui-util": 12
+   "cmux-tui": 122,
+   "cmux-tui-core": 178,
+   "cmux-tui-remote-access": 5
   }
  },
  "swift": {

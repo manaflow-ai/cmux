@@ -509,7 +509,11 @@ pub(crate) struct TerminalJournalUpdateGuard<'a> {
 
 impl TerminalJournalUpdateGuard<'_> {
     pub(crate) fn activate(&mut self) -> bool {
-        let _gate = self.owner.journal_capture_gate.lock().unwrap();
+        let _gate = self
+            .owner
+            .journal_capture_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.owner.journal_capture_open.load(Ordering::Acquire) {
             return false;
         }
@@ -524,7 +528,11 @@ impl TerminalJournalUpdateGuard<'_> {
 
 impl Drop for TerminalJournalUpdateGuard<'_> {
     fn drop(&mut self) {
-        let _gate = self.owner.journal_capture_gate.lock().unwrap();
+        let _gate = self
+            .owner
+            .journal_capture_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.owner.journal_capture_reserved.store(false, Ordering::Release);
         if self.owner.journal_capture_active.swap(false, Ordering::AcqRel) {
             self.owner.journal_capture_epoch.fetch_add(1, Ordering::Release);
@@ -1034,13 +1042,14 @@ impl Surface {
             .expect("hosted PTY surface owns its reader")
             .reader_thread
             .lock()
-            .unwrap() = Some(reader_thread);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reader_thread);
         let kitty_registration = kitty_reservation.map_or(Ok(()), |reservation| {
             reservation.commit(&surface, snapshot.kitty_state.limits)
         });
         if let Err(error) = kitty_registration {
             if let Some(pty) = surface.as_pty()
-                && let PtyRuntime::Hosted(host) = &mut *pty.runtime.lock().unwrap()
+                && let PtyRuntime::Hosted(host) =
+                    &mut *pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
             {
                 if terminate_on_error {
                     let _ = host.terminate();
@@ -1051,7 +1060,8 @@ impl Surface {
         }
         if terminate_on_error
             && let Some(pty) = surface.as_pty()
-            && let PtyRuntime::Hosted(host) = &mut *pty.runtime.lock().unwrap()
+            && let PtyRuntime::Hosted(host) =
+                &mut *pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             if !defer_launch_activation && let Err(error) = host.activate_launched_host() {
                 let _ = host.terminate();
@@ -1071,7 +1081,8 @@ impl Surface {
                 move || {
                     std::thread::sleep(delay);
                     if let Some(pty) = test_surface.as_pty()
-                        && let PtyRuntime::Hosted(host) = &*pty.runtime.lock().unwrap()
+                        && let PtyRuntime::Hosted(host) =
+                            &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
                     {
                         host.disconnect();
                     }

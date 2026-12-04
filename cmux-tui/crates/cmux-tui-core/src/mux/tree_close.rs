@@ -13,7 +13,7 @@ impl Mux {
     pub(super) fn remove_surface_after_registry(&self, target: SurfaceId) -> bool {
         let notifications = self.tree_decorations();
         let remove = || {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let selection_before = active_tree_selection(&state);
             let changed_screen = surface_screen_id(&state, target);
             let delta = close_surface_delta(&state, &notifications, target);
@@ -39,7 +39,8 @@ impl Mux {
                 break remove();
             };
             let lifecycle = self.workspace_lifecycle(workspace);
-            let workspace_lifecycle = lifecycle.lock().unwrap();
+            let workspace_lifecycle =
+                lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.surface_workspace(target) != Some(workspace) {
                 drop(workspace_lifecycle);
                 continue;
@@ -80,7 +81,8 @@ impl Mux {
                 return Ok(false);
             };
             let lifecycle = self.workspace_lifecycle(workspace);
-            let workspace_lifecycle = lifecycle.lock().unwrap();
+            let workspace_lifecycle =
+                lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.with_state(|state| Self::workspace_for_tree_target_in_state(state, target))
                 != Some(workspace)
             {
@@ -88,7 +90,8 @@ impl Mux {
                 continue;
             }
             let result = (|| -> anyhow::Result<Option<_>> {
-                let mut state = self.state.lock().unwrap();
+                let mut state =
+                    self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let selection_before = active_tree_selection(&state);
                 let (tabs, delta) = match target {
                     TreeCloseTarget::Pane(target) => {
@@ -347,8 +350,14 @@ impl Mux {
         mutation: &WorkspaceMutation,
         if_empty: bool,
     ) -> anyhow::Result<WorkspaceMutationResult> {
-        let _creation_handoff = self.resource_creation_handoff.write().unwrap();
-        let _creation_fence = self.resource_creation_execution.lock().unwrap();
+        let _creation_handoff = self
+            .resource_creation_handoff
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_fence = self
+            .resource_creation_execution
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let authority = self.authorize_workspace_lifecycle_mutation(
             WorkspaceMutationAuthority::Ordinary,
             "close",
@@ -412,13 +421,19 @@ impl Mux {
         authorization: WorkspaceMutationAuthority<'_>,
         project_resource: bool,
     ) -> anyhow::Result<Option<(WorkspaceId, String, u64)>> {
-        let _creation_handoff =
-            project_resource.then(|| self.resource_creation_handoff.write().unwrap());
-        let _creation_fence =
-            project_resource.then(|| self.resource_creation_execution.lock().unwrap());
+        let _creation_handoff = project_resource.then(|| {
+            self.resource_creation_handoff
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        let _creation_fence = project_resource.then(|| {
+            self.resource_creation_execution
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let authority = self.authorize_workspace_lifecycle_mutation(authorization, "close")?;
         let resolved = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             Self::require_workspace_revision(&state, expected_revision)?;
             Self::resolve_workspace_selector(&state, id, key)?
         };
@@ -457,7 +472,8 @@ impl Mux {
             "key": requested_key,
         });
         {
-            let registry = self.workspace_registry.lock().unwrap();
+            let registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(commit) = registry.replay(mutation, &fingerprint)? {
                 let result = workspace_mutation_result(&commit)?;
                 return Ok(result);
@@ -465,7 +481,7 @@ impl Mux {
         }
         loop {
             let resolved_target = {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 Self::require_workspace_revision(&state, expected_revision)?;
                 let index = resolve_workspace_index(&state, target, requested_key)?;
                 state.workspaces[index].id
@@ -477,9 +493,10 @@ impl Mux {
                 hook();
             }
             let lifecycle = self.workspace_lifecycle(resolved_target);
-            let workspace_lifecycle = lifecycle.lock().unwrap();
+            let workspace_lifecycle =
+                lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let current_target = {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 Self::require_workspace_revision(&state, expected_revision)?;
                 let index = resolve_workspace_index(&state, target, requested_key)?;
                 state.workspaces[index].id
@@ -518,7 +535,8 @@ impl Mux {
         if_empty: bool,
     ) -> anyhow::Result<WorkspaceMutationResult> {
         let notifications = self.tree_decorations();
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(commit) = registry.replay(mutation, fingerprint)? {
             let result = workspace_mutation_result(&commit)?;
             return Ok(result);

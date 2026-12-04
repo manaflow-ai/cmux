@@ -137,8 +137,14 @@ impl Mux {
         &self,
         request: BatchCloseRequest<'_>,
     ) -> anyhow::Result<BatchCloseOutcome> {
-        let _creation_handoff = self.resource_creation_handoff.write().unwrap();
-        let _creation_fence = self.resource_creation_execution.lock().unwrap();
+        let _creation_handoff = self
+            .resource_creation_handoff
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _creation_fence = self
+            .resource_creation_execution
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _authority = request
             .authorize_workspace
             .then(|| {
@@ -150,11 +156,12 @@ impl Mux {
             .transpose()?;
         // A retry of a committed close replays before its targets resolve:
         // they are gone by then.
-        if let Some(replay) = self.workspace_registry.lock().unwrap().replay_resource_patch(
-            request.mutation,
-            request.operation,
-            request.fingerprint,
-        )? {
+        if let Some(replay) = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replay_resource_patch(request.mutation, request.operation, request.fingerprint)?
+        {
             return Ok(BatchCloseOutcome {
                 result: replay.result,
                 resource_revision: replay.revision,
@@ -186,7 +193,9 @@ impl Mux {
             anyhow::bail!("close target disappeared");
         }
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
-        let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
+        let workspace_lifecycle = lifecycle
+            .as_ref()
+            .map(|lifecycle| lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         // A workspace close serializes that workspace only.
         let notifications = match &request.target {
             BatchCloseTarget::Workspace(workspace) => {
@@ -194,7 +203,8 @@ impl Mux {
             }
             _ => self.tree_decorations(),
         };
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.lock_state_pinned(&registry).unwrap();
         // The closed workspace's public id and its position before the close.
         let mut closed_workspace = None;
@@ -749,7 +759,8 @@ impl Mux {
         }
         // A retry of a committed close replays before the selector resolves.
         {
-            let registry = self.workspace_registry.lock().unwrap();
+            let registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(commit) = registry.replay(mutation, &fingerprint)? {
                 let result = workspace_mutation_result(&commit)?;
                 let resource = registry
@@ -767,7 +778,7 @@ impl Mux {
             }
         }
         let resolved = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             Self::require_workspace_revision(&state, expected_revision)?;
             let index = resolve_workspace_index(&state, target, requested_key)?;
             state.workspaces[index].id
@@ -794,7 +805,7 @@ impl Mux {
             None => {
                 self.workspace_registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .replay(mutation, &fingerprint)?
                     .context("replayed workspace close has no workspace receipt")?
                     .revision

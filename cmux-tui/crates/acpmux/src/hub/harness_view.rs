@@ -43,7 +43,12 @@ impl Hub {
                 if let Some(r) = cfg.unavailable.get(name) {
                     o.insert("unavailable".into(), json!(r));
                 }
-                if let Some(r) = self.probe_errors.lock().unwrap().get(name) {
+                if let Some(r) = self
+                    .probe_errors
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(name)
+                {
                     o.insert("probeError".into(), json!(r));
                 }
                 let d = cfg.defaults_for(name);

@@ -109,8 +109,13 @@ impl Hub {
                 // A process that died on this request: quote its last stderr
                 // line, as prompt() does, so "agent process closed" says why.
                 if e.message == "agent process closed" {
-                    let tail: Vec<String> =
-                        session.stderr_tail.lock().unwrap().iter().cloned().collect();
+                    let tail: Vec<String> = session
+                        .stderr_tail
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .iter()
+                        .cloned()
+                        .collect();
                     if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned()
                     {
                         e.message = format!(
@@ -174,7 +179,8 @@ impl Hub {
             }
             method::SESSION_SET_MODEL => {
                 if let Some(models) = res.get("models") {
-                    session.meta.lock().unwrap().models = Some(models.clone());
+                    session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).models =
+                        Some(models.clone());
                 }
             }
             _ => {}
@@ -369,7 +375,8 @@ impl Hub {
                     .unwrap_or(false)
         };
         if at_spawn {
-            session.meta.lock().unwrap().model_request = Some(model_id.to_owned());
+            session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).model_request =
+                Some(model_id.to_owned());
             self.save_meta_answered(session)?;
             if automatic {
                 self.respawn_when_quiet_required(session);
@@ -446,7 +453,13 @@ impl Hub {
         self.append(session, "mux", "model", json!({"modelId": model_id}));
         super::start_defaults::model_applied(session, model_id);
         // The harness runs this model now, also when its reply lists no models.
-        let reported = match session.meta.lock().unwrap().models.as_mut() {
+        let reported = match session
+            .meta
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .models
+            .as_mut()
+        {
             Some(Value::Object(models)) => {
                 models.insert("currentModelId".into(), json!(model_id));
                 true
@@ -477,7 +490,7 @@ impl Hub {
         if self
             .sessions
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .any(|s| s.id != session.id && s.read_meta(|m| m.name == name))
         {
@@ -486,7 +499,7 @@ impl Hub {
         let old = session.read_meta(|m| m.name.clone());
         self.release_former_names(session, &name, &old);
         let (old, titled) = {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let prev_source = m.title_source.clone();
             // A chat renamed before it was titled asks no model for a title (`titles.rs`).
             super::titles::title_renamed(&mut m);

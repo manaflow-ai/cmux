@@ -211,7 +211,7 @@ impl Mux {
         let FrontendTabPlacement { activate, after, index: strip_index } = placement;
         let transaction = placed.transaction.clone();
         let (target, empty_workspace) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let target = match pane {
                 Some(id) => {
                     if !state.panes.contains_key(&id) {
@@ -255,7 +255,8 @@ impl Mux {
             let notifications = self.tree_decorations();
             if let Some(workspace_id) = empty_workspace {
                 let delta = {
-                    let mut state = self.state.lock().unwrap();
+                    let mut state =
+                        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let Some(workspace_index) =
                         state.workspaces.iter().position(|workspace| workspace.id == workspace_id)
                     else {
@@ -301,7 +302,8 @@ impl Mux {
             }
             let mutation = WorkspaceMutation::daemon_local("cmux-tui");
             let workspace_public_id = WorkspacePublicId::random()?;
-            let mut registry = self.workspace_registry.lock().unwrap();
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let delta = {
                 let mut state = self.lock_state_pinned(&registry).unwrap();
                 let name = self.default_workspace_name(&state);
@@ -404,7 +406,7 @@ impl Mux {
         let mut takes_active = activate;
         let joins;
         let attached = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // `pinned-dock-v1`: the column may have become pinned meanwhile.
             let operation = ResourceOperation::TabCreateBrowser.wire_name();
             if let Err(error) = ensure_pane_takes_tabs(operation, &state, target) {

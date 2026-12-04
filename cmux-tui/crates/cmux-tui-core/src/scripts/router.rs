@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use cmux_app_host::script::ScriptRouter;
 use serde_json::{Value, json};
 
-use crate::apps::routing::{answer, is_daemon_op, request};
+use crate::apps::routing::{answer, error_answer, is_daemon_op, request};
 use crate::mux::Mux;
 use crate::request_origin::{RequestOrigin, require_origin};
 use crate::stream_interrupt::StreamInterrupt;
@@ -79,15 +79,15 @@ impl ScriptRouter for DaemonRouter {
         let key = format!("{}{own}", self.key_prefix);
         let message = request(op, params, Some(key))?;
         let parsed = resource_router::parse_resource_request_as(&message, Actor::local_user())
-            .map_err(|e| answer(op, json!({ "ok": false, "error": e })).unwrap_err())?;
+            .map_err(error_answer)?;
         if resource_router::requires_connection_context(parsed.envelope.operation) {
             return Err(error(
                 "operation.unsupported",
                 format!("{op} needs a client connection and is not available to scripts"),
             ));
         }
-        let response = resource_router::handle_parsed_resource_request(&mux, parsed)
-            .map_err(|e| answer(op, json!({ "ok": false, "error": e })).unwrap_err())?;
+        let response =
+            resource_router::handle_parsed_resource_request(&mux, parsed).map_err(error_answer)?;
         answer(op, response)
     }
 

@@ -201,20 +201,44 @@ extern "C" fn callback(
     _ids: *const u64,
 ) {
     let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: FSEvents passes `count` C strings (no UseCFTypes flag) and `count` flags;
-        // `info` is the boxed deliver function, alive until drop drains the queue.
+        let info = info.cast::<Deliver>();
+        if info.is_null() || !info.is_aligned() {
+            return;
+        }
+        let path_ptrs = paths.cast_const().cast::<*const c_char>();
+        let max_count = isize::MAX as usize / std::mem::size_of::<*const c_char>();
+        if count > 0
+            && (path_ptrs.is_null()
+                || flags.is_null()
+                || !path_ptrs.is_aligned()
+                || !flags.is_aligned()
+                || count > max_count)
+        {
+            tracing::warn!(count, "chat watch: FSEvents delivered invalid event pointers");
+            return;
+        }
+        // SAFETY: `info` is non-null, aligned, and points to the boxed `Deliver` function, alive
+        // until drop drains the queue. When `count > 0`, `path_ptrs` and `flags` are non-null,
+        // aligned arrays of length `count` supplied by FSEvents (no UseCFTypes flag), and each C
+        // string pointer is checked for null before `CStr::from_ptr`.
         unsafe {
-            let deliver = &*(info as *const Deliver);
-            let paths = paths as *const *const c_char;
+            let deliver = &*info;
+            let (flag_slice, path_slice) = if count == 0 {
+                (&[][..], &[][..])
+            } else {
+                (
+                    std::slice::from_raw_parts(flags, count),
+                    std::slice::from_raw_parts(path_ptrs, count),
+                )
+            };
             let mut changed = Vec::with_capacity(count);
             let mut rescan = false;
-            for i in 0..count {
-                let flag = *flags.add(i);
+            for (&flag, &path_ptr) in flag_slice.iter().zip(path_slice.iter()) {
                 rescan |= flag & MUST_SCAN != 0;
-                if flag & HISTORY_DONE != 0 {
+                if flag & HISTORY_DONE != 0 || path_ptr.is_null() {
                     continue;
                 }
-                let path = CStr::from_ptr(*paths.add(i));
+                let path = CStr::from_ptr(path_ptr);
                 changed.push(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())));
             }
             deliver(changed, rescan);

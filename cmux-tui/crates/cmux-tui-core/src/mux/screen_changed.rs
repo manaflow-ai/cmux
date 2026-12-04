@@ -24,7 +24,7 @@ impl Mux {
     ) {
         let decorations = self.tree_decorations();
         let deltas = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             screens
                 .iter()
                 .filter_map(|screen| {
@@ -69,7 +69,7 @@ impl Mux {
         // them in stream order ends on the newest.
         let _ordered = LAYOUT_EMIT.lock().unwrap_or_else(PoisonError::into_inner);
         let delta = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (|| {
                 let (wi, si) = locate_screen(&state, screen)?;
                 name_screen_splits(&mut state, (wi, si));

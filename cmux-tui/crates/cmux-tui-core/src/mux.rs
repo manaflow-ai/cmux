@@ -1033,7 +1033,7 @@ impl Mux {
         // Session and machine identity never change for the life of a mux, so
         // selector resolution must not queue behind the registry mutex, which
         // the journal writer holds across every fsync.
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         resolve_resource_selectors(
             &state,
             ResourceSelectorContext {
@@ -1116,7 +1116,7 @@ impl Mux {
                 return routes.surface(id);
             }
         }
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.surfaces.get(&id).or_else(|| state.terminal_runtime_by_id(id)).cloned()
     }
 
@@ -1172,11 +1172,11 @@ impl Mux {
     /// into `Mux` methods that take it (`surface()`, `close_pane()`, ...).
     #[track_caller]
     pub fn with_state<R>(&self, f: impl FnOnce(&State) -> R) -> R {
-        f(&self.state.lock().unwrap())
+        f(&self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     pub fn surface_count(&self) -> usize {
-        self.state.lock().unwrap().surfaces.len()
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).surfaces.len()
     }
 
     fn active_surface_in_state(state: &State) -> Option<SurfaceId> {
@@ -1190,7 +1190,7 @@ impl Mux {
 
     #[track_caller]
     fn workspace_key_for_pane(&self, pane: PaneId) -> Option<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (workspace, _) = state.screen_of(pane)?;
         Some(state.workspaces[workspace].key.clone())
     }
@@ -1240,7 +1240,7 @@ impl Mux {
         // The surface's workspace comes from the placement indexes: no walk of the workspace list.
         // The scan stays for the transient state where the indexes lack the placement.
         let workspace_key = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let indexed = state
                 .pane_of(surface.id)
                 .and_then(|pane| state.screen_of(pane))

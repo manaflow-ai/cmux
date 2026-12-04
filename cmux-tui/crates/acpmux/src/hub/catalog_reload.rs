@@ -33,7 +33,9 @@ impl Hub {
         let (harnesses, default_harness, retained) = {
             let mut current = self.config.write().await;
             let mut retained = Vec::new();
-            for session in self.sessions.lock().unwrap().values() {
+            for session in
+                self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values()
+            {
                 let name = session.read_meta(|m| m.harness.clone());
                 if !next.harnesses.contains_key(&name)
                     && let Some(old) = current.harnesses.get(&name)

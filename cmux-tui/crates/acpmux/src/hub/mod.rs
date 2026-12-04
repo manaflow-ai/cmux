@@ -2213,7 +2213,7 @@ impl Hub {
 
     /// Drive lifecycle timers from `clock` (tests pass a `ManualClock`).
     pub fn set_clock(&self, clock: Arc<dyn crate::clock::Clock>) {
-        *self.clock.lock().unwrap() = clock;
+        *self.clock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = clock;
         self.idle_wake.notify_one();
     }
 
@@ -2225,7 +2225,7 @@ impl Hub {
 
     /// How long an unused session harness lives; None keeps it forever.
     pub fn set_idle_child(&self, idle: Option<std::time::Duration>) {
-        *self.idle_child.lock().unwrap() = idle;
+        *self.idle_child.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = idle;
         self.idle_wake.notify_one();
     }
 
@@ -2449,7 +2449,8 @@ impl Hub {
                 meta.harness_failures.observe(&record.msg, record.seq, record.at);
             }
         }
-        let last_seq = session.meta.lock().unwrap().last_seq;
+        let last_seq =
+            session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_seq;
         self.catch_up_harness_sandbox(session, last_seq);
         if let Ok((extra, last)) = self.store.tail_after(&session.id, last_seq)
             && extra > 0
@@ -2458,7 +2459,7 @@ impl Hub {
             // is of before that tail (review of #37284 at 8b5f3063, F2). Unread, it names none,
             // and the owner compares by `lastSeq` alone.
             let recovered = self.recovery_tail(session, last).ok().flatten();
-            let mut meta = session.meta.lock().unwrap();
+            let mut meta = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             meta.recovered_after = recovered;
             meta.event_count += extra;
             meta.last_seq = last;
@@ -2855,7 +2856,7 @@ impl Hub {
     pub(super) fn resolve_here(&self, key: &str) -> Result<Arc<Session>, RpcError> {
         // The chats `key` may name that left memory come back first (`evict.rs`).
         self.rehydrate_named(key);
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A qualified id is authoritative for new routing. The old bare id,
         // name and prefix forms below remain compatible.
         if let Some((host, mux_id)) = SessionReceipt::split_qualified_id(key)
@@ -3426,7 +3427,7 @@ impl Hub {
             book_tee::note_hook(started.elapsed());
         }
         {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             m.last_seq = seq;
             m.event_count += 1;
             m.updated_at = record.at;
@@ -3689,7 +3690,7 @@ impl Hub {
         }
         let _done = Done(&session.status_writes);
         let (was, link) = {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let was = m.status;
             let reopens = reopen.is_some_and(|stops| session.stops.load(Ordering::SeqCst) == stops);
             if (was == SessionStatus::Closed && status != SessionStatus::Closed && !reopens)

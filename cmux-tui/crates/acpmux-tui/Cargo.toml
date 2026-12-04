@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "acpmux's ratatui terminal UI, outside the headless acpmux crate; the cmux binary links it and installs it at start (acpmux::tui_entry::install)"
 
+[lints]
+workspace = true
+
 # acpmux is headless (Lawrence, 2026-11-17: "we want to keep acpmux headless"): its terminal UI
 # and the terminal crates it needs live here, not in acpmux. Bare `acpmux` (the bundle's symlink),
 # `cmux acp attach`, `new` without --detach and `cmux chats open` open it in the `cmux` binary;

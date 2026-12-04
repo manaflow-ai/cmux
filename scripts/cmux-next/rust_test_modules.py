@@ -9,8 +9,8 @@ declares it with a test-only cfg (`#[cfg(test)] mod name;` or `#[cfg(all(test, u
 count a bench's `std::thread::spawn` as product code and turned feat-cmux-next red; the guards that
 skipped only by file name all shared that gap. crash_ratchet.py has had the same rule since 2026-10-24.
 
-A text scan: each file is read once as bytes and only the ones naming `#[cfg(` are decoded, and a
-declaration is matched only at each `#[cfg(` (about 0.15 s for every crate). Rules are tested by
+A text scan: each file is read once as bytes, only files naming `#[cfg(` (or `#[path` in a test-named
+file) are decoded, and a declaration is matched only at each marker. Rules are tested by
 tests/test_spawn_owner_ratchet.py.
 
 The guards run as `python3 -I` from a checkout or from the installed copy of scripts/cmux-next (the whole
@@ -28,9 +28,19 @@ import re
 _CFG_ITEM = r'(?:(?:any|all|not)\([^()]*\)|\w+\s*=\s*"[^"]*"|\w+)'
 _TEST_CFG = (r"(?:test|all\(\s*(?:" + _CFG_ITEM + r"\s*,\s*)*test\s*(?:,\s*" + _CFG_ITEM
              + r"\s*)*,?\s*\))")
+# One Rust outer attribute `#[...]`, including multi-line `#[allow(\n...\n)]` and `]` inside `"..."`.
+# Unrolled so adjacent segments are separated by literal `"` / `\` tokens (linear time, no backtracking).
+_OUTER_ATTR = r'#\[[^"\]]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^"\]]*)*\]'
 # `#[cfg(test)] mod name;`, other attributes after the cfg; attributes before it are read back from it.
-TEST_MOD_DECL = re.compile(r"#\[cfg\(" + _TEST_CFG + r"\)\]\s*(?P<attrs>(?:#\[[^\]]*\]\s*)*)"
-                           r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*;")
+TEST_MOD_DECL = re.compile(
+    r"#\[cfg\(" + _TEST_CFG + r"\)\]\s*(?P<attrs>(?:" + _OUTER_ATTR + r"\s*)*)"
+    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*;"
+)
+# `#[path = "..."] mod name;` inside a test-named file (with or without a redundant `#[cfg(test)]`).
+PATH_MOD_DECL = re.compile(
+    r'#\[path\s*=\s*"(?P<path>[^"]+)"\s*\]\s*(?:' + _OUTER_ATTR + r"\s*)*"
+    r"(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;"
+)
 RUST_PATH_ATTR = re.compile(r'#\[path\s*=\s*"(?P<path>[^"]+)"\s*\]')
 SKIP_DIRS = {"target", ".build", "node_modules"}
 
@@ -46,6 +56,10 @@ def module_folder(path: str) -> str:
     return here if name in ("mod.rs", "lib.rs", "main.rs") else os.path.join(here, name[:-3])
 
 
+def _is_item_lead(lead: str) -> bool:
+    return "//" not in lead and (lead.strip() == "" or lead.lstrip().startswith("#["))
+
+
 class TestModules:
     """The files and folders that hold only test code. Paths are as the caller joins them (one root)."""
 
@@ -53,13 +67,35 @@ class TestModules:
         self.files: set[str] = set()
         self.folders: set[str] = set()
 
+    def _record_path(self, here: str, rel_path: str) -> None:
+        target = os.path.normpath(os.path.join(here, rel_path))
+        self.files.add(target)
+        if os.path.basename(target) == "mod.rs":
+            self.folders.add(os.path.dirname(target))
+        else:
+            self.folders.add(target[:-3] if target.endswith(".rs") else target)
+
     def add_file(self, path: str, raw: bytes) -> None:
-        """Notes PATH (its bytes RAW): a test-named file's own modules, and its `#[cfg(test)] mod x;`s."""
+        """Notes PATH (its bytes RAW): a test-named file's own modules (including `#[path = "..."]`
+        child modules), and a product file's `#[cfg(test)] mod x;`s."""
         if is_test_name(os.path.basename(path)):
-            self.folders.add(module_folder(path))
+            self.folders.add(os.path.normpath(module_folder(path)))
+            if b"#[path" in raw and b"mod " in raw:
+                self._add_path_decls(path, raw.decode("utf-8", errors="replace"))
             return
         if b"#[cfg(" in raw and b"mod " in raw:
             self._add_decls(path, raw.decode("utf-8", errors="replace"))
+
+    def _add_path_decls(self, path: str, text: str) -> None:
+        here = os.path.dirname(path)
+        at = text.find("#[path")
+        while at >= 0:
+            decl = PATH_MOD_DECL.match(text, at)
+            line_start = text.rfind("\n", 0, at) + 1
+            at = text.find("#[path", at + 6)
+            if not decl or not _is_item_lead(text[line_start:decl.start()]):
+                continue
+            self._record_path(here, decl.group("path"))
 
     def _add_decls(self, path: str, text: str) -> None:
         here = os.path.dirname(path)
@@ -69,7 +105,7 @@ class TestModules:
             line_start = text.rfind("\n", 0, at) + 1
             at = text.find("#[cfg(", at + 6)
             lead = text[line_start:decl.start()] if decl else ""
-            if not decl or "//" in lead or not (lead.strip() == "" or lead.lstrip().startswith("#[")):
+            if not decl or not _is_item_lead(lead):
                 continue  # no declaration, a commented-out one, or not at an item's start
             attrs, end = [lead, decl.group("attrs") or ""], line_start
             while end > 0:  # attributes on the lines above (a `#[path]` before the cfg)
@@ -81,11 +117,9 @@ class TestModules:
                 end = start
             attr = RUST_PATH_ATTR.search("\n".join(attrs))
             if attr:
-                target = os.path.normpath(os.path.join(here, attr.group("path")))
-                self.files.add(target)
-                self.folders.add(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
+                self._record_path(here, attr.group("path"))
                 continue
-            module = os.path.join(module_folder(path), decl.group("name"))
+            module = os.path.normpath(os.path.join(module_folder(path), decl.group("name")))
             self.files.update((module + ".rs", os.path.join(module, "mod.rs")))
             self.folders.add(module)
 
@@ -113,22 +147,24 @@ def scan(top: str) -> TestModules:
             if not name.endswith(".rs"):
                 continue
             path = os.path.join(dirpath, name)
-            if is_test_name(name):
-                modules.add_file(path, b"")
-                continue
             try:
                 with open(path, "rb") as f:
                     raw = f.read()
             except OSError:
+                if is_test_name(name):
+                    modules.add_file(path, b"")
                 continue
             modules.add_file(path, raw)
     return modules
 
 
 # An inline test module: a test-only cfg (`#[cfg(test)]`, `#[cfg(all(test, acpmux_tests_hub))]`), any
-# further attributes, then `[pub[(..)]] mod name {`.
-INLINE_TEST_MOD = re.compile(r"^[ \t]*#\[cfg\(" + _TEST_CFG + r"\)\]\s*\n(?:[ \t]*#\[[^\n]*\]\s*\n)*[ \t]*(?:pub(?:\([^)]*\))?\s+)?"
-                             r"mod\s+\w+\s*\{", re.MULTILINE)
+# further outer attributes (including multi-line `#[allow(\n...\n)]`), then `[pub[(..)]] mod name {`.
+INLINE_TEST_MOD = re.compile(
+    r"^[ \t]*#\[cfg\(" + _TEST_CFG + r"\)\]\s*(?:" + _OUTER_ATTR + r"\s*)*(?:pub(?:\([^)]*\))?\s+)?"
+    r"mod\s+\w+\s*\{",
+    re.MULTILINE,
+)
 _RAW_STRING = re.compile(r'b?r(#*)"')
 _CHAR = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 

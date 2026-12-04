@@ -220,7 +220,7 @@ struct KeyGuard<'a> {
 
 impl Drop for KeyGuard<'_> {
     fn drop(&mut self) {
-        let mut locks = self.locks.lock().unwrap();
+        let mut locks = self.locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.guard.take();
         // Only the map and this guard hold it, and new holders clone it
         // under the map lock: nobody waits.
@@ -268,7 +268,7 @@ impl Handoffs {
         let lock = self
             .locks
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(key.clone())
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone();
@@ -277,22 +277,32 @@ impl Handoffs {
     }
 
     fn get(&self, id: &str) -> Option<Record> {
-        self.records.lock().unwrap().get(id).cloned()
+        self.records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
     }
 
     /// Every session a record names as its target (`policy_source.rs`).
     pub(super) fn target_ids(&self) -> std::collections::HashSet<String> {
-        self.records.lock().unwrap().values().map(|r| r.target.session_id.clone()).collect()
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .map(|r| r.target.session_id.clone())
+            .collect()
     }
 
     fn by_key(&self, key: &str) -> Option<Record> {
-        self.records.lock().unwrap().values().find(|r| r.handoff_key == key).cloned()
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .find(|r| r.handoff_key == key)
+            .cloned()
     }
 
     /// The handoff whose target is `session_id`, else the newest one not
     /// discarded whose source it is.
     fn for_session(&self, session_id: &str) -> Option<Record> {
-        let records = self.records.lock().unwrap();
+        let records = self.records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(r) = records.values().find(|r| r.target.session_id == session_id) {
             return Some(r.clone());
         }
@@ -321,7 +331,10 @@ impl Handoffs {
             };
             write().map_err(|e| RpcError::internal(format!("save handoff: {e}")))?;
         }
-        self.records.lock().unwrap().insert(record.handoff_id.clone(), record.clone());
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(record.handoff_id.clone(), record.clone());
         Ok(())
     }
 }

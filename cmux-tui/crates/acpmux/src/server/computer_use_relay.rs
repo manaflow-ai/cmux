@@ -418,7 +418,9 @@ pub(super) async fn machines(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcEr
             }
         }
     }
-    rows.sort_by_key(|r| r["name"].as_str().unwrap_or_default().to_owned());
+    rows.sort_by(|a, b| {
+        a["name"].as_str().unwrap_or_default().cmp(b["name"].as_str().unwrap_or_default())
+    });
     Ok(json!({"machines": rows}))
 }
 

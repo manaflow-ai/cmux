@@ -17,7 +17,7 @@ use crate::mux::Mux;
 use crate::{Actor, MuxEvent, resource_router};
 
 use super::envelope::error;
-pub(crate) use super::envelope::{answer, is_daemon_op, request};
+pub(crate) use super::envelope::{answer, error_answer, is_daemon_op, request};
 
 pub struct MuxRouter {
     mux: Weak<Mux>,
@@ -54,15 +54,15 @@ impl OpRouter for MuxRouter {
             &message,
             Actor::App { id: app.to_string() },
         )
-        .map_err(|e| answer(op, json!({ "ok": false, "error": e })).unwrap_err())?;
+        .map_err(error_answer)?;
         if resource_router::requires_connection_context(parsed.envelope.operation) {
             return Err(error(
                 "operation.unsupported",
                 format!("{op} needs a client connection and is not available to apps"),
             ));
         }
-        let response = resource_router::handle_parsed_resource_request(&mux, parsed)
-            .map_err(|e| answer(op, json!({ "ok": false, "error": e })).unwrap_err())?;
+        let response =
+            resource_router::handle_parsed_resource_request(&mux, parsed).map_err(error_answer)?;
         answer(op, response)
     }
 

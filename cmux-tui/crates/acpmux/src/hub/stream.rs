@@ -303,7 +303,7 @@ impl Hub {
         let turn_id =
             (kind == "agent_message_chunk").then(|| session.turn().map(|t| t.turn_id)).flatten();
         {
-            let mut st = session.stream.lock().unwrap();
+            let mut st = session.stream.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if matches!(kind, "agent_thought_chunk" | "tool_call") {
                 st.agent_worked = true;
             }

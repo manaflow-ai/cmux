@@ -707,7 +707,8 @@ pub(crate) async fn extract_client_slice(slice: &ClientSlice) -> Result<PathBuf,
 /// that matched the pin.
 pub(crate) async fn fetch_published(payload: &PublishedPayload) -> Result<PathBuf, BootstrapError> {
     if is_cached(payload).await {
-        touch(&payload.cache_path);
+        let cache_path = payload.cache_path.clone();
+        let _ = tokio::task::spawn_blocking(move || touch(&cache_path)).await;
         return Ok(payload.cache_path.clone());
     }
     let mut receiver = {
@@ -809,9 +810,10 @@ async fn download(payload: &PublishedPayload) -> Result<PathBuf, String> {
             return Err(errors.join("; ").chars().take(800).collect());
         }
         if let Some(size) = payload.size {
-            let length = std::fs::metadata(&partial).map_err(|error| error.to_string())?.len();
+            let length =
+                tokio::fs::metadata(&partial).await.map_err(|error| error.to_string())?.len();
             if length != size {
-                let _ = std::fs::remove_file(&partial);
+                let _ = tokio::fs::remove_file(&partial).await;
                 return Err(format!(
                     "the downloaded file is {length} bytes, not the {size} its release file signs"
                 ));
@@ -819,12 +821,12 @@ async fn download(payload: &PublishedPayload) -> Result<PathBuf, String> {
         }
         let actual = sha256_of(partial.clone()).await.map_err(|error| error.to_string())?;
         if actual != payload.sha256 {
-            let _ = std::fs::remove_file(&partial);
+            let _ = tokio::fs::remove_file(&partial).await;
             return Err("the downloaded file does not match its SHA-256 checksum pin".into());
         }
     }
-    std::fs::rename(&partial, &payload.cache_path).map_err(|error| error.to_string())?;
-    prune_cache(&directory, &file_name);
+    tokio::fs::rename(&partial, &payload.cache_path).await.map_err(|error| error.to_string())?;
+    let _ = tokio::task::spawn_blocking(move || prune_cache(&directory, &file_name)).await;
     Ok(payload.cache_path.clone())
 }
 
@@ -896,7 +898,7 @@ async fn run_curl(
     // a proxy in the way, does not resume ranges. Either way the partial can
     // never be resumed, so the next connect starts over.
     if stderr.contains("416") || output.status.code() == Some(33) {
-        let _ = std::fs::remove_file(partial);
+        let _ = tokio::fs::remove_file(partial).await;
     }
     Err(if stderr.is_empty() {
         format!("curl exited with {}", output.status)

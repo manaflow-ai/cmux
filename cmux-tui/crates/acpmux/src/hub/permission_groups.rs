@@ -449,7 +449,7 @@ impl Hub {
     }
 
     pub fn permission_groups(&self, session: &Session, params: &Value) -> Result<Value, RpcError> {
-        let state = session.permissions.lock().unwrap();
+        let state = session.permissions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = match params.get("groupId") {
             None => None,
             Some(Value::String(id)) if !id.is_empty() => Some(id.as_str()),
@@ -481,7 +481,8 @@ impl Hub {
         tokio::spawn(async move {
             // Use the group's actual opening instant, not timer-task scheduling.
             let deadline = {
-                let state = session.permissions.lock().unwrap();
+                let state =
+                    session.permissions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.groups.iter().find(|g| g.id == id).map(|g| g.opened + WINDOW)
             };
             let Some(deadline) = deadline else { return };
@@ -503,7 +504,8 @@ impl Hub {
                 }
             })
             .await;
-            let mut state = session.permissions.lock().unwrap();
+            let mut state =
+                session.permissions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(g) = state.groups.iter_mut().find(|g| g.id == id && g.state == "collecting")
             {
                 g.state = "pending";
@@ -557,7 +559,8 @@ impl Hub {
             .ok_or_else(|| RpcError::invalid_params("revision is required"))?;
         let body = json!({"groupId":id,"revision":revision,"decisionKey":key,"decision":choice});
         let cfg = self.config.read().await;
-        let mut state = session.permissions.lock().unwrap();
+        let mut state =
+            session.permissions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A decision key belongs to one body within this session.
         if let Some((previous, receipt)) = state
             .groups
@@ -678,7 +681,8 @@ impl Hub {
     }
 
     pub fn revoke_permission_chat(&self, session: &Session) -> Value {
-        let mut state = session.permissions.lock().unwrap();
+        let mut state =
+            session.permissions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.chat_allowed {
             state.chat_allowed = false;
             self.append(session, "mux", "permission_chat_allowance", json!({"active":false}));
@@ -691,8 +695,9 @@ impl Hub {
         session: &Session,
         change: impl FnOnce(&mut SessionMeta),
     ) {
-        let mut state = session.permissions.lock().unwrap();
-        change(&mut session.meta.lock().unwrap());
+        let mut state =
+            session.permissions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        change(&mut session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         state.chat_allowed = false;
         self.append(session, "mux", "permission_chat_allowance", json!({"active":false}));
         for g in state.groups.iter_mut().filter(|g| !g.terminal()) {

@@ -183,6 +183,9 @@ impl Surface {
 
     pub fn reset_mouse_motion_dedupe(&self) {
         let Some(pty) = self.as_pty() else { return };
-        pty.mouse_encoders.lock().unwrap().reset_motion_dedupe();
+        pty.mouse_encoders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset_motion_dedupe();
     }
 }

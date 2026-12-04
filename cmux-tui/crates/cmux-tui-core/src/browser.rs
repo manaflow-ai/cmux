@@ -116,8 +116,13 @@ struct FrameViewer {
 
 impl FrameViewer {
     fn wake_worker(&self) {
-        let Some(tx) = self.command_tx.lock().unwrap().clone() else { return };
-        let mut order = self.command_order.lock().unwrap();
+        let Some(tx) =
+            self.command_tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        else {
+            return;
+        };
+        let mut order =
+            self.command_order.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let wake = order.sequence(BrowserCommand::WakeLatest);
         let _ = tx.try_send(wake);
     }

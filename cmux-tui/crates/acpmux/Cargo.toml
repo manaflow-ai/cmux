@@ -12,6 +12,9 @@ homepage = "https://github.com/manaflow-ai/cmux/tree/main/cmux-tui/crates/acpmux
 keywords = ["acp", "agents", "multiplexer", "tmux", "headless"]
 categories = ["command-line-utilities", "development-tools"]
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "acpmux"
 path = "src/main.rs"

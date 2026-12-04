@@ -524,7 +524,10 @@ unsafe fn with(
 /// area. Null for another kind.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_scroll_new(kind: u8) -> *mut Scroll {
-    Scroll::new(kind).map_or(std::ptr::null_mut(), |scroll| Box::into_raw(Box::new(scroll)))
+    catch_unwind(AssertUnwindSafe(|| {
+        Scroll::new(kind).map_or(std::ptr::null_mut(), |scroll| Box::into_raw(Box::new(scroll)))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// An independent copy of a handle (the app's copy-on-write of a value that
@@ -562,10 +565,12 @@ pub unsafe extern "C" fn cmux_scroll_free(scroll: *mut Scroll) {
 /// `scroll` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_scroll_set_mode(scroll: *mut Scroll, mode: u8) {
-    // SAFETY: the caller's contract.
-    if let Some(scroll) = unsafe { handle(scroll) } {
-        scroll.set_mode(mode);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller's contract.
+        if let Some(scroll) = unsafe { handle(scroll) } {
+            scroll.set_mode(mode);
+        }
+    }));
 }
 
 /// A model snapshot: the strip, the focused pane and what moved it.
@@ -730,8 +735,11 @@ pub unsafe extern "C" fn cmux_scroll_page(
 /// `scroll` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_scroll_gesture_active(scroll: *const Scroll) -> u8 {
-    // SAFETY: the caller's contract.
-    unsafe { scroll.as_ref() }.map_or(0, |scroll| u8::from(scroll.state().gesture.is_some()))
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller's contract.
+        unsafe { scroll.as_ref() }.map_or(0, |scroll| u8::from(scroll.state().gesture.is_some()))
+    }))
+    .unwrap_or(0)
 }
 
 /// The handle's gesture, focus and restore state; `ok == 0` for null.
@@ -741,21 +749,25 @@ pub unsafe extern "C" fn cmux_scroll_gesture_active(scroll: *const Scroll) -> u8
 /// `scroll` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_scroll_status(scroll: *const Scroll) -> CmuxScrollStatus {
-    // SAFETY: the caller's contract.
-    match unsafe { scroll.as_ref() } {
-        Some(scroll) => scroll.status(),
-        None => CmuxScrollStatus {
-            ok: 0,
-            gesture_active: 0,
-            reveal_deferred: 0,
-            has_restore: 0,
-            has_strip: 0,
-            has_focused_pane: 0,
-            mode: 0,
-            reserved: 0,
-            gesture_raw: 0.,
-            focused_pane: std::ptr::null(),
-            focused_pane_len: 0,
-        },
-    }
+    let empty = CmuxScrollStatus {
+        ok: 0,
+        gesture_active: 0,
+        reveal_deferred: 0,
+        has_restore: 0,
+        has_strip: 0,
+        has_focused_pane: 0,
+        mode: 0,
+        reserved: 0,
+        gesture_raw: 0.,
+        focused_pane: std::ptr::null(),
+        focused_pane_len: 0,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller's contract.
+        match unsafe { scroll.as_ref() } {
+            Some(scroll) => scroll.status(),
+            None => empty,
+        }
+    }))
+    .unwrap_or(empty)
 }

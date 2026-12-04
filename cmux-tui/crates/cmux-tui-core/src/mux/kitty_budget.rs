@@ -22,7 +22,8 @@ impl Mux {
         self: &Arc<Self>,
         surface: SurfaceId,
     ) -> anyhow::Result<KittyImageBudgetReservation> {
-        let mut budget = self.kitty_image_budget.lock().unwrap();
+        let mut budget =
+            self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::prune_dead_kitty_image_surfaces(&mut budget);
         anyhow::ensure!(
             !budget.entries.contains_key(&surface),
@@ -52,7 +53,8 @@ impl Mux {
         applied: KittyGraphicsLimits,
     ) -> anyhow::Result<()> {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget =
+                self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let entry = budget
                 .entries
                 .get_mut(&id)
@@ -71,7 +73,8 @@ impl Mux {
 
     pub(super) fn cancel_kitty_image_surface_reservation(self: &Arc<Self>, id: SurfaceId) {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget =
+                self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if budget.entries.get(&id).is_some_and(|entry| entry.surface.is_none()) {
                 budget.entries.remove(&id);
                 Self::rebalance_kitty_image_budget_owners(&mut budget);
@@ -86,7 +89,8 @@ impl Mux {
         surface: &Surface,
     ) -> anyhow::Result<()> {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget =
+                self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if Self::remove_kitty_image_entry(&mut budget, surface) {
                 Self::rebalance_kitty_image_budget_owners(&mut budget);
             }
@@ -102,7 +106,11 @@ impl Mux {
     ) -> Option<TerminalHostIdentity> {
         surface.terminal_host_identity().or_else(|| {
             let runtime = surface.terminal_runtime_id()?;
-            self.reserved_in_process_terminals.lock().unwrap().get(&runtime).cloned()
+            self.reserved_in_process_terminals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&runtime)
+                .cloned()
         })
     }
 
@@ -110,7 +118,8 @@ impl Mux {
         &self,
         surface: &Arc<Surface>,
     ) -> anyhow::Result<KittyGraphicsLimits> {
-        let mut budget = self.kitty_image_budget.lock().unwrap();
+        let mut budget =
+            self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::prune_dead_kitty_image_surfaces(&mut budget);
         let target = kitty_image_limits_for_capacity(budget.capacity);
         let entry = budget
@@ -151,7 +160,8 @@ impl Mux {
         applied: KittyGraphicsLimits,
     ) -> bool {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget =
+                self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             Self::prune_dead_kitty_image_surfaces(&mut budget);
             let Some(entry) = budget.entries.get_mut(&surface.id) else { return false };
             let owns_entry = entry
@@ -234,7 +244,8 @@ impl Mux {
 
     pub(super) fn start_kitty_image_budget_worker(self: &Arc<Self>) {
         let should_start = {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget =
+                self.kitty_image_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             Self::prune_dead_kitty_image_surfaces(&mut budget);
             let target = kitty_image_limits_for_capacity(budget.capacity);
             let has_work = budget.entries.values().any(|entry| {
@@ -261,7 +272,10 @@ impl Mux {
             .name("kitty-image-budget".into())
             .spawn(move || Self::run_kitty_image_budget_worker(mux))
         {
-            self.kitty_image_budget.lock().unwrap().worker_running = false;
+            self.kitty_image_budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .worker_running = false;
             self.kitty_image_budget_changed.notify_all();
             self.emit(MuxEvent::GraphicsStatus(
                 GraphicsStatus::KittyImageBudgetWorkerStartFailed {
@@ -282,7 +296,10 @@ impl Mux {
         loop {
             let Some(mux) = mux.upgrade() else { return };
             if mux.shutting_down.load(Ordering::Acquire) {
-                let mut budget = mux.kitty_image_budget.lock().unwrap();
+                let mut budget = mux
+                    .kitty_image_budget
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 budget.expansion_in_flight = false;
                 budget.worker_running = false;
                 drop(budget);
@@ -296,7 +313,10 @@ impl Mux {
             let mut retained_pending = Vec::new();
             let mut pending_completed = false;
             {
-                let mut budget = mux.kitty_image_budget.lock().unwrap();
+                let mut budget = mux
+                    .kitty_image_budget
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 for pending in pending_operations.drain(..) {
                     let Some(result) = pending.result.try_take() else {
                         retained_pending.push(pending);
@@ -336,7 +356,10 @@ impl Mux {
             let pending_ids =
                 pending_operations.iter().map(|pending| pending.surface_id).collect::<HashSet<_>>();
             let (tasks, deferred_expansion) = {
-                let mut budget = mux.kitty_image_budget.lock().unwrap();
+                let mut budget = mux
+                    .kitty_image_budget
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 Self::prune_dead_kitty_image_surfaces(&mut budget);
                 let target = kitty_image_limits_for_capacity(budget.capacity);
                 let mut tasks = Vec::new();
@@ -427,7 +450,10 @@ impl Mux {
                         mux.apply_kitty_image_limits(surface, *limits, deadline)
                     },
                 );
-                let mut budget = mux.kitty_image_budget.lock().unwrap();
+                let mut budget = mux
+                    .kitty_image_budget
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let mut retry_expansion = false;
                 for ((id, surface, limits, expanding), result) in tasks.iter().zip(results) {
                     match result {
@@ -507,7 +533,10 @@ impl Mux {
                 }));
             }
             if retry_exhausted {
-                let mut budget = mux.kitty_image_budget.lock().unwrap();
+                let mut budget = mux
+                    .kitty_image_budget
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let blocked = failed_surface_ids
                     .into_iter()
                     .filter(|id| budget.entries.contains_key(id))

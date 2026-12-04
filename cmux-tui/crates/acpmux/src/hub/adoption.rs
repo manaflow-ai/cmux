@@ -68,7 +68,8 @@ impl Hub {
                 })
                 .unwrap_or_else(|| family.to_owned())
         };
-        let homes = self.harness_homes.lock().unwrap().clone();
+        let homes =
+            self.harness_homes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let id = agent_session_id.to_owned();
         let index = self.chats.get().filter(|_| !remote).cloned();
         let (found, _) = tokio::task::spawn_blocking(move || {
@@ -118,7 +119,11 @@ impl Hub {
         // The store the resuming harness reads: its spawn env's home, else
         // the daemon's, else a store the chat index holds the chat in. The
         // store walk, the record read and the holder check are blocking I/O.
-        let homes = self.harness_homes.lock().unwrap().with_env(env);
+        let homes = self
+            .harness_homes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .with_env(env);
         let index = self.chats.get().filter(|_| !remote).cloned();
         if a.watch && !matches!(family, "claude" | "codex") {
             return Err(RpcError::invalid_params(format!(
@@ -203,7 +208,12 @@ impl Hub {
         family: &str,
         agent_session_id: &str,
     ) -> Option<Arc<Session>> {
-        adopted_in(&self.sessions.lock().unwrap(), stores, family, agent_session_id)
+        adopted_in(
+            &self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            stores,
+            family,
+            agent_session_id,
+        )
     }
 
     /// An agent that could not load the adopted session started a fresh one
@@ -571,7 +581,7 @@ impl Hub {
         }
         // The chat's title and counts come from its past, as live turns set them (turns.rs).
         {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if m.title.is_none()
                 && let Some(first) =
                     turns.iter().find_map(|t| t.prompt.lines().find(|l| !l.trim().is_empty()))

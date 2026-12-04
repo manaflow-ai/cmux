@@ -3,6 +3,8 @@
 //! module `CCmuxSignCloneSweepFFI`). Glue only: the rules, their tests and
 //! `cmux sign-clones sweep` live in that crate.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 pub use cmux_sign_clone_sweep::Report as CmuxSignCloneSweepReport;
 
 /// One bounded pass on this Mac; `None` when nothing could be checked.
@@ -33,12 +35,21 @@ pub unsafe extern "C" fn cmux_sign_clone_sweep(
     max_clones: u32,
     out: *mut CmuxSignCloneSweepReport,
 ) -> bool {
-    let result = sweep_host(cmux_sign_clone_sweep::Budget { max_bytes, max_clones });
-    // SAFETY: `out` is null or writable per the contract above.
-    if let Some(out) = unsafe { out.as_mut() } {
-        *out = result.unwrap_or_default();
-    }
-    result.is_some()
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = sweep_host(cmux_sign_clone_sweep::Budget { max_bytes, max_clones });
+        // SAFETY: `out` is null or writable per the contract above.
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = result.unwrap_or_default();
+        }
+        result.is_some()
+    }))
+    .unwrap_or_else(|_| {
+        // SAFETY: `out` is null or writable per the contract above.
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = CmuxSignCloneSweepReport::default();
+        }
+        false
+    })
 }
 
 #[cfg(test)]

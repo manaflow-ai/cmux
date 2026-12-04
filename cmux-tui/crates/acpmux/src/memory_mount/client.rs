@@ -91,7 +91,7 @@ struct ErrorBody {
     current: Option<Current>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 struct PutBody {
     #[serde(default)]
     version: Option<u64>,
@@ -271,8 +271,12 @@ async fn read_tree(response: reqwest::Response, what: &str) -> Result<Tree> {
 async fn wrote(response: reqwest::Response, if_match: u64, what: &str) -> Result<Wrote> {
     let status = response.status();
     if status.is_success() {
-        let bytes = response.bytes().await.unwrap_or_default();
-        let body: PutBody = serde_json::from_slice(&bytes).unwrap_or_default();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Wrote::Ok { version: if_match + 1 });
+        }
+        let bytes = response.bytes().await.with_context(|| format!("memory {what} body"))?;
+        let body: PutBody =
+            serde_json::from_slice(&bytes).with_context(|| format!("memory {what} body"))?;
         return Ok(Wrote::Ok { version: body.version.unwrap_or(if_match + 1) });
     }
     let body = error_code(response).await;

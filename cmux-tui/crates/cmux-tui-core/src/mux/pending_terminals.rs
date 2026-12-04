@@ -12,7 +12,7 @@ impl Mux {
     pub(crate) fn pending_terminals_snapshot(&self) -> HashMap<String, PendingTerminal> {
         self.pending_terminals
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|(public_id, (_, pending))| (public_id.clone(), pending.clone()))
             .collect()
@@ -20,7 +20,7 @@ impl Mux {
 
     /// Typed ends of surfaceless ended terminals, keyed by public terminal id.
     pub(crate) fn terminal_ends_snapshot(&self) -> HashMap<String, Value> {
-        self.terminal_ends.lock().unwrap().clone()
+        self.terminal_ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// A terminal's typed end as its tab JSON shows it, with the cause of a
@@ -106,7 +106,11 @@ impl Mux {
 
     /// Whether a terminal's host may run while it has no runtime here.
     pub(crate) fn terminal_is_pending(&self, terminal_id: &str) -> bool {
-        self.pending_terminals.lock().unwrap().values().any(|(id, _)| id == terminal_id)
+        self.pending_terminals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|(id, _)| id == terminal_id)
     }
 
     /// Whether a pending terminal may be closed. An adopting host speaks this
@@ -138,13 +142,16 @@ impl Mux {
     pub(super) fn clear_adopting_marker(&self, terminal_id: &str) {
         self.pending_terminals
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|_, (id, pending)| id != terminal_id || *pending != PendingTerminal::Adopting);
     }
 
     /// Forget the recorded end of a terminal that is gone (closed).
     pub(crate) fn forget_terminal_end(&self, public_id: &str) {
-        self.terminal_ends.lock().unwrap().remove(public_id);
+        self.terminal_ends
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(public_id);
         self.terminal_loss_causes.lock().unwrap_or_else(PoisonError::into_inner).forget(public_id);
     }
 
@@ -167,7 +174,11 @@ impl Mux {
     #[cfg(any(unix, windows))]
     /// Returns whether the marker was set (false: the public id is unknown).
     pub(super) fn set_pending_terminal(&self, terminal_id: &str, pending: PendingTerminal) -> bool {
-        let public_id = self.workspace_registry.lock().unwrap().terminal_resource_id(terminal_id);
+        let public_id = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .terminal_resource_id(terminal_id);
         let Ok(Some(public_id)) = public_id else { return false };
         self.set_pending_terminal_as(public_id, terminal_id, pending);
         true
@@ -183,7 +194,7 @@ impl Mux {
     ) {
         self.pending_terminals
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(public_id.as_str().to_string(), (terminal_id.to_string(), pending));
     }
 
@@ -191,7 +202,8 @@ impl Mux {
     /// marker stays: only its worker clears it.
     #[cfg(any(unix, windows))]
     pub(super) fn clear_pending_terminal(&self, terminal_id: &str) -> bool {
-        let mut pending = self.pending_terminals.lock().unwrap();
+        let mut pending =
+            self.pending_terminals.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = pending.len();
         pending
             .retain(|_, (id, marker)| id != terminal_id || *marker == PendingTerminal::Respawning);
@@ -213,7 +225,8 @@ impl Mux {
     #[cfg(any(unix, windows))]
     pub(super) fn record_terminal_end(&self, terminal_id: &str) {
         let (terminal, public_id) = {
-            let registry = self.workspace_registry.lock().unwrap();
+            let registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (registry.terminal_record(terminal_id), registry.terminal_resource_id(terminal_id))
         };
         let (Ok(Some(terminal)), Ok(Some(public_id))) = (terminal, public_id) else { return };
@@ -234,7 +247,10 @@ impl Mux {
                 public_id.as_str(),
             );
         }
-        self.terminal_ends.lock().unwrap().insert(public_id.as_str().to_string(), end);
+        self.terminal_ends
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(public_id.as_str().to_string(), end);
     }
 
     /// Watch an unadoptable host: when its live marker frees (the host
@@ -357,7 +373,7 @@ impl Mux {
             let lifecycle = self
                 .workspace_registry
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .terminal_record(&record.terminal_id)?
                 .map(|terminal| terminal.lifecycle);
             if matches!(

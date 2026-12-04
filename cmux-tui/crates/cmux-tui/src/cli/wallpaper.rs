@@ -541,7 +541,7 @@ pub(super) fn system_pictures(folder: &Path) -> Vec<SystemPicture> {
             Some(SystemPicture { name, path, dynamic })
         })
         .collect();
-    pictures.sort_by_key(|picture| picture.name.to_lowercase());
+    pictures.sort_by_cached_key(|picture| picture.name.to_lowercase());
     pictures
 }
 

@@ -255,7 +255,7 @@ impl Mux {
         }
         let notifications = self.tree_decorations();
         let renamed = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(wi) = state
                 .workspaces
                 .iter()
@@ -319,7 +319,7 @@ impl Mux {
         // entry still carries the renamed tab.
         let notifications = self.tree_decorations();
         let delta = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (|| {
                 let pane = state.pane_of(target)?;
                 let (wi, si) = state.screen_of(pane)?;
@@ -358,7 +358,7 @@ impl Mux {
         delta: Option<isize>,
     ) {
         let screen = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let active = state.active_workspace;
             let Some(ws) = state.workspaces.get(active) else { return };
             let len = ws.screens.len();
@@ -397,7 +397,7 @@ impl Mux {
         delta: Option<isize>,
     ) {
         let workspace = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let len = state.workspaces.len();
             if len == 0 {
                 return;

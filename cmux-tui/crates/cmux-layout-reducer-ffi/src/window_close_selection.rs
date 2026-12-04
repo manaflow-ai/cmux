@@ -94,17 +94,20 @@ pub extern "C" fn cmux_window_close_selection_relation(
     may_change_view: u8,
     after_current: u8,
 ) -> u8 {
-    let facts = CreateFacts {
-        opens_new_tab_page: opens_new_tab_page != 0,
-        persons_action: persons_action != 0,
-        may_change_view: may_change_view != 0,
-        after_current: after_current != 0,
-    };
-    match create_relation(facts) {
-        None => RELATION_NONE,
-        Some(OpenerKind::Quick) => RELATION_QUICK,
-        Some(OpenerKind::Task) => RELATION_TASK,
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let facts = CreateFacts {
+            opens_new_tab_page: opens_new_tab_page != 0,
+            persons_action: persons_action != 0,
+            may_change_view: may_change_view != 0,
+            after_current: after_current != 0,
+        };
+        match create_relation(facts) {
+            None => RELATION_NONE,
+            Some(OpenerKind::Quick) => RELATION_QUICK,
+            Some(OpenerKind::Task) => RELATION_TASK,
+        }
+    }))
+    .unwrap_or(RELATION_NONE)
 }
 
 /// The state of every window's workspaces (one for the app). Free with

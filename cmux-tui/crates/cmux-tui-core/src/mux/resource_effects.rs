@@ -42,7 +42,8 @@ impl Mux {
     pub(crate) fn local_resource_context(
         &self,
     ) -> anyhow::Result<crate::resource_api::LocalResourceContext> {
-        let registry = self.workspace_registry.lock().unwrap();
+        let registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let topology = registry.resource_topology_snapshot()?;
         Ok(crate::resource_api::LocalResourceContext {
             machine_id: registry.machine_id().clone(),
@@ -59,7 +60,8 @@ impl Mux {
         &self,
         project: impl FnOnce(&WorkspaceRegistry, &State) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let registry = self.workspace_registry.lock().unwrap();
+        let registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = self.lock_state_pinned(&registry).unwrap();
         project(&registry, &state)
     }
@@ -71,11 +73,10 @@ impl Mux {
         operation: &str,
         fingerprint: &Value,
     ) -> anyhow::Result<Option<ResourceEffectPreparation>> {
-        self.workspace_registry.lock().unwrap().lookup_resource_effect(
-            idempotency_key,
-            operation,
-            fingerprint,
-        )
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .lookup_resource_effect(idempotency_key, operation, fingerprint)
     }
 
     pub(crate) fn resource_input_receipt_hmac(
@@ -84,11 +85,10 @@ impl Mux {
         operation: &str,
         canonical_fields: &[u8],
     ) -> [u8; 32] {
-        self.workspace_registry.lock().unwrap().resource_input_receipt_hmac(
-            idempotency_key,
-            operation,
-            canonical_fields,
-        )
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .resource_input_receipt_hmac(idempotency_key, operation, canonical_fields)
     }
 
     /// Commit an agent report and its resource projection under the sequence
@@ -104,14 +104,17 @@ impl Mux {
         expected_generation: Option<&str>,
         expected_revision: Option<u64>,
     ) -> anyhow::Result<ResourceEffectPreparation> {
-        self.workspace_registry.lock().unwrap().prepare_resource_effect_for(
-            mutation,
-            operation,
-            fingerprint,
-            intent,
-            expected_generation,
-            expected_revision,
-        )
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .prepare_resource_effect_for(
+                mutation,
+                operation,
+                fingerprint,
+                intent,
+                expected_generation,
+                expected_revision,
+            )
     }
 
     /// One durable commit that records a new effect intent as `executing`
@@ -144,11 +147,10 @@ impl Mux {
         operation: &str,
         fingerprint: &Value,
     ) -> anyhow::Result<Value> {
-        self.workspace_registry.lock().unwrap().mark_resource_effect_executing(
-            idempotency_key,
-            operation,
-            fingerprint,
-        )
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .mark_resource_effect_executing(idempotency_key, operation, fingerprint)
     }
 
     #[track_caller]
@@ -160,7 +162,8 @@ impl Mux {
         outcome: &ResourceEffectOutcome,
         deltas: Option<&Value>,
     ) -> anyhow::Result<u64> {
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (intent, finish) = registry.prepare_effect_outcome_intent(
             idempotency_key,
             operation,
@@ -172,7 +175,10 @@ impl Mux {
         // effect_commit.rs); the connection and state are not held.
         let revision = self.commit_effect_intent(&mut registry, intent, finish)?.revision();
         if deltas.is_some() {
-            self.state.lock().unwrap().resource_revision = revision;
+            self.state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .resource_revision = revision;
             drop(registry);
             self.publish_resource_event();
         } else {
@@ -198,7 +204,8 @@ impl Mux {
         fingerprint: &Value,
         project: impl FnOnce(&WorkspaceRegistry, &mut State) -> anyhow::Result<ResourceEffectProjection>,
     ) -> anyhow::Result<ResourcePatchCommit> {
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut state = self.lock_state_pinned(&registry).unwrap();
         crate::debug_spans::mark("projection.locked");
         let mut projection = project(&registry, &mut state)?;
@@ -460,7 +467,10 @@ impl Mux {
         &self,
         idempotency_key: &str,
     ) -> anyhow::Result<()> {
-        self.workspace_registry.lock().unwrap().mark_resource_effect_indeterminate(idempotency_key)
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .mark_resource_effect_indeterminate(idempotency_key)
     }
 
     #[track_caller]
@@ -468,7 +478,12 @@ impl Mux {
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<SurfaceId> {
-        self.state.lock().unwrap().terminal_catalog.get(terminal_id).map(|surface| surface.id)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .terminal_catalog
+            .get(terminal_id)
+            .map(|surface| surface.id)
     }
 
     /// The surface a client's tab shows `terminal_id` in ([`State::terminal_view_surface`]):
@@ -494,7 +509,7 @@ impl Mux {
         &self,
         pane: Option<PaneId>,
     ) -> anyhow::Result<crate::ResourceSelectors> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let pane = pane.or_else(|| state.active_pane()).context("session has no active pane")?;
         let (workspace_index, screen_index) =
             state.screen_of(pane).context("pane has no containing screen")?;
@@ -516,7 +531,7 @@ impl Mux {
         &self,
         workspace: Option<WorkspaceId>,
     ) -> anyhow::Result<crate::ResourceSelectors> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let workspace = match workspace {
             Some(workspace) => state
                 .workspaces
@@ -549,7 +564,7 @@ impl Mux {
         .map_err(anyhow::Error::new)?;
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .resource_indexes
             .tabs
             .get(&tab)
@@ -561,7 +576,8 @@ impl Mux {
         &self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<bool> {
-        let registry = self.workspace_registry.lock().unwrap();
+        let registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(host_id) = registry.terminal_host_id(terminal_id)? else {
             return Ok(false);
         };

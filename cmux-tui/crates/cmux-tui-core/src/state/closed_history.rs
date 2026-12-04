@@ -343,11 +343,12 @@ impl Mux {
     ) -> anyhow::Result<StateCommit> {
         let _serial = REOPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let fingerprint = request.fingerprint();
-        if let Some(replay) = self.workspace_registry.lock().unwrap().replay_resource_patch(
-            mutation,
-            OPERATION,
-            &fingerprint,
-        )? {
+        if let Some(replay) = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replay_resource_patch(mutation, OPERATION, &fingerprint)?
+        {
             return Ok(replay.into());
         }
         let by_tab = match &request.tab {

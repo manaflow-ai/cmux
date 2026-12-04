@@ -9,7 +9,8 @@ impl Mux {
     /// surfaces as live agents.
     pub(super) fn purge_surface_side_tables(&self, surface: SurfaceId) {
         let lifecycle = self.lock_client_sizing_lifecycle();
-        let mut sizing = self.client_sizing.lock().unwrap();
+        let mut sizing =
+            self.client_sizing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         sizing.surfaces.remove(&surface);
         sizing.report_order.retain(|(reported_surface, _), _| *reported_surface != surface);
         sizing.policies.remove(&surface);
@@ -53,20 +54,33 @@ impl Mux {
 
     pub(super) fn purge_terminal_side_tables(&self, terminal_id: &TerminalPublicId) {
         let pending_cleanup = {
-            let mut registry = self.workspace_registry.lock().unwrap();
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             registry.purge_agent_hook_pending_for_terminal(terminal_id)
         };
         if pending_cleanup.is_err() {
             self.report_internal_diagnostic("terminal agent hook cleanup deferred");
         }
         // The registry guard is dropped before acquiring the fence guard.
-        self.agent_hook_fences.lock().unwrap().remove(terminal_id);
+        self.agent_hook_fences
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(terminal_id);
         self.agent_hook_children.lock().unwrap_or_else(|e| e.into_inner()).remove(terminal_id);
-        self.agent_records.lock().unwrap().remove(terminal_id);
-        self.agent_presence.lock().unwrap().remove(terminal_id);
+        self.agent_records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(terminal_id);
+        self.agent_presence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(terminal_id);
         self.agent_hooks_at_rest.forget_terminal(terminal_id);
         self.agent_plugin_reports_at_rest.forget_terminal(terminal_id);
-        self.agent_prompts.lock().unwrap().forget(terminal_id);
+        self.agent_prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .forget(terminal_id);
         self.output_store.forget(terminal_id);
         // Terminal lifecycle does not flow through `agent.*` journal events
         // yet, so a closed terminal retires its roster entry explicitly, and
@@ -81,14 +95,20 @@ impl Mux {
 
     pub(super) fn purge_terminal_runtime_side_tables(&self, runtime: &Surface) {
         if let Some(runtime_id) = runtime.terminal_runtime_id() {
-            self.reserved_in_process_terminals.lock().unwrap().remove(&runtime_id);
-            let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
-            let mut pending = self.pending_cell_pixels.lock().unwrap();
+            self.reserved_in_process_terminals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&runtime_id);
+            let _cell_pixel_lifecycle =
+                self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut pending =
+                self.pending_cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(update) = pending.as_mut() {
                 update.failures.remove(&runtime_id);
                 if update.failures.is_empty() {
                     let target = update.target;
-                    *self.cell_pixels.lock().unwrap() = target;
+                    *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        target;
                     *pending = None;
                 }
             }
@@ -148,7 +168,9 @@ impl Mux {
         self.finalize_terminal_journal_timed("shutdown", screen_checkpoint, Some(&mut laps));
         self.journal_kernel.shutdown();
         laps.lap("shutdown.journal_kernel");
-        if let Some(runtime) = self.browser_runtime.lock().unwrap().take() {
+        if let Some(runtime) =
+            self.browser_runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        {
             runtime.shutdown();
         }
         laps.lap("shutdown.browsers");
@@ -422,7 +444,12 @@ impl Mux {
         self.respawn_gate.wake_all();
         // The journal hook dispatcher waits on the shared journal.
         self.journal_kernel.wake_waiters();
-        if let Some(waker) = self.daemon_shutdown_waker.lock().unwrap().as_ref() {
+        if let Some(waker) = self
+            .daemon_shutdown_waker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
             waker();
         }
     }
@@ -430,7 +457,8 @@ impl Mux {
     /// Install the callback that `request_daemon_shutdown` runs after it
     /// sets the flag (the headless owner loop's wake).
     pub fn set_daemon_shutdown_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
-        *self.daemon_shutdown_waker.lock().unwrap() = Some(Box::new(waker));
+        *self.daemon_shutdown_waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(Box::new(waker));
     }
 
     pub fn daemon_shutdown_requested(&self) -> bool {
@@ -439,21 +467,23 @@ impl Mux {
 
     /// Update options used for future surface/browser launches.
     pub fn update_surface_options(&self, update: impl FnOnce(&mut SurfaceOptions)) {
-        let mut options = self.surface_options.lock().unwrap();
+        let mut options =
+            self.surface_options.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         update(&mut options);
     }
 
     /// The latest machine-level model spend readout, or `None` when the
     /// daemon has no usable readout.
     pub fn machine_usage(&self) -> Option<MachineUsage> {
-        self.machine_usage.lock().unwrap().clone()
+        self.machine_usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Replace the machine-level spend readout. Subscribers are told only
     /// when the readout actually changed, so a steady poll stays silent.
     pub fn set_machine_usage(&self, usage: Option<MachineUsage>) {
         {
-            let mut current = self.machine_usage.lock().unwrap();
+            let mut current =
+                self.machine_usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if *current == usage {
                 return;
             }

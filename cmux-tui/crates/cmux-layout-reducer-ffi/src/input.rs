@@ -337,15 +337,18 @@ pub unsafe extern "C" fn cmux_input_focus_current(
     window: *const u8,
     window_len: usize,
 ) -> *const CmuxFocusReply {
-    if input.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
-    let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
-    else {
-        return std::ptr::null();
-    };
-    reply(input.focus_current(window))
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
+        let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
+        else {
+            return std::ptr::null();
+        };
+        reply(input.focus_current(window))
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// `cmux_focus_set_close_focus` for one window.
@@ -360,17 +363,22 @@ pub unsafe extern "C" fn cmux_input_focus_set_close_focus(
     window_len: usize,
     policy: u8,
 ) {
-    if input.is_null() {
-        return;
-    }
-    // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
-    let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
-    else {
-        return;
-    };
-    let policy =
-        if policy == 1 { CloseFocusPolicy::MostRecent } else { CloseFocusPolicy::PreviousNeighbor };
-    input.focus_set_close_focus(window, policy);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return;
+        }
+        // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
+        let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
+        else {
+            return;
+        };
+        let policy = if policy == 1 {
+            CloseFocusPolicy::MostRecent
+        } else {
+            CloseFocusPolicy::PreviousNeighbor
+        };
+        input.focus_set_close_focus(window, policy);
+    }));
 }
 
 /// `cmux_focus_recent_panes` for one window.
@@ -387,26 +395,29 @@ pub unsafe extern "C" fn cmux_input_focus_recent_panes(
     workspace_len: usize,
     has_workspace: u8,
 ) -> *const CmuxFocusStrings {
-    if input.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
-    let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
-    else {
-        return std::ptr::null();
-    };
-    let workspace = if has_workspace == 0 {
-        None
-    } else {
-        // SAFETY: the caller's contract.
-        match unsafe { text(workspace, workspace_len) } {
-            Some(text) => Some(text),
-            None => return std::ptr::null(),
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return std::ptr::null();
         }
-    };
-    input
-        .focus_recent_panes(window, workspace)
-        .map_or(std::ptr::null(), |list| list as *const CmuxFocusStrings)
+        // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
+        let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
+        else {
+            return std::ptr::null();
+        };
+        let workspace = if has_workspace == 0 {
+            None
+        } else {
+            // SAFETY: the caller's contract.
+            match unsafe { text(workspace, workspace_len) } {
+                Some(text) => Some(text),
+                None => return std::ptr::null(),
+            }
+        };
+        input
+            .focus_recent_panes(window, workspace)
+            .map_or(std::ptr::null(), |list| list as *const CmuxFocusStrings)
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// `cmux_focus_remembered` for one window.
@@ -420,15 +431,20 @@ pub unsafe extern "C" fn cmux_input_focus_remembered(
     window: *const u8,
     window_len: usize,
 ) -> *const CmuxFocusStrings {
-    if input.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
-    let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
-    else {
-        return std::ptr::null();
-    };
-    input.focus_remembered(window).map_or(std::ptr::null(), |list| list as *const CmuxFocusStrings)
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
+        let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
+        else {
+            return std::ptr::null();
+        };
+        input
+            .focus_remembered(window)
+            .map_or(std::ptr::null(), |list| list as *const CmuxFocusStrings)
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// `cmux_focus_pane_moved` for one window (0 for a window that is not open or bad bytes).
@@ -478,15 +494,17 @@ pub unsafe extern "C" fn cmux_input_focus_frame_presented(
     serial: u64,
     time: f64,
 ) {
-    if input.is_null() {
-        return;
-    }
-    // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
-    let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
-    else {
-        return;
-    };
-    input.focus_frame_presented(window, serial, time);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return;
+        }
+        // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
+        let (input, Some(window)) = (unsafe { &mut *input }, unsafe { text(window, window_len) })
+        else {
+            return;
+        };
+        input.focus_frame_presented(window, serial, time);
+    }));
 }
 
 /// `cmux_focus_pane_emptied` for one window.
@@ -558,17 +576,21 @@ pub unsafe extern "C" fn cmux_input_focus_export_json(
     window: *const u8,
     window_len: usize,
 ) -> *mut c_char {
-    if input.is_null() {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
-    let (input, Some(window)) = (unsafe { &*input }, unsafe { text(window, window_len) }) else {
-        return std::ptr::null_mut();
-    };
-    input
-        .focus_export(window)
-        .and_then(|text| CString::new(text).ok())
-        .map_or(std::ptr::null_mut(), CString::into_raw)
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: a live handle used by one thread; the caller's contract for the bytes.
+        let (input, Some(window)) = (unsafe { &*input }, unsafe { text(window, window_len) })
+        else {
+            return std::ptr::null_mut();
+        };
+        input
+            .focus_export(window)
+            .and_then(|text| CString::new(text).ok())
+            .map_or(std::ptr::null_mut(), CString::into_raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// `cmux_focus_import_json` for one window: 0 when it decoded, -2 when not (the state is kept).

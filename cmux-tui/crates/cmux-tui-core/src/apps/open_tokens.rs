@@ -82,7 +82,7 @@ impl Supervisor {
         app: &str,
         now: Instant,
     ) -> Option<OpenTokenUse> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let minted = inner.open_tokens.remove(token)?;
         inner.open_tokens.retain(|_, t| t.expires > now);
         // The op must still be one of the app's openOps (the manifest may have

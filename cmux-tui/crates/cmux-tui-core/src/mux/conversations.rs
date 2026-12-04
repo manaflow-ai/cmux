@@ -67,7 +67,8 @@ impl Mux {
         &self,
         operation: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut store = self.conversations.store.lock().unwrap();
+        let mut store =
+            self.conversations.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if store.is_none() {
             let directory = self.session_state_directory();
             *store = Some(ConversationStore::open(directory.as_deref())?);
@@ -95,7 +96,8 @@ impl Mux {
         write: impl FnOnce(&mut ConversationStore) -> anyhow::Result<T>,
         publish: impl FnOnce(&T) -> Vec<MuxEvent>,
     ) -> anyhow::Result<T> {
-        let _order = self.conversations.publish.lock().unwrap();
+        let _order =
+            self.conversations.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let value = self.with_conversations(write)?;
         for event in publish(&value) {
             // A participant's posted message ends its typing (every client

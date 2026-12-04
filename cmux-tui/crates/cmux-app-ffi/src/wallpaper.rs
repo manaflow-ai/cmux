@@ -395,7 +395,7 @@ pub extern "C" fn cmux_wallpaper_abi_version() -> u32 {
 /// sorted by id; the `smoke` test sample is not among them).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_first_party_count() -> usize {
-    cmux_wallpaper::first_party().len()
+    catch_unwind(AssertUnwindSafe(|| cmux_wallpaper::first_party().len())).unwrap_or(0)
 }
 
 fn static_text(text: Option<&'static str>, len: *mut usize) -> *const u8 {
@@ -418,7 +418,10 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_manifest_json(
     index: usize,
     len: *mut usize,
 ) -> *const u8 {
-    static_text(cmux_wallpaper::first_party_at(index).map(|w| w.manifest_json), len)
+    catch_unwind(AssertUnwindSafe(|| {
+        static_text(cmux_wallpaper::first_party_at(index).map(|w| w.manifest_json), len)
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// First-party wallpaper `index`'s program (`wallpaper.wgsl`): static UTF-8
@@ -431,7 +434,10 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_source(
     index: usize,
     len: *mut usize,
 ) -> *const u8 {
-    static_text(cmux_wallpaper::first_party_at(index).map(|w| w.source), len)
+    catch_unwind(AssertUnwindSafe(|| {
+        static_text(cmux_wallpaper::first_party_at(index).map(|w| w.source), len)
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// First-party wallpaper `index`'s program in Metal Shading Language 2.1,
@@ -448,7 +454,10 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_msl(
     index: usize,
     len: *mut usize,
 ) -> *const u8 {
-    static_text(cmux_wallpaper::first_party_at(index).map(|w| w.msl), len)
+    catch_unwind(AssertUnwindSafe(|| {
+        static_text(cmux_wallpaper::first_party_at(index).map(|w| w.msl), len)
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 fn manifest_result(json: &[u8]) -> CmuxWallpaperManifestResult {
@@ -527,29 +536,33 @@ pub unsafe extern "C" fn cmux_wallpaper_schedule(
         draw_one,
         hold_reason: reason,
     };
-    if input.is_null() {
-        return held(1, false, 1.0);
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    let input = ScheduleInput::from(unsafe { &*input });
-    match cmux_wallpaper::schedule(&input) {
-        Decision::Hold { reason, draw_one, scale } => held(reason as u8, draw_one, scale),
-        Decision::Run { fps, interval_s, scale } => CmuxWallpaperDecision {
-            interval_s,
-            scale,
-            fps,
-            run: true,
-            draw_one: false,
-            hold_reason: 0,
-        },
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() {
+            return held(1, false, 1.0);
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        let input = ScheduleInput::from(unsafe { &*input });
+        match cmux_wallpaper::schedule(&input) {
+            Decision::Hold { reason, draw_one, scale } => held(reason as u8, draw_one, scale),
+            Decision::Run { fps, interval_s, scale } => CmuxWallpaperDecision {
+                interval_s,
+                scale,
+                fps,
+                run: true,
+                draw_one: false,
+                hold_reason: 0,
+            },
+        }
+    }))
+    .unwrap_or_else(|_| held(1, false, 1.0))
 }
 
 /// The GPU strike count after a frame that took `gpu_ms` on the GPU: one
 /// more when it passed 4 ms, else 0 (NaN or negative: unchanged).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_gpu_strikes(strikes: u32, gpu_ms: f32) -> u32 {
-    cmux_wallpaper::gpu_strikes(strikes, gpu_ms)
+    catch_unwind(AssertUnwindSafe(|| cmux_wallpaper::gpu_strikes(strikes, gpu_ms)))
+        .unwrap_or(strikes)
 }
 
 /// The floats in the Frame uniform (`cmux_wallpaper_frame_pack` writes this
@@ -572,21 +585,24 @@ pub unsafe extern "C" fn cmux_wallpaper_frame_pack(
     input: *const CmuxWallpaperFrameInput,
     out: *mut f32,
 ) -> bool {
-    if input.is_null() || out.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    let floats: [f32; CMUX_WALLPAPER_FRAME_FLOATS] =
-        cmux_wallpaper::pack_frame(&FrameInput::from(unsafe { &*input }));
-    // SAFETY: `out` has room for CMUX_WALLPAPER_FRAME_FLOATS floats per this function's contract.
-    unsafe { std::ptr::copy_nonoverlapping(floats.as_ptr(), out, CMUX_WALLPAPER_FRAME_FLOATS) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || out.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        let floats: [f32; CMUX_WALLPAPER_FRAME_FLOATS] =
+            cmux_wallpaper::pack_frame(&FrameInput::from(unsafe { &*input }));
+        // SAFETY: `out` has room for CMUX_WALLPAPER_FRAME_FLOATS floats per this function's contract.
+        unsafe { std::ptr::copy_nonoverlapping(floats.as_ptr(), out, CMUX_WALLPAPER_FRAME_FLOATS) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// One sRGB channel (0..1) in linear light, for the theme colors.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_srgb_to_linear(c: f32) -> f32 {
-    cmux_wallpaper::srgb_to_linear(c)
+    catch_unwind(AssertUnwindSafe(|| cmux_wallpaper::srgb_to_linear(c))).unwrap_or(0.0)
 }
 
 fn with_pointer(state: *mut CmuxWallpaperPointer, f: impl FnOnce(&mut PointerState)) {
@@ -606,13 +622,15 @@ fn with_pointer(state: *mut CmuxWallpaperPointer, f: impl FnOnce(&mut PointerSta
 /// `state` is null or points to a writable `CmuxWallpaperPointer`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_reset(state: *mut CmuxWallpaperPointer) {
-    if state.is_null() {
-        return;
-    }
-    // A write, never a read: the storage may be uninitialized (this call stands in for zeroing
-    // the struct), and reading it first would read uninitialized `bool`s.
-    // SAFETY: `state` is non-null and points to writable `CmuxWallpaperPointer` storage (contract above).
-    unsafe { state.write(PointerState::default().into()) };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return;
+        }
+        // A write, never a read: the storage may be uninitialized (this call stands in for zeroing
+        // the struct), and reading it first would read uninitialized `bool`s.
+        // SAFETY: `state` is non-null and points to writable `CmuxWallpaperPointer` storage (contract above).
+        unsafe { state.write(PointerState::default().into()) };
+    }));
 }
 
 /// A pointer move to (`x`, `y`) rendered pixels (top left origin) at time `t`
@@ -627,7 +645,9 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_update(
     y: f32,
     t: f64,
 ) {
-    with_pointer(state, |p| p.moved(x, y, t));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_pointer(state, |p| p.moved(x, y, t));
+    }));
 }
 
 /// The pointer left the window: presence heads to 0.
@@ -636,7 +656,9 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_update(
 /// `state` is null or points to a valid, writable `CmuxWallpaperPointer`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_leave(state: *mut CmuxWallpaperPointer) {
-    with_pointer(state, PointerState::left);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_pointer(state, PointerState::left);
+    }));
 }
 
 /// Steps presence and velocity easing to time `t` (once per drawn frame).
@@ -645,7 +667,9 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_leave(state: *mut CmuxWallpaperP
 /// `state` is null or points to a valid, writable `CmuxWallpaperPointer`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_advance(state: *mut CmuxWallpaperPointer, t: f64) {
-    with_pointer(state, |p| p.advance(t));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_pointer(state, |p| p.advance(t));
+    }));
 }
 
 /// Seconds since the pointer last moved at time `t`, capped at 10000 (the
@@ -658,11 +682,14 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_since_moved(
     state: *const CmuxWallpaperPointer,
     t: f64,
 ) -> f32 {
-    if state.is_null() {
-        return cmux_wallpaper::frame::MAX_SINCE_MOVED;
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    PointerState::from(unsafe { *state }).since_moved(t)
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return cmux_wallpaper::frame::MAX_SINCE_MOVED;
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        PointerState::from(unsafe { *state }).since_moved(t)
+    }))
+    .unwrap_or(cmux_wallpaper::frame::MAX_SINCE_MOVED)
 }
 
 /// True when nothing in `state` is easing (presence at its target, velocity
@@ -674,11 +701,14 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_since_moved(
 pub unsafe extern "C" fn cmux_wallpaper_pointer_settled(
     state: *const CmuxWallpaperPointer,
 ) -> bool {
-    if state.is_null() {
-        return true;
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    PointerState::from(unsafe { *state }).settled()
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return true;
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        PointerState::from(unsafe { *state }).settled()
+    }))
+    .unwrap_or(true)
 }
 
 /// Sets `state` to its start (no points).
@@ -687,11 +717,13 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_settled(
 /// `state` is null or points to a writable `CmuxWallpaperTrail`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_trail_reset(state: *mut CmuxWallpaperTrail) {
-    if state.is_null() {
-        return;
-    }
-    // SAFETY: non-null and writable per this function's contract.
-    unsafe { state.write(CmuxWallpaperTrail::default()) };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return;
+        }
+        // SAFETY: non-null and writable per this function's contract.
+        unsafe { state.write(CmuxWallpaperTrail::default()) };
+    }));
 }
 
 /// A pointer move to (`x`, `y`) at time `t` seconds (the values given to
@@ -708,14 +740,16 @@ pub unsafe extern "C" fn cmux_wallpaper_trail_update(
     y: f32,
     t: f64,
 ) {
-    if state.is_null() {
-        return;
-    }
-    // SAFETY: non-null, valid and writable per this function's contract.
-    let s = unsafe { &mut *state };
-    let mut trail = TrailState::from(&*s);
-    trail.moved(x, y, t);
-    *s = CmuxWallpaperTrail::from(&trail);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return;
+        }
+        // SAFETY: non-null, valid and writable per this function's contract.
+        let s = unsafe { &mut *state };
+        let mut trail = TrailState::from(&*s);
+        trail.moved(x, y, t);
+        *s = CmuxWallpaperTrail::from(&trail);
+    }));
 }
 
 /// Writes `Frame.trail` at time `now` to `out`: `CMUX_WALLPAPER_TRAIL_POINTS`
@@ -735,18 +769,21 @@ pub unsafe extern "C" fn cmux_wallpaper_trail_rows(
     scale: f32,
     out: *mut f32,
 ) -> bool {
-    if state.is_null() || out.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    let rows = TrailState::from(unsafe { &*state }).rows(now, scale);
-    let mut flat = [0.0f32; CMUX_WALLPAPER_TRAIL_FLOATS];
-    for (slot, v) in flat.iter_mut().zip(rows.iter().flatten()) {
-        *slot = *v;
-    }
-    // SAFETY: `out` has room for CMUX_WALLPAPER_TRAIL_FLOATS floats per this function's contract.
-    unsafe { std::ptr::copy_nonoverlapping(flat.as_ptr(), out, CMUX_WALLPAPER_TRAIL_FLOATS) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() || out.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        let rows = TrailState::from(unsafe { &*state }).rows(now, scale);
+        let mut flat = [0.0f32; CMUX_WALLPAPER_TRAIL_FLOATS];
+        for (slot, v) in flat.iter_mut().zip(rows.iter().flatten()) {
+            *slot = *v;
+        }
+        // SAFETY: `out` has room for CMUX_WALLPAPER_TRAIL_FLOATS floats per this function's contract.
+        unsafe { std::ptr::copy_nonoverlapping(flat.as_ptr(), out, CMUX_WALLPAPER_TRAIL_FLOATS) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// The agents' activity in a window (`ActivityState`). Zero it (or call
@@ -806,7 +843,9 @@ fn with_activity(state: *mut CmuxWallpaperActivity, f: impl FnOnce(&mut Activity
 /// `state` is null or points to a writable `CmuxWallpaperActivity`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_reset(state: *mut CmuxWallpaperActivity) {
-    with_activity(state, |a| *a = ActivityState::default());
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_activity(state, |a| *a = ActivityState::default());
+    }));
 }
 
 /// An agent event at time `t`: the level rises, and an event more than 0.4 s
@@ -816,7 +855,9 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_reset(state: *mut CmuxWallpaper
 /// `state` is null or points to a valid, writable `CmuxWallpaperActivity`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_event(state: *mut CmuxWallpaperActivity, t: f64) {
-    with_activity(state, |a| a.event(t));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_activity(state, |a| a.event(t));
+    }));
 }
 
 /// Steps the level's decay to time `t` (once per drawn frame).
@@ -828,7 +869,9 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_advance(
     state: *mut CmuxWallpaperActivity,
     t: f64,
 ) {
-    with_activity(state, |a| a.advance(t));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with_activity(state, |a| a.advance(t));
+    }));
 }
 
 /// Seconds since the newest counted agent event at time `t`, capped at 10000
@@ -842,11 +885,14 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_since_event(
     state: *const CmuxWallpaperActivity,
     t: f64,
 ) -> f32 {
-    if state.is_null() {
-        return cmux_wallpaper::frame::MAX_SINCE_MOVED;
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    ActivityState::from(unsafe { *state }).since_event(t)
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return cmux_wallpaper::frame::MAX_SINCE_MOVED;
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        ActivityState::from(unsafe { *state }).since_event(t)
+    }))
+    .unwrap_or(cmux_wallpaper::frame::MAX_SINCE_MOVED)
 }
 
 /// True when the activity needs no frames of its own at time `t` (the level
@@ -859,11 +905,14 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_settled(
     state: *const CmuxWallpaperActivity,
     t: f64,
 ) -> bool {
-    if state.is_null() {
-        return true;
-    }
-    // SAFETY: non-null and valid per this function's contract.
-    ActivityState::from(unsafe { *state }).settled(t)
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return true;
+        }
+        // SAFETY: non-null and valid per this function's contract.
+        ActivityState::from(unsafe { *state }).settled(t)
+    }))
+    .unwrap_or(true)
 }
 
 // MARK: Motion scenes (plans/cmux-next/motion-scenes.md)
@@ -958,10 +1007,12 @@ pub extern "C" fn cmux_wallpaper_scene_new_first_party(index: usize) -> *mut Cmu
 /// `scene` is null or a handle `cmux_wallpaper_scene_new*` returned, not yet freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_free(scene: *mut CmuxWallpaperScene) {
-    if !scene.is_null() {
-        // SAFETY: `scene` came from Box::into_raw in cmux_wallpaper_scene_new* and is freed once.
-        drop(unsafe { Box::from_raw(scene) });
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !scene.is_null() {
+            // SAFETY: `scene` came from Box::into_raw in cmux_wallpaper_scene_new* and is freed once.
+            drop(unsafe { Box::from_raw(scene) });
+        }
+    }));
 }
 
 /// Frees a string this library returned through an out-parameter
@@ -1027,11 +1078,14 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_evaluate(
 /// `scene` is null or a live handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_at_rest(scene: *const CmuxWallpaperScene) -> bool {
-    if scene.is_null() {
-        return true;
-    }
-    // SAFETY: non-null and live per this function's contract.
-    unsafe { &*scene }.player.at_rest()
+    catch_unwind(AssertUnwindSafe(|| {
+        if scene.is_null() {
+            return true;
+        }
+        // SAFETY: non-null and live per this function's contract.
+        unsafe { &*scene }.player.at_rest()
+    }))
+    .unwrap_or(true)
 }
 
 /// True when the scene shows the image slot (`badge`: the person's avatar and
@@ -1041,11 +1095,14 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_at_rest(scene: *const CmuxWallpape
 /// `scene` is null or a live handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_has_image(scene: *const CmuxWallpaperScene) -> bool {
-    if scene.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and live per this function's contract.
-    unsafe { &*scene }.player.scene().image().is_some()
+    catch_unwind(AssertUnwindSafe(|| {
+        if scene.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and live per this function's contract.
+        unsafe { &*scene }.player.scene().image().is_some()
+    }))
+    .unwrap_or(false)
 }
 
 /// The scene engine program in Metal Shading Language 2.1, translated when the
@@ -1059,7 +1116,10 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_has_image(scene: *const CmuxWallpa
 /// `len` is null or points to a writable `size_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_engine_msl(len: *mut usize) -> *const u8 {
-    static_text(Some(cmux_wallpaper::first_party::SCENE_ENGINE_MSL), len)
+    catch_unwind(AssertUnwindSafe(|| {
+        static_text(Some(cmux_wallpaper::first_party::SCENE_ENGINE_MSL), len)
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 #[cfg(test)]

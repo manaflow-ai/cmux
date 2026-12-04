@@ -18,14 +18,18 @@ impl RemoteSession {
     pub fn subscribe(&self) -> MuxEventReceiver {
         self.primed_subscription
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .unwrap_or_else(|| self.subscribers.subscribe())
     }
 
     pub(super) fn prime_local_subscription(&self) {
         let receiver = self.subscribers.subscribe();
-        let previous = self.primed_subscription.lock().unwrap().replace(receiver);
+        let previous = self
+            .primed_subscription
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(receiver);
         debug_assert!(previous.is_none(), "event receiver must be consumed before re-priming");
     }
 
@@ -46,7 +50,10 @@ impl RemoteSession {
         self.event_surface_filter.store(surface, Ordering::Release);
         self.prime_local_subscription();
         if let Err(error) = self.request(self.subscription_request()) {
-            self.primed_subscription.lock().unwrap().take();
+            self.primed_subscription
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
             self.event_surface_filter.store(0, Ordering::Release);
             self.subscription_started.store(false, Ordering::Release);
             return Err(error);
@@ -103,7 +110,7 @@ impl RemoteSession {
 
     pub(super) fn report_read_progress(&self, partial: &[u8]) {
         let Some(target) = remote_progress_target(partial) else { return };
-        let pending = self.pending.lock().unwrap();
+        let pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let attach_progressed = match target {
             RemoteProgressTarget::Request(id) => {
                 if let Some(request) = pending.get(&id) {
@@ -140,7 +147,12 @@ impl RemoteSession {
             None => {
                 // Response: route to the waiting request.
                 let Some(id) = value.get("id").and_then(|v| v.as_u64()) else { return };
-                if let Some(request) = self.pending.lock().unwrap().remove(&id) {
+                if let Some(request) = self
+                    .pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id)
+                {
                     let _ = request.response.send(value);
                 }
             }
@@ -168,7 +180,13 @@ impl RemoteSession {
                     self.fail_transport(UNREADABLE_STREAM_EVENT);
                     return;
                 };
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
                     if surface
                         .apply_stream_resize_with_colors(
                             cols,
@@ -205,7 +223,13 @@ impl RemoteSession {
                     value.get("error").and_then(Value::as_str).unwrap_or("browser resize failed");
                 let retry_after_ms = value.get("retry_after_ms").and_then(Value::as_u64);
                 let reservation_id = value.get("reservation_id").and_then(Value::as_u64);
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
                     surface.clear_reported_size_if((cols.max(1), rows.max(1)));
                 }
                 self.emit(MuxEvent::SurfaceResizeFailed {
@@ -225,9 +249,16 @@ impl RemoteSession {
                 };
                 let colors = value.get("colors").and_then(parse_terminal_colors);
                 self.log_frame(id, format_args!("output bytes={}", bytes.len()));
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
                     surface.scan_cursor_provenance(&bytes);
-                    let mut term = surface.term.lock().unwrap();
+                    let mut term =
+                        surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     term.vt_write(&bytes);
                     if let Some(colors) = colors.as_ref() {
                         apply_terminal_colors(&mut term, colors);
@@ -278,7 +309,13 @@ impl RemoteSession {
                         replay.as_ref().map(|bytes| bytes.len()).unwrap_or(0)
                     ),
                 );
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
                     if surface
                         .apply_stream_resize_with_colors(
                             cols,
@@ -307,8 +344,15 @@ impl RemoteSession {
             Some("colors-changed") => {
                 let Some(id) = surface_id() else { return };
                 let Some(colors) = parse_terminal_colors(&value) else { return };
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
-                    let mut term = surface.term.lock().unwrap();
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
+                    let mut term =
+                        surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     apply_terminal_colors(&mut term, &colors);
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
@@ -320,7 +364,13 @@ impl RemoteSession {
             }
             Some("browser-state") => {
                 let Some(id) = surface_id() else { return };
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
                     let Some((cols, rows)) = remote_terminal_size(&value) else { return };
                     if surface.apply_stream_resize(cols, rows, None, &[]).is_err() {
                         self.fail_transport(UNREADABLE_STREAM_EVENT);
@@ -336,7 +386,13 @@ impl RemoteSession {
             }
             Some("frame") => {
                 let Some(id) = surface_id() else { return };
-                if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
+                if let Some(surface) = self
+                    .surfaces
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&id)
+                    .cloned()
+                {
                     surface.update_browser_frame(&value);
                     if !surface.dirty.swap(true, Ordering::AcqRel) {
                         self.emit(MuxEvent::SurfaceOutput(id));
@@ -357,8 +413,14 @@ impl RemoteSession {
                     self.disconnect_state.record_disconnected_by_peer();
                 }
                 if let Some(id) = surface_id() {
-                    self.surfaces.lock().unwrap().remove(&id);
-                    self.size_states.lock().unwrap().remove(&id);
+                    self.surfaces
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&id);
+                    self.size_states
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&id);
                     self.emit(MuxEvent::SurfaceOutput(id));
                 }
             }
@@ -366,7 +428,8 @@ impl RemoteSession {
                 self.disconnect_state.record_shutdown_notice(
                     crate::session::DaemonShutdownNotice::from_event(&value),
                 );
-                let mut state = self.disconnect_state.lock().unwrap();
+                let mut state =
+                    self.disconnect_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if matches!(&*state, DisconnectState::Active) {
                     *state = DisconnectState::ExpectedRemoteShutdown;
                 }
@@ -440,11 +503,17 @@ impl RemoteSession {
                     last_prompt: value.get("last_prompt").and_then(Value::as_str).map(Arc::from),
                 };
                 {
-                    let retired_surfaces = self.retired_surfaces.lock().unwrap();
+                    let retired_surfaces = self
+                        .retired_surfaces
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if retired_surfaces.contains(&surface) {
                         return;
                     }
-                    self.tree.lock().unwrap().update_agent(agent, &retired_surfaces);
+                    self.tree
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .update_agent(agent, &retired_surfaces);
                 }
                 self.emit(event);
             }
@@ -473,7 +542,8 @@ impl RemoteSession {
                         // The cache keeps what the tab shows (D2): a raw title
                         // would bring back a spinner frame on the next tree read.
                         let (shown, updated) = {
-                            let mut tree = self.tree.lock().unwrap();
+                            let mut tree =
+                                self.tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             let kind = tree.view.surface(id).map(|tab| tab.kind);
                             let shown = remote_shown_title(title, &value, kind);
                             let updated = tree.update_title(id, shown.text.to_string());
@@ -561,8 +631,12 @@ impl RemoteSession {
                 if value.get("scope").and_then(Value::as_str) == Some("surface") {
                     let surface_id = surface_id().filter(|surface_id| *surface_id != 0);
                     if let Some(surface_id) = surface_id {
-                        let was_attached =
-                            self.surfaces.lock().unwrap().remove(&surface_id).is_some();
+                        let was_attached = self
+                            .surfaces
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(&surface_id)
+                            .is_some();
                         if !was_attached {
                             return;
                         }
@@ -675,7 +749,10 @@ impl RemoteSession {
 
     fn start_subscription_recovery(self: &Arc<Self>) {
         {
-            let mut recovery = self.subscription_recovery.lock().unwrap();
+            let mut recovery = self
+                .subscription_recovery
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             recovery.generation = recovery.generation.wrapping_add(1).max(1);
             if recovery.in_flight {
                 return;
@@ -687,8 +764,11 @@ impl RemoteSession {
         let spawn =
             std::thread::Builder::new().name("remote-resubscribe".into()).spawn(move || {
                 loop {
-                    let recovery_generation =
-                        session.subscription_recovery.lock().unwrap().generation;
+                    let recovery_generation = session
+                        .subscription_recovery
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .generation;
                     let first = session.request(session.subscription_request());
                     let result = match first {
                         Err(error) if Self::subscription_recovery_is_retryable(&error) => {
@@ -696,7 +776,10 @@ impl RemoteSession {
                         }
                         result => result,
                     };
-                    let mut recovery = session.subscription_recovery.lock().unwrap();
+                    let mut recovery = session
+                        .subscription_recovery
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if recovery.generation != recovery_generation {
                         drop(recovery);
                         continue;
@@ -721,7 +804,10 @@ impl RemoteSession {
                 }
             });
         if let Err(error) = spawn {
-            let mut recovery = self.subscription_recovery.lock().unwrap();
+            let mut recovery = self
+                .subscription_recovery
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.emit(MuxEvent::Status(format!(
                 "event subscription overflowed; resubscribe failed: {error}"
             )));
@@ -741,7 +827,10 @@ impl RemoteSession {
         if self.frame_dump_dir.is_none() {
             return;
         }
-        self.frame_logs.lock().unwrap().push(surface, line.to_string());
+        self.frame_logs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(surface, line.to_string());
     }
 }
 

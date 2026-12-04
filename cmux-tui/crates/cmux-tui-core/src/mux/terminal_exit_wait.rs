@@ -237,7 +237,8 @@ impl Mux {
     ) -> anyhow::Result<Value> {
         #[cfg(test)]
         let _query = TerminalExitStateQueryGuard(&self.terminal_exit_state_queries);
-        let registry = self.workspace_registry.lock().unwrap();
+        let registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let host_id = registry
             .terminal_host_id(terminal_id)?
             .ok_or_else(|| anyhow::anyhow!("terminal {terminal_id} is not live"))?;
@@ -308,7 +309,8 @@ impl Mux {
             .filter(|surface| surface.kind() == SurfaceKind::Pty);
         let stream = self.output_store.stream_cursor(terminal_id);
         let (snapshot, spec_geometry) = {
-            let registry = self.workspace_registry.lock().unwrap();
+            let registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let snapshot = registry.terminal_exit_snapshot(terminal_id.as_str())?;
             let spec_geometry = registry
                 .terminal_host_id(terminal_id)?
@@ -450,8 +452,12 @@ impl Mux {
         if self.output_store.memory_only() {
             return None;
         }
-        let public_terminal_id =
-            self.workspace_registry.lock().unwrap().terminal_resource_id(terminal_id).ok()??;
+        let public_terminal_id = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .terminal_resource_id(terminal_id)
+            .ok()??;
         // Nor does an incognito terminal's.
         if !self.output_store.keeps_screen(self, &public_terminal_id) {
             return None;

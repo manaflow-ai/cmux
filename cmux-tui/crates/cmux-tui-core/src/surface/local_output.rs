@@ -97,7 +97,7 @@ impl LocalOutput {
         let terminal_notifications;
         let finished_commands;
         let generation = {
-            let mut term = pty.term.lock().unwrap();
+            let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(update) = journal_update.as_mut()
                 && !update.activate()
             {
@@ -129,7 +129,10 @@ impl LocalOutput {
             let cursor_changed =
                 term.cursor_activity().expect("valid local terminals expose cursor activity")
                     != cursor_activity;
-            pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
+            pty.mouse_encoders
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sync_from_terminal(&term);
             let after = terminal_scroll_position(&term);
             let has_attach_taps = pty.broadcast_attach_output(normalized.as_ref());
             if has_attach_taps && (term.color_revision() != color_revision || cursor_changed) {
@@ -142,9 +145,10 @@ impl LocalOutput {
                 // A program that rewrites the same title (a prompt redraw)
                 // or only steps its spinner announces nothing (D2).
                 let title = crate::terminal_title::read(&term);
-                if let Some(title) =
-                    crate::terminal_title::store(&mut pty.title.lock().unwrap(), title)
-                {
+                if let Some(title) = crate::terminal_title::store(
+                    &mut pty.title.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                    title,
+                ) {
                     title_update = Some(title);
                 }
             }

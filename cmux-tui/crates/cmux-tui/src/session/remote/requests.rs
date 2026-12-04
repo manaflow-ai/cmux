@@ -69,26 +69,26 @@ impl RemoteSession {
         // A UI-thread wait the UI watchdog may end past its bound (ui_watchdog::waits): its cancel
         // answers this request with a marker that reads as the request's own timeout.
         let _ui_wait = ui_wait_for(&command, deadline, tx.clone());
-        self.pending.lock().unwrap().insert(
+        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             id,
             PendingRemoteRequest { response: tx, progress: progress.clone(), attach_surface },
         );
         let sequence = match self.interactive_writer.enqueue(message, false) {
             Ok(sequence) => sequence,
             Err(error) => {
-                self.pending.lock().unwrap().remove(&id);
+                self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
                 self.forget_api_request(id);
                 return Err(self.classify_transport_error(error).into());
             }
         };
         if let Err(error) = self.wait_for_ordered_write(sequence) {
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
             self.forget_api_request(id);
             return Err(self.classify_transport_error(error).into());
         }
 
         if self.shutdown.load(Ordering::Acquire) {
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
             self.forget_api_request(id);
             return Err(self.shutdown_error().into());
         }
@@ -104,7 +104,7 @@ impl RemoteSession {
                 // Drop the pending entry so a half-open session does not
                 // accumulate abandoned senders (and a late response is
                 // not delivered to a receiver nobody holds).
-                self.pending.lock().unwrap().remove(&id);
+                self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
                 self.forget_api_request(id);
                 return Err(error.into());
             }
@@ -261,7 +261,8 @@ impl RemoteSession {
 
     pub fn supports_clear_history_key_fallback(&self, surface: SurfaceId) -> bool {
         let server_supports_fallback = {
-            let capabilities = self.capabilities.lock().unwrap();
+            let capabilities =
+                self.capabilities.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             capabilities.contains(CLEAR_HISTORY_CAPABILITY)
                 && capabilities.contains(CLEAR_HISTORY_KEY_CAPABILITY)
         };
@@ -269,7 +270,7 @@ impl RemoteSession {
             && self
                 .tree
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .view
                 .surface(surface)
                 .is_some_and(|tab| tab.supports_clear_history_key_fallback)
@@ -301,7 +302,7 @@ impl RemoteSession {
         fallback_key: Option<ProtocolKeyInput>,
     ) -> Result<(), ClearHistoryFailure> {
         require_capability(
-            &self.capabilities.lock().unwrap(),
+            &self.capabilities.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             CLEAR_HISTORY_CAPABILITY,
             "clear-history",
         )
@@ -334,11 +335,14 @@ impl RemoteSession {
     }
 
     pub fn daemon_shutdown_requested(&self) -> bool {
-        matches!(&*self.disconnect_state.lock().unwrap(), DisconnectState::ExpectedRemoteShutdown)
+        matches!(
+            &*self.disconnect_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            DisconnectState::ExpectedRemoteShutdown
+        )
     }
 
     pub(super) fn request_shutdown_error(&self) -> Option<RemoteRequestError> {
-        match &*self.disconnect_state.lock().unwrap() {
+        match &*self.disconnect_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             DisconnectState::LocalShutdown => Some(RemoteRequestError::Shutdown),
             DisconnectState::ExpectedRemoteShutdown => Some(RemoteRequestError::DaemonShutdown),
             DisconnectState::Active | DisconnectState::Remote(_) => None,
@@ -356,7 +360,9 @@ impl RemoteSession {
     pub fn begin_shutdown(&self) {
         self.shutdown.store(true, Ordering::Release);
         self.provider_workspaces_guarded.store(false, Ordering::Release);
-        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        let pending = std::mem::take(
+            &mut *self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         for (_, request) in pending {
             let _ = request.response.send(json!({"shutdown": true}));
         }
@@ -393,7 +399,8 @@ impl RemoteSession {
     }
 
     pub(in crate::session) fn disconnect_transport_with_reason(&self, reason: Option<String>) {
-        let mut state = self.disconnect_state.lock().unwrap();
+        let mut state =
+            self.disconnect_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if matches!(&*state, DisconnectState::Active) {
             *state = match reason {
                 Some(reason) => DisconnectState::Remote(reason),
@@ -418,7 +425,7 @@ impl RemoteSession {
 
     /// Returns the first reason recorded when the remote reader stopped.
     pub fn transport_disconnect_reason(&self) -> Option<String> {
-        match &*self.disconnect_state.lock().unwrap() {
+        match &*self.disconnect_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             DisconnectState::Remote(reason) => Some(reason.clone()),
             DisconnectState::Active
             | DisconnectState::LocalShutdown

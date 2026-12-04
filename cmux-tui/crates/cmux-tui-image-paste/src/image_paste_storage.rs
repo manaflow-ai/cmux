@@ -62,17 +62,17 @@ impl ImagePasteStorage {
                 "invalid image directory name",
             ));
         }
-        let name = CString::new(name).map_err(io::Error::other)?;
+        let c_name = CString::new(name).map_err(io::Error::other)?;
         // Generated single components are created and opened relative to the
         // pinned namespace, never by following a caller-supplied destination.
-        let result = unsafe { libc::mkdirat(self.directory.as_raw_fd(), name.as_ptr(), 0o700) };
+        let result = unsafe { libc::mkdirat(self.directory.as_raw_fd(), c_name.as_ptr(), 0o700) };
         if result != 0 {
             return Err(io::Error::last_os_error());
         }
         let descriptor = unsafe {
             libc::openat(
                 self.directory.as_raw_fd(),
-                name.as_ptr(),
+                c_name.as_ptr(),
                 libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             )
         };
@@ -82,7 +82,7 @@ impl ImagePasteStorage {
         // openat returned a new owned descriptor.
         let directory = unsafe { File::from_raw_fd(descriptor) };
         Self::require_private(&directory)?;
-        Ok((self.root.join(name.to_str().unwrap()), directory))
+        Ok((self.root.join(name), directory))
     }
 
     fn open_directory(path: &Path) -> io::Result<File> {

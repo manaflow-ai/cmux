@@ -926,7 +926,7 @@ impl SpawnedOwner {
         // must terminate the owner even when that thread could not be
         // created. The owner is still unreaped here (the reaper takes the
         // child out of the slot before reaping), so its pid is still its own.
-        let mut child = self.state.child.lock().expect("owner mutex poisoned");
+        let mut child = self.state.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(mut process) = child.take() {
             let _ = process.kill();
             let _ = process.wait();
@@ -1120,14 +1120,16 @@ fn reap_on_exit(state: &OwnerProcessState, pid: u32) {
             break;
         }
     }
-    if let Some(mut process) = state.child.lock().expect("owner mutex poisoned").take() {
+    if let Some(mut process) =
+        state.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    {
         let _ = process.wait();
     }
 }
 
 #[cfg(not(unix))]
 fn reap_on_tick(state: &OwnerProcessState) {
-    let mut child = state.child.lock().expect("owner mutex poisoned");
+    let mut child = state.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     while let Some(process) = child.as_mut() {
         if state.terminate.load(std::sync::atomic::Ordering::Acquire) {
             let _ = process.kill();

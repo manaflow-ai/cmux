@@ -25,7 +25,7 @@ impl HostedReader {
                 retry = TerminalHostReconnectBackoff::retrying_after_failure();
             }
             let discovery = {
-                let runtime = pty.runtime.lock().unwrap();
+                let runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match &*runtime {
                     PtyRuntime::Hosted(host) => Some(host.discovery_record()),
                     PtyRuntime::ExitedHosted | PtyRuntime::Local { .. } => None,
@@ -89,7 +89,8 @@ impl HostedReader {
             let replacement_snapshot = replacement.snapshot.clone();
             let replacement_control_responses = replacement.control_responses();
             let installed = {
-                let mut runtime = pty.runtime.lock().unwrap();
+                let mut runtime =
+                    pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if pty.owner_detaching.load(Ordering::Acquire) {
                     replacement.disconnect();
                     return None;
@@ -146,7 +147,8 @@ impl HostedReader {
             Surface::install_clipboard_read_handler(surface);
 
             let replacement_reader = {
-                let mut runtime = pty.runtime.lock().unwrap();
+                let mut runtime =
+                    pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let PtyRuntime::Hosted(replacement) = &mut *runtime else { return None };
                 replacement.take_reader().ok()
             };
@@ -158,7 +160,8 @@ impl HostedReader {
             };
 
             let defaults = mux.upgrade().map(|mux| mux.default_colors()).unwrap_or_default();
-            let mut geometry = pty.geometry.lock().unwrap();
+            let mut geometry =
+                pty.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let next_geometry = PtyGeometry {
                 cols: replacement_snapshot.cols,
                 rows: replacement_snapshot.rows,
@@ -228,14 +231,17 @@ impl HostedReader {
             let title = crate::terminal_title::read(&replacement_term);
             let pwd = replacement_term.pwd();
             let generation = {
-                let mut term = pty.term.lock().unwrap();
+                let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 **term = replacement_term;
                 if let Some(terminal_id) = pty.terminal_public_id.as_deref() {
                     reconnect_mux.output_store.stream_gap(terminal_id, &pty.journal_generation);
                 }
                 self.shell_marks = crate::prompt_mode_reset::ShellMarks::joined_midway();
                 {
-                    let mut metadata = pty.terminal_metadata.lock().unwrap();
+                    let mut metadata = pty
+                        .terminal_metadata
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     // The host's shell state, or this daemon's when the host
                     // hands over none.
                     match replacement_snapshot.shell_activity {
@@ -251,11 +257,17 @@ impl HostedReader {
                     }
                     *metadata = replacement_metadata;
                 }
-                pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
+                pty.mouse_encoders
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sync_from_terminal(&term);
                 *geometry = next_geometry;
-                *pty.title.lock().unwrap() = title.clone();
+                *pty.title.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    title.clone();
                 pty.record_directory(pwd);
-                *pty.kitty_graphics_limits.lock().unwrap() =
+                *pty.kitty_graphics_limits
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     replacement_snapshot.kitty_state.limits;
                 self.applied_color_overrides = replacement_snapshot.colors;
                 self.applied_color_revision = term.color_revision();
@@ -283,7 +295,8 @@ impl HostedReader {
             ) {
                 replacement_control_responses.fail_all();
                 {
-                    let runtime = pty.runtime.lock().unwrap();
+                    let runtime =
+                        pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if let PtyRuntime::Hosted(host) = &*runtime
                         && host.identity() == identity
                     {

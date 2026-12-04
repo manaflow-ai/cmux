@@ -164,7 +164,13 @@ impl Mux {
     ) -> Option<Option<Arc<str>>> {
         let prompt = crate::agent_hooks::live_message_text(prompt)?;
         self.resource_surface_for_terminal(terminal)?;
-        Some(self.agent_prompts.lock().unwrap().prompts.insert(terminal.clone(), Arc::from(prompt)))
+        Some(
+            self.agent_prompts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .prompts
+                .insert(terminal.clone(), Arc::from(prompt)),
+        )
     }
 
     /// Puts back what `note_agent_prompt` replaced.
@@ -173,7 +179,11 @@ impl Mux {
         terminal: &TerminalPublicId,
         previous: Option<Arc<str>>,
     ) {
-        let prompts = &mut self.agent_prompts.lock().unwrap().prompts;
+        let prompts = &mut self
+            .agent_prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .prompts;
         match previous {
             Some(previous) => prompts.insert(terminal.clone(), previous),
             None => prompts.remove(terminal),
@@ -199,7 +209,11 @@ impl Mux {
     }
 
     pub(super) fn forget_agent_prompt(&self, terminal: &TerminalPublicId) {
-        self.agent_prompts.lock().unwrap().prompts.remove(terminal);
+        self.agent_prompts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .prompts
+            .remove(terminal);
     }
 
     /// Keeps `reply` (cut to `LIVE_MESSAGE_CHARS`) for `terminal`'s next agent notification and

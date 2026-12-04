@@ -90,7 +90,8 @@ pub fn run_with_machine_updates(request: RunRequest) -> anyhow::Result<RunOutcom
     let panic_diagnostic_hook = panic_diagnostic.clone();
     std::panic::set_hook(Box::new(move |info| {
         if std::thread::current().id() == run_thread {
-            *panic_diagnostic_hook.lock().unwrap() = Some(format_panic_diagnostic(info));
+            *panic_diagnostic_hook.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(format_panic_diagnostic(info));
         } else {
             previous_panic_hook_for_threads(info);
         }
@@ -101,7 +102,9 @@ pub fn run_with_machine_updates(request: RunRequest) -> anyhow::Result<RunOutcom
     std::panic::set_hook(Box::new(move |info| previous_panic_hook(info)));
 
     let result = report_after_unwind(result, || {
-        if let Some(diagnostic) = panic_diagnostic.lock().unwrap().take() {
+        if let Some(diagnostic) =
+            panic_diagnostic.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        {
             eprint!("{diagnostic}");
         }
     });

@@ -101,7 +101,7 @@ pub(super) fn parse_browser_proxy_args(args: &[String]) -> anyhow::Result<Browse
                     if takes_value {
                         connect.push(
                             args.get(index + 1)
-                                .ok_or_else(|| anyhow!(format!("{value} needs a value")))?
+                                .ok_or_else(|| anyhow!("{value} needs a value"))?
                                 .clone(),
                         );
                         index += 2;

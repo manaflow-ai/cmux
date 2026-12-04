@@ -448,11 +448,12 @@ impl Mux {
             "saved_tab_group": saved_id,
             "pane_id": pane,
         });
-        if let Some(replay) = self.workspace_registry.lock().unwrap().replay_resource_patch(
-            mutation,
-            OPERATION,
-            &fingerprint,
-        )? {
+        if let Some(replay) = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replay_resource_patch(mutation, OPERATION, &fingerprint)?
+        {
             return Ok(replay.into());
         }
         if self.read_registry_state(|connection| saved_tab_group(connection, saved_id))?.is_none() {

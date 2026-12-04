@@ -324,7 +324,11 @@ impl Mux {
             if !orphan {
                 continue;
             }
-            let host = self.workspace_registry.lock().unwrap().terminal_host_id(&terminal)?;
+            let host = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .terminal_host_id(&terminal)?;
             if let Some(host) = host
                 && let Err(error) = self.close_terminal_guarded(
                     &host,

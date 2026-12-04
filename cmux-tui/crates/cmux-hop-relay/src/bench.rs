@@ -434,7 +434,7 @@ pub async fn mac_serve(path: &mut Path, cfg: &MacConfig) {
 pub async fn read_addr_file(path: &PathBuf, wait: Duration) -> anyhow::Result<SocketAddr> {
     let end = Instant::now() + wait;
     loop {
-        if let Ok(text) = std::fs::read_to_string(path)
+        if let Ok(text) = tokio::fs::read_to_string(path).await
             && let Ok(addr) = text.trim().parse()
         {
             return Ok(addr);

@@ -78,7 +78,7 @@ impl Mux {
         desktop: bool,
     ) -> anyhow::Result<Option<StagedNotification>> {
         let terminal_id = surface.and_then(|surface| {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .surfaces
                 .get(&surface)
@@ -179,7 +179,12 @@ impl Mux {
             desktop,
             false,
         );
-        let session_id = self.workspace_registry.lock().unwrap().session_id().clone();
+        let session_id = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session_id()
+            .clone();
         let notification = ResourceNotification {
             id: notification_id.clone(),
             title,

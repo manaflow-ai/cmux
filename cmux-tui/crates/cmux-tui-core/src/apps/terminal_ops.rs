@@ -151,7 +151,7 @@ impl Supervisor {
         app: &str,
         interface: &str,
     ) -> Result<Declaration, BackendError> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let package = inner
             .catalog
             .packages
@@ -172,7 +172,7 @@ impl Supervisor {
         let event = self.terminals.links.close(channel)?;
         let ended = self.link_ended(&event);
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(server) = inner.servers.get(&event.app) {
                 let mut line = wire::close_event(channel).to_string().into_bytes();
                 line.push(b'\n');
@@ -239,7 +239,12 @@ impl Supervisor {
     }
 
     pub(super) fn log_terminal(&self, app: &str, level: &str, message: String) {
-        let outs = self.log_locked(&mut self.inner.lock().unwrap(), app, level, message);
+        let outs = self.log_locked(
+            &mut self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            app,
+            level,
+            message,
+        );
         self.emit(outs);
     }
 }

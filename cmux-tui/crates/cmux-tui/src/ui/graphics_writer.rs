@@ -149,7 +149,7 @@ impl GraphicsFenceWaiter {
     fn prepare(&self, expected: u32) {
         while self.responses.try_recv().is_ok() {}
         let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.expected != 0 && state.expected != expected {
             let previous = state.expected;
             state.retire(previous, now);
@@ -159,7 +159,7 @@ impl GraphicsFenceWaiter {
 
     fn cancel(&self, expected: u32) {
         let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.expected == expected {
             state.expected = 0;
             state.retire(expected, now);
@@ -222,17 +222,20 @@ impl GraphicsFenceWaiter {
 
 impl GraphicsFenceNotifier {
     fn candidate_ids(&self) -> Vec<u32> {
-        self.state.lock().unwrap().candidates(Instant::now())
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .candidates(Instant::now())
     }
 
     fn has_active_candidate(&self, candidates: &[u32]) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.expected != 0 && candidates.contains(&state.expected)
     }
 
     fn notify(&self, response: GraphicsFenceResponse) {
         let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.prune(now);
         let active = state.expected == response.id;
         if active {
@@ -816,12 +819,12 @@ impl WriterControl {
     }
 
     fn mark_done(&self) {
-        self.state.lock().unwrap().done = true;
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).done = true;
         self.changed.notify_all();
     }
 
     fn record_failure(&self, parser_reset_required: bool) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.failure = Some(GraphicsWriterFailure {
             parser_reset_required: state
                 .failure
@@ -832,16 +835,16 @@ impl WriterControl {
     }
 
     fn failure(&self) -> Option<GraphicsWriterFailure> {
-        self.state.lock().unwrap().failure
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failure
     }
 
     fn wait_done(&self) {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         drop(self.changed.wait_while(state, |state| !state.done).unwrap());
     }
 
     fn wait_done_timeout(&self, timeout: Duration) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.done {
             return true;
         }
@@ -1060,7 +1063,7 @@ impl GraphicsWriter {
     }
 
     pub fn take_completion(&self) -> Option<GraphicsCompletion> {
-        self.completion.lock().unwrap().take()
+        self.completion.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
 
     /// Mark the host terminal's Kitty scene as cleared.

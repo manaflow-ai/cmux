@@ -279,11 +279,11 @@ fn append_frame(
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(bytes)?;
     let compressed = encoder.finish()?;
-    let mut verified = segments.verified.lock().unwrap_or_else(PoisonError::into_inner);
     // Append to the newest file while it is small. A file this daemon did
     // not leave at its current length (an earlier run, a crash) is checked
     // once: a cut frame at its end is cut off, so the frames written after
-    // it stay readable.
+    // it stay readable. Never hold `segments.verified` across directory reads,
+    // stats, gzip verification, or writes.
     let newest = generation_files(terminal_directory, generation).pop();
     // A file that cannot be checked (a stat, open or read error) or that
     // holds a whole frame that does not decode is left as it is, and the
@@ -294,8 +294,9 @@ fn append_frame(
         if len >= SEGMENT_FILE_BYTES {
             return None;
         }
-        let whole =
-            if verified.get(&path) == Some(&len) { len } else { whole_decodable_frames(&path)? };
+        let cached =
+            segments.verified.lock().unwrap_or_else(PoisonError::into_inner).get(&path).copied();
+        let whole = if cached == Some(len) { len } else { whole_decodable_frames(&path)? };
         Some((path, len, whole))
     });
     let file = match reusable {
@@ -316,6 +317,7 @@ fn append_frame(
     let mut handle = fs::OpenOptions::new().create(true).append(true).open(&file)?;
     handle.write_all(&frame)?;
     let len = handle.metadata()?.len();
+    let mut verified = segments.verified.lock().unwrap_or_else(PoisonError::into_inner);
     verified.retain(|path, _| path.parent() != Some(terminal_directory));
     verified.insert(file, len);
     Ok(())

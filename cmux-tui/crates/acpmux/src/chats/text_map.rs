@@ -1,15 +1,14 @@
-//! The chat text's saved copy, served in place (`text.rs`): a doc read back from it holds a range
-//! of a read-only shared mapping of the file, not a heap copy of its text. The mapped pages are
-//! the file's clean page cache, so the daemon's own footprint does not hold them, and the kernel
-//! drops and reads them back as it needs (goal ram-baseline: about 15 MB on the bench's empty app).
+//! The chat text's saved copy (`text.rs`): a doc read back from it holds a range of an immutable
+//! owned buffer read from the file, sharing one allocation across all docs of a snapshot without
+//! `mmap` (avoiding `SIGBUS` on external truncation and data-race UB on in-place modification).
 //!
 //! The file: `MAGIC` (8 bytes), the metadata's length (`u64` little-endian), the metadata as JSON
 //! (every doc's key, stamp, messages and the range of its text), then every doc's text, one after
 //! the other. A text is the doc's whole flattened text (valid UTF-8, checked when read back).
 //!
-//! The file is only ever replaced whole (a synced temporary copy renamed over it,
-//! `home_fs::write_index_file`), never written in place or shortened, so a mapping of an older copy
-//! keeps reading that copy's bytes until the last doc holding it is let go of.
+//! The file is replaced whole (a synced temporary copy renamed over it,
+//! `home_fs::write_index_file`), and each opened snapshot holds its own immutable copy until the
+//! last doc referencing it is dropped.
 
 use std::fs::File;
 use std::io;
@@ -37,10 +36,16 @@ struct Range {
 
 impl Range {
     fn as_str(&self) -> &str {
-        let bytes = self.map.bytes().get(self.start..self.start + self.len).unwrap_or_default();
-        // SAFETY: a mapped range was checked to be inside the map and valid UTF-8 when it was
-        // made (`Map::text`), and the map's bytes never change (`Map`).
-        unsafe { std::str::from_utf8_unchecked(bytes) }
+        let Some(end) = self.start.checked_add(self.len) else {
+            return "";
+        };
+        match &self.map.backing {
+            Backing::Utf8(text) => text.get(self.start..end).unwrap_or_default(),
+            Backing::Bytes(bytes) => bytes
+                .get(self.start..end)
+                .and_then(|slice| std::str::from_utf8(slice).ok())
+                .unwrap_or_default(),
+        }
     }
 }
 
@@ -101,95 +106,62 @@ impl<'de> Deserialize<'de> for Text {
     }
 }
 
-/// A saved copy, mapped read-only (off Unix: read whole, the same lookups from the heap).
-pub(super) struct Map {
-    #[cfg(unix)]
-    start: *mut libc::c_void,
-    #[cfg(unix)]
-    len: usize,
-    #[cfg(not(unix))]
-    bytes: Vec<u8>,
+enum Backing {
+    Utf8(Box<str>),
+    Bytes(Box<[u8]>),
 }
 
-// SAFETY: the mapping is read-only memory this value owns; nothing about it is tied to a thread,
-// and no one writes it, so shared reads from any thread are sound.
-#[cfg(unix)]
-unsafe impl Send for Map {}
-#[cfg(unix)]
-unsafe impl Sync for Map {}
+/// A saved copy (or its texts region), read into an immutable owned buffer.
+pub(super) struct Map {
+    offset: usize,
+    backing: Backing,
+}
+
+fn read_bounded(file: &File, len: u64) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let cap = usize::try_from(len).map_err(|_| io::Error::other("chat text: too large"))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve(cap.min(1024 * 1024))
+        .map_err(|_| io::Error::other("chat text: out of memory"))?;
+    (&*file).take(len).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
 
 impl Map {
-    /// Maps all of `file` (`len` bytes, as its metadata read just before).
-    #[cfg(unix)]
+    /// Reads at most `len` bytes from `file` into an immutable owned snapshot.
     pub(super) fn of(file: &File, len: u64) -> io::Result<Map> {
-        use std::os::fd::AsRawFd;
-        let len = usize::try_from(len).map_err(|_| io::Error::other("chat text: too large"))?;
-        if len == 0 {
-            return Ok(Map { start: std::ptr::null_mut(), len: 0 });
-        }
-        // SAFETY: a new read-only mapping at an address the kernel picks, of a descriptor `file`
-        // owns for the whole call; no existing memory is touched.
-        let start = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ,
-                libc::MAP_SHARED,
-                file.as_raw_fd(),
-                0,
-            )
+        let bytes = read_bounded(file, len)?;
+        let backing = match String::from_utf8(bytes) {
+            Ok(text) => Backing::Utf8(text.into_boxed_str()),
+            Err(err) => Backing::Bytes(err.into_bytes().into_boxed_slice()),
         };
-        if start == libc::MAP_FAILED {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Map { start, len })
+        Ok(Map { offset: 0, backing })
     }
 
-    #[cfg(not(unix))]
-    pub(super) fn of(file: &File, len: u64) -> io::Result<Map> {
-        use std::io::Read as _;
-        let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or_default());
-        (&*file).read_to_end(&mut bytes)?;
-        Ok(Map { bytes })
-    }
-
+    #[allow(dead_code)]
     pub(super) fn bytes(&self) -> &[u8] {
-        #[cfg(unix)]
-        {
-            if self.len == 0 {
-                return &[];
-            }
-            // SAFETY: `start..start+len` is the mapping `of` made, unmapped only on drop. The
-            // file is only ever replaced by a rename, never written in place or shortened (the
-            // module's doc), so every page stays backed and its bytes do not change.
-            unsafe { std::slice::from_raw_parts(self.start.cast::<u8>(), self.len) }
-        }
-        #[cfg(not(unix))]
-        {
-            &self.bytes
+        match &self.backing {
+            Backing::Utf8(text) => text.as_bytes(),
+            Backing::Bytes(bytes) => bytes,
         }
     }
 
     /// The text at `at..at+len` of the texts (which start after the metadata), when it is inside
     /// the map and valid UTF-8.
     pub(super) fn text(self: &Arc<Self>, texts: usize, at: u64, len: u32) -> Option<Text> {
-        let start = texts.checked_add(usize::try_from(at).ok()?)?;
-        let len = len as usize;
-        let bytes = self.bytes().get(start..start.checked_add(len)?)?;
-        std::str::from_utf8(bytes).ok()?;
-        Some(Text { own: String::new(), mapped: Some(Range { map: self.clone(), start, len }) })
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Map {
-    fn drop(&mut self) {
-        if self.len != 0 {
-            // SAFETY: `start..start+len` is the mapping `of` made, unmapped only here.
-            unsafe {
-                libc::munmap(self.start, self.len);
+        let start = texts.checked_add(usize::try_from(at).ok()?)?.checked_sub(self.offset)?;
+        let len = usize::try_from(len).ok()?;
+        let end = start.checked_add(len)?;
+        match &self.backing {
+            Backing::Utf8(text) => {
+                text.get(start..end)?;
+            }
+            Backing::Bytes(bytes) => {
+                std::str::from_utf8(bytes.get(start..end)?).ok()?;
             }
         }
+        Some(Text { own: String::new(), mapped: Some(Range { map: self.clone(), start, len }) })
     }
 }
 
@@ -210,23 +182,35 @@ pub(super) fn encode<'a>(
     Ok(bytes)
 }
 
-/// Maps the saved copy `file` (at most `most` bytes), and reads its metadata: the map, the
-/// metadata, and where its texts start. None: too large, or not a copy of this layout.
+/// Reads the saved copy `file` (at most `most` bytes) and its metadata: the map (holding only the
+/// texts tail), the metadata, and where its texts start. None: too large, or not a copy of this
+/// layout.
 pub(super) fn open<M: for<'de> Deserialize<'de>>(
     file: &File,
     most: u64,
 ) -> Option<(Arc<Map>, M, usize)> {
+    use std::io::{Read as _, Seek as _};
     let len = file.metadata().ok()?.len();
     if len > most || len < HEADER as u64 {
         return None;
     }
-    let map = Arc::new(Map::of(file, len).ok()?);
-    let bytes = map.bytes();
-    if bytes.get(..MAGIC.len())? != MAGIC {
+    (&*file).seek(io::SeekFrom::Start(0)).ok()?;
+    let mut header = [0_u8; HEADER];
+    (&*file).read_exact(&mut header).ok()?;
+    if header.get(..MAGIC.len())? != MAGIC {
         return None;
     }
-    let meta_len = u64::from_le_bytes(bytes.get(MAGIC.len()..HEADER)?.try_into().ok()?);
-    let texts = HEADER.checked_add(usize::try_from(meta_len).ok()?)?;
-    let meta = serde_json::from_slice(bytes.get(HEADER..texts)?).ok()?;
-    Some((map, meta, texts))
+    let meta_len = u64::from_le_bytes(header.get(MAGIC.len()..HEADER)?.try_into().ok()?);
+    let meta_len_usize = usize::try_from(meta_len).ok()?;
+    let texts = HEADER.checked_add(meta_len_usize)?;
+    let remaining = len.checked_sub(u64::try_from(texts).ok()?)?;
+    let meta_bytes = read_bounded(file, meta_len).ok()?;
+    if meta_bytes.len() != meta_len_usize {
+        return None;
+    }
+    let meta = serde_json::from_slice(&meta_bytes).ok()?;
+    drop(meta_bytes);
+    let mut map = Map::of(file, remaining).ok()?;
+    map.offset = texts;
+    Some((Arc::new(map), meta, texts))
 }

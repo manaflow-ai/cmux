@@ -178,7 +178,7 @@ impl OwnedUnixListener {
         let listener = UnixListener::bind(&path).map_err(|error| {
             contextual_io(error, format!("could not bind Unix socket {}", path.display()))
         })?;
-        let metadata = match fs::symlink_metadata(&path) {
+        let metadata = match tokio::fs::symlink_metadata(&path).await {
             Ok(metadata) => metadata,
             Err(error) => {
                 return Err(contextual_io(
@@ -200,8 +200,9 @@ impl OwnedUnixListener {
             state: Mutex::new(UnixSocketCleanupState { linked: true, path_lock: Some(path_lock) }),
         });
         let lease = Self { listener, cleanup: UnixSocketCleanupGuard(cleanup) };
+        let socket_path = lease.cleanup.0.path().to_path_buf();
         if let Err(error) =
-            fs::set_permissions(lease.cleanup.0.path(), fs::Permissions::from_mode(0o600))
+            tokio::fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)).await
         {
             let _ = lease.cleanup.0.unlink_and_release();
             return Err(contextual_io(
@@ -248,7 +249,7 @@ pub(crate) fn validate_socket_directory_for_uid(
 }
 
 async fn remove_stale_socket(path: &Path) -> Result<(), UnixSocketError> {
-    let metadata = match fs::symlink_metadata(path) {
+    let metadata = match tokio::fs::symlink_metadata(path).await {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
             return Err(contextual_io(
@@ -270,7 +271,7 @@ async fn remove_stale_socket(path: &Path) -> Result<(), UnixSocketError> {
             path.display()
         ))),
         Ok(Err(error)) if error.kind() == io::ErrorKind::ConnectionRefused => {
-            remove_socket_if_unchanged(path, &metadata)
+            remove_socket_if_unchanged(path, &metadata).await
         }
         Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Ok(Err(error)) => Err(contextual_io(
@@ -284,8 +285,11 @@ async fn remove_stale_socket(path: &Path) -> Result<(), UnixSocketError> {
     }
 }
 
-fn remove_socket_if_unchanged(path: &Path, expected: &fs::Metadata) -> Result<(), UnixSocketError> {
-    match fs::symlink_metadata(path) {
+async fn remove_socket_if_unchanged(
+    path: &Path,
+    expected: &fs::Metadata,
+) -> Result<(), UnixSocketError> {
+    match tokio::fs::symlink_metadata(path).await {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(contextual_io(
             error,
@@ -296,7 +300,7 @@ fn remove_socket_if_unchanged(path: &Path, expected: &fs::Metadata) -> Result<()
                 && current.dev() == expected.dev()
                 && current.ino() == expected.ino() =>
         {
-            fs::remove_file(path).map_err(|error| {
+            tokio::fs::remove_file(path).await.map_err(|error| {
                 contextual_io(
                     error,
                     format!("could not remove stale Unix socket {}", path.display()),

@@ -143,7 +143,8 @@ impl Hub {
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
-        let fork_from = session.fork_from.lock().unwrap().clone();
+        let fork_from =
+            session.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         // Resume a Claude conversation only from a store that has it: one
         // that never finished a turn may not be stored at all, one that
         // another profile ran lives in that profile's store (a failover onto
@@ -171,7 +172,7 @@ impl Hub {
                 );
             }
             {
-                let mut m = session.meta.lock().unwrap();
+                let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 m.set_agent_session_id(None, "claude");
                 m.claude_unstored = false;
                 m.claude_unstored_work = false;
@@ -462,7 +463,7 @@ impl Hub {
             .unwrap_or(false);
         session.steering.store(steering, Ordering::SeqCst);
         {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             m.agent_info = init.get("agentInfo").cloned();
             m.agent_capabilities = init.get("agentCapabilities").cloned();
             m.steering = steering;
@@ -502,7 +503,7 @@ impl Hub {
             };
             let (sid, modes, opts) = (state.session_id, state.modes, state.config_options);
             {
-                let mut m = session.meta.lock().unwrap();
+                let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let level = if fork_from.is_some() {
                     "fork"
                 } else if existing_sid.is_some() {
@@ -702,7 +703,7 @@ impl Hub {
                 .ok_or_else(|| RpcError::internal("session/new returned no sessionId"))?
                 .to_owned();
             {
-                let mut m = session.meta.lock().unwrap();
+                let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 m.set_agent_session_id(Some(sid), "non-claude");
             }
             self.absorb_session_response(session, &res);

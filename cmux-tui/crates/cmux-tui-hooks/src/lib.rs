@@ -1051,12 +1051,13 @@ impl HermesReapState {
 
     fn reap(&self) {
         #[cfg(unix)]
-        if let Some(child_exit) =
-            self.child_exit.lock().expect("Hermes exit observer mutex poisoned").take()
-        {
+        let child_exit =
+            self.child_exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        #[cfg(unix)]
+        if let Some(child_exit) = child_exit {
             child_exit.finish();
         }
-        let child = self.child.lock().expect("Hermes reaper mutex poisoned").take();
+        let child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         if let Some(mut child) = child {
             let _ = child.wait();
         }
@@ -1065,8 +1066,8 @@ impl HermesReapState {
     fn handoff_reap(&self) {
         #[cfg(unix)]
         let child_exit =
-            self.child_exit.lock().expect("Hermes exit observer mutex poisoned").take();
-        let child = self.child.lock().expect("Hermes reaper mutex poisoned").take();
+            self.child_exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
 
         #[cfg(unix)]
         if let Some(child_exit) = child_exit {

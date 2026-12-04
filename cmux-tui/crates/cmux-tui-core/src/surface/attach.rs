@@ -48,7 +48,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
-        let mut term = pty.term.lock().unwrap();
+        let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dead = pty.dead.load(Ordering::Acquire);
         let exited = dead
             && pty.host_connection_state.load(Ordering::Acquire)
@@ -79,7 +79,7 @@ impl Surface {
         if exited || pty.dead.load(Ordering::Acquire) {
             drop(tap);
         } else {
-            let mut taps = pty.taps.lock().unwrap();
+            let mut taps = pty.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if taps.is_empty() {
                 let live = TerminalColors::from_pty_output(&term, defaults);
                 let mut last = pty.last_attach_colors.lock().recover_poison();
@@ -175,7 +175,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
-        let mut term = pty.term.lock().unwrap();
+        let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dead = pty.dead.load(Ordering::Acquire);
         let exited = dead
             && pty.host_connection_state.load(Ordering::Acquire)
@@ -197,7 +197,7 @@ impl Surface {
         let _ = pty.build_frame_locked(&mut term, generation, false)?;
         let (tap, stream) = RenderTap::pair(&pty.render);
         let (initial, registered) = {
-            let mut render = pty.render.lock().unwrap();
+            let mut render = pty.render.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let initial = if exited {
                 render.final_attach_initial(&term)?
             } else {

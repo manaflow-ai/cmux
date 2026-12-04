@@ -75,6 +75,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         top_sections: HashSet::new(),
         below: false,
     };
+    let mut rows_by_key: Option<HashMap<&str, &Row>> = None;
     for key in items {
         result.keys.insert(key.clone());
         if let Some(item) = doc.item(key) {
@@ -105,9 +106,19 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         } else {
             // An unplaced live workspace (its row has no item yet): never pinned, whether or not its row is found.
             result.below = true;
-            if let Some(reference) =
-                rows.iter().find(|row| row.key == *key).and_then(|row| row.reference.as_ref())
-            {
+            let row = if items.len() > 1 {
+                let index = rows_by_key.get_or_insert_with(|| {
+                    let mut map = HashMap::with_capacity(rows.len());
+                    for row in rows {
+                        map.entry(row.key.as_str()).or_insert(row);
+                    }
+                    map
+                });
+                index.get(key.as_str()).copied()
+            } else {
+                rows.iter().find(|row| row.key == *key)
+            };
+            if let Some(reference) = row.and_then(|row| row.reference.as_ref()) {
                 result.machines.insert(reference.session_id.clone());
             }
         }

@@ -23,7 +23,11 @@ impl PtyTerminalRuntime {
 impl Surface {
     /// The terminal's OSC 9;4 progress while one is shown.
     pub(crate) fn terminal_progress(&self) -> Option<crate::terminal_metadata::TerminalProgress> {
-        self.as_pty()?.terminal_metadata.lock().unwrap().progress()
+        self.as_pty()?
+            .terminal_metadata
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .progress()
     }
 
     /// The terminal's running shell command: how it uses the terminal and
@@ -212,7 +216,8 @@ impl Surface {
         // moved last output are live facts: the open streams get them, the
         // registry and the journal do not.
         let (activity_edge, live_changed, records) = {
-            let mut metadata = pty.terminal_metadata.lock().unwrap();
+            let mut metadata =
+                pty.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let progress = metadata.take_progress_change().is_some();
             let edge = metadata.take_busy_change();
             let output = metadata.take_output_change();
@@ -272,9 +277,15 @@ impl Surface {
 
     /// Raw VT state is only a candidate. Public state changes after its ordered commit.
     pub(crate) fn published_directory(&self) -> Option<String> {
-        self.as_pty().and_then(|pty| match &*pty.published_directory.lock().unwrap() {
-            PublishedDirectory::Unreported | PublishedDirectory::Cleared => None,
-            PublishedDirectory::Reported(value) => value.clone(),
+        self.as_pty().and_then(|pty| {
+            match &*pty
+                .published_directory
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                PublishedDirectory::Unreported | PublishedDirectory::Cleared => None,
+                PublishedDirectory::Reported(value) => value.clone(),
+            }
         })
     }
 
@@ -286,7 +297,7 @@ impl Surface {
     /// committed yet must not turn the initial absent state into a clear.
     pub(crate) fn presented_directory(&self) -> Option<String> {
         let pty = self.as_pty()?;
-        match &*pty.published_directory.lock().unwrap() {
+        match &*pty.published_directory.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             PublishedDirectory::Reported(Some(directory)) => Some(directory.clone()),
             PublishedDirectory::Cleared => None,
             PublishedDirectory::Reported(None) | PublishedDirectory::Unreported => pty.cwd.clone(),
@@ -300,16 +311,23 @@ impl Surface {
     }
 
     pub(crate) fn directory_publication_matches(&self, directory: &Option<String>) -> bool {
-        self.as_pty().is_some_and(|pty| match &*pty.published_directory.lock().unwrap() {
-            PublishedDirectory::Unreported => false,
-            PublishedDirectory::Cleared => directory.is_none(),
-            PublishedDirectory::Reported(value) => value == directory,
+        self.as_pty().is_some_and(|pty| {
+            match &*pty
+                .published_directory
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
+                PublishedDirectory::Unreported => false,
+                PublishedDirectory::Cleared => directory.is_none(),
+                PublishedDirectory::Reported(value) => value == directory,
+            }
         })
     }
 
     pub(crate) fn commit_published_directory(&self, directory: Option<String>) {
         if let Some(pty) = self.as_pty() {
-            let mut published = pty.published_directory.lock().unwrap();
+            let mut published =
+                pty.published_directory.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let cleared = directory.is_none()
                 && matches!(
                     *published,
@@ -333,10 +351,10 @@ impl Surface {
         if !pty.directory_pending.load(Ordering::Acquire) {
             return;
         }
-        let raw = pty.pwd.lock().unwrap().clone();
+        let raw = pty.pwd.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         #[cfg(any(unix, windows))]
         let hosted = matches!(
-            &*pty.runtime.lock().unwrap(),
+            &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             PtyRuntime::Hosted(_) | PtyRuntime::ExitedHosted
         );
         #[cfg(not(any(unix, windows)))]
@@ -354,7 +372,7 @@ impl Surface {
         let Some(mux) = pty.mux.upgrade() else { return };
         match mux.publish_terminal_directory(self, &raw, directory) {
             Ok(true) => {
-                let current = pty.pwd.lock().unwrap();
+                let current = pty.pwd.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if *current == raw {
                     pty.directory_pending.store(false, Ordering::Release);
                 }
@@ -388,7 +406,7 @@ impl PtyTerminalRuntime {
         if value.is_some() {
             self.directory_reported.store(true, Ordering::Release);
         }
-        let mut previous = self.pwd.lock().unwrap();
+        let mut previous = self.pwd.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if *previous != value {
             *previous = value;
             self.directory_pending.store(true, Ordering::Release);

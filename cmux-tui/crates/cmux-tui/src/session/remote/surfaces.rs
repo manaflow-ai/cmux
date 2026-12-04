@@ -9,10 +9,18 @@ impl RemoteSession {
         width_px: u16,
         height_px: u16,
     ) -> anyhow::Result<RemoteCellPixelUpdate> {
-        let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
+        let _cell_pixel_lifecycle =
+            self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let next = (width_px.max(1), height_px.max(1));
-        let previous_global = *self.cell_pixels.lock().unwrap();
-        let surfaces = self.surfaces.lock().unwrap().values().cloned().collect::<Vec<_>>();
+        let previous_global =
+            *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let surfaces = self
+            .surfaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         let snapshots = surfaces
             .iter()
             .map(|surface| (surface.clone(), surface.cell_pixel_size()))
@@ -45,7 +53,8 @@ impl RemoteSession {
                     Some(RemoteRequestError::Encode(_) | RemoteRequestError::Rejected { .. })
                 );
                 if known_not_applied {
-                    *self.cell_pixels.lock().unwrap() = previous_global;
+                    *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        previous_global;
                     return match Self::restore_cell_pixels(&snapshots) {
                         Ok(()) => Err(error),
                         Err(rollback_error) => Err(anyhow::anyhow!(
@@ -53,7 +62,7 @@ impl RemoteSession {
                         )),
                     };
                 }
-                *self.cell_pixels.lock().unwrap() = next;
+                *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
                 let _ = self.reconcile_cell_pixels_from_remote();
                 return Err(error);
             }
@@ -100,7 +109,7 @@ impl RemoteSession {
             .collect::<Vec<_>>();
         Self::restore_cell_pixels(&failed_snapshots)?;
         if use_target_for_creation {
-            *self.cell_pixels.lock().unwrap() = next;
+            *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
         }
         let failures =
             failures.into_iter().map(|(surface, error, _)| (surface, error)).collect::<Vec<_>>();
@@ -150,13 +159,20 @@ impl RemoteSession {
                 Ok((id, (width_px, height_px)))
             })
             .collect::<anyhow::Result<HashMap<_, _>>>()?;
-        let surfaces = self.surfaces.lock().unwrap().values().cloned().collect::<Vec<_>>();
+        let surfaces = self
+            .surfaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         for surface in surfaces {
             if let Some(metric) = surface_metrics.get(&surface.id) {
                 surface.set_cell_pixel_size(metric.0, metric.1)?;
             }
         }
-        *self.cell_pixels.lock().unwrap() = (width_px, height_px);
+        *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            (width_px, height_px);
         Ok(())
     }
 
@@ -176,7 +192,10 @@ impl RemoteSession {
 
     pub(super) fn record_surface_overflow(&self, id: SurfaceId) -> (Option<Duration>, bool) {
         let now = Instant::now();
-        let mut recoveries = self.surface_overflow_recovery.lock().unwrap();
+        let mut recoveries = self
+            .surface_overflow_recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         recoveries.retain(|_, recovery| {
             !recovery.attached_at.is_some_and(|attached| {
                 now.saturating_duration_since(attached) >= SURFACE_OVERFLOW_STABLE
@@ -213,10 +232,14 @@ impl RemoteSession {
         if self.surface_overflow_reconnect_required.load(Ordering::Acquire) {
             return false;
         }
-        self.surface_overflow_recovery.lock().unwrap().get(&id).is_none_or(|recovery| {
-            !recovery.stopped
-                && recovery.retry_after.is_none_or(|retry_after| Instant::now() >= retry_after)
-        })
+        self.surface_overflow_recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&id)
+            .is_none_or(|recovery| {
+                !recovery.stopped
+                    && recovery.retry_after.is_none_or(|retry_after| Instant::now() >= retry_after)
+            })
     }
 
     /// When the earliest overflow retry falls due (the app loop's idle wait
@@ -238,10 +261,14 @@ impl RemoteSession {
         if self.surface_overflow_reconnect_required.load(Ordering::Acquire) {
             return false;
         }
-        self.surface_overflow_recovery.lock().unwrap().values().any(|recovery| {
-            !recovery.stopped
-                && recovery.retry_after.is_some_and(|retry_after| Instant::now() >= retry_after)
-        })
+        self.surface_overflow_recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|recovery| {
+                !recovery.stopped
+                    && recovery.retry_after.is_some_and(|retry_after| Instant::now() >= retry_after)
+            })
     }
 
     /// Mirror for a surface, attaching on first use. Servers advertising
@@ -253,7 +280,7 @@ impl RemoteSession {
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<RemoteSurfaceAttach> {
         let kind = {
-            let tree = self.tree.lock().unwrap();
+            let tree = self.tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             tree.view.surface_kind(id)
         };
         self.try_ensure_surface_with_kind(id, kind, size)
@@ -265,25 +292,39 @@ impl RemoteSession {
         kind: SurfaceKind,
         size: Option<(u16, u16)>,
     ) -> anyhow::Result<RemoteSurfaceAttach> {
-        if self.retired_surfaces.lock().unwrap().contains(&id) {
+        if self
+            .retired_surfaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&id)
+        {
             return Ok(RemoteSurfaceAttach::Retired);
         }
         if !self.can_attach_after_overflow(id) {
             return Ok(RemoteSurfaceAttach::Deferred);
         }
-        if let Some(surface) = self.surfaces.lock().unwrap().get(&id) {
+        if let Some(surface) =
+            self.surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id)
+        {
             return Ok(RemoteSurfaceAttach::Attached(surface.clone()));
         }
-        let source = self.browser_sources.lock().unwrap().get(&id).copied().or_else(|| {
-            (kind == SurfaceKind::Browser)
-                .then(|| {
-                    // Before the first tree refresh, preserve the historical lookup
-                    // against the current cache rather than losing browser metadata.
-                    let tree = self.tree.lock().unwrap();
-                    browser_source_from_tree(&tree.view, id)
-                })
-                .flatten()
-        });
+        let source = self
+            .browser_sources
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&id)
+            .copied()
+            .or_else(|| {
+                (kind == SurfaceKind::Browser)
+                    .then(|| {
+                        // Before the first tree refresh, preserve the historical lookup
+                        // against the current cache rather than losing browser metadata.
+                        let tree =
+                            self.tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        browser_source_from_tree(&tree.view, id)
+                    })
+                    .flatten()
+            });
         let (cols, rows) = size.unwrap_or((80, 24));
         let initial_size = size.map(|(cols, rows)| (cols.max(1), rows.max(1))).filter(|_| {
             self.supports_capability(cmux_tui_core::server::ATTACH_INITIAL_SIZE_CAPABILITY)
@@ -292,17 +333,26 @@ impl RemoteSession {
             // Coordinate only the local mirror commit with cell-metric
             // updates. The remote attach can stream for minutes and must not
             // retain this lifecycle lock while it waits.
-            let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
-            if self.retired_surfaces.lock().unwrap().contains(&id) {
+            let _cell_pixel_lifecycle =
+                self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self
+                .retired_surfaces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&id)
+            {
                 return Ok(RemoteSurfaceAttach::Retired);
             }
             if !self.can_attach_after_overflow(id) {
                 return Ok(RemoteSurfaceAttach::Deferred);
             }
-            if let Some(surface) = self.surfaces.lock().unwrap().get(&id) {
+            if let Some(surface) =
+                self.surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id)
+            {
                 return Ok(RemoteSurfaceAttach::Attached(surface.clone()));
             }
-            let cell_pixels = *self.cell_pixels.lock().unwrap();
+            let cell_pixels =
+                *self.cell_pixels.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut term = Terminal::new(cols, rows, 10_000, Callbacks::default())?;
             term.resize(cols, rows, u32::from(cell_pixels.0), u32::from(cell_pixels.1))?;
             let surface = Arc::new(RemoteSurface {
@@ -321,7 +371,10 @@ impl RemoteSession {
                 browser: Mutex::new(RemoteBrowserState::default()),
             });
             surface.update_browser_source(source);
-            self.surfaces.lock().unwrap().insert(id, surface.clone());
+            self.surfaces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id, surface.clone());
             surface
         };
         let mut request = json!({"cmd": "attach-surface", "surface": id});
@@ -334,8 +387,12 @@ impl RemoteSession {
             Ok(response) => response,
             Err(error) => {
                 {
-                    let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
-                    let mut surfaces = self.surfaces.lock().unwrap();
+                    let _cell_pixel_lifecycle = self
+                        .cell_pixel_lifecycle
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut surfaces =
+                        self.surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if surfaces.get(&id).is_some_and(|current| Arc::ptr_eq(current, &surface)) {
                         surfaces.remove(&id);
                     }
@@ -354,8 +411,11 @@ impl RemoteSession {
         };
         let attachment_lease = if self.supports_capability(VIEW_ATTACHMENT_LEASE_CAPABILITY) {
             let Some(lease) = response.get("lease").and_then(Value::as_str) else {
-                let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
-                self.surfaces.lock().unwrap().remove(&id);
+                let _cell_pixel_lifecycle = self
+                    .cell_pixel_lifecycle
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
                 self.fail_transport("a terminal attach returned no view lease");
                 anyhow::bail!(
                     "server advertised {VIEW_ATTACHMENT_LEASE_CAPABILITY} but attach returned no lease"
@@ -368,17 +428,27 @@ impl RemoteSession {
         let superseded = {
             // Retirement can race the remote response. Commit the completed
             // attach only while this exact mirror is still the live entry.
-            let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
+            let _cell_pixel_lifecycle =
+                self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let current = self
                 .surfaces
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&id)
                 .is_some_and(|candidate| Arc::ptr_eq(candidate, &surface));
-            if self.retired_surfaces.lock().unwrap().contains(&id) {
+            if self
+                .retired_surfaces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&id)
+            {
                 Some(RemoteSurfaceAttach::Retired)
             } else if !current {
-                let overflowed = self.surface_overflow_recovery.lock().unwrap().contains_key(&id)
+                let overflowed = self
+                    .surface_overflow_recovery
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains_key(&id)
                     || self.surface_overflow_reconnect_required.load(Ordering::Acquire);
                 Some(if overflowed {
                     RemoteSurfaceAttach::Deferred
@@ -387,12 +457,19 @@ impl RemoteSession {
                 })
             } else {
                 if let Some(lease) = &attachment_lease {
-                    self.surface_leases.lock().unwrap().insert(id, lease.clone());
+                    self.surface_leases
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(id, lease.clone());
                 }
                 if let Some(size) = initial_size {
                     surface.set_reported_size(size);
                 }
-                if let Some(recovery) = self.surface_overflow_recovery.lock().unwrap().get_mut(&id)
+                if let Some(recovery) = self
+                    .surface_overflow_recovery
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get_mut(&id)
                 {
                     recovery.attached_at = Some(Instant::now());
                     recovery.retry_after = None;
@@ -430,23 +507,30 @@ impl RemoteSession {
     }
 
     pub fn retire_surface(&self, id: SurfaceId) {
-        let mut retired_surfaces = self.retired_surfaces.lock().unwrap();
+        let mut retired_surfaces =
+            self.retired_surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         retired_surfaces.insert(id);
         #[cfg(test)]
         if let Some(sender) = self.retire_surface_test_marker.lock().unwrap().clone() {
             let _ = sender.send(id);
         }
-        self.tree.lock().unwrap().remove_agent(id);
+        self.tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove_agent(id);
         drop(retired_surfaces);
-        let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
-        let surface = self.surfaces.lock().unwrap().remove(&id);
-        let mut exited = self.exited_surfaces.lock().unwrap();
+        let _cell_pixel_lifecycle =
+            self.cell_pixel_lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let surface =
+            self.surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+        let mut exited =
+            self.exited_surfaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         exited.ids.insert(id);
         if let Some(surface) = surface {
             exited.handles.insert(id, Arc::downgrade(&surface));
         }
-        self.surface_leases.lock().unwrap().remove(&id);
-        self.surface_overflow_recovery.lock().unwrap().remove(&id);
+        self.surface_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+        self.surface_overflow_recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
     }
 
     pub fn drop_surface(&self, id: SurfaceId) {
@@ -454,10 +538,14 @@ impl RemoteSession {
     }
 
     pub fn surface_is_exited(&self, id: SurfaceId) -> bool {
-        self.exited_surfaces.lock().unwrap().ids.contains(&id)
+        self.exited_surfaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ids
+            .contains(&id)
     }
 
     pub fn surface_kind(&self, id: SurfaceId) -> SurfaceKind {
-        self.tree.lock().unwrap().view.surface_kind(id)
+        self.tree.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view.surface_kind(id)
     }
 }

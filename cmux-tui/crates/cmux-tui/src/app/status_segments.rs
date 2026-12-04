@@ -77,7 +77,7 @@ impl StatusWorkerStop {
 
     pub(super) fn raise(&self) {
         self.raised.store(true, Ordering::Release);
-        let _guard = self.lock.lock().unwrap();
+        let _guard = self.lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.condvar.notify_all();
     }
 
@@ -88,7 +88,7 @@ impl StatusWorkerStop {
     /// Wait until raised or the duration elapses; returns whether raised.
     pub(super) fn wait_timeout(&self, duration: Duration) -> bool {
         let deadline = Instant::now() + duration;
-        let mut guard = self.lock.lock().unwrap();
+        let mut guard = self.lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         while !self.is_raised() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -145,7 +145,7 @@ pub(super) fn run_status_segment_loop(worker: StatusSegmentWorker) {
             return;
         }
         let changed = {
-            let mut map = outputs.lock().unwrap();
+            let mut map = outputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if map.get(&index) != Some(&output) {
                 map.insert(index, output);
                 true

@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -187,8 +188,13 @@ pub unsafe extern "C" fn cmux_keychain_bounded(
     done: Option<Done>,
     release: Option<Release>,
 ) -> i32 {
-    let Some(request) = (unsafe { input(request, request_len) }) else { return ERR_NULL };
-    let (Some(work), Some(done), Some(release)) = (work, done, release) else { return ERR_NULL };
-    // SAFETY: the caller's promises, passed on.
-    unsafe { bounded(&GATE, keychain::DEADLINE, request, context, work, done, release) }
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(request) = (unsafe { input(request, request_len) }) else { return ERR_NULL };
+        let (Some(work), Some(done), Some(release)) = (work, done, release) else {
+            return ERR_NULL;
+        };
+        // SAFETY: the caller's promises, passed on.
+        unsafe { bounded(&GATE, keychain::DEADLINE, request, context, work, done, release) }
+    }))
+    .unwrap_or(crate::ERR_PANIC)
 }

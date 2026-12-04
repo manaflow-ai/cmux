@@ -22,7 +22,8 @@ impl Mux {
         mutation: &'static str,
     ) -> anyhow::Result<()> {
         let Some(id) = source.terminal_public_id() else { return Ok(()) };
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // The session lock only to find the terminal's current runtime: the
         // registry reads and the commit below run with the registry alone
         // (TUL-F7: progress reports held the session lock 18 s of 187 s

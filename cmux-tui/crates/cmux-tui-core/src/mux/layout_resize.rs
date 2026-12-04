@@ -113,7 +113,7 @@ impl Mux {
     ) -> Result<(), LayoutRatioError> {
         let ratio = clamp_split_ratio(ratio);
         let target = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some((workspace_index, screen_index, owner)) =
                 state.split_screens.get(&split).copied()
             else {
@@ -303,7 +303,7 @@ impl Mux {
             return Err(ViewportWidthError::OutOfRange { width });
         }
         {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some((workspace_index, screen_index)) = state.screen_of(pane) else {
                 return Err(ViewportWidthError::PaneNotResizable { pane });
             };

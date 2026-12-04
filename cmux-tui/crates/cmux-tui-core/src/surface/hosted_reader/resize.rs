@@ -15,7 +15,7 @@ impl HostedReader {
         cell_pixels: Option<(u16, u16)>,
     ) -> Flow {
         let mux = self.mux.clone();
-        let mut geometry = pty.geometry.lock().unwrap();
+        let mut geometry = pty.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let next_geometry = PtyGeometry {
             cols,
             rows,
@@ -54,7 +54,7 @@ impl HostedReader {
         colors: TerminalColorOverrides,
     ) -> Flow {
         let mux = self.mux.clone();
-        let mut geometry = pty.geometry.lock().unwrap();
+        let mut geometry = pty.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let next_geometry =
             PtyGeometry { cols, rows, cell_width: cell_pixels.0, cell_height: cell_pixels.1 };
         let defaults = mux.upgrade().map(|mux| mux.default_colors()).unwrap_or_default();
@@ -113,14 +113,20 @@ impl HostedReader {
             if let Some(anchor) = kept {
                 restore_scrolled_back_anchor(term, &anchor);
             }
-            pty.mouse_encoders.lock().unwrap().sync_from_terminal(term);
+            pty.mouse_encoders
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sync_from_terminal(term);
             *geometry = next_geometry;
             pty.journal_geometry(next_geometry);
-            title_moved =
-                crate::terminal_title::store(&mut pty.title.lock().unwrap(), title.clone())
-                    .is_some();
+            title_moved = crate::terminal_title::store(
+                &mut pty.title.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                title.clone(),
+            )
+            .is_some();
             pty.record_directory(pwd);
-            *pty.kitty_graphics_limits.lock().unwrap() = kitty_state.limits;
+            *pty.kitty_graphics_limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                kitty_state.limits;
             self.applied_color_overrides = colors;
             self.applied_color_revision = term.color_revision();
             self.applied_cursor_activity = term.cursor_activity().ok();

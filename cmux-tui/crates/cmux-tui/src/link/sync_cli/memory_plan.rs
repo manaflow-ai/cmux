@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use anyhow::{Context as _, bail};
-use regex::Regex;
+use regex::RegexSet;
 use serde::Serialize;
 use serde_json::json;
 
@@ -119,28 +119,27 @@ pub(super) struct Sources {
 }
 
 /// Secret shapes, by the name each is refused under.
-static SECRETS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-    [
-        ("anthropic key", r"\bsk-ant-[A-Za-z0-9_\-]{16,}"),
-        ("openai key", r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{32,}"),
-        ("github token", r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})"),
-        ("gitlab token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),
-        ("slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
-        ("aws key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-        ("aws credentials", r"(?im)^\s*aws_secret_access_key\s*="),
-        ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----"),
-        ("jwt", r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
-        ("netrc", r"(?m)^\s*machine\s+\S+\s+(?:login\s+\S+\s+)?password\s+\S+"),
-        ("credential json", r#""(?:private_key|refresh_token|client_secret)"\s*:\s*""#),
-    ]
-    .into_iter()
-    .filter_map(|(name, pattern)| Regex::new(pattern).ok().map(|regex| (name, regex)))
-    .collect()
-});
+const SECRET_RULES: &[(&str, &str)] = &[
+    ("anthropic key", r"\bsk-ant-[A-Za-z0-9_\-]{16,}"),
+    ("openai key", r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{32,}"),
+    ("github token", r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})"),
+    ("gitlab token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+    ("slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
+    ("aws key", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    ("aws credentials", r"(?im)^\s*aws_secret_access_key\s*="),
+    ("private key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----"),
+    ("jwt", r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
+    ("netrc", r"(?m)^\s*machine\s+\S+\s+(?:login\s+\S+\s+)?password\s+\S+"),
+    ("credential json", r#""(?:private_key|refresh_token|client_secret)"\s*:\s*""#),
+];
+
+static SECRETS: LazyLock<Option<RegexSet>> =
+    LazyLock::new(|| RegexSet::new(SECRET_RULES.iter().map(|(_, pattern)| *pattern)).ok());
 
 /// The first secret shape `text` matches, by name.
 pub(super) fn secret_in(text: &str) -> Option<&'static str> {
-    SECRETS.iter().find(|(_, regex)| regex.is_match(text)).map(|(name, _)| *name)
+    let index = SECRETS.as_ref()?.matches(text).iter().next()?;
+    SECRET_RULES.get(index).map(|(name, _)| *name)
 }
 
 /// Claude's folder name for a working folder: every character that is not

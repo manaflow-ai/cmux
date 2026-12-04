@@ -11,6 +11,13 @@ description = "cmux remote desktop host engine: Linux (virtual X display: damage
 # the cmux-tui workspace build until those dependencies are feature-gated for every OS.
 [workspace]
 
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+
 [lib]
 name = "cmux_rd_host"
 path = "src/lib.rs"

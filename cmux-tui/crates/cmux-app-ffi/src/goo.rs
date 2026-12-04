@@ -10,6 +10,8 @@
 //! plain `u32`s here, so a value outside the enum is not UB: an unknown level
 //! is off and an unknown event is select.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use cmux_motion::goo::{
     self, Blob, GOO_KEYFRAMES_MAX, GOO_OUTLINE_LEN, GooEvent, GooLevel, GooSpring, GooTuning,
     Outline, PlanInput, RoundedRect, Track,
@@ -197,7 +199,8 @@ fn tuning_or(tuning: *const CmuxGooTuning, level: GooLevel) -> GooTuning {
 /// The level's tuning (`GooTuning::for_level`); an unknown level is off.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_goo_tuning_for_level(level: CmuxGooLevel) -> CmuxGooTuning {
-    GooTuning::for_level(GooLevel::from_raw(level)).into()
+    catch_unwind(AssertUnwindSafe(|| GooTuning::for_level(GooLevel::from_raw(level)).into()))
+        .unwrap_or_default()
 }
 
 /// x and velocity of `track` at `t` (media time). Nothing for a null `track`; a null `x` or `v` is skipped.
@@ -211,19 +214,21 @@ pub unsafe extern "C" fn cmux_goo_track_state(
     x: *mut f64,
     v: *mut f64,
 ) {
-    // SAFETY: null or readable per the contract above.
-    let Some(track) = (unsafe { track.as_ref() }) else {
-        return;
-    };
-    let (px, pv) = Track::from(track).state(t);
-    // SAFETY: each is null or writable per the contract above.
-    if let Some(x) = unsafe { x.as_mut() } {
-        *x = px;
-    }
-    // SAFETY: as above.
-    if let Some(v) = unsafe { v.as_mut() } {
-        *v = pv;
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or readable per the contract above.
+        let Some(track) = (unsafe { track.as_ref() }) else {
+            return;
+        };
+        let (px, pv) = Track::from(track).state(t);
+        // SAFETY: each is null or writable per the contract above.
+        if let Some(x) = unsafe { x.as_mut() } {
+            *x = px;
+        }
+        // SAFETY: as above.
+        if let Some(v) = unsafe { v.as_mut() } {
+            *v = pv;
+        }
+    }));
 }
 
 /// The track restarted at `t` from its state there toward `target`, velocity kept (interruption). A null `track`
@@ -238,11 +243,14 @@ pub unsafe extern "C" fn cmux_goo_track_retarget(
     target: f64,
     spring: CmuxGooSpring,
 ) -> CmuxGooTrack {
-    // SAFETY: null or readable per the contract above.
-    match unsafe { track.as_ref() } {
-        Some(track) => Track::from(track).retarget(t, target, spring.into()).into(),
-        None => Track::at_rest(target, t, spring.into()).sanitized().into(),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or readable per the contract above.
+        match unsafe { track.as_ref() } {
+            Some(track) => Track::from(track).retarget(t, target, spring.into()).into(),
+            None => Track::at_rest(target, t, spring.into()).sanitized().into(),
+        }
+    }))
+    .unwrap_or_default()
 }
 
 /// Seconds from start until |x-target| and |v| fall under epsilon. 0 for a null `track`.
@@ -251,11 +259,14 @@ pub unsafe extern "C" fn cmux_goo_track_retarget(
 /// `track` is null or readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_goo_track_rest_time(track: *const CmuxGooTrack, epsilon: f64) -> f64 {
-    // SAFETY: null or readable per the contract above.
-    match unsafe { track.as_ref() } {
-        Some(track) => Track::from(track).rest_time(epsilon),
-        None => 0.,
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or readable per the contract above.
+        match unsafe { track.as_ref() } {
+            Some(track) => Track::from(track).rest_time(epsilon),
+            None => 0.,
+        }
+    }))
+    .unwrap_or(0.)
 }
 
 /// The blob's outline at rest (equals TabCell.folderPath's shape to < 0.5 px). Nothing for a null pointer.
@@ -264,11 +275,13 @@ pub unsafe extern "C" fn cmux_goo_track_rest_time(track: *const CmuxGooTrack, ep
 /// `blob` is null or readable; `out` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_goo_blob_outline(blob: *const CmuxGooBlob, out: *mut CmuxGooOutline) {
-    // SAFETY: null or valid per the contract above.
-    let (Some(blob), Some(out)) = (unsafe { blob.as_ref() }, unsafe { out.as_mut() }) else {
-        return;
-    };
-    write_outline(out, &goo::rest_outline(&blob.into()));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or valid per the contract above.
+        let (Some(blob), Some(out)) = (unsafe { blob.as_ref() }, unsafe { out.as_mut() }) else {
+            return;
+        };
+        write_outline(out, &goo::rest_outline(&blob.into()));
+    }));
 }
 
 /// An event's keyframes: the blob's edges from `left`/`right` tracks (plus lean and wobble from `tuning`), sampled
@@ -296,47 +309,51 @@ pub unsafe extern "C" fn cmux_goo_plan(
     capacity: usize,
     duration: *mut f64,
 ) -> usize {
-    // SAFETY: `duration` is null or writable per the contract above.
-    let duration = unsafe { duration.as_mut() };
-    let mut seconds = 0.;
-    let count = 'plan: {
-        // SAFETY: each is null or readable per the contract above.
-        let ptrs = unsafe { (rest_from.as_ref(), rest_to.as_ref(), left.as_ref(), right.as_ref()) };
-        let (Some(rest_from), Some(rest_to), Some(left), Some(right)) = ptrs else {
-            break 'plan 0;
-        };
-        let capacity = capacity.min(GOO_KEYFRAMES_MAX);
-        if outlines.is_null() || key_times.is_null() || capacity == 0 {
-            break 'plan 0;
-        }
-        // SAFETY: non-null with at least `capacity` writable elements per the contract above.
-        let outlines = unsafe { std::slice::from_raw_parts_mut(outlines, capacity) };
-        // SAFETY: as above.
-        let key_times = unsafe { std::slice::from_raw_parts_mut(key_times, capacity) };
-        let input = PlanInput {
-            event: GooEvent::from_raw(event),
-            rest_from: rest_from.into(),
-            rest_to: rest_to.into(),
-            left: left.into(),
-            right: right.into(),
-            tuning: tuning_or(tuning, GooLevel::Full),
-            hz,
-            reduce_motion,
-        };
-        let mut slots = outlines.iter_mut().zip(key_times.iter_mut());
-        let (count, d) = goo::plan(&input, capacity, |o, k| {
-            if let Some((out, key)) = slots.next() {
-                write_outline(out, o);
-                *key = k;
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `duration` is null or writable per the contract above.
+        let duration = unsafe { duration.as_mut() };
+        let mut seconds = 0.;
+        let count = 'plan: {
+            // SAFETY: each is null or readable per the contract above.
+            let ptrs =
+                unsafe { (rest_from.as_ref(), rest_to.as_ref(), left.as_ref(), right.as_ref()) };
+            let (Some(rest_from), Some(rest_to), Some(left), Some(right)) = ptrs else {
+                break 'plan 0;
+            };
+            let capacity = capacity.min(GOO_KEYFRAMES_MAX);
+            if outlines.is_null() || key_times.is_null() || capacity == 0 {
+                break 'plan 0;
             }
-        });
-        seconds = d;
+            // SAFETY: non-null with at least `capacity` writable elements per the contract above.
+            let outlines = unsafe { std::slice::from_raw_parts_mut(outlines, capacity) };
+            // SAFETY: as above.
+            let key_times = unsafe { std::slice::from_raw_parts_mut(key_times, capacity) };
+            let input = PlanInput {
+                event: GooEvent::from_raw(event),
+                rest_from: rest_from.into(),
+                rest_to: rest_to.into(),
+                left: left.into(),
+                right: right.into(),
+                tuning: tuning_or(tuning, GooLevel::Full),
+                hz,
+                reduce_motion,
+            };
+            let mut slots = outlines.iter_mut().zip(key_times.iter_mut());
+            let (count, d) = goo::plan(&input, capacity, |o, k| {
+                if let Some((out, key)) = slots.next() {
+                    write_outline(out, o);
+                    *key = k;
+                }
+            });
+            seconds = d;
+            count
+        };
+        if let Some(duration) = duration {
+            *duration = seconds;
+        }
         count
-    };
-    if let Some(duration) = duration {
-        *duration = seconds;
-    }
-    count
+    }))
+    .unwrap_or(0)
 }
 
 /// The drag neck: `slot` is the dragged tab's blob in the strip, `tab_*` the lifted tab's rect (same coordinates).
@@ -359,18 +376,20 @@ pub unsafe extern "C" fn cmux_goo_drag_neck(
     out: *mut CmuxGooOutline,
     attached: *mut bool,
 ) {
-    // SAFETY: null or valid per the contract above.
-    let (Some(slot), Some(out)) = (unsafe { slot.as_ref() }, unsafe { out.as_mut() }) else {
-        return;
-    };
-    let slot = Blob::from(slot);
-    let tab = RoundedRect::new(tab_x, tab_y, tab_w, tab_h, slot.corner_radius);
-    let neck = goo::drag_neck(&slot, &tab, was_attached, &tuning_or(tuning, GooLevel::Full));
-    write_outline(out, &neck.outline);
-    // SAFETY: null or writable per the contract above.
-    if let Some(attached) = unsafe { attached.as_mut() } {
-        *attached = neck.attached;
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or valid per the contract above.
+        let (Some(slot), Some(out)) = (unsafe { slot.as_ref() }, unsafe { out.as_mut() }) else {
+            return;
+        };
+        let slot = Blob::from(slot);
+        let tab = RoundedRect::new(tab_x, tab_y, tab_w, tab_h, slot.corner_radius);
+        let neck = goo::drag_neck(&slot, &tab, was_attached, &tuning_or(tuning, GooLevel::Full));
+        write_outline(out, &neck.outline);
+        // SAFETY: null or writable per the contract above.
+        if let Some(attached) = unsafe { attached.as_mut() } {
+            *attached = neck.attached;
+        }
+    }));
 }
 
 /// A neighbour's smooth union with the blob (full only): the blob merged with a rounded rect within k. Nothing
@@ -390,12 +409,14 @@ pub unsafe extern "C" fn cmux_goo_neck(
     tuning: *const CmuxGooTuning,
     out: *mut CmuxGooOutline,
 ) {
-    // SAFETY: null or valid per the contract above.
-    let (Some(blob), Some(out)) = (unsafe { blob.as_ref() }, unsafe { out.as_mut() }) else {
-        return;
-    };
-    let k = tuning_or(tuning, GooLevel::Full).sanitized().k;
-    write_outline(out, &goo::neck(&blob.into(), &RoundedRect::new(x, y, w, h, radius), k));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or valid per the contract above.
+        let (Some(blob), Some(out)) = (unsafe { blob.as_ref() }, unsafe { out.as_mut() }) else {
+            return;
+        };
+        let k = tuning_or(tuning, GooLevel::Full).sanitized().k;
+        write_outline(out, &goo::neck(&blob.into(), &RoundedRect::new(x, y, w, h, radius), k));
+    }));
 }
 
 #[cfg(test)]

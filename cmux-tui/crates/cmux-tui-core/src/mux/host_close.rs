@@ -286,7 +286,12 @@ impl Mux {
                 }
                 return;
             }
-            let host_root = self.surface_options.lock().unwrap().terminal_host_root.clone();
+            let host_root = self
+                .surface_options
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .terminal_host_root
+                .clone();
             self.terminal_host_closes.enqueue(PendingHostClose {
                 runtime: runtime.clone(),
                 identity,
@@ -308,7 +313,12 @@ impl Mux {
     pub(super) fn terminate_terminal_runtimes_deferred(&self, runtimes: Vec<Arc<Surface>>) {
         #[cfg(any(unix, windows))]
         {
-            let host_root = self.surface_options.lock().unwrap().terminal_host_root.clone();
+            let host_root = self
+                .surface_options
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .terminal_host_root
+                .clone();
             for runtime in runtimes {
                 let identity = self.resource_terminal_host_identity(&runtime);
                 if let Some(identity) = identity.as_ref() {

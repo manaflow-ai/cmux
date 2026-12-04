@@ -56,6 +56,7 @@ use crate::glyph::{PredictedGlyph, Standing};
 use crate::input::InputKind;
 use crate::row::RowText;
 use crate::scanner::{OutputSignal, TerminalOutputScanner};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 /// Why the engine is or is not drawing.
@@ -229,7 +230,7 @@ pub struct TerminalPredictionEngine {
     /// Cells the cursor moved back over, nearest first. Until the remote
     /// printed them again, drawn offsets are measured from where the cursor
     /// will be once it has.
-    rewound: Vec<u8>,
+    rewound: VecDeque<u8>,
     /// Set when output removed blanks from the overlay. The frame on screen was
     /// built before that output, so the host keeps the overlay where it is
     /// until the next presented frame (or `confirmation_hold`).
@@ -248,7 +249,7 @@ pub struct TerminalPredictionEngine {
     /// Printable keys sent untracked, with when: each one's echo may still be
     /// on its way for a settle period. Output matching the next tracked key
     /// is ambiguous while a key with its byte is here.
-    untracked_bytes: Vec<(u8, Duration)>,
+    untracked_bytes: VecDeque<(u8, Duration)>,
     /// Until when output may come from a key whose effect is not modelled
     /// (Return, an editing key, a lost read): it can print anything.
     opaque_echo_until: Option<Duration>,
@@ -261,7 +262,7 @@ pub struct TerminalPredictionEngine {
     row: RowText,
     /// Rows the remote's line editor was seen echoing after, newest last:
     /// the shell's prompts.
-    known_prompts: Vec<Vec<u8>>,
+    known_prompts: VecDeque<Vec<u8>>,
     /// The row as it stood when the first key of this line was typed, while
     /// it is not yet known to be a prompt.
     prompt_candidate: Option<Vec<u8>>,
@@ -296,18 +297,18 @@ impl TerminalPredictionEngine {
             has_observed_alternate_screen_switch: false,
             echo_streak: 0,
             line: Vec::new(),
-            rewound: Vec::new(),
+            rewound: VecDeque::new(),
             layout_held_since: None,
             smoothed_echo_latency: None,
             recent_mispredictions: Vec::new(),
             suspended_until: None,
             untracked_echo_deadline: None,
             newest_untracked_keystroke: None,
-            untracked_bytes: Vec::new(),
+            untracked_bytes: VecDeque::new(),
             opaque_echo_until: None,
             cancellable_key_at: None,
             row: RowText::new(),
-            known_prompts: Vec::new(),
+            known_prompts: VecDeque::new(),
             prompt_candidate: None,
             newest_key_is_unmodelled: false,
             full_screen: FullScreenEcho::new(),
@@ -923,8 +924,9 @@ impl TerminalPredictionEngine {
             return self.withdraw_all(false, now, false);
         }
         let start = self.line.len() - count;
-        let moved: Vec<u8> = self.line.drain(start..).collect();
-        self.rewound.splice(0..0, moved);
+        for byte in self.line.drain(start..).rev() {
+            self.rewound.push_front(byte);
+        }
         self.any_on_screen()
     }
 
@@ -948,12 +950,12 @@ impl TerminalPredictionEngine {
     }
 
     fn consume_printable(&mut self, byte: u8, now: Duration) -> bool {
-        if let Some(&rewritten) = self.rewound.first() {
+        if let Some(&rewritten) = self.rewound.front() {
             if rewritten != byte {
                 // Not a rewrite of what it moved back over: a redraw.
                 return self.withdraw_all(false, now, false);
             }
-            self.rewound.remove(0);
+            self.rewound.pop_front();
             self.remember(byte);
             return self.any_on_screen();
         }
@@ -1213,9 +1215,9 @@ impl TerminalPredictionEngine {
         }
         let prompt = candidate.to_vec();
         if self.known_prompts.len() >= MAXIMUM_KNOWN_PROMPTS {
-            self.known_prompts.remove(0);
+            self.known_prompts.pop_front();
         }
-        self.known_prompts.push(prompt);
+        self.known_prompts.push_back(prompt);
     }
 
     /// The remote answered the newest key sent with a row that reads exactly
@@ -1371,9 +1373,9 @@ impl TerminalPredictionEngine {
         let settle = self.untracked_echo_settle();
         self.untracked_bytes.retain(|&(_, sent)| now < sent + settle);
         if self.untracked_bytes.len() >= 64 {
-            self.untracked_bytes.remove(0);
+            self.untracked_bytes.pop_front();
         }
-        self.untracked_bytes.push((byte, sent_at));
+        self.untracked_bytes.push_back((byte, sent_at));
     }
 
     /// A key whose effect is not modelled was sent or answered now.

@@ -386,23 +386,41 @@ fn load_faces(request: &Value) -> Result<Value, OpError> {
 const PROTECTED: &str = include_str!("../../../acpmux/data/protected-folders.json");
 const MAX_LINKS: usize = 40;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 struct ProtectedEntry {
     path: String,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 struct Protected {
     #[serde(rename = "inHome")]
     in_home: Vec<ProtectedEntry>,
     roots: Vec<ProtectedEntry>,
 }
 
+fn parse_protected(raw: &str) -> Option<Protected> {
+    match serde_json::from_str::<Protected>(raw) {
+        Ok(list) if !list.in_home.is_empty() && !list.roots.is_empty() => Some(list),
+        Ok(_) => {
+            eprintln!(
+                "cmux-config: embedded protected-folders.json is missing entries; failing closed"
+            );
+            None
+        }
+        Err(error) => {
+            eprintln!(
+                "cmux-config: failed to parse embedded protected-folders.json ({error}); failing closed"
+            );
+            None
+        }
+    }
+}
+
 /// The one protected-folder list (cmux-tui/crates/acpmux/data/protected-folders.json), as
-/// `schema::chat_roots` reads it.
-fn protected() -> &'static Protected {
-    static LIST: OnceLock<Protected> = OnceLock::new();
-    LIST.get_or_init(|| serde_json::from_str(PROTECTED).unwrap_or_default())
+/// `schema::chat_roots` reads it. Returns `None` if corrupt so callers fail closed.
+fn protected() -> Option<&'static Protected> {
+    static LIST: OnceLock<Option<Protected>> = OnceLock::new();
+    LIST.get_or_init(|| parse_protected(PROTECTED)).as_ref()
 }
 
 /// The app's link answers: `Err(path)` while it has not answered for `path`.
@@ -430,8 +448,12 @@ fn joined(resolved: &[String], part: Option<&String>) -> String {
     format!("/{}", parts.join("/"))
 }
 
-/// Why `path` (by spelling) may not be a chat root; `homes` are folded.
-fn guarded(path: &str, last: bool, homes: &[String]) -> Option<&'static str> {
+fn guarded_with(
+    path: &str,
+    last: bool,
+    homes: &[String],
+    list: Option<&Protected>,
+) -> Option<&'static str> {
     let folded = fold(path);
     if last && folded.is_empty() {
         return Some("system");
@@ -439,8 +461,10 @@ fn guarded(path: &str, last: bool, homes: &[String]) -> Option<&'static str> {
     if last && homes.contains(&folded) {
         return Some("home");
     }
+    let Some(list) = list else {
+        return Some("protected");
+    };
     let under = |root: &str| folded == root || folded.starts_with(&format!("{root}/"));
-    let list = protected();
     if list.roots.iter().any(|entry| under(&fold(&entry.path))) {
         return Some("volume");
     }
@@ -448,6 +472,11 @@ fn guarded(path: &str, last: bool, homes: &[String]) -> Option<&'static str> {
         list.in_home.iter().any(|entry| under(&format!("{home}/{}", entry.path.to_lowercase())))
     });
     in_home.then_some("protected")
+}
+
+/// Why `path` (by spelling) may not be a chat root; `homes` are folded.
+fn guarded(path: &str, last: bool, homes: &[String]) -> Option<&'static str> {
+    guarded_with(path, last, homes, protected())
 }
 
 /// Swift `ChatRootValidator.refusal`: the spelling first (resolving a protected descendant would

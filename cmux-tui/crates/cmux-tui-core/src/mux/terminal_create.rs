@@ -12,7 +12,7 @@ impl Mux {
         )?;
         self.workspace_registry
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .terminal_host_id(&terminal_id)?
             .context("created terminal result has no durable host id")
     }
@@ -137,7 +137,7 @@ impl Mux {
         let workspace_key = self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .workspace_by_id(workspace)
             .map(|workspace| workspace.key.clone())
             .ok_or_else(|| anyhow::anyhow!("unknown workspace {workspace}"))?;
@@ -154,8 +154,12 @@ impl Mux {
             on_exit,
         )?;
         crate::debug_spans::mark("create.fingerprinted");
-        let replay =
-            { self.workspace_registry.lock().unwrap().replay_terminal(mutation, &fingerprint)? };
+        let replay = {
+            self.workspace_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .replay_terminal(mutation, &fingerprint)?
+        };
         crate::debug_spans::mark("create.replay_checked");
         if let Some(replay) = replay {
             let terminal_id = replay.result["terminal_id"]
@@ -189,7 +193,11 @@ impl Mux {
         let identity = self
             .resource_terminal_host_identity(&surface)
             .ok_or_else(|| anyhow::anyhow!("created terminal has no host identity"))?;
-        let terminal_revision = self.workspace_registry.lock().unwrap().terminal_revision()?;
+        let terminal_revision = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .terminal_revision()?;
         crate::debug_spans::mark("create.terminal_revision");
         Ok(TerminalPlacementResult {
             placement: Some(placement),
@@ -232,7 +240,7 @@ impl Mux {
         reservation: Option<TerminalReservationRequest>,
     ) -> anyhow::Result<(RunPlacement, Arc<Surface>, Value)> {
         {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.workspace_by_id(workspace).is_none() {
                 anyhow::bail!("unknown workspace {workspace}");
             }
@@ -242,7 +250,8 @@ impl Mux {
             hook();
         }
         let lifecycle = self.workspace_lifecycle(workspace);
-        let workspace_lifecycle = lifecycle.lock().unwrap();
+        let workspace_lifecycle =
+            lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::debug_spans::mark("create.lifecycle_locked");
         #[cfg(test)]
         if let Some(hook) = self.terminal_create_after_materialization_lock.lock().unwrap().clone()
@@ -255,7 +264,7 @@ impl Mux {
             hook();
         }
         let workspace_key = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(workspace) = state.workspace_by_id(workspace) else {
                 anyhow::bail!("unknown workspace {workspace}");
             };
@@ -274,7 +283,10 @@ impl Mux {
             None => self.spawn_surface_in_workspace(&workspace_key, cwd, size, argv)?,
         };
         crate::debug_spans::mark("create.surface_spawned");
-        self.pending_workspace_surfaces.lock().unwrap().insert(surface.id, workspace);
+        self.pending_workspace_surfaces
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(surface.id, workspace);
         let pending_surface = self.pending_workspace_surface(surface.id);
         if let Some(name) = name {
             surface.set_name(Some(name));
@@ -319,7 +331,7 @@ impl Mux {
         let active_at = self.next_active_at();
         let mut rollback_removed = Vec::new();
         let attached = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let result = (|| -> anyhow::Result<_> {
                 anyhow::ensure!(
                     state.surfaces.contains_key(&surface.id),
@@ -461,7 +473,8 @@ impl Mux {
             .ok_or_else(|| anyhow::anyhow!("created terminal has no host identity"))?;
         // Before the registry lock: decorations read the state.
         let notifications = self.tree_decorations_placing(surface);
-        let registry = self.workspace_registry.lock().unwrap();
+        let registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let terminal = registry
             .terminal_record(&identity.terminal_id)?
             .ok_or_else(|| anyhow::anyhow!("created terminal has no registry row"))?;

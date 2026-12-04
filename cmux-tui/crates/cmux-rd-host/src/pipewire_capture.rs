@@ -483,43 +483,53 @@ unsafe fn take_buffer(
     shared: &Shared,
 ) {
     use spa::sys as s;
-    let sb = (*pwb).buffer;
-    if sb.is_null() || (*sb).n_datas == 0 || (*sb).datas.is_null() {
+    if pwb.is_null() {
         return;
     }
-    let d = &*(*sb).datas;
-    if d.data.is_null() || d.chunk.is_null() {
-        // Not CPU-mapped (DMA-BUF): not negotiated by this backend.
-        return;
-    }
-    let chunk = &*d.chunk;
-    if chunk.size == 0 || (chunk.flags as u32 & s::SPA_CHUNK_FLAG_CORRUPTED as u32) != 0 {
-        return;
-    }
-    let stride = if chunk.stride > 0 { chunk.stride as usize } else { w as usize * 4 };
-    let offset = (chunk.offset % d.maxsize.max(1)) as usize;
-    let len = (d.maxsize as usize).saturating_sub(offset);
-    let src = std::slice::from_raw_parts((d.data as *const u8).add(offset), len);
-    let mut regions: Option<Vec<(i32, i32, u32, u32)>> = None;
-    for i in 0..(*sb).n_metas as usize {
-        let m = &*(*sb).metas.add(i);
-        if m.type_ == s::SPA_META_VideoDamage && !m.data.is_null() {
-            let n = m.size as usize / std::mem::size_of::<s::spa_meta_region>();
-            let rs = std::slice::from_raw_parts(m.data as *const s::spa_meta_region, n);
-            regions = Some(
-                rs.iter()
-                    .map(|r| {
-                        (
-                            r.region.position.x,
-                            r.region.position.y,
-                            r.region.size.width,
-                            r.region.size.height,
-                        )
-                    })
-                    .collect(),
-            );
+    // SAFETY: the caller guarantees `pwb` is a live dequeued PipeWire buffer until queued back;
+    // every nested pointer is checked for null before dereferencing.
+    let (src, stride, len, regions) = unsafe {
+        let sb = (*pwb).buffer;
+        if sb.is_null() || (*sb).n_datas == 0 || (*sb).datas.is_null() {
+            return;
         }
-    }
+        let d = &*(*sb).datas;
+        if d.data.is_null() || d.chunk.is_null() {
+            // Not CPU-mapped (DMA-BUF): not negotiated by this backend.
+            return;
+        }
+        let chunk = &*d.chunk;
+        if chunk.size == 0 || (chunk.flags as u32 & s::SPA_CHUNK_FLAG_CORRUPTED as u32) != 0 {
+            return;
+        }
+        let stride = if chunk.stride > 0 { chunk.stride as usize } else { w as usize * 4 };
+        let offset = (chunk.offset % d.maxsize.max(1)) as usize;
+        let len = (d.maxsize as usize).saturating_sub(offset);
+        let src = std::slice::from_raw_parts((d.data as *const u8).add(offset), len);
+        let mut regions: Option<Vec<(i32, i32, u32, u32)>> = None;
+        if !(*sb).metas.is_null() {
+            for i in 0..(*sb).n_metas as usize {
+                let m = &*(*sb).metas.add(i);
+                if m.type_ == s::SPA_META_VideoDamage && !m.data.is_null() {
+                    let n = m.size as usize / std::mem::size_of::<s::spa_meta_region>();
+                    let rs = std::slice::from_raw_parts(m.data as *const s::spa_meta_region, n);
+                    regions = Some(
+                        rs.iter()
+                            .map(|r| {
+                                (
+                                    r.region.position.x,
+                                    r.region.position.y,
+                                    r.region.size.width,
+                                    r.region.size.height,
+                                )
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+        (src, stride, len, regions)
+    };
     let Ok(mut f) = shared.frame.lock() else { return };
     // The rows the buffer really holds, and the part of it inside the picture.
     let rows = (len / stride.max(1)).min(h as usize) as u32;

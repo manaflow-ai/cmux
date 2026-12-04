@@ -39,7 +39,7 @@ impl Mux {
     /// rebuilt for the user (a reopened screen), not changed by them, so
     /// undo must not fold those splits back.
     pub(crate) fn forget_layout_undo(&self, pane: PaneId) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((workspace, screen)) = state.screen_of(pane) {
             state.workspaces[workspace].screens[screen].invalidate_layout_undo();
         }
@@ -59,7 +59,7 @@ impl Mux {
         confirm_close: bool,
     ) -> anyhow::Result<LayoutUndoResult> {
         let (screen_id, current_revision, created_panes) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some((workspace_index, screen_index)) = state.screen_of(pane) else {
                 return Err(LayoutUndoError::Stale(
                     "layout undo target is no longer available".to_string(),
@@ -121,7 +121,8 @@ impl Mux {
         // is retried (bounded) with the same token: the commit re-checks the
         // token against the state it commits on.
         if !created_panes.is_empty() {
-            let registry = self.workspace_registry.lock().unwrap();
+            let registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let state = self.lock_state_pinned(&registry).unwrap();
             let Some((workspace_index, screen_index)) = state.screen_of(pane) else {
                 return Err(LayoutUndoError::Stale(
@@ -172,7 +173,7 @@ impl Mux {
         confirmation_token: Option<&str>,
     ) -> anyhow::Result<LayoutUndoResult> {
         let (workspace, screen_id, preview) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some((workspace_index, screen_index)) = state.screen_of(pane) else {
                 return Err(LayoutUndoError::Stale(
                     "layout undo target is no longer available".to_string(),
@@ -229,7 +230,8 @@ impl Mux {
         }
         if preview.created_panes.is_empty() {
             let revision = {
-                let mut state = self.state.lock().unwrap();
+                let mut state =
+                    self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let Some((workspace_index, screen_index)) = state.screen_of(pane) else {
                     return Err(LayoutUndoError::Stale(
                         "layout undo target disappeared before the change could commit".to_string(),
@@ -290,9 +292,11 @@ impl Mux {
         }
 
         let lifecycle = self.workspace_lifecycle(workspace);
-        let _workspace_lifecycle = lifecycle.lock().unwrap();
+        let _workspace_lifecycle =
+            lifecycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let notifications = self.tree_decorations();
-        let registry = self.workspace_registry.lock().unwrap();
+        let registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (removed, deltas, selection_resync, revision) = {
             let mut state = self.lock_state_pinned(&registry).unwrap();
             let Some(workspace_index) = state.workspace_index(workspace) else {

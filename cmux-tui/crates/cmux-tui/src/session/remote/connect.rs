@@ -180,7 +180,8 @@ impl RemoteSession {
         validate_remote_identity(&ident)?;
         let api_revision = api_revision::RemoteApiRevision::from_identity(&ident)?;
         self.install_api_revision(api_revision);
-        *self.capabilities.lock().unwrap() = identity_capabilities(&ident);
+        *self.capabilities.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            identity_capabilities(&ident);
         let mut client_info = json!({"cmd": "set-client-info", "kind": "tui"});
         // A daemon that reports API revisions learns ours, our release and
         // how we were installed, so it can translate for us or name our
@@ -266,7 +267,10 @@ impl RemoteSession {
         if subscribe {
             self.prime_local_subscription();
             if let Err(error) = self.request(self.subscription_request()) {
-                self.primed_subscription.lock().unwrap().take();
+                self.primed_subscription
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
                 return Err(error);
             }
             self.subscription_started.store(true, Ordering::Release);

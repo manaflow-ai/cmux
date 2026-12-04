@@ -113,7 +113,12 @@ impl Hub {
         // Quit Everything already recorded this turn as cancelled. It ends the lane's parent too and
         // no agent starts after it, so the lane reports nothing (`lane_reports.rs`). A restart
         // handed it to the next daemon, which continues it: its end is that daemon's to write.
-        if self.settled_by_shutdown.read().unwrap().contains(turn_id) {
+        if self
+            .settled_by_shutdown
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(turn_id)
+        {
             if self.hands_off(session) {
                 super::digest::forget_joined(joined);
             }
@@ -154,7 +159,13 @@ impl Hub {
         if let Err(e) = &mut result
             && dead
         {
-            let tail: Vec<String> = session.stderr_tail.lock().unwrap().iter().cloned().collect();
+            let tail: Vec<String> = session
+                .stderr_tail
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .cloned()
+                .collect();
             // The last stderr line that says why: not a stack frame, a wrapper tag or a wrapper exit line.
             if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned() {
                 let agent = session.read_meta(|m| m.harness.clone());

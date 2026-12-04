@@ -28,7 +28,7 @@ impl Hub {
         &self,
         keep: std::collections::HashSet<String>,
     ) -> Result<(), RpcError> {
-        let mut plan = self.shutdown_plan.lock().unwrap();
+        let mut plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if plan.started {
             return Err(RpcError::internal(
                 "the daemon is already shutting down and hands its agents off; endAgents comes too late",
@@ -152,7 +152,7 @@ impl Hub {
     /// shutdown began, or sees it. Returns the plan's `end_agents` and `keep`.
     fn start_shutdown(&self) -> (bool, std::collections::HashSet<String>) {
         let _ends = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
-        let mut plan = self.shutdown_plan.lock().unwrap();
+        let mut plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started = true;
         (plan.end_agents, plan.keep.clone())
     }

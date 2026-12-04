@@ -1209,7 +1209,10 @@ impl Hub {
         *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
         self.keep_held_credential(&new);
         match made {
-            Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
+            Made::ClaudeResume => {
+                *new.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some(sid.clone())
+            }
             Made::AgentInFork => {
                 if let Some(hold) = parent_hold.take() {
                     self.arm_agent_fork(&new, sid.clone(), hold);
@@ -1263,7 +1266,8 @@ impl Hub {
         // The fork copies transcript records, never the parent's reported Git branch.
         self.restore_git_branch(&new, new.read_meta(|m| m.git_branch.clone()));
         {
-            let mut sessions = self.sessions.lock().unwrap();
+            let mut sessions =
+                self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             sessions.insert(id.clone(), new.clone());
             super::admission::claim(&id);
         }

@@ -479,6 +479,9 @@ redundant_clone = "warn"
 # crates/cmux-tui-core/tests/lock_scope_lints.rs.
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
+# 0 hits across workspace members; keep placeholder panics and debug prints out of every target.
+todo = "deny"
+dbg_macro = "warn"
 # Evaluated and dropped for the same lock-held-across-work class (counts on 2026-11-07's tree, all
 # targets): significant_drop_tightening 1742 (and silent on #32326's shape, whose guard is written
 # after the commit), significant_drop_in_scrutinee 195, large_futures 330 (311 in acpmux).

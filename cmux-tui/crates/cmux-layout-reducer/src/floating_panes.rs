@@ -23,6 +23,9 @@
 //! A frame is four fractions of the screen's pane area in millionths. Integers make two equal frames compare equal in
 //! the daemon, in its store and in a frontend, and keep a frame the same when it comes back from the store.
 
+use std::collections::HashSet;
+use std::hash::Hash;
+
 /// The whole extent of the screen's pane area on one axis, in the unit of a [`FloatFrame`].
 pub const UNIT: u32 = 1_000_000;
 
@@ -187,16 +190,21 @@ pub enum FloatRefusal {
 /// dropped, frames are clamped, and the front panes become tiled until one pane of the screen is tiled. The order of
 /// the entries that stay is unchanged. Of F5: the first mark of the list stays and each later one is dropped, and a
 /// mark names no pane that left the screen and not its own pane. `panes`: each pane of the screen once.
-pub fn normalized<P: Clone + PartialEq>(panes: &[P], list: &[Floating<P>]) -> Vec<Floating<P>> {
+pub fn normalized<P: Clone + Eq + Hash>(panes: &[P], list: &[Floating<P>]) -> Vec<Floating<P>> {
+    let valid_panes: HashSet<&P> = panes.iter().collect();
+    let mut seen: HashSet<&P> = HashSet::with_capacity(list.len());
+    let mut has_mark = false;
     let mut kept: Vec<Floating<P>> = Vec::with_capacity(list.len());
     for entry in list {
-        if !panes.contains(&entry.pane) || kept.iter().any(|seen| seen.pane == entry.pane) {
+        if !valid_panes.contains(&entry.pane) || !seen.insert(&entry.pane) {
             continue;
         }
-        let first_mark = kept.iter().all(|seen| seen.quick.is_none());
-        let quick = entry.quick.clone().filter(|_| first_mark).map(|quick| Quick {
-            hidden: quick.hidden,
-            from: quick.from.filter(|from| *from != entry.pane && panes.contains(from)),
+        let quick = entry.quick.clone().filter(|_| !has_mark).map(|quick| {
+            has_mark = true;
+            Quick {
+                hidden: quick.hidden,
+                from: quick.from.filter(|from| *from != entry.pane && valid_panes.contains(from)),
+            }
         });
         kept.push(Floating { pane: entry.pane.clone(), frame: entry.frame.clamped(), quick });
     }
@@ -207,7 +215,7 @@ pub fn normalized<P: Clone + PartialEq>(panes: &[P], list: &[Floating<P>]) -> Ve
 }
 
 /// Whether the list obeys F1, F2 and F3 as it is.
-pub fn is_normal<P: Clone + PartialEq>(panes: &[P], list: &[Floating<P>]) -> bool {
+pub fn is_normal<P: Clone + Eq + Hash>(panes: &[P], list: &[Floating<P>]) -> bool {
     normalized(panes, list).as_slice() == list
 }
 
@@ -234,7 +242,7 @@ pub fn new_frame<P>(list: &[Floating<P>]) -> FloatFrame {
 /// that floats already and stays floating ([`FloatMode::On`]) comes to the front and takes `frame` when there is one:
 /// this is the move and the resize of a floating pane; a hidden quick terminal shows then (F5). A pane that goes back
 /// into the tiled layout loses its mark with its entry. A result equal to `list` means nothing changed.
-pub fn place<P: Clone + PartialEq>(
+pub fn place<P: Clone + Eq + Hash>(
     panes: &[P],
     list: &[Floating<P>],
     pane: &P,
@@ -279,7 +287,7 @@ pub fn place<P: Clone + PartialEq>(
 
 /// The list with `pane` as the front pane, [`normalized`]. A pane that does not float changes nothing. A hidden
 /// quick terminal that comes to the front shows (F5).
-pub fn raised<P: Clone + PartialEq>(
+pub fn raised<P: Clone + Eq + Hash>(
     panes: &[P],
     list: &[Floating<P>],
     pane: &P,
@@ -319,7 +327,7 @@ pub fn quick_terminal<P>(list: &[Floating<P>]) -> Option<&Floating<P>> {
 
 /// The list with the floating `pane` as the quick terminal, shown, with `from` as the pane that gets the focus
 /// back (F5), [`normalized`]. A list that has a quick terminal, and a pane that does not float, change nothing.
-pub fn marked<P: Clone + PartialEq>(
+pub fn marked<P: Clone + Eq + Hash>(
     panes: &[P],
     list: &[Floating<P>],
     pane: &P,
@@ -337,7 +345,7 @@ pub fn marked<P: Clone + PartialEq>(
 
 /// The list with the quick terminal hidden and at the back (F5), [`normalized`]. A list with no quick terminal
 /// changes nothing.
-pub fn hidden<P: Clone + PartialEq>(panes: &[P], list: &[Floating<P>]) -> Vec<Floating<P>> {
+pub fn hidden<P: Clone + Eq + Hash>(panes: &[P], list: &[Floating<P>]) -> Vec<Floating<P>> {
     let mut next = normalized(panes, list);
     if let Some(index) = next.iter().position(|entry| entry.quick.is_some()) {
         let mut entry = next.remove(index);
@@ -412,13 +420,10 @@ pub fn quick_act<P: PartialEq>(list: &[Floating<P>], mode: QuickMode, active: &P
 }
 
 /// The tiled panes of the screen, in the order of `panes`: the panes the [`normalized`] list does not name.
-pub fn tiled<P: Clone + PartialEq>(panes: &[P], list: &[Floating<P>]) -> Vec<P> {
+pub fn tiled<P: Clone + Eq + Hash>(panes: &[P], list: &[Floating<P>]) -> Vec<P> {
     let floating = normalized(panes, list);
-    panes
-        .iter()
-        .filter(|pane| !floating.iter().any(|entry| entry.pane == **pane))
-        .cloned()
-        .collect()
+    let floating_panes: HashSet<&P> = floating.iter().map(|entry| &entry.pane).collect();
+    panes.iter().filter(|pane| !floating_panes.contains(*pane)).cloned().collect()
 }
 
 #[cfg(test)]

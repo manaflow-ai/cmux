@@ -57,7 +57,8 @@ impl Mux {
         crate::debug_spans::mark("creation.reconciled");
         let effect_fields = creation_effect_fields(fields);
         let preparation = {
-            let mut registry = self.workspace_registry.lock().unwrap();
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             crate::debug_spans::mark("creation.registry_locked");
             match registry.lookup_resource_creation(
                 correlation_key,
@@ -138,7 +139,7 @@ impl Mux {
                 let recovery = self
                     .workspace_registry
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .resource_creation_recovery(correlation_key)?
                     .context("executing resource creation omitted its recovery record")?;
                 crate::debug_spans::mark("creation.executing_marked");
@@ -262,7 +263,7 @@ impl Mux {
         let terminal_id =
             TerminalPublicId::parse(terminal_id.to_string()).map_err(anyhow::Error::new)?;
         let (runtime, tab_left) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let tab_left = result
                 .get("tab_id")
                 .and_then(Value::as_str)
@@ -466,7 +467,7 @@ impl Mux {
         if self
             .workspace_registry
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .resource_topology_snapshot()?
             .active_screens
             .iter()
@@ -474,8 +475,14 @@ impl Mux {
         {
             return Ok(());
         }
-        let workspace =
-            self.state.lock().unwrap().resource_indexes.workspaces.get(&public_id).copied();
+        let workspace = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .resource_indexes
+            .workspaces
+            .get(&public_id)
+            .copied();
         let Some(workspace) = workspace else {
             return Ok(());
         };
@@ -511,13 +518,17 @@ impl Mux {
         &self,
         recovery: &ResourceCreationRecovery,
     ) -> anyhow::Result<Option<ResourceCreationSettlement>> {
-        let preparation = self.workspace_registry.lock().unwrap().lookup_resource_creation(
-            &recovery.correlation_key,
-            &recovery.idempotency_key,
-            &recovery.operation,
-            &recovery.fingerprint,
-            true,
-        )?;
+        let preparation = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .lookup_resource_creation(
+                &recovery.correlation_key,
+                &recovery.idempotency_key,
+                &recovery.operation,
+                &recovery.fingerprint,
+                true,
+            )?;
         Ok(match preparation {
             Some(ResourceCreationPreparation::Created { created_path, revision, .. }) => {
                 Some(ResourceCreationSettlement::Created(ResourcePatchCommit {
@@ -559,7 +570,7 @@ impl Mux {
     ) -> anyhow::Result<ResourceCreationEvidence> {
         let expected = self.effect_browser_reservation(intent)?;
         let surface = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut matches = state
                 .surfaces
                 .values()
@@ -640,6 +651,12 @@ impl Mux {
         let key = reservation["workspace_key"]
             .as_str()
             .context("stored workspace reservation omitted its key")?;
-        Ok(self.state.lock().unwrap().workspaces.iter().any(|workspace| workspace.key == key))
+        Ok(self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .workspaces
+            .iter()
+            .any(|workspace| workspace.key == key))
     }
 }

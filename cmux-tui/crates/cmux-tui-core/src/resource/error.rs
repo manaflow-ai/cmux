@@ -50,10 +50,17 @@ impl ResourceError {
     }
 
     pub(super) fn invalid_id(kind: &str, value: &str) -> Self {
-        let scope = canonical_resource_scope(kind);
+        let message = format!("invalid {kind} {value:?}");
+        let Some(scope) = canonical_resource_scope(kind) else {
+            return Self::operation_failed(
+                "selector.invalid",
+                message,
+                json!({"scope":kind,"selector":value}),
+            );
+        };
         Self::new(
             "selector.invalid",
-            format!("invalid {kind} {value:?}"),
+            message,
             json!({
                 "scope":scope,
                 "selector":value,
@@ -64,7 +71,6 @@ impl ResourceError {
     }
 
     pub fn not_found(kind: &str, selector: &str) -> Self {
-        let scope = canonical_resource_scope(kind);
         // `current` means the caller's context, which has none outside a
         // cmux terminal: say so and name the ways to pick one.
         let message = if selector == "current" {
@@ -76,14 +82,28 @@ impl ResourceError {
         } else {
             format!("no {kind} matches {selector:?}")
         };
+        let Some(scope) = canonical_resource_scope(kind) else {
+            return Self::operation_failed(
+                "selector.not_found",
+                message,
+                json!({"scope":kind,"selector":selector}),
+            );
+        };
         Self::new("selector.not_found", message, json!({"scope":scope,"selector":selector}), false)
     }
 
     pub fn ambiguous(kind: &str, selector: &str, candidates: Vec<String>) -> Self {
-        let scope = canonical_resource_scope(kind);
+        let message = format!("more than one {kind} is named {selector:?}");
+        let Some(scope) = canonical_resource_scope(kind) else {
+            return Self::operation_failed(
+                "selector.ambiguous",
+                message,
+                json!({"scope":kind,"selector":selector,"candidates":candidates}),
+            );
+        };
         Self::new(
             "selector.ambiguous",
-            format!("more than one {kind} is named {selector:?}"),
+            message,
             json!({"scope":scope,"selector":selector,"candidates":candidates}),
             false,
         )
@@ -99,11 +119,18 @@ impl ResourceError {
 
     pub fn selector_invalid(scope: &str, selector: &str, reason: impl Into<String>) -> Self {
         let reason = reason.into();
+        let Some(canonical) = canonical_resource_scope(scope) else {
+            return Self::operation_failed(
+                "selector.invalid",
+                reason,
+                json!({"scope":scope,"selector":selector}),
+            );
+        };
         Self::new(
             "selector.invalid",
             reason.clone(),
             json!({
-                "scope":canonical_resource_scope(scope),
+                "scope":canonical,
                 "selector":selector,
                 "reason":reason,
             }),

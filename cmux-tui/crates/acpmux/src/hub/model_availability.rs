@@ -45,7 +45,12 @@ impl Hub {
     /// A turn that ended normally but whose reply is the backend's error object (Codex streams a
     /// refused request as the agent's message) counts as that refusal too.
     pub(super) fn note_reply_refusal(&self, session: &Session) {
-        let reply = session.stream.lock().unwrap().trailing_text.clone();
+        let reply = session
+            .stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .trailing_text
+            .clone();
         let is_error_object = serde_json::from_str::<Value>(reply.trim())
             .is_ok_and(|value| value.get("type").and_then(Value::as_str) == Some("error"));
         if is_error_object {
@@ -58,7 +63,10 @@ impl Hub {
         let Some(reason) = refusal_reason(error) else { return };
         let meta = session.meta();
         let Some(model) = current_model(&meta) else { return };
-        self.refused_models.lock().unwrap().insert((meta.harness.clone(), model), reason);
+        self.refused_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((meta.harness.clone(), model), reason);
     }
 }
 

@@ -48,7 +48,11 @@ struct ImportReservation<'a> {
 
 impl Drop for ImportReservation<'_> {
     fn drop(&mut self) {
-        self.hub.importing.lock().unwrap().remove(&self.id);
+        self.hub
+            .importing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.id);
     }
 }
 
@@ -281,14 +285,21 @@ impl Hub {
         };
         if let Some(n) = &name {
             crate::session_name::validate(n).map_err(RpcError::invalid_params)?;
-            if self.sessions.lock().unwrap().values().any(|s| holds(s, n)) {
+            if self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .any(|s| holds(s, n))
+            {
                 return Err(RpcError::invalid_params(format!("session name {n:?} is taken")));
             }
         }
         // Claim the id so a concurrent import of the same bundle fails, never writing twice.
         let _reservation = {
-            let sessions = self.sessions.lock().unwrap();
-            let mut importing = self.importing.lock().unwrap();
+            let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut importing =
+                self.importing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let existing_moved =
                 sessions.get(&meta.id).is_some_and(|session| self.moved_away(session));
             if (sessions.contains_key(&meta.id) && !(replace_durable && existing_moved))
@@ -306,7 +317,13 @@ impl Hub {
         if let Some(n) = name {
             meta.name = n;
             meta.name_given = true;
-        } else if self.sessions.lock().unwrap().values().any(|s| holds(s, &meta.name)) {
+        } else if self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|s| holds(s, &meta.name))
+        {
             meta.name = self.unique_name(&meta.name);
         }
         if !self.config.read().await.harnesses.contains_key(&meta.harness) {
@@ -491,7 +508,7 @@ impl Hub {
         *session.transfer_authority.lock().unwrap_or_else(|e| e.into_inner()) = None;
         session.seq.store(last, Ordering::SeqCst);
         {
-            let mut meta = session.meta.lock().unwrap();
+            let mut meta = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             meta.last_seq = last;
             // The copied log may end in transcript records: say it may have.
             meta.transcript_seq = last;
@@ -523,7 +540,10 @@ impl Hub {
         // The source's subagent retries stayed there (`subagent_retry.rs`).
         self.settle_subagent_retries(&session);
         steps.step("subagent_retries");
-        self.sessions.lock().unwrap().insert(meta.id.clone(), session.clone());
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(meta.id.clone(), session.clone());
         self.update_live_session_index(&session);
         steps.step("publish");
         // A session that came may be another row's parent: every closed row is built again.

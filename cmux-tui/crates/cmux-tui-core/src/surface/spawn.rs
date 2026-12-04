@@ -177,7 +177,12 @@ impl Surface {
         let callbacks = Callbacks {
             on_pty_write: Some(Box::new({
                 let pending = pending_responses.clone();
-                move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
+                move |bytes| {
+                    pending
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .extend_from_slice(bytes)
+                }
             })),
             on_title_changed: Some(Box::new({
                 let flag = title_changed.clone();
@@ -419,7 +424,7 @@ impl Surface {
             .expect("local PTY surface owns its reader")
             .reader_thread
             .lock()
-            .unwrap() = Some(reader_thread);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reader_thread);
 
         let Some(wait) = wait else { return Ok(surface) };
         // Child reaper: retain the native status and rendezvous with PTY EOF
@@ -444,7 +449,7 @@ impl Surface {
             .expect("local PTY surface owns its reaper")
             .reaper_thread
             .lock()
-            .unwrap() = Some(reaper_thread);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reaper_thread);
 
         Ok(surface)
     }
@@ -455,7 +460,7 @@ impl Surface {
 fn reap(surface: &Arc<Surface>, wait: Box<dyn FnOnce() -> TerminalEnd + Send>) {
     let end = wait();
     if let Some(pty) = surface.as_pty() {
-        *pty.exit.lock().unwrap() = Some(end);
+        *pty.exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(end);
     }
     close_local_terminal_master_after_exit(surface);
     publish_local_exit_if_ready(surface);

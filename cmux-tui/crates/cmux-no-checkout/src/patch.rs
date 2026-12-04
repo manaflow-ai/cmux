@@ -86,11 +86,11 @@ pub async fn apply(remote: &mut Remote, patch: &str) -> anyhow::Result<Vec<Strin
     let mut changed = Vec::new();
     for path in &all {
         let at = projected.path().join(path);
-        match std::fs::symlink_metadata(&at) {
+        match tokio::fs::symlink_metadata(&at).await {
             Ok(meta) if meta.is_file() => {
                 use std::os::unix::fs::PermissionsExt as _;
                 let mode = if meta.permissions().mode() & 0o111 != 0 { "100755" } else { "100644" };
-                let bytes = std::fs::read(&at)?;
+                let bytes = tokio::fs::read(&at).await?;
                 remote.write_mode(path, bytes, mode)?;
             }
             Ok(_) => bail!("{path}: the patch left something that is not a file"),

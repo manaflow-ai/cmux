@@ -246,7 +246,8 @@ impl Hub {
             if let Some(f) = opts.on_accepted.take() {
                 f(duplicate(answer.clone().unwrap_or(Value::Null)));
             }
-            let mut ledger = session.prompts.lock().unwrap();
+            let mut ledger =
+                session.prompts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             outcome.send_replace(Some(answer.clone()));
             release_acceptance(session, &prompt_id, &outcome);
             prompt_ledger::prune(&mut ledger);
@@ -265,7 +266,8 @@ impl Hub {
                 };
                 f(duplicate(value));
             }
-            let mut ledger = session.prompts.lock().unwrap();
+            let mut ledger =
+                session.prompts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             outcome.send_replace(Some(logged.clone()));
             release_acceptance(session, &prompt_id, &outcome);
             prompt_ledger::prune(&mut ledger);
@@ -311,7 +313,7 @@ impl Hub {
             }));
         }
         let result = self.prompt_unless_held(session, blocks, client, steer, opts).await;
-        let mut ledger = session.prompts.lock().unwrap();
+        let mut ledger = session.prompts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !accepted.load(Ordering::SeqCst) {
             ledger.retain(|(id, _)| *id != prompt_id);
         }

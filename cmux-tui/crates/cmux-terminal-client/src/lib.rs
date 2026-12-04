@@ -72,7 +72,7 @@ pub struct CmuxTerminalClient {
     state: Arc<Mutex<ClientState>>,
     updates: Arc<ClientUpdates>,
     raw_output: Arc<RawOutput>,
-    terminal: Mutex<Option<ActiveTerminal>>,
+    terminal: Mutex<TerminalSlot>,
     mux: tokio::sync::Mutex<Option<Arc<MuxLineClient>>>,
     next_request: AtomicU64,
     /// Read when an attach begins; see `TerminalOpenOptions`.
@@ -130,16 +130,16 @@ struct RawOutput {
 
 impl RawOutput {
     fn set_callback(&self, callback: Option<TerminalOutputCallback>, context: *mut c_void) {
-        *self.callback.lock().unwrap() = callback
+        *self.callback.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = callback
             .map(|callback| OutputCallbackRegistration { callback, context: context as usize });
     }
 
     fn is_installed(&self) -> bool {
-        self.callback.lock().unwrap().is_some()
+        self.callback.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
     }
 
     fn emit(&self, event: &RawEvent) {
-        let registered = self.callback.lock().unwrap();
+        let registered = self.callback.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(registered) = *registered else {
             return;
         };
@@ -195,7 +195,8 @@ struct ClientUpdates {
 
 impl ClientUpdates {
     fn set_callback(&self, callback: Option<TerminalUpdateCallback>, context: *mut c_void) {
-        let mut registered = self.callback.lock().unwrap();
+        let mut registered =
+            self.callback.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *registered = callback
             .map(|callback| UpdateCallbackRegistration { callback, context: context as usize });
         if let Some(registered) = *registered {
@@ -206,7 +207,7 @@ impl ClientUpdates {
     }
 
     fn notify(&self) {
-        let registered = self.callback.lock().unwrap();
+        let registered = self.callback.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(registered) = *registered {
             // SAFETY: set_callback documents the context lifetime contract and
             // holds this same mutex across invocation and synchronous removal.
@@ -239,12 +240,12 @@ struct ResizeDelivery {
 
 impl ResizeDelivery {
     fn request(&self, request: ResizeRequest) {
-        *self.desired.lock().unwrap() = Some(request);
+        *self.desired.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(request);
         self.changed.notify_one();
     }
 
     fn desired(&self) -> Option<ResizeRequest> {
-        *self.desired.lock().unwrap()
+        *self.desired.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn acknowledge(&self, request_id: u64) {
@@ -257,9 +258,31 @@ impl ResizeDelivery {
     }
 
     fn complete_if_current(&self, request_id: u64) {
-        let mut desired = self.desired.lock().unwrap();
+        let mut desired = self.desired.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if desired.is_some_and(|request| request.request_id == request_id) {
             *desired = None;
+        }
+    }
+}
+
+struct TerminalSlot {
+    active: Option<ActiveTerminal>,
+    generation: u64,
+    disconnected: bool,
+}
+
+impl TerminalSlot {
+    fn new(active: Option<ActiveTerminal>) -> Self {
+        Self { active, generation: 0, disconnected: false }
+    }
+
+    fn check_attach_generation(&self, expected: u64) -> Result<(), String> {
+        if self.disconnected {
+            Err("terminal client disconnected".into())
+        } else if self.generation != expected {
+            Err("terminal attach superseded".into())
+        } else {
+            Ok(())
         }
     }
 }
@@ -397,17 +420,28 @@ impl CmuxTerminalClient {
         terminal_id: TerminalPublicId,
         timeout: Option<StdDuration>,
     ) -> Result<(), String> {
-        let mut terminal = self.terminal.lock().unwrap();
-        if attach_target_already_satisfied(
-            terminal
-                .as_ref()
-                .map(|active| (&active.terminal_id, active.closed.load(Ordering::Acquire))),
-            &terminal_id,
-        )? {
-            return Ok(());
-        }
-        if let Some(stale) = terminal.take() {
+        let (stale, attach_generation) = {
+            let mut slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.disconnected {
+                return Err("terminal client disconnected".into());
+            }
+            if attach_target_already_satisfied(
+                slot.active
+                    .as_ref()
+                    .map(|active| (&active.terminal_id, active.closed.load(Ordering::Acquire))),
+                &terminal_id,
+            )? {
+                return Ok(());
+            }
+            slot.generation = slot.generation.wrapping_add(1);
+            (slot.active.take(), slot.generation)
+        };
+        if let Some(stale) = stale {
             self.runtime.block_on(stale.close());
+            self.terminal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .check_attach_generation(attach_generation)?;
         }
         // Viewer-size priority, like the delivery mode below, is fixed per
         // attach and repeated by every reconnect of this attachment.
@@ -421,6 +455,17 @@ impl CmuxTerminalClient {
             &open_options,
             timeout,
         ))?;
+        let generation_check = self
+            .terminal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .check_attach_generation(attach_generation);
+        if let Err(error) = generation_check {
+            self.runtime.block_on(async {
+                let _ = stream.close().await;
+            });
+            return Err(error);
+        }
         let snapshot = self.runtime.block_on(self.connection.snapshot());
         let path = snapshot
             .transport
@@ -445,35 +490,63 @@ impl CmuxTerminalClient {
         // The delivery mode is fixed per attach: a renderer that installs its
         // callback after the snapshot would miss the replay.
         next_state.raw_mode = self.raw_output.is_installed();
-        *self.state.lock().unwrap() = next_state;
+        let superseded = {
+            let mut slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(error) = slot.check_attach_generation(attach_generation) {
+                Some((stream, error))
+            } else {
+                *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next_state;
+                slot.active = Some(start_terminal_tasks(
+                    &self.runtime,
+                    stream,
+                    self.multiplexer.clone(),
+                    terminal_id,
+                    self.state.clone(),
+                    self.updates.clone(),
+                    self.raw_output.clone(),
+                    open_options,
+                ));
+                None
+            }
+        };
+        if let Some((stream, error)) = superseded {
+            self.runtime.block_on(async {
+                let _ = stream.close().await;
+            });
+            return Err(error);
+        }
         self.updates.notify();
-        *terminal = Some(start_terminal_tasks(
-            &self.runtime,
-            stream,
-            self.multiplexer.clone(),
-            terminal_id,
-            self.state.clone(),
-            self.updates.clone(),
-            self.raw_output.clone(),
-            open_options,
-        ));
         Ok(())
     }
 
     fn detach_terminal(&self) {
-        let terminal = self.terminal.lock().unwrap().take();
+        let (terminal, detach_generation) = {
+            let mut slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.generation = slot.generation.wrapping_add(1);
+            (slot.active.take(), slot.generation)
+        };
         if let Some(terminal) = terminal {
             self.runtime.block_on(terminal.close());
         }
-        let mut state = self.state.lock().unwrap();
-        state.bootstrap_committed = false;
-        state.ready = false;
-        state.exited = false;
-        state.resize_delivery = None;
-        state.resize_acknowledgement = None;
-        state.status = "detached".into();
-        drop(state);
-        self.updates.notify();
+        let updated = {
+            let slot = self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.disconnected || slot.generation != detach_generation {
+                false
+            } else {
+                let mut state =
+                    self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.bootstrap_committed = false;
+                state.ready = false;
+                state.exited = false;
+                state.resize_delivery = None;
+                state.resize_acknowledgement = None;
+                state.status = "detached".into();
+                true
+            }
+        };
+        if updated {
+            self.updates.notify();
+        }
     }
 }
 
@@ -506,12 +579,28 @@ fn copy_utf8(value: &str, buffer: *mut c_char, capacity: usize) -> usize {
     value.len()
 }
 
+fn ffi_catch<T>(fallback: T, body: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or(fallback)
+}
+
+fn ffi_catch_with_error<T>(
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+    fallback: T,
+    body: impl FnOnce() -> T,
+) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| {
+        copy_utf8("internal panic", error_buffer, error_capacity);
+        fallback
+    })
+}
+
 fn enqueue_command(client: &CmuxTerminalClient, frame: Frame) -> bool {
     let Ok(encoded) = encode_frame(&frame) else {
         return false;
     };
-    let terminal = client.terminal.lock().unwrap();
-    let Some(terminal) = terminal.as_ref() else {
+    let terminal = client.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(terminal) = terminal.active.as_ref() else {
         return false;
     };
     if terminal.closed.load(Ordering::Acquire) {
@@ -616,7 +705,7 @@ unsafe fn connect_terminal_client(
                 state,
                 updates,
                 raw_output,
-                terminal: Mutex::new(Some(terminal)),
+                terminal: Mutex::new(TerminalSlot::new(Some(terminal))),
                 mux: tokio::sync::Mutex::new(None),
                 next_request: AtomicU64::new(1),
                 viewer_size_priority: AtomicBool::new(false),
@@ -648,10 +737,12 @@ pub unsafe extern "C" fn cmux_terminal_client_connect(
     error_buffer: *mut c_char,
     error_capacity: usize,
 ) -> *mut CmuxTerminalClient {
-    // SAFETY: this function forwards its documented pointer contract unchanged.
-    unsafe {
-        connect_terminal_client(invitation_uri, terminal_id, error_buffer, error_capacity, None)
-    }
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        // SAFETY: this function forwards its documented pointer contract unchanged.
+        unsafe {
+            connect_terminal_client(invitation_uri, terminal_id, error_buffer, error_capacity, None)
+        }
+    })
 }
 
 /// Connects a terminal client and cancels the underlying enrollment future
@@ -668,16 +759,18 @@ pub unsafe extern "C" fn cmux_terminal_client_connect_with_timeout(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut CmuxTerminalClient {
-    // SAFETY: this function forwards its documented pointer contract unchanged.
-    unsafe {
-        connect_terminal_client(
-            invitation_uri,
-            terminal_id,
-            error_buffer,
-            error_capacity,
-            Some(StdDuration::from_millis(timeout_milliseconds)),
-        )
-    }
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        // SAFETY: this function forwards its documented pointer contract unchanged.
+        unsafe {
+            connect_terminal_client(
+                invitation_uri,
+                terminal_id,
+                error_buffer,
+                error_capacity,
+                Some(StdDuration::from_millis(timeout_milliseconds)),
+            )
+        }
+    })
 }
 
 /// Reopens the terminal service on an already enrolled transport.
@@ -694,8 +787,10 @@ pub unsafe extern "C" fn cmux_terminal_client_attach(
     error_buffer: *mut c_char,
     error_capacity: usize,
 ) -> bool {
-    // SAFETY: this function forwards its documented pointer contract unchanged.
-    unsafe { attach_terminal_client(client, terminal_id, error_buffer, error_capacity, None) }
+    ffi_catch_with_error(error_buffer, error_capacity, false, || {
+        // SAFETY: this function forwards its documented pointer contract unchanged.
+        unsafe { attach_terminal_client(client, terminal_id, error_buffer, error_capacity, None) }
+    })
 }
 
 /// Reopens the terminal service with a deadline on an already enrolled transport.
@@ -711,16 +806,18 @@ pub unsafe extern "C" fn cmux_terminal_client_attach_with_timeout(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> bool {
-    // SAFETY: this function forwards its documented pointer contract unchanged.
-    unsafe {
-        attach_terminal_client(
-            client,
-            terminal_id,
-            error_buffer,
-            error_capacity,
-            Some(StdDuration::from_millis(timeout_milliseconds)),
-        )
-    }
+    ffi_catch_with_error(error_buffer, error_capacity, false, || {
+        // SAFETY: this function forwards its documented pointer contract unchanged.
+        unsafe {
+            attach_terminal_client(
+                client,
+                terminal_id,
+                error_buffer,
+                error_capacity,
+                Some(StdDuration::from_millis(timeout_milliseconds)),
+            )
+        }
+    })
 }
 
 unsafe fn attach_terminal_client(
@@ -758,10 +855,12 @@ unsafe fn attach_terminal_client(
 /// [`cmux_terminal_client_connect`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_terminal_client_detach(client: *mut CmuxTerminalClient) {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return;
-    };
-    client.detach_terminal();
+    ffi_catch((), || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return;
+        };
+        client.detach_terminal();
+    });
 }
 
 /// Registers a lightweight notification invoked whenever frame or diagnostic
@@ -780,10 +879,12 @@ pub unsafe extern "C" fn cmux_terminal_client_set_update_callback(
     callback: Option<TerminalUpdateCallback>,
     context: *mut c_void,
 ) {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return;
-    };
-    client.updates.set_callback(callback, context);
+    ffi_catch((), || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return;
+        };
+        client.updates.set_callback(callback, context);
+    });
 }
 
 /// Disconnects and consumes an owning terminal client handle.
@@ -796,28 +897,37 @@ pub unsafe extern "C" fn cmux_terminal_client_set_update_callback(
 /// again after this function begins.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_terminal_client_disconnect(client: *mut CmuxTerminalClient) {
-    if client.is_null() {
-        return;
-    }
-    // SAFETY: ownership of a pointer returned by connect transfers exactly once.
-    let client = unsafe { Box::from_raw(client) };
-    client.updates.set_callback(None, std::ptr::null_mut());
-    client.raw_output.set_callback(None, std::ptr::null_mut());
-    // Connection teardown may wait on the carrier. Transfer ownership to a
-    // background thread so the C call is nonblocking for AppKit.
-    let _ = std::thread::Builder::new().name("cmux-terminal-disconnect".into()).spawn(move || {
-        let terminal = client.terminal.lock().unwrap().take();
-        client.runtime.block_on(async {
-            if let Some(terminal) = terminal {
-                terminal.close().await;
-            }
-            if let Some(mux) = client.mux.lock().await.take() {
-                let _ = mux.close().await;
-            }
-            client.multiplexer.shutdown().await;
-            let _ = client.connection.close().await;
-            client.transport.close().await;
-        });
+    ffi_catch((), || {
+        if client.is_null() {
+            return;
+        }
+        // SAFETY: ownership of a pointer returned by connect transfers exactly once.
+        let client = unsafe { Box::from_raw(client) };
+        client.updates.set_callback(None, std::ptr::null_mut());
+        client.raw_output.set_callback(None, std::ptr::null_mut());
+        // Connection teardown may wait on the carrier. Transfer ownership to a
+        // background thread so the C call is nonblocking for AppKit.
+        let _ =
+            std::thread::Builder::new().name("cmux-terminal-disconnect".into()).spawn(move || {
+                let terminal = {
+                    let mut slot =
+                        client.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    slot.disconnected = true;
+                    slot.generation = slot.generation.wrapping_add(1);
+                    slot.active.take()
+                };
+                client.runtime.block_on(async {
+                    if let Some(terminal) = terminal {
+                        terminal.close().await;
+                    }
+                    if let Some(mux) = client.mux.lock().await.take() {
+                        let _ = mux.close().await;
+                    }
+                    client.multiplexer.shutdown().await;
+                    let _ = client.connection.close().await;
+                    client.transport.close().await;
+                });
+            });
     });
 }
 
@@ -847,13 +957,15 @@ pub unsafe extern "C" fn cmux_terminal_client_send(
     bytes: *const u8,
     length: usize,
 ) -> bool {
-    // SAFETY: forwarded C buffer contract is validated by bytes_from_ffi.
-    let Some((client, bytes)) =
-        (unsafe { client.as_ref() }).zip(unsafe { bytes_from_ffi(bytes, length) })
-    else {
-        return false;
-    };
-    enqueue_command(client, Frame::new(MessageKind::Input, bytes.to_vec()))
+    ffi_catch(false, || {
+        // SAFETY: forwarded C buffer contract is validated by bytes_from_ffi.
+        let Some((client, bytes)) =
+            (unsafe { client.as_ref() }).zip(unsafe { bytes_from_ffi(bytes, length) })
+        else {
+            return false;
+        };
+        enqueue_command(client, Frame::new(MessageKind::Input, bytes.to_vec()))
+    })
 }
 
 /// Encodes a named key chord with the local libghostty terminal modes and
@@ -870,35 +982,43 @@ pub unsafe extern "C" fn cmux_terminal_client_send_key(
     chord: *const c_char,
     repeat: bool,
 ) -> bool {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return false;
-    };
-    if chord.is_null() {
-        return false;
-    }
-    // SAFETY: checked non-null above; the C API requires a NUL-terminated chord.
-    let chord = unsafe { CStr::from_ptr(chord) };
-    let chord = match chord.to_str() {
-        Ok(chord) => chord,
-        Err(error) => {
-            client.state.lock().unwrap().status = format!("key: {error}");
-            client.updates.notify();
+    ffi_catch(false, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return false;
+        };
+        if chord.is_null() {
             return false;
         }
-    };
-    let key_result = client.state.lock().unwrap().encode_key(chord, repeat);
-    let encoded = match key_result {
-        Ok(encoded) => encoded,
-        Err(error) => {
-            client.state.lock().unwrap().status = format!("key: {error}");
-            client.updates.notify();
-            return false;
+        // SAFETY: checked non-null above; the C API requires a NUL-terminated chord.
+        let chord = unsafe { CStr::from_ptr(chord) };
+        let chord = match chord.to_str() {
+            Ok(chord) => chord,
+            Err(error) => {
+                client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status =
+                    format!("key: {error}");
+                client.updates.notify();
+                return false;
+            }
+        };
+        let key_result = client
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .encode_key(chord, repeat);
+        let encoded = match key_result {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status =
+                    format!("key: {error}");
+                client.updates.notify();
+                return false;
+            }
+        };
+        if encoded.is_empty() {
+            return true;
         }
-    };
-    if encoded.is_empty() {
-        return true;
-    }
-    enqueue_command(client, Frame::new(MessageKind::Input, encoded))
+        enqueue_command(client, Frame::new(MessageKind::Input, encoded))
+    })
 }
 
 /// Queues opaque paste bytes for the connected terminal.
@@ -916,13 +1036,15 @@ pub unsafe extern "C" fn cmux_terminal_client_paste(
     bytes: *const u8,
     length: usize,
 ) -> bool {
-    // SAFETY: forwarded C buffer contract is validated by bytes_from_ffi.
-    let Some((client, bytes)) =
-        (unsafe { client.as_ref() }).zip(unsafe { bytes_from_ffi(bytes, length) })
-    else {
-        return false;
-    };
-    enqueue_command(client, Frame::new(MessageKind::Paste, bytes.to_vec()))
+    ffi_catch(false, || {
+        // SAFETY: forwarded C buffer contract is validated by bytes_from_ffi.
+        let Some((client, bytes)) =
+            (unsafe { client.as_ref() }).zip(unsafe { bytes_from_ffi(bytes, length) })
+        else {
+            return false;
+        };
+        enqueue_command(client, Frame::new(MessageKind::Paste, bytes.to_vec()))
+    })
 }
 
 /// Queues a terminal viewport resize.
@@ -938,10 +1060,12 @@ pub unsafe extern "C" fn cmux_terminal_client_resize(
     cols: u16,
     rows: u16,
 ) -> bool {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return false;
-    };
-    queue_resize(client, cols, rows).is_some()
+    ffi_catch(false, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return false;
+        };
+        queue_resize(client, cols, rows).is_some()
+    })
 }
 
 /// Queues a coalesced viewport resize and returns its protocol request ID.
@@ -957,24 +1081,26 @@ pub unsafe extern "C" fn cmux_terminal_client_resize_with_request_id(
     rows: u16,
     request_id: *mut u64,
 ) -> bool {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return false;
-    };
-    if request_id.is_null() {
-        return false;
-    }
-    let Some(queued_request_id) = queue_resize(client, cols, rows) else {
-        return false;
-    };
-    // SAFETY: the output was checked non-null, and the caller promises writable
-    // storage for the duration of this call.
-    unsafe { request_id.write(queued_request_id) };
-    true
+    ffi_catch(false, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return false;
+        };
+        if request_id.is_null() {
+            return false;
+        }
+        let Some(queued_request_id) = queue_resize(client, cols, rows) else {
+            return false;
+        };
+        // SAFETY: the output was checked non-null, and the caller promises writable
+        // storage for the duration of this call.
+        unsafe { request_id.write(queued_request_id) };
+        true
+    })
 }
 
 fn queue_resize(client: &CmuxTerminalClient, cols: u16, rows: u16) -> Option<u64> {
-    let terminal = client.terminal.lock().unwrap();
-    let terminal = terminal.as_ref()?;
+    let terminal = client.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let terminal = terminal.active.as_ref()?;
     if terminal.closed.load(Ordering::Acquire) {
         return None;
     }
@@ -1005,25 +1131,27 @@ pub unsafe extern "C" fn cmux_terminal_client_last_resize_ack(
     rows: *mut u16,
     canonical_changed: *mut bool,
 ) -> bool {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return false;
-    };
-    if request_id.is_null() || cols.is_null() || rows.is_null() || canonical_changed.is_null() {
-        return false;
-    }
-    let state = client.state.lock().unwrap();
-    let Some(acknowledgement) = state.resize_acknowledgement else {
-        return false;
-    };
-    // SAFETY: all outputs were checked non-null, and the caller promises each
-    // points to writable storage for the duration of this call.
-    unsafe {
-        request_id.write(acknowledgement.request_id);
-        cols.write(acknowledgement.cols);
-        rows.write(acknowledgement.rows);
-        canonical_changed.write(acknowledgement.canonical_changed);
-    }
-    true
+    ffi_catch(false, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return false;
+        };
+        if request_id.is_null() || cols.is_null() || rows.is_null() || canonical_changed.is_null() {
+            return false;
+        }
+        let state = client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(acknowledgement) = state.resize_acknowledgement else {
+            return false;
+        };
+        // SAFETY: all outputs were checked non-null, and the caller promises each
+        // points to writable storage for the duration of this call.
+        unsafe {
+            request_id.write(acknowledgement.request_id);
+            cols.write(acknowledgement.cols);
+            rows.write(acknowledgement.rows);
+            canonical_changed.write(acknowledgement.canonical_changed);
+        }
+        true
+    })
 }
 
 /// Copies the latest rendered frame as a NUL-terminated UTF-8 string.
@@ -1041,14 +1169,16 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame(
     buffer: *mut c_char,
     capacity: usize,
 ) -> usize {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return 0;
-    };
-    let mut state = client.state.lock().unwrap();
-    if let Err(error) = state.materialize_frame() {
-        state.status = format!("render: {error}");
-    }
-    copy_utf8(&state.frame_text, buffer, capacity)
+    ffi_catch(0, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return 0;
+        };
+        let mut state = client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = state.materialize_frame() {
+            state.status = format!("render: {error}");
+        }
+        copy_utf8(&state.frame_text, buffer, capacity)
+    })
 }
 
 /// Copies the row indexes changed by the latest materialized frame. A null
@@ -1067,21 +1197,23 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame_dirty_rows(
     buffer: *mut u16,
     capacity: usize,
 ) -> usize {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return 0;
-    };
-    let mut state = client.state.lock().unwrap();
-    if let Err(error) = state.materialize_frame() {
-        state.status = format!("render: {error}");
-    }
-    let required = state.frame_dirty_rows.len();
-    if buffer.is_null() || capacity < required {
-        return required;
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(state.frame_dirty_rows.as_ptr(), buffer, required);
-    }
-    required
+    ffi_catch(0, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return 0;
+        };
+        let mut state = client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = state.materialize_frame() {
+            state.status = format!("render: {error}");
+        }
+        let required = state.frame_dirty_rows.len();
+        if buffer.is_null() || capacity < required {
+            return required;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(state.frame_dirty_rows.as_ptr(), buffer, required);
+        }
+        required
+    })
 }
 
 /// Returns the number of rows in the latest materialized viewport frame.
@@ -1095,14 +1227,16 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame_dirty_rows(
 pub unsafe extern "C" fn cmux_terminal_client_frame_row_count(
     client: *const CmuxTerminalClient,
 ) -> usize {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return 0;
-    };
-    let mut state = client.state.lock().unwrap();
-    if let Err(error) = state.materialize_frame() {
-        state.status = format!("render: {error}");
-    }
-    state.frame_rows.len()
+    ffi_catch(0, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return 0;
+        };
+        let mut state = client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = state.materialize_frame() {
+            state.status = format!("render: {error}");
+        }
+        state.frame_rows.len()
+    })
 }
 
 /// Copies one row from the latest materialized frame as a NUL-terminated
@@ -1122,14 +1256,20 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_frame_row(
     buffer: *mut c_char,
     capacity: usize,
 ) -> usize {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return 0;
-    };
-    let mut state = client.state.lock().unwrap();
-    if let Err(error) = state.materialize_frame() {
-        state.status = format!("render: {error}");
-    }
-    state.frame_rows.get(row as usize).map(|value| copy_utf8(value, buffer, capacity)).unwrap_or(0)
+    ffi_catch(0, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return 0;
+        };
+        let mut state = client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = state.materialize_frame() {
+            state.status = format!("render: {error}");
+        }
+        state
+            .frame_rows
+            .get(row as usize)
+            .map(|value| copy_utf8(value, buffer, capacity))
+            .unwrap_or(0)
+    })
 }
 
 /// Copies current client diagnostics as a NUL-terminated UTF-8 string.
@@ -1147,10 +1287,16 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_diagnostics(
     buffer: *mut c_char,
     capacity: usize,
 ) -> usize {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return 0;
-    };
-    copy_utf8(&client.state.lock().unwrap().diagnostics(), buffer, capacity)
+    ffi_catch(0, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return 0;
+        };
+        copy_utf8(
+            &client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).diagnostics(),
+            buffer,
+            capacity,
+        )
+    })
 }
 
 /// Returns whether the attached PTY has exited.
@@ -1164,10 +1310,12 @@ pub unsafe extern "C" fn cmux_terminal_client_copy_diagnostics(
 pub unsafe extern "C" fn cmux_terminal_client_has_exited(
     client: *const CmuxTerminalClient,
 ) -> bool {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return false;
-    };
-    client.state.lock().unwrap().exited
+    ffi_catch(false, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return false;
+        };
+        client.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).exited
+    })
 }
 
 /// Keep the diagnostics snapshot current across carrier generations.
@@ -1190,7 +1338,7 @@ fn spawn_diagnostics(
                 .as_ref()
                 .map(|path| format!("{:?}", path.kind).to_lowercase())
                 .unwrap_or_else(|| snapshot.transport.route.clone());
-            let mut state = state.lock().unwrap();
+            let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.transport_provider = snapshot.transport.provider;
             state.transport_path = path;
             state.generation = snapshot.generation;
@@ -1273,20 +1421,22 @@ pub unsafe extern "C" fn cmux_terminal_client_connect_route(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut CmuxTerminalClient {
-    // SAFETY: forwards the documented pointer and ownership contract.
-    unsafe {
-        connect_route_from_ffi(
-            route,
-            state_dir,
-            device_name,
-            invitation_uri,
-            false,
-            wireguard,
-            error_buffer,
-            error_capacity,
-            timeout_milliseconds,
-        )
-    }
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        // SAFETY: forwards the documented pointer and ownership contract.
+        unsafe {
+            connect_route_from_ffi(
+                route,
+                state_dir,
+                device_name,
+                invitation_uri,
+                false,
+                wireguard,
+                error_buffer,
+                error_capacity,
+                timeout_milliseconds,
+            )
+        }
+    })
 }
 
 /// Connects using a Cloud server's explicit private-tunnel trust grant.
@@ -1309,20 +1459,22 @@ pub unsafe extern "C" fn cmux_terminal_client_connect_trusted_route(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut CmuxTerminalClient {
-    // SAFETY: forwards the documented pointer and ownership contract.
-    unsafe {
-        connect_route_from_ffi(
-            route,
-            state_dir,
-            device_name,
-            std::ptr::null(),
-            true,
-            wireguard,
-            error_buffer,
-            error_capacity,
-            timeout_milliseconds,
-        )
-    }
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        // SAFETY: forwards the documented pointer and ownership contract.
+        unsafe {
+            connect_route_from_ffi(
+                route,
+                state_dir,
+                device_name,
+                std::ptr::null(),
+                true,
+                wireguard,
+                error_buffer,
+                error_capacity,
+                timeout_milliseconds,
+            )
+        }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1388,7 +1540,7 @@ unsafe fn connect_route_from_ffi(
                 state,
                 updates,
                 raw_output: Arc::new(RawOutput::default()),
-                terminal: Mutex::new(None),
+                terminal: Mutex::new(TerminalSlot::new(None)),
                 mux: tokio::sync::Mutex::new(None),
                 next_request: AtomicU64::new(1),
                 viewer_size_priority: AtomicBool::new(false),
@@ -1416,41 +1568,43 @@ pub unsafe extern "C" fn cmux_wireguard_net_start(
     error_buffer: *mut c_char,
     error_capacity: usize,
 ) -> *mut CmuxWireGuardNet {
-    let fail = |error: String| {
-        copy_utf8(&error, error_buffer, error_capacity);
-        std::ptr::null_mut()
-    };
-    // SAFETY: forwards the documented pointer contract.
-    let text = match unsafe { required_str_from_ffi(config, "config") } {
-        Ok(text) => Zeroizing::new(text.to_owned()),
-        Err(error) => return fail(error),
-    };
-    let mut parsed = match WgConfig::parse_wg_quick(&text) {
-        Ok(parsed) => parsed,
-        Err(error) => return fail(format!("wireguard config: {error}")),
-    };
-    // Settings' Ultra Connection Mode (`remote.ultra`, Auto by default),
-    // read at each start; `CMUX_WG_ULTRA` still wins over it.
-    parsed.ultra = match cmux_tui_core::user_settings::ultra() {
-        cmux_tui_core::user_settings::UltraConnection::Off => cmux_wg::UltraChoice::Off,
-        cmux_tui_core::user_settings::UltraConnection::Auto => cmux_wg::UltraChoice::AUTO,
-        cmux_tui_core::user_settings::UltraConnection::Always => cmux_wg::UltraChoice::ALWAYS,
-    };
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .thread_name("cmux-wireguard")
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => return fail(error.to_string()),
-    };
-    match runtime.block_on(WgNet::start_with_new_socket(parsed)) {
-        Ok(net) => {
-            Box::into_raw(Box::new(CmuxWireGuardNet { _runtime: runtime, net: Arc::new(net) }))
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        let fail = |error: String| {
+            copy_utf8(&error, error_buffer, error_capacity);
+            std::ptr::null_mut()
+        };
+        // SAFETY: forwards the documented pointer contract.
+        let text = match unsafe { required_str_from_ffi(config, "config") } {
+            Ok(text) => Zeroizing::new(text.to_owned()),
+            Err(error) => return fail(error),
+        };
+        let mut parsed = match WgConfig::parse_wg_quick(&text) {
+            Ok(parsed) => parsed,
+            Err(error) => return fail(format!("wireguard config: {error}")),
+        };
+        // Settings' Ultra Connection Mode (`remote.ultra`, Auto by default),
+        // read at each start; `CMUX_WG_ULTRA` still wins over it.
+        parsed.ultra = match cmux_tui_core::user_settings::ultra() {
+            cmux_tui_core::user_settings::UltraConnection::Off => cmux_wg::UltraChoice::Off,
+            cmux_tui_core::user_settings::UltraConnection::Auto => cmux_wg::UltraChoice::AUTO,
+            cmux_tui_core::user_settings::UltraConnection::Always => cmux_wg::UltraChoice::ALWAYS,
+        };
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .thread_name("cmux-wireguard")
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => return fail(error.to_string()),
+        };
+        match runtime.block_on(WgNet::start_with_new_socket(parsed)) {
+            Ok(net) => {
+                Box::into_raw(Box::new(CmuxWireGuardNet { _runtime: runtime, net: Arc::new(net) }))
+            }
+            Err(error) => fail(format!("wireguard: {error}")),
         }
-        Err(error) => fail(format!("wireguard: {error}")),
-    }
+    })
 }
 
 /// Checks whether a trusted-carrier route is a literal WebSocket IP covered
@@ -1470,25 +1624,27 @@ pub unsafe extern "C" fn cmux_wireguard_net_route_is_allowed(
     error_buffer: *mut c_char,
     error_capacity: usize,
 ) -> bool {
-    let fail = |error: String| {
-        copy_utf8(&error, error_buffer, error_capacity);
-        false
-    };
-    let Some(net) = (unsafe { net.as_ref() }) else {
-        return fail("wireguard tunnel is null".into());
-    };
-    let route = match unsafe { required_str_from_ffi(route, "route") } {
-        Ok(route) => route,
-        Err(error) => return fail(error),
-    };
-    let parsed = match Url::parse(route) {
-        Ok(parsed) => parsed,
-        Err(error) => return fail(format!("route: {error}")),
-    };
-    match validate_trusted_route(&parsed, Some(net.net.routes())) {
-        Ok(()) => true,
-        Err(error) => fail(error),
-    }
+    ffi_catch_with_error(error_buffer, error_capacity, false, || {
+        let fail = |error: String| {
+            copy_utf8(&error, error_buffer, error_capacity);
+            false
+        };
+        let Some(net) = (unsafe { net.as_ref() }) else {
+            return fail("wireguard tunnel is null".into());
+        };
+        let route = match unsafe { required_str_from_ffi(route, "route") } {
+            Ok(route) => route,
+            Err(error) => return fail(error),
+        };
+        let parsed = match Url::parse(route) {
+            Ok(parsed) => parsed,
+            Err(error) => return fail(format!("route: {error}")),
+        };
+        match validate_trusted_route(&parsed, Some(net.net.routes())) {
+            Ok(()) => true,
+            Err(error) => fail(error),
+        }
+    })
 }
 
 /// Stops the tunnel and frees the handle.
@@ -1499,14 +1655,17 @@ pub unsafe extern "C" fn cmux_wireguard_net_route_is_allowed(
 /// live client still references. The pointer must not be used afterward.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wireguard_net_free(net: *mut CmuxWireGuardNet) {
-    if net.is_null() {
-        return;
-    }
-    // SAFETY: ownership transfers exactly once per the documented contract.
-    let net = unsafe { Box::from_raw(net) };
-    // The driver task lives on this runtime; drop it off the caller's thread so
-    // an AppKit or UIKit caller never blocks on socket teardown.
-    let _ = std::thread::Builder::new().name("cmux-wireguard-free".into()).spawn(move || drop(net));
+    ffi_catch((), || {
+        if net.is_null() {
+            return;
+        }
+        // SAFETY: ownership transfers exactly once per the documented contract.
+        let net = unsafe { Box::from_raw(net) };
+        // The driver task lives on this runtime; drop it off the caller's thread so
+        // an AppKit or UIKit caller never blocks on socket teardown.
+        let _ =
+            std::thread::Builder::new().name("cmux-wireguard-free".into()).spawn(move || drop(net));
+    });
 }
 
 /// Installs the raw output callback, or clears it with NULL.
@@ -1526,12 +1685,14 @@ pub unsafe extern "C" fn cmux_terminal_client_set_output_callback(
     callback: Option<TerminalOutputCallback>,
     context: *mut c_void,
 ) {
-    if client.is_null() {
-        return;
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    client.raw_output.set_callback(callback, context);
+    ffi_catch((), || {
+        if client.is_null() {
+            return;
+        }
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        client.raw_output.set_callback(callback, context);
+    });
 }
 
 /// Chooses whether the next attach asks for viewer-size priority, so the
@@ -1551,11 +1712,13 @@ pub unsafe extern "C" fn cmux_terminal_client_set_viewer_size_priority(
     client: *mut CmuxTerminalClient,
     preferred: bool,
 ) -> bool {
-    let Some(client) = (unsafe { client.as_ref() }) else {
-        return false;
-    };
-    client.viewer_size_priority.store(preferred, Ordering::Release);
-    true
+    ffi_catch(false, || {
+        let Some(client) = (unsafe { client.as_ref() }) else {
+            return false;
+        };
+        client.viewer_size_priority.store(preferred, Ordering::Release);
+        true
+    })
 }
 
 /// Bytes of a `cmux.protocol/2` request id or idempotency key.
@@ -1668,27 +1831,29 @@ pub unsafe extern "C" fn cmux_terminal_client_list_terminals(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let result = client
-        .resource_operation(
-            "terminal.list",
-            serde_json::Map::new(),
-            false,
-            timeout_from_millis(timeout_milliseconds),
-        )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        if client.is_null() {
+            copy_utf8("client is null", error_buffer, error_capacity);
+            return std::ptr::null_mut();
         }
-    }
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        let result = client
+            .resource_operation(
+                "terminal.list",
+                serde_json::Map::new(),
+                false,
+                timeout_from_millis(timeout_milliseconds),
+            )
+            .and_then(|value| json_to_c_string(&value));
+        match result {
+            Ok(text) => text,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                std::ptr::null_mut()
+            }
+        }
+    })
 }
 
 /// Returns the daemon's public session snapshot as the JSON `session.snapshot`
@@ -1711,27 +1876,29 @@ pub unsafe extern "C" fn cmux_terminal_client_session_snapshot(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let result = client
-        .resource_operation(
-            "session.snapshot",
-            serde_json::Map::new(),
-            false,
-            timeout_from_millis(timeout_milliseconds),
-        )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        if client.is_null() {
+            copy_utf8("client is null", error_buffer, error_capacity);
+            return std::ptr::null_mut();
         }
-    }
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        let result = client
+            .resource_operation(
+                "session.snapshot",
+                serde_json::Map::new(),
+                false,
+                timeout_from_millis(timeout_milliseconds),
+            )
+            .and_then(|value| json_to_c_string(&value));
+        match result {
+            Ok(text) => text,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                std::ptr::null_mut()
+            }
+        }
+    })
 }
 
 /// Creates a workspace holding one new terminal (`workspace.create` with
@@ -1751,40 +1918,42 @@ pub unsafe extern "C" fn cmux_terminal_client_create_terminal(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    // SAFETY: null is permitted; otherwise NUL-terminated per the contract.
-    let name = match unsafe { optional_str_from_ffi(name, "name") } {
-        Ok(name) => name,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        if client.is_null() {
+            copy_utf8("client is null", error_buffer, error_capacity);
             return std::ptr::null_mut();
         }
-    };
-    let mut params = serde_json::Map::new();
-    params.insert("initial_content".into(), json!("terminal"));
-    if let Some(name) = name {
-        params.insert("name".into(), json!(name));
-    }
-    let result = client
-        .resource_operation(
-            "workspace.create",
-            params,
-            true,
-            timeout_from_millis(timeout_milliseconds),
-        )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        // SAFETY: null is permitted; otherwise NUL-terminated per the contract.
+        let name = match unsafe { optional_str_from_ffi(name, "name") } {
+            Ok(name) => name,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                return std::ptr::null_mut();
+            }
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("initial_content".into(), json!("terminal"));
+        if let Some(name) = name {
+            params.insert("name".into(), json!(name));
         }
-    }
+        let result = client
+            .resource_operation(
+                "workspace.create",
+                params,
+                true,
+                timeout_from_millis(timeout_milliseconds),
+            )
+            .and_then(|value| json_to_c_string(&value));
+        match result {
+            Ok(text) => text,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                std::ptr::null_mut()
+            }
+        }
+    })
 }
 
 /// Creates a terminal tab inside an existing workspace (`tab.create_terminal`
@@ -1816,52 +1985,54 @@ pub unsafe extern "C" fn cmux_terminal_client_create_terminal_in_workspace(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let arguments = || -> Result<_, String> {
-        // SAFETY: `workspace_id` is NUL-terminated; `name` is null or
-        // NUL-terminated, per the contract.
-        let (workspace_id, name) = unsafe {
-            (
-                required_str_from_ffi(workspace_id, "workspace_id")?,
-                optional_str_from_ffi(name, "name")?,
-            )
-        };
-        let workspace_id = WorkspacePublicId::parse(workspace_id)
-            .map_err(|error| format!("workspace_id is invalid: {error}"))?;
-        Ok((workspace_id, name))
-    };
-    let (workspace_id, name) = match arguments() {
-        Ok(arguments) => arguments,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        if client.is_null() {
+            copy_utf8("client is null", error_buffer, error_capacity);
             return std::ptr::null_mut();
         }
-    };
-    let mut params = serde_json::Map::new();
-    params.insert("workspace".into(), json!(workspace_id.as_str()));
-    if let Some(name) = name {
-        params.insert("name".into(), json!(name));
-    }
-    let result = client
-        .resource_operation(
-            "tab.create_terminal",
-            params,
-            true,
-            timeout_from_millis(timeout_milliseconds),
-        )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        let arguments = || -> Result<_, String> {
+            // SAFETY: `workspace_id` is NUL-terminated; `name` is null or
+            // NUL-terminated, per the contract.
+            let (workspace_id, name) = unsafe {
+                (
+                    required_str_from_ffi(workspace_id, "workspace_id")?,
+                    optional_str_from_ffi(name, "name")?,
+                )
+            };
+            let workspace_id = WorkspacePublicId::parse(workspace_id)
+                .map_err(|error| format!("workspace_id is invalid: {error}"))?;
+            Ok((workspace_id, name))
+        };
+        let (workspace_id, name) = match arguments() {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                return std::ptr::null_mut();
+            }
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("workspace".into(), json!(workspace_id.as_str()));
+        if let Some(name) = name {
+            params.insert("name".into(), json!(name));
         }
-    }
+        let result = client
+            .resource_operation(
+                "tab.create_terminal",
+                params,
+                true,
+                timeout_from_millis(timeout_milliseconds),
+            )
+            .and_then(|value| json_to_c_string(&value));
+        match result {
+            Ok(text) => text,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                std::ptr::null_mut()
+            }
+        }
+    })
 }
 
 /// Lists the daemon's remote workspaces as returned by `workspace.list`.
@@ -1877,27 +2048,29 @@ pub unsafe extern "C" fn cmux_terminal_client_list_workspaces(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    let result = client
-        .resource_operation(
-            "workspace.list",
-            serde_json::Map::new(),
-            false,
-            timeout_from_millis(timeout_milliseconds),
-        )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        if client.is_null() {
+            copy_utf8("client is null", error_buffer, error_capacity);
+            return std::ptr::null_mut();
         }
-    }
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        let result = client
+            .resource_operation(
+                "workspace.list",
+                serde_json::Map::new(),
+                false,
+                timeout_from_millis(timeout_milliseconds),
+            )
+            .and_then(|value| json_to_c_string(&value));
+        match result {
+            Ok(text) => text,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                std::ptr::null_mut()
+            }
+        }
+    })
 }
 
 /// Creates a remote workspace. The optional name is sent as the workspace
@@ -1915,40 +2088,42 @@ pub unsafe extern "C" fn cmux_terminal_client_create_workspace(
     error_capacity: usize,
     timeout_milliseconds: u64,
 ) -> *mut c_char {
-    if client.is_null() {
-        copy_utf8("client is null", error_buffer, error_capacity);
-        return std::ptr::null_mut();
-    }
-    // SAFETY: the caller guarantees a live handle.
-    let client = unsafe { &*client };
-    // SAFETY: null is permitted; otherwise NUL-terminated per the contract.
-    let name = match unsafe { optional_str_from_ffi(name, "name") } {
-        Ok(name) => name,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
+    ffi_catch_with_error(error_buffer, error_capacity, std::ptr::null_mut(), || {
+        if client.is_null() {
+            copy_utf8("client is null", error_buffer, error_capacity);
             return std::ptr::null_mut();
         }
-    };
-    let mut params = serde_json::Map::new();
-    params.insert("initial_content".into(), json!("terminal"));
-    if let Some(name) = name {
-        params.insert("name".into(), json!(name));
-    }
-    let result = client
-        .resource_operation(
-            "workspace.create",
-            params,
-            true,
-            timeout_from_millis(timeout_milliseconds),
-        )
-        .and_then(|value| json_to_c_string(&value));
-    match result {
-        Ok(text) => text,
-        Err(error) => {
-            copy_utf8(&error, error_buffer, error_capacity);
-            std::ptr::null_mut()
+        // SAFETY: the caller guarantees a live handle.
+        let client = unsafe { &*client };
+        // SAFETY: null is permitted; otherwise NUL-terminated per the contract.
+        let name = match unsafe { optional_str_from_ffi(name, "name") } {
+            Ok(name) => name,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                return std::ptr::null_mut();
+            }
+        };
+        let mut params = serde_json::Map::new();
+        params.insert("initial_content".into(), json!("terminal"));
+        if let Some(name) = name {
+            params.insert("name".into(), json!(name));
         }
-    }
+        let result = client
+            .resource_operation(
+                "workspace.create",
+                params,
+                true,
+                timeout_from_millis(timeout_milliseconds),
+            )
+            .and_then(|value| json_to_c_string(&value));
+        match result {
+            Ok(text) => text,
+            Err(error) => {
+                copy_utf8(&error, error_buffer, error_capacity);
+                std::ptr::null_mut()
+            }
+        }
+    })
 }
 
 /// Frees a string returned by this library.
@@ -1959,11 +2134,13 @@ pub unsafe extern "C" fn cmux_terminal_client_create_workspace(
 /// been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_terminal_client_string_free(text: *mut c_char) {
-    if text.is_null() {
-        return;
-    }
-    // SAFETY: ownership transfers exactly once per the documented contract.
-    drop(unsafe { CString::from_raw(text) });
+    ffi_catch((), || {
+        if text.is_null() {
+            return;
+        }
+        // SAFETY: ownership transfers exactly once per the documented contract.
+        drop(unsafe { CString::from_raw(text) });
+    });
 }
 
 #[cfg(test)]

@@ -1064,10 +1064,10 @@ fn write_rate_limited<W: std::io::Write>(
     for chunk in bytes.chunks(rate_chunk_size(rate)) {
         let mut bucket = bucket.lock().unwrap_or_else(PoisonError::into_inner);
         let wait = bucket.take(chunk.len() as u64, Instant::now());
+        drop(bucket);
         if !wait.is_zero() {
             std::thread::sleep(wait);
         }
-        drop(bucket);
         writer.write_all(chunk)?;
     }
     Ok(())

@@ -220,6 +220,17 @@ fn chat_roots_are_refused_by_spelling() {
 }
 
 #[test]
+fn embedded_protected_folders_parses_and_corrupt_fails_closed() {
+    let parsed = protected().expect("embedded protected-folders.json must parse and be non-empty");
+    assert!(!parsed.in_home.is_empty());
+    assert!(!parsed.roots.is_empty());
+    assert!(parse_protected("not json").is_none());
+    assert!(parse_protected(r#"{"inHome": [], "roots": []}"#).is_none());
+    let homes = vec![fold("/Users/someone")];
+    assert_eq!(guarded_with("/Users/someone/code", true, &homes, None), Some("protected"));
+}
+
+#[test]
 fn chat_roots_follow_links_and_the_home_through_its_own() {
     let fs = [
         ("/Users/someone/code/docs", "/Users/someone/Documents/site"),

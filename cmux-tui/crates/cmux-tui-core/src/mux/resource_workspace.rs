@@ -160,7 +160,8 @@ impl Mux {
         expected_revision: Option<u64>,
         prepare: impl FnOnce(&mut State, &WorkspaceRegistry) -> anyhow::Result<ResourceMutationPlan>,
     ) -> anyhow::Result<ResourcePatchCommit> {
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(replay) = registry.replay_resource_patch(mutation, operation, fingerprint)? {
             return Ok(replay);
         }

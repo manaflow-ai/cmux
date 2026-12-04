@@ -315,7 +315,7 @@ pub(super) fn start_browser_worker(
                 }
             };
             let mut batch = vec![first];
-            let mut order = command_order.lock().unwrap();
+            let mut order = command_order.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             while let Ok(next) = rx.try_recv() {
                 batch.push(next);
             }
@@ -455,7 +455,7 @@ pub(super) fn release_abandoned_pointer_presses(
 pub(super) fn take_latest_worker_commands(
     latest_nav: &Arc<Mutex<Option<SequencedBrowserCommand>>>,
 ) -> Option<SequencedBrowserCommand> {
-    latest_nav.lock().unwrap().take()
+    latest_nav.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
 }
 
 pub(super) fn coalesce_worker_mouse_moves(batch: &mut Vec<SequencedBrowserCommand>) {

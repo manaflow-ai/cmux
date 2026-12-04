@@ -30,14 +30,16 @@ impl Mux {
         const APPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
         let request = {
-            let mut state = self.config_reload.lock().unwrap();
+            let mut state =
+                self.config_reload.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.requested = state.requested.saturating_add(1);
             state.requested
         };
         self.emit(MuxEvent::ConfigReloadRequested);
 
         let deadline = Instant::now() + APPLY_TIMEOUT;
-        let mut state = self.config_reload.lock().unwrap();
+        let mut state =
+            self.config_reload.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         while state.applied < request {
             if self.shutting_down.load(Ordering::Acquire) {
                 return Err(ConfigReloadError::OwnerStopped);
@@ -57,12 +59,13 @@ impl Mux {
 
     /// Capture the newest request that the owner is about to apply.
     pub fn begin_config_reload_application(&self) -> u64 {
-        self.config_reload.lock().unwrap().requested
+        self.config_reload.lock().unwrap_or_else(std::sync::PoisonError::into_inner).requested
     }
 
     /// Publish completion after the owner applies the captured request.
     pub fn complete_config_reload_application(&self, request: u64) {
-        let mut state = self.config_reload.lock().unwrap();
+        let mut state =
+            self.config_reload.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.applied = state.applied.max(request);
         drop(state);
         self.config_reload_changed.notify_all();
@@ -73,7 +76,7 @@ impl Mux {
     }
 
     pub fn subscribe_surface_session(&self, surface: SurfaceId) -> Option<MuxEventReceiver> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let pane = state.pane_of(surface)?;
         let (workspace_index, screen_index) = state.screen_of(pane)?;
         let workspace = state.workspaces.get(workspace_index)?;
@@ -127,7 +130,7 @@ impl Mux {
 
     #[track_caller]
     pub(super) fn terminal_event_placements(&self, surface_id: SurfaceId) -> Vec<SurfaceId> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(surface) =
             state.surfaces.get(&surface_id).or_else(|| state.terminal_runtime_by_id(surface_id))
         else {
@@ -240,7 +243,7 @@ impl Mux {
         if let Some(hook) = before_empty_check {
             hook();
         }
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.workspaces.is_empty() && state.workspace_revision == workspace_revision {
             self.emit(MuxEvent::Empty);
         }

@@ -982,12 +982,17 @@ impl Gateway {
 
     /// The chat, from memory or from its kept launch (a chat an earlier daemon registered).
     fn chat(&self, session: &str) -> Option<Arc<Chat>> {
+        if let Some(chat) =
+            self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned()
+        {
+            return Some(chat);
+        }
+        let file = launch_path(&self.home, session);
+        let kept: Kept = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
         let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(chat) = chats.get(session) {
             return Some(chat.clone());
         }
-        let file = launch_path(&self.home, session);
-        let kept: Kept = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
         let chat = Arc::new(Chat::new(session, file, kept, self));
         chats.insert(session.to_owned(), chat.clone());
         Some(chat)

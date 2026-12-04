@@ -59,9 +59,9 @@ fn parse<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> anyho
     }
 }
 
-fn secret(args: &[String]) -> anyhow::Result<Vec<u8>> {
+async fn secret(args: &[String]) -> anyhow::Result<Vec<u8>> {
     let path = flag(args, "--secret-file").ok_or_else(|| anyhow!("--secret-file or --open"))?;
-    let text = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+    let text = tokio::fs::read_to_string(path).await.with_context(|| format!("read {path}"))?;
     Ok(text.trim().as_bytes().to_vec())
 }
 
@@ -91,7 +91,7 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("cmux-hop-relay: OPEN MODE (--open): any ticket binds; development only");
                 TicketAuthority::open()
             } else {
-                TicketAuthority::hmac(secret(&args)?)?
+                TicketAuthority::hmac(secret(&args).await?)?
             };
             let config = PopConfig {
                 bind,
@@ -147,7 +147,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("ticket") => {
-            let authority = TicketAuthority::hmac(secret(&args)?)?;
+            let authority = TicketAuthority::hmac(secret(&args).await?)?;
             let session = flag(&args, "--session").ok_or_else(|| anyhow!("--session"))?;
             let ttl: u64 = parse(&args, "--ttl-s", 3600)?;
             println!("{}", authority.issue(session, unix_now()? + ttl)?);

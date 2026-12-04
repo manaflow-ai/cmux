@@ -214,7 +214,7 @@ impl Mux {
             let terminal_is_retryable = self
                 .workspace_registry
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .agent_hook_terminal_retryable(&terminal_id)?;
             if !terminal_is_retryable {
                 return Err(anyhow::Error::new(AgentHookTerminalGone));
@@ -235,7 +235,8 @@ impl Mux {
                 .and_then(|value| value.get("agent_session_id"))
                 .and_then(Value::as_str)
                 .filter(|session_id| !session_id.is_empty());
-            let fences = self.agent_hook_fences.lock().unwrap();
+            let fences =
+                self.agent_hook_fences.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             session_id.is_some_and(|session_id| {
                 fences
                     .get(&terminal_id)
@@ -263,7 +264,8 @@ impl Mux {
         // update as one operation. The projection path takes registry, state,
         // then agent-record locks, so teardown acquires sequence before those
         // locks as well.
-        let mut fences = self.agent_hook_fences.lock().unwrap();
+        let mut fences =
+            self.agent_hook_fences.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let explicit_session_id = ingress
             .payload
             .get("normalized")
@@ -360,7 +362,8 @@ impl Mux {
         // sequential (they follow one agent process's lifecycle), so nothing
         // races this removal.
         if state == AgentState::Done {
-            let mut records = self.agent_records.lock().unwrap();
+            let mut records =
+                self.agent_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if records.get(&terminal_id).is_some_and(|record| record.state == AgentState::Done) {
                 records.remove(&terminal_id);
             }

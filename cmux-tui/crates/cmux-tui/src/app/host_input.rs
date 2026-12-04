@@ -244,7 +244,7 @@ impl HostInputIngress {
 
     pub(super) fn enqueue(&self, event: HostInputMessage) -> Result<bool, ()> {
         let retained_bytes = event.retained_bytes();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed {
             return Err(());
         }
@@ -292,7 +292,7 @@ impl HostInputIngress {
         &self,
         accept: impl FnOnce(&HostInputMessage) -> bool,
     ) -> Option<HostInputMessage> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !accept(state.events.front()?) {
             return None;
         }
@@ -307,12 +307,12 @@ impl HostInputIngress {
     }
 
     pub(super) fn close(&self) {
-        self.state.lock().unwrap().closed = true;
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).closed = true;
         self.space_available.notify_all();
     }
 
     pub(super) fn is_closed(&self) -> bool {
-        self.state.lock().unwrap().closed
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).closed
     }
 
     #[cfg(test)]
@@ -363,7 +363,7 @@ impl HostInputRuntime {
     }
 
     fn attach_reader(&self, reader: JoinHandle<()>) {
-        let mut state = self.reader.state.lock().unwrap();
+        let mut state = self.reader.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(!state.shutting_down, "host input reader cannot attach during shutdown");
         assert!(state.reader.is_none(), "host input reader can only be attached once");
         state.reader_thread = Some(reader.thread().id());
@@ -416,7 +416,8 @@ impl HostInputShutdown {
         // same process.
         let current_thread = std::thread::current().id();
         let reader = {
-            let mut state = self.reader.state.lock().unwrap();
+            let mut state =
+                self.reader.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.complete {
                 return;
             }
@@ -449,7 +450,7 @@ impl HostInputShutdown {
                 );
             }
         }
-        let mut state = self.reader.state.lock().unwrap();
+        let mut state = self.reader.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.complete = true;
         self.reader.complete.notify_all();
     }

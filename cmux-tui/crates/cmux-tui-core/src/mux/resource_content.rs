@@ -698,7 +698,7 @@ impl Mux {
                 self.with_state(|state| state.resource_indexes.tabs.get(&tab_id).copied())
         {
             let path = {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.resource_indexes.tab_pane.get(&surface_id).copied().and_then(|target_pane| {
                     let (workspace_index, screen_index) = state.screen_of(target_pane)?;
                     Some((

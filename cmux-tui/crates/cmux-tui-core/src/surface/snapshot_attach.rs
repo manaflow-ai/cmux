@@ -183,7 +183,10 @@ impl SnapshotRequestGate {
 
     /// Runs `wake` on every later visibility change of this viewer.
     pub(crate) fn on_visibility_change(&self, wake: impl Fn() + Send + Sync + 'static) {
-        self.visibility_wakers.lock().unwrap().push(Box::new(wake));
+        self.visibility_wakers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Box::new(wake));
     }
 
     /// Whether the viewer said it does not show the terminal.
@@ -195,14 +198,16 @@ impl SnapshotRequestGate {
     /// when the viewer is gone.
     pub(crate) fn set_visible(&self, visible: bool) -> bool {
         self.hidden.store(!visible, Ordering::Release);
-        for wake in self.visibility_wakers.lock().unwrap().iter() {
+        for wake in
+            self.visibility_wakers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter()
+        {
             wake();
         }
         self.handle.poke()
     }
 
     pub(crate) fn request(&self, now: Instant) -> SnapshotAdmission {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.pending {
             return SnapshotAdmission::Collapsed;
         }
@@ -233,13 +238,13 @@ impl SnapshotRequestGate {
     /// When a throttled request asks for its snapshot (the worker wakes
     /// then), or `None` when no request waits.
     pub(crate) fn deferred_at(&self) -> Option<Instant> {
-        self.state.lock().unwrap().deferred_at
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).deferred_at
     }
 
     /// Queues the snapshot of a throttled request whose interval ended by
     /// `now`. Returns true when it queued one.
     pub(crate) fn fire_deferred(&self, now: Instant) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match state.deferred_at {
             Some(at) if at <= now => {
                 state.deferred_at = None;
@@ -256,7 +261,7 @@ impl SnapshotRequestGate {
     /// The worker sent a snapshot at `now`, or tried and deferred it (a
     /// deferred snapshot is not pending: a later request asks again).
     pub(crate) fn sent(&self, now: Instant) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A request that arrived after the snapshot was taken still waits for
         // its own snapshot, so it stays pending (later requests collapse).
         state.pending = self.handle.snapshot_pending();
@@ -279,7 +284,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
-        let _term = pty.term.lock().unwrap();
+        let _term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dead = pty.dead.load(Ordering::Acquire);
         let exited = dead
             && pty.host_connection_state.load(Ordering::Acquire)
@@ -294,7 +299,7 @@ impl Surface {
             // The final screen is still served once; then the stream ends.
             drop(tap);
         } else {
-            pty.taps.lock().unwrap().push(tap);
+            pty.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(tap);
         }
         let requests = SnapshotRequestGate::new(receiver.snapshot_request_handle());
         Ok(SnapshotAttachStream { receiver, lifecycle, requests })
@@ -312,7 +317,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
-        let term = pty.term.lock().unwrap();
+        let term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut data = term.encode_snapshot(SnapshotPhase::Complete)?;
         let (generation, offset) = pty.snapshot_position.load();
         let defaults = pty.mux.upgrade().map(|mux| mux.default_colors()).unwrap_or_default();
@@ -344,7 +349,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
-        let term = pty.term.lock().unwrap();
+        let term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let ready = term.encode_snapshot(SnapshotPhase::Ready)?;
         // The same terminal state as READY: nothing runs between the two.
         let screen = term.screen_digest();
@@ -392,7 +397,11 @@ impl Surface {
             return Err(ghostty_vt::MarkerError::Invalid);
         };
         // Encode under the terminal lock; split and copy pages after it.
-        let snapshot = pty.term.lock().unwrap().history_snapshot(epoch, before)?;
+        let snapshot = pty
+            .term
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .history_snapshot(epoch, before)?;
         snapshot.pages(max_bytes)
     }
 
@@ -407,7 +416,10 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::MarkerError::Invalid);
         };
-        pty.term.lock().unwrap().read_marker_range(epoch, from, to, vt)
+        pty.term
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read_marker_range(epoch, from, to, vt)
     }
 
     /// Apply `bytes` as PTY output the way the reader does (parse, then

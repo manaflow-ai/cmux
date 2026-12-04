@@ -592,7 +592,7 @@ impl Mux {
         timings.lap("terminal.adopt_hosts");
         enter(RestorePhase::Reconcile);
         {
-            let mut state = mux.state.lock().unwrap();
+            let mut state = mux.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.rebuild_resource_indexes();
             let mut names = mux.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
             for content in &contents {
@@ -648,7 +648,7 @@ impl Mux {
     }
 
     pub fn lock_initial_bootstrap(&self) -> MutexGuard<'_, ()> {
-        self.initial_bootstrap.lock().unwrap()
+        self.initial_bootstrap.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[cfg(test)]

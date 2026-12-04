@@ -26,6 +26,7 @@
 //! landing elsewhere, which expires or mismatches them.
 
 use crate::glyph::{PredictedGlyph, Standing};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 /// A key sent, waiting for the application to print it.
@@ -84,7 +85,7 @@ pub(crate) struct FullScreenEcho {
     saved: (i32, i32),
     /// The code point being decoded, for its width.
     code_point: u32,
-    pending: Vec<Pending>,
+    pending: VecDeque<Pending>,
     held: Vec<Held>,
     /// Keys confirmed in their cell in a row; drawing starts at two.
     streak: u32,
@@ -107,7 +108,7 @@ impl FullScreenEcho {
             column: 0,
             saved: (0, 0),
             code_point: 0,
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             held: Vec::new(),
             streak: 0,
         }
@@ -126,12 +127,12 @@ impl FullScreenEcho {
         // After the newest key still in flight on this row, else at the
         // cursor: one left elsewhere (typed before the screen was placed)
         // says nothing about this row.
-        let column = match self.pending.last() {
+        let column = match self.pending.back() {
             Some(last) if last.row == self.row => last.column + 1,
             _ => self.column,
         };
         let display = display && self.is_armed();
-        self.pending.push(Pending {
+        self.pending.push_back(Pending {
             row: self.row,
             column,
             character: byte,
@@ -230,11 +231,11 @@ impl FullScreenEcho {
         // A TUI prints nothing for a typed space: the cell is already blank,
         // so it only parks the cursor past it. The oldest keys, while they
         // are spaces the cursor now sits beyond on their row, are done.
-        while let Some(&first) = self.pending.first() {
+        while let Some(&first) = self.pending.front() {
             if first.character != b' ' || first.row != self.row || self.column <= first.column {
                 break;
             }
-            self.pending.remove(0);
+            self.pending.pop_front();
             result.confirmed.push(now.saturating_sub(first.typed_at));
         }
         result
@@ -422,7 +423,7 @@ impl FullScreenEcho {
             // (see `observe`); any other key drawn but not printed in its
             // cell went somewhere else, which is a mismatch.
             let older: Vec<Pending> = self.pending.drain(..index).collect();
-            self.pending.remove(0);
+            self.pending.pop_front();
             let (row, column) = (pending.row, pending.column);
             for earlier in &older {
                 if earlier.character == b' ' && earlier.row == row && earlier.column < column {

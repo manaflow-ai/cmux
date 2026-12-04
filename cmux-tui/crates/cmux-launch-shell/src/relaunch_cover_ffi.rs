@@ -3,6 +3,7 @@
 //! Plans and steps cross as JSON (a handful per launch, never on a hot path); the app frees every
 //! returned string with `cmux_relaunch_cover_string_free`.
 use std::ffi::{CStr, CString, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use crate::ffi::CmuxLaunchShellDisplay;
@@ -45,10 +46,14 @@ pub unsafe extern "C" fn cmux_relaunch_cover_write(
     dir: *const c_char,
     manifest_json: *const c_char,
 ) -> bool {
-    let (Some(dir), Some(json)) = (unsafe { c_str(dir) }, unsafe { c_str(manifest_json) }) else {
-        return false;
-    };
-    CoverManifest::from_json(json).is_some_and(|m| write(Path::new(dir), &m).is_ok())
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(dir), Some(json)) = (unsafe { c_str(dir) }, unsafe { c_str(manifest_json) })
+        else {
+            return false;
+        };
+        CoverManifest::from_json(json).is_some_and(|m| write(Path::new(dir), &m).is_ok())
+    }))
+    .unwrap_or(false)
 }
 
 /// Takes the manifest in `dir` (it is removed whatever it held) and returns the plan as JSON
@@ -69,33 +74,37 @@ pub unsafe extern "C" fn cmux_relaunch_cover_take_plan(
     display_count: usize,
     restoring_json: *const c_char,
 ) -> *mut c_char {
-    let (Some(dir), Some(restoring)) = (unsafe { c_str(dir) }, unsafe { c_str(restoring_json) })
-    else {
-        return std::ptr::null_mut();
-    };
-    let displays: Vec<Display> = if displays.is_null() || display_count == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(displays, display_count) }
-            .iter()
-            .map(|d| Display {
-                frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
-                scale: d.scale,
-            })
-            .collect()
-    };
-    let restoring: Vec<String> = serde_json::from_str(restoring).unwrap_or_default();
-    let restoring: Vec<&str> = restoring.iter().map(String::as_str).collect();
-    let dir = Path::new(dir);
-    let manifest = take(dir);
-    let now = CoverNow { now_ms, max_age_ms, displays: &displays, restoring: &restoring };
-    let plan = cover_plan(manifest.as_ref(), dir, &now);
-    if plan.reason != CoverReason::Show
-        && let Some(m) = &manifest
-    {
-        clear_images(dir, m);
-    }
-    c_string(plan.to_json())
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(dir), Some(restoring)) =
+            (unsafe { c_str(dir) }, unsafe { c_str(restoring_json) })
+        else {
+            return std::ptr::null_mut();
+        };
+        let displays: Vec<Display> = if displays.is_null() || display_count == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(displays, display_count) }
+                .iter()
+                .map(|d| Display {
+                    frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
+                    scale: d.scale,
+                })
+                .collect()
+        };
+        let restoring: Vec<String> = serde_json::from_str(restoring).unwrap_or_default();
+        let restoring: Vec<&str> = restoring.iter().map(String::as_str).collect();
+        let dir = Path::new(dir);
+        let manifest = take(dir);
+        let now = CoverNow { now_ms, max_age_ms, displays: &displays, restoring: &restoring };
+        let plan = cover_plan(manifest.as_ref(), dir, &now);
+        if plan.reason != CoverReason::Show
+            && let Some(m) = &manifest
+        {
+            clear_images(dir, m);
+        }
+        c_string(plan.to_json())
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Removes every picture the plan named (the covers are all gone).
@@ -104,20 +113,25 @@ pub unsafe extern "C" fn cmux_relaunch_cover_take_plan(
 /// `dir` and `plan_json` are null or NUL-terminated strings.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_relaunch_cover_clear(dir: *const c_char, plan_json: *const c_char) {
-    let (Some(dir), Some(plan)) = (unsafe { c_str(dir) }, unsafe { c_str(plan_json) }) else {
-        return;
-    };
-    let Ok(plan) = serde_json::from_str::<serde_json::Value>(plan) else { return };
-    let dir = Path::new(dir);
-    for path in
-        plan["windows"].as_array().into_iter().flatten().filter_map(|w| w["image_path"].as_str())
-    {
-        let path = Path::new(path);
-        // Only files inside the cover folder.
-        if path.parent() == Some(dir) {
-            let _ = std::fs::remove_file(path);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(dir), Some(plan)) = (unsafe { c_str(dir) }, unsafe { c_str(plan_json) }) else {
+            return;
+        };
+        let Ok(plan) = serde_json::from_str::<serde_json::Value>(plan) else { return };
+        let dir = Path::new(dir);
+        for path in plan["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|w| w["image_path"].as_str())
+        {
+            let path = Path::new(path);
+            // Only files inside the cover folder.
+            if path.parent() == Some(dir) {
+                let _ = std::fs::remove_file(path);
+            }
         }
-    }
+    }));
 }
 
 /// A launch's reveal bookkeeping for the plan `plan_json` (what `take_plan` returned), in style
@@ -132,9 +146,12 @@ pub unsafe extern "C" fn cmux_relaunch_cover_reveal_new(
     style: u8,
     opened_ms: u64,
 ) -> *mut Reveal {
-    let Some(json) = (unsafe { c_str(plan_json) }) else { return std::ptr::null_mut() };
-    let Some(plan) = plan_from_json(json) else { return std::ptr::null_mut() };
-    Box::into_raw(Box::new(Reveal::new(SwapStyle::from_u8(style), &plan, opened_ms)))
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(json) = (unsafe { c_str(plan_json) }) else { return std::ptr::null_mut() };
+        let Some(plan) = plan_from_json(json) else { return std::ptr::null_mut() };
+        Box::into_raw(Box::new(Reveal::new(SwapStyle::from_u8(style), &plan, opened_ms)))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 fn plan_from_json(json: &str) -> Option<CoverPlan> {
@@ -178,8 +195,11 @@ pub unsafe extern "C" fn cmux_relaunch_cover_reveal_free(reveal: *mut Reveal) {
 /// `reveal` is null or a live pointer from `cmux_relaunch_cover_reveal_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_relaunch_cover_reveal_start(reveal: *mut Reveal) -> *mut c_char {
-    let Some(r) = (unsafe { reveal.as_mut() }) else { return std::ptr::null_mut() };
-    steps_json(&r.start())
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(r) = (unsafe { reveal.as_mut() }) else { return std::ptr::null_mut() };
+        steps_json(&r.start())
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// A surface drew its live content; the steps it releases (JSON array).
@@ -194,12 +214,15 @@ pub unsafe extern "C" fn cmux_relaunch_cover_reveal_surface_ready(
     surface: *const c_char,
     now_ms: u64,
 ) -> *mut c_char {
-    let (Some(r), Some(window), Some(surface)) =
-        (unsafe { reveal.as_mut() }, unsafe { c_str(window) }, unsafe { c_str(surface) })
-    else {
-        return std::ptr::null_mut();
-    };
-    steps_json(&r.surface_ready(window, surface, now_ms))
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(r), Some(window), Some(surface)) =
+            (unsafe { reveal.as_mut() }, unsafe { c_str(window) }, unsafe { c_str(surface) })
+        else {
+            return std::ptr::null_mut();
+        };
+        steps_json(&r.surface_ready(window, surface, now_ms))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// The live window does not match its picture; the step that takes it (JSON array).
@@ -211,10 +234,13 @@ pub unsafe extern "C" fn cmux_relaunch_cover_reveal_mismatch(
     reveal: *mut Reveal,
     window: *const c_char,
 ) -> *mut c_char {
-    let (Some(r), Some(window)) = (unsafe { reveal.as_mut() }, unsafe { c_str(window) }) else {
-        return std::ptr::null_mut();
-    };
-    steps_json(&r.mismatch(window))
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(r), Some(window)) = (unsafe { reveal.as_mut() }, unsafe { c_str(window) }) else {
+            return std::ptr::null_mut();
+        };
+        steps_json(&r.mismatch(window))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// The steps due at `now_ms` (the deadline), JSON array; `next_deadline_ms` gets when to call
@@ -229,12 +255,15 @@ pub unsafe extern "C" fn cmux_relaunch_cover_reveal_tick(
     now_ms: u64,
     next_deadline_ms: *mut u64,
 ) -> *mut c_char {
-    let Some(r) = (unsafe { reveal.as_mut() }) else { return std::ptr::null_mut() };
-    let steps = r.tick(now_ms);
-    if let Some(out) = unsafe { next_deadline_ms.as_mut() } {
-        *out = r.next_deadline_ms().unwrap_or(0);
-    }
-    steps_json(&steps)
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(r) = (unsafe { reveal.as_mut() }) else { return std::ptr::null_mut() };
+        let steps = r.tick(now_ms);
+        if let Some(out) = unsafe { next_deadline_ms.as_mut() } {
+            *out = r.next_deadline_ms().unwrap_or(0);
+        }
+        steps_json(&steps)
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[cfg(test)]

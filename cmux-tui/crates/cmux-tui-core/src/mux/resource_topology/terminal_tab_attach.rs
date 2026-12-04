@@ -77,7 +77,7 @@ impl Mux {
         let mut refused = None;
         let mut joins = None;
         let attached = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Err(error) = ensure_pane_takes_tabs(operation, &state, target) {
                 refused = Some(error);
             }

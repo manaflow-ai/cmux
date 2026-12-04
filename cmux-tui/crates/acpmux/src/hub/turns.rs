@@ -831,7 +831,7 @@ impl Hub {
         }
         let mut draft_sent = false;
         {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !trigger {
                 m.last_prompt = Some(short_text(&line, 200));
                 draft_sent = drafts::clear_sent_draft(&mut m, &text);
@@ -1138,7 +1138,7 @@ impl Hub {
                 json!({"type": "text", "text": said, "_meta": {"acpmux": {"context": true}}}),
             );
         }
-        session.stderr_tail.lock().unwrap().clear();
+        session.stderr_tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         // Under the turn lock: this turn ends a person's Stop's hold only if it began under it.
         session.turn_hold.store(session.stop_hold.load(Ordering::SeqCst), Ordering::SeqCst);
         let turn_seq = self
@@ -1307,8 +1307,14 @@ impl Hub {
             // The process exit and its stderr arrive on separate inbound messages; drain them
             // before deciding whether this is the supported authentication failover case.
             Self::drain_inbound(session).await;
-            let stderr =
-                session.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+            let stderr = session
+                .stderr_tail
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n");
             let dead_limit = e.message.starts_with("agent process closed")
                 && is_limit_error(&stderr)
                 && !super::turn_errors::is_usage_limit_error(&stderr)
@@ -1356,7 +1362,8 @@ impl Hub {
                 *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
                 self.set_status(session, NotWaiting::Running);
                 {
-                    let mut m = session.meta.lock().unwrap();
+                    let mut m =
+                        session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     m.harness = to.clone();
                     // The last harness's /context breakdown is not the fallback's, nor its
                     // account's usage limits.

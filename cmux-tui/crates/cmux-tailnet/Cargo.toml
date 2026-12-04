@@ -8,6 +8,9 @@ description = "An embedded Tailscale node for cmux daemons"
 build = "build.rs"
 links = "tailscale"
 
+[lints]
+workspace = true
+
 [dependencies]
 cmux-egress = { workspace = true, features = ["blocking"] }
 serde.workspace = true
