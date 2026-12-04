@@ -93,7 +93,8 @@ public final class CloudEnvironmentsSettings {
                 let answer = try await save(Self.saveArgs(request))
                 if let secrets = request.secrets, !secrets.isEmpty {
                     // A new environment's id is the save's answer; its secrets follow it there.
-                    guard let writeSecrets, let id = request.id ?? (await Self.savedID(answer)) else {
+                    let saved = request.id == nil ? await Self.savedID(answer) : nil
+                    guard let writeSecrets, let id = request.id ?? saved else {
                         try? await refresh()
                         return Result(error: strings.unavailable)
                     }
