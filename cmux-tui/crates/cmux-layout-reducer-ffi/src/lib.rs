@@ -787,7 +787,7 @@ unsafe fn mirror_call(
     mirror: *mut Mirror,
     json: *const u8,
     json_len: usize,
-    call: fn(&mut Mirror, &[u8]) -> serde_json::Value,
+    call: fn(&mut Mirror, &[u8]) -> String,
 ) -> *mut c_char {
     if mirror.is_null() {
         return std::ptr::null_mut();
@@ -795,14 +795,19 @@ unsafe fn mirror_call(
     let Some(bytes) = (unsafe { input(json, json_len) }) else { return std::ptr::null_mut() };
     // SAFETY: a live mirror from cmux_sidebar_mirror_new, used by one thread.
     let mirror = unsafe { &mut *mirror };
-    let value = catch_unwind(AssertUnwindSafe(|| call(mirror, bytes)))
-        .unwrap_or_else(|_| serde_json::json!({"error": "panic"}));
-    let text = serde_json::to_string(&value).unwrap_or_else(|_| "{}".into());
+    let text = catch_unwind(AssertUnwindSafe(|| call(mirror, bytes)))
+        .unwrap_or_else(|_| r#"{"error":"panic"}"#.into());
     CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// A mirror call's `Value` answer as JSON text.
+fn text(value: &serde_json::Value) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "{}".into())
+}
+
 macro_rules! mirror_entry {
-    ($(#[$doc:meta])* $name:ident => $method:ident) => {
+    // A method that writes its own JSON text (`Mirror::project_text`).
+    ($(#[$doc:meta])* $name:ident => text $method:ident) => {
         $(#[$doc])*
         ///
         /// # Safety
@@ -817,6 +822,23 @@ macro_rules! mirror_entry {
             json_len: usize,
         ) -> *mut c_char {
             unsafe { mirror_call(mirror, json, json_len, Mirror::$method) }
+        }
+    };
+    ($(#[$doc:meta])* $name:ident => $method:ident) => {
+        $(#[$doc])*
+        ///
+        /// # Safety
+        ///
+        /// `mirror` is a live mirror, `json` points to `json_len` readable
+        /// bytes (or is null with length 0). Free the result with
+        /// `cmux_sidebar_mirror_string_free`.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            mirror: *mut Mirror,
+            json: *const u8,
+            json_len: usize,
+        ) -> *mut c_char {
+            unsafe { mirror_call(mirror, json, json_len, |m, b| text(&Mirror::$method(m, b))) }
         }
     };
 }
@@ -843,7 +865,7 @@ mirror_entry!(
 );
 mirror_entry!(
     /// The sections a view request's rows draw (`sidebar_doc::project`).
-    cmux_sidebar_mirror_project => project
+    cmux_sidebar_mirror_project => text project_text
 );
 mirror_entry!(
     /// The ops of New Subgroup or of a remote group (`sidebar_doc::plan`).

@@ -141,11 +141,15 @@ impl Mirror {
     }
 
     pub fn apply_batch(&mut self, input: &[u8]) -> Value {
-        let batch: Value = match serde_json::from_slice(input) {
+        let mut batch: Value = match serde_json::from_slice(input) {
             Ok(batch) => batch,
             Err(e) => return error(e),
         };
-        let changes = batch.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
+        // Taken out of the batch, not copied: nothing below reads `batch["changes"]` again.
+        let mut changes = match batch.get_mut("changes").map(Value::take) {
+            Some(Value::Array(changes)) => changes,
+            _ => Vec::new(),
+        };
         // The document revisions come from the `sidebar_doc` markers (a
         // session.events delta's own revisions are the session's): the
         // first marker's previous revision and the last marker's revision
@@ -193,12 +197,14 @@ impl Mirror {
         let mut rows = Vec::new();
         let mut bad_row = None;
         if verdict.is_none() {
-            for change in &changes {
+            for change in &mut changes {
+                // The row's value moves into the op (a missing one reads as null, as `change["value"]` did).
+                let value = change.get_mut("value").map_or(Value::Null, Value::take);
                 let resource = change["resource"].as_str().unwrap_or_default();
                 let id = change["id"].as_str().unwrap_or_default().to_string();
                 let op = match (change["kind"].as_str().unwrap_or_default(), resource) {
                     ("state_upsert", "sidebar_item") => {
-                        match serde_json::from_value::<Item>(change["value"].clone()) {
+                        match serde_json::from_value::<Item>(value) {
                             Ok(item) => Op::ItemPut { item },
                             Err(e) => {
                                 bad_row = Some(error(e));
@@ -207,7 +213,7 @@ impl Mirror {
                         }
                     }
                     ("state_upsert", "sidebar_section") => {
-                        match serde_json::from_value::<Section>(change["value"].clone()) {
+                        match serde_json::from_value::<Section>(value) {
                             Ok(section) => Op::SectionPut { section },
                             Err(e) => {
                                 bad_row = Some(error(e));
@@ -327,6 +333,17 @@ impl Mirror {
             Ok(()) => json!(project::project(&self.shown, &self.rows)),
             Err(e) => e,
         }
+    }
+
+    /// `project` as the C entry answers it: the projection written straight to JSON text, not first built as a
+    /// `Value` tree (a long sidebar's projection is every row: the tree doubled the work and its frees). The same
+    /// JSON as `project`'s but for the order of an object's keys (declaration order here, sorted in a `Value`).
+    pub fn project_text(&mut self, input: &[u8]) -> String {
+        let answer = match self.view_rows(input) {
+            Ok(()) => serde_json::to_string(&project::project(&self.shown, &self.rows)),
+            Err(e) => serde_json::to_string(&e),
+        };
+        answer.unwrap_or_else(|_| "{}".into())
     }
 
     pub fn plan(&mut self, input: &[u8]) -> Value {

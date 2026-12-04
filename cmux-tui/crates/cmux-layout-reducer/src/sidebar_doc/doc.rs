@@ -206,9 +206,8 @@ impl Doc {
             SUBTREE_VISITS.with(|visits| visits.set(visits.get() + 1));
             out.push(item);
             if item.body.is_group() && depth <= MAX_GROUP_DEPTH {
-                let children: Vec<&Item> =
-                    self.list(&item.section, Some(item.id.as_str())).collect();
-                for child in children.into_iter().rev() {
+                // Pushed last to first, straight from the list (no Vec per group).
+                for child in self.list(&item.section, Some(item.id.as_str())).rev() {
                     stack.push((child, depth + 1));
                 }
             }
