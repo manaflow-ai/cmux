@@ -813,12 +813,21 @@ pub(crate) fn rank(
     if let (Some(narrowing), Some(kept)) = (narrowing, kept) {
         narrowing.strict.push(&query.tokens, kept);
     }
-    // The strongest learned pick for this query that still matches it goes first.
+    // The strongest learned pick for this query that still matches it goes first. Picks are kept
+    // for the query's first PICK_PREFIX_CHARS characters only: a longer query that is the whole
+    // title of another row is not the query the pick was learned for, and that row stays first
+    // ("New Workspace" typed in full ran "New Workspace with Browser Profile", picked twice for
+    // "new work": the macOS VM fuzz, 26.4). A pick for a short query ("new tab") still lifts.
     let candidates = lift_candidates(store, raw, now);
+    let names_whole = |item: &Scored| item.tier >= match_tier::WHOLE_TITLE || item.exact_name;
+    let names_a_row = collapsed_lower(raw).trim().chars().count() > PICK_PREFIX_CHARS
+        && scored.iter().any(|item| item.enabled && names_whole(item));
     // A few candidates, each found by one walk of the matched rows: no map of every match.
     if let Some(position) = candidates.iter().filter(|key| !key.is_empty()).find_map(|key| {
         scored.iter().position(|item| {
-            item.enabled && entries[item.index].frecency_key.as_deref() == Some(key.as_str())
+            item.enabled
+                && entries[item.index].frecency_key.as_deref() == Some(key.as_str())
+                && (!names_a_row || names_whole(item))
         })
     }) {
         scored[position].lifted = true;
