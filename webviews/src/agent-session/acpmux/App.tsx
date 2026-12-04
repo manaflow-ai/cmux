@@ -873,6 +873,7 @@ import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
 import { usePaneHeld } from "./pane/paneHeld";
+import { useNewTabComposerDrawn } from "./newtab/newTabComposerDrawn";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
 /// The changes view is its own chunk (bd cx-z9kz0): it carries the diff and file-tree packages a New Tab page never shows.
@@ -7625,7 +7626,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Report one animation frame after that render, then a task: the task runs once the frame drew.
   // Not two frames: WebKit stops animation frames when the window is occluded (cx-zjtn.6;
   // PagePaintProbe in CmuxNextPages waits the same way).
-  const newTabChunkDrawn = useNewTabChunkDrawn();
+  // A New Tab page reports what it is once its composer is drawn, not once its chunk loaded (newtab/newTabComposerDrawn.ts).
+  const newTabComposerDrawn = useNewTabComposerDrawn(newTab !== undefined && newTab.history !== true);
+  const newTabChunkDrawn = useNewTabChunkDrawn() && newTabComposerDrawn;
   const paintReported = useRef(false);
   /// The chat whose settled frame the paint report named (`pane.painted` with `settled: true`).
   const settledReported = useRef<string | undefined>(undefined);
