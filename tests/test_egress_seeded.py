@@ -102,6 +102,12 @@ def test_exists(ref: str, root: Path = ROOT) -> str | None:
         return f"{ref}: no file {rel}"
     text = path.read_text(encoding="utf-8", errors="replace")
     found = re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", text)
+    sibling = path.with_name(f"{path.stem}_tests.rs")
+    if not found and sibling.is_file():
+        # scripts/cmux-next/move-inline-tests.py moves a module's tests to its
+        # sibling FILE_tests.rs; a ref naming the module still finds them there.
+        text = sibling.read_text(encoding="utf-8", errors="replace")
+        found = re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", text)
     if not found:
         return f"{ref}: {rel} has no fn {fn}"
     if not re.search(r"\bcapture::(leaks|requests|requests_to)\s*\(", fn_body(text, found.end())):
