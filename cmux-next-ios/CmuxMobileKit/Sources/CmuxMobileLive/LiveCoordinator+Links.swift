@@ -1284,9 +1284,15 @@ extension LiveCoordinator {
     /// One line per linked Mac for its section header and Settings.
     private func statusLines() -> [String: String] {
         var status: [String: String] = [:]
+        let now = instants.now()
         for session in sessions.values {
-            guard let target = session.link.target,
-                  let line = session.link.phase.statusLine(macName: target.name, media: session.link.media) else { continue }
+            guard let target = session.link.target else { continue }
+            // What blocks the link shows once it has been down for the shared quiet bound
+            // (``QuietStatusGate/threshold``); before that the line is the usual one.
+            let quietOver = session.linkDownSince.map { now - $0 >= QuietStatusGate.threshold } ?? false
+            let block = quietOver ? session.link.networkBlock : nil
+            guard let line = session.link.phase.statusLine(macName: target.name, media: session.link.media,
+                                                           block: block) else { continue }
             // Keep the section header actionable and calm. Raw acpmux/daemon
             // failures belong in diagnostics, never in the normal status line.
             status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
@@ -1300,7 +1306,8 @@ extension LiveCoordinator {
             if store.macLinkDiagnostics.removeValue(forKey: session.macID) != nil { return }
             return
         }
-        var parts = [session.link.phase.diagnosticLine(macName: session.name, media: session.link.media)]
+        var parts = [session.link.phase.diagnosticLine(macName: session.name, media: session.link.media,
+                                                       block: session.link.networkBlock)]
         if let error = session.chatsError { parts.append("Chats: \(error)") }
         if let error = session.daemonError ?? session.workspaces.lastError { parts.append("Workspaces: \(error)") }
         let detail = parts.compactMap { $0 }.joined(separator: "\n")

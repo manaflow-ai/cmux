@@ -574,10 +574,14 @@ public final class CmuxMobileAuthModel {
     /// or bundle id. The server derives each StoreKit product id from the
     /// bundle id and offers none to a bundle it does not sell in, so the plans
     /// screen then says plans are unavailable instead of showing a fake offer.
-    /// - Parameter bundleIdentifier: The app bundle id (`x-cmux-bundle-id`).
+    /// Nil too while billing is off (``BillingGate``, v1): no model, so no
+    /// StoreKit call and no billing surface.
+    /// - Parameters:
+    ///   - bundleIdentifier: The app bundle id (`x-cmux-bundle-id`).
+    ///   - billingEnabled: ``BillingGate/isEnabled(in:)`` unless a test names it.
     /// - Returns: The model; the caller starts it.
-    public func makeBillingModel(bundleIdentifier: String?) -> BillingModel? {
-        guard let origin = billingAPIBase, let coordinator,
+    public func makeBillingModel(bundleIdentifier: String?, billingEnabled: Bool = BillingGate.isEnabled()) -> BillingModel? {
+        guard billingEnabled, let origin = billingAPIBase, let coordinator,
               let bundleIdentifier, !bundleIdentifier.isEmpty else { return nil }
         let api = HTTPBillingAPI(
             baseURL: origin.absoluteString,

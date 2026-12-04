@@ -300,6 +300,7 @@ struct NewTabNowFailure: View {
                 HStack(spacing: 12) {
                     // Bordered, not prominent: the app's tint is white in dark mode, and a prominent
                     // button's label disappeared on it.
+                    // retry-prompt-ok: asks the Mac to open the tab again, a new tab on the Mac (a side effect)
                     Button("Try Again", systemImage: "arrow.clockwise") { source.askMac(for: tabID) }
                         .buttonStyle(.bordered)
                         .fontWeight(.semibold)

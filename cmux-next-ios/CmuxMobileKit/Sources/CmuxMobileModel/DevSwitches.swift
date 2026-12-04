@@ -74,6 +74,10 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabNow", title: "Instant New Tab", default: "on", [
             "on": "Open at once", "off": "Wait for the Mac",
         ]),
+        // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
+        DevSwitch("billing.enabled", title: "Billing", default: "off", [
+            "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

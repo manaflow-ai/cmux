@@ -239,6 +239,14 @@ class Quiet(unittest.TestCase):
             }
             #[cfg(feature = "extra")]
             fn h() { optdep::go(); }
+            fn k() {
+                #[cfg(unix)]
+                if let Ok(args) =
+                    std::env::args_os().map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+                {
+                    unixonly::take(&args);
+                }
+            }
         """), [])
 
     def test_module_files_behind_cfg_unix(self):
@@ -338,6 +346,22 @@ class Quiet(unittest.TestCase):
             #[cfg(any(windows, target_os = "linux"))]
             fn g() -> libc::c_void { todo!() }
         """), [])
+
+
+class BuildScriptCfgs(unittest.TestCase):
+    def test_acpmux_shard_cfgs_count_as_set(self):
+        self.assertEqual(scan("""
+            #[cfg(all(test, acpmux_tests_server))]
+            mod tests {
+                fn f() { use std::os::unix::fs::PermissionsExt; }
+            }
+        """), ["`std::os::unix` is unix-only"])
+
+    def test_names_match_acpmux_build_rs(self):
+        build = (ROOT / "cmux-tui/crates/acpmux/build.rs").read_text()
+        shards = re.search(r"const SHARDS: \[&str; \d+\] = \[([^\]]*)\]", build).group(1)
+        names = {f"acpmux_tests_{s}" for s in re.findall(r'"(\w+)"', shards)}
+        self.assertEqual(uow.BUILD_SCRIPT_CFG_NAMES, names)
 
 
 class Speed(unittest.TestCase):

@@ -32,8 +32,9 @@
 //! app-server holds the locks of every thread it runs (the pid alone names no thread), and no
 //! lock holder can be read on macOS.
 //!
-//! Off unless `agents.desktopBridge.enabled` is true and `agents.desktopBridge.entrypoints` lists
-//! `codex_desktop` (`claude_peers.rs`).
+//! Listed unless `agents.desktopSessions.enabled` is false (`claude_peers.rs`); with that off,
+//! only while `agents.desktopBridge.enabled` is true and `agents.desktopBridge.entrypoints` lists
+//! `codex_desktop`.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
