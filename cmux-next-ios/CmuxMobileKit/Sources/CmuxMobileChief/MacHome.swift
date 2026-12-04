@@ -235,10 +235,9 @@ public struct MacHomeList: Equatable, Sendable {
 /// What Home says under its rows while the Mac's own list is not in (the user, 2026-11-09:
 /// "never show an empty UI for data that exists but is still loading").
 public enum HomeListNote: Equatable, Sendable {
-    /// Nothing to say: the Mac's list shows, or a search or a failure note speaks instead.
+    /// Nothing to say: rows show (the Mac's list, or the rows kept from an earlier read, which
+    /// update in place when the Mac's list comes), or a search or a failure note speaks instead.
     case none
-    /// The rows kept from an earlier read show; the Mac's list is on its way.
-    case updating
     /// A Mac is chosen and nothing is kept for it: its list is on its way.
     case connecting
     /// No Mac is chosen yet, while the account lists Macs (or they are still loading).
@@ -246,10 +245,13 @@ public enum HomeListNote: Equatable, Sendable {
 
     /// The note for Home's state. `macsMayExist`: the account lists a Mac, or its Macs are
     /// not known yet. `failing`: the retry note shows (the list failed or the Mac is offline).
-    public static func make(rows: [MacHomeRow]?, showingKept: Bool, homeMacID: String?, macsMayExist: Bool,
+    /// Rows on screen need no note, kept or not: the Mac's Home list says nothing while it
+    /// reads, and a floating "Updating…" over kept rows said a second time what the rows
+    /// changing says (redundant-UI audit shell-05).
+    public static func make(rows: [MacHomeRow]?, homeMacID: String?, macsMayExist: Bool,
                             searching: Bool, failing: Bool) -> HomeListNote {
         guard !searching, !failing else { return .none }
-        if rows != nil { return showingKept ? .updating : .none }
+        if rows != nil { return .none }
         if homeMacID != nil { return .connecting }
         return macsMayExist ? .loading : .none
     }
@@ -478,6 +480,13 @@ public final class MacHomeFeed {
             return MacHomeRow.pooled(wire: wire)
         }, complete: true)
         self.macID = macID
+    }
+
+    /// The `retry-said-once-home-kept` demo: `count` rows shown as the ones this phone kept from an
+    /// earlier read (``isShowingKeptRows``), the Mac's own list not in yet.
+    public func seedKeptRowsForDemo(count: Int, macID: String) {
+        seedStressRows(count: count, macID: macID)
+        isShowingKeptRows = true
     }
 
     /// The `retry-home-failed` demo: the last read failed on a live link.

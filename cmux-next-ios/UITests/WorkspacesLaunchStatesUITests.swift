@@ -87,8 +87,9 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
     @MainActor
     func testFirstLoadHandOffKeepsThePlaceholderRowsUntilTheRowsDark() { judgeHandOff(dark: true) }
 
-    /// The rows' band in points (iPhone 17 Pro portrait, 402 x 874): below the search field and the
-    /// loading caption, above the tab bar; the placeholder rows fill it in every phase.
+    /// The rows' band in points (iPhone 17 Pro portrait, 402 x 874): below the search field, above
+    /// the tab bar; the placeholder rows fill it in every phase (they draw no caption: the words are
+    /// their VoiceOver label, which `testFirstLaunchSaysWhatItLoadsWithOneIndicator` reads).
     static let handOffBand = CGRect(x: 20, y: 190, width: 360, height: 330)
     /// The longest wait between two samples the test can judge: under half the 250 ms show delay.
     /// A longer one makes the run INCONCLUSIVE, never a pass.

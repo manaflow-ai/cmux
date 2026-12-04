@@ -21,8 +21,8 @@ import Testing
         MacHomeFeed(rowsCache: rows, transcripts: transcripts, accountID: { account.id })
     }
 
-    /// A relaunch: the Mac's list as last read shows before the Mac answers, marked as being
-    /// updated; the Mac's answer replaces it.
+    /// A relaunch: the Mac's list as last read shows before the Mac answers, with no note over
+    /// it (redundant-UI audit shell-05: the rows update in place); the Mac's answer replaces it.
     @Test func aRelaunchShowsTheKeptRowsUntilTheMacAnswers() async throws {
         let directory = Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -42,8 +42,8 @@ import Testing
         #expect(await eventually { feed.rows?.count == 4 })
         #expect(feed.rows?.map(\.id) == read.rows?.map(\.id))
         #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-1",
-                                  macsMayExist: true, searching: false, failing: false) == .updating)
+        #expect(HomeListNote.make(rows: feed.rows, homeMacID: "mac-1",
+                                  macsMayExist: true, searching: false, failing: false) == .none)
 
         // The Mac answers: its list, no longer the kept one.
         await feed.connect(link: MockMacLink { _, request in owner.respond(request) }, macID: "mac-1")
@@ -71,7 +71,7 @@ import Testing
         feed.showKeptRows(of: "mac-1")
         #expect(feed.rows?.map(\.id) == read.rows?.map(\.id), "the kept rows, in this turn")
         #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-1",
+        #expect(HomeListNote.make(rows: feed.rows, homeMacID: "mac-1",
                                   macsMayExist: true, searching: false, failing: false) != .connecting)
     }
 
@@ -138,7 +138,7 @@ import Testing
         // Mac 2 has nothing kept: no rows (Home says it is connecting), not Mac 1's.
         feed.forget(unless: "mac-2")
         #expect(feed.rows == nil)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: false, homeMacID: "mac-2",
+        #expect(HomeListNote.make(rows: feed.rows, homeMacID: "mac-2",
                                   macsMayExist: true, searching: false, failing: false) == .connecting)
 
         // Back to Mac 1 while it is away: its rows in the same turn.
@@ -177,16 +177,16 @@ import Testing
     /// No Mac yet and nothing kept: Home says it is loading instead of an empty list; with no
     /// Mac on the account it says nothing.
     @Test func homeSaysItIsLoadingRatherThanShowingNothing() {
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: nil, macsMayExist: true,
+        #expect(HomeListNote.make(rows: nil, homeMacID: nil, macsMayExist: true,
                                   searching: false, failing: false) == .loading)
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: nil, macsMayExist: false,
+        #expect(HomeListNote.make(rows: nil, homeMacID: nil, macsMayExist: false,
                                   searching: false, failing: false) == .none)
-        #expect(HomeListNote.make(rows: [], showingKept: false, homeMacID: "m", macsMayExist: true,
+        #expect(HomeListNote.make(rows: [], homeMacID: "m", macsMayExist: true,
                                   searching: false, failing: false) == .none)
         // A search or the retry note speaks instead.
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
+        #expect(HomeListNote.make(rows: nil, homeMacID: "m", macsMayExist: true,
                                   searching: true, failing: false) == .none)
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
+        #expect(HomeListNote.make(rows: nil, homeMacID: "m", macsMayExist: true,
                                   searching: false, failing: true) == .none)
     }
 

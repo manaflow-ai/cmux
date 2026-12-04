@@ -24,14 +24,13 @@ public final class AppStore {
             var inPlace: Set<String>? = []
             var attention = 0
             if newValue.count == workspaceStorage.count {
-                let activeMacIDs = Set(activeTeam?.macs.map(\.id) ?? [])
                 for (new, old) in zip(newValue, workspaceStorage) where new != old {
                     guard new.id == old.id, new.macID == old.macID else {
                         inPlace = nil
                         break
                     }
                     inPlace?.insert(new.id)
-                    if new.needsAttention != old.needsAttention, activeMacIDs.contains(new.macID) {
+                    if new.needsAttention != old.needsAttention, countsAttention(new) {
                         attention += new.needsAttention ? 1 : -1
                     }
                 }
@@ -98,15 +97,53 @@ public final class AppStore {
     /// badge). Kept as a value that changes only with the count: the
     /// workspaces change on every Mac tree update while an agent works, and a
     /// tab bar reading them re-rendered (and rebuilt its items) each time.
+    ///
+    /// Counted by the Workspaces list's Needs You rule (`WorkspaceInbox.needsYou`): a row of a
+    /// Mac that is online, not a teammate's, and whose list is the Mac's own (live). An offline
+    /// Mac's rows and last-known (cached) rows never count: the list shows them without their
+    /// agent state, and a badge of 3 over an empty Needs You was false (redundant-UI audit
+    /// workspaces-03).
     public private(set) var attentionCount = 0
 
+    /// The Macs whose rows the badge counts (`attentionCount`), as of the last recount.
+    @ObservationIgnored private var attentionMacs: Set<String> = []
+
+    /// The active team's Macs whose rows can need you now: online, not a teammate's
+    /// (`teammateMacIDs`), and with a live list (every list in mock mode, as `macDataPhase` has it).
+    private func attentionMacIDs() -> Set<String> {
+        var ids = Set<String>()
+        for mac in activeTeam?.macs ?? [] where mac.isOnline && !teammateMacIDs.contains(mac.id) {
+            if tracksMacData {
+                switch macData[mac.id]?.phase ?? .idle {
+                case .live, .empty: ids.insert(mac.id)
+                case .loading, .cached, .failed, .offline, .idle: break
+                }
+            } else {
+                ids.insert(mac.id)
+            }
+        }
+        return ids
+    }
+
+    /// Whether `workspace` counts toward `attentionCount` when it needs attention.
+    private func countsAttention(_ workspace: Workspace) -> Bool {
+        attentionMacs.contains(workspace.macID)
+    }
+
+    /// A Mac went online or offline, its list turned live or last-known, or a teammate's Mac was
+    /// named: recount when the Macs the badge counts changed (O(Macs) otherwise).
+    private func attentionMacsMayHaveChanged() {
+        if attentionMacIDs() != attentionMacs { refreshAttentionCount() }
+    }
+
     private func refreshAttentionCount() {
+        attentionMacs = attentionMacIDs()
         let macIDs = Set(activeTeam?.macs.map(\.id) ?? [])
         var count = 0
         var any = false
         for workspace in workspaceStorage where macIDs.contains(workspace.macID) {
             any = true
-            if workspace.needsAttention { count += 1 }
+            if workspace.needsAttention, countsAttention(workspace) { count += 1 }
         }
         if count != attentionCount { attentionCount = count }
         if any != hasActiveWorkspaces { hasActiveWorkspaces = any }
@@ -128,14 +165,20 @@ public final class AppStore {
     public var macLinkDiagnostics: [String: String] = [:]
     /// Live mode: where each Mac's workspaces came from (cached, live, ...).
     /// Empty states read this, never `workspaces` alone (`macDataPhase`).
-    public var macData: [String: MacDataMachine] = [:]
+    public var macData: [String: MacDataMachine] = [:] { didSet { attentionMacsMayHaveChanged() } }
     /// Live mode: this phone's connection to each Mac it dials.
     public var macConnection: [String: MacConnection] = [:]
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
     /// True once live data drives the store (false in mock mode).
-    public var tracksMacData = false
+    public var tracksMacData = false { didSet { attentionMacsMayHaveChanged() } }
+    /// Macs another member of a shared team registered (their `ownerUserId` is not the signed-in
+    /// account's): the service lists them, but protocol v1 admits only a Mac owner's own phones,
+    /// so this phone never dials them. The live layer sets it (`LiveCoordinator`, its own
+    /// `listedMacs` filter); the Workspaces list leaves these Macs out (no fold line, filter entry
+    /// or count) and the tab badge never counts their rows.
+    public var teammateMacIDs: Set<String> = [] { didSet { attentionMacsMayHaveChanged() } }
     /// How many Macs the signed-in account has in any team or its personal
     /// space (`GET /v1/me/macs`); nil until discovery first answers, and in
     /// mock mode. Zero means the Mac, if any, is signed in to another account.
@@ -300,11 +343,11 @@ public final class AppStore {
             changes.append((index, row))
         }
         guard !changes.isEmpty else { return }
-        let activeMacIDs = Set(activeTeam?.macs.map(\.id) ?? [])
+        let counts = attentionMacs.contains(macID)
         var attention = attentionCount
         withMutation(keyPath: \.workspaces) {
             for change in changes {
-                if activeMacIDs.contains(macID) {
+                if counts {
                     attention += (change.row.needsAttention ? 1 : 0) - (workspaceStorage[change.index].needsAttention ? 1 : 0)
                 }
                 workspaceStorage[change.index] = change.row

@@ -124,9 +124,6 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// kept conversation, say) does not dial again; the Mac's link reconnects on its own.
     @State private var autoRetriedFor: String?
 
-    /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
-    @State private var pulling = false
-
     /// The list note spun for ``HomeListNote/stallAfter`` with no list: Home says it couldn't load.
     @State private var listNoteStalled = false
     /// Retries from that state: each starts the wait over.
@@ -159,8 +156,6 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// the Mac again when its link is down, then reads the list again; the wheel turns until the
     /// read answers.
     private func pullToRefresh() async {
-        pulling = true
-        defer { pulling = false }
         #if DEBUG
         // The list rig's mock refresh (`CMUX_MOBILE_LIST_REFRESH_SECONDS`), as Workspaces' rig has.
         if let seconds = ListStressSettings.shared.refreshSeconds {
@@ -421,7 +416,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                                 identifier: "home.note.connecting")
                 case .loading:
                     loadingNote(String(localized: "Loading conversations…"), identifier: "home.note.loading")
-                case .updating, .none:
+                case .none:
                     EmptyView()
                 }
             }
@@ -463,26 +458,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .background(theme.colors.bg.color.ignoresSafeArea())
         // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
         .cmuxMobileListPullToRefresh { await pullToRefresh() }
-        // Kept rows show while the Mac's list loads: say they are being updated, over the
-        // list (no row moves when it goes).
-        .overlay(alignment: .bottom) {
-            // The wheel at the top says it while a pull refreshes: no second note at the bottom.
-            if listNote(searching: searching) == .updating, !pulling {
-                HStack(spacing: 6) {
-                    CmuxSpinner().controlSize(.small)
-                    Text("Updating…")
-                        .font(.footnote)
-                        .foregroundStyle(theme.colors.label2.color)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: .capsule)
-                .padding(.bottom, 8)
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("home.note.updating")
-            }
-        }
+        // Kept rows show while the Mac's list loads and update in place when it comes: no
+        // "Updating…" note over them (redundant-UI audit shell-05; the Mac's Home list says nothing).
         // Arriving at Home while its list is not live dials the Mac again (Workspaces dials a
         // failed Mac again on a choice); the Mac's link also reconnects on its own.
         .task(id: homeMacID) {
@@ -701,7 +678,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
-        HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
+        HomeListNote.make(rows: feed.rows, homeMacID: homeMacID,
                           macsMayExist: store.activeTeam == nil || !macs.isEmpty,
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
     }

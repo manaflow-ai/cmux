@@ -1198,7 +1198,9 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
 
 - Toolbar: leading drawer, inline title "Workspaces" with a `navigationSubtitle`: the
   filtered Mac and its presence; else "Updating…" when a refresh takes over 1.5 s; else
-  "N need you"; else with 2+ Macs "2 of 3 Macs online". Trailing glass capsule: the Mac
+  "Offline · last known" / "Couldn't refresh · last known" over cached rows; else none (no
+  "N need you": Needs You and the tab badge say it; no "2 of 3 Macs online": each offline
+  Mac has its fold line). Trailing glass capsule: the Mac
   filter (only with 2+ Macs) and New Workspace.
 - Mac filter: a toolbar `Menu` of `Toggle`s (a checkmark on the chosen one): All Macs, then
   each Mac (online first, `desktopcomputer`; the model has no Mac kind) titled with its name
@@ -1235,8 +1237,8 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
   `warning` 10 pt disc (needs you), mini spinner (working or creating), 8 pt `label` disc
   (done), else empty. Line 1: the name `rowTitle` semibold (`label3` offline) and a trailing
   `meta` time (`RelativeStamp`, `label` when it needs you). Line 2 `rowSubtitle` `label2`:
-  "**Claude is waiting** · <task>", "Codex is working · <task>" (one text, `label2` at rest
-  with a `label` highlight sweeping across; static `label2` with Reduce Motion), "**Done** ·
+  "**Claude is waiting** · <task>", "Codex is working · <task>" (plain `label2`: the
+  gutter's spinner is the one working mark), "**Done** ·
   Claude: <task>", else the branch or directory (the home directory reads "Home"; +
   " · <Mac>" when Recent mixes Macs and no filter is set); offline at 60 % opacity. The
   agent and task come from the tab the state is about (`agentTab(for:)`: the waiting or
@@ -1269,7 +1271,8 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
   full swipe, no leading swipe (the team drawer owns it). Rename and close apply at once
   and are undone if the Mac refuses (toast).
 - States (live mode reads each Mac's `MacDataMachine` phase): team loading with no cache, or
-  the linked Mac dialing with nothing known → `SkeletonList`. Last-known (snapshot) rows show
+  the linked Mac dialing with nothing known → `SkeletonList` (no caption drawn; VoiceOver
+  reads what it waits for). Last-known (snapshot) rows show
   at 55 % opacity with no agent state (never "is waiting" from a cache) until the Mac
   answers; while the link connects the subtitle reads "Updating…" after 1.5 s. An online Mac
   whose dial failed with nothing known is a "<Mac> · Can't connect" line (Retry); filtered to
@@ -1277,7 +1280,9 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
   offline Mac → "<Mac> is offline"; live, filtered to an online Mac the phone is not linked to
   → "<Mac> isn't connected" + Connect; under All, such a Mac is a "<Mac> · Not connected"
   line that links it on a tap. Every Mac offline → "Your Macs are offline" header above the
-  unfolded offline lines. No results → `ContentUnavailableView.search`.
+  unfolded offline lines; with no rows at all only the empty state says it (once). A
+  teammate's Mac is not listed (no line, no Filter entry). No results →
+  `ContentUnavailableView.search`.
 - Accessibility: one element per row ("cmux, Claude is waiting, Refactor transport layer,
   1 minute ago"), hint "<Mac> is offline" for offline rows, custom actions Rename and Close.
   Section titles are headers; the offline line reports Collapsed / Expanded.

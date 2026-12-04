@@ -61,16 +61,20 @@ public final class MacFilterMemo {
 
     private var rosterKey: [MacDevice]?
     private var rosterPick: String?
+    private var rosterLeftOut: Set<String> = []
     private var cachedRoster = MacRoster([])
 
     /// ``MacRoster`` of `team`'s Macs, its picked build listed for its computer (``Team/pickedMacID``),
-    /// as the coordinator focuses it; recomputed only when a Mac or the pick changed.
-    public func roster(_ team: Team?) -> MacRoster {
+    /// as the coordinator focuses it, without the Macs in `leavingOut` (a teammate's Macs,
+    /// ``AppStore/teammateMacIDs``: the Workspaces list leaves them out as the live layer's
+    /// `listedMacs` does); recomputed only when a Mac, the pick or the set left out changed.
+    public func roster(_ team: Team?, leavingOut: Set<String> = []) -> MacRoster {
         let macs = team?.macs ?? [], pick = team?.pickedMacID
-        if rosterKey == macs, rosterPick == pick { return cachedRoster }
+        if rosterKey == macs, rosterPick == pick, rosterLeftOut == leavingOut { return cachedRoster }
         rosterKey = macs
         rosterPick = pick
-        cachedRoster = MacRoster(macs, preferring: pick)
+        rosterLeftOut = leavingOut
+        cachedRoster = MacRoster(leavingOut.isEmpty ? macs : macs.filter { !leavingOut.contains($0.id) }, preferring: pick)
         return cachedRoster
     }
 
