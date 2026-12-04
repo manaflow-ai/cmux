@@ -378,15 +378,25 @@ struct AcpCacheFile {
     efforts: std::collections::HashMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binary: Option<CacheKey>,
+    // Older files never recorded the source. A fresh model option can upgrade them.
+    #[serde(default)]
+    from_model_option: bool,
 }
 
 /// One loaded entry from [`AcpCache`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpCachedEntry {
     pub profile: String,
+    pub list: AcpModelList,
+}
+
+/// A list from an ACP answer, kept together with its reasoning levels and source.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpModelList {
     pub models: Vec<(String, String)>,
     pub efforts: std::collections::HashMap<String, Vec<String>>,
     pub binary: Option<CacheKey>,
+    pub from_model_option: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -450,9 +460,12 @@ impl AcpCache {
                 harness.to_owned(),
                 AcpCachedEntry {
                     profile: file.profile,
-                    models,
-                    efforts: file.efforts,
-                    binary: file.binary,
+                    list: AcpModelList {
+                        models,
+                        efforts: file.efforts,
+                        binary: file.binary,
+                        from_model_option: file.from_model_option,
+                    },
                 },
             );
         }
@@ -471,9 +484,7 @@ impl AcpCache {
             harness,
             &AcpCachedEntry {
                 profile: profile_key.to_owned(),
-                models: models.to_vec(),
-                efforts: std::collections::HashMap::new(),
-                binary: None,
+                list: AcpModelList { models: models.to_vec(), ..Default::default() },
             },
         )
     }
@@ -490,12 +501,14 @@ impl AcpCache {
         let file = AcpCacheFile {
             profile: entry.profile.clone(),
             models: entry
+                .list
                 .models
                 .iter()
                 .map(|(id, name)| AcpModel { id: id.clone(), name: name.clone() })
                 .collect(),
-            efforts: entry.efforts.clone(),
-            binary: entry.binary.clone(),
+            efforts: entry.list.efforts.clone(),
+            binary: entry.list.binary.clone(),
+            from_model_option: entry.list.from_model_option,
         };
         crate::home_fs::write_synced(&tmp, &serde_json::to_vec(&file)?)?;
         crate::home_fs::rename(&tmp, &path)

@@ -111,8 +111,8 @@ impl Hub {
         self.model_lists.live(harness)
     }
 
-    /// A Codex chat of `harness` reported its model choices (`listed`, from the Codex that runs
-    /// it). When they name a model its live list lacks, Codex changed under an unchanged
+    /// A Codex chat of `harness` reported its model choices. When they name a model
+    /// its live list lacks, Codex changed under an unchanged
     /// program: an update behind a launcher or wrapper script (npm's `codex.js`, whose size and
     /// mtime stay the same, or a `cmux-codex` that execs the real binary), which keeps the cache
     /// key, or a new server catalog. The list is probed again in the background, so a stale
@@ -120,8 +120,9 @@ impl Hub {
     /// Codex chat starts, not until the daemon restarts. Each missing id causes one probe at
     /// most: the bridge also lists a session's own model when `model/list` hides it, which no
     /// probe will ever add. Claude Code's chats report a fixed list, so only Codex rechecks.
-    pub(super) fn recheck_live_models(&self, harness: &str, listed: &[(String, String)]) {
+    pub(super) fn recheck_live_models(&self, harness: &str) {
         let Some(live) = self.live_models_for(harness) else { return };
+        let Some(listed) = self.model_lists.acp(harness) else { return };
         let missing: Vec<String> = listed
             .iter()
             .map(|(id, _)| id)

@@ -30,12 +30,205 @@ async fn model_ids(hub: &Hub) -> Vec<String> {
         .collect()
 }
 
-async fn probed(hub: &Hub, dir: &std::path::Path, ids: &[&str]) -> bool {
-    let profile = hub.config.read().await.harnesses["acme"].clone();
+async fn probed(hub: &Arc<Hub>, dir: &std::path::Path, ids: &[&str]) -> bool {
+    remember_and_keep(hub, dir, "acme", None, Some(&listed(ids))).await
+}
+
+async fn remember_and_keep(
+    hub: &Arc<Hub>,
+    dir: &std::path::Path,
+    agent: &str,
+    options: Option<&Value>,
+    available: Option<&Value>,
+) -> bool {
+    let profile = hub.config.read().await.harnesses[agent].clone();
     let now = hub.model_lists.stamp();
-    let changed = hub.remember_models_from("acme", None, Some(&listed(ids)), now);
-    hub.keep_probed_models_in(dir.to_path_buf(), "acme", &profile, changed).await;
+    let changed = hub.remember_models_from(agent, options, available, now);
+    hub.keep_probed_models_in(dir.to_path_buf(), agent, &profile, changed).await;
     changed
+}
+
+fn model_options(ids: &[&str]) -> Value {
+    json!([{
+        "id": "model", "category": "model", "type": "select", "currentValue": ids.first(),
+        "options": ids.iter().map(|id| json!({"value": id, "name": id.to_uppercase()})).collect::<Vec<_>>(),
+    }])
+}
+
+#[tokio::test]
+async fn antigravity_keeps_its_configured_models_after_a_degraded_answer() {
+    const AGENT: &str = "antigravity";
+    let dir = tempfile::tempdir().unwrap();
+    let new_hub = || hub_with_harnesses(json!({AGENT: {"argv": ["agy", "acp"]}}));
+    let gemini = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-pro"];
+    let levels = ["low", "medium", "high", "xhigh"];
+    let mut ids = gemini.to_vec();
+    ids.extend([
+        "claude-sonnet-4-6",
+        "claude-opus-4-6-thinking",
+        "gpt-oss-120b-medium",
+        "gemini-pro-agent",
+    ]);
+    let mut options = model_options(&ids);
+    options.as_array_mut().unwrap().push(json!({
+        "id": "thinking_level", "category": "thought_level", "type": "select", "currentValue": "high",
+        "options": levels.map(|level| json!({"value": level, "name": level})),
+    }));
+    let variants: Vec<String> = gemini
+        .iter()
+        .flat_map(|id| levels.map(|level| format!("{id}-{level}")))
+        .chain(ids.iter().skip(gemini.len()).map(|id| (*id).to_owned()))
+        .collect();
+    let degraded = listed(&variants.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(variants.len(), 20);
+
+    let first = new_hub();
+    assert!(
+        remember_and_keep(&first, dir.path(), AGENT, Some(&options), Some(&listed(&ids))).await
+    );
+    let original = first.model_lists.acp_list(AGENT).unwrap();
+    assert_eq!(original.models.len(), 8);
+    assert_eq!(original.efforts["gemini-4-neon"], levels);
+    let cache_path = dir.path().join("antigravity.json");
+    let saved = std::fs::read(&cache_path).unwrap();
+    let next = new_hub();
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    for hub in [&first, &next] {
+        assert!(!remember_and_keep(hub, dir.path(), AGENT, None, Some(&degraded)).await);
+        assert_eq!(hub.model_lists.acp_list(AGENT).as_ref(), Some(&original));
+        assert_eq!(std::fs::read(&cache_path).unwrap(), saved);
+    }
+}
+
+#[tokio::test]
+async fn a_model_option_replaces_an_earlier_model_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(&["acme-acp"]);
+    assert!(
+        remember_and_keep(&first, dir.path(), "acme", Some(&model_options(&["m-one"])), None).await
+    );
+    assert!(
+        remember_and_keep(&first, dir.path(), "acme", Some(&model_options(&["m-two"])), None).await
+    );
+    assert_eq!(model_ids(&first).await, ["m-two"]);
+
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(model_ids(&next).await, ["m-two"]);
+}
+
+#[tokio::test]
+async fn a_model_option_replaces_a_legacy_fallback_from_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(&["acme-acp"]);
+    let profile = first.config.read().await.harnesses["acme"].clone();
+    let legacy = json!({
+        "profile": AcpCache::profile_key(&profile),
+        "models": [
+            {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+            {"id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+        ],
+    });
+    std::fs::write(dir.path().join("acme.json"), legacy.to_string()).unwrap();
+    first.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(model_ids(&first).await, ["gemini-4-neon-high", "gemini-4-neon-xhigh"]);
+    assert!(
+        remember_and_keep(
+            &first,
+            dir.path(),
+            "acme",
+            Some(&model_options(&["gemini-4-neon"])),
+            None,
+        )
+        .await
+    );
+    assert_eq!(model_ids(&first).await, ["gemini-4-neon"]);
+
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(model_ids(&next).await, ["gemini-4-neon"]);
+    assert!(!probed(&next, dir.path(), &["m-other"]).await);
+}
+
+#[tokio::test]
+async fn a_model_option_upgrades_an_identical_fallback_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(&["acme-acp"]);
+    assert!(probed(&first, dir.path(), &["m-one"]).await);
+    let mut changes = first.subscribe_harness_changes();
+    assert!(
+        !remember_and_keep(&first, dir.path(), "acme", Some(&model_options(&["m-one"])), None,)
+            .await
+    );
+    assert!(changes.try_recv().is_err(), "the picker rows stayed the same");
+
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert!(!probed(&next, dir.path(), &["m-two"]).await);
+    assert_eq!(model_ids(&next).await, ["m-one"]);
+}
+
+#[tokio::test]
+async fn a_first_fallback_lists_models_and_folds_level_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(&["acme-acp"]);
+    let available = json!({"availableModels": [
+        {"modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+        {"modelId": "gpt-5.1-codex", "name": "GPT-5.1 Codex"},
+        {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+        {"modelId": "gpt-5.1-codex-max", "name": "GPT-5.1 Codex Max"},
+        {"modelId": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"},
+    ]});
+    let profile = first.config.read().await.harnesses["acme"].clone();
+    let report = first.remember_models_from_with(
+        "acme",
+        None,
+        Some(&available),
+        None,
+        None,
+        first.model_lists.stamp(),
+    );
+    assert_eq!(report.reported, 5);
+    assert!(report.changed());
+    first.keep_probed_models_in(dir.path().to_path_buf(), "acme", &profile, report.changed()).await;
+    assert_eq!(
+        model_ids(&first).await,
+        ["gemini-4-neon", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-oss-120b-medium"]
+    );
+    let catalog = first.models_catalog().await;
+    let neon = &catalog["harnesses"][0]["models"][0];
+    assert_eq!(neon["name"], "Gemini 4 Neon");
+    assert_eq!(neon["efforts"], json!(["high", "xhigh"]));
+    assert_eq!(catalog["harnesses"][0]["models"][3]["efforts"], Value::Null);
+
+    let next = hub(&["acme-acp"]);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(next.models_catalog().await["harnesses"], catalog["harnesses"]);
+}
+
+#[test]
+fn fallback_levels_share_the_advertised_base_name() {
+    let mut models = [
+        ("model-max", "Model Max"),
+        ("model", "Model"),
+        ("model-minimal", "Model Minimal"),
+        ("model-none", "Model None"),
+        ("solo-max", "Solo Max"),
+        ("solo-max", "Solo Max"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+    .to_vec();
+    let efforts = crate::model_catalog::fold_variant_models(&mut models);
+    assert_eq!(
+        models,
+        [
+            ("model".to_owned(), "Model".to_owned()),
+            ("solo-max".to_owned(), "Solo Max".to_owned()),
+            ("solo-max".to_owned(), "Solo Max".to_owned()),
+        ]
+    );
+    assert_eq!(efforts.len(), 1);
+    assert_eq!(efforts["model"], ["none", "minimal", "max"]);
 }
 
 /// Leo (2026-11-08): "why is there no models … we know what the models are." An ACP
@@ -222,7 +415,7 @@ async fn level_variants_in_the_model_list_become_each_models_efforts() {
     assert!(!hub.remember_models_from("acme", Some(&options), Some(&available), now));
     // A resumed chat's answer with no `availableModels` keeps the levels.
     hub.remember_models_from("acme", Some(&options), None, now);
-    assert_eq!(hub.known_efforts.lock().unwrap()["acme"]["gemini-3.8-flash"].len(), 3);
+    assert_eq!(hub.model_lists.acp_list("acme").unwrap().efforts["gemini-3.8-flash"].len(), 3);
 }
 
 /// A model the list names as it is gets no levels from a sibling model whose id ends in a level
@@ -413,9 +606,13 @@ async fn an_upgraded_acp_binary_turns_its_model_list_stale_once() {
     let stamp = hub.model_lists.stamp();
     hub.model_lists.put_acp_with(
         "antigravity",
-        vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
-        Some(read_from),
+        AcpModelList {
+            models: vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
+            binary: Some(read_from),
+            ..Default::default()
+        },
         None,
+        true,
         stamp,
     );
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "unchanged binary");
@@ -452,9 +649,13 @@ async fn a_new_acp_sign_in_file_turns_its_model_list_stale_once() {
     let stamp = hub.model_lists.stamp();
     hub.model_lists.put_acp_with(
         "antigravity",
-        vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
-        read_binary,
+        AcpModelList {
+            models: vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
+            binary: read_binary,
+            ..Default::default()
+        },
         read_auth,
+        true,
         stamp,
     );
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "no sign-in change yet");
@@ -519,14 +720,18 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
         "gemini-4-neon-xhigh",
     ]);
     let now = first.model_lists.stamp();
-    assert!(first.remember_models_from_with(
-        "antigravity",
-        Some(&options),
-        Some(&available),
-        Some(binary_key.clone()),
-        None,
-        now,
-    ));
+    assert!(
+        first
+            .remember_models_from_with(
+                "antigravity",
+                Some(&options),
+                Some(&available),
+                Some(binary_key.clone()),
+                None,
+                now,
+            )
+            .changed()
+    );
     let profile = first.config.read().await.harnesses["antigravity"].clone();
     first.keep_probed_models_in(dir.path().to_path_buf(), "antigravity", &profile, true).await;
 
