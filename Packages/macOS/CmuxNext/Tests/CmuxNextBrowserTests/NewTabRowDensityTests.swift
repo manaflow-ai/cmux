@@ -1,13 +1,14 @@
 import AppKit
 @testable import CmuxNextBrowser
-import CmuxNextDesign
+@testable import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
 /// https://github.com/manaflow-ai/cmux/issues/73119: the New Tab page's omnibar stood a tab strip's height below the
 /// tabs, and drew Default's sizes at every density. Its row is now a browser tab's own (``NewTabOmnibarRow``,
-/// `navigation: false`): at every density it is exactly as tall as a browser tab's row, its field sits where that row's
-/// does, and Compact's row is smaller than Default's. A density change after the row was made resizes it.
+/// `navigation: false`): at every density preset (Ultra Compact to Spacious) it is exactly as tall as a browser tab's row,
+/// its field sits where that row's does, at the row's top (right under the tab strip), and each smaller preset's row is
+/// smaller. A density change after the row was made resizes it.
 @MainActor @Suite(.serialized, .closesItsWindows) struct NewTabRowDensityTests {
     struct Row: Equatable {
         var height: CGFloat
@@ -26,46 +27,55 @@ import Testing
         return Row(height: chrome.toolbarRowHeight, toolbar: chrome.toolbarHeight.constant, fieldMinY: top, fieldHeight: field.height)
     }
 
-    static func rows(density: Density) -> (newTab: Row, browser: Row) {
-        DesignSettings.shared.density = density
+    /// Applies `preset`'s tokens, as the Density setting does (`appearance.density`).
+    static func use(_ preset: DensityPreset) { DesignSettings.shared.densityTokens = preset.tokens }
+
+    /// `scale`: the New Tab row's window's backing scale (the row's sizes are on its pixel grid).
+    static func rows(_ preset: DensityPreset) -> (newTab: Row, browser: Row, scale: CGFloat) {
+        use(preset)
         let (newTab, newTabWindow) = BrowserNavigationRowTests.chrome(navigation: false)
         defer { newTabWindow.close() }
         let (browser, browserWindow) = BrowserNavigationRowTests.chrome(navigation: true)
         defer { browserWindow.close() }
-        return (row(newTab), row(browser))
+        return (row(newTab), row(browser), newTabWindow.backingScaleFactor)
     }
 
-    @Test(arguments: Density.allCases)
-    func theNewTabRowIsABrowserTabsRow(density: Density) {
-        let saved = DesignSettings.shared.density
-        defer { DesignSettings.shared.density = saved }
-        let (newTab, browser) = Self.rows(density: density)
+    @Test(arguments: DensityPreset.allCases)
+    func theNewTabRowIsABrowserTabsRow(_ preset: DensityPreset) {
+        let saved = DesignSettings.shared.densityTokens
+        defer { DesignSettings.shared.densityTokens = saved }
+        let (newTab, browser, scale) = Self.rows(preset)
         #expect(newTab.height > 0, "setup: the New Tab row shows")
-        #expect(newTab == browser, "\(density): the New Tab row is not a browser tab's row")
-        #expect(newTab.toolbar == newTab.height, "\(density): the row's toolbar is not its height")
+        #expect(newTab == browser, "\(preset): the New Tab row is not a browser tab's row: \(newTab) \(browser)")
+        #expect(newTab.toolbar == newTab.height, "\(preset): the row's toolbar is not its height")
+        #expect(newTab.height == OmnibarStyle.toolbarHeight(scale: scale), "\(preset): the row is not the density's toolbar")
+        #expect(newTab.fieldMinY == OmnibarStyle.barTop(scale: scale), "\(preset): the field is not at the row's top: \(newTab)")
     }
 
-    @Test func compactIsSmallerThanDefault() {
-        let saved = DesignSettings.shared.density
-        defer { DesignSettings.shared.density = saved }
-        let compact = Self.rows(density: .compact).newTab
-        let comfortable = Self.rows(density: .comfortable).newTab
-        #expect(compact.height < comfortable.height, "Compact's New Tab row is Default's height: \(compact) \(comfortable)")
-        #expect(compact.fieldHeight < comfortable.fieldHeight, "Compact's New Tab field is Default's height")
+    /// Ultra Compact, Compact, Default, Comfortable, Spacious: each row and field is larger than the one before.
+    @Test func eachSmallerPresetHasASmallerRow() {
+        let saved = DesignSettings.shared.densityTokens
+        defer { DesignSettings.shared.densityTokens = saved }
+        let rows = DensityPreset.allCases.map { Self.rows($0).newTab }
+        for (smaller, larger) in zip(rows, rows.dropFirst()) {
+            #expect(smaller.height < larger.height, "a smaller preset's New Tab row is not smaller: \(rows)")
+            #expect(smaller.fieldHeight <= larger.fieldHeight, "a smaller preset's New Tab field is larger: \(rows)")
+        }
+        #expect(rows[1].fieldHeight < rows[2].fieldHeight, "Compact's New Tab field is Default's: \(rows)")
     }
 
     /// A density change resizes a row that already shows, as on a browser tab: each view's own density observation
     /// (``DensityBinding``, a main-actor turn after the change) applies Compact's values, with no call from the test.
     @Test func aLiveDensityChangeResizesTheRow() async throws {
-        let saved = DesignSettings.shared.density
-        defer { DesignSettings.shared.density = saved }
-        let compact = Self.rows(density: .compact).newTab
-        DesignSettings.shared.density = .comfortable
+        let saved = DesignSettings.shared.densityTokens
+        defer { DesignSettings.shared.densityTokens = saved }
+        let compact = Self.rows(.compact).newTab
+        Self.use(.cozy)
         let (chrome, window) = BrowserNavigationRowTests.chrome(navigation: false)
         defer { window.close() }
         let before = Self.row(chrome)
         try #require(before != compact, "setup: Default's row is Compact's")
-        DesignSettings.shared.density = .compact
+        Self.use(.compact)
         var after = Self.row(chrome, reapply: false)
         var waits = 0
         while after != compact, waits < 200 { // up to 2 s
