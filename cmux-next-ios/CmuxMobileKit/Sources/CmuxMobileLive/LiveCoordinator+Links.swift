@@ -1225,9 +1225,12 @@ extension LiveCoordinator {
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
         StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        StreamedBrowserDirectory.shared.listed(macID: macID, browserTabs: tree.workspaces.flatMap { workspace in
-            workspace.tabs.filter { $0.kind == .browser }.map { (id: $0.id, url: $0.url) }
-        })
+        let browserTabs = tree.workspaces.flatMap { $0.tabs.filter { $0.kind == .browser } }
+        // Each tab's `tab_` resource id: a tab the Mac restored after a restart (a new
+        // surface id) is the same tab, never a new one to place again.
+        StreamedBrowserDirectory.shared.listed(
+            macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
+            resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         scheduleSnapshotSave()
         // History items name their workspace and tab once the tree places their session.
