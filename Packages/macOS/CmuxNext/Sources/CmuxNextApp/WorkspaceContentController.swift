@@ -13,8 +13,9 @@ import CmuxNextWakeups
 import CmuxNextWorkspaceRepair
 import Observation
 
-/// The content area of one window for one workspace: a `LayoutRootView` whose leaves are `PaneController`s. Mirrors the
-/// daemon split tree and columns into the layout model and turns layout intents into commands.
+/// The content area of one window for one workspace: a `LayoutRootView`
+/// whose leaves are `PaneController`s. Mirrors the daemon split tree and
+/// columns into the layout model and turns layout intents into commands.
 final class WorkspaceContentController: LayoutPaneContentProvider {
     let workspace: WorkspaceModel
     /// The machine daemon that owns `workspace`; every command goes there.
@@ -31,7 +32,8 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     private(set) lazy var paneSpare = IdleSpare(owner: "PaneSpare", on: services.mainWork) { [weak self] in self.map { $0.layoutView.parkingSpare(PaneController.Spare(services: $0.services), view: \.view) } }
     private var paneSpareMotion: LayoutOverlaySyncObservation?
     private(set) lazy var screenBar = ScreenBarController(content: self)
-    /// The workspace theme: only this content area, under the window's room theme.
+    /// The workspace theme: only this content area, under the window's
+    /// room theme.
     let themeScope = ThemeScope(level: .workspace)
     unowned let services: AppServices
     let state: WindowState  // strong: queued content work can run after WindowController.teardown let the state go (#34062)
@@ -50,14 +52,17 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// so a mount inside it does not rebuild the O(N) topology per pane (O(N^2)).
     private(set) var isApplying = false
     private var appliedTree = LayoutAppliedTree()
-    /// The window's focus state machine (`WindowState.focus`, plans/cmux-next/focus.md). Every focus change in this content goes through it.
+    /// The window's focus state machine (`WindowState.focus`,
+    /// plans/cmux-next/focus.md). Every focus change in this content goes
+    /// through it.
     let focus: FocusCoordinator
     var gestureTransactions = GestureTransactionNumbers()
     /// The last key-turn pane create (Cmd-D's split, New Column, New Row) still sending: the next one sends after
     /// it, so one pressed on its stand-in names the daemon's pane (`createInKeysTurn`, `PaneHandlers.split`).
     var pendingCreate: ActionWork?
-    /// Kept mounted off screen by its window (a workspace it showed): its panes report hidden, so their surfaces pause and
-    /// only the warm set's LRU may destroy one; it sends no focus events, because the window's focus follows the shown workspace.
+    /// Kept mounted off screen by its window (a workspace it showed): its panes report hidden, so
+    /// their surfaces pause and only the warm set's LRU may destroy one; it sends no focus events,
+    /// because the window's focus follows the shown workspace.
     private(set) var isParked = false
     /// Its window showed this workspace as a guest when it was built: another window owns it, so its terminals are
     /// views of this window's own (`PaneController+SharedSpace`). The window builds it again when that changes.
@@ -75,8 +80,9 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// (`PaneController.suspend` / `resume`). A companion on screen beside the shown workspace
     /// (`sidebar.multiView`) is parked but draws, so its panes keep working.
     private(set) var drawsNothing = false
-    /// Parked and on no screen (not a `sidebar.multiView` companion beside the shown workspace). Its tree changes then
-    /// update the model only: no layout, no view sync, no topology (CLAUDE.md "Go past Chrome where cmux is scripted").
+    /// Parked and on no screen (not a `sidebar.multiView` companion beside the shown workspace).
+    /// Its tree changes then update the model only: no layout, no view sync, no topology
+    /// (CLAUDE.md "Go past Chrome where cmux is scripted").
     private(set) var isOffScreen = false
     /// The latest mapping that came while off screen: applied once, at rest, when it shows.
     private var deferredApply: LayoutMapping.Result?
@@ -93,9 +99,10 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         paneSpare.isWanted = false // a spare made stays hidden in this hidden workspace: a switch moves no view out of the window
     }
 
-    /// Shows this parked content again, in this frame: the tree changes it skipped while off screen apply now in one step to
-    /// their final state (its layout view is not live yet, so nothing animates a change nobody saw); then each pane maps its
-    /// strip once and shows its selection (`PaneController.resume`), and the attention rings are read now and followed again.
+    /// Shows this parked content again, in this frame: the tree changes it skipped while off screen
+    /// apply now in one step to their final state (its layout view is not live yet, so nothing
+    /// animates a change nobody saw); then each pane maps its strip once and shows its selection
+    /// (`PaneController.resume`), and the attention rings are read now and followed again.
     func unpark() {
         isParked = false
         layoutView.holdAttention(); AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } // its rings draw (and a read one blinks) once the window shows it (cmux#46908, cmux#59901)
@@ -260,7 +267,8 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         layoutModel.setAttention(marks, readByEntry: services.notifications.takeEntryReads(removed: Set(layoutModel.attention.keys).subtracting(marks.keys), in: workspace))
     }
 
-    /// Re-applies the current store state (after a command response that may trail its own delta).
+    /// Re-applies the current store state (after a command response that
+    /// may trail its own delta).
     func applyCurrent(_ file: StaticString = #fileID, _ line: UInt = #line) {
         apply(LayoutMapping.shared.map(workspace), force: true, file, line) // after a command response that may trail its own delta
     }
@@ -318,10 +326,11 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         if HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
     }
 
-    /// Takes the mapping's handles. A pane record a resync rebuilt under the same key keeps its controller, which moves
-    /// to the new record (the echo of an optimistic split updates the provisional record in place, so it adopts
-    /// nothing). True when the focus topology may have changed: a controller adopted, or a pane with no controller got
-    /// a new handle (the topology reads its record through the handle). The adoptions send no topology themselves.
+    /// Takes the mapping's handles. A pane record a resync rebuilt under the same key keeps its
+    /// controller, which moves to the new record (the echo of an optimistic split updates the
+    /// provisional record in place, so it adopts nothing). True when the focus topology may have
+    /// changed: a controller adopted, or a pane with no controller got a new handle (the
+    /// topology reads its record through the handle). The adoptions send no topology themselves.
     private func adoptHandles(_ next: LayoutHandleMap) -> Bool {
         let wasApplying = isApplying
         isApplying = true

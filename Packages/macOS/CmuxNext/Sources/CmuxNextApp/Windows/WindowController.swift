@@ -16,14 +16,16 @@ import CmuxNextLayout
 import CmuxNextAppCore
 import CmuxNextSettings
 
-/// One window: sidebar, titlebar, and the content of the workspace it shows. Which workspace that is, plus frame and
-/// sidebar width, persist in the daemon's personal projection through `WindowManager`.
+/// One window: sidebar, titlebar, and the content of the workspace it shows.
+/// Which workspace that is, plus frame and sidebar width, persist in the
+/// daemon's personal projection through `WindowManager`.
 final class WindowController: NSWindowController, NSWindowDelegate {
     var shortcutHints: WindowShortcutHints?
     let state: WindowState
     let sidebar: SidebarBridge
     let root: WindowRootView
-    /// This window's focus state machine (plans/cmux-next/focus.md); it lives in the window's `WindowState`.
+    /// This window's focus state machine (plans/cmux-next/focus.md); it
+    /// lives in the window's `WindowState`.
     var focus: FocusCoordinator { state.focus }
     /// Built in init (lazy because it holds self; no IUO).
     private(set) lazy var focusApplier = FocusEffectApplier(controller: self)
@@ -50,7 +52,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         }
     }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
     private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
-    /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports them (`arrangeOnScreen`). In memory only.
+    /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
+    /// them (`arrangeOnScreen`). In memory only.
     var pendingDocks: [String: DockEdge] = [:]
     /// The Chief panel's view (`WindowController+ChiefPanel`), made the first time it shows.
     var chiefPanelView: ChiefPanelView?
@@ -63,9 +66,10 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private var workspaceObservation: Task<Void, Never>?
     private var titleObservation: Task<Void, Never>?
     private var startupObservation: Task<Void, Never>?
-    /// The room theme: every workspace without its own theme. The window's own chrome (sidebar, titlebar, backdrop)
-    /// draws in the shown workspace's colors at any light/dark, so it matches the content beside it (with the color
-    /// transition).
+    /// The room theme: every workspace without its own theme. The window's
+    /// own chrome (sidebar, titlebar, backdrop) draws in the shown
+    /// workspace's colors at any light/dark, so it matches the content beside
+    /// it (with the color transition).
     let themeScope = ThemeScope(level: .room)
     private var roomObservation: Task<Void, Never>?
     private var displayBackdropObservation: Task<Void, Never>?
@@ -257,11 +261,13 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
 
-    /// Shows the requested workspace on whichever machine holds it. While its Cloud machine is still connecting
-    /// (relaunch), the window waits instead of replacing the request. A missing workspace falls back to the first one
-    /// this window lists. There is no empty state: a window that loses its last workspace is closed by `WindowManager`
-    /// in the same turn, before this observer runs. Until a workspace is mirrored (launch, a Cloud machine
-    /// reconnecting) the connecting state shows.
+    /// Shows the requested workspace on whichever machine holds it. While
+    /// its Cloud machine is still connecting (relaunch), the window waits
+    /// instead of replacing the request. A missing workspace falls back to
+    /// the first one this window lists. There is no empty state: a window
+    /// that loses its last workspace is closed by `WindowManager` in the
+    /// same turn, before this observer runs. Until a workspace is mirrored
+    /// (launch, a Cloud machine reconnecting) the connecting state shows.
     func showWorkspace(requested: String?) {
         let machines = services.machines
         // A parked workspace that closed, whose machine left, or that moved to another window goes now.
@@ -418,10 +424,12 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     var sidebarObservation: Task<Void, Never>?
 
-    /// Set once closing this incognito window was confirmed (or needed no confirmation).
+    /// Set once closing this incognito window was confirmed (or needed no
+    /// confirmation).
     private var closeConfirmed = false
 
-    /// An incognito window closes its workspaces: it asks first while one of its terminals runs a program (`IncognitoCloseConfirmation`).
+    /// An incognito window closes its workspaces: it asks first while one
+    /// of its terminals runs a program (`IncognitoCloseConfirmation`).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !closeConfirmed, services.windows.isIncognito(window: state.id) else { return !fadeOutThenClose(sender) }
         IncognitoCloseConfirmation.confirm(windows: [state.id], sheetOn: sender, services) { [weak self, weak sender] ok in
@@ -461,9 +469,11 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// Runs tier 2 (content) shortcuts before the window's views (tiers 0 and 1 already ran app-wide in
-/// `CmuxApplication.sendEvent`, focus.md section 5), reports every first-responder change to the window's focus
-/// coordinator (`FocusResponderClassifier`), and keeps app overlays above Chromium page windows (`WindowOverlayLayer`).
+/// Runs tier 2 (content) shortcuts before the window's views (tiers 0 and 1
+/// already ran app-wide in `CmuxApplication.sendEvent`, focus.md section 5),
+/// reports every first-responder change to the window's focus coordinator
+/// (`FocusResponderClassifier`), and keeps app overlays above Chromium page
+/// windows (`WindowOverlayLayer`).
 final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWindowOcclusionProviding, TitlebarAccessoryHosting, WindowChromeHosting,
     CursorRectHoldHosting, TrafficLightsResting, ContentAreaMotionHosting, WindowZoomFinishing, WindowControlsAvoidanceHosting {
     /// The traffic lights' last windowed place (``WindowedTrafficLights``).
@@ -556,11 +566,14 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     }
     override func removeChildWindow(_ childWin: NSWindow?) { if let childWin { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } } // nil from AppKit is ignored; a panel off this window gets its own full screen behavior back
 
-    /// The display cycle's layout pass (`-[NSWindow layoutIfNeeded]`). Work that crosses windows (the overlay panel's
-    /// planes, Chromium page windows, divider catcher panels) runs after the pass, never inside a view's `layout()`:
-    /// changing another window or the child window order from inside layout re-marks this window and can loop until
-    /// AppKit throws (2026-10-09 nightly crash). The overlay planes also re-read their home's place here, so a pane
-    /// ring follows a pane that moved because an ancestor moved (sidebar width), not only its own layout.
+    /// The display cycle's layout pass (`-[NSWindow layoutIfNeeded]`).
+    /// Work that crosses windows (the overlay panel's planes, Chromium page
+    /// windows, divider catcher panels) runs after the pass, never inside a
+    /// view's `layout()`: changing another window or the child window order
+    /// from inside layout re-marks this window and can loop until AppKit
+    /// throws (2026-10-09 nightly crash). The overlay planes also re-read
+    /// their home's place here, so a pane ring follows a pane that moved
+    /// because an ancestor moved (sidebar width), not only its own layout.
     override func layoutIfNeeded() {
         #if DEBUG || CMUX_BENCH_HOOKS
         let traced = DebugWindowTransition.shared.isActive && overlayLayer.layoutDepth == 0
@@ -580,14 +593,16 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         overlayLayer.windowDidLayout()
     }
 
-    /// Inside `layoutIfNeeded` (views defer cross-window work to its end). The overlay layer's depth resets itself on
-    /// the next event cycle if an exception AppKit caught skipped the end of a pass.
+    /// Inside `layoutIfNeeded` (views defer cross-window work to its end).
+    /// The overlay layer's depth resets itself on the next event cycle if an
+    /// exception AppKit caught skipped the end of a pass.
     var isInLayoutPass: Bool { overlayLayer.layoutDepth > 0 }
 
     private var pendingAfterLayout: [() -> Void] = []
 
-    /// Runs `block` after the window's current layout pass, or now when no pass runs: for a view that must ask an
-    /// ancestor for another layout from inside its own `layout()`.
+    /// Runs `block` after the window's current layout pass, or now when no
+    /// pass runs: for a view that must ask an ancestor for another layout
+    /// from inside its own `layout()`.
     func afterLayoutPass(_ block: @escaping () -> Void) {
         if isInLayoutPass { pendingAfterLayout.append(block) } else { block() }
     }

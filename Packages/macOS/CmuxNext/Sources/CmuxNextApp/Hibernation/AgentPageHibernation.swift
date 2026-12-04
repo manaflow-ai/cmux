@@ -11,16 +11,18 @@ import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
 import os
-/// Lets hidden agent chat pages go and freezes them (cx-x15rz): the policy and its clocks are ``HiddenChatPages``; this is
-/// the App's side of it. Each chat tab's page is a web view with its own renderer allocation (WebKit may share a process
-/// across pages). A page let go keeps what ``AgentPaneWakeState`` carries (chips, shell text, scroll) and acpmux's draft, but not an
+/// Lets hidden agent chat pages go and freezes them (cx-x15rz): the policy and its clocks are
+/// ``HiddenChatPages``; this is the App's side of it. Each chat tab's page is a web view with its own
+/// renderer allocation (WebKit may share a process across pages). A page let go
+/// keeps what ``AgentPaneWakeState`` carries (chips, shell text, scroll) and acpmux's draft, but not an
 /// open menu or popover, the caret, a queued prompt being edited or an IME composition (Leo, 2026-10-26:
 /// "why does cmux-next's browser keep refreshing and reloading?"); its tab keeps its session, so showing
 /// it again builds the page on the same chat (``AgentTabStore/view(for:)``), which acpmux replays with
 /// its draft. Its last frame is drawn under the pane until the new page paints.
 ///
-/// Another machine's chat and pages with shell runs stay loaded. Untouched local New Tabs use the warm-page cap and keep
-/// their native context; edited New Tabs stay loaded. New Tabs, Chief chats and crashed pages do not freeze.
+/// Another machine's chat and pages with shell runs stay loaded. Untouched local New Tabs use
+/// the warm-page cap and keep their native context; edited New Tabs stay loaded. New Tabs,
+/// Chief chats and crashed pages do not freeze.
 @MainActor
 final class AgentPageHibernation: HiddenChatPagesHost {
     static var minimumHidden: Double { HiddenChatPages<AgentPageHibernation>.minimumHidden }
@@ -43,8 +45,9 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     var turns = AgentTurnStateStore.shared // the mirror of acpmux's facts (tests set their own)
     /// The acpmux turn watch is up. While it is down no chat's turn is known, so every chat counts as busy.
     var turnsWatched: () -> Bool = { true }
-    /// What the page holds that acpmux does not (attachments, shell text, scroll), kept with its tab when it lets go; nil
-    /// when a connected page does not answer (tests set it: their page never loads).
+    /// What the page holds that acpmux does not (attachments, shell text, scroll), kept with its
+    /// tab when it lets go; nil when a connected page does not answer (tests set it: their page
+    /// never loads).
     var wakeState: @MainActor (AgentPaneView) async -> AgentPaneWakeState? = { await $0.wakeState(limit: .seconds(3)) }
     /// A usable first frame is required before an automatic default release.
     var snapshot: @MainActor (AgentPaneView) async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)? = { await AgentPaneHibernationCapture(view: $0).frame() }
@@ -124,7 +127,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         packing = RendererPackingRun(host: self, cap: CEFEngine.cmuxPagesPerRenderer, timer: DemandTimer(owner: "AgentPageRendererPacking"))
     }
 
-    /// A turn that ends, or the watch coming back, makes its hidden page due again (a busy page has no deadline).
+    /// A turn that ends, or the watch coming back, makes its hidden page due again (a busy page
+    /// has no deadline).
     func followTurns(_ turns: AgentTurnStateStore) { pages.followTurns(turns) }
 
     // The planner's surface, as the App and the tests call it.
@@ -180,7 +184,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         return tabs.remoteSeeds[scoped] == nil && tabs.remoteCreations[scoped] == nil && tabs.remoteStarts[scoped] == nil
     }
 
-    /// A chat of this Mac's acpmux with a session, off screen, not a New Tab page, and no shell command run in it.
+    /// A chat of this Mac's acpmux with a session, off screen, not a New Tab page, and no shell
+    /// command run in it.
     func pageMayRelease(_ key: String, onScreen: Bool) -> Bool {
         guard let tabs = store() else { return false }
         let scoped = scopedKey(key, in: tabs)

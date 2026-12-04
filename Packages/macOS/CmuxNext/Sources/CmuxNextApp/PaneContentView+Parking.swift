@@ -5,10 +5,12 @@ public import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextTerminal
 
-/// Content a pane keeps in place, hidden, while another tab shows (browser perf phase 2, cx-asb1; terminals, perf-tabs
-/// I6). Taking a browser's chrome out of the window and back costs AppKit tens of ms on each tab switch (its
-/// constraints and controls leave and join the window's layout engine, and a Chromium page re-adds its child window). A
-/// hidden view stops drawing, takes no events and is not in the accessibility tree; the content lifecycle
+/// Content a pane keeps in place, hidden, while another tab shows (browser
+/// perf phase 2, cx-asb1; terminals, perf-tabs I6). Taking a browser's chrome
+/// out of the window and back costs AppKit tens of ms on each tab switch (its
+/// constraints and controls leave and join the window's layout engine, and a
+/// Chromium page re-adds its child window). A hidden view stops drawing, takes
+/// no events and is not in the accessibility tree; the content lifecycle
 /// (`TabContentCache.conceal`) stops the page or surface rendering.
 @MainActor
 protocol PaneParkableContent: NSView {}
@@ -102,7 +104,8 @@ extension PaneContentView {
         prunePark()
     }
 
-    /// Drops parked views that are gone, moved to another pane, or not `live` (a closed tab, a replaced view).
+    /// Drops parked views that are gone, moved to another pane, or not
+    /// `live` (a closed tab, a replaced view).
     func prunePark(live: ((NSView) -> Bool)? = nil, keeps: ((NSView) -> Bool)? = nil) {
         parked.removeAll { entry in
             guard let view = entry.view else { return true }
