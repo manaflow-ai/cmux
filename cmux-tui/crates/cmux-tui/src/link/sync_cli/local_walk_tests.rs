@@ -134,9 +134,15 @@ fn a_listing_past_its_time_bound_stops_timed_out() {
     // there, as the file past the file limit does: the listing holds the 1,023 before it.
     assert_eq!(set.cap.as_ref().map(|cap| cap.listed().0), Some(1024));
     assert_eq!(set.files.len(), 1023);
-    // A prefix of the walk: the nine folders before d09 whole, the rest from d09.
-    assert_eq!(set.files.keys().filter(|name| name.as_str() < "d09/").count(), 990);
-    assert!(set.files.keys().all(|name| name.as_str() < "d10/"), "{:?}", set.files.keys().last());
+    // A prefix of the walk (folders come in the order the folder lists them): nine folders
+    // whole, then 33 files of the next one, never files scattered over every folder.
+    let mut per_folder = std::collections::BTreeMap::<&str, usize>::new();
+    for name in set.files.keys() {
+        *per_folder.entry(name.split('/').next().unwrap()).or_default() += 1;
+    }
+    let mut counts: Vec<usize> = per_folder.values().copied().collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [33, 110, 110, 110, 110, 110, 110, 110, 110, 110], "{per_folder:?}");
 }
 
 /// A folder of fewer files than the clock is read at lists whole past its time bound, as a walk on
