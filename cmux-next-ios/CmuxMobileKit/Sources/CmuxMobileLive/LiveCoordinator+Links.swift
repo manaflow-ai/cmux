@@ -127,12 +127,18 @@ extension LiveCoordinator {
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.acpmux.onWatchEvent = { [weak session] event in
+        session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
             session.feed.handle(event, sessions: session.acpmux.sessions)
             // The rows are mapped once a display frame, however many watch events the frame
             // brought (each event mapped every chat on the main actor).
             session.schedulePendingSync()
+            // The agents channel answered: what failed on an earlier one is over, however the
+            // channel came back (I62: a reopened channel was ready while the old error still showed).
+            if case .sessionsLoaded = event, session.acpmux.isReady, session.chatsError != nil {
+                session.chatsError = nil
+                self?.phaseChanged(session)
+            }
         }
         session.creation.capabilities = { [weak self] mac in self?.store.macCapabilities[mac] }
         observe(session)
@@ -324,6 +330,8 @@ extension LiveCoordinator {
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
     private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
+        // This link binds its own channel: a recovery left from the last one stops.
+        session.agentsKeeper.stop()
         do {
             let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
