@@ -119,13 +119,14 @@ pub async fn serve_connection_device(
     let phone = device.role == crate::pairing::Role::Phone;
     // The connection reads from `rx`; once the rules end, `tx` drops and the connection ends.
     let (tx, rx) = tokio::sync::mpsc::channel(inbound.max_capacity().max(1));
-    let relay = tokio::spawn(async move {
+    // Driven here with the connection, no task of its own: it ends when the connection does.
+    let relay = async move {
         tokio::pin!(ended);
         loop {
             tokio::select! {
                 biased;
                 () = &mut ended, if phone => {
-                    tracing::info!("closing a paired machine's connection: its credential or rules changed");
+                    tracing::info!("closing a paired phone's connection: its credential or rules changed");
                     return;
                 }
                 line = inbound.recv() => match line {
@@ -134,8 +135,8 @@ pub async fn serve_connection_device(
                 },
             }
         }
-    });
-    super::serve_connection_from(
+    };
+    let serve = super::serve_connection_from(
         hub,
         rx,
         out,
@@ -150,9 +151,24 @@ pub async fn serve_connection_device(
         None,
         None,
         None,
-    )
-    .await;
-    relay.abort();
+    );
+    tokio::pin!(serve);
+    tokio::select! {
+        () = &mut serve => {}
+        // The relay ended (and dropped `tx`): the connection reads its end and finishes.
+        () = relay => serve.await,
+    }
+}
+
+impl Conn {
+    /// Whether it is a paired phone served with the Mac app's own rules ([`origin_of`]): the app's
+    /// origin, proven by the phone's own credential rather than the app's token. It stands where
+    /// the app's proven pane does (`Conn::is_person`): only the person issues a phone's credential,
+    /// and its Full-access setting is the person's own choice (owner-approved, Aziz 2026-12-03:
+    /// the phone's agent chat is the Mac app's, one to one). It answers approvals, picks any mode.
+    pub(super) fn app_phone(&self) -> bool {
+        self.origin == super::Origin::LocalApp && self.auth == ConnAuth::Device
+    }
 }
 
 /// The read-only gate, before any dispatcher: a refusal, or the params the

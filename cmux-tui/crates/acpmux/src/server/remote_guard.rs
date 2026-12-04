@@ -83,11 +83,6 @@
 //!   forwarding for either. Nor `_acpmux/native_history`, which reads a
 //!   chat's older turns from its Claude Code transcript (`hub/native_history.rs`).
 //!
-//! A paired phone whose Full-access setting is on is not Web here: it is served as the Mac
-//! app's pane (`Origin::LocalApp`, proven by its own `ConnAuth::Device`, `pairing.rs`
-//! `origin_of`), with every rule above that LocalApp has. Owner-approved (Aziz, 2026-12-03):
-//! the phone's agent chat is the Mac app's, one to one. With the setting off it is Web again.
-//!
 //! The unix socket keeps today's behavior.
 
 use crate::no_panic::JsonExt;
@@ -568,16 +563,12 @@ async fn check_inner(
     {
         return Err(crate::prompt_provenance::notice_origin_refused());
     }
-    // What the Mac's mobile host refuses a phone by its own rule (cmux-mobile-host
-    // `acpmux_policy.rs`: a mode that does not ask, a chat in one) it sends marked when the
-    // phone presented its own credential: it runs only when that phone's Full-access setting
-    // covers it (`device`, from `full_access_device`). The mark only narrows. A phone served with
-    // the Mac app's rules (`pairing.rs` `origin_of`: its setting is on, or the connection would
-    // have ended) passes it, as the app's pane would: an older mobile host still marks.
-    let app_phone = origin == super::Origin::LocalApp && auth == super::ConnAuth::Device;
+    // A request an older Mac mobile host marks runs only when the phone's Full-access setting
+    // covers it (`device`), as it does for a phone served with the app's rules (LocalApp + Device,
+    // `pairing.rs` `origin_of`: its setting is on, or the connection ended). The mark only narrows.
     if params.pointer("/_meta/acpmux/requireFullAccess").and_then(Value::as_bool) == Some(true)
         && device.is_none()
-        && !app_phone
+        && (origin, auth) != (super::Origin::LocalApp, super::ConnAuth::Device)
     {
         return Err(RpcError::new(
             -32000,

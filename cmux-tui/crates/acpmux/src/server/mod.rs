@@ -819,11 +819,7 @@ impl Conn {
             )
     }
 
-    /// Whether this connection is the person (`hub/person.rs`): it proved the person key, or it
-    /// is a paired phone served with the Mac app's rules ([`Self::app_phone`]). Only the person
-    /// issues a phone's credential and its Full-access setting is the person's own choice, so the
-    /// phone stands where the app's proven pane does: it answers approvals and picks any mode
-    /// (owner-approved, Aziz 2026-12-03: the phone's agent chat is the Mac app's, one to one).
+    /// Whether this connection is the person (`hub/person.rs`), or a phone standing as it (`app_phone`).
     pub(super) fn is_person(&self) -> bool {
         (self.person.load(Ordering::SeqCst) || self.app_phone()) && !self.is_trigger()
     }
@@ -942,12 +938,6 @@ impl Conn {
     /// ([`Conn::refusal`] of `person_required`).
     pub(super) fn person_only(&self, what: &str) -> crate::rpc::RpcError {
         self.refusal(what, crate::hub::person::person_required(what))
-    }
-
-    /// Whether it is a paired phone served with the Mac app's own rules (`pairing::origin_of`):
-    /// the app's origin, proven by the phone's own credential rather than the app's token.
-    pub(super) fn app_phone(&self) -> bool {
-        self.origin == Origin::LocalApp && self.auth == ConnAuth::Device
     }
 
     /// Whether this connection gets the person challenge: the unix socket or the proven local app.
@@ -1930,7 +1920,6 @@ pub async fn serve_ws_gated(
             if browser_app.load(std::sync::atomic::Ordering::Relaxed) {
                 proof = ConnAuth::BrowserApp;
             } else if let Some(device) = &device {
-                // Read before the rules, so a change between the two still ends it (`ended`).
                 access_epoch = hub.pairing.access_epoch(&device.id);
                 (origin, proof) = pairing::origin_of(device, hub.pairing.app_rules(device));
             } else if peer_auth.as_ref().is_some_and(|a| a.is_peer(peer, &presented)) {
@@ -2018,9 +2007,7 @@ pub async fn serve_ws_gated(
             // presented its own. Ending its read half closes `in_rx`, so
             // `serve_connection_with` returns through its own cleanup
             // (detach counts, fan-out task) before the writer sends Close.
-            // LocalApp also proved this launch's LocalApp token, so it stays; a phone served with
-            // the app's rules (`pairing::origin_of`) proved its own credential, which ends it, as
-            // does a change of its Full-access setting (its rules were read above).
+            // LocalApp's token stays; an app-rules phone's credential and setting end it (`ended`).
             let _open = device.as_ref().map(|d| hub.pairing.opened(&d.id));
             let ends: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
                 match &device {

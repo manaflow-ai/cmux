@@ -1,4 +1,4 @@
-//! One folder's entries, a page at a time, for `_acpmux/directories` (`server/requests.rs`):
+//! One folder's entries, a page at a time, for `_acpmux/directories` ([`handle`]):
 //! what a client's folder browser shows (the Mac app's, and a paired phone's with the app's
 //! rules, `server/pairing.rs` `origin_of`). One `read_dir` of the folder per page, never a walk
 //! below it. An entry's kind comes from its directory entry's own type (`d_type`), so no entry is
@@ -10,6 +10,8 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+
+use crate::rpc::RpcError;
 
 /// A page's entries when the request names no `limit`.
 pub const DEFAULT_LIMIT: usize = 200;
@@ -146,6 +148,62 @@ fn digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
         chars.next();
     }
     run
+}
+
+/// `_acpmux/directories {cwd?, path?, hidden?, files?, cursor?, limit?}`: `path` (resolved against
+/// `cwd`, else the home folder) and its entries. With none of `hidden`, `files`, `cursor` or
+/// `limit` the reply is the legacy one (`{path, parent, home, directories}`: every child folder,
+/// hidden ones too, by path). Otherwise a page: `{path, parent, home, directories, entries, total,
+/// nextCursor?}`, `entries` being `[{name, path, kind: "dir"|"file", hidden}]` in this module's
+/// order, `directories` the page's folders by path, `total` every entry the options list, and
+/// `nextCursor` the next page's cursor while one remains. Read on a blocking thread.
+pub async fn handle(params: &Value) -> Result<Value, RpcError> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let base = text("cwd").map(PathBuf::from).unwrap_or_else(|| home.clone());
+    let path = crate::directory_input::resolve(&base, text("path").unwrap_or(""), &home, None)
+        .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+    let flag = |key: &str| params.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let options = Options { hidden: flag("hidden"), files: flag("files") };
+    let paged = ["cursor", "limit", "hidden", "files"].iter().any(|k| params.get(*k).is_some());
+    let offset = match params.get("cursor") {
+        None | Some(Value::Null) => 0,
+        Some(Value::String(c)) => parse_cursor(c)
+            .ok_or_else(|| RpcError::invalid_params("cursor is not one this daemon gave"))?,
+        Some(_) => return Err(RpcError::invalid_params("cursor must be a string")),
+    };
+    let limit = match params.get("limit") {
+        None | Some(Value::Null) if paged => DEFAULT_LIMIT,
+        None | Some(Value::Null) => usize::MAX,
+        Some(v) => {
+            v.as_u64().ok_or_else(|| RpcError::invalid_params("limit must be a number"))? as usize
+        }
+    };
+    tokio::task::spawn_blocking(move || -> Result<Value, std::io::Error> {
+        let path = std::fs::canonicalize(path)?;
+        if !path.is_dir() {
+            return Err(std::io::Error::other("not a directory"));
+        }
+        if !paged {
+            let children = crate::directory_input::children(&path);
+            return Ok(
+                json!({"path": path, "parent": path.parent(), "home": home, "directories": children}),
+            );
+        }
+        let page = page(&path, options, offset, limit)?;
+        let directories: Vec<&PathBuf> =
+            page.entries.iter().filter(|e| e.dir).map(|e| &e.path).collect();
+        let entries: Vec<Value> = page.entries.iter().map(Entry::value).collect();
+        let mut reply = json!({"path": path, "parent": path.parent(), "home": home,
+            "directories": directories, "entries": entries, "total": page.total});
+        if let Some(next) = page.next {
+            reply["nextCursor"] = json!(cursor_text(next));
+        }
+        Ok(reply)
+    })
+    .await
+    .map_err(|e| RpcError::internal(e.to_string()))?
+    .map_err(|e| RpcError::invalid_params(e.to_string()))
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
