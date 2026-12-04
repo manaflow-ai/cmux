@@ -31,8 +31,8 @@ import Testing
 /// size when it lands, and a show at the size it shows at (`PaneContentView.layoutParked`).
 @MainActor @Suite(.serialized)
 struct WorkspaceSwitchSessionTests {
-    static let small = 200
-    static let large = 1_200
+    nonisolated static let small = 200
+    nonisolated static let large = 1_200
     static let hiddenPages = 50
 
     @MainActor final class Presenter: SurfacePresenter {
@@ -140,7 +140,7 @@ struct WorkspaceSwitchSessionTests {
         let saved = saver.currentRecords(), whole = WindowRecordSaver(manager: services.windows).currentRecords()
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        round.recordKept = saved == whole && (try encoder.encode(saved)) == (try encoder.encode(whole))
+        round.recordKept = try saved == whole && encoder.encode(saved) == encoder.encode(whole)
 
         // One change of what each observation reads, after 1 switch away and back and after 20.
         let p2 = try session.pane(ActionWakesSession.p2)

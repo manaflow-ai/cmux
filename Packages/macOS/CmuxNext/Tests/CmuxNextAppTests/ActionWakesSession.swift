@@ -146,7 +146,8 @@ final class ActionWakesSession {
                                              frames: frames, far: far)
             await session.settle()
             try #require(store.workspaces.count == others + 1, "fixture: \(store.workspaces.count) workspaces, not \(others + 1)")
-            try #require(session.content.panes.count == 3, "fixture: the window shows \(session.content.panes.count) of the acted workspace's 3 panes")
+            let shown = try session.content
+            try #require(shown.panes.count == 3, "fixture: the window shows \(shown.panes.count) of the acted workspace's 3 panes")
             return try await body(session)
         }
     }
@@ -237,7 +238,7 @@ final class ActionWakesSession {
 }
 
 /// The probe parts that fired, written inside the mutation that fired them.
-private final class ProbeFired: Sendable {
+private nonisolated final class ProbeFired: Sendable {
     private let names = Mutex<[String]>([])
 
     func add(_ name: String) { names.withLock { $0.append(name) } }
