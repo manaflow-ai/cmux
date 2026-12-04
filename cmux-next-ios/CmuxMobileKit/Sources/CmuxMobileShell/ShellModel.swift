@@ -116,6 +116,9 @@ final class ShellModel {
     var sizingService: (any TerminalSizingService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
+    /// Whether Screen Sharing would run for the account (signed in, or DEBUG mock mode); the
+    /// feature's gate decides whether it does (`refreshScreenSharing`).
+    @ObservationIgnored var screenSharingSignedIn = false
     /// DEBUG mock mode (Settings → Developer → Mock): sample content only.
     let mockMode: Bool
     /// The App Review demo account (server-flagged, any build): demo terminals
@@ -134,7 +137,11 @@ final class ShellModel {
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
+        didSet {
+            // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
+            if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
+            if cloudChats == nil { cloudMacID = nil }
+        }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
 
@@ -461,10 +468,11 @@ final class ShellModel {
         live?.onMacRemoved = { [weak self] macID in self?.macRemoved(macID) }
         #if DEBUG
         // Mock mode shows Screen Sharing's entries too (its hub can't be reached there).
-        attachScreenSharing(signedIn: live != nil || mockMode)
+        screenSharingSignedIn = live != nil || mockMode
         #else
-        attachScreenSharing(signedIn: live != nil)
+        screenSharingSignedIn = live != nil
         #endif
+        refreshScreenSharing()
         updateShownMacs()
         if let live {
             // Tab ids repeat across Macs: every call names the tab's Mac, and
@@ -875,6 +883,8 @@ final class ShellModel {
     /// Call Chief from anywhere: the live call to `chief` (nil: the default
     /// Chief), or Settings → Chief Calls when this account has no OpenAI API key yet.
     func callChief(_ chief: ChiefSession? = nil) {
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no call, no microphone prompt, no Settings page.
+        guard UnfinishedFeature.chiefCalls.isEnabled() else { return }
         guard !ChiefLiveCall.shared.start(chief: chief) else { return }
         openChiefCallSettings()
     }
@@ -1012,6 +1022,14 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 extension ShellModel {
+    /// Builds or ends the Screen Sharing service for the sign-in state and the feature's gate
+    /// (``UnfinishedFeature/screenSharing``, hidden for v1): with the gate off there is no service,
+    /// so no Settings row, + entry, sheet or tab draws and nothing reaches the device hub. Called on
+    /// every sign-in change and when the DEV switch flips (`ShellView`).
+    func refreshScreenSharing(enabled: Bool = UnfinishedFeature.screenSharing.isEnabled()) {
+        attachScreenSharing(signedIn: screenSharingSignedIn && enabled)
+    }
+
     /// Signed in: one Screen Sharing service for the account (it opens the
     /// device hub when its page first shows). Signed out: it ends and forgets the hub.
     func attachScreenSharing(signedIn: Bool) {
