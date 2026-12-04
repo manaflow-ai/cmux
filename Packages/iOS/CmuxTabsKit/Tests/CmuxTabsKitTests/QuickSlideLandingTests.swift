@@ -40,7 +40,7 @@ struct QuickSlideLandingTests {
     }
 
     @Test func theCardKeepsThePagesProportions() {
-        let size = QuickSlideGeometry.dockCardSize(screen: screen.size)
+        let size = QuickSlideLanding.cardSize(screen: screen.size)
         #expect(abs(size.height / size.width - screen.height / screen.width) < 0.01)
         // The page in it is scaled by the card's width only.
         #expect(abs(QuickSlideLanding.contentScale(width: size.width, page: screen.size) - size.width / 402) < 0.0001)

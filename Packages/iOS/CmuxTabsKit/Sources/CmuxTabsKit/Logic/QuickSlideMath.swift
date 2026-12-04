@@ -342,6 +342,13 @@ enum QuickSlideLanding {
         from + (to - from) * p
     }
 
+    /// The docked card's size on a screen `screen` big: the page's proportions at 46% of the screen's
+    /// width, at most 190 points, so the card is the page scaled down and grows into it by scaling alone.
+    static func cardSize(screen size: CGSize) -> CGSize {
+        let w = min(190, size.width * 0.46)
+        return CGSize(width: w, height: (w * size.height / max(1, size.width)).rounded())
+    }
+
     /// The page's scale in a card `width` wide: the page is laid out at its full width.
     static func contentScale(width: CGFloat, page: CGSize) -> CGFloat {
         page.width > 0 ? width / page.width : 1
@@ -432,17 +439,18 @@ struct QuickSlideLandTrace: Equatable {
         return worst
     }
 
-    /// `land snapshot frames 31 start 0.0 end 0.0 over 0.0 step 41.2 jump 1.4 mono 1`.
+    /// `land snapshot frames 31 start 0.0 end 0.0 over 0.0 step 41.2 jump 1.40 mono 1`.
     var summary: String {
-        String(format: "land %@ frames %ld start %.1f end %.1f over %.1f step %.1f jump %.2f mono %ld", variant, frames.count,
-               startError, endError, overshoot, maxStep, jumpRatio, (monotonic ? 1 : 0) as Int)
+        let f = { (v: CGFloat, digits: Int) in String(format: "%.\(digits)f", Double(v)) }
+        return "land \(variant) frames \(frames.count) start \(f(startError, 1)) end \(f(endError, 1)) over \(f(overshoot, 1))"
+            + " step \(f(maxStep, 1)) jump \(f(jumpRatio, 2)) mono \(monotonic ? 1 : 0)"
     }
 
     /// The frames, `t:x,y,w,h,r,o;` in milliseconds and points.
     var encoded: String {
         frames.map { f in
-            String(format: "%.0f:%.1f,%.1f,%.1f,%.1f,%.1f,%.2f", f.t * 1000, f.rect.minX, f.rect.minY, f.rect.width, f.rect.height,
-                   f.radius, f.opacity)
+            String(format: "%.0f:%.1f,%.1f,%.1f,%.1f,%.1f,%.2f", f.t * 1000, Double(f.rect.minX), Double(f.rect.minY),
+                   Double(f.rect.width), Double(f.rect.height), Double(f.radius), Double(f.opacity))
         }.joined(separator: ";")
     }
 }

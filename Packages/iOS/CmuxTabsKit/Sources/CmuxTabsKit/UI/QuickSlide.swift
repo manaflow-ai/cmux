@@ -365,10 +365,7 @@ struct QuickSlideGeometry: Equatable {
     /// of its height as fits above the screen's bottom.
     var dockCardSize: CGSize { Self.dockCardSize(screen: size) }
 
-    static func dockCardSize(screen size: CGSize) -> CGSize {
-        let w = min(190, size.width * 0.46)
-        return CGSize(width: w, height: (w * size.height / max(1, size.width)).rounded())
-    }
+    static func dockCardSize(screen size: CGSize) -> CGSize { QuickSlideLanding.cardSize(screen: size) }
 
     /// The dock row's top: just under the strip.
     var dockTop: CGFloat { strip.maxY + 10 }
