@@ -2228,11 +2228,12 @@ fn send_prompt(
         )
     };
     let before = if then_wait.is_empty() { "history" } else { "before" };
+    let history = history_before(&shell_quote(session));
     // The uploaded prompt's file words, when the prompt went to a file.
     let mut uploaded = None;
     let send = if quoted.len() <= INLINE_PROMPT_BYTES {
         format!(
-            "{clock}{GUEST_PRELUDE}echo @@{before}; \"$c\" acp history {sid} --json -n 1 2>&1; echo @@send; \
+            "{clock}{GUEST_PRELUDE}echo @@{before}; {history}echo @@send; \
              printf '%s' {quoted} | \"$c\" acp send --no-wait {sid} - 2>&1; x=$?; echo \"@@exit $x\"; \
              {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2261,7 +2262,7 @@ fn send_prompt(
         }
         uploaded = Some(file.clone());
         format!(
-            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; \"$c\" acp history {sid} --json -n 1 2>&1; \
+            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; {history}\
              echo @@send; \"$c\" acp send --no-wait {sid} - < \"$f\" 2>&1; x=$?; echo \"@@exit $x\"; \
              rm -f \"$f\"; {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2485,7 +2486,7 @@ fn wait_turn(
             if slice == 0 {
                 return wait_timeout(request, machine_id, session, Some(baseline), answer);
             }
-            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen));
+            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
             match exec(runner, machine_id, &poll) {
                 Ok(stdout) => sections(&stdout),
                 Err(error)
@@ -2621,13 +2622,13 @@ type Sections = std::collections::HashMap<String, String>;
 /// That first wait's output (`@@started`: a status line when it resolved) and exit (`@@startedexit`) tell
 /// [`waited_for_start`] whether the machine's CLI serves it; an older one refuses `--until running` at once and
 /// the caller falls back to pausing between reads. Each `acp wait` blocks on the daemon's events, never a poll.
-pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool) -> String {
+pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool, baseline: u64) -> String {
     if seen {
         turn_end_script(session, &slice.to_string())
     } else {
         format!(
             "e=$(( $(date +%s) + {slice} )); {}",
-            start_then_end_script(session, &slice.to_string())
+            start_then_end_script(session, &slice.to_string(), &baseline.to_string())
         )
     }
 }
@@ -2635,15 +2636,35 @@ pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool) -> String 
 /// The send's own wait ([`send_prompt`]): [`turn_wait_script`] for a turn not seen yet, ending at the send exec's
 /// `$e`, set by its first command, with `$s` the seconds left of it when the wait starts (at least one).
 fn sent_turn_wait_script(session: &str) -> String {
-    start_then_end_script(session, "\"$s\"")
+    start_then_end_script(session, "\"$s\"", "\"${b:-0}\"")
 }
 
-/// The wait for the sent turn to start in at most `first` seconds, then for its end before `$e`.
-fn start_then_end_script(session: &str, first: &str) -> String {
+/// The newest turn's `seq` in an `acp history --json -n 1` on stdin, empty when it has none (or the output is not
+/// one): the CLI's JSON prints the turn's own `seq` last of its keys that hold one.
+const SEQ_OF_HISTORY: &str = "grep -o '\"seq\": *[0-9]*' | tail -n 1 | grep -o '[0-9]*$'";
+
+/// The send exec's read (`sid`, quoted) of the turn before the send: printed as its `@@before`/`@@history` section, and its `seq`
+/// kept as `$b`, the baseline [`sent_turn_wait_script`]'s wait starts from.
+fn history_before(sid: &str) -> String {
+    format!(
+        "h=$(\"$c\" acp history {sid} --json -n 1 2>&1); printf '%s\\n' \"$h\"; \
+         b=$(printf '%s' \"$h\" | {SEQ_OF_HISTORY}); "
+    )
+}
+
+/// The wait for the sent turn to start in at most `first` seconds, then for its end before `$e`. A turn after
+/// `baseline` (a shell word) already in the session's history has started, and maybe ended: a short reply ends
+/// before the read runs, and `acp wait --until running` on a session back at `ready` blocks until its timeout, so
+/// every such read cost the whole slice (20 s) after the reply was there (Cloud start A/B, 2026-12-03: `cloud exec`
+/// 20.9-24.2 s after a 0.8 s turn, in 9 of 12 runs). Then the start wait is skipped, and the end wait answers at once.
+fn start_then_end_script(session: &str, first: &str, baseline: &str) -> String {
     let sid = shell_quote(session);
     format!(
-        "o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null); \
-         echo \"@@startedexit $?\"; echo @@started; printf '%s\\n' \"$o\" | head -c 512; \
+        "n=$(\"$c\" acp history {sid} --json -n 1 2>/dev/null | {SEQ_OF_HISTORY}); \
+         if [ -n \"$n\" ] && [ \"$n\" -gt {baseline} ]; then \
+         echo '@@startedexit 0'; echo @@started; echo \"turn $n\"; \
+         else o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null); \
+         echo \"@@startedexit $?\"; echo @@started; printf '%s\\n' \"$o\" | head -c 512; fi; \
          s=$(( e - $(date +%s) )); [ \"$s\" -ge 1 ] || s=1; {}",
         turn_end_script(session, "\"$s\"")
     )

@@ -82,6 +82,12 @@ fn a_send_that_waits_answers_its_turn_from_the_send_s_own_exec() {
 /// `cmux-tui`'s `acp send` moves, by `send_cost` seconds. Answers the stand-in's log of its calls and the stdout.
 #[cfg(unix)]
 fn run_send_exec(script: &str, send_cost: u64) -> (String, String) {
+    run_guest(script, send_cost, 4, 4)
+}
+
+/// [`run_send_exec`], with the stand-in's history naming turn `before` until its `acp send` ran, then `after` (ended).
+#[cfg(unix)]
+fn run_guest(script: &str, send_cost: u64, before: u64, after: u64) -> (String, String) {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().display().to_string();
@@ -94,8 +100,8 @@ fn run_send_exec(script: &str, send_cost: u64) -> (String, String) {
         "#!/bin/sh\n\
          echo \"$*\" >> '{root}/log'\n\
          case \"$2\" in\n\
-         send) cat >/dev/null; echo $(( $(cat '{root}/clock') + {send_cost} )) > '{root}/clock'; echo d-2 ;;\n\
-         history) echo '{{\"turns\":[{{\"seq\":4,\"status\":\"completed\",\"endedAt\":12}}]}}' ;;\n\
+         send) cat >/dev/null; echo $(( $(cat '{root}/clock') + {send_cost} )) > '{root}/clock'; touch '{root}/sent'; echo d-2 ;;\n\
+         history) n={before}; [ -f '{root}/sent' ] && n={after}; printf '{{\n  \"turns\": [\n    {{\n      \"endedAt\": 12,\n      \"seq\": %s,\n      \"status\": \"completed\"\n    }}\n  ]\n}}\n' \"$n\" ;;\n\
          wait) case \"$*\" in *--until*) echo 'sess-1 running' ;; esac ;;\n\
          last) echo '{{\"sessionId\":\"sess-1\",\"replies\":[\"5\"]}}' ;;\n\
          ls) echo '[]' ;;\n\
@@ -240,4 +246,38 @@ fn a_wait_for_the_start_is_known_by_what_it_printed_or_its_timeout() {
         "an older CLI's usage error"
     );
     assert!(!waited_for_start(&polled("@@wait 0\n")), "a read without the step");
+}
+
+/// A short reply ends before the wait's read runs: its turn is already in the history, after the baseline. The read
+/// must not then block on `acp wait --until running`, which waits for a turn that already came and went until its
+/// own timeout, the whole 20 s slice (Cloud start A/B, 2026-12-03: `cloud exec` 20.9-24.2 s after a 0.8 s turn, in 9
+/// of 12 runs). A turn not in the history yet still waits for its start.
+#[cfg(unix)]
+#[test]
+fn a_turn_already_in_the_history_skips_the_wait_for_its_start() {
+    // The send's own exec: the turn before the send is 3; once sent, history already shows 4.
+    let mut fake = Fake::new(vec![exec_out(&format!("{SENT}{STARTED}{ENDED}"))]);
+    let Outcome::Done(_) = send_to(&mut fake, &existing(true), "vm-1", "sess-1") else {
+        panic!("{:?}", fake.ran)
+    };
+    let sent = script(&fake.ran[0]).to_owned();
+    let (log, stdout) = run_guest(&sent, 1, 3, 4);
+    assert!(log.contains("acp send --no-wait sess-1 -"), "{log}");
+    assert!(!log.contains("--until running"), "the ended turn is not waited for again: {log}");
+    assert!(stdout.contains("@@startedexit 0\n@@started\nturn 4"), "{stdout}");
+    assert!(stdout.contains("@@wait 0") && stdout.contains("@@lastexit 0"), "{stdout}");
+    // Not sent yet when the read ran (still 3 after the send): the start is waited for, as before.
+    let (log, _) = run_guest(&sent, 1, 3, 3);
+    assert!(log.contains("--until running"), "{log}");
+
+    // The later reads ([`wait_turn`]): after baseline 3, a history at 4 skips the start wait; at 3 it waits.
+    let read = format!("{GUEST_PRELUDE}{}", turn_wait_script("sess-1", 20, false, 3));
+    let (log, stdout) = run_guest(&read, 0, 4, 4);
+    assert!(!log.contains("--until running"), "{log}");
+    assert!(stdout.contains("@@wait 0") && stdout.contains("@@last"), "{stdout}");
+    let (log, _) = run_guest(&read, 0, 3, 3);
+    assert!(log.contains("acp wait sess-1 --timeout 20 --until running"), "{log}");
+    // A history it cannot read (an older CLI's error) waits for the start, as before.
+    let (log, _) = run_guest(&format!("{GUEST_PRELUDE}{}", turn_wait_script("sess-1", 20, false, 0)), 0, 0, 0);
+    assert!(log.contains("--until running"), "a turn seq 0 is not after baseline 0: {log}");
 }
