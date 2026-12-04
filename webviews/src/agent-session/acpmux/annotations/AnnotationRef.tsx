@@ -2,19 +2,22 @@
 // person sent (annotationModel.ts). Hovering it shows the selected text and the comment; a click goes
 // to the text when the transcript still draws it, else opens the card.
 import { useEffect, useRef, useState } from "react";
+import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
-import { sentAnnotation } from "./annotationModel";
-import { AnnotationList, revealAnnotation } from "./AnnotationChip";
+import { sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
+import { AnnotationList } from "./AnnotationChip";
+import { revealAnnotation } from "./annotationActions";
 import "./annotations.css";
 
 const CLOSE_DELAY_MS = 100;
 
 export function AnnotationRef({ index, id }: { index: number; id?: string }) {
   const t = useT();
-  const anchor = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useSentAnnotationsVersion();
   const annotation = sentAnnotation(index, id);
   const label = t("annotation.label", { number: index });
   const show = () => {
@@ -27,9 +30,9 @@ export function AnnotationRef({ index, id }: { index: number; id?: string }) {
   };
   return (
     <>
-      <button
-        ref={anchor}
-        type="button"
+      <Button
+        bare
+        ref={setAnchor}
         className="cv-annotation-ref"
         aria-label={annotation ? t("annotation.refLabel", { number: index, text: annotation.text }) : label}
         onPointerEnter={annotation ? show : undefined}
@@ -40,10 +43,10 @@ export function AnnotationRef({ index, id }: { index: number; id?: string }) {
         }}
       >
         {label}
-      </button>
-      {open && annotation && anchor.current ? (
+      </Button>
+      {open && annotation && anchor ? (
         <AnnotationList
-          anchor={anchor.current}
+          anchor={anchor}
           annotations={[annotation]}
           start={index}
           below

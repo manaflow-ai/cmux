@@ -20,6 +20,7 @@ import {
   rememberSentAnnotations,
   withoutAnnotationsBlock,
   withoutAnnotationsRow,
+  withRequest,
 } from "../annotations/annotationModel";
 import { AnnotationChip } from "../annotations/AnnotationChip";
 import {
@@ -217,7 +218,11 @@ export function UserBubble({
         onSend={async (value) => {
           if (!edit || through === undefined) return;
           // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
-          const sent = withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills));
+          // A prompt that went with response annotations goes again with them (annotationModel.ts).
+          const sent = withRequest(
+            given.text ?? givenText,
+            withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills)),
+          );
           if (await edit.send(row.id, through, sent)) setEditing(false);
         }}
       />

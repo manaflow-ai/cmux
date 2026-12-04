@@ -1,24 +1,30 @@
 // l10n-allow-file: test fixtures.
 // Response annotations (annotationModel.ts): the draft per chat, the block the send puts before the
 // person's words, and the bubble's read of it.
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
   DIRECTIVE_RE,
   addAnnotation,
   annotationDraft,
   annotationsBlock,
   clearAnnotations,
+  flushAnnotationDrafts,
   openAnnotationEditor,
   parseAnnotatedPrompt,
   removeAnnotation,
+  resetAnnotationStore,
   sentAnnotation,
   rememberSentAnnotations,
   setAnnotationComment,
   withAnnotations,
   withoutAnnotationsBlock,
   withoutAnnotationsRow,
+  withRequest,
   type ResponseAnnotation,
 } from "./annotationModel";
+import { toolMentionsIn } from "../toolMentions";
+
+afterAll(resetAnnotationStore);
 
 const source = { messageId: "row-1", startOffset: 4, endOffset: 12 };
 
@@ -97,12 +103,69 @@ test("a sent row loses the block from its text and text parts", () => {
 test("a reply's marker finds its annotation by id, else by its place in the latest list", () => {
   rememberSentAnnotations(sent);
   expect(sentAnnotation(9, "a2")?.text).toBe("other");
+  expect(sentAnnotation(1, "unknown")).toBeUndefined();
   expect(sentAnnotation(1)?.id).toBe("a1");
   expect(sentAnnotation(3)).toBeUndefined();
   const found = [...'see :cmux-annotation{index="2" id="a2"} and :cmux-annotation{index="1"}'.matchAll(DIRECTIVE_RE)];
-  expect(found.map((match) => [match[1], match[2]])).toEqual([
+  expect(found.map((match): (string | undefined)[] => [match[1], match[2]])).toEqual([
     ["2", "a2"],
     ["1", undefined],
   ]);
   expect([...':cmux-annotation{index="0"}'.matchAll(DIRECTIVE_RE)]).toEqual([]);
+});
+
+test("a paste's range moves back by the block, and one inside the block goes", () => {
+  const text = withAnnotations("say: PASTED here", sent);
+  const at = text.indexOf("PASTED");
+  const row = withoutAnnotationsRow({
+    text,
+    pasted: [
+      { start: at, end: at + 6 },
+      { start: 2, end: 8 },
+    ],
+  });
+  expect(row.text).toBe("say: PASTED here");
+  expect(row.pasted).toEqual([{ start: 5, end: 11 }]);
+  expect(parseAnnotatedPrompt(text)?.requestStart).toBe(text.length - "say: PASTED here".length);
+});
+
+test("an edited prompt keeps its block: words replaced, never wrapped twice", () => {
+  const text = withAnnotations("old words", sent);
+  const edited = withRequest(text, "new words");
+  expect(parseAnnotatedPrompt(edited)?.annotations).toEqual(sent);
+  expect(parseAnnotatedPrompt(edited)?.request).toBe("new words");
+  expect(withRequest("plain", "other")).toBe("other");
+});
+
+test("quoted reply text names no tool: only the person's words route the send", () => {
+  const quoted: ResponseAnnotation[] = [{ id: "q", text: "then run @computer-use", source }];
+  expect(toolMentionsIn(withAnnotations("thanks", quoted))).toEqual([]);
+  expect(toolMentionsIn(withAnnotations("use @browser-use", quoted))).toEqual(["browser-use"]);
+});
+
+test("a save writes only this pane's chats: another pane's stored draft stays", () => {
+  // The test runner has no localStorage: a map stands in for this test.
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const items = new Map<string, string>();
+  const store = {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => void items.set(name, value),
+    removeItem: (name: string) => void items.delete(name),
+  } as Storage;
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
+  const key = "cmux.acpmux.responseAnnotationDrafts.v1";
+  annotationDraft("chat-f");
+  const theirs = { id: "theirs", text: "their text", source };
+  store.setItem(key, JSON.stringify({ "chat-other": [theirs] }));
+  const id = addAnnotation("chat-f", "mine", source);
+  flushAnnotationDrafts();
+  const record = JSON.parse(store.getItem(key) ?? "{}") as Record<string, ResponseAnnotation[]>;
+  expect(record["chat-other"]).toEqual([theirs]);
+  expect(record["chat-f"]?.map((item) => item.id)).toEqual([id]);
+  clearAnnotations("chat-f");
+  flushAnnotationDrafts();
+  expect(Object.keys(JSON.parse(store.getItem(key) ?? "{}"))).toEqual(["chat-other"]);
+  store.removeItem(key);
+  if (had) Object.defineProperty(globalThis, "localStorage", had);
+  else delete (globalThis as { localStorage?: Storage }).localStorage;
 });

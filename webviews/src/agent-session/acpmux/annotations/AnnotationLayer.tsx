@@ -4,9 +4,12 @@
 // while the draft holds annotations, when the transcript scrolls or a row changes size.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "../../../ui/Button";
+import { Surface } from "../../../ui/surface/Surface";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { ArrowUpIcon } from "../icons/arrowUpIcon";
+import { focusRoute } from "../../../ui/focusRoute";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import {
   addAnnotation,
@@ -70,7 +73,9 @@ function placeMarkers(doc: Document, annotations: readonly ResponseAnnotation[])
 /** Calls `measure` (once a frame at most) when the transcript scrolls, resizes or mounts rows. */
 function useTranscriptChanges(doc: Document, active: boolean, measure: () => void) {
   const latest = useRef(measure);
-  latest.current = measure;
+  useLayoutEffect(() => {
+    latest.current = measure;
+  });
   useEffect(() => {
     if (!active) return;
     const view = doc.defaultView as (Window & typeof globalThis) | null;
@@ -87,9 +92,18 @@ function useTranscriptChanges(doc: Document, active: boolean, measure: () => voi
     view.addEventListener("resize", schedule);
     const root = transcriptRoot(doc, doc.querySelector(".acpmux-row")) ?? doc.querySelector(".acpmux-scroll");
     const sizes = view.ResizeObserver ? new view.ResizeObserver(schedule) : undefined;
-    const watched = new WeakSet<Element>();
-    const watchRows = () => {
+    const watched = new Set<Element>();
+    const watchRows = (records?: MutationRecord[]) => {
       if (!root || !sizes) return;
+      // A row the list let go of is no longer watched (nor held).
+      for (const record of records ?? [])
+        for (const node of Array.from(record.removedNodes)) {
+          if (!(node instanceof view.Element)) continue;
+          for (const element of [node, ...Array.from(node.querySelectorAll("[data-row-id]"))]) {
+            if (!watched.delete(element)) continue;
+            sizes.unobserve(element);
+          }
+        }
       for (const element of [root, ...Array.from(root.querySelectorAll("[data-row-id]"))]) {
         if (watched.has(element)) continue;
         watched.add(element);
@@ -179,24 +193,26 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
   const [candidate, dismissToolbar] = useSelectionCandidate(doc, Boolean(sessionId));
   const [placed, setPlaced] = useState<Placed[]>([]);
   const [hovered, setHovered] = useState<string>();
-  const lastPlace = useRef<Placed>(undefined);
+  const [lastPlace, setLastPlace] = useState<Placed>();
   const annotations = draft.annotations;
   useTranscriptChanges(doc, annotations.length > 0, () => setPlaced(placeMarkers(doc, annotations)));
   useLayoutEffect(() => {
     if (!annotations.length) setPlaced([]);
     else setPlaced(placeMarkers(doc, annotations));
   }, [doc, annotations]);
-
-  if (!sessionId) return null;
-  const view = doc.defaultView;
-  const width = view?.innerWidth ?? 0;
   const editing = draft.editing;
   // The editor stays mounted (its words kept) while its text scrolls out of the transcript's view:
   // hidden at its last place until the text shows again.
   const shownPlace = editing ? placed.find((marker) => marker.id === editing.id) : undefined;
-  if (shownPlace) lastPlace.current = shownPlace;
-  else if (lastPlace.current?.id !== editing?.id) lastPlace.current = undefined;
-  const editingPlaced = shownPlace ?? lastPlace.current;
+  useLayoutEffect(() => {
+    if (shownPlace) setLastPlace(shownPlace);
+  }, [shownPlace]);
+
+  if (!sessionId) return null;
+  const view = doc.defaultView;
+  const width = view?.innerWidth ?? 0;
+  const keptPlace = lastPlace !== undefined && editing !== undefined && lastPlace.id === editing.id;
+  const editingPlaced = shownPlace ?? (keptPlace ? lastPlace : undefined);
   const editingAnnotation = editing ? annotations.find((item) => item.id === editing.id) : undefined;
 
   const add = () => {
@@ -219,11 +235,11 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
         return (
           <div className="cv-annotation-toolbar-anchor" style={style}>
             {/* The press keeps the selection: the toolbar reads it on click. */}
-            <div className="cv-annotation-toolbar" role="toolbar" onMouseDown={(event) => event.preventDefault()}>
-              <button type="button" className="cv-annotation-toolbar__button" onClick={add}>
+            <Surface role="popover" className="cv-annotation-toolbar" onMouseDown={(event) => event.preventDefault()}>
+              <Button bare className="cv-annotation-toolbar__button" onClick={add}>
                 {t("annotation.addToChat")}
-              </button>
-            </div>
+              </Button>
+            </Surface>
           </div>
         );
       })()
@@ -236,9 +252,9 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
           const annotation = annotations.find((item) => item.id === marker.id);
           const selected = editing?.id === marker.id || hovered === marker.id;
           return (
-            <button
+            <Button
+              bare
               key={marker.id}
-              type="button"
               className="cv-annotation-marker"
               data-selected={selected ? "" : undefined}
               aria-label={t("annotation.markerLabel", { number: marker.number })}
@@ -252,7 +268,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
               }}
             >
               <span className="cv-annotation-marker__bubble">{marker.number}</span>
-            </button>
+            </Button>
           );
         })}
         {hovered && hovered !== editing?.id
@@ -263,7 +279,8 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
               const above = marker.y - 27 - 32;
               const maxWidth = Math.min(EDITOR_WIDTH, width - 32);
               return (
-                <div
+                <Surface
+                  role="tooltip"
                   className="cv-annotation-preview"
                   style={{
                     left: Math.min(width - 16 - maxWidth / 2, Math.max(16 + maxWidth / 2, marker.x)),
@@ -272,7 +289,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
                   }}
                 >
                   {comment}
-                </div>
+                </Surface>
               );
             })()
           : null}
@@ -318,8 +335,8 @@ function AnnotationEditor({
   const [multiline, setMultiline] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  // The words as typed, for handlers bound before the next draw.
   const valueRef = useRef(value);
-  valueRef.current = value;
   useHighlight(hidden ? undefined : marker.range);
 
   const height = (multiline ? EDITOR_EXPANDED : EDITOR_COLLAPSED) + (mode === "edit" ? EDITOR_FOOTER : 0);
@@ -345,8 +362,9 @@ function AnnotationEditor({
 
   const close = () => {
     openAnnotationEditor(sessionId, undefined);
-    annotationComposer(sessionId)?.focus();
+    annotationComposer(sessionId)?.focusPrompt();
   };
+  const focusField = () => focusRoute(field.current, "person", "annotation editor: open or refocused by the person");
   const save = () => {
     setAnnotationComment(sessionId, annotation.id, valueRef.current);
     close();
@@ -356,12 +374,13 @@ function AnnotationEditor({
     const comment = valueRef.current.trim();
     const { annotation: _, ...rest } = annotation;
     const one = comment ? { ...rest, annotation: comment } : rest;
-    if (annotationComposer(sessionId)?.send([one])) removeAnnotation(sessionId, annotation.id);
+    // Dropped from the draft once the chat takes it; a refusal keeps it.
+    annotationComposer(sessionId)?.send([one], () => removeAnnotation(sessionId, annotation.id));
     close();
   };
   const discard = () => {
     removeAnnotation(sessionId, annotation.id);
-    annotationComposer(sessionId)?.focus();
+    annotationComposer(sessionId)?.focusPrompt();
   };
   const shake = () => {
     const node = frame.current;
@@ -369,11 +388,11 @@ function AnnotationEditor({
     node.removeAttribute("data-shake");
     void node.offsetWidth;
     node.setAttribute("data-shake", "");
-    field.current?.focus();
+    focusField();
   };
 
   useLayoutEffect(() => {
-    field.current?.focus();
+    focusField();
     const end = field.current?.value.length ?? 0;
     field.current?.setSelectionRange(end, end);
   }, [draft.focusTick]);
@@ -393,7 +412,7 @@ function AnnotationEditor({
   // drops a new annotation by where it lands, and closes an opened one.
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (doc.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       event.preventDefault();
       if (mode === "create") discard();
@@ -401,13 +420,25 @@ function AnnotationEditor({
     };
     const pointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target || frame.current?.contains(target) || target.closest(".cv-annotation-marker")) return;
-      if (mode === "edit") return close();
+      if (!target || frame.current?.contains(target)) return;
+      // Another marker opens its own editor: an opened one just hands over, a new one with a comment
+      // typed holds (its comment lives only here).
+      const onMarker = target.closest(".cv-annotation-marker");
+      if (mode === "edit") return onMarker ? undefined : close();
       if (valueRef.current.trim()) {
+        // The press does nothing else: no click follows it (Send would take the annotation without
+        // its unsaved comment).
         event.preventDefault();
+        const swallow = (click: MouseEvent) => {
+          click.preventDefault();
+          click.stopPropagation();
+        };
+        doc.addEventListener("click", swallow, { capture: true, once: true });
+        doc.defaultView?.setTimeout(() => doc.removeEventListener("click", swallow, true), 600);
         shake();
         return;
       }
+      if (onMarker) return;
       const keeps = target.closest(".acpmux-composer-box, .acpmux-dock, .ui-popup, .acpmux-row.acpmux-assistant");
       if (keeps) openAnnotationEditor(sessionId, undefined);
       else removeAnnotation(sessionId, annotation.id);
@@ -423,7 +454,8 @@ function AnnotationEditor({
   const modifier = isMac ? "⌘" : "Ctrl+";
   const sending = commandHeld;
   return (
-    <div
+    <Surface
+      role="card"
       ref={frame}
       className="cv-annotation-editor"
       data-mode={mode}
@@ -444,7 +476,10 @@ function AnnotationEditor({
           rows={1}
           aria-label={t("annotation.noteLabel")}
           placeholder={t("annotation.placeholder")}
-          onChange={(event) => setValue(event.target.value)}
+          onChange={(event) => {
+            valueRef.current = event.target.value;
+            setValue(event.target.value);
+          }}
           onBlur={() => setCommandHeld(false)}
           onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
           onKeyDown={(event) => {
@@ -458,8 +493,8 @@ function AnnotationEditor({
           }}
         />
         {mode === "create" ? (
-          <button
-            type="button"
+          <Button
+            bare
             className="cv-annotation-editor__submit"
             aria-label={sending ? t("annotation.send") : t("annotation.comment")}
             title={`${t("annotation.add")} ⏎  ·  ${t("annotation.send")} ${modifier}⏎`}
@@ -467,13 +502,13 @@ function AnnotationEditor({
             onClick={() => (sending ? sendNow() : save())}
           >
             {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
-          </button>
+          </Button>
         ) : null}
       </div>
       {mode === "edit" ? (
         <div className="cv-annotation-editor__footer">
-          <button
-            type="button"
+          <Button
+            bare
             className="cv-annotation-editor__delete"
             aria-label={t("annotation.delete")}
             title={t("annotation.delete")}
@@ -481,26 +516,26 @@ function AnnotationEditor({
             onClick={discard}
           >
             <Icon name="action.delete" size={16} />
-          </button>
+          </Button>
           <span className="cv-annotation-editor__spacer" />
-          <button
-            type="button"
+          <Button
+            bare
             className="cv-annotation-editor__cancel"
             onMouseDown={(event) => event.preventDefault()}
             onClick={close}
           >
             {t("annotation.cancel")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            bare
             className="cv-annotation-editor__save"
             onMouseDown={(event) => event.preventDefault()}
             onClick={save}
           >
             {t("annotation.save")}
-          </button>
+          </Button>
         </div>
       ) : null}
-    </div>
+    </Surface>
   );
 }

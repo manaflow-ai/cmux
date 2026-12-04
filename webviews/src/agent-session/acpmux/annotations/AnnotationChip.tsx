@@ -5,39 +5,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { openAnnotationEditor, removeAnnotation, clearAnnotations, type ResponseAnnotation } from "./annotationModel";
-import { sourceRange } from "./textAnchor";
+import { Button } from "../../../ui/Button";
+import { Surface } from "../../../ui/surface/Surface";
+import { removeAnnotation, clearAnnotations, type ResponseAnnotation } from "./annotationModel";
+import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "./annotations.css";
 
 const POPOVER_WIDTH = 384;
 const CLOSE_DELAY_MS = 100;
 const SIDE_OFFSET = 6;
 const EDGE = 8;
-
-/** Scrolls an annotation's text to the middle of the transcript; false while its row is not drawn. */
-export function revealAnnotation(annotation: ResponseAnnotation, doc: Document = document): boolean {
-  const range = sourceRange(doc, annotation.source);
-  const element = range?.startContainer.parentElement;
-  if (!range || !element) return false;
-  element.scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
-  return true;
-}
-
-/** Opens an annotation's editor at its text. */
-function editAnnotation(sessionId: string, annotation: ResponseAnnotation) {
-  revealAnnotation(annotation);
-  openAnnotationEditor(sessionId, { id: annotation.id, mode: "edit" });
-}
-
-/** Marks a sent annotation's text for a moment after a click goes to it. */
-function flashAnnotation(annotation: ResponseAnnotation) {
-  const registry = (globalThis.CSS as unknown as { highlights?: Map<string, unknown> } | undefined)?.highlights;
-  const Highlight = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-  const range = sourceRange(document, annotation.source);
-  if (!registry || !Highlight || !range) return;
-  registry.set("cmux-response-annotation-flash", new Highlight(range));
-  setTimeout(() => registry.delete("cmux-response-annotation-flash"), 1200);
-}
 
 export function AnnotationChip({
   annotations,
@@ -50,7 +27,7 @@ export function AnnotationChip({
   readOnly?: boolean;
 }) {
   const t = useT();
-  const chip = useRef<HTMLDivElement>(null);
+  const [chip, setChip] = useState<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const editable = !readOnly && sessionId !== undefined;
@@ -80,25 +57,24 @@ export function AnnotationChip({
   return (
     <>
       <div
-        ref={chip}
+        ref={setChip}
         className="cv-annotation-chip"
         data-read-only={readOnly ? "" : undefined}
         onPointerEnter={show}
         onPointerLeave={hideSoon}
       >
-        <button
-          type="button"
+        <Button
+          bare
           className="cv-annotation-chip__main"
-          aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => (count === 1 ? go(annotations[0]!) : setOpen((current) => !current))}
         >
           <Icon name="agent.chat" size={14} className="cv-annotation-chip__icon" />
           <span className="cv-annotation-chip__label">{label}</span>
-        </button>
+        </Button>
         {editable ? (
-          <button
-            type="button"
+          <Button
+            bare
             className="cv-annotation-chip__remove"
             aria-label={t("annotation.removeAll")}
             title={t("annotation.removeAll")}
@@ -108,12 +84,12 @@ export function AnnotationChip({
             }}
           >
             <Icon name="action.close" size={12} />
-          </button>
+          </Button>
         ) : null}
       </div>
-      {open && chip.current ? (
+      {open && chip ? (
         <AnnotationList
-          anchor={chip.current}
+          anchor={chip}
           annotations={annotations}
           editable={editable}
           onEnter={show}
@@ -177,14 +153,20 @@ export function AnnotationList({
   }, [anchor, view, annotations, below]);
 
   return createPortal(
-    <div className="cv-annotation-list" role="dialog" style={style} onPointerEnter={onEnter} onPointerLeave={onLeave}>
+    <Surface
+      role="hoverCard"
+      className="cv-annotation-list"
+      style={style}
+      onPointerEnter={onEnter}
+      onPointerLeave={onLeave}
+    >
       <ol className="cv-annotation-list__items">
         {annotations.map((annotation, index) => {
           const number = index + start;
           return (
             <li key={annotation.id} className="cv-annotation-list__row">
-              <button
-                type="button"
+              <Button
+                bare
                 className="cv-annotation-list__go"
                 aria-label={t("annotation.markerLabel", { number })}
                 onClick={() => {
@@ -208,31 +190,31 @@ export function AnnotationList({
               </span>
               {editable ? (
                 <span className="cv-annotation-list__actions">
-                  <button
-                    type="button"
+                  <Button
+                    bare
                     className="cv-annotation-list__action"
                     aria-label={t("annotation.editNumber", { number })}
                     title={t("annotation.editNumber", { number })}
                     onClick={() => onEdit(annotation)}
                   >
                     <Icon name="action.edit" size={16} />
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    bare
                     className="cv-annotation-list__action"
                     aria-label={t("annotation.deleteNumber", { number })}
                     title={t("annotation.deleteNumber", { number })}
                     onClick={() => onDelete(annotation)}
                   >
                     <Icon name="action.delete" size={16} />
-                  </button>
+                  </Button>
                 </span>
               ) : null}
             </li>
           );
         })}
       </ol>
-    </div>,
+    </Surface>,
     doc.body,
   );
 }

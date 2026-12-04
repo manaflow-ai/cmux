@@ -1,49 +1,56 @@
 /* Response annotations (annotationModel.ts): the selection toolbar, the numbered markers, the comment
    editor, the composer's chip and its list, and a reply's "Annotation N". Sizes follow Text Size
-   (--ui-px). The toolbar and the editor are solid raised surfaces with no blur; the list and the
-   comment preview are hover cards, so they are glass. */
+   (--ui-px). Each floating part is a <Surface> (ui/surface): the toolbar a popover, the comment preview a
+   tooltip, the list a hover card, the editor a card. Their fill, ring, corner and elevation are the
+   role's; this sheet sets only their geometry. */
 .cv-annotation-layer {
-  --cv-annotation-surface: var(--cmux-elevated-background, var(--cmux-surface-solid, Canvas));
   --cv-annotation-edge: var(--acpmux-composer-edge, color-mix(in srgb, var(--agent-text) 14%, transparent));
   --cv-annotation-hover: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 8%, transparent));
-  --cv-annotation-blue: #0285ff;
+  --cv-annotation-blue: #0285ff; /* colour-allow: the annotation marker's fixed info blue (Codex's), the same in light and dark */
   --cv-annotation-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  /* The reference's own measures, named once (as --cmux-menu-* names a menu's): the marker's 25 px
+     teardrop, the editor's 22 px corner, and the field's 10 px inset that centres one 24 px line in
+     the 44 px editor. */
+  --cv-annotation-marker: 25px;
+  --cv-annotation-editor-radius: 22px;
+  --cv-annotation-field-inset: 10px;
   color: var(--agent-text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI", sans-serif;
 }
 
+:root {
+  --cv-annotation-highlight: #128dff66; /* colour-allow: the annotated words' fixed info-blue wash, the same in light and dark */
+}
 ::highlight(cmux-response-annotation),
 ::highlight(cmux-response-annotation-flash) {
-  background-color: #128dff66;
+  background-color: var(--cv-annotation-highlight);
 }
 
 /* ---- Selection toolbar ---- */
 .cv-annotation-toolbar-anchor {
   position: fixed;
-  z-index: 50;
+  z-index: var(--layer-dropdown);
   width: max-content;
   pointer-events: none;
 }
-.cv-annotation-toolbar {
-  display: flex;
+/* The layer's scope outranks the surface's own padding: the button fills the toolbar. */
+.cv-annotation-layer .cv-annotation-toolbar {
+  flex-direction: row;
   width: fit-content;
   max-width: 100%;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--cv-annotation-edge) 70%, transparent);
-  border-radius: calc(10 * var(--ui-px, 1px));
-  background: var(--cv-annotation-surface);
-  box-shadow: 0 4px 8px -2px #0000001a;
+  padding: 0;
   pointer-events: auto;
 }
 .cv-annotation-toolbar__button {
   height: calc(28 * var(--ui-px, 1px));
-  padding: 0 calc(6 * var(--ui-px, 1px));
+  padding: 0 calc(8 * var(--ui-px, 1px));
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--agent-text);
   font: inherit;
-  font-size: calc(13 * var(--ui-px, 1px));
+  font-size: var(--text-body);
   line-height: calc(18 * var(--ui-px, 1px));
   white-space: nowrap;
   cursor: default;
@@ -65,14 +72,14 @@
 .cv-annotation-markers {
   position: fixed;
   inset: 0 auto auto 0;
-  z-index: 20;
+  z-index: var(--layer-overlay);
   pointer-events: none;
 }
 .cv-annotation-marker {
   position: absolute;
-  z-index: 10;
-  width: 25px;
-  height: 25px;
+  z-index: var(--layer-raised);
+  width: var(--cv-annotation-marker);
+  height: var(--cv-annotation-marker);
   padding: 0;
   border: 0;
   background: transparent;
@@ -83,7 +90,7 @@
 .cv-annotation-marker:focus-visible {
   outline: 2px solid var(--agent-accent);
   outline-offset: 1px;
-  border-radius: 50% 50% 50% 3px;
+  border-radius: 50% 50% 50% 4px;
 }
 .cv-annotation-marker__bubble {
   display: flex;
@@ -91,33 +98,26 @@
   height: 100%;
   align-items: center;
   justify-content: center;
-  border-radius: 50% 50% 50% 3px;
+  border-radius: 50% 50% 50% 4px;
   background: var(--cv-annotation-blue);
-  box-shadow: 0 0 0 1px white;
+  outline: 1px solid white;
   color: white;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
   line-height: 1;
   transform-origin: bottom left;
-  transition: transform 150ms var(--cv-annotation-ease);
+  transition: transform var(--cmux-motion-micro) var(--cv-annotation-ease);
 }
 .cv-annotation-marker:hover .cv-annotation-marker__bubble,
 .cv-annotation-marker[data-selected] .cv-annotation-marker__bubble {
   transform: scale(1.08);
 }
-.cv-annotation-preview {
+.cv-annotation-layer .cv-annotation-preview {
   position: absolute;
+  display: block;
   height: 32px;
-  padding: 4px 8px;
   overflow: hidden;
-  border: 1px solid var(--cv-annotation-edge);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--cv-annotation-surface) 86%, transparent);
-  backdrop-filter: blur(8px);
-  box-shadow:
-    0 10px 15px -3px #0000001a,
-    0 4px 6px -4px #0000001a;
-  font-size: 14px;
+  font-size: var(--text-content);
   line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -126,23 +126,19 @@
 }
 
 /* ---- Comment editor ---- */
-.cv-annotation-editor {
+/* A 44 px pill: the card's fill and ring, its corner round to the pill's half height. */
+.cv-annotation-layer .cv-annotation-editor {
   position: fixed;
-  z-index: 40;
+  z-index: var(--layer-modal);
   isolation: isolate;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
-  border-radius: 22px;
-  /* A step lighter than the page, its rim barely there (Codex's multiply outline). */
-  background: color-mix(in srgb, var(--agent-text) 9%, var(--cmux-surface-solid, Canvas));
-  box-shadow:
-    0 2px 4px -1px #00000014,
-    inset 0 0 0 1px color-mix(in srgb, var(--agent-text) 5%, transparent);
+  gap: 0;
+  padding: 0;
+  border-radius: var(--cv-annotation-editor-radius);
   transform-origin: 0 0;
-  transition: height 150ms var(--cv-annotation-ease);
-  animation: cv-annotation-editor-enter 150ms ease-out both;
-  --cv-annotation-font-size: calc(13 * var(--ui-px, 1px));
+  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
+  animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
+  --cv-annotation-font-size: var(--text-body);
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
 }
 @keyframes cv-annotation-editor-enter {
@@ -155,13 +151,13 @@
     transform: none;
   }
 }
-.cv-annotation-editor[data-entered] {
+.cv-annotation-layer .cv-annotation-editor[data-entered] {
   animation: none;
 }
 /* A press outside while the new comment holds words: a short sideways shake, no fade. */
-.cv-annotation-editor[data-shake] {
+.cv-annotation-layer .cv-annotation-editor[data-shake] {
   transform-origin: 50% 50%;
-  animation: cv-annotation-shake 360ms ease-out;
+  animation: cv-annotation-shake calc(var(--cmux-motion-standard) * 2) var(--cmux-ease-out); /* motion-allow: the reference's wobble is four swings, two standard beats */
 }
 /* Codex's wobble: side to side with a slight tilt, settling, no fade. */
 @keyframes cv-annotation-shake {
@@ -187,12 +183,12 @@
 .cv-annotation-editor__body {
   position: relative;
   flex-shrink: 0;
-  transition: height 150ms var(--cv-annotation-ease);
+  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
 }
 .cv-annotation-editor__field {
   position: absolute;
-  /* One 24 px line centred in the 44 px pill: 10 above, 10 below. */
-  inset: 10px calc(28px + 16px) 10px 16px;
+  /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send. */
+  inset: var(--cv-annotation-field-inset) calc(32px + 12px) var(--cv-annotation-field-inset) 16px;
   width: auto;
   min-height: var(--cv-annotation-line);
   margin: 0;
@@ -231,8 +227,8 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: light-dark(#000, #fff);
-  color: light-dark(#fff, #000);
+  background: var(--agent-text);
+  color: var(--cmux-surface-solid, Canvas);
   cursor: default;
 }
 .cv-annotation-editor__submit .acpmux-icon {
@@ -242,17 +238,16 @@
 }
 .cv-annotation-editor__submit:hover,
 .cv-annotation-editor__save:hover {
-  background: light-dark(#000c, #fffc);
+  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
 }
-/* Codex's tray: 28 px buttons with their top 43.5 px down the 88 px editor, 16.5 px under them. */
+/* The reference's tray: 28 px buttons 44 px down the 88 px editor, 16 px under them. */
 .cv-annotation-editor__footer {
   display: flex;
-  height: 52px;
+  flex: 1;
   margin-top: -8px;
-  flex-shrink: 0;
   align-items: flex-start;
-  gap: 6px;
-  padding: 7.5px 12px 16.5px 8px;
+  gap: 8px;
+  padding: 8px 12px 0 8px;
   box-sizing: border-box;
 }
 .cv-annotation-editor__spacer {
@@ -277,7 +272,7 @@
 .cv-annotation-editor__cancel,
 .cv-annotation-editor__save {
   height: 28px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-radius: 999px;
   font: inherit;
   font-size: var(--cv-annotation-font-size);
@@ -293,8 +288,8 @@
 }
 .cv-annotation-editor__save {
   border: 1px solid transparent;
-  background: light-dark(#000, #fff);
-  color: light-dark(#fff, #000);
+  background: var(--agent-text);
+  color: var(--cmux-surface-solid, Canvas);
 }
 
 /* ---- Chip (composer strip and sent message) ---- */
@@ -311,7 +306,7 @@
   border-radius: calc(12 * var(--ui-px, 1px));
   background: var(--cv-annotation-surface);
   color: var(--agent-text);
-  transition: background-color 150ms;
+  transition: background-color var(--cmux-motion-quick);
 }
 .cv-annotation-chip:hover {
   background: color-mix(in srgb, var(--cv-annotation-surface) 100%, var(--agent-text) 6%);
@@ -321,15 +316,16 @@
   min-width: 0;
   align-items: center;
   gap: calc(4 * var(--ui-px, 1px));
-  padding: calc(6 * var(--ui-px, 1px)) calc(24 * var(--ui-px, 1px)) calc(6 * var(--ui-px, 1px))
+  /* 4 + 22 + 4 and its 1 px border: the 32 px chip. */
+  padding: calc(4 * var(--ui-px, 1px)) calc(24 * var(--ui-px, 1px)) calc(4 * var(--ui-px, 1px))
     calc(8 * var(--ui-px, 1px));
   border: 0;
   border-radius: inherit;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: calc(13 * var(--ui-px, 1px));
-  line-height: calc(18 * var(--ui-px, 1px));
+  font-size: var(--text-body);
+  line-height: calc(22 * var(--ui-px, 1px));
   cursor: default;
 }
 .cv-annotation-chip[data-read-only] .cv-annotation-chip__main {
@@ -349,7 +345,7 @@
   flex: 1;
   overflow: hidden;
   padding-inline-end: calc(4 * var(--ui-px, 1px));
-  font-weight: 500;
+  font-weight: var(--weight-medium, 500);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -366,15 +362,15 @@
   border: 0;
   border-radius: 50%;
   background: var(--agent-text);
-  box-shadow:
-    0 0 0 2px var(--cv-annotation-surface),
-    0 1px 2px #0000000d;
+  /* Cut out of the chip by a ring of its fill. */
+  outline: 2px solid var(--cv-annotation-surface);
   color: var(--cv-annotation-surface);
   opacity: 0;
   pointer-events: none;
   transform: translateY(-50%);
 }
 .cv-annotation-chip:hover .cv-annotation-chip__remove,
+.cv-annotation-chip:has([data-popup-open]) .cv-annotation-chip__remove,
 .cv-annotation-chip__remove:focus-visible,
 .cv-annotation-chip:has(:focus-visible) .cv-annotation-chip__remove {
   opacity: 1;
@@ -392,11 +388,11 @@
 /* A sent message's chip sits in its own row over the bubble, at the right. */
 .cv-user__annotations {
   display: flex;
+  margin-bottom: 8px;
   max-width: 100%;
   flex-direction: row-reverse;
   align-self: flex-end;
   overflow-x: auto;
-  padding: 1px;
   scrollbar-width: none;
 }
 
@@ -404,21 +400,8 @@
 .cv-annotation-list {
   --cv-annotation-edge: color-mix(in srgb, var(--agent-text) 8%, transparent);
   position: fixed;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
+  z-index: var(--layer-tooltip);
   overflow-y: auto;
-  padding: calc(4 * var(--ui-px, 1px));
-  border-radius: calc(12 * var(--ui-px, 1px));
-  /* Solid, the composer chip's grey, as Codex draws it: no blur, so not glass. */
-  background: color-mix(in srgb, var(--agent-text) 9%, var(--cmux-surface-solid, Canvas));
-  box-shadow:
-    0 12px 28px -8px #00000059,
-    0 0 0 1px color-mix(in srgb, var(--agent-text) 5%, transparent);
-  color: var(--agent-text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI", sans-serif;
-  font-size: calc(13 * var(--ui-px, 1px));
-  line-height: calc(18 * var(--ui-px, 1px));
   scrollbar-width: thin;
 }
 .cv-annotation-list__items {
@@ -434,14 +417,15 @@
   min-width: 0;
   align-items: flex-start;
   gap: calc(8 * var(--ui-px, 1px));
-  padding: calc(8 * var(--ui-px, 1px)) calc(10 * var(--ui-px, 1px));
+  padding: calc(8 * var(--ui-px, 1px)) 0;
 }
 .cv-annotation-list__row + .cv-annotation-list__row {
   border-top: 1px solid var(--cv-annotation-edge);
 }
+/* The row's hover fill reaches into the card's padding, 8 px short of its words. */
 .cv-annotation-list__go {
   position: absolute;
-  inset: 0;
+  inset: 0 -8px;
   padding: 0;
   border: 0;
   border-radius: calc(8 * var(--ui-px, 1px));
@@ -469,16 +453,15 @@
 .cv-annotation-list__heading {
   display: block;
   color: var(--agent-muted);
-  font-size: calc(12 * var(--ui-px, 1px));
-  font-weight: 500;
+  font-size: var(--text-detail);
+  font-weight: var(--weight-medium, 500);
   line-height: calc(18 * var(--ui-px, 1px));
 }
 .cv-annotation-list__heading--comment {
-  margin-top: calc(6 * var(--ui-px, 1px));
+  margin-top: calc(8 * var(--ui-px, 1px));
 }
 .cv-annotation-list__value {
   display: block;
-  margin-top: calc(2 * var(--ui-px, 1px));
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
@@ -487,7 +470,7 @@
 .cv-annotation-list__actions {
   position: relative;
   display: flex;
-  gap: calc(2 * var(--ui-px, 1px));
+  gap: calc(4 * var(--ui-px, 1px));
 }
 .cv-annotation-list__action {
   display: flex;
@@ -523,11 +506,11 @@
 .cv-annotation-ref:focus-visible {
   outline: 2px solid var(--agent-accent);
   outline-offset: 1px;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cv-annotation-editor,
+  .cv-annotation-layer .cv-annotation-editor,
   .cv-annotation-editor__body,
   .cv-annotation-marker__bubble,
   .cv-annotation-chip {

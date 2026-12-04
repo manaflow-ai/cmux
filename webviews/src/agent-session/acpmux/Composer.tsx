@@ -210,7 +210,10 @@ import { focusRoute } from "../../ui/focusRoute";
 import { outcomeAsk } from "./outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
 import {
+  annotationDraft as readAnnotationDraft,
   clearAnnotations,
+  parseAnnotatedPrompt,
+  restoreAnnotations,
   setAnnotationComposer,
   useAnnotationDraft,
   withAnnotations,
@@ -1141,8 +1144,8 @@ function ComposerFrame({
   const readOnly = useTranscriptReadOnly();
   /// The chat's response annotations (annotations/annotationModel.ts): they go before the words.
   const annotationDraft = useAnnotationDraft(sessionId);
-  const annotationsRef = useRef<readonly ResponseAnnotation[]>(annotationDraft.annotations);
-  annotationsRef.current = annotationDraft.annotations;
+  /// The draft's annotations now (a handler bound before the last draw reads the store, not a render's copy).
+  const annotationsNow = () => readAnnotationDraft(sessionId).annotations;
   /// Newest submit, for the handle's `send` (rendered after the trust answer lands).
   const submitNow = useRef<(force: boolean, steer?: boolean, gesture?: SendGesture, route?: "side") => boolean>(
     () => false,
@@ -1339,6 +1342,13 @@ function ComposerFrame({
     return own?.kind !== "cmux" || own.command.action === "side" || own.command.action === "btw";
   };
   const restoreDraft = (restoredText: string, restoredAttachments: ComposerAttachment[], behind = false) => {
+    // A prompt that went with response annotations comes back as its words, its annotations back on
+    // the chip: the block is never editable text, and the next send never wraps it twice.
+    const annotated = parseAnnotatedPrompt(restoredText);
+    if (annotated) {
+      if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+      restoredText = annotated.request;
+    }
     // A prompt coming back (refused, taken back, queue-edited) that went with a Codex skill as `/$name` is typed `/name`; send restores the `$`. Its skills are the draft's picks; with nothing typed they replace the old ones.
     const picks = pickedSkillsOf(restoredText, commandsNow.current);
     if (!(field.current?.value() ?? "").trim()) pickedSkills.current = picks;
@@ -2283,7 +2293,7 @@ function ComposerFrame({
       return false;
     }
     // Annotations go with a command's words never: they wait for the next prompt.
-    const sentAnnotations = isCommand ? [] : annotationsRef.current;
+    const sentAnnotations = isCommand ? [] : annotationsNow();
     if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
       plusDraft.current = undefined;
       return false;
@@ -2343,6 +2353,7 @@ function ComposerFrame({
     if (wentAhead) {
       clear();
       taken.catch(() => {
+        if (sentAnnotations.length && sessionId) restoreAnnotations(sessionId, sentAnnotations);
         if (!(field.current?.value() ?? "")) edit(written, written.length);
         setAttachError(t("composer.stillSending"));
       });
@@ -2520,22 +2531,6 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length || annotationDraft.annotations.length);
-  // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
-  // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
-  const annotationSend = useRef<(annotations: readonly ResponseAnnotation[]) => boolean>(() => false);
-  annotationSend.current = (annotations) => {
-    if (!remote.canSend || sending.current) return false;
-    const taken = onSend(withAnnotations("", annotations), [], followUpSteers("return", followUpMode, followUp));
-    return taken !== false;
-  };
-  useEffect(
-    () =>
-      setAnnotationComposer(sessionId, {
-        send: (annotations) => annotationSend.current(annotations),
-        focus: () => field.current?.focus(),
-      }),
-    [sessionId],
-  );
   // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
   const claimsNow = useRef({ queued: 0, hasDraft: false });
   useEffect(() => {
@@ -2558,7 +2553,8 @@ function ComposerFrame({
     queues &&
     snapshot.summary?.steering === true &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
-  const returnSteers = steers && (!facts.empty || attachments.length > 0);
+  // Annotations alone are a prompt too (annotations/annotationModel.ts): they steer as words do.
+  const returnSteers = steers && (!facts.empty || attachments.length > 0 || annotationDraft.annotations.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
   // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
@@ -2569,6 +2565,30 @@ function ComposerFrame({
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
   const followUp = { returnSteers, steersAlways, steersUnseen };
+  // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
+  // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
+  const annotationSend = useRef<(annotations: readonly ResponseAnnotation[], taken: () => void) => boolean>(
+    () => false,
+  );
+  useInsertionEffect(() => {
+    annotationSend.current = (annotations, onTaken) => {
+      if (!remote.canSend || sending.current) return false;
+      const taken = onSend(withAnnotations("", annotations), [], followUpSteers("return", followUpMode, followUp));
+      if (taken === false) return false;
+      // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
+      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+      else onTaken();
+      return true;
+    };
+  });
+  useEffect(
+    () =>
+      setAnnotationComposer(sessionId, {
+        send: (annotations, taken) => annotationSend.current(annotations, taken),
+        focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+      }),
+    [sessionId],
+  );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
   // While the double press is armed it says to press Esc again; once Stop is sent, that the turn is stopping.
@@ -3036,7 +3056,8 @@ function ComposerFrame({
     // During a turn ⌘Return queues the prompt, Return steers; Follow-Up Messages = Queue swaps them. Nothing sent from the composer stops the turn: only Stop and Esc (Leo 2026-10-20). Quick Composer keeps its own ⌘Return and Esc, below.
     const quick = Boolean(onOpenInWindow);
     const commandReturn = sendChoiceForKey(event) === "queue" && !quick;
-    if (commandReturn && queues && (text.trim() || attachments.length > 0)) {
+    const annotated = annotationsNow().length > 0;
+    if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
       event.preventDefault();
       send(false, followUpSteers("commandReturn", followUpMode, followUp));
       return;
@@ -3049,7 +3070,8 @@ function ComposerFrame({
       remote.canSend &&
       !snapshot.isWorking &&
       !text.trim() &&
-      attachments.length === 0
+      attachments.length === 0 &&
+      !annotated
     ) {
       event.preventDefault();
       onEmptyCommandReturn();
