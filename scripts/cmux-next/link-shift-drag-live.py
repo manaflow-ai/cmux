@@ -28,6 +28,7 @@ parser.add_argument("--only", default="", help="comma-separated case names (defa
 parser.add_argument("--expect", default="after", choices=["after", "none"])
 parser.add_argument("--clip", action="store_true")
 parser.add_argument("--clip-cases", default="shift-terminal-right-edge,shift-window-right-edge")
+parser.add_argument("--sites", action="store_true", help="drag on real public sites instead of the test page")
 opts = parser.parse_args()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import require_no_person_mac  # noqa: E402
@@ -103,6 +104,8 @@ pre#log{display:none}
 <span id="text">some plain words to select</span>
 <span id="urltext">https://example.com/selected-url</span>
 <div id="zone">page drop zone (handles drops)</div>
+<ul id="sortable"><li id="sortA">Sortable row A</li><li id="sortB">Sortable row B</li></ul>
+<a id="pdnd" href="/target?case=pdnd" style="width:220px;padding:10px;background:#efe">Card link with a drag library</a>
 <pre id="log"></pre>
 <script>
 const log = document.getElementById('log');
@@ -122,6 +125,20 @@ const lib = document.getElementById('lib'); let held = null;
 lib.addEventListener('pointerdown', (e) => { held = [e.clientX, e.clientY]; lib.setPointerCapture(e.pointerId); e.preventDefault(); });
 lib.addEventListener('pointermove', (e) => { if (held) lib.style.transform = `translate(${e.clientX - held[0]}px, ${e.clientY - held[1]}px)`; });
 lib.addEventListener('pointerup', () => { held = null; lib.dataset.moved = lib.style.transform; lib.style.transform = ''; });
+</script>
+<script type="module">
+// Real drag libraries, as sites ship them: SortableJS (native drag, text/plain) and Atlassian's pragmatic drag and
+// drop (native drag with its own data type; Trello, Jira and Confluence boards), on a card that is a link.
+try {
+  const {default: Sortable} = await import('https://esm.sh/sortablejs@1.15.6');
+  Sortable.create(document.getElementById('sortable'), {forceFallback: false});
+  document.body.dataset.sortable = 'ready';
+} catch (e) { document.body.dataset.sortable = 'failed ' + e; }
+try {
+  const {draggable} = await import('https://esm.sh/@atlaskit/pragmatic-drag-and-drop@1.7.4/element/adapter');
+  draggable({element: document.getElementById('pdnd'), getInitialData: () => ({card: 7})});
+  document.body.dataset.pdnd = 'ready';
+} catch (e) { document.body.dataset.pdnd = 'failed ' + e; }
 </script></body></html>"""
 
 
@@ -265,6 +282,7 @@ def setup_case():
     opened = rpc("browser.open_split", {"url": BASE + "/page", "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
     tab = opened.get("tab_id") if isinstance(opened, dict) else None
     until(lambda: page_eval(tab, "document.readyState") == "complete" and page_eval(tab, "!!document.getElementById('link')"), 30)
+    until(lambda: page_eval(tab, "!!(document.body.dataset.sortable && document.body.dataset.pdnd)"), 20)
     split = rpc("action.run", {"action": "splitRight", "wait": True, "focus": False, "origin": "script",
                                "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
     until(lambda: len(panes()) >= 2, 15)
@@ -290,7 +308,7 @@ def geometry(tab):
     if not mx or mx[0] is None:
         return None
     off = (probe[0] + 1 - mx[0], probe[1] - mx[1])
-    rects = page_eval(tab, "Object.fromEntries(['link','blocked','custom','lib','pic','text','urltext','zone'].map(i => {"
+    rects = page_eval(tab, "Object.fromEntries(['link','blocked','custom','lib','pic','text','urltext','zone','sortA','pdnd'].map(i => {"
                            "const r = document.getElementById(i).getBoundingClientRect(); return [i, [r.left + 8, r.top + r.height / 2, r.width]]; }))") or {}
     el = {k: (v[0] + off[0], v[1] + off[1]) for k, v in rects.items()}
     return {"bounds": b, "panes": cells, "off": off, "el": el}
@@ -336,6 +354,7 @@ def run_case(name, plan, expect):
         s = setup_case()
         tab = s["tab"]
         case["setup"] = {k: s[k] for k in ("tab",)}
+        case["libs"] = page_eval(tab, "[document.body.dataset.sortable, document.body.dataset.pdnd]")
         g = until(lambda: geometry(tab), 20, 0.5)
         if not g:
             case["error"] = "no geometry"
@@ -429,8 +448,96 @@ CASES = {
     "shift-pointer-library": ({"source": "lib", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "a pointer-events card: no native drag")),
     "shift-image": ({"source": "pic", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "an image is not a link")),
     "shift-text-selection": ({"source": "text", "select": "text", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "plain text is not a link")),
+    "shift-sortable-row": ({"source": "sortA", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "a SortableJS row is the page's drag")),
+    "shift-pdnd-card-link": ({"source": "pdnd", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "a link card a drag library owns is the page's drag")),
+    "noshift-pdnd-card-link": ({"source": "pdnd", "side": "right"}, lambda c: (nothing_opened(c) and not hint_said(c), "a link card a drag library owns: no hint")),
     "shift-url-selection": ({"source": "urltext", "select": "urltext", "side": "right", "shift": "before-dest"}, lambda c: (opened_url("example.com/selected-url")(c), "a selection that is exactly one URL opens")),
 }
+
+
+# --- real sites (`--sites`): public pages, no sign-in. Each drags its first `selector` element to the terminal's
+# right edge, once without Shift and once with it, and records the page's drag events, the drag's types, the hint and
+# what opened. "kind" says what the site's drag is: a link (the layout's Shift targets are meant to take it), the
+# page's own (a library's native drag with its data, or pointer events: the targets must never show).
+SITES = [
+    {"name": "Google Maps (pan the map)", "url": "https://www.google.com/maps/@40.7128,-74.006,13z", "selector": "canvas, #scene", "kind": "page"},
+    {"name": "Trello public board (card)", "url": "https://trello.com/b/nC8QJJoZ/trello-development-roadmap", "selector": "a[href*='/c/']", "kind": "either"},
+    {"name": "GitHub Projects public roadmap (item)", "url": "https://github.com/orgs/github/projects/4247/views/1", "selector": "a[href*='/issues/']", "kind": "either"},
+    {"name": "Linear changelog (link)", "url": "https://linear.app/changelog", "selector": "main a[href^='/changelog/']", "kind": "link"},
+    {"name": "Notion help center (link)", "url": "https://www.notion.com/help", "selector": "main a[href^='/help/']", "kind": "link"},
+    {"name": "Figma community (file card)", "url": "https://www.figma.com/community", "selector": "a[href*='/community/file/']", "kind": "either"},
+    {"name": "Wikipedia (text selection)", "url": "https://en.wikipedia.org/wiki/Hyperlink", "selector": "#mw-content-text p:not(.mw-empty-elt)", "kind": "text"},
+    {"name": "Google Drive, signed out (link)", "url": "https://workspace.google.com/products/drive/", "selector": "main a[href^='http']", "kind": "link"},
+]
+SITE_PROBE = """(() => { if (window.__probe) return 'again'; window.__probe = []; const rec = (e) => window.__probe.push([e.type, e.shiftKey,
+  e.dataTransfer ? Array.from(e.dataTransfer.types || []).join('|') : '']);
+  for (const n of ['dragstart','dragend','drop','dragenter']) window.addEventListener(n, rec, true);
+  window.addEventListener('mousemove', (e) => { window.__mx = [e.clientX, e.clientY]; }, true); return 'ok'; })()"""
+
+
+def site_drag(site, with_shift):
+    made = rpc("action.run", {"action": "newWorkspace", "wait": True, "focus": True, "origin": "script",
+                              "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
+    opened = rpc("browser.open_split", {"url": site["url"], "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
+    tab = opened.get("tab_id") if isinstance(opened, dict) else None
+    sel = json.dumps(site["selector"])
+    until(lambda: page_eval(tab, f"document.readyState === 'complete' && !!document.querySelector({sel})"), 40, 0.5)
+    rpc("action.run", {"action": "splitRight", "wait": True, "focus": False, "origin": "script", "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
+    until(lambda: len(panes()) >= 2, 15)
+    time.sleep(1.5)  # sleep-ok: the split's spring lands and the page reflows (frames read next)
+    row = {"with_shift": with_shift, "tab": tab, "title": page_eval(tab, "document.title")}
+    page_eval(tab, SITE_PROBE)
+    b, ps = window_bounds(), panes()
+    if not b or len(ps) < 2:
+        row["error"] = "no window or panes"
+        return row
+    cells = sorted([dict(p, borderS={"x": b["x"] + p["border"]["x"], "y": b["y"] + p["border"]["y"], "w": p["border"]["width"], "h": p["border"]["height"]}) for p in ps], key=lambda p: p["borderS"]["x"])
+    left = cells[0]["borderS"]
+    probe = (left["x"] + left["w"] * 0.5, left["y"] + left["h"] * 0.6)
+    mouse(5, *probe); time.sleep(0.15); mouse(5, probe[0] + 1, probe[1]); time.sleep(0.2)  # sleep-ok: real moves
+    mx = page_eval(tab, "window.__mx || null")
+    rect = page_eval(tab, f"(() => {{ const e = document.querySelector({sel}); if (!e) return null; e.scrollIntoView({{block: 'center'}});"
+                          " const r = e.getBoundingClientRect(); return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2, e.tagName, e.getAttribute('href')]; })()")
+    if not mx or not rect:
+        row["error"] = f"no calibration ({mx}) or element ({rect})"
+        return row
+    if site["kind"] == "text":
+        page_eval(tab, f"(() => {{ const r = document.createRange(); r.selectNodeContents(document.querySelector({sel})); getSelection().removeAllRanges(); getSelection().addRange(r); return 1; }})()")
+    src = (rect[0] + probe[0] + 1 - mx[0], rect[1] + probe[1] - mx[1])
+    row["element"] = rect[2:]
+    before_panes, before_tabs = len(ps), {t.get("id") for t in tabs()}
+    dest = edge(cells[-1], "right")
+    before = rpc("debug.drop_highlight", {"report": True}) or {}
+    waypoints = [((src[0] + 60, src[1] + 40), None), (dest, (lambda: shift(True)) if with_shift else None)]
+    row["hold"] = press_drag(src, waypoints, during=hold_state)
+    until(lambda: len(panes()) != before_panes or None, 3)
+    after = rpc("debug.drop_highlight", {"report": True}) or {}
+    link_before, link_after = (before.get("link") or {}), (after.get("link") or {})
+    row["captures"] = (link_after.get("shift_captures") or 0) - (link_before.get("shift_captures") or 0)
+    row["types"] = link_after.get("last_types")
+    row["hint"] = ((row["hold"] or {}).get("hint") or {}).get("hint_text")
+    row["page_events"] = page_eval(tab, "window.__probe ? window.__probe.slice(0, 12) : null")
+    row["panes_added"] = len(panes()) - before_panes
+    row["new_tabs"] = [t.get("url") for t in tabs() if t.get("id") not in before_tabs]
+    shot(f"site-{SITES.index(site)}-{'shift' if with_shift else 'noshift'}-after")
+    say(site["name"], "shift" if with_shift else "noshift", json.dumps({k: row.get(k) for k in ("element", "captures", "hint", "panes_added", "new_tabs", "page_events")})[:600])
+    return row
+
+
+def run_sites():
+    R["sites"] = []
+    for site in SITES:
+        entry = {"site": site["name"], "url": site["url"], "kind": site["kind"]}
+        R["sites"].append(entry)
+        for with_shift in (False, True):
+            try:
+                entry["shift" if with_shift else "noshift"] = site_drag(site, with_shift)
+            except Exception as error:  # noqa: BLE001 (one site must not stop the others)
+                entry["shift" if with_shift else "noshift"] = {"error": repr(error)}
+            finally:
+                if FLAGS[0]:
+                    shift(False)
+                save()
 
 cases = [c for c in opts.only.split(",") if c] or list(CASES)
 if os.path.exists(SOCK):
@@ -451,9 +558,12 @@ try:
     R["setup"]["up"] = bool(until(lambda: os.path.exists(SOCK) and "error" not in (rpc("debug.focus") or {"error": 1}), 180, 0.5))
     rpc("debug.appearance", {"mode": "light"})
     R["setup"]["base"] = BASE
-    for name in cases:
-        plan, expect = CASES[name]
-        run_case(name, plan, expect)
+    if opts.sites:
+        run_sites()
+    else:
+        for name in cases:
+            plan, expect = CASES[name]
+            run_case(name, plan, expect)
     code = 1 if (R["failures"] and opts.expect == "after") else 0
 finally:
     save()
