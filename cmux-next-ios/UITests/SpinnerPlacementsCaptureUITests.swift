@@ -28,6 +28,8 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
     private static let list = ["-cmux-mobile-tab", "workspaces"]
     private static let signedOut = ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1", "CMUX_MOBILE_MOCK_AUTH_DELAY": "120"]
     private static let idleChat = ["-cmux-mobile-demo", "disclosure-chat"]
+    /// The mock agent's tools, checkpoint restore and handoff start take 30 s (MockAgentSession).
+    private static let agentWait = ["CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS": "30"]
     private static let runningChat = ["CMUX_MOBILE_LIST_SCREEN": "chat", "CMUX_MOBILE_LIST_COUNT": "4",
                                       "CMUX_MOBILE_LIST_SEND": "1", "CMUX_MOBILE_LIST_HOLD_TURN": "1",
                                       "CMUX_MOBILE_LIST_PASSES": "0"]
@@ -151,7 +153,9 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // AgentChatScreen.swift:727, the jump button's working badge (scrolled away from a running turn).
         Place(id: "chat-jump-running", env: runningChat, settle: 7, hold: 4),
         // ToolViews.swift:100 and :345, a turn running its tools (the mock agent's own turn).
-        Place(id: "chat-tool-running", args: idleChat, settle: 6, hold: 5) { app in chatSend(app, "Summarize the transport layer") },
+        Place(id: "chat-tool-running", args: idleChat, env: agentWait, settle: 6, hold: 5) { app in
+            steps([{ chatSend(app, "Summarize the transport layer") }, { pause(1.5); return nil }])
+        },
         // AgentChatScreen.swift:670, an existing chat's history on its way (4 s).
         Place(id: "chat-history-loading", args: ["-cmux-mobile-demo", "slow-history-chat"], settle: 0.8, hold: 3),
         // CardViews.swift:122, Allow pressed on a permission card (2 s with the slow approval).
@@ -159,15 +163,18 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
             steps([
                 { tap(app.buttons["workspace.row.ws-ghostty"], "ws-ghostty row") },
                 { pause(1.5); return tap(app.buttons["Tabs"].firstMatch, "Tabs") },
-                { tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'codex' AND label ENDSWITH ', tab'")).firstMatch,
+                // The card's label is the tab's title ("Resolve merge conflicts, tab"; TabOverview.swift).
+                { tap(app.buttons.matching(NSPredicate(format: "(label CONTAINS[c] 'codex' OR label CONTAINS[c] 'merge conflicts') AND label ENDSWITH ', tab'")).firstMatch,
                       "Codex card", timeout: 25) },
                 { pause(2); return tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, "Allow") },
             ])
         },
         // ParityViews.swift:505 (a checkpoint restoring), :93 (a subagent running) and :765 (handoff starting):
         // the parity demo's own clock.
-        Place(id: "parity-checkpoints", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "checkpoints"], settle: 6.6, hold: 4),
-        Place(id: "parity-handoff", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "handoff"], settle: 8.4, hold: 3),
+        Place(id: "parity-checkpoints", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "checkpoints"], env: agentWait,
+              settle: 9, hold: 4),
+        Place(id: "parity-handoff", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "handoff"], env: agentWait,
+              settle: 11, hold: 4),
         // Subagents.swift / ParityViews.swift:93 in the subagents list: the running ones.
         Place(id: "parity-subagents", env: ["CMUX_MOBILE_LIST_SCREEN": "subagents", "CMUX_MOBILE_LIST_COUNT": "12",
                                             "CMUX_MOBILE_LIST_PASSES": "0", "CMUX_MOBILE_LIST_SETTLE": "0"], settle: 2, hold: 4),
@@ -240,8 +247,19 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // FeedRowCell.swift:129, Allow on a Feed permission row (2 s with the slow approval).
         Place(id: "feed-permission-sending", args: ["-cmux-mobile-tab", "feed", "-cmuxMobile.dev.slowApproval", "YES"], hold: 2) { app in
             let row = app.tables["feed.list"].cells["feed.row.f-permission"]
-            return steps([{ wait(row, "permission row") },
-                          { tap(row.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch, "Allow once") }])
+            let allow = row.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch
+            return steps([
+                { wait(row, "permission row") },
+                // The question card above fills the screen: bring the row up first, so its spinner is in the film.
+                {
+                    for _ in 0..<6 where !allow.isHittable {
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+                    }
+                    return allow.isHittable ? nil : "Allow not on screen"
+                },
+                { pause(1); return tap(allow, "Allow once") },
+            ])
         },
     ] }
 

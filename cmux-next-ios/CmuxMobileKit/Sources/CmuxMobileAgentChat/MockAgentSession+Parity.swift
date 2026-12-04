@@ -193,7 +193,7 @@ extension MockAgentSession {
     }
 
     public func restore(_ checkpoint: AgentCheckpoint) async throws -> String {
-        try await sleep(.milliseconds(900))
+        try await sleep(Self.recordingWait ?? .milliseconds(900))
         checkpointLog.append(AgentCheckpoint(id: "cp-restore-\(checkpointLog.count)", title: checkpoint.title, isBeforeTurn: true, createdAt: Date(),
                                              branch: summary.branch, head: "9f2c1ab", files: checkpoint.files,
                                              caption: "Before restoring “\(checkpoint.title)”"))
@@ -235,7 +235,7 @@ extension MockAgentSession {
     }
 
     public func startHandoff(_ draft: AgentHandoffDraft) async throws -> AgentHandoffReceipt {
-        try await sleep(.milliseconds(900))
+        try await sleep(Self.recordingWait ?? .milliseconds(900))
         return AgentHandoffReceipt(targetSessionID: "s-\(draft.target.id)-1", targetName: draft.target.name)
     }
 
