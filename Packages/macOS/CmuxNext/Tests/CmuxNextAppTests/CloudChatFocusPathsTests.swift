@@ -72,12 +72,47 @@ struct CloudChatFocusPathsTests {
         #expect(f.opened == f.on(.terminal) + f.on(.browser))
     }
 
-    /// Split Right, Split Down (Cmd-D, Cmd-Shift-D), Split Left and Split Up: a terminal on the machine, never a split here.
+    /// Split Left and Split Up, and Split Right or Down where no New Tab page opens (a pane not shown): a terminal on the
+    /// machine, never a split here.
     @Test(arguments: ["splitRight", "splitDown", "splitLeft", "splitUp"])
-    func splitsOpenATerminalOnTheChatsMachine(_ id: String) throws {
+    func terminalSplitsOpenATerminalOnTheChatsMachine(_ id: String) throws {
         let f = try Fixture()
         f.perform(ActionID(rawValue: id))
         #expect(f.opened == f.on(.terminal))
+    }
+
+    /// The chat header's Terminal (Split Right or Down asking for a terminal): still a terminal on the machine.
+    @Test(arguments: ["splitRight", "splitDown"])
+    func theHeadersTerminalOpensOnTheChatsMachine(_ id: String) throws {
+        let f = try Fixture()
+        var invocation = ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)
+        invocation.opensTerminal = true
+        _ = f.services.registry.capturingRefusal { _ = f.services.registry.perform(ActionID(rawValue: id), invocation: invocation) }
+        #expect(f.opened == f.on(.terminal))
+    }
+
+    /// Cmd-D and Cmd-Shift-D from a Mac tab showing a Cloud chat open the New Tab page, as from any chat (Austin,
+    /// 2026-12-02: "it should open the gui chat with whatever is selected's settings"): the tab counts as a chat though
+    /// the app keeps no agent record for it and its record names no session, and the page starts on the chat's agent,
+    /// model and level with Cloud picked. Nothing is opened on the machine.
+    @Test func cmdDFromTheCloudChatOpensTheNewTabPageAsTheChat() throws {
+        let f = try Fixture()
+        let macTab = try #require(f.pane.tabs.first)
+        #expect(!f.services.agentTabs.isAgentTab("mac-1"))
+        #expect(NewTabKind.of("mac-1", tab: macTab, services: f.services) == .agent, "a Cloud chat's Mac tab is a chat, not a terminal")
+        let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8))
+        let controller = PaneController(pane: f.pane, daemon: f.services.machines.local, layoutPaneID: LayoutPaneID(f.pane.id),
+                                        services: f.services, state: WindowState(record: record))
+        defer { controller.teardown() }
+        controller.syncStripFromStore()
+        // Before the chat's page said what it runs: the agent its tab names, on Cloud.
+        AgentChatStartPicks.shared.note(nil, tab: "chat-1")
+        #expect(NewTabPage.startAs(from: controller) == AgentChatStartPick(harness: "claude", place: .cloud))
+        // The chat's page sends its agent, model and level (chatStartPick.ts); the Mac tab reads the Cloud chat's.
+        AgentChatStartPicks.shared.note(AgentChatStartPick(harness: "codex", model: "gpt-6.2-sol", effort: "xhigh", place: .cloud), tab: "chat-1")
+        defer { AgentChatStartPicks.shared.note(nil, tab: "chat-1") }
+        #expect(NewTabPage.startAs(from: controller) == AgentChatStartPick(harness: "codex", model: "gpt-6.2-sol", effort: "xhigh", place: .cloud))
+        #expect(f.opened.isEmpty)
     }
 
     /// Split Browser Right / Down: the machine's desktop.

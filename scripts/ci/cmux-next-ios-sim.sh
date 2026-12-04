@@ -1029,6 +1029,31 @@ sim_boot_reduce_motion() {
   note "- reduce motion ($2 simulator): on, ReduceMotionEnabled read back in the simulator: $value"
 }
 
+# sim_prime_appearance UDID [LOOK] [SET]: two real `simctl ui` changes, so XCUIDevice.shared.appearance works.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-appearance.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-appearance.sh"
+# sim_skip_keyboard_intro UDID [SET]: marks the keyboard's slide-to-type card as shown, so it never covers keys.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-keyboard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-keyboard.sh"
+# sim_boot_appearance UDID WHAT: boots a default-set simulator (unless booted) and primes its appearance, ending
+# light (a new iPhone's look), before any UI test: without it a test's `XCUIDevice.shared.appearance = .dark`
+# reads back dark while the app and every screenshot stay light (lib/ios-sim-appearance.sh). Lasts across reboots.
+sim_boot_appearance() {
+  local value
+  xcrun simctl boot "$1" >/dev/null 2>&1 || true
+  xcrun simctl bootstatus "$1" -b >/dev/null
+  if value="$(sim_prime_appearance "$1" light)"; then
+    note "- appearance ($2 simulator): primed for XCUIDevice.appearance, simctl reads $value"
+  else
+    note "- appearance ($2 simulator): WARNING: the prime did not take (simctl reads '$value'); a test's XCUIDevice.appearance may not change the screen"
+  fi
+  if value="$(sim_skip_keyboard_intro "$1")"; then
+    note "- keyboard ($2 simulator): slide-to-type intro marked shown, $sim_keyboard_intro_key reads $value"
+  else
+    note "- keyboard ($2 simulator): WARNING: $sim_keyboard_intro_key reads '$value'; the \"Speed up your typing\" card may cover the keyboard"
+  fi
+}
+
 # xcodegen: a pinned release, checksum-verified, in a temp dir of this step's
 # own, never the host's (aws-m4pro-2 has none, and the fleet's AWS Macs are not
 # provisioned by hand). Bump the version and the zip's sha256 together.
@@ -2156,11 +2181,9 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # tolerates a booted device.
   ui_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   recorder=""
-  if [[ $ui_video -eq 1 || $ui_profile -eq 1 ]]; then
-    # Booted first so the recording covers the whole run; the test run uses the booted device.
-    xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "$ui_udid" -b >/dev/null
-  fi
+  # Booted here, before any UI test, so the recording covers the whole run and XCUIDevice.appearance works
+  # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
+  sim_boot_appearance "$ui_udid" "UI test"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
   if [[ -n "$parity_base" ]]; then
     # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may

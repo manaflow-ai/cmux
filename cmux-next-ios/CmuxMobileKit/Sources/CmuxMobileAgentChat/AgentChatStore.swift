@@ -248,6 +248,17 @@ public final class AgentChatStore {
     public private(set) var queuePaused = false
     /// The pause's reason as acpmux logged it (`stop`: a person's Stop held agent messages).
     public private(set) var queuePauseReason: String?
+    /// The paused queue's note. After an error it says why in the failure card's plain words
+    /// (`TurnFailureCopy`), never the agent's raw message: it read "Paused after an error: API
+    /// Error: 529 {"type":"error",…" (I35 audit).
+    public var queuePausedNote: String {
+        if queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
+        guard let error = turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !error.isEmpty,
+              let reason = TurnFailureCopy(message: error, harness: summary.harness, harnessName: summary.agentName).reason
+        else { return String(localized: "Paused after an error") }
+        return String(localized: "Paused after an error: \(reason)")
+    }
 
     /// The chat's title: the agent's session title, else the session's name, else (a new
     /// session) the first prompt trimmed to 40 characters, as ChatGPT and Claude do.
@@ -294,10 +305,20 @@ public final class AgentChatStore {
     /// ``fullAccessOffNotice`` for a message to a chat whose mode does not ask (the Mac's
     /// fleet lanes run in Bypass permissions): what to change to send it.
     public static let fullAccessOffPromptNotice = "Not sent: this chat runs in a mode that doesn't ask before changes, and Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac, or switch the chat to a mode that asks."
+    /// What a message says when it comes back to the composer because the link to `macName` was
+    /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
+    /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
+    public static func unreachableNotSentReason(macName: String, seconds: Int) -> String {
+        "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+    }
     /// The allow option on its way (nil otherwise).
     public private(set) var approvingOptionID: String?
     /// A prompt that was not sent, for the composer to put back (then cleared).
     public var returnedDraft: ReturnedDraft?
+    /// What the working row of a turn the phone is starting the chat's session for says instead
+    /// of "Working" ("Starting Claude…", ``AgentSessionEvent/startState(turnId:label:)``), by turn
+    /// id. Kept beside the turns, not in them: a turn's value is what the Mac's record says.
+    public private(set) var startLabels: [String: String] = [:]
 
     public struct ReturnedDraft: Hashable, Sendable {
         public var id = UUID()
@@ -1144,6 +1165,14 @@ public final class AgentChatStore {
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
             if status == .disconnected { retryRequested = false }
+        case .startState(let turnId, let label):
+            startLabels[turnId] = label
+        case .startWithdrawn(let turnId, let promptIDs):
+            // Shown at once but never run: not a turn of the chat, and not a prompt the Mac saw.
+            turns.removeAll { $0.id == turnId }
+            startLabels[turnId] = nil
+            queue.removeAll { promptIDs.contains($0.id) }
+            seenPromptIDs.subtract(promptIDs)
         case .clientError(let message):
             approvingOptionID = nil
             sendingElevation = false

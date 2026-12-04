@@ -20,5 +20,22 @@ extension DevSwitches {
         // Declared in FeedGate.swift, which reads its own default; `switch.sh` lists only literal switches.
         FeedGate.devSwitch,
         .chatGallery,
+        .uiSpinner,
+        .uiSpinnerPage,
+        .uiSpinnerInline,
+        .uiSpinnerButton,
+        .uiSpinnerThinking,
+        .uiSpinnerConnecting,
+        .stressMockAgents,
+        .featuresScreenSharing,
+        .featuresClaudeTeams,
+        .featuresCodexTeams,
+        .featuresChiefCalls,
+        .featuresWebrtcTransport,
+        .featuresMatchMacTheme,
+        .featuresLongPressMenus,
+        .tabsQuickSlideLanding,
+        .featuresVoice,
+        .browserKeybar,
     ]
 }
