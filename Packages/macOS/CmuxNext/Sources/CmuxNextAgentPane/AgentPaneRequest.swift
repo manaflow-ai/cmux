@@ -92,6 +92,10 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// The new tab page got its first user input (`newTab.touched`); a
     /// touched page is never recycled into the prewarm pool.
     case touched
+    /// `newTab.shows {shows}`: the page left its New Tab screen for the chat view at a Send (false), or came back to
+    /// it after a start that failed before any chat opened (true). The pane's omnibar row follows at once, before
+    /// the chat's session exists (``AgentPaneModel/pageLeftNewTab``).
+    case newTabShows(Bool)
     /// The page's New Tab context at once (`newTab.context`), before the
     /// handshake that waits for acpmux: a cold New Tab page draws its frame
     /// (layout, field, empty list) at first render (cx-0rpl.10).

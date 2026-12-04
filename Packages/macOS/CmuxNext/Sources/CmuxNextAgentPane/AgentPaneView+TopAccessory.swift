@@ -39,8 +39,9 @@ public import CmuxNextDesignTokens
         return true
     }
 
-    /// Whether the bar shows now: there is one and the page is a New Tab page.
-    var shows: Bool { view != nil && pane?.model.newTab != nil }
+    /// Whether the bar shows now: there is one and the page is a New Tab page that draws its New Tab screen (from a
+    /// Send on, the page draws the chat while its session starts: ``AgentPaneModel/pageLeftNewTab``).
+    var shows: Bool { view != nil && pane.map { $0.model.newTab != nil && !$0.model.pageLeftNewTab } == true }
 
     private var shownHeight: CGFloat { shows ? max(0, height()) : 0 }
 

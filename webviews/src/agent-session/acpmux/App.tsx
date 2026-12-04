@@ -4387,6 +4387,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Only a New Tab page posts the chats it hears for the next one (newtab/warmSnapshot.ts).
   const showsNewTabRef = useRef(newTab !== undefined);
   showsNewTabRef.current = newTab !== undefined;
+  // The host's omnibar row over the page follows the screen the page draws: it goes in the frame a Send leaves the
+  // New Tab screen for the chat view (a start takes seconds before its session exists), and comes back with the
+  // page after a start that failed. Changes only: the page's first screen is the host's own (no touch at mount).
+  const shownNewTabScreen = useRef(newTab !== undefined);
+  useLayoutEffect(() => {
+    const shows = newTab !== undefined;
+    if (shownNewTabScreen.current === shows) return;
+    shownNewTabScreen.current = shows;
+    void callNative("newTab.shows", { shows }).catch(() => undefined);
+  }, [newTab]);
   /// The New Tab context whose leftover the field already showed (``takeNewChatLeftover``).
   const leftoverShownFor = useRef<NewTabHost | undefined>(undefined);
   /// The New Tab field's text, as edited since, while it holds a shown leftover: what a pick from the
