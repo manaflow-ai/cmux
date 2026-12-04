@@ -120,7 +120,7 @@ fn a_wide_folder_lists_the_same_every_time() {
 
 /// A listing whose time bound has passed stops as at the file limit and says it ran out of time
 /// (the estimate takes that for a first pass), never a listing that looks whole. The clock is read
-/// once every 1,024 files, so it still holds the first 1,024 files of the folder, in order.
+/// once every 1,024 files, so it still holds the files before the 1,024th, in the walk's order.
 #[test]
 fn a_listing_past_its_time_bound_stops_timed_out() {
     let (_dir, top) = folder();
@@ -130,7 +130,10 @@ fn a_listing_past_its_time_bound_stops_timed_out() {
     let (set, stopped) = listed(&top, Rules::Copy, Some(Cap::until(Instant::now()))).unwrap();
     assert!(stopped);
     assert!(set.cap.as_ref().is_some_and(Cap::timed_out));
-    assert_eq!(set.files.len(), 1024, "the first 1,024 files are listed before the clock is read");
+    // The clock is read at the 1,024th file, which the cap counts and which ends the listing
+    // there, as the file past the file limit does: the listing holds the 1,023 before it.
+    assert_eq!(set.cap.as_ref().map(|cap| cap.listed().0), Some(1024));
+    assert_eq!(set.files.len(), 1023);
     // A prefix of the walk: the nine folders before d09 whole, the rest from d09.
     assert_eq!(set.files.keys().filter(|name| name.as_str() < "d09/").count(), 990);
     assert!(set.files.keys().all(|name| name.as_str() < "d10/"), "{:?}", set.files.keys().last());
