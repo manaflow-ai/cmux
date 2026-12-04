@@ -16,6 +16,9 @@ public final class AppStore {
             return workspaceStorage
         }
         set {
+            // Every row shows this phone's fold of its group, never the Mac's (`WorkspaceGroupFolds`).
+            var newValue = newValue
+            groupFolds.apply(to: &newValue)
             // One pass: equal lists change nothing; rows changed where they were are noted by
             // id (`rowsChanged(since:)`), so what reads the list can update those rows alone.
             var inPlace: Set<String>? = []
@@ -146,9 +149,12 @@ public final class AppStore {
     /// Optimistic workspaces still being created on their Mac. A tree
     /// refresh keeps them until the creation settles.
     public private(set) var pendingWorkspaceIDs: Set<String> = []
-    /// Group edits (collapse, rename, color, delete, move) the Mac's list
+    /// Group edits (rename, color, delete, move) the Mac's list
     /// has not shown back yet: a tree refresh keeps them (`PendingGroupEdits`).
     @ObservationIgnored var groupEdits = PendingGroupEdits()
+    /// This phone's fold of each workspace group, kept apart from the Mac's: every row written to
+    /// `workspaces` shows it (`WorkspaceGroupFolds`).
+    @ObservationIgnored public let groupFolds: WorkspaceGroupFolds
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
 
@@ -171,8 +177,13 @@ public final class AppStore {
         case loading, loaded, failed
     }
 
-    public init(teams: [Team], activeTeamID: String, workspaces: [Workspace], feed: [FeedEvent], tabMemory: TabMemory = .standard) {
+    /// `groupFolds`: the app passes `.standard` (kept across launches); tests and demos get a fresh one.
+    public init(teams: [Team], activeTeamID: String, workspaces: [Workspace], feed: [FeedEvent], tabMemory: TabMemory = .standard,
+                groupFolds: WorkspaceGroupFolds = .inMemory()) {
         self.tabMemory = tabMemory
+        self.groupFolds = groupFolds
+        var workspaces = workspaces
+        groupFolds.apply(to: &workspaces)
         lastTabByWorkspace = tabMemory.load()
         self.teams = teams
         self.activeTeamID = activeTeamID
@@ -258,10 +269,20 @@ public final class AppStore {
         teams[index].pickedMacID = macID
     }
 
+    /// Collapse or expand one workspace group on this phone only: every member row shows the new
+    /// fold at once, and it is saved for the next launch. Nothing goes to the Mac, so nothing can
+    /// fail, and the Mac's sidebar keeps its own fold.
+    public func setGroupCollapsed(_ groupID: String, on macID: String, _ collapsed: Bool) {
+        groupFolds.set(macID: macID, groupID: groupID, collapsed: collapsed)
+        // The setter gives every row of the group the fold just saved.
+        workspaces = workspaceStorage
+    }
+
     /// Replaces one Mac's workspaces, keeping the others.
     public func replaceWorkspaces(macID: String, with next: [Workspace]) {
         var next = next
         groupEdits.apply(to: &next, now: now())
+        groupFolds.apply(to: &next)
         let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs)
         if merged != workspaces { workspaces = merged }
     }
@@ -277,6 +298,7 @@ public final class AppStore {
         guard !rows.isEmpty else { return }
         var rows = rows
         groupEdits.apply(to: &rows, now: now())
+        groupFolds.apply(to: &rows)
         var changes: [(index: Int, row: Workspace)] = []
         for row in rows {
             guard !pendingWorkspaceIDs.contains(row.id), let index = index(ofWorkspace: row.id, macID: macID),
