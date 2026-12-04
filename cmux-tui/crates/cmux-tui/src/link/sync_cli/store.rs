@@ -311,6 +311,7 @@ fn read_piece(file: &LocalFile, piece: &Piece) -> anyhow::Result<Vec<u8>> {
             let end = start + bytes.len();
             bytes.copy_from_slice(source.get(start..end).ok_or_else(|| anyhow!("short source"))?);
         }
+        Source::Here => bail!("a projection's listing, never sent as a copy"),
     }
     if hex(&Sha256::digest(&bytes)) != piece.sha256 {
         bail!("a file changed while it was pushed");

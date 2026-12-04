@@ -281,6 +281,38 @@ pub(super) fn git_text(
     }
 }
 
+/// A copy's file to send, opened as it was listed: no symlink followed, no FIFO blocking.
+pub(super) fn open(file: &LocalFile) -> anyhow::Result<Box<dyn std::io::Read>> {
+    Ok(match &file.source {
+        Source::File(path) => Box::new(open_listed(path, file.id)?),
+        Source::Checked(checked) => {
+            let (opened, identity, root) = place::open_beneath(&checked.root, &checked.relative)?;
+            if identity != checked.identity || root != checked.root_identity {
+                anyhow::bail!(
+                    "{} in {} changed after it was checked",
+                    checked.relative,
+                    checked.root.display()
+                );
+            }
+            Box::new(opened)
+        }
+        Source::Bytes(bytes) => Box::new(std::io::Cursor::new(bytes.clone())),
+        Source::Here => anyhow::bail!("a projection's listing, never sent as a copy"),
+    })
+}
+
+/// `file`'s size now, opened as [`open`] opens it.
+pub(super) fn size(file: &LocalFile) -> anyhow::Result<u64> {
+    Ok(match &file.source {
+        Source::File(path) => open_listed(path, file.id)?.metadata()?.len(),
+        Source::Checked(checked) => {
+            place::open_beneath(&checked.root, &checked.relative)?.0.metadata()?.len()
+        }
+        Source::Bytes(bytes) => bytes.len() as u64,
+        Source::Here => anyhow::bail!("a projection's listing, never sent as a copy"),
+    })
+}
+
 #[cfg(test)]
 #[path = "listed_tests.rs"]
 mod tests;

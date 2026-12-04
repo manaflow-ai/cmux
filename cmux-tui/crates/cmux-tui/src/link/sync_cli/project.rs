@@ -23,11 +23,11 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::{FileExt as _, FileTypeExt as _, MetadataExt as _};
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -37,12 +37,16 @@ use cmux_projection::wire::{self, Part};
 use serde_json::{Value, json};
 
 use super::local::Source as Origin;
-use super::local::{self, LocalFile, Rules};
+use super::local::{self, LocalFile};
 use crate::link::seed::carry;
 use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
 
 #[path = "project_head.rs"]
 mod head;
+
+#[path = "project_served.rs"]
+mod served;
+use served::{Place, Served, release_free_pages, stat_all};
 
 #[path = "project_fit.rs"]
 mod fit;
@@ -172,17 +176,6 @@ fn packs(answer: &Value) -> bool {
 
 fn code(answer: &Value) -> Option<&str> {
     answer.get("error_code").and_then(Value::as_str)
-}
-
-/// One file of the manifest as this Mac reads it.
-struct Served {
-    /// What it is read from: the file listed, or the file at its path since a change re-listed it
-    /// (a rewrite by rename, as git writes its index, is a new inode).
-    file: Mutex<LocalFile>,
-    relative: String,
-    /// Its size and modification time in the manifest.
-    size: u64,
-    mtime_ns: i64,
 }
 
 const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
@@ -800,6 +793,9 @@ fn serve_full(
     listed: &Listed,
     stream: (BufReader<UnixStream>, bool),
 ) {
+    // The listing's build is over: what it let go goes back to the system, not kept for the
+    // server's whole life (cmux#74045).
+    release_free_pages();
     // The listing goes to the store in the background: the chat is already running, and a resume
     // fetches it from there instead of sending it over this Mac's uplink.
     let published: Published = Arc::new(Mutex::new(None));
@@ -1199,7 +1195,7 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 }
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let set = local::listed_lean(folder)?;
     fitted(folder, set, Vec::new(), carry)
 }
 
@@ -1269,7 +1265,7 @@ fn from_set(
             }
         }
     }
-    let stats = stat_all(&files);
+    let stats = stat_all(folder, &files);
     let mut items = Vec::with_capacity(dirs.len() + files.len() + set.links.len());
     items.extend(dirs.into_iter().map(|path| Item {
         path,
@@ -1279,22 +1275,23 @@ fn from_set(
         mtime_ns: root_mtime,
         link: None,
     }));
+    // Each file served, by its place among `items`: the manifest's build says its entry, so no
+    // second copy of every path is held to look it up.
     let mut kept = Vec::with_capacity(files.len());
     for ((relative, file), stat) in files.into_iter().zip(stats) {
         // A file gone or changed into something else since the listing is left out.
         let Some((size, mtime)) = stat else { continue };
+        let mode = file.permissions;
+        let place = Place::of(folder, &relative, file);
+        kept.push((items.len(), Served { place: Mutex::new(place), size, mtime_ns: mtime }));
         items.push(Item {
-            path: relative.clone(),
+            path: relative,
             kind: Kind::File,
-            mode: file.permissions,
+            mode,
             size,
             mtime_ns: mtime,
             link: None,
         });
-        kept.push((
-            relative.clone(),
-            Served { file: Mutex::new(file), relative, size, mtime_ns: mtime },
-        ));
     }
     for (relative, linked) in &set.links {
         let mtime = std::fs::symlink_metadata(folder.join(relative))
@@ -1309,33 +1306,37 @@ fn from_set(
             link: Some(linked.target.clone()),
         });
     }
-    let manifest = if home.is_empty() {
-        Manifest::build(root_mtime, items)?
+    let case = cmux_projection::manifest::Case::Insensitive;
+    let (manifest, placed) = if home.is_empty() {
+        Manifest::build_indexed(root_mtime, items, case)?
     } else {
-        let without = items.clone();
-        items.extend(home.iter().map(|kept| kept.item.clone()));
-        match Manifest::build(root_mtime, items) {
-            Ok(mut manifest) => {
+        // The kept files go after the listing's, one clone at a time, so `items` stays for a
+        // build without them and is never copied whole.
+        let with = items.iter().cloned().chain(home.iter().map(|kept| kept.item.clone()));
+        match Manifest::build_indexed(root_mtime, with, case) {
+            Ok((mut manifest, placed)) => {
                 for kept in &home {
                     if let Some(index) = manifest.resolve(&kept.item.path) {
                         manifest.keep_home(index, kept.why.text())?;
                     }
                 }
-                manifest
+                (manifest, placed)
             }
             // A kept file that no longer fits the listing (its folder became a file since): the
             // folder goes without them, as before.
             Err(error) => {
                 eprintln!("cmux link project: tracked files kept here are not listed: {error:#}");
-                Manifest::build(root_mtime, without)?
+                Manifest::build_indexed(root_mtime, items, case)?
             }
         }
     };
     let mut served: Vec<Option<Served>> = Vec::new();
     served.resize_with(manifest.len(), || None);
-    for (relative, file) in kept {
-        if let Some(slot) =
-            manifest.resolve(&relative).and_then(|index| served.get_mut(index as usize))
+    for (item, file) in kept {
+        if let Some(slot) = placed
+            .get(item)
+            .filter(|&&index| index != cmux_projection::manifest::ROOT)
+            .and_then(|&index| served.get_mut(index as usize))
         {
             *slot = Some(file);
         }
@@ -1473,157 +1474,6 @@ fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec())
 }
 
-/// Every file's size and modification time, read on a few threads (a stat each, no bytes).
-fn stat_all(files: &[(String, LocalFile)]) -> Vec<Option<(u64, i64)>> {
-    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(16);
-    let per = files.len().div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = files
-            .chunks(per)
-            .map(|part| {
-                scope.spawn(move || part.iter().map(|(_, file)| stat(file)).collect::<Vec<_>>())
-            })
-            .collect();
-        parts.into_iter().flat_map(|part| part.join().unwrap_or_default()).collect()
-    })
-}
-
-fn stat(file: &LocalFile) -> Option<(u64, i64)> {
-    match &file.source {
-        Origin::File(path) => {
-            let meta = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
-            Some((meta.len(), mtime_ns(&meta)))
-        }
-        Origin::Checked(_) => {
-            let meta = open(file).ok()?.metadata().ok()?;
-            Some((meta.len(), mtime_ns(&meta)))
-        }
-        Origin::Bytes(bytes) => Some((bytes.len() as u64, 0)),
-    }
-}
-
-/// Opens `file` the way the copy does: no symlink followed, and only the file that was listed.
-fn open(file: &LocalFile) -> anyhow::Result<std::fs::File> {
-    match &file.source {
-        Origin::File(path) => local::open_listed(path, file.id),
-        Origin::Checked(checked) => {
-            let (opened, identity, root) =
-                super::place::open_beneath(&checked.root, &checked.relative)?;
-            if identity != checked.identity || root != checked.root_identity {
-                bail!("{} changed after it was checked", checked.relative);
-            }
-            Ok(opened)
-        }
-        Origin::Bytes(_) => bail!("made here, not a file"),
-    }
-}
-
-/// Up to `len` bytes of `opened` at `offset`, cut at `size`; `None` when it cannot be read.
-fn read_range(opened: &std::fs::File, size: u64, offset: u64, len: u32) -> Option<Vec<u8>> {
-    let want = u64::from(len).min(size.saturating_sub(offset));
-    let mut bytes = vec![0u8; usize::try_from(want).unwrap_or(0)];
-    let mut got = 0usize;
-    while let Some(rest) = bytes.get_mut(got..).filter(|rest| !rest.is_empty()) {
-        match opened.read_at(rest, offset.saturating_add(got as u64)) {
-            Ok(0) => break,
-            Ok(read) => got += read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return None,
-        }
-    }
-    bytes.truncate(got);
-    Some(bytes)
-}
-
-/// How many times a read of a file being written right then is tried before it fails.
-const STABLE_TRIES: u32 = 3;
-
-impl Listed {
-    /// The file at `served`'s path now (RFD 0007, hard case 7: the Mac re-lists a file that
-    /// changed): opened below the folder one name at a time with no symlink followed, a regular
-    /// file, the folder still the one listed. It becomes what `served` is read from.
-    fn relist(&self, served: &Served) -> Option<std::fs::File> {
-        let (opened, identity, root) =
-            super::place::open_beneath(&self.root, &served.relative).ok()?;
-        if self.root_identity.is_some_and(|listed| listed != root) {
-            return None;
-        }
-        let mut file = served.file.lock().unwrap_or_else(PoisonError::into_inner);
-        match &mut file.source {
-            Origin::File(_) => file.id = Some(identity),
-            Origin::Checked(checked) => {
-                if checked.root_identity != root {
-                    return None;
-                }
-                checked.identity = identity;
-            }
-            Origin::Bytes(_) => return None,
-        }
-        Some(opened)
-    }
-}
-
-impl Source for Listed {
-    fn read(&self, entry: u32, offset: u64, len: u32) -> Part {
-        let Some(Some(served)) = self.served.get(entry as usize) else {
-            return Part::status(wire::REFUSED);
-        };
-        let file = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        if let Origin::Bytes(bytes) = &file.source {
-            let start = usize::try_from(offset).unwrap_or(usize::MAX).min(bytes.len());
-            let end = start.saturating_add(len as usize).min(bytes.len());
-            return Part::ok(bytes.get(start..end).unwrap_or_default().to_vec());
-        }
-        for _ in 0..STABLE_TRIES {
-            // The file read so far; another one at its path once it was replaced.
-            let file = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let Some(opened) = open(&file).ok().or_else(|| self.relist(served)) else {
-                return Part::status(wire::FAILED);
-            };
-            let Ok(before) = opened.metadata() else { return Part::status(wire::FAILED) };
-            let Some(bytes) = read_range(&opened, before.len(), offset, len) else {
-                return Part::status(wire::FAILED);
-            };
-            // Read while it was being written: again.
-            let Ok(after) = opened.metadata() else { return Part::status(wire::FAILED) };
-            if (after.len(), mtime_ns(&after)) != (before.len(), mtime_ns(&before)) {
-                continue;
-            }
-            if (before.len(), mtime_ns(&before)) == (served.size, served.mtime_ns) {
-                return Part::ok(bytes);
-            }
-            // Changed since the manifest: its stat now, which the machine takes as the file's,
-            // and the bytes as they are now. Answered so for as long as it differs from the
-            // manifest, so an answer lost with a dropped stream is given again.
-            let stat = wire::Restat {
-                size: before.len(),
-                mtime_ns: mtime_ns(&before),
-                mode: local::permissions_of(before.mode()),
-            };
-            return Part::restated(stat, &bytes);
-        }
-        Part::status(wire::FAILED)
-    }
-
-    fn whole(&self, entry: u32) -> Part {
-        let size = self
-            .served
-            .get(entry as usize)
-            .and_then(Option::as_ref)
-            .map_or(0, |served| served.size);
-        if size > u64::from(wire::MAX_READ) {
-            return Part::status(wire::FAILED);
-        }
-        // The whole file as it is now, which may have grown since the manifest.
-        let mut part = self.read(entry, 0, wire::MAX_READ);
-        if part.restat().is_some_and(|(stat, _)| stat.size > u64::from(wire::MAX_READ)) {
-            // Too big for a batch now: the machine reads it in ranges.
-            part.keep_stat_only();
-        }
-        part
-    }
-}
-
 /// File bytes this server answered the machine with, over every connection of one projection.
 /// The log gets a `sent` line at most once a second while reads come, and after each connection.
 #[derive(Default)]
@@ -1687,3 +1537,7 @@ impl Source for Counted<'_> {
 #[cfg(test)]
 #[path = "project_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "project_heap_tests.rs"]
+mod heap_tests;

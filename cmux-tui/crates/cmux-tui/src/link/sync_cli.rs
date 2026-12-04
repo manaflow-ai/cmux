@@ -84,6 +84,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
+use listed::{open, size};
 use local::{LocalFile, Source};
 use remote::{Remote, RemoteEntry};
 
@@ -727,12 +728,12 @@ pub(super) fn copy_folder_with_progress(
             anyhow::bail!("{} changed while it was sent; the rest was not sent", local.display());
         }
         let file = LocalFile {
-            source: Source::Checked(local::Checked {
+            source: Source::Checked(Box::new(local::Checked {
                 root: local.to_path_buf(),
                 relative: relative.clone(),
                 root_identity: identity,
                 identity: found,
-            }),
+            })),
             permissions: file.permissions,
             id: None,
         };
@@ -1745,25 +1746,6 @@ impl Listings {
     }
 }
 
-/// No symlink follow, no FIFO block; regular files only.
-fn open(file: &LocalFile) -> anyhow::Result<Box<dyn std::io::Read>> {
-    Ok(match &file.source {
-        Source::File(path) => Box::new(local::open_listed(path, file.id)?),
-        Source::Checked(checked) => {
-            let (opened, identity, root) = place::open_beneath(&checked.root, &checked.relative)?;
-            if identity != checked.identity || root != checked.root_identity {
-                anyhow::bail!(
-                    "{} in {} changed after it was checked",
-                    checked.relative,
-                    checked.root.display()
-                );
-            }
-            Box::new(opened)
-        }
-        Source::Bytes(bytes) => Box::new(std::io::Cursor::new(bytes.clone())),
-    })
-}
-
 /// A push whose new files need more room than the machine has left.
 #[derive(Debug)]
 pub(super) struct TooBig {
@@ -1831,16 +1813,6 @@ pub(super) fn bytes_text(bytes: u64) -> String {
     let (whole, tenth) = (tenths / 10, tenths % 10);
     let name = UNITS.get(unit).copied().unwrap_or("PB");
     if tenth == 0 { format!("{whole} {name}") } else { format!("{whole}.{tenth} {name}") }
-}
-
-fn size(file: &LocalFile) -> anyhow::Result<u64> {
-    Ok(match &file.source {
-        Source::File(path) => local::open_listed(path, file.id)?.metadata()?.len(),
-        Source::Checked(checked) => {
-            place::open_beneath(&checked.root, &checked.relative)?.0.metadata()?.len()
-        }
-        Source::Bytes(bytes) => bytes.len() as u64,
-    })
 }
 
 /// `file`'s SHA-256 and the bytes it was read from, from one read of it.

@@ -174,6 +174,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `png-off-main` | main-thread hangs (PNG encode on main vs detached) | 2800x1800 PNG, idle and under memory pressure | no |
 | `phone-speed` | iOS | 100 and 10,000 terminal lines | yes (`phone-speed-icount`) |
 | `post-update` | update | n/a | no |
+| `projection-serve-heap` | cloud (a projected folder's server on the Mac, cmux#74045) | N files, before and after | partly: `a_served_file_keeps_no_path_and_its_listing_peaks_low` (heap per served file and the listing's peak) runs with cmux-tui-lib's tests |
 | `projection-scale` | cloud | N files | no |
 | `projection-way-back` | cloud | N files | no |
 | `published-idle` | apps | n/a | no |

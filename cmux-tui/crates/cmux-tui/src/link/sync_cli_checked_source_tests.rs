@@ -16,12 +16,12 @@ fn a_checked_file_reached_through_a_swapped_folder_is_not_read() {
     let (meta, top) =
         (std::fs::metadata(inside.join("app.toml")).unwrap(), std::fs::metadata(&root).unwrap());
     let file = LocalFile {
-        source: Source::Checked(local::Checked {
+        source: Source::Checked(Box::new(local::Checked {
             root,
             relative: "docs/app.toml".into(),
             root_identity: (top.dev(), top.ino()),
             identity: (meta.dev(), meta.ino()),
-        }),
+        })),
         permissions: 0o644,
         id: None,
     };

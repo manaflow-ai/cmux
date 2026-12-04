@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::super::{base, local};
 use super::{
-    CarryFiles, GIVE_UP_AFTER, Listed, Offer, Rules, base_of_listing, code, dial, elapsed_ms,
-    fitted, from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
+    CarryFiles, GIVE_UP_AFTER, Listed, Offer, base_of_listing, code, dial, elapsed_ms, fitted,
+    from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
     ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
     stamp_ready, supports,
 };
@@ -35,7 +35,7 @@ pub(super) fn list_full(
     dirs: Vec<String>,
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
     let carry = projection_carry(folder);
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let set = local::listed_lean(folder)?;
     let listed = fitted(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
 }

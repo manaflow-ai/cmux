@@ -54,10 +54,12 @@ pub(super) use super::listed::{add_entry, add_working, git_text, open_listed, wa
 #[derive(Clone, Debug)]
 pub(super) enum Source {
     File(PathBuf),
+    /// The file at its own path below a lean listing's folder ([`LocalSet::lean`], cmux#74045).
+    Here,
     /// A file an upload checked below its folder, opened one name at a time
     /// with no symlink followed, and only while it and the folder are still
-    /// the device and inode they were when checked.
-    Checked(Checked),
+    /// the device and inode they were when checked. Boxed: every listed file is 56 bytes smaller.
+    Checked(Box<Checked>),
     /// Bytes made here (a cleaned git config or reflog).
     Bytes(Vec<u8>),
 }
@@ -99,6 +101,8 @@ pub(super) struct LocalSet {
     /// What a first pass ([`first_pass`]) left on this Mac, for the note on the machine
     /// ([`super::left_note`]); none for a copy sent whole.
     pub left: Option<super::left_note::LeftOnMac>,
+    /// A projection's folder, whose files are kept as [`Source::Here`] ([`listed_lean`]).
+    pub lean: Option<PathBuf>,
 }
 
 impl LocalSet {
@@ -111,6 +115,7 @@ impl LocalSet {
             git: false,
             cap: None,
             left: None,
+            lean: None,
         }
     }
 
@@ -125,6 +130,7 @@ impl LocalSet {
         if let Some(cap) = self.cap.as_mut() {
             cap.charge(&relative, bytes)?;
         }
+        let file = projection::lean(self.lean.as_deref(), &relative, file);
         self.files.insert(relative, file);
         Ok(())
     }
@@ -270,15 +276,7 @@ pub(super) fn listed(
 
 #[path = "local_projection.rs"]
 mod projection;
-pub(super) use projection::{harness, listed_projection};
-
-/// Whether `relative` is a repository's own state (`.git` or inside one, at any depth).
-pub(super) fn in_history(relative: &str) -> bool {
-    relative == ".git"
-        || relative.starts_with(".git/")
-        || relative.ends_with("/.git")
-        || relative.contains("/.git/")
-}
+pub(super) use projection::{harness, in_history, listed_lean, listed_projection};
 
 /// What a copy past its limits sends before the chat starts, out of what was listed: no
 /// repository history (`.git` at any depth: a part of one is no repository), then the smallest
