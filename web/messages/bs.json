@@ -1,5 +1,7 @@
 {
-  "guestCLI": { "useReasonSharedMachine": "obavezno: ova mašina se dijeli s timom" },
+  "guestCLI": {
+    "useReasonSharedMachine": "obavezno: ova mašina se dijeli s timom"
+  },
   "agentHarness": {
     "title": "Otkrivena konfiguracija harnessa",
     "selectionNotice": "Odabir provajdera ne pokreće niti omogućava ove harness-e.",
@@ -443,7 +445,8 @@
       "team": "Tim",
       "mobileDevices": "Mobilni uređaji",
       "settings": "Postavke",
-      "teams": "Timovi"
+      "teams": "Timovi",
+      "connectivity": "Zdravlje veze"
     },
     "home": {
       "coderouterName": "Coderouter",
@@ -1336,6 +1339,22 @@
       "mobileDevices": "Povezivanje telefona i tableta dio je plana Pro.",
       "action": "Nadogradi na Pro",
       "comparePlans": "Uporedi planove"
+    },
+    "connectivity": {
+      "metaTitle": "Zdravlje veze · cmux",
+      "title": "Zdravlje veze",
+      "description": "Private iOS-to-Mac connection reliability, latency, path mix, and drop timeline for your signed-in account.",
+      "windowLabel": "Time window",
+      "macFilterLabel": "Filter by Mac",
+      "allMacs": "All Macs",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "loading": "Loading connection health…",
+      "unavailable": "Could not load connection health. Refresh or try again.",
+      "emptyTitle": "No connection telemetry yet",
+      "emptyDescription": "Connect your iPhone to one of your Macs to start recording latency, path switches, and reconnect events here.",
+      "eventsTitle": "Recent events",
+      "noEvents": "No events match this filter in the selected window."
     }
   },
   "community": {

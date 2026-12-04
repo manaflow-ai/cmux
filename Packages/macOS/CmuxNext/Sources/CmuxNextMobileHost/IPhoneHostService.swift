@@ -275,7 +275,7 @@ public final class IPhoneHostService {
         wakeObserver = MainActorObservation(NSWorkspace.didWakeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
             guard let self, allowed, account != nil, !removed else { return }
             let supervisor = supervisor
-            // task-owner: one control-line write per wake; ends after the actor hop.
+            // task-owner: one control-line write + fresh token push per wake; ends after the actor hop.
             Task { await supervisor.networkChanged() }
         }
         let states = supervisor.states
@@ -348,7 +348,7 @@ public final class IPhoneHostService {
         // task-owner: stored in `listing`; a newer read cancels it
         listing = Task { [weak self] in
             do {
-                let phones = try await directory.phones(token: dependencies.accessToken(false))
+                let phones = try await Self.fetchPhonesWithRetry(directory: directory, accessToken: dependencies.accessToken)
                 guard !Task.isCancelled else { return }
                 self?.knownPhones = phones
                 self?.phonesKnown = true
@@ -390,12 +390,12 @@ public final class IPhoneHostService {
     public func accountChanged(_ account: Account?) {
         guard account != self.account else { return }
         let signedOut = account == nil && self.account != nil
-        // Signing out after a removal and signing in again allows connections again. (A
-        // relaunch restores the session without a sign-out, so the removal holds.)
         if removed, account == nil { signedOutSinceRemoval = true }
         if account != nil, signedOutSinceRemoval {
             signedOutSinceRemoval = false
             clearRemoval()
+        } else if removed, let next = account, let prev = self.account, next.userID != prev.userID || next.teamID != prev.teamID {
+            removed = false
         }
         self.account = account
         phonesKnown = false
@@ -690,7 +690,7 @@ public final class IPhoneHostService {
                 return
             }
             // Removed by the owner (this launch or an earlier one): stay stopped.
-            if let key, MobileHostRemovalMarker(directory: dependencies.stateDirectory).account() == key {
+            if let key, await Self.readMarkedRemovalAccount(stateDirectory: dependencies.stateDirectory) == key {
                 self?.removed = true
                 self?.setKeepAwake(false)
                 await supervisor.stop(phase: .removed)

@@ -163,7 +163,7 @@ echoes the token),
 `rate_limited` (429, with `retry-after` seconds; 0.7.0 per-user limits: 300 requests a minute overall, 30 `GET /v1/ice`, 10 invites, 60 notifications per Mac),
 `conflict` (409, 0.14.0: a mailbox item id reused with another blob),
 `build_space.invalid` (400), `build_space.not_allowed` (403) and
-`build_space.device_conflict` (409) ("Build spaces", 0.16.0), `store.schema_outdated` (503, 0.16.0: the
+`build_space.device_conflict` (409) ("Build spaces", 0.16.0), `session_ended` (403, relay join for a verified party whose session ended within the 60 s grace window; non-parties still get `not_in_session`), `auth_unavailable` (503, transient JWKS fetch outage; clients keep their session and retry), `store.schema_outdated` (503, 0.16.0: the
 Worker was deployed before its database migration; the message names it), `membership_unavailable` / `invite_failed` / `hub_unavailable` (502; `hub_unavailable` since 0.10.0 when the caller's hub refuses a signaling socket for an internal reason).
 
 | Method + path | Body / result |
@@ -186,6 +186,10 @@ Worker was deployed before its database migration; the message names it), `membe
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
 | `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
+| `POST /v1/me/connectivity/events` | `{events:[{atMs?, event, macDeviceId?, phoneDeviceId?, sessionId?, transport?, path?, reason?, code?, durationMs?, detail?}]}` (at most 32 per call; "Personal connectivity telemetry" below) → `{accepted:n}`. Stored privately in the caller's own `TeamHub` Durable Object (14-day retention, capped at 2,000 events, wiped by `DELETE /v1/me`) |
+| `GET /v1/me/connectivity/summary` | `?window=24h\|7d\|14d&macDeviceId=<id>` → per-account connection quality rollup (sample count, reconnect/drop/auth/stall counts, RTT p50/p95, setup p50/p95, loss %, path share, per-Mac breakdown) read exclusively from the caller's own `TeamHub` Durable Object |
+| `GET /v1/me/connectivity/series` | `?window=24h\|7d\|14d&bucket=5m\|1h\|6h&macDeviceId=<id>` → bucketed RTT p50/p95, setup p50, loss %, path counts, and reconnect/drop counts for charts |
+| `GET /v1/me/connectivity/events` | `?window=24h\|7d\|14d&macDeviceId=<id>&limit=1..200` → recent private connection lifecycle events for the caller's own account |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
 `auth;dur=1, member;dur=0, db_connect;dur=5, db;dur=82, hub;dur=12, total;dur=101`
@@ -474,6 +478,15 @@ without waking, so this costs nothing per ping.
 - `quietMs` is relative to the hub's clock when it answered, so the phone's
   clock does not matter. Absent when the Mac is offline, and from a hub that
   predates it. Clients that do not know it ignore it.
+- The hub computes `lastHeard(ws)` as the maximum of socket connect time, last
+  application `ping`, last received JSON text frame, and WebSocket auto-response
+  pong timestamp, so an active Mac sending signaling frames is never falsely
+  reaped as `4005 silent`.
+- Replacing an already-fresh (`quietMs < FRESH_MS`) same-team Mac socket with
+  unchanged `name` and `peerRelay` suppresses redundant `presence { online: true }`
+  broadcasts so phones do not re-trigger unnecessary presence churn.
+- A signal targeting an offline peer checks admission (`canAdmit`) before
+  inserting a `sessions` row, avoiding orphaned 24-hour session rows.
 - The Mac host pings every 15 s. A Mac with `quietMs` under 18000 (the
   link's `FRESH_WITHIN`, the hub's `FRESH_MS`) is awake: dial it now. One
   past it is online but probably asleep.
@@ -534,8 +547,8 @@ is forwarded, and the service never answers it.
   transport (`cmux-mobile-link/src/outbox_wait.rs`). `echo` slow with
   `outboxUs` slow is the phone's own writer, not the network or the Mac.
   Clamped to 600000000.
-- Bounded: every stat is under 768 bytes; ms values are clamped to 600000.
-  It names no user, device, session or address.
+- Bounded: every stat is under 1024 bytes (768 bytes without optional routing ids); ms values are clamped to 600000.
+  `macDeviceId` and `sessionId` (optional, added 2026-12-03) attribute the sample to a specific Mac/session inside the caller's private `TeamHub` telemetry store (`conn_samples`) and are **never** emitted to public `Workers Logs`. Public logs continue to carry no user, device, session, or address.
 - `portmap` (optional, added 2026-11-24): `{"by":"pcp"|"nat-pmp"|"upnp"|"unknown","used":bool}`,
   present when the Mac offered a NAT-mapped endpoint ("Mapped endpoints"): which
   protocol mapped it, and whether the link's direct route goes to it. The
@@ -628,7 +641,9 @@ relay was retired: [docs/cmux-next/phone-link-https-relay.md](../docs/cmux-next/
   bound to that session at its first admitted signal (the session's
   initiator or responder, while the session lives: 24 h, or until `bye` or
   the device's removal), in the caller's build space, presenting that
-  device's own ticket: anyone else gets `403 not_in_session`, a session no
+  device's own ticket: a verified party whose session ended within the last
+  60 s gets `403 session_ended` (a clean stop, never a retry storm); anyone else
+  gets `403 not_in_session`, a session no
   signal opened, a missing or wrong ticket, or another device's ticket too.
   `503 relay_off` when the Worker's `LINK_RELAY_MODE` is `off` (the kill
   switch); an older Worker answers `404`. A malformed `%` escape in the path
@@ -3220,3 +3235,12 @@ as `app_relaunched`, at the time it was last seen.
   teammates hit within 10 minutes is flagged as likely service-side; a phone that could not reach the
   service is flagged as a likely service outage.
 - 10 reports a minute per user (`INCIDENT_LIMIT`).
+
+## Personal connectivity telemetry (added 2026-12-03, backward compatible)
+
+Every signed-in user can inspect their own iOS↔Mac connection history across the web dashboard (`/dashboard/connectivity`), Mac Settings → Mobile, iOS Settings → Connection Health, and `cmux device connectivity`.
+
+- **Isolation & storage:** Samples (`conn_samples`, from `link_stat`) and lifecycle events (`conn_events`, from `POST /v1/me/connectivity/events` and hub socket/session transitions) live exclusively in the owner's `TeamHub` Durable Object SQLite database, scoped by build space. Retention is 14 days, bounded to 5,000 samples and 2,000 events per hub (oldest rows pruned). `DELETE /v1/me` clears both tables.
+- **Privacy:** Bearer tokens, raw IP addresses, and terminal/chat payloads are never stored. Public `Workers Logs` (`{"event":"link_stat",...}`) remain strictly free of user, device, and session identifiers.
+- **Event kinds:** `dial_start`, `dial_ok`, `dial_fail`, `link_drop`, `standby_promote`, `path_switch`, `roam`, `probe_timeout`, `acpmux_recover`, `presence_drop`, `host_restart`, `auth_refresh`, `input_degrade`.
+- **Browser CORS:** `/v1/me/connectivity/*` sets strict allowlisted CORS (`https://cmux.com`, `https://*.cmux.dev`, and `http://localhost:*` / `http://127.0.0.1:*` in dev) with `Authorization` allowed.

@@ -294,6 +294,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var lastSize: (columns: Int, rows: Int)?
     private var attached = false
     private var attaching = false
+    /// A `reconnect()` arrived while an attach on an older/dead channel was still
+    /// in flight: re-run `attach()` as soon as the current attempt unwinds.
+    private var pendingReconnect = false
+    /// Tracked delayed retry task so `stop()`, `attach()`, and `reconnect()` cancel it cleanly.
+    private var retryAttachTask: Task<Void, Never>?
+    /// Optional provider for the underlying link's measured RTT (ms), used to
+    /// scale liveness ping timeouts on high-latency cellular/TURN paths.
+    public var linkRTTMillis: (@MainActor () -> UInt32?)?
     /// The daemon said the surface is gone (`detached`): never reattach.
     private var ended = false
     /// Attached to the surface now.
@@ -661,14 +669,29 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         autoReattach?.cancel()
         autoReattach = nil
         autoReattaching = false
+        retryAttachTask?.cancel()
+        retryAttachTask = nil
+        pendingReconnect = false
         stopLiveness()
         inputUnansweredSince = nil
     }
 
-    /// Attaches again after a dropped link. A no-op while attached or
-    /// attaching, before `start`, and after the surface ended.
+    /// Attaches again after a dropped link. If an attach is already in flight
+    /// (for example on a dead old link), records a pending reconnect and closes
+    /// any bound client so the old attach unwinds and immediately reattaches on
+    /// the new link.
     public func reconnect() {
-        guard handler != nil, !attached, !attaching, !ended else { return }
+        guard handler != nil, !attached, !ended else { return }
+        retryAttachTask?.cancel()
+        retryAttachTask = nil
+        if attaching {
+            pendingReconnect = true
+            if let old = client {
+                client = nil
+                Task { await old.close() }
+            }
+            return
+        }
         if gaveUp {
             // A fresh round of retries, from the shortest delay.
             gaveUp = false
@@ -808,11 +831,26 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         // Whoever attaches now (a new link, Retry, a key) supersedes a pending self-reattach.
         autoReattach?.cancel()
         autoReattach = nil
+        retryAttachTask?.cancel()
+        retryAttachTask = nil
         attaching = true
-        defer { attaching = false }
+        defer {
+            attaching = false
+            if pendingReconnect, !attached, handler != nil, !ended {
+                pendingReconnect = false
+                if gaveUp {
+                    gaveUp = false
+                    attachRetries = 0
+                }
+                Task { [weak self] in await self?.attach() }
+            }
+        }
         do {
             let client = try await open()
-            guard handler != nil else { return }
+            guard handler != nil else {
+                await client.close()
+                return
+            }
             self.client = client
             await client.start()
             // A reattach (or a retry) first asks where the terminal is: a Mac
@@ -1081,9 +1119,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 let delay = reattachBackoff[attachRetries]
                 attachRetries += 1
                 if let client = self.client { self.client = nil; Task { await client.close() } }
-                Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(delay))
-                    self?.reconnect()
+                retryAttachTask?.cancel()
+                retryAttachTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    guard let self, !Task.isCancelled else { return }
+                    self.retryAttachTask = nil
+                    self.reconnect()
                 }
                 return
             }
@@ -1855,7 +1896,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 let stalled = self.inputUnansweredSince.map { at - max($0, provenAt) >= self.livenessSendWait } ?? false
                 let quiet = self.inputUnansweredSince == nil && at - provenAt >= self.livenessQuietWait
                 guard stalled || quiet else { continue }
-                let timeout = self.livenessPingTimeout
+                let timeout = self.effectiveLivenessPingTimeout()
                 let answered = (try? await Self.within(timeout) {
                     try await client.request("ping", deadline: timeout)
                 }) != nil
@@ -1872,6 +1913,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 return
             }
         }
+    }
+
+    private func effectiveLivenessPingTimeout() -> Duration {
+        guard let rtt = linkRTTMillis?(), rtt > 333 else { return livenessPingTimeout }
+        return min(.seconds(8), max(livenessPingTimeout, .milliseconds(Int(rtt) * 6)))
     }
 
     private func stopLiveness() {

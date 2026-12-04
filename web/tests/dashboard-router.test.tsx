@@ -111,6 +111,7 @@ describe("dashboard router", () => {
     ["/dashboard/testflight", "/shell/dashboard/testflight"],
     ["/dashboard/coderouter", "/shell/dashboard/coderouter"],
     ["/dashboard/mobile-devices", "/shell/dashboard/mobile-devices"],
+    ["/dashboard/connectivity", "/shell/dashboard/connectivity"],
     ["/dashboard/settings", "/shell/hub/dashboard/settings/"],
     ["/dashboard/settings/api-keys", "/shell/hub/dashboard/settings/api-keys"],
     ["/dashboard/teams", "/shell/hub/dashboard/teams"],

@@ -70,6 +70,8 @@ pub struct RelayEndpoint {
     /// This side's device id: the relay admits the two devices of the
     /// session.
     pub device_id: String,
+    /// Proxy and TLS trust settings (the same corporate egress path as signaling).
+    pub egress: crate::egress::Egress,
     token: Arc<dyn Fn() -> TokenFuture + Send + Sync>,
 }
 
@@ -90,7 +92,19 @@ impl RelayEndpoint {
         device_id: impl Into<String>,
         token: impl Fn() -> TokenFuture + Send + Sync + 'static,
     ) -> Self {
-        Self { base_url: base_url.into(), build_space, device_id: device_id.into(), token: Arc::new(token) }
+        Self {
+            base_url: base_url.into(),
+            build_space,
+            device_id: device_id.into(),
+            egress: crate::egress::Egress::default(),
+            token: Arc::new(token),
+        }
+    }
+
+    /// Override how the relay connection leaves this device (corporate proxy / OS roots).
+    pub fn with_egress(mut self, egress: crate::egress::Egress) -> Self {
+        self.egress = egress;
+        self
     }
 
     /// An endpoint with one fixed token (the phone's dial carries a fresh one).
@@ -169,6 +183,12 @@ impl RelayFailure {
     pub fn is_final(&self) -> bool {
         matches!(self, Self::Refused { status: 404 | 503, .. } | Self::Refused { status: 403, .. })
     }
+
+    /// The session was already ended by a peer `bye` racing this relay join
+    /// (`403 session_ended`): stop joining quietly without declaring the network blocked.
+    pub fn is_session_ended(&self) -> bool {
+        matches!(self, Self::Refused { status: 403, code } if code == "session_ended")
+    }
 }
 
 /// The failed upgrade as a [`RelayFailure`].
@@ -244,12 +264,38 @@ impl RelayCarrier {
         if let Some(space) = &endpoint.build_space {
             headers.insert(crate::build_space::HEADER, header(space.as_str())?);
         }
-        // Through the egress gate (docs/privacy.md) before the dial.
-        let join = cmux_egress::ws::connect_async(request, "cmux_mobile_link::dial::relay");
+        // Through the egress gate (docs/privacy.md), then the system's proxy and OS trust store
+        // (same egress path as signaling, so corporate proxies and MDM roots work for the HTTPS relay too).
+        let request = cmux_egress::ws::checked(request, "cmux_mobile_link::dial::relay")
+            .map_err(classify)?;
+        let uri = request.uri().clone();
+        let secure = uri.scheme_str() == Some("wss");
+        let host = uri
+            .host()
+            .ok_or_else(|| RelayFailure::Unreachable { detail: "missing relay host".into() })?
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned();
+        let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+        let egress = endpoint.egress.clone();
+        let join = async move {
+            let (tcp, _via) = crate::egress::connect_tcp(&host, port, secure, &egress)
+                .await
+                .map_err(|error| RelayFailure::Unreachable { detail: error.to_string() })?;
+            let connector = if secure {
+                let config = crate::egress::tls::client_config(&egress.trust)
+                    .map_err(|detail| RelayFailure::TlsRejected { detail })?;
+                tokio_tungstenite::Connector::Rustls(config)
+            } else {
+                tokio_tungstenite::Connector::Plain
+            };
+            tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+                .await
+                .map_err(classify)
+        };
         let (socket, _) = tokio::time::timeout(JOIN_WAIT, join)
             .await
-            .map_err(|_| RelayFailure::Timeout)?
-            .map_err(classify)?;
+            .map_err(|_| RelayFailure::Timeout)??;
         let expected = uuid::Uuid::parse_str(peer_device).ok().map(|id| PeerId(*id.as_bytes()));
         Ok(Self::run(socket, expected))
     }

@@ -108,6 +108,16 @@ public final class MobileHostProcess: Sendable {
         process?.terminate()
     }
 
+    /// Sends SIGKILL if the child is still running after a graceful stop timed out.
+    public func forceKill() {
+        let pid = state.withLock { state -> Int32? in
+            state.exitStatus == nil ? state.process?.processIdentifier : nil
+        }
+        if let pid, pid > 0 {
+            kill(pid, SIGKILL)
+        }
+    }
+
     /// The log file opened for appending, created with mode 0600 and
     /// started over once it passes 1 MB.
     static func logHandle(_ url: URL?) -> FileHandle? {

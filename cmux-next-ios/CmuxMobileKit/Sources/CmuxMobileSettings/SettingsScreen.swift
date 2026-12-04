@@ -88,6 +88,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Devices", symbol: "laptopcomputer.and.iphone", value: devicesValue)
                     }
                     .accessibilityIdentifier("settings.devices")
+                    NavigationLink(value: SettingsRoute.connectionHealth) {
+                        SettingsLabel(
+                            verbatim: String(localized: "mobile.connectivity.title", defaultValue: "Connection Health", bundle: .module),
+                            symbol: "waveform.path.ecg"
+                        )
+                    }
+                    .accessibilityIdentifier("settings.connectionHealth")
                     if screenSharing != nil {
                         NavigationLink(value: SettingsRoute.screenSharing) {
                             SettingsLabel("Screen Sharing", symbol: "rectangle.on.rectangle")
@@ -298,6 +305,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
         case .transport: TransportPage(settings: settings, store: store, relayAvailable: directory?.relayAvailable)
         case .devices: DevicesPage(store: store, directory: directory, list: deviceList)
+        case .connectionHealth: ConnectionHealthPage(store: store, directory: directory)
         case .terminal: TerminalPage(settings: settings)
         case .terminalSizing: TerminalSizingMacsPage(store: store)
         case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, service: sizing)
@@ -328,7 +336,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
-    case account, team, transport, devices, terminal, composer, notifications, acknowledgements
+    case account, team, transport, devices, connectionHealth, terminal, composer, notifications, acknowledgements
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
     /// Chief Calls: the OpenAI API key, model and voice for live calls with Chief.
@@ -356,7 +364,7 @@ public enum SettingsRoute: Hashable, Sendable {
             self = .devices
             return
         }
-        let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
+        let all: [SettingsRoute] = [.account, .team, .transport, .devices, .connectionHealth, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus, .devSwitches]
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }

@@ -145,10 +145,12 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         // Link up arms the heartbeat and the first probe's bound.
         let firstBound = drop.advanced(by: LinkController.foregroundProbeTimeout + LinkController.probeGrace)
         // The first probe's answer has reached the controller (its rtt), so
-        // the beat's probe is not skipped as one still in flight.
+        // the beat's probe is not skipped as one still in flight and the
+        // completed probe's timeout timer has been cancelled cleanly.
         try await eventually {
             controller.phase == .connected(.wireGuard, .direct, rttMillis: 1)
-                && clock.isSleeping(untilAll: [beat, firstBound])
+                && clock.isSleeping(until: beat)
+                && !clock.isSleeping(until: firstBound)
         }
         dialer.first.dropSilently()
         clock.advance(by: LinkController.heartbeat)

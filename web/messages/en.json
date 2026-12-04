@@ -464,7 +464,8 @@
       "testflight": "iOS TestFlight",
       "mobileDevices": "Mobile devices",
       "settings": "Settings",
-      "teams": "Teams"
+      "teams": "Teams",
+      "connectivity": "Connection health"
     },
     "home": {
       "title": "Dashboard",
@@ -1566,6 +1567,22 @@
       "mobileDevices": "Connecting your phone and tablet is part of Pro.",
       "action": "Upgrade to Pro",
       "comparePlans": "Compare plans"
+    },
+    "connectivity": {
+      "metaTitle": "Connection health · cmux",
+      "title": "Connection health",
+      "description": "Private iOS-to-Mac connection reliability, latency, path mix, and drop timeline for your signed-in account.",
+      "windowLabel": "Time window",
+      "macFilterLabel": "Filter by Mac",
+      "allMacs": "All Macs",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "loading": "Loading connection health…",
+      "unavailable": "Could not load connection health. Refresh or try again.",
+      "emptyTitle": "No connection telemetry yet",
+      "emptyDescription": "Connect your iPhone to one of your Macs to start recording latency, path switches, and reconnect events here.",
+      "eventsTitle": "Recent events",
+      "noEvents": "No events match this filter in the selected window."
     }
   },
   "vault": {

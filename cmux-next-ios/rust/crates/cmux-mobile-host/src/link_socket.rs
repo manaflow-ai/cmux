@@ -131,11 +131,25 @@ async fn handle(stream: UnixStream, dialer: Arc<Dialer>) -> Result<()> {
         }
         Some("open") => open(&dialer, &request, read, write).await,
         Some("traffic") => reply(&mut write, traffic_reply(Instant::now())).await,
+        Some("health") => reply(&mut write, health_reply(&dialer)).await,
         _ => {
-            reply(&mut write, json!({"error": "bad_request", "message": "op is machines, open or traffic"}))
+            reply(&mut write, json!({"error": "bad_request", "message": "op is machines, open, traffic or health"}))
                 .await
         }
     }
+}
+
+/// `{"op":"health"}`: live signaling, roam, and active session health of this hostd.
+fn health_reply(dialer: &Dialer) -> Value {
+    let signaling = dialer.signaling.borrow().clone();
+    let mut answer = crate::host::HostHealth::shared().snapshot(signaling.as_ref());
+    if let Some(fields) = answer.as_object_mut() {
+        fields.insert("ok".into(), json!(true));
+        fields.insert("pid".into(), json!(std::process::id()));
+        fields.insert("device_id".into(), json!(dialer.device_id));
+        fields.insert("device_name".into(), json!(dialer.device_name));
+    }
+    answer
 }
 
 /// `{"op":"traffic"}`: this host's bytes in and out per service (`traffic.rs`).
@@ -150,10 +164,19 @@ fn traffic_reply(now: Instant) -> Value {
 
 async fn machines(dialer: &Dialer) -> Result<Vec<Value>> {
     let token = dialer.tokens.access_token().await?;
-    let devices = ApiClient::new(&dialer.base_url, &token)
+    let devices = match ApiClient::new(&dialer.base_url, &token)
         .with_build_space(dialer.build_space.clone())
         .my_devices()
-        .await?;
+        .await
+    {
+        Ok(devices) => devices,
+        Err(error) => {
+            if matches!(error, cmux_mobile_link::api::ApiError::Status { status: 401, .. }) {
+                dialer.tokens.invalidate_token(&token).await;
+            }
+            return Err(error.into());
+        }
+    };
     Ok(devices
         .into_iter()
         .filter(|d| d.kind == "mac")

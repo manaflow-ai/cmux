@@ -1,5 +1,7 @@
 {
-  "guestCLI": { "useReasonSharedMachine": "必需：此机器与团队共享" },
+  "guestCLI": {
+    "useReasonSharedMachine": "必需：此机器与团队共享"
+  },
   "agentHarness": {
     "title": "检测到的 harness 配置",
     "selectionNotice": "选择提供商不会启动或启用这些 harness。",
@@ -443,7 +445,8 @@
       "team": "团队",
       "mobileDevices": "移动设备",
       "settings": "设置",
-      "teams": "团队"
+      "teams": "团队",
+      "connectivity": "连接健康"
     },
     "home": {
       "coderouterName": "Coderouter",
@@ -1336,6 +1339,22 @@
       "mobileDevices": "连接手机和平板包含在 Pro 中。",
       "action": "升级到 Pro",
       "comparePlans": "比较套餐"
+    },
+    "connectivity": {
+      "metaTitle": "连接健康 · cmux",
+      "title": "连接健康",
+      "description": "Private iOS-to-Mac connection reliability, latency, path mix, and drop timeline for your signed-in account.",
+      "windowLabel": "Time window",
+      "macFilterLabel": "Filter by Mac",
+      "allMacs": "All Macs",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "loading": "Loading connection health…",
+      "unavailable": "Could not load connection health. Refresh or try again.",
+      "emptyTitle": "No connection telemetry yet",
+      "emptyDescription": "Connect your iPhone to one of your Macs to start recording latency, path switches, and reconnect events here.",
+      "eventsTitle": "Recent events",
+      "noEvents": "No events match this filter in the selected window."
     }
   },
   "community": {

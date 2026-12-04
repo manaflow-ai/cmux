@@ -302,21 +302,176 @@ public struct LiveAPI: Sendable {
         _ = try await call("POST", "v1/teams/\(teamID)/invites", body: ["email": email])
     }
 
+    /// `POST /v1/me/connectivity/events`: sanitized client connectivity telemetry
+    /// stored privately in this account's hub for the Connection Health dashboard.
+    public struct ConnectivityEventInput: Encodable, Equatable, Sendable {
+        public var ts: Int64
+        public var kind: String
+        public var macDeviceId: String?
+        public var sessionId: String?
+        public var transport: String?
+        public var path: String?
+        public var setupMs: Int?
+        public var rttMs: Int?
+        public var durationMs: Int?
+        public var reasonCode: String?
+        public var detail: String?
+
+        public init(ts: Int64, kind: String, macDeviceId: String? = nil, sessionId: String? = nil,
+                    transport: String? = nil, path: String? = nil, setupMs: Int? = nil, rttMs: Int? = nil,
+                    durationMs: Int? = nil, reasonCode: String? = nil, detail: String? = nil) {
+            self.ts = ts
+            self.kind = kind
+            self.macDeviceId = macDeviceId
+            self.sessionId = sessionId
+            self.transport = transport
+            self.path = path
+            self.setupMs = setupMs
+            self.rttMs = rttMs
+            self.durationMs = durationMs
+            self.reasonCode = reasonCode
+            self.detail = detail
+        }
+    }
+
+    public struct ConnectivitySummary: Decodable, Equatable, Sendable {
+        public struct Totals: Decodable, Equatable, Sendable {
+            public var samples: Int
+            public var dialOk: Int
+            public var dialFail: Int
+            public var connectSuccessRate: Double?
+            public var linkDrops: Int
+            public var shortLivedDrops: Int
+            public var roams: Int
+            public var probeTimeouts: Int
+            public var standbyPromotes: Int
+            public var signalingDrops: Int
+            public var silentReaps: Int
+            public var macReplaces: Int
+            public var acpmuxRecovers: Int
+            public var pathSwitches: Int
+            public var setupP50Ms: Int?
+            public var setupP95Ms: Int?
+            public var rttP50Ms: Int?
+            public var rttP95Ms: Int?
+            public var avgLossPct: Double?
+            public var pathMix: [String: Int]
+            public var transportMix: [String: Int]
+        }
+
+        public struct MacHealth: Decodable, Equatable, Sendable, Identifiable {
+            public var id: String { deviceId }
+            public var deviceId: String
+            public var name: String
+            public var online: Bool
+            public var lastSeenAt: String?
+            public var samples: Int
+            public var drops: Int
+            public var shortLivedDrops: Int
+            public var rttP50Ms: Int?
+            public var lastPath: String?
+        }
+
+        public var window: String
+        public var fromMs: Int64
+        public var toMs: Int64
+        public var totals: Totals
+        public var macs: [MacHealth]
+    }
+
+    public struct ConnectivitySeries: Decodable, Equatable, Sendable {
+        public struct Bucket: Decodable, Equatable, Sendable, Identifiable {
+            public var id: Int64 { ts }
+            public var ts: Int64
+            public var samples: Int
+            public var rttP50Ms: Int?
+            public var rttP95Ms: Int?
+            public var direct: Int
+            public var turn: Int
+            public var turnTls: Int
+            public var httpsRelay: Int
+            public var noPath: Int
+            public var drops: Int
+            public var shortLivedDrops: Int
+            public var roams: Int
+            public var signalingDrops: Int
+            public var dialOk: Int
+            public var dialFail: Int
+            public var pathSwitches: Int
+        }
+
+        public var window: String
+        public var bucketMs: Int64
+        public var fromMs: Int64
+        public var toMs: Int64
+        public var buckets: [Bucket]
+    }
+
+    public struct ConnectivityEventItem: Decodable, Equatable, Sendable, Identifiable {
+        public var id: Int64
+        public var ts: Int64
+        public var source: String
+        public var kind: String
+        public var macDeviceId: String?
+        public var sessionId: String?
+        public var transport: String?
+        public var path: String?
+        public var setupMs: Int?
+        public var rttMs: Int?
+        public var durationMs: Int?
+        public var reasonCode: String?
+        public var detail: String?
+    }
+
+    public func postConnectivityEvents(_ events: [ConnectivityEventInput]) async throws {
+        guard !events.isEmpty else { return }
+        struct Body: Encodable { var events: [ConnectivityEventInput] }
+        let payload = try JSONEncoder().encode(Body(events: events))
+        _ = try await callRaw("POST", "v1/me/connectivity/events", jsonBody: payload)
+    }
+
+    public func connectivitySummary(window: String = "24h", macDeviceId: String? = nil) async throws -> ConnectivitySummary {
+        var query = [URLQueryItem(name: "window", value: window)]
+        if let macDeviceId, !macDeviceId.isEmpty { query.append(URLQueryItem(name: "macDeviceId", value: macDeviceId)) }
+        let data = try await call("GET", "v1/me/connectivity/summary", query: query)
+        return try JSONDecoder().decode(ConnectivitySummary.self, from: data)
+    }
+
+    public func connectivitySeries(window: String = "24h", macDeviceId: String? = nil) async throws -> ConnectivitySeries {
+        var query = [URLQueryItem(name: "window", value: window)]
+        if let macDeviceId, !macDeviceId.isEmpty { query.append(URLQueryItem(name: "macDeviceId", value: macDeviceId)) }
+        let data = try await call("GET", "v1/me/connectivity/series", query: query)
+        return try JSONDecoder().decode(ConnectivitySeries.self, from: data)
+    }
+
+    public func connectivityEvents(window: String = "24h", macDeviceId: String? = nil, limit: Int = 100) async throws -> [ConnectivityEventItem] {
+        struct Reply: Decodable { var events: [ConnectivityEventItem] }
+        var query = [URLQueryItem(name: "window", value: window), URLQueryItem(name: "limit", value: String(limit))]
+        if let macDeviceId, !macDeviceId.isEmpty { query.append(URLQueryItem(name: "macDeviceId", value: macDeviceId)) }
+        let data = try await call("GET", "v1/me/connectivity/events", query: query)
+        return try JSONDecoder().decode(Reply.self, from: data).events
+    }
+
     /// The signaling WebSocket request for `deviceID` (bearer header, subprotocol `cmux-mobile.v1`).
-    public func signalRequest(teamID: String, deviceID: String) async throws -> URLRequest {
+    public func signalRequest(teamID: String, deviceID: String, forceRefresh: Bool = false) async throws -> URLRequest {
         var components = URLComponents(url: baseURL.appending(path: "v1/teams/\(teamID)/signal"), resolvingAgainstBaseURL: false)!
         components.scheme = components.scheme == "http" ? "ws" : "wss"
         components.queryItems = [URLQueryItem(name: "deviceId", value: deviceID)]
         var request = URLRequest(url: components.url!)
-        request.setValue("Bearer \(try await accessToken(false))", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
         request.setValue("cmux-mobile.v1", forHTTPHeaderField: "Sec-WebSocket-Protocol")
         try buildSpace.apply(to: &request)
         return request
     }
 
     /// The request ``call(_:_:body:)`` sends, before its bearer.
-    func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
-        var request = URLRequest(url: baseURL.appending(path: path))
+    func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil, query: [URLQueryItem] = []) throws -> URLRequest {
+        var url = baseURL.appending(path: path)
+        if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = query
+            if let built = components.url { url = built }
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 15
         if let body {
@@ -327,8 +482,20 @@ public struct LiveAPI: Sendable {
         return request
     }
 
-    func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> Data {
-        var request = try makeRequest(method, path, body: body)
+    func call(_ method: String, _ path: String, body: [String: Any]? = nil, query: [URLQueryItem] = []) async throws -> Data {
+        let request = try makeRequest(method, path, body: body, query: query)
+        return try await sendAuthorized(request)
+    }
+
+    private func callRaw(_ method: String, _ path: String, jsonBody: Data) async throws -> Data {
+        var request = try makeRequest(method, path)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = jsonBody
+        return try await sendAuthorized(request)
+    }
+
+    private func sendAuthorized(_ template: URLRequest) async throws -> Data {
+        var request = template
         // A rejected token (expired while the app slept) is refreshed once.
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")

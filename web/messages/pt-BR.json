@@ -1,5 +1,7 @@
 {
-  "guestCLI": { "useReasonSharedMachine": "obrigatório: esta máquina é compartilhada com a equipe" },
+  "guestCLI": {
+    "useReasonSharedMachine": "obrigatório: esta máquina é compartilhada com a equipe"
+  },
   "agentHarness": {
     "title": "Configuração de harness detectada",
     "selectionNotice": "Selecionar um provedor não inicia nem habilita esses harnesses.",
@@ -443,7 +445,8 @@
       "team": "Equipe",
       "mobileDevices": "Dispositivos móveis",
       "settings": "Configurações",
-      "teams": "Equipes"
+      "teams": "Equipes",
+      "connectivity": "Saúde da conexão"
     },
     "home": {
       "coderouterName": "Coderouter",
@@ -1336,6 +1339,22 @@
       "mobileDevices": "Conectar seu celular e tablet faz parte do Pro.",
       "action": "Fazer upgrade para Pro",
       "comparePlans": "Comparar planos"
+    },
+    "connectivity": {
+      "metaTitle": "Saúde da conexão · cmux",
+      "title": "Saúde da conexão",
+      "description": "Private iOS-to-Mac connection reliability, latency, path mix, and drop timeline for your signed-in account.",
+      "windowLabel": "Time window",
+      "macFilterLabel": "Filter by Mac",
+      "allMacs": "All Macs",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "loading": "Loading connection health…",
+      "unavailable": "Could not load connection health. Refresh or try again.",
+      "emptyTitle": "No connection telemetry yet",
+      "emptyDescription": "Connect your iPhone to one of your Macs to start recording latency, path switches, and reconnect events here.",
+      "eventsTitle": "Recent events",
+      "noEvents": "No events match this filter in the selected window."
     }
   },
   "community": {

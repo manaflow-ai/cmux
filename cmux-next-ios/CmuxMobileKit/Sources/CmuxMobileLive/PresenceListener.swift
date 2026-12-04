@@ -27,7 +27,7 @@ public final class PresenceListener {
         case connected(Bool)
     }
 
-    private let signalRequest: @MainActor () async throws -> URLRequest
+    private let signalRequest: @MainActor (_ forceRefresh: Bool) async throws -> URLRequest
     private let fetchMacs: @MainActor () async throws -> [LiveAPI.Mac]
     private let makeSocket: @MainActor (URLRequest) -> any PresenceSocket
     private let clock: any Clock<Duration>
@@ -35,6 +35,8 @@ public final class PresenceListener {
     /// keepalive beat instead of 15 s after the pong.
     private let beat: KeepaliveBeat
     private let onUpdate: @MainActor (Update) -> Void
+    /// Called when the presence signaling socket fails or times out (for personal telemetry).
+    public var onDisconnect: (@MainActor (String) -> Void)?
     private var task: Task<Void, Never>?
     private var socket: (any PresenceSocket)?
     private var refreshTask: Task<Void, Never>?
@@ -58,18 +60,28 @@ public final class PresenceListener {
     public convenience init(api: LiveAPI, teamID: String, deviceID: String, clock: any Clock<Duration> = ContinuousClock(),
                 onUpdate: @escaping @MainActor (Update) -> Void) {
         self.init(clock: clock,
-                  signalRequest: { try await api.signalRequest(teamID: teamID, deviceID: deviceID) },
+                  signalRequestWithRefresh: { force in try await api.signalRequest(teamID: teamID, deviceID: deviceID, forceRefresh: force) },
                   fetchMacs: { try await api.macs(teamID: teamID) },
                   makeSocket: { CmuxEgress.websocket(CmuxEgress.shared(site: "CmuxMobileLive.PresenceListener"), with: $0, site: "CmuxMobileLive.PresenceListener") }, onUpdate: onUpdate)
     }
 
+    convenience init(clock: any Clock<Duration>,
+                     beat: KeepaliveBeat = .live,
+                     signalRequest: @escaping @MainActor () async throws -> URLRequest,
+                     fetchMacs: @escaping @MainActor () async throws -> [LiveAPI.Mac],
+                     makeSocket: @escaping @MainActor (URLRequest) -> any PresenceSocket,
+                     onUpdate: @escaping @MainActor (Update) -> Void) {
+        self.init(clock: clock, beat: beat, signalRequestWithRefresh: { _ in try await signalRequest() },
+                  fetchMacs: fetchMacs, makeSocket: makeSocket, onUpdate: onUpdate)
+    }
+
     init(clock: any Clock<Duration>,
          beat: KeepaliveBeat = .live,
-         signalRequest: @escaping @MainActor () async throws -> URLRequest,
+         signalRequestWithRefresh: @escaping @MainActor (_ forceRefresh: Bool) async throws -> URLRequest,
          fetchMacs: @escaping @MainActor () async throws -> [LiveAPI.Mac],
          makeSocket: @escaping @MainActor (URLRequest) -> any PresenceSocket,
          onUpdate: @escaping @MainActor (Update) -> Void) {
-        self.signalRequest = signalRequest
+        self.signalRequest = signalRequestWithRefresh
         self.fetchMacs = fetchMacs
         self.makeSocket = makeSocket
         self.clock = clock
@@ -133,9 +145,10 @@ public final class PresenceListener {
         helloTimer = timer(after: Self.helloTimeout, generation: generation) { listener in
             listener.failed(generation, reason: "hello timed out")
         }
+        let forceRefresh = failures > 0
         task = Task { [weak self, signalRequest] in
             do {
-                let request = try await signalRequest()
+                let request = try await signalRequest(forceRefresh)
                 guard let self, self.isCurrent(generation) else { return }
                 let socket = self.makeSocket(request)
                 self.socket = socket
@@ -216,6 +229,7 @@ public final class PresenceListener {
     private func failed(_ generation: UInt64, reason: String) {
         guard isCurrent(generation) else { return }
         log.error("presence socket: \(reason, privacy: .public)")
+        onDisconnect?(reason)
         cancelAttempt()
         let recoveryGeneration = self.generation
         onUpdate(.connected(false))

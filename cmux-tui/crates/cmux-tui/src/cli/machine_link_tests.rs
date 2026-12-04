@@ -68,3 +68,27 @@ fn only_selector_first_doctor_is_ours() {
     assert_eq!(run_if_requested(&words(&["machine", "x", "show"])), None);
     assert_eq!(link_socket(Path::new("/t/main.sock")), PathBuf::from("/t/main.link.sock"));
 }
+
+#[test]
+fn connectivity_formats_health_and_dashboard_url() {
+    let answer = json!({
+        "ok": true,
+        "uptime_s": 120,
+        "signaling_connects": 2,
+        "signaling_disconnects": 1,
+        "answers_ok": 4,
+        "answers_failed": 0,
+        "superseded_links": 1,
+        "active_links": 1,
+        "unique_phones": 1,
+        "netwatch_roams": 2,
+        "links": [
+            {"phone_device_id": "phone-1", "transport": "wireguard", "path": "direct", "age_s": 45}
+        ]
+    });
+    let table = connectivity_table(&answer);
+    assert!(table.contains("uptime 120 s"), "{table}");
+    assert!(table.contains("4 ok · 0 failed · 1 superseded"), "{table}");
+    assert!(table.contains("phone-1 (wireguard · direct · 45 s)"), "{table}");
+    assert!(table.contains("https://cmux.com/dashboard/connectivity"), "{table}");
+}

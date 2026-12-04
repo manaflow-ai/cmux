@@ -49,6 +49,22 @@ export function MobileCard() {
         <ActionRow title={state.how_title} help={state.how}>
           {null}
         </ActionRow>
+        {state.allowed && state.health && (
+          <ActionRow
+            title="Connection Health"
+            help={`${state.health.connected_phones} phone${state.health.connected_phones === 1 ? "" : "s"} · ${state.health.active_sessions} active session${state.health.active_sessions === 1 ? "" : "s"}`}
+          >
+            <a
+              href={`https://cmux.com${state.health.dashboard_path}`}
+              target="_blank"
+              rel="noreferrer"
+              className="button"
+              data-mobile-connectivity-dashboard=""
+            >
+              Open Dashboard
+            </a>
+          </ActionRow>
+        )}
       </div>
       {state.allowed && (state.pending?.length ?? 0) > 0 && (
         <>

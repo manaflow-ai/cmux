@@ -353,6 +353,9 @@ public struct RootView: View {
         .onChange(of: settings.appearance, initial: true) { _, mode in
             applyAppearance(mode)
         }
+        // Attached at RootView (not only ShellView) so SetupFlow also gets scene
+        // lifecycle and transport preference updates.
+        .modifier(LinkSettingsObserver(live: live, settings: settings))
     }
 
     private func open(_ opened: OpenedURL) {
@@ -879,7 +882,6 @@ struct ShellView: View {
             shell.closeTeamScreens()
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
-        .modifier(LinkSettingsObserver(shell: shell))
         // Notification taps: open now, or once the Mac's tree places the tab.
         .onChange(of: NotificationRouter.shared.pending, initial: true) { _, route in
             guard let route else { return }
@@ -1009,10 +1011,11 @@ private struct ActiveWorkspacesKey: Equatable {
 }
 
 /// Hands the link the Settings transport and developer path choices, and
-/// the app's return to the foreground. Its own modifier so ShellView's
-/// chain stays small enough to type-check in a Release build.
+/// the app's return to the foreground. Attached at RootView so SetupFlow
+/// receives scene transitions too.
 private struct LinkSettingsObserver: ViewModifier {
-    let shell: ShellModel
+    let live: LiveCoordinator?
+    let settings: SettingsStore
     @Environment(\.scenePhase) private var scenePhase
     /// Settings → Developer "Relay only"; read through `DeveloperOptions`,
     /// which ignores it outside DEBUG builds.
@@ -1022,18 +1025,26 @@ private struct LinkSettingsObserver: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: shell.settings.transport) { _, transport in
-                shell.live?.setTransport(transport.link)
+            .onChange(of: settings.transport) { _, transport in
+                live?.setTransport(transport.link)
             }
             .onChange(of: relayOnlyPreference) { _, _ in
-                shell.live?.setRelayOnly(DeveloperOptions.relayOnly)
+                live?.setRelayOnly(DeveloperOptions.relayOnly)
             }
             .onChange(of: blockUDPPreference) { _, _ in
-                shell.live?.setBlockUDP(DeveloperOptions.blockUDP)
+                live?.setBlockUDP(DeveloperOptions.blockUDP)
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase) { oldPhase, phase in
                 if phase == .active {
-                    shell.live?.foreground()
+                    // Only a real return from `.background` replaces links and
+                    // kicks presence. Returning from `.inactive` (Face ID,
+                    // Control Center, Notification Center) leaves healthy
+                    // connections untouched.
+                    if oldPhase == .background {
+                        live?.foreground()
+                    } else if oldPhase == .inactive {
+                        live?.returnedFromInactive()
+                    }
                     // The content extension's replies, and those waiting for the app.
                     PushReplies.shared.drainOutbox()
                 }
@@ -1045,7 +1056,7 @@ private struct LinkSettingsObserver: ViewModifier {
                 MinuteClock.shared.setActive(phase != .background)
                 // The notification preview shows these chats' last messages.
                 if phase == .background {
-                    shell.live?.background()
+                    live?.background()
                     Task { await PushSnapshots().save() }
                 }
             }

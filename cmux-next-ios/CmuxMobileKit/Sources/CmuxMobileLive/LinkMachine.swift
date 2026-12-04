@@ -60,6 +60,13 @@ public struct LinkMachine: Sendable {
         /// The WebRTC media session beside a WireGuard link changed.
         case mediaUpdated(generation: Int, VideoMediaState)
         case linkDropped(generation: Int, reason: String)
+        /// A link dropped shortly after connecting (before reaching the stable
+        /// duration): the first one redials at once, and repeated consecutive
+        /// short-lived drops back off instead of tight-looping at 0 s delay.
+        case shortLinkDropped(generation: Int, reason: String)
+        /// The current connected link has remained healthy past the stability
+        /// threshold, resetting the short-lived drop backoff streak.
+        case linkStabilized(generation: Int)
         case retryDue(generation: Int)
         /// The app came to the foreground (or the network came back).
         case foreground
@@ -141,6 +148,10 @@ public struct LinkMachine: Sendable {
     /// say the Mac went to sleep) clears it, so the line never blames the
     /// network for a failure it did not cause.
     private var networkBlockGeneration: Int?
+    /// Consecutive drops of links that died shortly after connecting (before
+    /// stabilizing). Reset on stable connection, user/target/transport change,
+    /// foreground/resume, or network change.
+    public private(set) var shortDropStreak = 0
     /// Retry delays in seconds after the silent retries; the last one repeats.
     public var backoff: [Int] = [1, 2, 4, 8, 15, 30]
     /// Failed dials retried at once, before any failure shows.
@@ -173,13 +184,17 @@ public struct LinkMachine: Sendable {
         case .resume:
             let wasBackgrounded = isBackgrounded
             isBackgrounded = false
+            shortDropStreak = 0
             if wasBackgrounded, isActive {
                 return dial(attempt: 1, closing: true)
             }
             return handle(.foreground)
         case .target(let next):
             let sameMac = next?.macID == target?.macID
-            if !sameMac { networkBlock = nil }
+            if !sameMac {
+                networkBlock = nil
+                shortDropStreak = 0
+            }
             target = next
             guard let next else { return reset(to: .idle) }
             if !next.isOnline {
@@ -199,16 +214,19 @@ public struct LinkMachine: Sendable {
             guard next != transport else { return [] }
             transport = next
             networkBlock = nil
+            shortDropStreak = 0
             guard let target, target.isOnline else { return [] }
             return dial(attempt: 1, closing: true)
         case .relayOnly(let next):
             guard next != relayOnly else { return [] }
             relayOnly = next
+            shortDropStreak = 0
             guard let target, target.isOnline else { return [] }
             return dial(attempt: 1, closing: true)
         case .blockUDP(let next):
             guard next != blockUDP else { return [] }
             blockUDP = next
+            shortDropStreak = 0
             // WebRTC ignores it: no redial (the next WireGuard dial uses it).
             guard transport == .wireGuard, let target, target.isOnline else { return [] }
             return dial(attempt: 1, closing: true)
@@ -247,7 +265,7 @@ public struct LinkMachine: Sendable {
                 generation += 1
                 media = .off
                 phase = .macOffline
-                return []
+                return dropStandby()
             }
             // The first failure retries at once and says nothing: most are a
             // signaling socket the service just reset (a deploy resets them
@@ -262,10 +280,23 @@ public struct LinkMachine: Sendable {
             guard gen == generation, phase.isConnected else { return [] }
             media = state
             return []
+        case .linkStabilized(let gen):
+            guard gen == generation, phase.isConnected else { return [] }
+            shortDropStreak = 0
+            return []
+        case .shortLinkDropped(let gen, let reason):
+            guard gen == generation, case .connected = phase else { return [] }
+            if target?.isOnline == false { return reset(to: .macOffline) }
+            shortDropStreak += 1
+            if shortDropStreak == 1 {
+                return [.close] + dial(attempt: 1, closing: false)
+            }
+            return [.close] + wait(attempt: shortDropStreak + Self.silentRetries - 1, reason: reason)
         case .linkDropped(let gen, _), .probeFailed(let gen, _):
             guard gen == generation, case .connected = phase else { return [] }
             // The Mac is offline: nothing to dial until presence brings it back.
             if target?.isOnline == false { return reset(to: .macOffline) }
+            if case .linkDropped = event { shortDropStreak = 0 }
             // A probe went unanswered on a link that has not closed: the path
             // may only be dark for a while (an elevator, a cell handover, a
             // NAT mapping that died). Keep it beside the redial and keep
@@ -293,6 +324,7 @@ public struct LinkMachine: Sendable {
             default: return []
             }
         case .networkChanged:
+            shortDropStreak = 0
             switch phase {
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
             // Without this a retry dial on the dead path waited out its whole
@@ -311,6 +343,7 @@ public struct LinkMachine: Sendable {
             default: return []
             }
         case .foreground:
+            shortDropStreak = 0
             switch phase {
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
             case .connected: return [.probe(generation: generation)]

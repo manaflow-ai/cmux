@@ -80,7 +80,10 @@ extension LiveCoordinator {
             await session.acpmux.bind(channel)
             guard session.currentLink === link, !Task.isCancelled else { return }
             session.chatsError = session.acpmux.isReady ? nil : session.acpmux.lastError
-            if session.acpmux.isReady { feedStore.syncState = .live }
+            if session.acpmux.isReady {
+                feedStore.syncState = .live
+                connectivityUploader.record(kind: "acpmux_recover", macDeviceId: macID)
+            }
             phaseChanged(session)
         } catch is CancellationError {
         } catch {

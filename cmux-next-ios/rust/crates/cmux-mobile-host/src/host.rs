@@ -1,19 +1,182 @@
 //! The host loop: register, hold the signaling socket, admit and answer
 //! dials, and serve each link's channels.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use cmux_mobile_link::api::{ApiClient, DeviceRegistration, IceCache, IceServer};
 use cmux_mobile_link::dial::{self, SessionEvents};
 use cmux_mobile_link::signaling::{SignalEnvelope, SignalPayload};
-use cmux_mobile_link::{BuildSpace, DialOptions, LinkConfig, SignalingClient, Timeline, TransportKind};
+use cmux_mobile_link::{BuildSpace, DialOptions, Link, LinkConfig, SignalingClient, Timeline, TransportKind};
 
 use crate::auth::{Tokens, claims};
 use crate::config::{HostConfig, ServiceConfig};
 use crate::control::{self, Event};
 use crate::services::{self, Peer};
+
+/// Live host health counters exposed over `<session>.link.sock` (`{"op":"health"}`).
+pub struct HostHealth {
+    started: Instant,
+    signaling_connects: AtomicU64,
+    signaling_disconnects: AtomicU64,
+    answers_ok: AtomicU64,
+    answers_failed: AtomicU64,
+    superseded_links: AtomicU64,
+    last_disconnect_reason: Mutex<Option<String>>,
+    active_links: Mutex<HashMap<String, Vec<ActivePhoneLink>>>,
+}
+
+#[derive(Clone)]
+struct ActivePhoneLink {
+    session_id: String,
+    opened_at: Instant,
+    link: Link,
+}
+
+/// Maximum concurrent live sessions kept per phone (active + one overlapping handoff).
+const MAX_LINKS_PER_PHONE: usize = 2;
+
+impl HostHealth {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            signaling_connects: AtomicU64::new(0),
+            signaling_disconnects: AtomicU64::new(0),
+            answers_ok: AtomicU64::new(0),
+            answers_failed: AtomicU64::new(0),
+            superseded_links: AtomicU64::new(0),
+            last_disconnect_reason: Mutex::new(None),
+            active_links: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn shared() -> &'static HostHealth {
+        static HEALTH: OnceLock<HostHealth> = OnceLock::new();
+        HEALTH.get_or_init(HostHealth::new)
+    }
+
+    fn note_connect(&self) {
+        self.signaling_connects.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn note_disconnect(&self, reason: &str) {
+        self.signaling_disconnects.fetch_add(1, Ordering::Relaxed);
+        *self.last_disconnect_reason.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.to_owned());
+    }
+
+    fn note_answer_ok(&self) {
+        self.answers_ok.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn note_answer_failed(&self) {
+        self.answers_failed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn register_link(&self, phone_device_id: &str, session_id: &str, link: Link) {
+        let key = phone_device_id.to_lowercase();
+        let to_close: Vec<Link> = {
+            let mut map = self.active_links.lock().unwrap_or_else(PoisonError::into_inner);
+            let list = map.entry(key).or_default();
+            list.retain(|entry| !entry.link.is_closed());
+            list.push(ActivePhoneLink {
+                session_id: session_id.to_owned(),
+                opened_at: Instant::now(),
+                link,
+            });
+            let mut stale = Vec::new();
+            while list.len() > MAX_LINKS_PER_PHONE {
+                stale.push(list.remove(0).link);
+            }
+            stale
+        };
+        for old in to_close {
+            self.superseded_links.fetch_add(1, Ordering::Relaxed);
+            old.close("superseded by newer session");
+        }
+    }
+
+    /// Once a phone opens its first channel on `session_id`, retire any older live
+    /// sessions for the same phone so zombie links never fight over terminal size claims.
+    fn promote_link(&self, phone_device_id: &str, session_id: &str) {
+        let key = phone_device_id.to_lowercase();
+        let to_close: Vec<Link> = {
+            let mut map = self.active_links.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(list) = map.get_mut(&key) else { return };
+            list.retain(|entry| !entry.link.is_closed());
+            let Some(promoted_at) = list.iter().find(|e| e.session_id == session_id).map(|e| e.opened_at)
+            else {
+                return;
+            };
+            let mut stale = Vec::new();
+            list.retain(|entry| {
+                if entry.session_id != session_id && entry.opened_at <= promoted_at {
+                    stale.push(entry.link.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            stale
+        };
+        for old in to_close {
+            self.superseded_links.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(phone = phone_device_id, promoted = session_id, "closing superseded older phone link");
+            old.close("superseded by newer session");
+        }
+    }
+
+    fn remove_link(&self, phone_device_id: &str, session_id: &str) {
+        let key = phone_device_id.to_lowercase();
+        let mut map = self.active_links.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(list) = map.get_mut(&key) {
+            list.retain(|entry| entry.session_id != session_id && !entry.link.is_closed());
+            if list.is_empty() {
+                map.remove(&key);
+            }
+        }
+    }
+
+    pub fn snapshot(&self, signaling: Option<&SignalingClient>) -> serde_json::Value {
+        let (active_links, active_phones) = {
+            let mut map = self.active_links.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut links = 0usize;
+            map.retain(|_, list| {
+                list.retain(|entry| !entry.link.is_closed());
+                links += list.len();
+                !list.is_empty()
+            });
+            (links, map.len())
+        };
+        let last_disconnect =
+            self.last_disconnect_reason.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let (signaling_online, signaling_quiet_ms, signaling_rtt_ms) = match signaling {
+            Some(client) if client.closed_reason().is_none() => (
+                true,
+                Some(client.quiet_for().as_millis() as u64),
+                client.rtt().map(|d| d.as_millis() as u64),
+            ),
+            _ => (false, None, None),
+        };
+        serde_json::json!({
+            "uptime_s": self.started.elapsed().as_secs(),
+            "signaling_online": signaling_online,
+            "signaling_quiet_ms": signaling_quiet_ms,
+            "signaling_rtt_ms": signaling_rtt_ms,
+            "signaling_connects": self.signaling_connects.load(Ordering::Relaxed),
+            "signaling_disconnects": self.signaling_disconnects.load(Ordering::Relaxed),
+            "last_disconnect_reason": last_disconnect,
+            "roams": crate::netwatch::roam_count(),
+            "active_links": active_links,
+            "active_phones": active_phones,
+            "answers_ok": self.answers_ok.load(Ordering::Relaxed),
+            "answers_failed": self.answers_failed.load(Ordering::Relaxed),
+            "superseded_links": self.superseded_links.load(Ordering::Relaxed),
+        })
+    }
+}
 
 /// How the host answers dials on one signaling connection.
 #[derive(Clone)]
@@ -42,6 +205,8 @@ pub enum IceSource {
         build_space: Option<BuildSpace>,
         tokens: Arc<Tokens>,
         cache: Arc<IceCache>,
+        /// Singleflight lock so concurrent incoming dials share one `GET /v1/ice` fetch.
+        fetching: Arc<tokio::sync::Mutex<()>>,
     },
 }
 
@@ -75,14 +240,24 @@ impl IceSource {
     }
 
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
-        Self::Api { base_url, build_space, tokens, cache: Arc::new(IceCache::new()) }
+        Self::Api {
+            base_url,
+            build_space,
+            tokens,
+            cache: Arc::new(IceCache::new()),
+            fetching: Arc::new(tokio::sync::Mutex::new(())),
+        }
     }
 
     /// The servers and whether they came from the cache.
     pub(crate) async fn servers(&self) -> (Vec<IceServer>, bool) {
         match self {
             Self::Fixed(servers) => (servers.clone(), true),
-            Self::Api { base_url, build_space, tokens, cache } => {
+            Self::Api { base_url, build_space, tokens, cache, fetching } => {
+                if let Some(servers) = cache.fresh() {
+                    return (servers, true);
+                }
+                let _singleflight = fetching.lock().await;
                 if let Some(servers) = cache.fresh() {
                     return (servers, true);
                 }
@@ -94,7 +269,11 @@ impl IceSource {
                     }
                 };
                 let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
-                cache.get(&api, ICE_BUDGET).await
+                let (servers, cached) = cache.get(&api, ICE_BUDGET).await;
+                if servers.is_empty() && api.ice().await.is_err_and(|e| matches!(e, cmux_mobile_link::api::ApiError::Status { status: 401, .. })) {
+                    tokens.invalidate_token(&token).await;
+                }
+                (servers, cached)
             }
         }
     }
@@ -254,51 +433,62 @@ async fn run_with_changes(
         crate::media_session::spawn_test_signals();
     }
     let mut backoff = Duration::from_secs(1);
+    let mut short_ok_backoff = Duration::from_secs(1);
     loop {
         control::emit(&Event::Connecting);
         let started = std::time::Instant::now();
-        let attempt = tokio::select! {
-            // Process a server removal first if both events are ready.
-            biased;
-            result = connect_once(&config, &tokens, &services, &ice, &mailbox, &signaling_now) => result,
-            Ok(()) = changes.changed() => {
-                ice.invalidate();
-                backoff = Duration::from_secs(1);
-                continue;
-            }
-        };
+        let attempt = connect_once(
+            &config,
+            &tokens,
+            &services,
+            &ice,
+            &mailbox,
+            &signaling_now,
+            &mut changes,
+        )
+        .await;
         let reason = match attempt {
             Ok(reason) if removed(&reason) => {
                 // Registering again would undo the owner's removal: stop for good.
                 tracing::warn!(reason, "this Mac was removed from the account's devices; stopping");
+                HostHealth::shared().note_disconnect(&reason);
                 control::emit(&Event::Removed);
                 return Ok(Stopped::Removed);
             }
             Ok(reason) => {
+                HostHealth::shared().note_disconnect(&reason);
                 tracing::warn!(reason, "signaling ended; reconnecting");
                 // A socket that was up for a while and then reset (every Worker
-                // deploy resets all sockets) comes back at once, so a phone
-                // dialing now finds the Mac; quick repeated failures back off.
-                backoff =
-                    if started.elapsed() > LONG_LIVED { QUICK_RECONNECT } else { Duration::from_secs(1) };
+                // deploy resets all sockets) comes back at once; repeated short-lived
+                // closes back off exponentially so we never spin in a 1 s reconnect loop.
+                if started.elapsed() > LONG_LIVED {
+                    short_ok_backoff = Duration::from_secs(1);
+                    backoff = QUICK_RECONNECT;
+                } else {
+                    backoff = short_ok_backoff;
+                    short_ok_backoff = (short_ok_backoff * 2).min(Duration::from_secs(30));
+                }
                 reason
             }
             Err(error) if not_owner(&error) => {
                 // Another account registered this device id (an id an older build kept for
                 // whoever signed in first, say): the same id is refused every time.
                 tracing::warn!("the service says another account owns this Mac's device id; stopping");
+                HostHealth::shared().note_disconnect("not_owner");
                 control::emit(&Event::DeviceNotOwned);
                 return Ok(Stopped::DeviceNotOwned);
             }
             Err(error) => {
-                tracing::warn!("connection attempt failed: {error:#}");
+                let text = format!("{error:#}");
+                HostHealth::shared().note_disconnect(&text);
+                tracing::warn!("connection attempt failed: {text}");
                 // Only a refusal of the token itself marks it refused; a network error or a
                 // server error keeps it (the supervising app would otherwise refresh on every retry).
                 if unauthorized(&error) {
                     tokens.invalidate().await;
                 }
                 backoff = (backoff * 2).min(Duration::from_secs(60));
-                format!("{error:#}")
+                text
             }
         };
         control::emit(&Event::Waiting { reason, retry_in_seconds: backoff.as_secs() });
@@ -307,10 +497,14 @@ async fn run_with_changes(
             Ok(()) = changes.changed() => {
                 ice.invalidate();
                 backoff = Duration::from_secs(1);
+                short_ok_backoff = Duration::from_secs(1);
             }
         }
     }
 }
+
+/// Probe wait when a network change arrives while signaling is already connected.
+const SIGNALING_NETCHANGE_PROBE: Duration = Duration::from_secs(3);
 
 async fn connect_once(
     config: &HostConfig,
@@ -319,6 +513,7 @@ async fn connect_once(
     ice: &IceSource,
     mailbox: &Option<Arc<crate::mailbox::Mailbox>>,
     signaling_now: &tokio::sync::watch::Sender<Option<SignalingClient>>,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
 ) -> Result<String> {
     let token = tokens.access_token().await.context("access token")?;
     let owner = config
@@ -328,28 +523,57 @@ async fn connect_once(
         .context("the access token has no sub; set CMUX_MOBILE_OWNER_USER_ID")?;
     let api = ApiClient::new(&config.base_url, &token).with_build_space(config.build_space.clone());
     let (machine_id, sibling_device_ids) = config.machine(&owner);
-    let device = api
-        .register_device(&DeviceRegistration {
-            device_id: config.device_id.clone(),
-            kind: "mac".into(),
-            name: config.device_name.clone(),
-            team_id: config.team_id.clone(),
-            wg_public_key: None,
-            machine_id,
-            sibling_device_ids,
-        })
-        .await
-        .context("POST /v1/devices")?;
+    let registration = DeviceRegistration {
+        device_id: config.device_id.clone(),
+        kind: "mac".into(),
+        name: config.device_name.clone(),
+        team_id: config.team_id.clone(),
+        wg_public_key: None,
+        machine_id,
+        sibling_device_ids,
+    };
+    let register = api.register_device(&registration);
+    let device = tokio::select! {
+        biased;
+        res = register => match res {
+            Ok(device) => device,
+            Err(error) => {
+                if matches!(error, cmux_mobile_link::api::ApiError::Status { status: 401, .. }) {
+                    tokens.invalidate_token(&token).await;
+                }
+                return Err(error).context("POST /v1/devices");
+            }
+        },
+        Ok(()) = changes.changed() => {
+            ice.invalidate();
+            return Ok("network changed during registration".into());
+        }
+    };
     tracing::info!(device = %device, "registered");
-    let signaling = SignalingClient::connect_in(
+    let connect = SignalingClient::connect_in(
         &config.base_url,
         &token,
         &config.team_id,
         &config.device_id,
         config.build_space.as_ref(),
-    )
-    .await
-    .context("signaling connect")?;
+    );
+    let signaling = tokio::select! {
+        biased;
+        res = connect => match res {
+            Ok(signaling) => signaling,
+            Err(error) => {
+                if matches!(error, cmux_mobile_link::signaling::SignalingError::Unauthorized) {
+                    tokens.invalidate_token(&token).await;
+                }
+                return Err(error).context("signaling connect");
+            }
+        },
+        Ok(()) = changes.changed() => {
+            ice.invalidate();
+            return Ok("network changed during connect".into());
+        }
+    };
+    HostHealth::shared().note_connect();
     // Cancellation on wake/network change must close the old socket and stop
     // its auxiliary tasks; dropping a SignalingClient alone does neither.
     signaling_now.send_replace(Some(signaling.clone()));
@@ -379,7 +603,25 @@ async fn connect_once(
     if let Some(task) = refresher {
         lifetime.tasks.push(task);
     }
-    Ok(serve_signaling(signaling, context).await)
+    let serve = serve_signaling(signaling.clone(), context);
+    tokio::pin!(serve);
+    loop {
+        tokio::select! {
+            biased;
+            reason = &mut serve => return Ok(reason),
+            Ok(()) = changes.changed() => {
+                ice.invalidate();
+                // Probe the live signaling socket before tearing it down: a non-breaking
+                // network event (e.g. secondary interface change) keeps a healthy socket alive.
+                if signaling.probe(SIGNALING_NETCHANGE_PROBE).await {
+                    tracing::info!("signaling socket survived network change; keeping connection");
+                } else {
+                    tracing::info!("signaling socket did not answer probe after network change; reconnecting");
+                    return Ok("network changed".into());
+                }
+            }
+        }
+    }
 }
 
 /// Owns all per-connection work, including when a wake cancels an attempt.
@@ -667,12 +909,21 @@ async fn answer_session(
         ..DialOptions::default()
     };
     let connected = match dial::answer(&signaling, first, events, &options, LinkConfig::default()).await {
-        Ok(connected) => connected,
+        Ok(connected) => {
+            HostHealth::shared().note_answer_ok();
+            connected
+        }
         Err(error) => {
-            tracing::warn!(session_id, ?kind, %error, timings = %timeline.summary(), "answer failed");
+            if matches!(error, cmux_mobile_link::DialError::Bye(_)) {
+                tracing::info!(session_id, ?kind, %error, timings = %timeline.summary(), "answer ended by peer");
+            } else {
+                HostHealth::shared().note_answer_failed();
+                tracing::warn!(session_id, ?kind, %error, timings = %timeline.summary(), "answer failed");
+            }
             return;
         }
     };
+    HostHealth::shared().register_link(&peer.device_id, &session_id, connected.link.clone());
     let path = *connected.path.borrow();
     if let Some(cmux_mobile_link::media::MediaLane::Out(video)) = connected.link.media() {
         peer.video = Some(video);
@@ -733,6 +984,7 @@ async fn answer_session(
             first = false;
             timeline.mark("first_channel");
             tracing::info!(session_id, timings = %timeline.summary(), "first channel");
+            HostHealth::shared().promote_link(&peer.device_id, &session_id);
         }
         // In open order: a channel opened after `auth` waits for it. One
         // `auth` runs at a time per link.
@@ -751,6 +1003,7 @@ async fn answer_session(
         ));
     }
     let reason = connected.link.closed().await;
+    HostHealth::shared().remove_link(&peer.device_id, &session_id);
     path_watch.abort();
     drop_watch.abort();
     tracing::info!(session_id, reason, "link down");

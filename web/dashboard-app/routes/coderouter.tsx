@@ -41,4 +41,15 @@ const mobileDevicesRoute = createRoute({
   ),
 });
 
-export const coderouterRoutes = [coderouterRoute, mobileDevicesRoute] as const;
+/** Per-account iOS/Mac connection health dashboard (talks to mobile-api directly). */
+const connectivityRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/dashboard/connectivity",
+  staticData: { titleKey: "connectivity.metaTitle" },
+  component: lazyRouteComponent(
+    () => import("../screens/connectivity/connectivity-screen"),
+    "ConnectivityScreen",
+  ),
+});
+
+export const coderouterRoutes = [coderouterRoute, mobileDevicesRoute, connectivityRoute] as const;

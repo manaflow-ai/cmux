@@ -5,12 +5,20 @@
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use futures_util::{Sink, SinkExt};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::signaling::SignalingError;
+
+/// Maximum queued signaling messages before the queue rejects new sends.
+const MAX_SIGNAL_QUEUE: usize = 256;
+/// Bound on a single WebSocket write before treating the signaling stream as stalled.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bound on the closing handshake once the writer stops.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What the writer sends.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,10 +37,20 @@ struct Queues {
 }
 
 /// The outgoing side of one signaling socket.
-#[derive(Default)]
 pub(crate) struct SendQueue {
     queues: Mutex<Queues>,
     ready: Notify,
+    dead: watch::Sender<bool>,
+}
+
+impl Default for SendQueue {
+    fn default() -> Self {
+        Self {
+            queues: Mutex::new(Queues::default()),
+            ready: Notify::new(),
+            dead: watch::channel(false).0,
+        }
+    }
 }
 
 impl SendQueue {
@@ -40,11 +58,23 @@ impl SendQueue {
         self.queues.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn dead(&self) -> watch::Receiver<bool> {
+        self.dead.subscribe()
+    }
+
     pub(crate) fn push_signal(&self, signal: Signal) -> Result<(), SignalingError> {
         {
             let mut queues = self.lock();
             if queues.closed || queues.closing {
                 return Err(SignalingError::Closed);
+            }
+            if queues.signals.len() >= MAX_SIGNAL_QUEUE {
+                // Shed stale keepalive pings first; if full of real signals, fail closed.
+                if let Some(pos) = queues.signals.iter().position(|item| *item == Signal::Ping) {
+                    queues.signals.remove(pos);
+                } else {
+                    return Err(SignalingError::Closed);
+                }
             }
             queues.signals.push_back(signal);
         }
@@ -75,10 +105,12 @@ impl SendQueue {
         let mut queues = self.lock();
         queues.closed = true;
         queues.signals.clear();
+        drop(queues);
+        let _ = self.dead.send_replace(true);
     }
 
     /// Send what is queued on `sink`, in order, until a close or a send
-    /// fails; then close the sink.
+    /// fails or stalls past [`WRITE_TIMEOUT`]; then close the sink.
     pub(crate) async fn write_out<S>(&self, mut sink: S)
     where
         S: Sink<Message> + Unpin,
@@ -92,12 +124,12 @@ impl SendQueue {
                 ready.await;
             };
             let Some(message) = message else { break };
-            if sink.send(message).await.is_err() {
+            if !matches!(tokio::time::timeout(WRITE_TIMEOUT, sink.send(message)).await, Ok(Ok(()))) {
                 break;
             }
         }
         self.finish();
-        let _ = sink.close().await;
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
     }
 }
 

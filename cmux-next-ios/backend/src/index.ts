@@ -34,6 +34,7 @@ import {
 } from "./store.ts";
 import { StoreSchemaError } from "./store-mysql.ts"
 import { userHubName, type Attachment, type HubOwner, type Ingress } from "./team-hub.ts"
+import { parseConnectivityWindow } from "./connectivity-telemetry.ts"
 import { RELAY_SUBPROTOCOL, RELAY_TICKET_HEADER } from "./link-relay.ts";
 import { CHUNK_BATCH_MAX_BODY_BYTES, CHUNK_ID, CHUNK_MAX_BYTES, chunkPairName } from "./chunk-cache.ts"
 import { CACHE_VIEWER_HEADER, relayCacheRoomName } from "./relay-cache.ts"
@@ -129,6 +130,22 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/
 const APNS_TOKEN = /^[0-9a-f]{64,200}$/
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+const CORS_ORIGINS = /^https:\/\/(?:(?:www|app|dev|staging)\.)?cmux\.(?:com|dev)$|^https:\/\/[a-z0-9-]+\.(?:wdev\.)?cmux\.dev$|^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i
+const isConnectivityRoute = (path: string) => path.startsWith("/v1/me/connectivity/")
+const corsOriginFor = (req: Request): string | null => {
+  const origin = req.headers.get("origin")
+  return origin && CORS_ORIGINS.test(origin) ? origin : null
+}
+const applyConnectivityCors = (req: Request, res: Response): Response => {
+  const origin = corsOriginFor(req)
+  if (!origin) return res
+  const headers = new Headers(res.headers)
+  headers.set("access-control-allow-origin", origin)
+  headers.set("access-control-allow-headers", "authorization, content-type, x-cmux-build-space")
+  headers.set("access-control-allow-methods", "GET, POST, OPTIONS")
+  headers.set("vary", "origin")
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+}
 const fail = (status: number, code: string, message: string) => {
   const res = json({ error: { code, message } }, status)
   // Rate limits use one-minute windows.
@@ -420,6 +437,12 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // Before auth and every route: a malformed space, or a dev space on production, is refused outright.
   const space = spaceOf(req, env)
 
+  if (method === "OPTIONS" && isConnectivityRoute(path)) {
+    const origin = corsOriginFor(req)
+    if (!origin) return new Response(null, { status: 403 })
+    return applyConnectivityCors(req, new Response(null, { status: 204, headers: { "access-control-max-age": "600" } }))
+  }
+
   if (path === "/v1/health" && method === "GET")
     return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
@@ -428,7 +451,11 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const t = timingFor(ctx)
   const auth = await t.span("auth", authenticate(env, bearer.token))
   // The reason (expired, restricted, unknown_key, ...) names why without echoing the token.
-  if (!("caller" in auth)) return fail(401, "unauthorized", `missing or invalid Stack access token (${auth.rejection})`)
+  // Transient JWKS outages return 503 so clients retry instead of treating it as a revoked session.
+  if (!("caller" in auth)) {
+    if (auth.rejection === "keys_unavailable") return fail(503, "auth_unavailable", "authentication service temporarily unavailable")
+    return fail(401, "unauthorized", `missing or invalid Stack access token (${auth.rejection})`)
+  }
   const caller: Ctx = { ...auth.caller, space, t, hint: locationHintFor((req as { cf?: { continent?: unknown; longitude?: unknown; country?: unknown } }).cf) }
   const me = ownerKey(env, caller)
   const who = hubOwner(env, caller)
@@ -468,6 +495,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const ticket = req.headers.get(RELAY_TICKET_HEADER)
     const bound = await t.span("hub", userHub(env, caller).relayPeer(who, sessionId, deviceId, ticket))
     if (!bound) throw new HttpError(403, "not_in_session", "this device is not a party of that link session")
+    if (bound.ended || !bound.peer) throw new HttpError(403, "session_ended", "that link session has already ended")
     const peer = bound.peer
     // Placed from both ends (placement.ts): only the first join creates the object, later hints are ignored.
     const placed = relayPlacement(ingressOf(req), bound.ingress, caller.hint)
@@ -490,6 +518,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const ticket = req.headers.get(RELAY_TICKET_HEADER)
     const bound = await t.span("hub", userHub(env, caller).relayPeer(who, sessionId, deviceId, ticket))
     if (!bound) throw new HttpError(403, "not_in_session", "this device is not a party of that link session")
+    if (bound.ended || !bound.peer) throw new HttpError(403, "session_ended", "that link session has already ended")
     const peer = bound.peer
     if (chunk[1] !== "have" && chunk[1] !== "get" && (!CHUNK_ID.test(chunk[1]!) || chunk[1] !== chunk[1]!.toLowerCase())) throw new HttpError(400, "bad_request", "chunk id must be 64 lowercase hexadecimal characters")
     const cache = env.CHUNK_CACHE.get(env.CHUNK_CACHE.idFromName(chunkPairName(me, space, deviceId, peer)), caller.hint ? { locationHint: caller.hint } : undefined)
@@ -643,6 +672,48 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     )
     if (!r.accepted) return fail(409, "conflict", "this incident id belongs to another account")
     return json({ accepted: true, route: audience.route, ...(r.note ? { note: r.note } : {}) }, 202)
+  }
+
+  if (path === "/v1/me/connectivity/events" && method === "POST") {
+    const b = await readJson(req)
+    const deviceId = typeof b.deviceId === "string" ? b.deviceId.toLowerCase() : ""
+    if (!UUID.test(deviceId)) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
+    let kind = await t.span("hub", userHub(env, caller).hubDevice(who, deviceId))
+    if (!kind) {
+      const device = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
+      if (device && device.ownerUserId === me) kind = device.kind === "mac" ? "mac" : "phone"
+    }
+    if (!kind) throw new HttpError(403, "not_owner", "register this device first")
+    const result = await t.span("hub", userHub(env, caller).recordConnectivityEvents(who, deviceId, kind, b.events))
+    if (!result) throw new HttpError(400, "bad_request", "events must be a non-empty array of at most 32 events")
+    return json(result, 202)
+  }
+
+  if (path === "/v1/me/connectivity/summary" && method === "GET") {
+    const window = parseConnectivityWindow(url.searchParams.get("window"))
+    const rawMac = url.searchParams.get("macId")
+    const macId = rawMac ? rawMac.toLowerCase() : null
+    if (macId && !UUID.test(macId)) throw new HttpError(400, "bad_request", "macId must be a UUID")
+    return json(await t.span("hub", userHub(env, caller).connectivitySummary(who, window, macId)))
+  }
+
+  if (path === "/v1/me/connectivity/series" && method === "GET") {
+    const window = parseConnectivityWindow(url.searchParams.get("window"))
+    const rawMac = url.searchParams.get("macId")
+    const macId = rawMac ? rawMac.toLowerCase() : null
+    if (macId && !UUID.test(macId)) throw new HttpError(400, "bad_request", "macId must be a UUID")
+    return json(await t.span("hub", userHub(env, caller).connectivitySeries(who, window, macId)))
+  }
+
+  if (path === "/v1/me/connectivity/events" && method === "GET") {
+    const window = parseConnectivityWindow(url.searchParams.get("window"))
+    const rawMac = url.searchParams.get("macId")
+    const macId = rawMac ? rawMac.toLowerCase() : null
+    if (macId && !UUID.test(macId)) throw new HttpError(400, "bad_request", "macId must be a UUID")
+    const rawLimit = Number(url.searchParams.get("limit") ?? "100")
+    const lim = Number.isFinite(rawLimit) ? rawLimit : 100
+    const events = await t.span("hub", userHub(env, caller).connectivityEvents(who, window, macId, lim))
+    return json({ window, macId, events })
   }
 
   if (path === "/v1/me/devices" && method === "GET") {
@@ -1069,7 +1140,9 @@ export default {
         res = fail(500, "internal", "internal error")
       }
     }
-    const route = new URL(req.url).pathname.replace(/[0-9a-f-]{36}|personal-[0-9a-f-]+|teams\/[^/]+/g, (m) => (m.startsWith("teams/") ? "teams/:id" : ":id"))
+    const reqPath = new URL(req.url).pathname.replace(/\/+$/, "") || "/"
+    if (isConnectivityRoute(reqPath)) res = applyConnectivityCors(req, res)
+    const route = reqPath.replace(/[0-9a-f-]{36}|personal-[0-9a-f-]+|teams\/[^/]+/g, (m) => (m.startsWith("teams/") ? "teams/:id" : ":id"))
     if (t.totalMs > 250) console.log(JSON.stringify({ msg: "timing", route, status: res.status, colo: colo(req), ...t.record() }))
     // Server-Timing on every response; a WebSocket upgrade's headers are rebuilt around its socket.
     if (res.status === 101 && res.webSocket) {

@@ -82,6 +82,8 @@ public actor MobileHostSupervisor {
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
     private var process: MobileHostProcess?
+    private var activeTokens: MobileHostTokenSupply?
+    private var tokenPushTask: Task<Void, Never>?
     private struct ExposureWaiter {
         var sessionID: String
         var allowed: Bool
@@ -153,42 +155,40 @@ public actor MobileHostSupervisor {
         publish { $0.reset(to: phase) }
     }
 
-    /// Ends the current run and waits for its hostd to exit.
+    /// Ends the current run and waits for its hostd to exit, escalating to SIGKILL after 3 s if wedged.
     private func halt() async {
         let waiters = exposureWaiters
         exposureWaiters.removeAll()
         exposureTimeouts.values.forEach { $0.cancel() }
         exposureTimeouts.removeAll()
+        tokenPushTask?.cancel()
+        tokenPushTask = nil
         waiters.values.forEach { $0.continuation.resume(throwing: SessionExposureError.hostUnavailable) }
         let task = run
         run = nil
+        let child = process
         task?.cancel()
-        process?.stop()
-        await task?.value
+        child?.stop()
+        if let task {
+            let killTimer = DemandTimer(owner: "MobileHostSupervisor.halt")
+            killTimer.schedule(after: .seconds(3)) { child?.forceKill() }
+            await task.value
+            killTimer.cancel()
+        }
     }
 
-    /// Refresh signaling and live endpoints after wake, without restarting hostd or its links.
+    /// Refresh signaling, live endpoints, and access token after wake without restarting hostd.
     public func networkChanged() {
         process?.send(Data("{\"type\":\"network_changed\"}\n".utf8))
+        guard let tokens = activeTokens else { return }
+        tokenPushTask?.cancel()
+        // task-owner: stored in `tokenPushTask`; cancelled by the next networkChanged() or halt().
+        tokenPushTask = Task { await tokens.request(force: false) }
     }
 
     /// Ends the live links of a phone the owner removed (hostd closes them at once).
     public func drop(phoneDeviceIDs: [String]) {
         for id in phoneDeviceIDs { process?.send(MobileHostLaunch.dropPhoneLine(id)) }
-    }
-
-    public enum SessionExposureError: Error, LocalizedError, Equatable, Sendable {
-        case hostUnavailable
-        case rejected(String)
-        case timedOut
-
-        public var errorDescription: String? {
-            switch self {
-            case .hostUnavailable: return "cmux-mobile-host is not running"
-            case let .rejected(reason): return reason
-            case .timedOut: return "cmux-mobile-host did not confirm the Remote Control change"
-            }
-        }
     }
 
     /// Changes one chat's Remote Control exposure and waits for the Rust host's exact state
@@ -208,25 +208,19 @@ public actor MobileHostSupervisor {
                 let timeout = DemandTimer(owner: "MobileHostSupervisor.sessionExposure")
                 exposureTimeouts[id] = timeout
                 timeout.schedule(after: .seconds(3)) { [weak self] in
-                    await self?.timeoutExposureRequest(id)
+                    await self?.failExposureRequest(id, error: SessionExposureError.timedOut)
                 }
             }
         }, onCancel: {
             // task-owner: one actor hop resolves this cancelled request; it never waits or repeats.
-            Task { [weak self] in await self?.cancelExposureRequest(id) }
+            Task { [weak self] in await self?.failExposureRequest(id, error: CancellationError()) }
         })
     }
 
-    private func timeoutExposureRequest(_ id: UInt64) {
+    private func failExposureRequest(_ id: UInt64, error: Error) {
         guard let waiter = exposureWaiters.removeValue(forKey: id) else { return }
         exposureTimeouts.removeValue(forKey: id)?.cancel()
-        waiter.continuation.resume(throwing: SessionExposureError.timedOut)
-    }
-
-    private func cancelExposureRequest(_ id: UInt64) {
-        guard let waiter = exposureWaiters.removeValue(forKey: id) else { return }
-        exposureTimeouts.removeValue(forKey: id)?.cancel()
-        waiter.continuation.resume(throwing: CancellationError())
+        waiter.continuation.resume(throwing: error)
     }
 
     private func resolveExposureRequests(for event: MobileHostEvent) {
@@ -405,6 +399,10 @@ public actor MobileHostSupervisor {
         }, failed: { error in
             logger.error("no access token for cmux-mobile-host: \(String(describing: type(of: error)), privacy: .public)")
         })
+        activeTokens = tokens
+        defer {
+            if activeTokens === tokens { activeTokens = nil }
+        }
         let result = await withTaskGroup(of: Watched.self) { group in
             group.addTask { .exited(await child.waitForExit()) }
             group.addTask {
@@ -439,9 +437,11 @@ public actor MobileHostSupervisor {
             guard let event = MobileHostEvent(line: line) else { continue }
             switch event {
             case .needToken:
-                await tokens.request()
+                await tokens.request(force: true)
             case .needAcpmux:
-                await sendAcpmux(child, inputs: inputs)
+                // task-owner: one bounded lookup per hostd request; must not block pump() from
+                // serving subsequent .needToken or status lines while acpmux starts up.
+                Task { await self.sendAcpmux(child, inputs: inputs) }
             case let .needCloudLinks(request):
                 // task-owner: one bounded hostd request; sends only to the child that asked.
                 // Looking up an install token must not hold up pairing or token control lines.

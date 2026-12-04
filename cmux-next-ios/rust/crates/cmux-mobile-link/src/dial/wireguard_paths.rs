@@ -57,10 +57,20 @@ pub(super) struct Paths {
     last_probe_id: u64,
 }
 
+/// Consecutive direct probe answers required before moving a session off a
+/// relay onto a direct path (and before regaining direct after a drop back to
+/// relay), preventing single-pong flapping (`Turn <-> Direct`).
+const UPGRADE_STREAK: u8 = 3;
+const REGAIN_STREAK: u8 = 3;
+
 impl Paths {
     pub fn new() -> Self {
         Self {
-            selector: Selector::new(SelectorConfig::default()),
+            selector: Selector::new(SelectorConfig {
+                upgrade_streak: UPGRADE_STREAK,
+                regain_streak: REGAIN_STREAK,
+                ..SelectorConfig::default()
+            }),
             entries: Vec::new(),
             next_id: FIRST_ID,
             networks: local_networks(),

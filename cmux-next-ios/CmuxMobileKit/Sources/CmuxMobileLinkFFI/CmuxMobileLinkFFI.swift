@@ -2812,6 +2812,10 @@ public struct ConnectOptions: Equatable, Hashable {
      * every datagram, about 2-3x the bytes).
      */
     public var ultra: String
+    /**
+     * Optional caller-chosen dial id passed to `cancel_dial` on Swift Task cancellation.
+     */
+    public var dialId: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2858,7 +2862,10 @@ public struct ConnectOptions: Equatable, Hashable {
          * link, repair data once packets are lost, capped while
          * `set_cellular_path` says cellular) or `"always"` (repair data on
          * every datagram, about 2-3x the bytes).
-         */ultra: String = "auto") {
+         */ultra: String = "auto", 
+        /**
+         * Optional caller-chosen dial id passed to `cancel_dial` on Swift Task cancellation.
+         */dialId: String? = nil) {
         self.relayOnly = relayOnly
         self.blockUdp = blockUdp
         self.proxyOnly = proxyOnly
@@ -2867,6 +2874,7 @@ public struct ConnectOptions: Equatable, Hashable {
         self.noVideoLane = noVideoLane
         self.noWebrtcMedia = noWebrtcMedia
         self.ultra = ultra
+        self.dialId = dialId
     }
 
     
@@ -2892,7 +2900,8 @@ public struct FfiConverterTypeConnectOptions: FfiConverterRustBuffer {
                 forceRelay: FfiConverterBool.read(from: &buf), 
                 noVideoLane: FfiConverterBool.read(from: &buf), 
                 noWebrtcMedia: FfiConverterBool.read(from: &buf), 
-                ultra: FfiConverterString.read(from: &buf)
+                ultra: FfiConverterString.read(from: &buf), 
+                dialId: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2905,6 +2914,7 @@ public struct FfiConverterTypeConnectOptions: FfiConverterRustBuffer {
         FfiConverterBool.write(value.noVideoLane, into: &buf)
         FfiConverterBool.write(value.noWebrtcMedia, into: &buf)
         FfiConverterString.write(value.ultra, into: &buf)
+        FfiConverterOptionString.write(value.dialId, into: &buf)
     }
 }
 
@@ -5100,6 +5110,16 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 /**
+ * Cancel an in-flight dial started with `ConnectOptions.dial_id`.
+ * Drops the Rust dial future immediately so `ByeOnDrop` unsubscribes and notifies the Mac.
+ */
+public func cancelDial(dialId: String)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_cancel_dial(
+        FfiConverterString.lower(dialId),$0
+    )
+}
+}
+/**
  * The library version.
  */
 public func cmuxMobileVersion() -> String  {
@@ -5280,6 +5300,18 @@ public func tailscaleConnected() -> Bool  {
 })
 }
 /**
+ * Update the cached Stack access token for long-lived sessions' HTTPS relay joins.
+ */
+public func updateAuthToken(baseUrl: String, teamId: String, deviceId: String, token: String)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_update_auth_token(
+        FfiConverterString.lower(baseUrl),
+        FfiConverterString.lower(teamId),
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(token),$0
+    )
+}
+}
+/**
  * Whether this launch should run the cleanup: the marker is missing, not a
  * number, or from an older version of the rules.
  */
@@ -5431,6 +5463,9 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_cancel_dial() != 54373) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_cmux_mobile_version() != 32274) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5465,6 +5500,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_update_auth_token() != 293) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_due() != 41191) {

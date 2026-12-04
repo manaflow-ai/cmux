@@ -612,6 +612,27 @@ pub async fn connect(
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
+    // If this dial future is cancelled/dropped mid-flight, unsubscribe and send `bye`
+    // immediately so the Mac never finishes answering a zombie session (#71965).
+    struct ByeOnDrop<'a> {
+        signaling: &'a SignalingClient,
+        mac: &'a str,
+        session_id: &'a str,
+        armed: bool,
+    }
+    impl Drop for ByeOnDrop<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                self.signaling.unsubscribe(self.session_id);
+                let _ = self.signaling.send_signal(
+                    self.mac,
+                    self.session_id,
+                    SignalPayload::Bye { reason: "cancelled".into() },
+                );
+            }
+        }
+    }
+    let mut bye_guard = ByeOnDrop { signaling, mac, session_id: &session_id, armed: true };
     let dialer = kind.dialer();
     options.timeline.mark("dial_start");
     let dial = dialer.dial(signaling, mac, &session_id, events, options);
@@ -622,13 +643,23 @@ pub async fn connect(
         () = options.diagnosis.given_up() => Ok(Err(options.diagnosis.blocked())),
     };
     let dialed = match result {
-        Ok(Ok(dialed)) => dialed,
+        Ok(Ok(dialed)) => {
+            bye_guard.armed = false;
+            drop(bye_guard);
+            dialed
+        }
         Ok(Err(error)) => {
+            bye_guard.armed = false;
+            drop(bye_guard);
             signaling.unsubscribe(&session_id);
-            let _ = signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: error.to_string() });
+            if !matches!(error, DialError::Bye(_)) {
+                let _ = signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: error.to_string() });
+            }
             return Err(error);
         }
         Err(_) => {
+            bye_guard.armed = false;
+            drop(bye_guard);
             signaling.unsubscribe(&session_id);
             let _ = signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: "timeout".into() });
             return Err(options.diagnosis.timed_out(kind));
@@ -671,11 +702,15 @@ pub async fn answer(
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
         Ok(Err(error)) => {
-            let _ =
-                signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: error.to_string() });
+            signaling.unsubscribe(&session_id);
+            if !matches!(error, DialError::Bye(_)) {
+                let _ =
+                    signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: error.to_string() });
+            }
             return Err(error);
         }
         Err(_) => {
+            signaling.unsubscribe(&session_id);
             let _ =
                 signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: "timeout".into() });
             return Err(options.diagnosis.timed_out(kind));

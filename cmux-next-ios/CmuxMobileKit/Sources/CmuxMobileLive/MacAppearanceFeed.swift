@@ -32,6 +32,8 @@ public final class MacAppearanceFeed {
     private(set) var latest: [String: CmuxMobileMacAppearance] = [:]
     /// How to fetch a picture from each linked Mac (its last link's), by Mac id.
     private var fetchers: [String: Fetch] = [:]
+    /// Latest link generation per Mac so an older link never overwrites a newer link's fetcher.
+    private var readGeneration: [String: UInt64] = [:]
     /// The Mac whose appearance the phone shows.
     private(set) var focusedMacID: String?
     /// The picture fetch in flight, if any (tests await it); the next frame or focus cancels it.
@@ -94,9 +96,16 @@ public final class MacAppearanceFeed {
 
     /// Reads `macID`'s `appearance` service on `link` until the channel or the link closes.
     public func read(on link: any MacLink, macID: String) async {
+        let gen = (readGeneration[macID] ?? 0) &+ 1
+        readGeneration[macID] = gen
         do {
             let channel = try await link.openChannel(service: Self.service, args: [:])
+            guard readGeneration[macID] == gen else {
+                await channel.close(code: "eof", reason: "superseded")
+                return
+            }
             while let message = try await channel.receive() {
+                guard readGeneration[macID] == gen else { break }
                 apply(message, macID: macID) { wallpaper in await Self.fetch(wallpaper, on: link) }
             }
             if let closed = channel.closedBy, closed.code != "eof" {

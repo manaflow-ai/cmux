@@ -516,6 +516,7 @@ pub(super) struct Session {
     /// stale).
     roams: std::sync::atomic::AtomicU64,
     closed: AtomicBool,
+    peer_bye: Arc<AtomicBool>,
     relay: Option<RelayPlan>,
     relay_shared: Arc<RelayShared>,
     relay_watch: Mutex<Option<JoinHandle<()>>>,
@@ -574,6 +575,7 @@ impl Session {
             path_epoch: Arc::new(watch::channel(0).0),
             roams: std::sync::atomic::AtomicU64::new(0),
             closed: AtomicBool::new(false),
+            peer_bye: Arc::new(AtomicBool::new(false)),
             relay: parts.relay,
             relay_shared: parts.relay_shared,
             relay_watch: Mutex::new(None),
@@ -778,6 +780,10 @@ impl Session {
         running(&self.net)
     }
 
+    pub(super) fn peer_sent_bye(&self) -> bool {
+        self.peer_bye.load(Ordering::Acquire)
+    }
+
     fn signaling(&self) -> SignalingClient {
         lock(&self.signaling).clone()
     }
@@ -786,6 +792,7 @@ impl Session {
     /// an earlier signaling socket.
     pub(super) fn follow(&self, mut events: mpsc::UnboundedReceiver<SessionEvent>) {
         let net = Arc::clone(&self.net);
+        let peer_bye = Arc::clone(&self.peer_bye);
         let inject = self.inject.clone();
         let relay_shared = Arc::clone(&self.relay_shared);
         let task = tokio::spawn(async move {
@@ -809,6 +816,7 @@ impl Session {
                     }
                     Some(SessionEvent::Signal(envelope)) => {
                         if matches!(envelope.payload, SignalPayload::Bye { .. }) {
+                            peer_bye.store(true, Ordering::Release);
                             lock(&net).take();
                             return;
                         }
@@ -1146,6 +1154,7 @@ async fn run_control(
             () = resend => {
                 if let Some(message) = &pending {
                     send_message(&socket, peer, message).await;
+                    signal.send(message);
                 }
                 resends += 1;
                 resend_at = ANNOUNCE_RESENDS.get(resends).map(|wait| Instant::now() + *wait);
@@ -1415,6 +1424,13 @@ async fn run_relay_watch(session: Weak<Session>) {
                 }
             }
             Err(failure) => {
+                if failure.is_session_ended() {
+                    tracing::debug!(
+                        session = session.session_id,
+                        "cmux relay join stopped: session already ended by peer"
+                    );
+                    return;
+                }
                 tracing::info!(
                     session = session.session_id,
                     failure = failure.describe(),

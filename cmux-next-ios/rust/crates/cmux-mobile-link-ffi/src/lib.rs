@@ -3,6 +3,7 @@
 //! Every async function runs on one shared Tokio runtime owned by this
 //! library, so Swift may await them from any executor.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -37,7 +38,7 @@ fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
         init_logging();
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(4)
             .thread_name("cmux-mobile-link-ffi")
             .enable_all()
             .build()
@@ -61,14 +62,39 @@ fn init_logging() {
 }
 
 /// Run `future` on the library runtime and await it from any executor.
+/// Aborts the spawned task if the outer future is dropped (e.g. cancelled).
 async fn on_runtime<F, T>(future: F) -> T
 where
     F: std::future::Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    match runtime().spawn(future).await {
+    struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+    impl<T> Drop for AbortOnDrop<T> {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let mut handle = AbortOnDrop(runtime().spawn(future));
+    match (&mut handle.0).await {
         Ok(value) => value,
         Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
+}
+
+/// Active dials keyed by caller-provided `dial_id` so Swift's `withTaskCancellationHandler`
+/// can cancel a Rust dial immediately (UniFFI's generated Swift async bridge does not forward
+/// Swift Task cancellation into `rust_future_cancel`).
+fn active_dials() -> &'static Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>> {
+    static DIALS: OnceLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> = OnceLock::new();
+    DIALS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Cancel an in-flight dial started with `ConnectOptions.dial_id`.
+/// Drops the Rust dial future immediately so `ByeOnDrop` unsubscribes and notifies the Mac.
+#[uniffi::export]
+pub fn cancel_dial(dial_id: String) {
+    if let Some(tx) = active_dials().lock().unwrap_or_else(PoisonError::into_inner).remove(&dial_id) {
+        let _ = tx.send(());
     }
 }
 
@@ -695,6 +721,9 @@ pub struct ConnectOptions {
     /// every datagram, about 2-3x the bytes).
     #[uniffi(default = "auto")]
     pub ultra: String,
+    /// Optional caller-chosen dial id passed to `cancel_dial` on Swift Task cancellation.
+    #[uniffi(default = None)]
+    pub dial_id: Option<String>,
 }
 
 /// Dial `mac_device_id` from this phone (`device_id`) over `transport`.
@@ -737,6 +766,7 @@ pub async fn connect_with_options(
     options: ConnectOptions,
     observer: Option<Arc<dyn LinkObserver>>,
 ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
+    let dial_id = options.dial_id.filter(|id| !id.is_empty());
     let request = ConnectRequest {
         base_url,
         token,
@@ -755,7 +785,28 @@ pub async fn connect_with_options(
             && std::env::var_os("CMUX_MOBILE_DEV_NO_WEBRTC_MEDIA").is_none(),
         ultra: cmux_mobile_link::UltraSetting::parse(&options.ultra),
     };
-    on_runtime(connect_inner(request, observer)).await
+    let Some(dial_id) = dial_id else {
+        return on_runtime(connect_inner(request, observer)).await;
+    };
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    active_dials()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(dial_id.clone(), cancel_tx);
+    on_runtime(async move {
+        struct RemoveOnDrop(String);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                active_dials().lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+            }
+        }
+        let _cleanup = RemoveOnDrop(dial_id);
+        tokio::select! {
+            result = connect_inner(request, observer) => result,
+            _ = cancel_rx => Err(CmuxMobileError::Closed { message: "cancelled".into() }),
+        }
+    })
+    .await
 }
 
 /// Whether this device has a tailnet address now (the Tailscale app's VPN is
@@ -915,12 +966,14 @@ async fn connect_on(
     });
     // The path report (PROTOCOL.md "Link stats"): on the pool's current socket for this team and
     // device, so a replaced socket still carries it; it ends with the link.
-    cmux_mobile_link::link_stat::spawn(
+    cmux_mobile_link::link_stat::spawn_for_session(
         connected.link.clone(),
         connected.transport,
         connected.path.clone(),
         timeline.clone(),
         current_signaling(pool, &signaling),
+        Some(request.mac_device_id.clone()),
+        Some(connected.session_id.clone()),
     );
     Ok(Arc::new(LinkHandle {
         link: connected.link,
@@ -999,7 +1052,7 @@ fn media_manager(
 // MARK: Warm state
 
 /// What identifies a signaling socket: one per (service, team, device).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct SocketKey {
     base_url: String,
     team_id: String,
@@ -1032,6 +1085,9 @@ struct Warm {
     ice: Mutex<Vec<(String, Arc<IceCache>)>>,
     /// Warm sockets, newest last (a few: one per team and device in use).
     sockets: tokio::sync::Mutex<Vec<Arc<WarmSocket>>>,
+    /// Latest fresh Stack access token per socket key so long-lived sessions
+    /// joining the HTTPS relay later never reuse an expired dial-time token.
+    tokens: Arc<Mutex<HashMap<SocketKey, String>>>,
     /// Held while a socket opens, so a dial that starts while `prewarm` is
     /// opening one waits for it instead of opening a second (the service
     /// keeps one socket per device and would close the first).
@@ -1062,6 +1118,7 @@ impl WarmPool {
             http: ApiClient::http_client(),
             ice: Mutex::new(Vec::new()),
             sockets: tokio::sync::Mutex::new(Vec::new()),
+            tokens: Arc::new(Mutex::new(HashMap::new())),
             opening: tokio::sync::Mutex::new(()),
         }))
     }
@@ -1072,13 +1129,15 @@ impl WarmPool {
         WARM.get_or_init(WarmPool::new)
     }
 
-    /// `connect_inner` on this pool.
+    /// `connect_inner` on this pool (on the library's runtime so live WireGuard
+    /// sessions and `network_changed` always share one reactor).
     pub async fn connect(
         &self,
         request: ConnectRequest,
         observer: Option<Arc<dyn LinkObserver>>,
     ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
-        connect_on(&self.0, request, observer).await
+        let pool = Arc::clone(&self.0);
+        on_runtime(async move { connect_on(&pool, request, observer).await }).await
     }
 
     /// `prewarm` on this pool. Like every exported call it runs on the
@@ -1118,6 +1177,7 @@ impl WarmPool {
         let pool = Arc::clone(&self.0);
         on_runtime(async move {
             pool.sockets.lock().await.clear();
+            pool.tokens.lock().unwrap_or_else(PoisonError::into_inner).clear();
             for (_, cache) in pool.ice.lock().unwrap_or_else(PoisonError::into_inner).iter() {
                 cache.clear();
             }
@@ -1135,6 +1195,7 @@ async fn prewarm_on(
 ) -> Vec<TimingMark> {
     let timeline = Timeline::new();
     let key = SocketKey { base_url: base_url.clone(), team_id, device_id, build_space: build_space() };
+    pool.remember_token(&key, &token);
     let socket = async {
         if let Some(socket) = pool.reusable(&key, &timeline).await {
             if socket.client.probe(STALE_PROBE).await {
@@ -1162,6 +1223,7 @@ async fn network_changed_on(
     let roam = tokio::spawn(cmux_mobile_link::dial::wireguard::network_changed());
     let timeline = Timeline::new();
     let key = SocketKey { base_url, team_id, device_id, build_space: build_space() };
+    pool.remember_token(&key, &token);
     // A changed path is proof that the old socket's is gone (its TCP connection is bound to the
     // old interface or route), as Chromium treats an IP address change for its TCP sockets
     // (`ERR_NETWORK_CHANGED`, no probe): a new socket opens at once, and every session moves onto
@@ -1197,9 +1259,17 @@ async fn network_changed_on(
 const ICE_BUDGET: Duration = Duration::from_secs(8);
 /// How long a reused socket may stay silent after a ping before the dial
 /// gives up on it and opens a fresh one.
-const STALE_PROBE: Duration = Duration::from_millis(2500);
+const STALE_PROBE: Duration = Duration::from_millis(4000);
 
 impl Warm {
+    fn remember_token(&self, key: &SocketKey, token: &str) {
+        if !token.is_empty() {
+            self.tokens
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key.clone(), token.to_owned());
+        }
+    }
     fn ice_cache(&self, base_url: &str) -> Arc<IceCache> {
         let mut caches = self.ice.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, cache)) = caches.iter().find(|(url, _)| url == base_url) {
@@ -1414,6 +1484,13 @@ pub async fn reset_warm_state() {
     WarmPool::shared().reset().await;
 }
 
+/// Update the cached Stack access token for long-lived sessions' HTTPS relay joins.
+#[uniffi::export]
+pub fn update_auth_token(base_url: String, team_id: String, device_id: String, token: String) {
+    let key = SocketKey { base_url, team_id, device_id, build_space: build_space() };
+    WarmPool::shared().0.remember_token(&key, &token);
+}
+
 async fn dial(
     pool: &Arc<Warm>,
     request: &ConnectRequest,
@@ -1435,6 +1512,7 @@ async fn dial(
         device_id: request.device_id.clone(),
         build_space: build_space(),
     };
+    pool.remember_token(&key, &request.token);
     // ICE servers and the signaling socket are independent: get both at once.
     let socket = async {
         let (socket, reused) = pool.pooled_or_open(&key, &request.token, timeline).await?;
@@ -1447,18 +1525,31 @@ async fn dial(
         tokio::join!(pool.ice_servers(&request.base_url, &request.token, timeline), socket);
     let (socket, reused) = socket?;
     let ice_servers = without_turn_if_asked(ice_servers);
+    let egress = cmux_mobile_link::egress::Egress { require_proxy: proxy_only(request), ..Default::default() };
     let options = DialOptions {
         ice_servers,
         // cmux's WebSocket relay, on the service the phone signs in and signals
         // through: the last way to the Mac (PROTOCOL.md "WebSocket relay").
         // CMUX_MOBILE_DEV_NO_RELAY=1 (simulator) dials without it.
         relay: std::env::var_os("CMUX_MOBILE_DEV_NO_RELAY").is_none().then(|| {
-            cmux_mobile_link::dial::relay::RelayEndpoint::with_token(
+            let tokens = Arc::clone(&pool.tokens);
+            let token_key = key.clone();
+            let fallback_token = request.token.clone();
+            cmux_mobile_link::dial::relay::RelayEndpoint::new(
                 request.base_url.clone(),
                 build_space(),
                 request.device_id.clone(),
-                request.token.clone(),
+                move || {
+                    let current = tokens
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get(&token_key)
+                        .cloned()
+                        .unwrap_or_else(|| fallback_token.clone());
+                    Box::pin(async move { Some(current) })
+                },
             )
+            .with_egress(egress.clone())
         }),
         // Debug "Relay via cmux (HTTPS) only" (simulator:
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_FORCE_RELAY=1).
@@ -1479,7 +1570,7 @@ async fn dial(
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_PROXY=http://host:port for the proxy).
         drop_wireguard_udp: request.drop_wireguard
             || std::env::var_os("CMUX_MOBILE_DEV_DROP_WIREGUARD").is_some(),
-        egress: cmux_mobile_link::egress::Egress { require_proxy: proxy_only(request), ..Default::default() },
+        egress,
         video_lane: request.video_lane,
         webrtc_media: request.webrtc_media,
         ultra: request.ultra,
@@ -1562,6 +1653,14 @@ async fn dial_on(
     tokio::select! {
         result = &mut dial => result.map_err(Attempt::Failed),
         false = socket.client.probe(STALE_PROBE) => {
+            // If signaling already delivered the peer's answer (`wg-resp` / `webrtc-answer`),
+            // the signaling socket did its job; do not abort an active tunnel handshake or evict
+            // a shared socket other live links rely on.
+            if options.timeline.get("wg_resp_received").is_some()
+                || options.timeline.get("answer_received").is_some()
+            {
+                return dial.await.map_err(Attempt::Failed);
+            }
             // The probe failing may race a dial that just succeeded.
             match tokio::time::timeout(Duration::from_millis(1), &mut dial).await {
                 Ok(result) => result.map_err(Attempt::Failed),

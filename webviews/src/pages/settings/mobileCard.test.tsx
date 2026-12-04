@@ -98,6 +98,24 @@ test("the card shows status, space and phones with their transport, and follows 
   await act(async () =>
     page.provider.setHost({
       ...page.provider.host,
+      iphone: {
+        ...state,
+        health: {
+          connected_phones: 1,
+          active_sessions: 1,
+          phase: "online",
+          dashboard_path: "/dashboard/connectivity",
+        },
+      },
+    }),
+  );
+  await settle();
+  const dashboardLink = card(page.container)!.querySelector<HTMLAnchorElement>("[data-mobile-connectivity-dashboard]");
+  expect(dashboardLink?.getAttribute("href")).toBe("https://cmux.com/dashboard/connectivity");
+  expect(card(page.container)!.textContent).toContain("1 phone · 1 active session");
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
       // Off and signed out with no phones left; trusted phones stay listed while off (next test).
       iphone: { ...state, allowed: false, account: null, space: null, phase: "off", phones: [] },
     }),

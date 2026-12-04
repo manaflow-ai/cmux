@@ -8,6 +8,20 @@ import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
 import { FIRST_GRANT, MIB, MibBucket, newTicket, RELAY_CLOSE, ticketsMatch, userMibPerMinute, type BudgetAnswer, type MibBucketState } from "./relay-access.ts"
+import {
+  buildConnectivitySeries,
+  buildConnectivitySummary,
+  initConnectivitySchema,
+  insertConnEvent,
+  insertConnSample,
+  listConnectivityEvents,
+  optUuid,
+  parseClientEvents,
+  type ConnectivityEventRecord,
+  type ConnectivitySeries,
+  type ConnectivitySummary,
+  type ConnectivityWindow
+} from "./connectivity-telemetry.ts"
 
 /** Per-socket identity, set by the Worker after auth and device checks (never by the client). */
 export interface Attachment {
@@ -27,6 +41,8 @@ export interface Attachment {
   replaced?: boolean
   /** When the socket was accepted (ms): proof the device was awake then, before its first ping. */
   connectedAt?: number
+  /** Last persisted inbound JSON activity on this socket (ms, throttled): proves an active Mac is awake. */
+  lastHeardAt?: number
   /** Where the socket's upgrade entered Cloudflare (set by the Worker from `req.cf`; link_stat log lines). */
   ingress?: Ingress
   /** The peer relay this Mac socket offers (`peer_relay`, PROTOCOL.md "Peer relays"): in its presence while it is open. */
@@ -333,6 +349,11 @@ export const RELAY_ERROR_INTERVAL_MS = 5000
 
 /** At most this many prewarmed session ids are remembered per hub instance; past it the set starts over. */
 const PREWARMED_MAX = 1024
+/** Recently ended sessions remembered so a racing relay join hears `session_ended` instead of `not_in_session`. */
+const ENDED_SESSION_GRACE_MS = 60_000
+const ENDED_SESSIONS_MAX = 256
+/** Persist `lastHeardAt` on a Mac socket attachment at most this often so active JSON frames survive hibernation. */
+const LAST_HEARD_PERSIST_MS = 15_000
 
 /**
  * Token buckets per socket, in memory only: text (signaling), and binary (an older client's retired relay
@@ -406,6 +427,10 @@ export class TeamHub extends DurableObject<Env> {
   private readonly relayErrors = new WeakMap<WebSocket, Map<string, number>>()
   /** When each socket's last `link_stat` was logged (memory only; a wake forgets, which costs one extra line). */
   private readonly linkStats = new WeakMap<WebSocket, number>()
+  /** Last inbound JSON message timestamp per socket (memory only; complements auto-response ping timestamp). */
+  private readonly lastMessageAt = new WeakMap<WebSocket, number>()
+  /** Recently ended sessions (`bye`), kept briefly in memory so a racing relay join is distinguished from `not_in_session`. */
+  private readonly endedSessions = new Map<string, SessionRow & { endedAt: number }>()
   /** The open socket of each device, so a signal needs no socket scan (rebuilt lazily after hibernation). */
   private readonly live = new Map<string, WebSocket>()
   /** Sessions whose relay this instance prewarmed (`prewarmRelay`), in memory only. */
@@ -466,6 +491,7 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("sessions", "responder_ticket")
     // Sessions whose relay object has had a join: their live relay sockets close when the session ends.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS relay_sessions (session_id TEXT PRIMARY KEY)`)
+    initConnectivitySchema(this.sql)
   }
 
   // ---- RPC from the Worker -------------------------------------------------------------------
@@ -510,7 +536,7 @@ export class TeamHub extends DurableObject<Env> {
       const att = this.attach(ws)
       if (!att || att.kind !== "mac" || att.replaced || ws.readyState !== WebSocket.OPEN) continue
       const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime()
-      const heard = Math.max(att.connectedAt ?? 0, pinged ?? 0)
+      const heard = this.lastHeard(ws)
       if (!heard) continue
       if (pinged === undefined && this.recordedPing(att.deviceId) === null) {
         // No ping yet, none on record: a new host before its first ping (15 s), or one that predates them. Look again
@@ -533,6 +559,7 @@ export class TeamHub extends DurableObject<Env> {
       if (this.open(att.deviceId)) continue
       this.sql.exec(`UPDATE macs SET last_seen_at = ? WHERE device_id = ?`, heard, att.deviceId)
       const mac = this.macRow(att.deviceId)
+      this.recordHubEvent(now, att.deviceId, att.deviceId, null, "mac_silent_closed", "4005_silent", now - heard)
       console.log(JSON.stringify({ event: "mac_silent_closed", deviceId: att.deviceId, quietMs: now - heard }))
       if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
     }
@@ -700,11 +727,12 @@ export class TeamHub extends DurableObject<Env> {
     }
     this.live.clear()
     this.sessions.clear()
+    this.endedSessions.clear()
     this.members.clear()
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions"]) this.sql.exec(`DELETE FROM ${t}`)
+    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "conn_samples", "conn_events"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
 
@@ -745,10 +773,25 @@ export class TeamHub extends DurableObject<Env> {
    * the devices its first admitted signal bound, while the session lives (24 h, or until `bye` or the device's
    * removal ends it). Null for anyone else, so only the phone and the Mac of one session can join its relay.
    */
-  async relayPeer(owner: HubOwner, sessionId: string, deviceId: string, ticket?: string | null): Promise<{ peer: string; ingress: Ingress | null } | null> {
+  async relayPeer(owner: HubOwner, sessionId: string, deviceId: string, ticket?: string | null): Promise<{ peer: string | null; ingress: Ingress | null; ended?: boolean } | null> {
     this.bind(owner)
     const s = this.session(sessionId)
-    if (!s) return null
+    if (!s) {
+      const ended = this.endedSessions.get(sessionId)
+      if (ended) {
+        const now = Date.now()
+        if (now - ended.endedAt <= ENDED_SESSION_GRACE_MS) {
+          const endedTicket = ended.initiator === deviceId ? ended.initiatorTicket : ended.responder === deviceId ? ended.responderTicket : null
+          if (endedTicket && ticketsMatch(ticket, endedTicket)) {
+            this.recordHubEvent(now, deviceId, ended.responder, sessionId, "relay_session_ended", "bye_race")
+            return { peer: null, ingress: null, ended: true }
+          }
+        } else {
+          this.endedSessions.delete(sessionId)
+        }
+      }
+      return null
+    }
     // The device must present its own ticket: the one stamped on the signals sent to its own socket.
     const peer = s.initiator === deviceId ? s.responder : s.responder === deviceId ? s.initiator : null
     if (!peer || !ticketsMatch(ticket, this.ticketOf(sessionId, s, deviceId))) return null
@@ -829,7 +872,8 @@ export class TeamHub extends DurableObject<Env> {
     const now = Date.now()
     const last = this.linkStats.get(ws)
     if (last !== undefined && now - last < LINK_STAT_MIN_GAP_MS && f.reason !== "end") return
-    const line = linkStatLine(f, att.kind, att.ingress, await this.hubColo())
+    const hubColo = await this.hubColo()
+    const line = linkStatLine(f, att.kind, att.ingress, hubColo)
     if (!line) return
     this.linkStats.set(ws, now)
     const learner = this.centralPick()
@@ -837,7 +881,92 @@ export class TeamHub extends DurableObject<Env> {
       const region = learner.credit(att.deviceId, line.rttP50, line.rttN, now)
       if (region) line.relayRegion = region
     }
+    // Public structured log stays strictly anonymous (no user, device or session ids).
     console.log(JSON.stringify(line))
+    // Private per-account sample stored inside this owner's own hub SQLite for their Connection Health view.
+    insertConnSample(this.sql, {
+      at: now,
+      phoneId: att.deviceId,
+      macId: optUuid(f.macDeviceId),
+      sessionId: optUuid(f.sessionId),
+      transport: String(line.transport),
+      path: String(line.path),
+      reason: String(line.reason),
+      endReason: typeof line.end === "string" ? line.end : null,
+      setupMs: typeof line.setupMs === "number" ? line.setupMs : null,
+      rttP50: typeof line.rttP50 === "number" ? line.rttP50 : null,
+      rttP95: typeof line.rttP95 === "number" ? line.rttP95 : null,
+      rttMax: typeof line.rttMax === "number" ? line.rttMax : null,
+      pings: typeof line.pings === "number" ? line.pings : 0,
+      lost: typeof line.lost === "number" ? line.lost : 0,
+      switches: typeof line.switches === "number" ? line.switches : 0,
+      upS: typeof line.upS === "number" ? line.upS : null,
+      net: typeof line.net === "string" ? line.net : null,
+      egress: typeof line.egress === "string" ? line.egress : null,
+      echoP50: typeof line.echoP50 === "number" ? line.echoP50 : null,
+      echoP95: typeof line.echoP95 === "number" ? line.echoP95 : null,
+      spikeCount: typeof line.spikeCount === "number" ? line.spikeCount : null,
+      ingressColo: typeof line.ingressColo === "string" ? line.ingressColo : null,
+      hubColo
+    })
+  }
+
+  // ---- Per-account connectivity telemetry (private to this owner's hub) -----------------------
+
+  async recordConnectivityEvents(owner: HubOwner, deviceId: string, source: "phone" | "mac", rawEvents: unknown): Promise<{ accepted: number } | null> {
+    this.bind(owner)
+    const events = parseClientEvents(rawEvents, deviceId, source, Date.now())
+    if (events === null) return null
+    for (const ev of events) insertConnEvent(this.sql, ev)
+    return { accepted: events.length }
+  }
+
+  async connectivitySummary(owner: HubOwner, window: ConnectivityWindow, macId: string | null): Promise<ConnectivitySummary> {
+    this.bind(owner)
+    const now = Date.now()
+    const liveMacs = this.macList().map((m) => ({
+      deviceId: m.deviceId,
+      name: m.name,
+      online: m.online,
+      quietMs: m.quietMs,
+      lastSeenAt: m.lastSeenAt,
+      connects: this.connectsOf(m.deviceId)
+    }))
+    return buildConnectivitySummary(this.sql, window, now, macId, liveMacs)
+  }
+
+  async connectivitySeries(owner: HubOwner, window: ConnectivityWindow, macId: string | null): Promise<ConnectivitySeries> {
+    this.bind(owner)
+    return buildConnectivitySeries(this.sql, window, Date.now(), macId)
+  }
+
+  async connectivityEvents(owner: HubOwner, window: ConnectivityWindow, macId: string | null, limit: number): Promise<Array<ConnectivityEventRecord>> {
+    this.bind(owner)
+    const macNames = new Map(this.macList().map((m) => [m.deviceId, m.name]))
+    return listConnectivityEvents(this.sql, window, Date.now(), macId, limit, macNames)
+  }
+
+  private recordHubEvent(
+    at: number,
+    deviceId: string,
+    macId: string | null,
+    sessionId: string | null,
+    kind: string,
+    detail: string | null = null,
+    durationMs: number | null = null
+  ) {
+    insertConnEvent(this.sql, {
+      at,
+      source: "hub",
+      deviceId,
+      macId,
+      sessionId,
+      kind,
+      detail,
+      durationMs,
+      path: null,
+      rttMs: null
+    })
   }
 
   /** The central pick's learner when `LINK_RELAY_CENTRAL_PICK` is `on`, else undefined (off: nothing is stored). */
@@ -1150,9 +1279,27 @@ export class TeamHub extends DurableObject<Env> {
       )
     }
     // One live socket per device: a reconnect replaces the old socket without an offline blip.
+    // When an already-online, fresh Mac replaces its socket in the same team with no name/peerRelay
+    // change, suppress the redundant `presence {online: true}` broadcast so connected phones do not
+    // interrupt active links or in-flight dials with a panic probe.
+    const now = Date.now()
+    const prevMacRow = att.kind === "mac" ? this.macRow(att.deviceId) : undefined
+    let replacedAny = false
+    let replacedFreshSameTeam = false
     for (const old of this.ctx.getWebSockets(att.deviceId)) {
-      if (att.kind === "mac") this.recordPing(old, att.deviceId)
-      this.setAttach(old, { ...this.attach(old), replaced: true })
+      const oldAtt = this.attach(old)
+      if (att.kind === "mac") {
+        if (!oldAtt.replaced && old.readyState === WebSocket.OPEN) {
+          replacedAny = true
+          const oldHeard = this.lastHeard(old)
+          const fresh = oldHeard > 0 && now - oldHeard < FRESH_MS
+          if (fresh && oldAtt.teamId === att.teamId && !oldAtt.peerRelay && (!prevMacRow || prevMacRow.name === att.name)) {
+            replacedFreshSameTeam = true
+          }
+        }
+        this.recordPing(old, att.deviceId)
+      }
+      this.setAttach(old, { ...oldAtt, replaced: true })
       try {
         old.close(4000, "replaced")
       } catch {}
@@ -1160,9 +1307,9 @@ export class TeamHub extends DurableObject<Env> {
     const pair = new WebSocketPair()
     const [client, server] = [pair[0], pair[1]]
     this.ctx.acceptWebSocket(server, [att.deviceId])
-    this.setAttach(server, { ...att, connectedAt: Date.now() })
+    this.setAttach(server, { ...att, connectedAt: now })
     this.live.set(att.deviceId, server)
-    if (att.kind === "mac") await this.armReap(Date.now() + GONE_MS)
+    if (att.kind === "mac") await this.armReap(now + GONE_MS)
     if (att.kind === "mac") {
       this.sql.exec(
         `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, model_kind) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1172,11 +1319,12 @@ export class TeamHub extends DurableObject<Env> {
         att.userId,
         att.projectId,
         att.teamId,
-        Date.now(),
+        now,
         att.modelKind ?? null
       )
-      const connects = [...this.connectsOf(att.deviceId), Date.now()].slice(-8)
+      const connects = [...this.connectsOf(att.deviceId), now].slice(-8)
       this.sql.exec(`UPDATE macs SET connects = ? WHERE device_id = ?`, JSON.stringify(connects), att.deviceId)
+      this.recordHubEvent(now, att.deviceId, att.deviceId, null, replacedAny ? "mac_replace" : "mac_connect", replacedFreshSameTeam ? "fresh_same_team" : null)
     }
 
     server.send(
@@ -1188,15 +1336,25 @@ export class TeamHub extends DurableObject<Env> {
     )
     if (att.kind === "mac") {
       this.deliverMailbox(server, att.deviceId)
-      this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), server)
+      if (!replacedFreshSameTeam) {
+        this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), server)
+      }
     }
     const proto = req.headers.get("x-cmux-mobile-subprotocol")
     return new Response(null, { status: 101, webSocket: client, ...(proto ? { headers: { "sec-websocket-protocol": proto } } : {}) })
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const att = this.attach(ws)
+    let att = this.attach(ws)
     if (att.replaced) return
+    if (att.kind === "mac") {
+      const now = Date.now()
+      this.lastMessageAt.set(ws, now)
+      if (now - (att.lastHeardAt ?? 0) >= LAST_HEARD_PERSIST_MS) {
+        att = { ...att, lastHeardAt: now }
+        this.setAttach(ws, att)
+      }
+    }
     if (typeof message === "string") {
       if (!this.take(ws, "text")) return this.error(ws, "rate_limited", "too many signaling frames")
       if (message.length > MAX_TEXT_FRAME) return this.error(ws, "bad_request", "frame too large")
@@ -1216,13 +1374,16 @@ export class TeamHub extends DurableObject<Env> {
       // Named by session: a refused signal of one session must not fail the client's other dials.
       if (typeof f.payload !== "object" || f.payload === null || typeof f.payload.kind !== "string" || !SIGNAL_KINDS.has(f.payload.kind))
         return this.error(ws, "bad_request", "unknown payload kind", f.sessionId)
-      if (!this.admit(att, f.to, f.sessionId)) return this.error(ws, "not_owner", "not allowed to signal this device", f.sessionId)
       const target = this.open(f.to)
       if (!target) {
-        // A bye still ends the session (and its relay) when the peer cannot hear it.
+        // Check admission without creating a dead 24 h session row for an offline peer.
+        if (!this.canAdmit(att, f.to, f.sessionId)) return this.error(ws, "not_owner", "not allowed to signal this device", f.sessionId)
+        // A bye still ends an existing session (and its relay) when the peer cannot hear it.
         if (f.payload.kind === "bye") this.endSession(f.sessionId)
+        else this.recordHubEvent(Date.now(), att.deviceId, att.kind === "phone" ? f.to : att.deviceId, f.sessionId, "signal_offline", String(f.payload.kind))
         return this.error(ws, "offline", "device is offline", f.sessionId)
       }
+      if (!this.admit(att, f.to, f.sessionId)) return this.error(ws, "not_owner", "not allowed to signal this device", f.sessionId)
       // fromUserId is always the verified sender (PROTOCOL.md); any client value is dropped. A WireGuard signal
       // also carries the recipient's own relay ticket (PROTOCOL.md "WebSocket relay"), never a client's.
       const relayTicket = f.payload.kind.startsWith("wg-") ? this.ticketFor(f.sessionId, f.to) : undefined
@@ -1319,7 +1480,9 @@ export class TeamHub extends DurableObject<Env> {
     if (!att || att.replaced || att.kind !== "mac") return
     this.recordPing(ws, att.deviceId)
     if (this.open(att.deviceId, ws)) return
-    this.sql.exec(`UPDATE macs SET last_seen_at = ? WHERE device_id = ?`, Date.now(), att.deviceId)
+    const now = Date.now()
+    this.sql.exec(`UPDATE macs SET last_seen_at = ? WHERE device_id = ?`, now, att.deviceId)
+    this.recordHubEvent(now, att.deviceId, att.deviceId, null, "mac_disconnect", null)
     const mac = this.macRow(att.deviceId)
     if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
   }
@@ -1342,6 +1505,15 @@ export class TeamHub extends DurableObject<Env> {
    * the hub owner's, so another user's device can never be reached; the owner check below is defense in depth.
    * The team does not scope admission: a user's phone may dial any of the user's own Macs.
    */
+  /** Admission check without inserting a new session row (used when the target is offline). */
+  private canAdmit(att: Attachment, to: string, sessionId: string): boolean {
+    if (to === att.deviceId) return false
+    const s = this.session(sessionId)
+    if (s) return (s.initiator === att.deviceId && s.responder === to) || (s.initiator === to && s.responder === att.deviceId)
+    const mac = this.macRow(to)
+    return !!mac && mac.owner_user_id === att.userId && (mac.owner_project_id ?? this.primary) === (att.projectId ?? this.primary)
+  }
+
   private admit(att: Attachment, to: string, sessionId: string): boolean {
     if (to === att.deviceId) return false
     const s = this.session(sessionId)
@@ -1458,6 +1630,17 @@ export class TeamHub extends DurableObject<Env> {
   }
 
   private endSession(id: string) {
+    const existing = this.session(id)
+    if (existing) {
+      const now = Date.now()
+      if (this.endedSessions.size >= ENDED_SESSIONS_MAX) {
+        for (const [k, v] of this.endedSessions) {
+          if (now - v.endedAt > ENDED_SESSION_GRACE_MS) this.endedSessions.delete(k)
+        }
+        if (this.endedSessions.size >= ENDED_SESSIONS_MAX) this.endedSessions.clear()
+      }
+      this.endedSessions.set(id, { ...existing, endedAt: now })
+    }
     this.sessions.delete(id)
     this.sql.exec(`DELETE FROM sessions WHERE session_id = ?`, id)
     this.closeRelay(id, RELAY_CLOSE.ended, "ended")
@@ -1522,12 +1705,26 @@ export class TeamHub extends DurableObject<Env> {
   }
 
   /**
-   * Ms since the hub last heard this open socket: its connect or its last application ping (answered by the
-   * runtime without waking the hub, which keeps its time). Undefined when it knows neither (a socket accepted
-   * before `connectedAt` existed that never pinged).
+   * Most recent timestamp (ms) proving this open socket was awake: connect time, runtime auto-response
+   * ping, or real inbound JSON message activity.
+   */
+  private lastHeard(ws: WebSocket): number {
+    const att = this.attach(ws)
+    return Math.max(
+      att.connectedAt ?? 0,
+      att.lastHeardAt ?? 0,
+      this.lastMessageAt.get(ws) ?? 0,
+      this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0
+    )
+  }
+
+  /**
+   * Ms since the hub last heard this open socket: its connect, its last application ping (answered by the
+   * runtime without waking the hub, which keeps its time), or its last inbound JSON message. Undefined when
+   * it knows none of these (a socket accepted before `connectedAt` existed that never pinged).
    */
   private quietMs(ws: WebSocket, now: number): number | undefined {
-    const heard = Math.max(this.attach(ws).connectedAt ?? 0, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0)
+    const heard = this.lastHeard(ws)
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 

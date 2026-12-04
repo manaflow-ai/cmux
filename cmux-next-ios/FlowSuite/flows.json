@@ -565,6 +565,26 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
       ]
+    },
+    {
+      "id": "ios-mac-reconnect-hardening",
+      "title": "Short-lived drops back off instead of tight-looping, standby promotion restores live workspace state, idle dead acpmux channels recover, stale links never clobber newer feeds, and presence refreshes tokens on retry",
+      "source": ["austin:ios-mac-reconnect"],
+      "kit": [
+        "CmuxMobileLiveTests/ReconnectHardeningMachineTests",
+        "CmuxMobileLiveTests/ReconnectHardeningControllerTests"
+      ],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkMachine.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub+Steady.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/PresenceListener.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/FFIMacLink.swift"
+      ]
     }
   ]
 }

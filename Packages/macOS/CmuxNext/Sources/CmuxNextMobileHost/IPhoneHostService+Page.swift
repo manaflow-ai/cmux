@@ -41,7 +41,17 @@ extension IPhoneHostService {
             "pair_deny_title": .string(IPhoneHostStrings.pairDeny),
             "blocked": allowed && prompts.blocked > 0 ? .string(IPhoneHostStrings.blocked(prompts.blocked)) : .null,
             "blocked_help": .string(IPhoneHostStrings.blockedHelp),
+            "health": .object([
+                "connected_phones": .number(Double(uniqueConnectedPhoneCount)),
+                "active_sessions": .number(Double(state.phones.count)),
+                "phase": .string(phaseName),
+                "dashboard_path": .string("/dashboard/connectivity"),
+            ]),
         ]
+    }
+
+    private var uniqueConnectedPhoneCount: Int {
+        Set(state.phones.map { $0.phoneDeviceID.lowercased() }).count
     }
 
     /// `mobile.allowIPhoneConnections` as the service follows it (Settings > Accounts > iPhone's switch).
@@ -94,7 +104,7 @@ extension IPhoneHostService {
         guard allowed else { return [] }
         let links = state.phones
         var rows: [JSONValue] = knownPhones.map { phone in
-            let link = links.first { phone.owns($0.phoneDeviceID) }
+            let link = links.last { phone.owns($0.phoneDeviceID) }
             // Paired here (cmux-next-ios verify/phone-approvals.md): its links and Face ID approvals
             // count; Remove also forgets the pairing.
             let pairing = paired?.pairing(of: phone)
@@ -133,7 +143,7 @@ extension IPhoneHostService {
         case .unavailable(let reason): return reason
         case .connecting: return IPhoneHostStrings.connecting
         case .online:
-            return [IPhoneHostStrings.online, IPhoneHostStrings.phonesConnected(state.phones.count)].joined(separator: " · ")
+            return [IPhoneHostStrings.online, IPhoneHostStrings.phonesConnected(uniqueConnectedPhoneCount)].joined(separator: " · ")
         case .removed: return IPhoneHostStrings.removed
         // Passing: a new id is registered at once (when that keeps failing, the phase becomes
         // `.unavailable` with ``IPhoneHostStrings/deviceIDTaken``).
@@ -150,5 +160,23 @@ extension IPhoneHostService {
             parts.append(IPhoneHostStrings.since(since.formatted(date: .omitted, time: .shortened)))
         }
         return parts.joined(separator: " · ")
+    }
+
+    static func fetchPhonesWithRetry(
+        directory: MobileHostDirectory,
+        accessToken: @escaping @Sendable (Bool) async throws -> String
+    ) async throws -> [MobileHostKnownPhone] {
+        do {
+            return try await directory.phones(token: accessToken(false))
+        } catch {
+            guard !Task.isCancelled else { throw CancellationError() }
+            return try await directory.phones(token: accessToken(true))
+        }
+    }
+
+    static func readMarkedRemovalAccount(stateDirectory: URL) async -> String? {
+        await Task.detached(priority: .utility) {
+            MobileHostRemovalMarker(directory: stateDirectory).account()
+        }.value
     }
 }

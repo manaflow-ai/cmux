@@ -1,5 +1,7 @@
 {
-  "guestCLI": { "useReasonSharedMachine": "обязательно: эта машина используется совместно командой" },
+  "guestCLI": {
+    "useReasonSharedMachine": "обязательно: эта машина используется совместно командой"
+  },
   "agentHarness": {
     "title": "Обнаружена конфигурация harness",
     "selectionNotice": "Выбор провайдера не запускает и не включает эти harness.",
@@ -443,7 +445,8 @@
       "team": "Команда",
       "mobileDevices": "Мобильные устройства",
       "settings": "Настройки",
-      "teams": "Команды"
+      "teams": "Команды",
+      "connectivity": "Состояние связи"
     },
     "home": {
       "coderouterName": "Coderouter",
@@ -1336,6 +1339,22 @@
       "mobileDevices": "Подключение телефона и планшета входит в Pro.",
       "action": "Перейти на Pro",
       "comparePlans": "Сравнить тарифы"
+    },
+    "connectivity": {
+      "metaTitle": "Состояние связи · cmux",
+      "title": "Состояние связи",
+      "description": "Private iOS-to-Mac connection reliability, latency, path mix, and drop timeline for your signed-in account.",
+      "windowLabel": "Time window",
+      "macFilterLabel": "Filter by Mac",
+      "allMacs": "All Macs",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "loading": "Loading connection health…",
+      "unavailable": "Could not load connection health. Refresh or try again.",
+      "emptyTitle": "No connection telemetry yet",
+      "emptyDescription": "Connect your iPhone to one of your Macs to start recording latency, path switches, and reconnect events here.",
+      "eventsTitle": "Recent events",
+      "noEvents": "No events match this filter in the selected window."
     }
   },
   "community": {

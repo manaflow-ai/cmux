@@ -42,6 +42,13 @@ extension LiveCoordinator {
             guard let self, let session else { return }
             self.linkChanged(session, link)
         }
+        session.link.onStandbyPromoted = { [weak self, weak session] link in
+            guard let self, let session else { return }
+            self.standbyPromoted(session, link)
+        }
+        session.link.onAccountEvent = { [weak self] event in
+            self?.connectivityUploader.record(event)
+        }
         // Right after each dial, off the main actor: open `auth` then `daemon`
         // (in that order: a Mac that pairs serves channels opened behind
         // `auth`) and send the workspace setup batch.
@@ -170,6 +177,21 @@ extension LiveCoordinator {
     }
 
     // MARK: Link
+
+    /// Standby answered a probe first and became the live link again without
+    /// closing channels: restore `store.macData` back to `.live` so Workspaces
+    /// does not remain stuck showing "Updating…" / "Offline · last known".
+    func standbyPromoted(_ session: MacSession, _ link: any MacLink) {
+        let macID = session.macID
+        guard sessions[macID] === session, session.currentLink === link else { return }
+        endOfflineHold(macID)
+        store.macConnection[macID] = .connected
+        if session.workspaces.isBound, let tree = session.workspaces.tree {
+            session.daemonError = nil
+            store.handleMacData(.received(count: tree.workspaces.count), macID: macID)
+        }
+        phaseChanged(session)
+    }
 
     func linkChanged(_ session: MacSession, _ link: (any MacLink)?) {
         for relay in session.cloudChats.values { relay.disconnect() }
@@ -314,12 +336,17 @@ extension LiveCoordinator {
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }
+        // Start Chief in parallel with `acpmux` so a slow or failing chat bind
+        // never blocks Chief or Home from coming up.
+        let chiefTask: Task<Void, Never>? = session === focused
+            ? Task { [weak self] in await self?.startChief(link) }
+            : nil
         await chats.value
         guard session.currentLink === link else { return }
         // A failed chat channel is shown, not only logged.
         session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
         phaseChanged(session)
-        if session === focused { await startChief(link) }
+        await chiefTask?.value
     }
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
@@ -618,10 +645,24 @@ extension LiveCoordinator {
     }
 
     /// Fails the workspace list when `link` does not bring it in time.
+    /// Extends up to 3× by 5 s (max 25 s) while frames are actively arriving on
+    /// `link`, so a large workspace tree over slow cellular/TURN is not aborted
+    /// mid-transfer.
     private func armWorkspacesDeadline(_ session: MacSession, _ link: any MacLink) {
         session.workspacesTimeout?.cancel()
         session.workspacesTimeout = Task { [weak self, weak session, clock] in
             do { try await clock.sleep(for: Self.workspacesDeadline) } catch { return }
+            var extensions = 0
+            while extensions < 3 {
+                guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
+                if session.pairingState.isWaiting { return }
+                if let quiet = link.receivedAgo, quiet < .seconds(3) {
+                    extensions += 1
+                    do { try await clock.sleep(for: .seconds(5)) } catch { return }
+                    continue
+                }
+                break
+            }
             guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
             // The Mac holds the daemon channel while its person answers "Allow … to connect?"
             // on this link; pairing re-arms the deadline once it passes, and a refusal or
@@ -908,6 +949,10 @@ extension LiveCoordinator {
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
+        terminal.linkRTTMillis = { [weak self] in
+            guard case .connected(_, _, let rtt)? = self?.sessions[macID]?.link.phase else { return nil }
+            return rtt
+        }
         owner.terminals.removeAll { $0.session == nil }
         owner.terminals.append(MacSession.WeakTerminal(session: terminal))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
@@ -1042,6 +1087,7 @@ extension LiveCoordinator {
     func chiefOffline() {
         chiefMacID = nil
         chiefLink = nil
+        MacHomeFeed.shared.disconnect()
         guard chiefLive else { return }
         // Live mode never falls back to the mock Chief.
         ChiefSession.shared.use(ChiefOfflineBackend())

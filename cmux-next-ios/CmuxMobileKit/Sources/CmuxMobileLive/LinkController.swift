@@ -33,6 +33,15 @@ public final class LinkController {
     /// The last dial was refused with 401: the next dial mints a fresh token.
     @ObservationIgnored private var refreshTokenNextDial = false
     @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let instants: ClockInstants
+    /// When the current live link connected, used to distinguish short-lived
+    /// post-handshake drops from drops after a stable session.
+    @ObservationIgnored private var connectedAt: ContinuousClock.Instant?
+    /// A link that drops within this window of connecting counts as short-lived
+    /// (backs off on repeated consecutive short-lived drops).
+    nonisolated static let shortDropWindow: Duration = .seconds(10)
+    /// Staying connected at least this long resets the short-lived drop streak.
+    nonisolated static let stableDuration: Duration = .seconds(60)
     /// Settings → Transport → Align Keepalives: the heartbeat's beats.
     @ObservationIgnored private let beat: KeepaliveBeat
     /// Every dial, phase, probe, drop and roam, for connectivity telemetry (team: verbose).
@@ -91,8 +100,41 @@ public final class LinkController {
     /// A probe is out and its result not yet handled.
     var isProbing: Bool { probeTask != nil }
     @ObservationIgnored public var onLink: (@MainActor ((any MacLink)?) -> Void)?
+    /// Fired when a standby link answers a probe first and is promoted back to
+    /// the active link without closing channels, so the coordinator can restore
+    /// cached UI state back to `.live`.
+    @ObservationIgnored public var onStandbyPromoted: (@MainActor (any MacLink) -> Void)?
+    /// Structured connectivity events for the account's personal Connection Health dashboard.
+    @ObservationIgnored public var onAccountEvent: (@MainActor (AccountEvent) -> Void)?
     /// Every phase change and every drop of a live link, for the connectivity incident detector.
     @ObservationIgnored public var onSignal: (@MainActor (LinkSignal) -> Void)?
+
+    /// Sanitized connectivity event emitted for the account's personal Connection Health timeline.
+    public struct AccountEvent: Equatable, Sendable {
+        public var kind: String
+        public var macDeviceId: String?
+        public var transport: String?
+        public var path: String?
+        public var setupMs: Int?
+        public var rttMs: Int?
+        public var durationMs: Int?
+        public var reasonCode: String?
+        public var detail: String?
+
+        public init(kind: String, macDeviceId: String? = nil, transport: String? = nil, path: String? = nil,
+                    setupMs: Int? = nil, rttMs: Int? = nil, durationMs: Int? = nil, reasonCode: String? = nil,
+                    detail: String? = nil) {
+            self.kind = kind
+            self.macDeviceId = macDeviceId
+            self.transport = transport
+            self.path = path
+            self.setupMs = setupMs
+            self.rttMs = rttMs
+            self.durationMs = durationMs
+            self.reasonCode = reasonCode
+            self.detail = detail
+        }
+    }
 
     /// What ``onSignal`` reports.
     public enum LinkSignal: Equatable, Sendable {
@@ -132,6 +174,7 @@ public final class LinkController {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
         self.dialer = dialer
         self.clock = clock
+        self.instants = ClockInstants(clock)
         self.beat = beat
         self.events = LinkConnectivityEvents(telemetry: telemetry)
         self.accessToken = accessToken
@@ -149,6 +192,7 @@ public final class LinkController {
     private nonisolated static func prewarm(dialer: any MacLinkDialer, accessToken: @Sendable (Bool) async throws -> String,
                                             baseURL: URL, teamID: String, deviceID: String) async {
         guard let token = try? await accessToken(false) else { return }
+        await dialer.updateAuthToken(baseURL: baseURL, teamID: teamID, deviceID: deviceID, accessToken: token)
         let steps = await dialer.prewarm(baseURL: baseURL, teamID: teamID, deviceID: deviceID, accessToken: token)
         guard !steps.isEmpty else { return }
         ConnectTimeline.shared.mark("prewarmed", detail: steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "))
@@ -161,6 +205,7 @@ public final class LinkController {
                                             forceRefresh: Bool, events: LinkConnectivityEvents,
                                             accessToken: @Sendable (Bool) async throws -> String) async throws -> any MacLink {
         let token = try await accessToken(forceRefresh)
+        await dialer.updateAuthToken(baseURL: endpoint.baseURL, teamID: endpoint.teamID, deviceID: endpoint.deviceID, accessToken: token)
         ConnectTimeline.shared.mark("token_ready")
         let link = try await dialer.dial(endpoint, transport: transport, accessToken: token)
         if let timed = link as? any TimedMacLink {
@@ -176,13 +221,13 @@ public final class LinkController {
 
     /// Path updates come in bursts (one interface goes, another comes);
     /// the roam waits this long for the burst to end.
-    nonisolated static let networkSettle: Duration = .milliseconds(150)
+    nonisolated static let networkSettle: Duration = .milliseconds(500)
     @ObservationIgnored private var networkTask: Task<Void, Never>?
 
     /// The phone's network changed or came back: the live link moves onto it
     /// without a redial (WireGuard roams in place), and a link that already
     /// failed redials now instead of at its backoff.
-    public func networkChanged(baseURL: URL, teamID: String, deviceID: String) {
+    public func networkChanged(baseURL: URL, teamID: String, deviceID: String, onSettled: (@MainActor () -> Void)? = nil) {
         networkTask?.cancel()
         let dialer = dialer
         let accessToken = accessToken
@@ -194,13 +239,23 @@ public final class LinkController {
             // Detached: the roam must not wait for the main actor.
             let steps = await Task.detached { () -> [(String, Double)] in
                 guard let token = try? await accessToken(false) else { return [] }
+                await dialer.updateAuthToken(baseURL: baseURL, teamID: teamID, deviceID: deviceID, accessToken: token)
                 return await dialer.networkChanged(baseURL: baseURL, teamID: teamID, deviceID: deviceID, accessToken: token)
             }.value
             log.info("network changed: \(steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "), privacy: .public)")
             ConnectTimeline.shared.mark("network_roamed", detail: steps.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " "))
             events.roamed(steps)
             guard let self, !Task.isCancelled else { return }
+            let roamMs = steps.last.map { Int($0.1.rounded()) }
+            self.onAccountEvent?(AccountEvent(
+                kind: "roam",
+                macDeviceId: self.machine.target?.macID,
+                transport: self.machine.transport.rawValue,
+                durationMs: roamMs,
+                detail: steps.isEmpty ? "no_steps" : "roamed"
+            ))
             self.send(.networkChanged)
+            onSettled?()
         }
     }
 
@@ -217,7 +272,7 @@ public final class LinkController {
         let wasConnected = machine.phase.isConnected
         let effects = machine.handle(event)
         switch event {
-        case .linkDropped(_, let reason), .probeFailed(_, let reason):
+        case .linkDropped(_, let reason), .shortLinkDropped(_, let reason), .probeFailed(_, let reason):
             if wasConnected, !machine.phase.isConnected { onSignal?(.dropped(reason: reason)) }
         default:
             break
@@ -261,6 +316,7 @@ public final class LinkController {
             probeTask = nil
             retryTask?.cancel()
             prepared = nil
+            connectedAt = nil
             if let link {
                 self.link = nil
                 onLink?(nil)
@@ -293,6 +349,7 @@ public final class LinkController {
             // the link and adopts it.
             let prepare = prepare
             let macDeviceID = endpoint.macDeviceID
+            let dialStartedAt = instants.now()
             let work = Task.detached { () async throws -> (link: any MacLink, prepared: (any Sendable)?) in
                 let link = try await Self.connect(dialer: dialer, endpoint: endpoint, transport: transport,
                                                   forceRefresh: forceRefresh, events: events, accessToken: accessToken)
@@ -307,30 +364,52 @@ public final class LinkController {
                         work.cancel()
                     }
                     guard let self, !Task.isCancelled, generation == self.machine.generation else {
+                        if forceRefresh, Task.isCancelled { self?.refreshTokenNextDial = true }
                         await link.close()
                         return
                     }
+                    let setupMs = Self.milliseconds(dialStartedAt.duration(to: self.instants.now()))
+                    let path = link.connectedPath?.rawValue
+                    self.onAccountEvent?(AccountEvent(
+                        kind: "dial_ok",
+                        macDeviceId: macDeviceID,
+                        transport: transport.rawValue,
+                        path: path,
+                        setupMs: setupMs
+                    ))
                     self.prepared = prepared.map { (ObjectIdentifier(link), $0) }
                     self.adopt(link, generation: generation)
                 } catch {
                     log.error("dial failed: \(String(describing: error), privacy: .public)")
-                    // A dial cancelled by a newer one (re-target, foreground) is not a failure.
-                    if !Task.isCancelled, !(error is CancellationError), generation == self?.machine.generation {
-                        events.dialFailed(error, transport: transport)
-                        self?.onSignal?(.dialFailed(reason: Self.reason(error)))
+                    if forceRefresh, Task.isCancelled || error is CancellationError {
+                        self?.refreshTokenNextDial = true
                     }
+                    guard let self, !Task.isCancelled, !(error is CancellationError), generation == self.machine.generation else {
+                        return
+                    }
+                    events.dialFailed(error, transport: transport)
+                    let reason = Self.reason(error)
+                    self.onSignal?(.dialFailed(reason: reason))
+                    self.onAccountEvent?(AccountEvent(
+                        kind: "dial_fail",
+                        macDeviceId: macDeviceID,
+                        transport: transport.rawValue,
+                        setupMs: Self.milliseconds(dialStartedAt.duration(to: self.instants.now())),
+                        reasonCode: Self.errorCode(error),
+                        detail: reason
+                    ))
                     if Self.sessionRevoked(error, afterRefresh: forceRefresh) {
                         // A fresh token was refused too: the account's session is
                         // gone, and no redial can fix that (matrix cell
                         // pairing_revoked_token).
-                        self?.send(.signedOut(generation: generation))
+                        self.send(.signedOut(generation: generation))
                         return
                     }
-                    if Self.authRefused(error) { self?.refreshTokenNextDial = true }
+                    if Self.authRefused(error) { self.refreshTokenNextDial = true }
                     if let block = Self.networkBlock(error) {
-                        self?.send(.networkBlocked(generation: generation, block))
+                        self.send(.networkBlocked(generation: generation, block))
                     }
-                    self?.send(.dialFailed(generation: generation, reason: Self.reason(error)))
+                    self.send(.dialFailed(generation: generation, reason: reason))
                 }
             }
         case .scheduleRetry(let generation, let delay):
@@ -341,12 +420,12 @@ public final class LinkController {
                 self?.send(.retryDue(generation: generation))
             }
         case .probe(let generation):
-            let timeout = quickProbe ? Self.foregroundProbeTimeout
+            let base = quickProbe ? Self.foregroundProbeTimeout
                 : (machine.isBackgrounded ? Self.backgroundProbeTimeout : Self.probeTimeout)
             quickProbe = false
-            probe(generation: generation, timeout: timeout)
+            probe(generation: generation, timeout: scaledProbeTimeout(base))
         case .quickProbe(let generation):
-            probe(generation: generation, timeout: Self.presenceProbeTimeout)
+            probe(generation: generation, timeout: scaledProbeTimeout(Self.presenceProbeTimeout))
         case .keepStandby:
             keepStandby()
         case .promoteStandby(let generation):
@@ -413,6 +492,13 @@ public final class LinkController {
         }
         link = standby
         ConnectTimeline.shared.mark("link_standby_promoted")
+        onAccountEvent?(AccountEvent(
+            kind: "standby_promote",
+            macDeviceId: machine.target?.macID,
+            transport: machine.transport.rawValue,
+            path: standby.connectedPath?.rawValue
+        ))
+        onStandbyPromoted?(standby)
         startHeartbeat(generation: generation)
     }
 
@@ -461,7 +547,16 @@ public final class LinkController {
                 // Alive without a pong: no new round trip to show (nil keeps the last one).
                 self.send(.linkUpdated(generation: generation, path: path, rttMillis: rtt))
             case .failure(let error):
-                self.send(.probeFailed(generation: generation, reason: Self.reason(error)))
+                let reason = Self.reason(error)
+                self.onAccountEvent?(AccountEvent(
+                    kind: "probe_timeout",
+                    macDeviceId: self.machine.target?.macID,
+                    transport: self.machine.transport.rawValue,
+                    path: link.connectedPath?.rawValue,
+                    reasonCode: Self.errorCode(error),
+                    detail: reason
+                ))
+                self.send(.probeFailed(generation: generation, reason: reason))
             }
         }
     }
@@ -497,7 +592,26 @@ public final class LinkController {
                 case .disconnected(let reason):
                     log.info("link dropped: \(reason, privacy: .public)")
                     self.events.dropped(reason: reason)
-                    self.send(.linkDropped(generation: generation, reason: reason))
+                    let lifetime = self.connectedAt.map { $0.duration(to: self.instants.now()) }
+                    self.connectedAt = nil
+                    let durationMs = lifetime.map(Self.milliseconds)
+                    let isShort = lifetime.map { $0 < Self.shortDropWindow } ?? false
+                    self.onAccountEvent?(AccountEvent(
+                        kind: isShort ? "short_lived_drop" : "link_drop",
+                        macDeviceId: self.machine.target?.macID,
+                        transport: self.machine.transport.rawValue,
+                        path: link.connectedPath?.rawValue,
+                        durationMs: durationMs,
+                        detail: reason
+                    ))
+                    if let lifetime, lifetime >= Self.stableDuration {
+                        self.send(.linkStabilized(generation: generation))
+                    }
+                    if isShort {
+                        self.send(.shortLinkDropped(generation: generation, reason: reason))
+                    } else {
+                        self.send(.linkDropped(generation: generation, reason: reason))
+                    }
                 case .idle, .connecting:
                     break
                 }
@@ -512,11 +626,35 @@ public final class LinkController {
 
     /// Both adoption paths start liveness only after the machine is connected.
     private func connected(_ link: any MacLink, generation: Int, path: LinkPathKind) {
+        connectedAt = instants.now()
         send(.dialSucceeded(generation: generation, path: path))
         onLink?(link)
         guard generation == machine.generation, phase.isConnected else { return }
-        probe(generation: generation, timeout: machine.isBackgrounded ? Self.backgroundProbeTimeout : Self.foregroundProbeTimeout)
+        let initialTimeout = machine.isBackgrounded
+            ? Self.backgroundProbeTimeout
+            : scaledProbeTimeout(Self.foregroundProbeTimeout)
+        probe(generation: generation, timeout: initialTimeout)
         startHeartbeat(generation: generation)
+    }
+
+    /// Scales foreground probe timeouts on high-RTT cellular/TURN links (>333 ms)
+    /// to 6× measured RTT (capped at 8 s), while preserving the exact 5 s detection
+    /// budget on LAN and normal-RTT paths.
+    private func scaledProbeTimeout(_ base: Duration) -> Duration {
+        guard !machine.isBackgrounded, case .connected(_, _, let rtt?) = machine.phase, rtt > 333 else {
+            return base
+        }
+        return min(.seconds(8), max(base, .milliseconds(Int(rtt) * 6)))
+    }
+
+    private nonisolated static func milliseconds(_ duration: Duration) -> Int {
+        Int(clamping: duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private nonisolated static func errorCode(_ error: any Error) -> String {
+        if let error = error as? LinkError { return error.code }
+        if let failure = error as? LiveAPI.Failure { return failure.code }
+        return "other"
     }
 
     /// Replaced on scene activity changes; cancelled on close, and stops if
@@ -588,20 +726,23 @@ public final class LinkController {
     nonisolated static func race<T: Sendable>(
         timeout: Duration, clock: any Clock<Duration>, _ operation: @escaping @Sendable () async throws -> T
     ) async -> Result<T, any Error> {
-        let once = RaceOnce()
-        return await withCheckedContinuation { continuation in
-            let work = Task {
-                let result: Result<T, any Error>
-                do { result = .success(try await operation()) } catch { result = .failure(error) }
-                if once.claim() { continuation.resume(returning: result) }
-            }
-            Task {
-                try? await clock.sleep(for: timeout)
-                if once.claim() {
-                    work.cancel()
-                    continuation.resume(returning: .failure(LinkError(code: "timeout", message: "")))
+        let state = RaceState<T>()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if !state.attach(continuation) { return }
+                let work = Task {
+                    let result: Result<T, any Error>
+                    do { result = .success(try await operation()) } catch { result = .failure(error) }
+                    state.finish(result)
                 }
+                let timer = Task {
+                    do { try await clock.sleep(for: timeout) } catch { return }
+                    state.finish(.failure(LinkError(code: "timeout", message: "")))
+                }
+                state.setTasks(work: work, timer: timer)
             }
+        } onCancel: {
+            state.cancel()
         }
     }
 
@@ -639,7 +780,7 @@ public final class LinkController {
     }
 }
 
-/// One winner for ``LinkController/race(timeout:clock:_:)``.
+/// One winner for ``LinkController/race(timeout:clock:_:)`` and ``DaemonTerminalSession``.
 final class RaceOnce: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
@@ -648,5 +789,63 @@ final class RaceOnce: @unchecked Sendable {
             defer { done = true }
             return !done
         }
+    }
+}
+
+/// Lock-protected state for ``LinkController/race(timeout:clock:_:)`` ensuring
+/// the continuation is resumed exactly once and both child tasks cancel on win or cancellation.
+private final class RaceState<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Result<T, any Error>, Never>?
+    private var work: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var completed: Result<T, any Error>?
+
+    func attach(_ continuation: CheckedContinuation<Result<T, any Error>, Never>) -> Bool {
+        let early: Result<T, any Error>? = lock.withLock {
+            if let completed { return completed }
+            self.continuation = continuation
+            return nil
+        }
+        if let early {
+            continuation.resume(returning: early)
+            return false
+        }
+        return true
+    }
+
+    func setTasks(work: Task<Void, Never>, timer: Task<Void, Never>) {
+        let shouldCancel: Bool = lock.withLock {
+            if completed != nil { return true }
+            self.work = work
+            self.timer = timer
+            return false
+        }
+        if shouldCancel {
+            work.cancel()
+            timer.cancel()
+        }
+    }
+
+    func finish(_ result: Result<T, any Error>) {
+        let toResolve: (CheckedContinuation<Result<T, any Error>, Never>?, Task<Void, Never>?, Task<Void, Never>?)? = lock.withLock {
+            guard completed == nil else { return nil }
+            completed = result
+            let cont = continuation
+            continuation = nil
+            let w = work
+            let t = timer
+            work = nil
+            timer = nil
+            return (cont, w, t)
+        }
+        guard let (cont, w, t) = toResolve else { return }
+        w?.cancel()
+        t?.cancel()
+        cont?.resume(returning: result)
+    }
+
+    func cancel() {
+        finish(.failure(CancellationError()))
     }
 }

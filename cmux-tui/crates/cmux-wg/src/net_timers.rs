@@ -57,16 +57,20 @@ impl Driver {
     /// Force one new handshake when the session sent data and nothing came
     /// back in time (see `crate::watchdog`).
     pub(super) fn run_watchdog(&mut self) {
-        if !self.watchdog.fire(Instant::now(), self.pacer.srtt()) {
+        let now = Instant::now();
+        if self.wait_for_handshake_until.is_some_and(|end| now < end) {
+            return;
+        }
+        if !self.watchdog.fire(now, self.pacer.srtt()) {
             return;
         }
         if let TunnResult::WriteToNetwork(packet) =
             self.tunn.format_handshake_initiation(&mut self.scratch, true)
         {
             self.underlay.send(packet);
-            self.initiated_at = Some(Instant::now());
-            self.handshake_retry.on_initiation(Instant::now(), false);
-            self.schedule.on_activity(Instant::now());
+            self.initiated_at = Some(now);
+            self.handshake_retry.on_initiation(now, false);
+            self.schedule.on_activity(now);
         }
     }
 
@@ -89,6 +93,7 @@ impl Driver {
             self.tunn.format_handshake_initiation(&mut self.scratch, true)
         {
             self.underlay.send(packet);
+            self.initiated_at = Some(now);
             self.handshake_retry.on_initiation(now, false);
             self.schedule.on_activity(now);
         }
@@ -126,22 +131,28 @@ impl Driver {
     /// initiation at once. A plain `encapsulate(&[])` would wait for the
     /// 5 s retry whenever a lost initiation is still "in progress".
     pub(super) fn reassert(&mut self) {
-        self.schedule.on_tick(Instant::now());
+        let now = Instant::now();
+        self.schedule.on_tick(now);
         self.update_timers();
         let fresh = self.tunn.time_since_last_handshake().is_some_and(|age| age < SESSION_FRESH);
+        if !fresh && self.wait_for_handshake_until.is_some_and(|end| now < end) {
+            // Respect an in-flight crossed handshake response instead of overwriting
+            // boringtun's single handshake state slot.
+            return;
+        }
         let result = if fresh {
             self.tunn.encapsulate(&[], &mut self.scratch)
         } else {
-            self.handshake_retry.on_initiation(Instant::now(), true);
+            self.handshake_retry.on_initiation(now, true);
             self.tunn.format_handshake_initiation(&mut self.scratch, true)
         };
         if let TunnResult::WriteToNetwork(packet) = result {
             self.underlay.send(packet);
             if !fresh {
-                self.initiated_at = Some(Instant::now());
+                self.initiated_at = Some(now);
             }
         }
-        self.schedule.on_activity(Instant::now());
+        self.schedule.on_activity(now);
     }
 
     /// The peer's rate limiter answered this side's latest handshake
@@ -155,6 +166,9 @@ impl Driver {
     /// most one such retry per [`COOKIE_RETRY_SPACING`], so a peer that
     /// keeps challenging gets at most four handshakes a second.
     pub(super) fn answer_cookie(&mut self, now: Instant) {
+        if self.wait_for_handshake_until.is_some_and(|end| now < end) {
+            return;
+        }
         if self.cookie_retry_at.is_some_and(|at| now.duration_since(at) < COOKIE_RETRY_SPACING) {
             return;
         }
@@ -299,6 +313,9 @@ impl Driver {
             let fresh =
                 self.tunn.time_since_last_handshake().is_some_and(|age| age < SESSION_FRESH);
             if retry && fresh && self.stack.hold().is_some() {
+                return;
+            }
+            if retry && self.wait_for_handshake_until.is_some_and(|end| Instant::now() < end) {
                 return;
             }
             // A handshake retry keeps the timers running until boringtun

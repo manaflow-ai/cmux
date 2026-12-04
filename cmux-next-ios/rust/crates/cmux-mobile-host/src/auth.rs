@@ -123,9 +123,12 @@ impl Tokens {
 
     /// The app's current token while it has more than 60 s left and was not
     /// refused; otherwise asks the app (`need_token`) and waits for a new one.
+    /// If the app delivers an already-expiring or refused token, re-asks after
+    /// a short cooldown instead of deadlocking until the 30 s deadline expires.
     async fn supplied_token(&self, mut receiver: watch::Receiver<Option<String>>) -> Result<String> {
+        const REASK_GAP: Duration = Duration::from_secs(3);
         let deadline = tokio::time::Instant::now() + SUPPLIED_TOKEN_WAIT;
-        let mut asked = false;
+        let mut last_asked: Option<tokio::time::Instant> = None;
         loop {
             let current = receiver.borrow_and_update().clone();
             if let Some(token) = current {
@@ -134,10 +137,11 @@ impl Tokens {
                     return Ok(token);
                 }
             }
-            if !asked {
+            let should_ask = last_asked.is_none_or(|at| at.elapsed() >= REASK_GAP);
+            if should_ask {
                 // At start the app's first token is already on its way: ask only if it
                 // does not arrive soon, or when the token we have expired or was refused.
-                if receiver.borrow().is_none() {
+                if last_asked.is_none() && receiver.borrow().is_none() {
                     match tokio::time::timeout(FIRST_TOKEN_GRACE, receiver.changed()).await {
                         Ok(Ok(())) => continue,
                         Ok(Err(_)) => bail!("the app closed the token channel"),
@@ -145,12 +149,19 @@ impl Tokens {
                     }
                 }
                 control::emit(&control::Event::NeedToken);
-                asked = true;
+                last_asked = Some(tokio::time::Instant::now());
             }
-            match tokio::time::timeout_at(deadline, receiver.changed()).await {
+            let wait_until = last_asked
+                .map(|at| (at + REASK_GAP).min(deadline))
+                .unwrap_or(deadline);
+            match tokio::time::timeout_at(wait_until, receiver.changed()).await {
                 Ok(Ok(())) => continue,
                 Ok(Err(_)) => bail!("the app closed the token channel"),
-                Err(_) => bail!("the app sent no access token"),
+                Err(_) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        bail!("the app sent no access token");
+                    }
+                }
             }
         }
     }
@@ -162,6 +173,19 @@ impl Tokens {
             *self.refused.lock().await = refused;
         }
         *self.cached.lock().await = None;
+    }
+
+    /// Forget a specific refused token without poisoning a concurrently refreshed newer token.
+    pub async fn invalidate_token(&self, rejected: &str) {
+        if let TokenSource::Supplied(receiver) = &self.source {
+            if receiver.borrow().as_deref() == Some(rejected) {
+                *self.refused.lock().await = Some(rejected.to_owned());
+            }
+        }
+        let mut cached = self.cached.lock().await;
+        if cached.as_ref().is_some_and(|(tok, _)| tok == rejected) {
+            *cached = None;
+        }
     }
 }
 

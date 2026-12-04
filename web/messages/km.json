@@ -1,5 +1,7 @@
 {
-  "guestCLI": { "useReasonSharedMachine": "តម្រូវ៖ ម៉ាស៊ីននេះត្រូវបានចែករំលែកជាមួយក្រុម" },
+  "guestCLI": {
+    "useReasonSharedMachine": "តម្រូវ៖ ម៉ាស៊ីននេះត្រូវបានចែករំលែកជាមួយក្រុម"
+  },
   "agentHarness": {
     "title": "រកឃើញការកំណត់រចនាសម្ព័ន្ធ harness",
     "selectionNotice": "ការជ្រើសរើសអ្នកផ្តល់សេវាមិនចាប់ផ្តើម ឬបើកដំណើរការ harness ទាំងនេះទេ។",
@@ -443,7 +445,8 @@
       "team": "ក្រុម",
       "mobileDevices": "ឧបករណ៍ចល័ត",
       "settings": "ការកំណត់",
-      "teams": "ក្រុម"
+      "teams": "ក្រុម",
+      "connectivity": "សុខភាពការភ្ជាប់"
     },
     "home": {
       "coderouterName": "Coderouter",
@@ -1336,6 +1339,22 @@
       "mobileDevices": "ការភ្ជាប់ទូរសព្ទ និងថេប្លេតរបស់អ្នកជាផ្នែកមួយនៃ Pro។",
       "action": "ដំឡើងទៅ Pro",
       "comparePlans": "ប្រៀបធៀបគម្រោង"
+    },
+    "connectivity": {
+      "metaTitle": "សុខភាពការភ្ជាប់ · cmux",
+      "title": "សុខភាពការភ្ជាប់",
+      "description": "Private iOS-to-Mac connection reliability, latency, path mix, and drop timeline for your signed-in account.",
+      "windowLabel": "Time window",
+      "macFilterLabel": "Filter by Mac",
+      "allMacs": "All Macs",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "loading": "Loading connection health…",
+      "unavailable": "Could not load connection health. Refresh or try again.",
+      "emptyTitle": "No connection telemetry yet",
+      "emptyDescription": "Connect your iPhone to one of your Macs to start recording latency, path switches, and reconnect events here.",
+      "eventsTitle": "Recent events",
+      "noEvents": "No events match this filter in the selected window."
     }
   },
   "community": {

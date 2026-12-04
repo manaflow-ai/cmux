@@ -384,6 +384,53 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
     func removeThisPhoneFromMacs() async {
         await live?.removeThisPhoneFromMacs()
     }
+
+    func connectivityHealth(window: String, macDeviceId: String?) async throws -> SettingsConnectivityHealth {
+        guard let live else { throw NotSignedIn() }
+        async let summaryTask = live.connectivitySummary(window: window, macDeviceId: macDeviceId)
+        async let seriesTask = live.connectivitySeries(window: window, macDeviceId: macDeviceId)
+        async let eventsTask = live.connectivityEvents(window: window, macDeviceId: macDeviceId, limit: 80)
+        let (summary, series, events) = try await (summaryTask, seriesTask, eventsTask)
+        return SettingsConnectivityHealth(
+            window: summary.window,
+            totals: .init(
+                samples: summary.totals.samples,
+                dialOk: summary.totals.dialOk,
+                dialFail: summary.totals.dialFail,
+                connectSuccessRate: summary.totals.connectSuccessRate,
+                linkDrops: summary.totals.linkDrops,
+                shortLivedDrops: summary.totals.shortLivedDrops,
+                roams: summary.totals.roams,
+                probeTimeouts: summary.totals.probeTimeouts,
+                standbyPromotes: summary.totals.standbyPromotes,
+                signalingDrops: summary.totals.signalingDrops,
+                silentReaps: summary.totals.silentReaps,
+                macReplaces: summary.totals.macReplaces,
+                acpmuxRecovers: summary.totals.acpmuxRecovers,
+                pathSwitches: summary.totals.pathSwitches,
+                setupP50Ms: summary.totals.setupP50Ms,
+                setupP95Ms: summary.totals.setupP95Ms,
+                rttP50Ms: summary.totals.rttP50Ms,
+                rttP95Ms: summary.totals.rttP95Ms,
+                avgLossPct: summary.totals.avgLossPct,
+                pathMix: summary.totals.pathMix
+            ),
+            macs: summary.macs.map {
+                .init(deviceId: $0.deviceId, name: $0.name, online: $0.online, samples: $0.samples,
+                      drops: $0.drops, shortLivedDrops: $0.shortLivedDrops, rttP50Ms: $0.rttP50Ms, lastPath: $0.lastPath)
+            },
+            buckets: series.buckets.map {
+                .init(ts: $0.ts, rttP50Ms: $0.rttP50Ms, rttP95Ms: $0.rttP95Ms, direct: $0.direct,
+                      turn: $0.turn, turnTls: $0.turnTls, httpsRelay: $0.httpsRelay, drops: $0.drops,
+                      shortLivedDrops: $0.shortLivedDrops, roams: $0.roams)
+            },
+            events: events.map {
+                .init(id: $0.id, ts: $0.ts, source: $0.source, kind: $0.kind, macDeviceId: $0.macDeviceId,
+                      transport: $0.transport, path: $0.path, setupMs: $0.setupMs, rttMs: $0.rttMs,
+                      durationMs: $0.durationMs, detail: $0.detail)
+            }
+        )
+    }
 }
 #endif
 
@@ -416,5 +463,30 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     func deleteAccountData() async throws {}
 
     func removeThisPhoneFromMacs() async {}
+
+    func connectivityHealth(window: String, macDeviceId: String?) async throws -> SettingsConnectivityHealth {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        return SettingsConnectivityHealth(
+            window: window,
+            totals: .init(
+                samples: 24, dialOk: 12, dialFail: 0, connectSuccessRate: 1.0,
+                linkDrops: 0, shortLivedDrops: 0, roams: 2, probeTimeouts: 0,
+                standbyPromotes: 1, signalingDrops: 0, silentReaps: 0, macReplaces: 0,
+                acpmuxRecovers: 0, pathSwitches: 1, setupP50Ms: 220, setupP95Ms: 410,
+                rttP50Ms: 14, rttP95Ms: 32, avgLossPct: 0.05, pathMix: ["direct": 20, "turn": 4]
+            ),
+            macs: store.teams.flatMap(\.macs).map {
+                .init(deviceId: $0.id, name: $0.name, online: $0.isOnline, samples: 24,
+                      drops: 0, shortLivedDrops: 0, rttP50Ms: 14, lastPath: "direct")
+            },
+            buckets: [
+                .init(ts: nowMs - 3_600_000, rttP50Ms: 16, rttP95Ms: 34, direct: 10, turn: 2, turnTls: 0, httpsRelay: 0, drops: 0, shortLivedDrops: 0, roams: 1),
+                .init(ts: nowMs - 1_800_000, rttP50Ms: 12, rttP95Ms: 28, direct: 10, turn: 2, turnTls: 0, httpsRelay: 0, drops: 0, shortLivedDrops: 0, roams: 1),
+            ],
+            events: [
+                .init(id: 1, ts: nowMs - 600_000, source: "phone", kind: "dial_ok", macDeviceId: store.teams.first?.macs.first?.id, transport: "wireguard", path: "direct", setupMs: 220, rttMs: 14, durationMs: nil, detail: nil),
+            ]
+        )
+    }
 }
 #endif

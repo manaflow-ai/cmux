@@ -65,6 +65,12 @@ extension AcpmuxHub {
             guard let connection else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
             return try await body(connection)
         }
+        // If the acpmux channel died while idle on an otherwise live Mac link,
+        // kick off channel recovery right away instead of waiting out readyGrace
+        // and failing with "Not connected to the Mac".
+        if connection == nil, macLink != nil, onStall != nil {
+            await recoverClosedIdleChannel(method: method)
+        }
         let first = try await liveConnection()
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
@@ -87,6 +93,22 @@ extension AcpmuxHub {
                                                 fields: ["method": .text(method)])
             return answer
         }
+    }
+
+    /// Recovers an `acpmux` channel that closed while idle on a live Mac link.
+    private func recoverClosedIdleChannel(method: String) async {
+        if let recovering {
+            await recovering.value
+            return
+        }
+        guard connection == nil, macLink != nil, let onStall else { return }
+        log.info("acpmux channel closed while idle before \(method, privacy: .public): recovering")
+        ConnectivityTelemetry.shared.record(.hub, "channel_recover", outcome: .failure,
+                                            fields: ["why": .text("idle_closed"), "method": .text(method)])
+        let task = Task { @MainActor in await onStall() }
+        recovering = task
+        await task.value
+        if recovering == task { recovering = nil }
     }
 
     /// Recovers the channel `stale` once: every read that stalled on it waits on the same

@@ -370,6 +370,8 @@ impl Outbox {
 /// Where a channel's inbound events go.
 struct Route {
     inbox: Inbox,
+    /// Which underlying stream (`MAIN` or `INPUT`) carries this channel.
+    stream: usize,
     /// The channel's sender's closed flag: the peer's close sets it, so a send
     /// in progress stops instead of streaming into a channel the peer dropped.
     closed: Arc<AtomicBool>,
@@ -522,6 +524,8 @@ struct Inner {
     /// `accept` ends once the readers are gone.
     incoming_tx: Mutex<Option<mpsc::Sender<IncomingChannel>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// Background tasks belonging exclusively to the optional `INPUT` stream.
+    input_tasks: Mutex<Vec<JoinHandle<()>>>,
     /// Keeps the transport (peer connection, tunnel) alive with the link.
     transport: Mutex<Option<Box<dyn Any + Send>>>,
     /// The media lane, when the dial negotiated one.
@@ -566,6 +570,40 @@ impl Inner {
         *self.last_rx.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Degrade only the optional `INPUT` stream on EOF/write error/timeout without
+    /// tearing down the healthy `MAIN` link. Existing input-lane channels are closed
+    /// so their owners can reopen on `MAIN`; future input channels route to `MAIN`.
+    fn degrade_input_lane(&self, reason: &str) {
+        let changed = self.lane.send_if_modified(|state| {
+            let changed = *state != LaneState::Unavailable;
+            if changed {
+                *state = LaneState::Unavailable;
+            }
+            changed
+        });
+        if changed {
+            tracing::info!(reason, "input lane closed; degrading to main stream");
+        }
+        self.outboxes[INPUT].shut();
+        let closed_routes: Vec<Route> = {
+            let mut channels = self.lock_channels();
+            let input_ids: Vec<u32> =
+                channels.iter().filter_map(|(&id, route)| (route.stream == INPUT).then_some(id)).collect();
+            input_ids.into_iter().filter_map(|id| channels.remove(&id)).collect()
+        };
+        for route in closed_routes {
+            route.closed.store(true, Ordering::Release);
+            route.inbox.push_now(ChannelEvent::Closed(CloseInfo::new("input_lane_closed", reason)));
+        }
+        let current = tokio::task::try_id();
+        let tasks = std::mem::take(&mut *self.input_tasks.lock().unwrap_or_else(PoisonError::into_inner));
+        for task in tasks {
+            if current != Some(task.id()) {
+                task.abort();
+            }
+        }
+    }
+
     /// Mark the link closed (once) and tell every channel.
     fn shut(&self, reason: &str) {
         let first = self.closed.send_if_modified(|state| {
@@ -590,13 +628,27 @@ impl Inner {
             outbox.shut();
         }
         self.lane.send_if_modified(|state| {
-            let changed = *state == LaneState::Pending;
+            let changed = *state != LaneState::Unavailable;
             if changed {
                 *state = LaneState::Unavailable;
             }
             changed
         });
         self.media.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let current = tokio::task::try_id();
+        let input_tasks =
+            std::mem::take(&mut *self.input_tasks.lock().unwrap_or_else(PoisonError::into_inner));
+        for task in input_tasks {
+            if current != Some(task.id()) {
+                task.abort();
+            }
+        }
+        let tasks = std::mem::take(&mut *self.tasks.lock().unwrap_or_else(PoisonError::into_inner));
+        for task in tasks {
+            if current != Some(task.id()) {
+                task.abort();
+            }
+        }
         // Dropping the transport tears down the peer connection or tunnel.
         let transport = self.transport.lock().unwrap_or_else(PoisonError::into_inner).take();
         drop(transport);
@@ -650,6 +702,7 @@ impl Link {
             incoming: tokio::sync::Mutex::new(incoming_rx),
             incoming_tx: Mutex::new(Some(incoming_tx.clone())),
             tasks: Mutex::new(Vec::new()),
+            input_tasks: Mutex::new(Vec::new()),
             transport: Mutex::new(transport),
             media: Mutex::new(None),
         });
@@ -801,10 +854,14 @@ impl Link {
                 tokio::time::timeout(LANE_CONFIRM, state.wait_for(|state| *state != LaneState::Pending))
                     .await;
             if confirmed.is_err() {
-                link.input_lane_failed("the peer never answered on the lane");
+                link.inner.degrade_input_lane("the peer never answered on the lane");
             }
         });
-        self.inner.tasks.lock().unwrap_or_else(PoisonError::into_inner).extend([writer, reader, confirm]);
+        self.inner
+            .input_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend([writer, reader, confirm]);
         tracing::debug!(role = ?self.inner.role, "input lane attached");
     }
 
@@ -847,7 +904,7 @@ impl Link {
         let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
         let closed = Arc::new(AtomicBool::new(false));
         let inbox = Inbox::new(tx, &self.inner, stream, id);
-        self.inner.lock_channels().insert(id, Route { inbox, closed: Arc::clone(&closed) });
+        self.inner.lock_channels().insert(id, Route { inbox, stream, closed: Arc::clone(&closed) });
         let payload = serde_json::to_vec(&OpenRequest { service: service.to_owned(), args, lane })
             .expect("open request serializes");
         if let Err(error) = self.inner.push(stream, class, Frame::new(id, FrameType::Open, payload)) {
@@ -1010,7 +1067,12 @@ where
             }
         }
         if let Err(error) = result.and(sink.flush().await) {
-            inner.shut(&format!("write failed: {error}"));
+            let reason = format!("write failed: {error}");
+            if stream == INPUT {
+                inner.degrade_input_lane(&reason);
+            } else {
+                inner.shut(&reason);
+            }
             return;
         }
     }
@@ -1125,7 +1187,7 @@ async fn read_loop<R>(
                 let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
                 let closed = Arc::new(AtomicBool::new(false));
                 let inbox = Inbox::new(tx, &inner, stream, frame.channel);
-                inner.lock_channels().insert(frame.channel, Route { inbox, closed: Arc::clone(&closed) });
+                inner.lock_channels().insert(frame.channel, Route { inbox, stream, closed: Arc::clone(&closed) });
                 let channel = Channel::new(frame.channel, stream, class, Arc::clone(&inner), rx, closed);
                 let accepted = IncomingChannel {
                     service: request.service,
@@ -1173,7 +1235,11 @@ async fn read_loop<R>(
             }
         }
     };
-    inner.shut(&reason);
+    if stream == INPUT {
+        inner.degrade_input_lane(&reason);
+    } else {
+        inner.shut(&reason);
+    }
 }
 
 /// Refuse or end `channel` with a `close` frame on `stream`, ahead of data.

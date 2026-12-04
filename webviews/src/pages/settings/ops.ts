@@ -387,6 +387,13 @@ export type IPhoneHostState = {
   /** "Blocked requests: N" after Don't Allow quieted prompts (or too many asked); null when none. */
   blocked?: string | null;
   blocked_help?: string;
+  /** Compact local host connection health summary and personal dashboard path. */
+  health?: {
+    connected_phones: number;
+    active_sessions: number;
+    phase: string;
+    dashboard_path: string;
+  } | null;
 };
 
 /** `ComputerUseSetup.Phase` in the app. */

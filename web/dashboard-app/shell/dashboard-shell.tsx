@@ -69,6 +69,11 @@ export function DashboardShell({
           label: t("testflight"),
           active: pathname.startsWith("/dashboard/testflight"),
         },
+        {
+          to: "/dashboard/connectivity",
+          label: t("connectivity"),
+          active: pathname.startsWith("/dashboard/connectivity"),
+        },
       ],
     },
     {

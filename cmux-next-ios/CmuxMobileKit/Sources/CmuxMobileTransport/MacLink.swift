@@ -402,12 +402,17 @@ public protocol MacLinkDialer: Sendable {
     /// without a redial (WireGuard roams; the signaling socket is checked
     /// and replaced when dead). Returns the steps as `name=ms` pairs.
     func networkChanged(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async -> [(String, Double)]
+    /// Pushes a refreshed access token into the dialer's warm cache so an
+    /// already-open link that later roams onto the HTTPS relay does not reuse
+    /// an expired JWT.
+    func updateAuthToken(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async
 }
 
 extension MacLinkDialer {
     public func prewarm(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async -> [(String, Double)] { [] }
     public func resetWarmState() async {}
     public func networkChanged(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async -> [(String, Double)] { [] }
+    public func updateAuthToken(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async {}
 }
 
 /// A link that can measure a simulated network change (DEBUG builds).

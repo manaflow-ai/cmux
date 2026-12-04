@@ -662,9 +662,12 @@ impl Driver {
                     None => std::future::pending::<()>().await,
                 }
             };
-            let watchdog = self.watchdog.deadline(self.pacer.srtt());
+            // A held crossed handshake defers watchdog and retry resends, never busy-wakes.
+            let watchdog = self
+                .watchdog
+                .deadline(self.pacer.srtt())
+                .map(|due| self.wait_for_handshake_until.map_or(due, |end| due.max(end)));
             let hello = self.hello_deadline();
-            // A held crossed handshake defers the resend, never busy-wakes.
             let retry = self
                 .handshake_retry
                 .deadline(self.pacer.srtt())
@@ -817,12 +820,8 @@ impl Driver {
                     // (Done for other messages, a cookie reply, proves less.)
                     if !input.is_empty() && classify(input) == DatagramClass::WireGuardData {
                         self.underlay.authenticated(origin);
-                        note_inbound(
-                            &mut self.watchdog,
-                            &mut self.pacer,
-                            &mut self.last_inbound,
-                            &mut self.resumed,
-                        );
+                        self.wait_for_handshake_until = None;
+                        note_inbound(&mut self.watchdog, &mut self.pacer, &mut self.last_inbound, &mut self.resumed);
                         note_answered(datagram, &mut self.responded_at, &mut self.handshake_rtt);
                     }
                     // Done for a cookie reply: boringtun took the cookie
@@ -890,12 +889,8 @@ impl Driver {
                         self.underlay.set_metered(self.negotiation.metered());
                     }
                     self.underlay.authenticated(origin);
-                    note_inbound(
-                        &mut self.watchdog,
-                        &mut self.pacer,
-                        &mut self.last_inbound,
-                        &mut self.resumed,
-                    );
+                    self.wait_for_handshake_until = None;
+                    note_inbound(&mut self.watchdog, &mut self.pacer, &mut self.last_inbound, &mut self.resumed);
                     note_answered(datagram, &mut self.responded_at, &mut self.handshake_rtt);
                     if local.is_some() {
                         tap(match (&hello, &off_path, probing::decode(packet).is_some()) {

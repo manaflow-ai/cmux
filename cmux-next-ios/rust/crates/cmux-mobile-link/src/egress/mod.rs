@@ -142,6 +142,11 @@ where
         });
         match attempt {
             Ok(stream) => {
+                let _ = stream.set_nodelay(true);
+                let keepalive = socket2::TcpKeepalive::new()
+                    .with_time(Duration::from_secs(10))
+                    .with_interval(Duration::from_secs(5));
+                let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive);
                 if hop != Hop::Direct {
                     tracing::debug!(%hop, host, port, "connected through the proxy");
                 }
@@ -190,9 +195,9 @@ pub async fn connect_tls(
     let config = tls::client_config(&egress.trust).map_err(EgressError::Io)?;
     let name = rustls::pki_types::ServerName::try_from(host.to_owned())
         .map_err(|error| EgressError::Io(format!("{host}: {error}")))?;
-    let stream = tokio_rustls::TlsConnector::from(config)
-        .connect(name, tcp)
+    let stream = tokio::time::timeout(HOP_WAIT, tokio_rustls::TlsConnector::from(config).connect(name, tcp))
         .await
+        .map_err(|_| EgressError::Io(format!("TLS to {host} timed out after {} s", HOP_WAIT.as_secs())))?
         .map_err(|error| EgressError::Io(format!("TLS to {host}: {error}")))?;
     Ok((stream, via))
 }

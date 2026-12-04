@@ -41,21 +41,27 @@ public struct FFIMacLinkDialer: MacLinkDialer {
             throw LinkError(code: LinkError.tailscaleOffPhone, message: "Tailscale is off (CMUX_MOBILE_DEV_TAILSCALE=off)")
         }
         #endif
+        let dialId = UUID().uuidString
         do {
-            let handle = try await connectWithOptions(
-                baseUrl: endpoint.baseURL.absoluteString,
-                token: accessToken,
-                teamId: endpoint.teamID,
-                deviceId: endpoint.deviceID,
-                macDeviceId: endpoint.macDeviceID,
-                transport: transport.ffi,
-                options: ConnectOptions(relayOnly: endpoint.relayOnly, blockUdp: endpoint.blockUDP,
-                                        proxyOnly: endpoint.proxyOnly, dropWireguard: endpoint.dropWireGuard,
-                                        forceRelay: endpoint.forceRelay,
-                                        noVideoLane: endpoint.browserVideoOnChannel,
-                                        ultra: Self.ultra()),
-                observer: observer
-            )
+            let handle = try await withTaskCancellationHandler {
+                try await connectWithOptions(
+                    baseUrl: endpoint.baseURL.absoluteString,
+                    token: accessToken,
+                    teamId: endpoint.teamID,
+                    deviceId: endpoint.deviceID,
+                    macDeviceId: endpoint.macDeviceID,
+                    transport: transport.ffi,
+                    options: ConnectOptions(relayOnly: endpoint.relayOnly, blockUdp: endpoint.blockUDP,
+                                            proxyOnly: endpoint.proxyOnly, dropWireguard: endpoint.dropWireGuard,
+                                            forceRelay: endpoint.forceRelay,
+                                            noVideoLane: endpoint.browserVideoOnChannel,
+                                            ultra: Self.ultra(),
+                                            dialId: dialId),
+                    observer: observer
+                )
+            } onCancel: {
+                cancelDial(dialId: dialId)
+            }
             return FFIMacLink(handle: handle, transport: transport, observer: observer)
         } catch let error as CmuxMobileError {
             if transport == .tailnet, let tailnet = error.tailnetLinkError() {
@@ -86,6 +92,11 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         guard (try? applyBuildSpaceToCore()) != nil else { return [] }
         return await CmuxMobileLinkFFI.networkChanged(baseUrl: baseURL.absoluteString, token: accessToken, teamId: teamID, deviceId: deviceID)
             .map { ($0.name, $0.millis) }
+    }
+
+    public func updateAuthToken(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async {
+        guard (try? applyBuildSpaceToCore()) != nil else { return }
+        CmuxMobileLinkFFI.updateAuthToken(baseUrl: baseURL.absoluteString, teamId: teamID, deviceId: deviceID, token: accessToken)
     }
 }
 

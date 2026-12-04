@@ -224,6 +224,9 @@ public final class LiveCoordinator {
     /// Major connectivity incidents of a cmux team account, for the team's Slack (PROTOCOL.md
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
+    /// Batched uploader posting sanitized link/signaling/channel health events to
+    /// `POST /v1/me/connectivity/events` for this account's personal dashboard.
+    @ObservationIgnored let connectivityUploader: ConnectivityEventUploader
     @ObservationIgnored private var teamTask: Task<Void, Never>?
     @ObservationIgnored var bannerTask: Task<Void, Never>?
     /// Per Mac: a dropped list waiting out the shared quiet bound before it says "Offline" (`holdOffline`).
@@ -355,6 +358,9 @@ public final class LiveCoordinator {
                 try await apiForIncidents.reportConnectivityIncident(incident, simulations: simulations, app: app)
             })
         incidents.simulations = Self.simulations(relayOnly: relayOnly, blockUDP: blockUDP)
+        connectivityUploader = ConnectivityEventUploader(enabled: watchesConnectivity, clock: clock) { batch in
+            try await apiForIncidents.postConnectivityEvents(batch)
+        }
         self.feedStore = feedStore
         let apiForLink = api
         idleSession = MacSession(
@@ -503,12 +509,21 @@ public final class LiveCoordinator {
             if store.isOffline { store.isOffline = false }
             presence?.kick()
             discovery.wake()
+            if store.teamDataState == .failed, !store.activeTeamID.isEmpty {
+                let teamID = store.activeTeamID
+                let warm = registeredTeamID == teamID
+                teamTask?.cancel()
+                teamTask = Task { [weak self] in await self?.startTeam(teamID, warm: warm) }
+            }
             guard let teamID = registeredTeamID else { return }
             // Every link roams in place (one signaling socket carries them all);
-            // one controller asks the dialer, the others only redial a failed link.
-            focused.link.networkChanged(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link)
-            for session in sessions.values where session !== focused {
-                session.link.send(.networkChanged)
+            // wait for the path burst to settle and the Rust socket to roam once,
+            // then notify every session consistently.
+            focused.link.networkChanged(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link) { [weak self] in
+                guard let self else { return }
+                for session in self.sessions.values where session !== self.focused {
+                    session.link.send(.networkChanged)
+                }
             }
         }
     }
@@ -725,6 +740,9 @@ public final class LiveCoordinator {
     private func startPresence(_ teamID: String) {
         let listener = PresenceListener(api: api, teamID: teamID, deviceID: identity.presence, clock: clock) { [weak self] update in
             self?.presenceUpdate(update, teamID: teamID)
+        }
+        listener.onDisconnect = { [weak self] reason in
+            self?.connectivityUploader.record(kind: "signaling_drop", detail: reason)
         }
         listener.backgrounded = isBackgrounded
         presence = listener
@@ -1057,6 +1075,19 @@ public final class LiveCoordinator {
 
     // MARK: Devices (Settings → Connection) and account
 
+    /// Personal Connection Health dashboard queries for this signed-in account.
+    public func connectivitySummary(window: String = "24h", macDeviceId: String? = nil) async throws -> LiveAPI.ConnectivitySummary {
+        try await api.connectivitySummary(window: window, macDeviceId: macDeviceId)
+    }
+
+    public func connectivitySeries(window: String = "24h", macDeviceId: String? = nil) async throws -> LiveAPI.ConnectivitySeries {
+        try await api.connectivitySeries(window: window, macDeviceId: macDeviceId)
+    }
+
+    public func connectivityEvents(window: String = "24h", macDeviceId: String? = nil, limit: Int = 100) async throws -> [LiveAPI.ConnectivityEventItem] {
+        try await api.connectivityEvents(window: window, macDeviceId: macDeviceId, limit: limit)
+    }
+
     /// Every Mac and phone of this account.
     public func myDevices() async throws -> [LiveAPI.Device] {
         try await api.myDevices()
@@ -1125,6 +1156,7 @@ public final class LiveCoordinator {
         keptSessionIDs = [:]
         ChiefSources.shared.stop()
         incidents.stop()
+        connectivityUploader.stop()
         networkTask?.cancel()
         networkTask = nil
         discovery.stop()
@@ -1187,9 +1219,23 @@ public final class LiveCoordinator {
     public func background() {
         isBackgrounded = true
         incidents.appActive(false)
+        connectivityUploader.flushNow()
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()
         presence?.backgrounded = true
+    }
+
+    /// Returned to `.active` from `.inactive` without ever entering `.background`
+    /// (Face ID unlock, Control Center, Notification Center, Siri): keep healthy
+    /// presence sockets and live links intact, only waking waiting retries.
+    public func returnedFromInactive() {
+        incidents.appActive(true)
+        if !presenceConnected { presence?.kick() }
+        for session in sessions.values {
+            if case .waiting = session.link.phase {
+                session.link.send(.foreground)
+            }
+        }
     }
 
     /// The app's process (not a test): the connectivity incident watch follows UIKit's app state,
@@ -1210,6 +1256,12 @@ public final class LiveCoordinator {
         log.info("foreground: \(String(describing: self.link.phase), privacy: .public)")
         // The first activation is the launch itself, already being measured.
         if ConnectTimeline.shared.sinceProcessStart > 5 { ConnectTimeline.shared.begin("foreground") }
+        if store.teamDataState == .failed, !store.activeTeamID.isEmpty {
+            let teamID = store.activeTeamID
+            let warm = registeredTeamID == teamID
+            teamTask?.cancel()
+            teamTask = Task { [weak self] in await self?.startTeam(teamID, warm: warm) }
+        }
         if let teamID = registeredTeamID {
             idleSession.link.prewarm(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link)
         }
@@ -1217,6 +1269,7 @@ public final class LiveCoordinator {
         presence?.kick()
         discovery.resume()
         for session in sessions.values { session.link.send(.resume) }
+        connectivityUploader.flushNow()
     }
 
 }

@@ -35,6 +35,8 @@ const eslintConfig = defineConfig([
       "dashboard-app/screens/vault/transcript-viewer.tsx",
       // Talks to the iroh presence worker on its own origin, not a cmux API.
       "dashboard-app/screens/mobile-devices/**",
+      // Talks directly to mobile-api.cmux.dev for per-account iOS/Mac connection health.
+      "dashboard-app/screens/connectivity/**",
     ],
     rules: dashboardTypedDataRules,
   },

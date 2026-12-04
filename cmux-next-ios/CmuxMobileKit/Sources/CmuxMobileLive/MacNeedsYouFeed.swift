@@ -44,6 +44,9 @@ public final class MacNeedsYouFeed {
     let store: FeedStore
     /// The Feed items this Mac's requests made, by item id.
     private var shown: Set<String> = []
+    /// Tracks the latest link generation reading `needs-you` so an old link
+    /// exiting after a new link starts never clobbers `macRequestsRead`.
+    private var readGeneration: UInt64 = 0
 
     public init(store: FeedStore) {
         self.store = store
@@ -82,9 +85,16 @@ public final class MacNeedsYouFeed {
 
     /// Reads the `needs-you` service on `link` until the channel or the link closes.
     public func read(on link: any MacLink, macID: String) async {
+        readGeneration &+= 1
+        let gen = readGeneration
         do {
             let channel = try await link.openChannel(service: Self.service, args: [:])
+            guard gen == readGeneration else {
+                await channel.close(code: "eof", reason: "superseded")
+                return
+            }
             while let message = try await channel.receive() {
+                guard gen == readGeneration else { break }
                 apply(message, macID: macID)
             }
             if let closed = channel.closedBy, closed.code != "eof" {
@@ -93,6 +103,7 @@ public final class MacNeedsYouFeed {
         } catch {
             log.error("needs-you channel: \(String(describing: error), privacy: .public)")
         }
+        guard gen == readGeneration else { return }
         linkClosed(macID: macID)
     }
 

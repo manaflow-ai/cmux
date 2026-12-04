@@ -31,7 +31,11 @@ const TRAFFIC_USAGE: &str = "usage: cmux device traffic [--json]
   this Mac's bytes in and out per service through its iPhone and machine link host (cmux-mobile-host):
   totals since it started, and per second over the last 10 s and 60 s";
 
-/// `Some(exit code)` when `args` is `machine NAME doctor` or `device traffic`.
+const CONNECTIVITY_USAGE: &str = "usage: cmux device connectivity [--json]
+  this Mac's live iPhone/machine link host health counters (signaling, answers, active links, roams)
+  and a link to your personal account's Connection Health dashboard";
+
+/// `Some(exit code)` when `args` is `machine NAME doctor`, `device traffic`, or `device connectivity`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, words) = super::parse_globals(args).ok()?;
     if let [noun, verb, rest @ ..] = words.as_slice()
@@ -47,6 +51,20 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             ));
         }
         return Some(traffic(&global));
+    }
+    if let [noun, verb, rest @ ..] = words.as_slice()
+        && matches!(noun.as_str(), "device" | "machine")
+        && verb == "connectivity"
+    {
+        if !rest.is_empty() {
+            return Some(super::app::failure(
+                "usage.invalid",
+                &format!("cmux: {CONNECTIVITY_USAGE}"),
+                global.output,
+                2,
+            ));
+        }
+        return Some(connectivity(&global));
     }
     let [noun, name, verb, rest @ ..] = words.as_slice() else { return None };
     if noun != "machine"
@@ -248,6 +266,73 @@ fn traffic_table(answer: &Value) -> String {
     text.push_str(&format!(
         "since the host started {uptime} s ago; payload bytes, without link framing or encryption\n"
     ));
+    text
+}
+
+/// `cmux device connectivity`: the link host's `{"op":"health"}` snapshot, as JSON or a summary.
+fn connectivity(global: &GlobalArgs) -> i32 {
+    let output = global.output;
+    let fail = |(code, message): (String, String)| {
+        super::app::failure(&code, &format!("cmux: {message}"), output, 1)
+    };
+    let daemon = match super::wire::resolve_socket_or_report(global) {
+        Ok((socket, _)) => socket,
+        Err(code) => return code,
+    };
+    let answer = Conversation::start(&link_socket(&daemon), &json!({"op": "health"}))
+        .and_then(|mut c| c.next());
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(error) => return fail(error),
+    };
+    if let Some(error) = refused(&answer) {
+        return fail(error);
+    }
+    match output {
+        OutputMode::Human => print!("{}", connectivity_table(&answer)),
+        OutputMode::Json | OutputMode::JsonLines => println!("{answer}"),
+        OutputMode::Quiet => {}
+    }
+    0
+}
+
+fn connectivity_table(answer: &Value) -> String {
+    let num = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let mut text = String::new();
+    text.push_str(&format!(
+        "cmux-mobile-host connectivity (uptime {} s)\n",
+        num("uptime_s")
+    ));
+    text.push_str(&format!(
+        "  signaling:  {} connects · {} disconnects\n",
+        num("signaling_connects"),
+        num("signaling_disconnects")
+    ));
+    text.push_str(&format!(
+        "  answers:    {} ok · {} failed · {} superseded\n",
+        num("answers_ok"),
+        num("answers_failed"),
+        num("superseded_links")
+    ));
+    text.push_str(&format!(
+        "  active:     {} links · {} unique phones · {} network roams\n",
+        num("active_links"),
+        num("unique_phones"),
+        num("netwatch_roams")
+    ));
+    if let Some(links) = answer.get("links").and_then(Value::as_array)
+        && !links.is_empty()
+    {
+        text.push_str("  sessions:\n");
+        for link in links {
+            let phone = link.get("phone_device_id").and_then(Value::as_str).unwrap_or("?");
+            let transport = link.get("transport").and_then(Value::as_str).unwrap_or("?");
+            let path = link.get("path").and_then(Value::as_str).unwrap_or("?");
+            let age = link.get("age_s").and_then(Value::as_u64).unwrap_or(0);
+            text.push_str(&format!("    - {phone} ({transport} · {path} · {age} s)\n"));
+        }
+    }
+    text.push_str("  dashboard:  https://cmux.com/dashboard/connectivity\n");
     text
 }
 

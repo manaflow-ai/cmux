@@ -1019,11 +1019,12 @@ impl HybridUnderlay {
         match control {
             Control::Rebind { socket, stun, reflexive, timeline } => {
                 tracing::debug!(local = ?socket.local_addr().ok(), "WireGuard roams onto a new socket");
-                // The old route's address stays a candidate (a peer-reflexive
-                // one may be in no announcement).
+                // The old route's address stays a candidate unless it was refused
+                // (a peer-reflexive one may be in no announcement).
                 if let Some(route) = self.direct.take()
                     && route.carrier == Carrier::Udp
                     && !no_plain_udp(&self.options)
+                    && !self.refused.contains(&route.addr)
                     && !self.candidates.contains(&route.addr)
                 {
                     self.candidates.push(route.addr);
@@ -1413,7 +1414,10 @@ impl HybridUnderlay {
         tracing::debug!(count = recent.len(), "WireGuard resends recent datagrams through the relays");
         for (datagram, class) in recent {
             for addr in &relayed {
-                let _ = self.send_udp(&datagram, *addr);
+                if !self.refused.contains(addr) && !self.send_udp(&datagram, *addr) {
+                    self.refused.insert(*addr);
+                    self.paths.remove(Route { carrier: Carrier::Udp, addr: *addr });
+                }
             }
             self.send_turn_targets(&datagram, class);
             self.send_relay(&datagram, class);
@@ -1504,10 +1508,23 @@ impl HybridUnderlay {
         if self.options.restrict_inbound_udp {
             self.sent_to.insert(target);
         }
-        // A full socket drops the datagram; WireGuard and TCP retransmit.
+        // A full socket or transient ENOBUFS drops one datagram without
+        // permanently blacklisting a healthy peer address; WireGuard and TCP retransmit.
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        const ENOBUFS_CODE: i32 = 55;
+        #[cfg(target_os = "linux")]
+        const ENOBUFS_CODE: i32 = 105;
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "linux")))]
+        const ENOBUFS_CODE: i32 = 55;
+
         match self.socket.try_send_to(datagram, target) {
             Ok(_) => true,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+            #[cfg(unix)]
+            Err(error) if error.raw_os_error() == Some(ENOBUFS_CODE) => {
+                tracing::trace!(%error, %target, "UDP send transient ENOBUFS");
+                true
+            }
             Err(error) => {
                 tracing::trace!(%error, %target, "UDP send failed");
                 false
@@ -1699,7 +1716,7 @@ impl HybridUnderlay {
                 tracing::debug!(?route, from = ?self.direct, "the path selector moves the route");
                 self.direct = Some(route);
                 self.route_since = now;
-                self.last_on_route = None;
+                self.last_on_route = Some(now);
                 self.pinned_until = None;
                 self.confirmed = true;
                 self.last_fit = Some(now);
@@ -1713,8 +1730,18 @@ impl HybridUnderlay {
                 self.last_fit = Some(now);
             }
             self.publish_path();
+            let handshake = matches!(
+                cmux_transport::classify(datagram),
+                cmux_transport::DatagramClass::WireGuardInitiation
+                    | cmux_transport::DatagramClass::WireGuardResponse
+            );
             if self.send_route(route, datagram, class) {
                 self.paths.sent(route, now);
+                if handshake && self.is_direct(route) {
+                    // Dual-send handshake messages over relays so a rekey or response
+                    // never stalls on a suddenly asymmetric/flapping direct route (#63575).
+                    self.send_on_relays(datagram, class);
+                }
                 self.maybe_spray(datagram, route);
                 return true;
             }
@@ -1971,13 +1998,13 @@ impl Underlay for HybridUnderlay {
                 self.last_udp_from = Some(addr);
             }
         }
-        // Plain UDP wins over TURN while it keeps arriving, an address the OS
+        // Plain direct UDP wins over TURN while it keeps arriving, an address the OS
         // refuses to send to is never the route, and a route the peer's
         // `reach` chose stays while it is confirmed.
         let udp_fresh = self.last_udp.is_some_and(|last| now.duration_since(last) <= DIRECT_STALE);
         let keep_udp = carrier != Carrier::Udp
             && udp_fresh
-            && self.direct.is_some_and(|current| current.carrier == Carrier::Udp);
+            && self.direct.is_some_and(|current| self.is_direct(current));
         // Nor does a copy through cmux's relay displace a TURN route that
         // still delivers: TURN is the nearer relay.
         let keep_turn = carrier == Carrier::Relay
@@ -2431,14 +2458,18 @@ impl Dialer for WireGuardDialer {
             // own socket buffers keep keystrokes out of the main stream's
             // 256 KiB send buffer.
             let lane = agreed.then(|| {
-                let (tx, rx) = oneshot::channel();
+                let (mut tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
-                    match tokio::time::timeout(LANE_TIMEOUT, net.connect(link_addr)).await {
-                        Ok(Ok(stream)) => {
-                            let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
-                        }
-                        Ok(Err(error)) => tracing::info!(%error, "input lane did not connect"),
-                        Err(_) => tracing::info!("input lane did not connect in time"),
+                    let connect = tokio::time::timeout(LANE_TIMEOUT, net.connect(link_addr));
+                    tokio::select! {
+                        result = connect => match result {
+                            Ok(Ok(stream)) => {
+                                let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                            }
+                            Ok(Err(error)) => tracing::info!(%error, "input lane did not connect"),
+                            Err(_) => tracing::info!("input lane did not connect in time"),
+                        },
+                        () = tx.closed() => {}
                     }
                 });
                 rx
@@ -2600,16 +2631,31 @@ impl Dialer for WireGuardDialer {
                     },
                 )
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
-            let stream =
-                listener.accept().await.ok_or_else(|| DialError::Transport("tunnel closed".into()))?;
+            let stream = listener.accept().await.ok_or_else(|| {
+                if tunnel.session.peer_sent_bye() {
+                    DialError::Bye("peer ended session before link opened".into())
+                } else {
+                    DialError::Transport("tunnel closed".into())
+                }
+            })?;
             // The phone's second connection is the input lane.
             let lane = agreed.then(|| {
-                let (tx, rx) = oneshot::channel();
+                let (mut tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
-                    if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await {
-                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
-                    } else {
-                        tracing::info!("input lane was not opened in time");
+                    let accept = tokio::time::timeout(LANE_TIMEOUT, listener.accept());
+                    tokio::select! {
+                        result = accept => match result {
+                            Ok(Some(stream)) => {
+                                let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                            }
+                            Ok(None) => {
+                                tracing::debug!("tunnel closed before input lane opened");
+                            }
+                            Err(_) => {
+                                tracing::info!("input lane was not opened in time");
+                            }
+                        },
+                        () = tx.closed() => {}
                     }
                 });
                 rx

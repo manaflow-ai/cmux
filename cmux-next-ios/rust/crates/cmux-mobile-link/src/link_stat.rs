@@ -26,8 +26,8 @@ use crate::timing::Timeline;
 
 /// The `v` of the frame this side sends.
 pub const VERSION: u8 = 1;
-/// The most a stat serializes to.
-pub const MAX_FRAME_BYTES: usize = 768;
+/// The most a stat serializes to (including optional per-account `macDeviceId`/`sessionId`).
+pub const MAX_FRAME_BYTES: usize = 1024;
 /// How often a stat goes out while the link is up.
 pub const PERIOD: Duration = Duration::from_secs(60);
 /// The least time between a stat and a path change's stat.
@@ -125,6 +125,12 @@ pub struct LinkStat {
     pub end: Option<&'static str>,
     /// The link library's version.
     pub lib: &'static str,
+    /// Optional Mac device id for the owner's private TeamHub telemetry (stripped from public logs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac_device_id: Option<String>,
+    /// Optional link session id for the owner's private TeamHub telemetry (stripped from public logs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 impl LinkStat {
@@ -247,6 +253,8 @@ impl Reporter {
                 .min(30 * 86_400),
             end: end.map(end_kind),
             lib: env!("CARGO_PKG_VERSION"),
+            mac_device_id: None,
+            session_id: None,
         })
     }
 }
@@ -268,9 +276,23 @@ async fn send(signaling: &SignalingSource, stat: &LinkStat) -> bool {
 pub fn spawn(
     link: Link,
     transport: TransportKind,
+    path: watch::Receiver<LinkPath>,
+    timeline: Timeline,
+    signaling: SignalingSource,
+) -> JoinHandle<()> {
+    spawn_for_session(link, transport, path, timeline, signaling, None, None)
+}
+
+/// Like [`spawn`], attaching optional `mac_device_id` and `session_id` for the owner's private
+/// per-account connection dashboard (stripped from anonymous backend logs).
+pub fn spawn_for_session(
+    link: Link,
+    transport: TransportKind,
     mut path: watch::Receiver<LinkPath>,
     timeline: Timeline,
     signaling: SignalingSource,
+    mac_device_id: Option<String>,
+    session_id: Option<String>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut reporter = Reporter::new(transport, *path.borrow_and_update(), Instant::now());
@@ -283,14 +305,13 @@ pub fn spawn(
             _ = closed.wait_for(Option::is_some) => true,
         };
         if !first_closed {
-            let stat = reporter.build(
-                Reason::First,
-                Instant::now(),
-                &link.take_ping_stats(),
-                Some(&timeline),
-                None,
-                cellular(),
-            );
+            let stat = reporter
+                .build(Reason::First, Instant::now(), &link.take_ping_stats(), Some(&timeline), None, cellular())
+                .map(|mut s| {
+                    s.mac_device_id = mac_device_id.clone();
+                    s.session_id = session_id.clone();
+                    s
+                });
             if let Some(stat) = stat
                 && !send(&signaling, &stat).await
             {
@@ -318,14 +339,20 @@ pub fn spawn(
             let end =
                 (reason == Reason::End).then(|| link.closed_state().borrow().clone().unwrap_or_default());
             let first = reporter.last_sent.is_none();
-            let stat = reporter.build(
-                reason,
-                Instant::now(),
-                &link.take_ping_stats(),
-                first.then_some(&timeline),
-                end.as_deref(),
-                cellular(),
-            );
+            let stat = reporter
+                .build(
+                    reason,
+                    Instant::now(),
+                    &link.take_ping_stats(),
+                    first.then_some(&timeline),
+                    end.as_deref(),
+                    cellular(),
+                )
+                .map(|mut s| {
+                    s.mac_device_id = mac_device_id.clone();
+                    s.session_id = session_id.clone();
+                    s
+                });
             let Some(stat) = stat else { return };
             if !send(&signaling, &stat).await || reason == Reason::End {
                 return;

@@ -389,7 +389,12 @@ pub struct SocketPath<S> {
     roamed: bool,
     /// When the peer last sent an authenticated datagram, from any address.
     heard: Option<Instant>,
+    /// Rate-limit repeated send error logs for the same unreachable peer.
+    last_send_error: Option<(SocketAddr, Option<i32>, Instant)>,
 }
+
+/// Minimum gap between identical `wireguard UDP send failed` stderr lines for the same peer.
+const SEND_ERROR_LOG_GAP: Duration = Duration::from_secs(10);
 
 /// How long the peer must have been silent before a datagram from a new
 /// address counts as the peer moving off a lost path: the multipath
@@ -415,7 +420,22 @@ impl<S: DatagramSocket> SocketPath<S> {
             refusals: 0,
             roamed: false,
             heard: None,
+            last_send_error: None,
         }
+    }
+
+    fn log_send_error(&mut self, peer: SocketAddr, error: &io::Error) {
+        let now = Instant::now();
+        let code = error.raw_os_error();
+        if let Some((prev_peer, prev_code, at)) = self.last_send_error
+            && prev_peer == peer
+            && prev_code == code
+            && now.duration_since(at) < SEND_ERROR_LOG_GAP
+        {
+            return;
+        }
+        self.last_send_error = Some((peer, code, now));
+        eprintln!("wireguard UDP send to {peer} failed: {error}");
     }
 
     pub fn socket(&self) -> &S {
@@ -471,7 +491,7 @@ impl<S: DatagramSocket> SocketPath<S> {
                 }
                 Err(error) => {
                     if let Some((_, peer)) = self.queue.get(0) {
-                        eprintln!("wireguard UDP send to {peer} failed: {error}");
+                        self.log_send_error(peer, &error);
                     }
                     self.queue.consume(1);
                 }
@@ -559,7 +579,11 @@ impl<S: DatagramSocket> Underlay for SocketPath<S> {
                             self.retry_after = (self.retry_after * 2).min(INTERFACE_RETRY_MAX);
                         }
                         None => {
-                            eprintln!("wireguard UDP send to {peer} failed: {error}");
+                            if let Some((_, addr)) = self.queue.get(0) {
+                                self.log_send_error(addr, &error);
+                            } else {
+                                eprintln!("wireguard UDP send to {peer} failed: {error}");
+                            }
                             self.queue.consume(1);
                         }
                     }

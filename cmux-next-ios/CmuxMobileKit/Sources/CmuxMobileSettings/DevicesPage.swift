@@ -19,6 +19,14 @@ public protocol SettingsDeviceDirectory: AnyObject {
     /// its pairing keys are replaced, and the next connection asks the Mac
     /// again. Sign-out does not do this (verify/persistence.md).
     func removeThisPhoneFromMacs() async
+    /// Private per-account connection health snapshot for Settings → Connection Health.
+    func connectivityHealth(window: String, macDeviceId: String?) async throws -> SettingsConnectivityHealth
+}
+
+public extension SettingsDeviceDirectory {
+    func connectivityHealth(window: String, macDeviceId: String?) async throws -> SettingsConnectivityHealth {
+        SettingsConnectivityHealth(window: window, totals: .init(), macs: [], buckets: [], events: [])
+    }
 }
 
 /// The account's devices from the service, shared by the Settings root (its

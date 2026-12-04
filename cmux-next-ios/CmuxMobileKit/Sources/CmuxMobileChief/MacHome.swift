@@ -643,6 +643,17 @@ public final class MacHomeFeed {
         sessionEpoch += 1
     }
 
+    /// The focused Mac's link went away: drop the stale link handle and close
+    /// open conversation channels while keeping the Mac's last-known rows on screen.
+    public func disconnect() {
+        generation += 1
+        closeSessions()
+        link = nil
+        readAnswered()
+        let old = detach()
+        Task { await old?.close() }
+    }
+
     /// Chief on `macID` is not reachable. Its list stays (it is read on its
     /// own channel, as the Mac keeps its list while the owner reconnects);
     /// another Mac's list goes at once, so it never shows under this Mac (the

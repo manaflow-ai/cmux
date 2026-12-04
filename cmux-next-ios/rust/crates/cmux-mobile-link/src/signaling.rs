@@ -457,6 +457,11 @@ fn connect_error(error: tokio_tungstenite::tungstenite::Error) -> SignalingError
 /// reaches the service as URLSession does.
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// Bound on TLS + WebSocket upgrade so a blackholed handshake does not stall for 75-230 s.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How often the reader checks wall-clock silence (sleep-aware) between keepalive sends.
+const KEEPALIVE_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
+
 async fn open_socket(
     request: tokio_tungstenite::tungstenite::handshake::client::Request,
     egress: crate::egress::Egress,
@@ -481,10 +486,14 @@ async fn open_socket(
     } else {
         tokio_tungstenite::Connector::Plain
     };
-    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
-        .await
-        .map(|(socket, _)| socket)
-        .map_err(connect_error)
+    tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector)),
+    )
+    .await
+    .map_err(|_| SignalingError::Connect(format!("signaling handshake timed out after {} s", CONNECT_TIMEOUT.as_secs())))?
+    .map(|(socket, _)| socket)
+    .map_err(connect_error)
 }
 
 impl SignalingClient {
@@ -562,21 +571,41 @@ impl SignalingClient {
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
         });
         let pinger = Arc::clone(&out);
+        let mut out_dead = out.dead();
         tokio::spawn(async move { out.write_out(sink).await });
         let reader_shared = Arc::clone(&shared);
         tokio::spawn(async move {
             let shared = reader_shared;
             let mut keepalive = next_keepalive(tokio::time::Instant::now());
-            let mut last_inbound = tokio::time::Instant::now();
+            let mut silence_check = tokio::time::interval_at(
+                tokio::time::Instant::now() + KEEPALIVE_CHECK,
+                KEEPALIVE_CHECK,
+            );
+            silence_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let reason = loop {
                 let next = tokio::select! {
                     next = source.next() => next,
-                    () = tokio::time::sleep_until(keepalive) => {
-                        keepalive = next_keepalive(tokio::time::Instant::now());
-                        if last_inbound.elapsed() >= KEEPALIVE_TIMEOUT {
+                    _ = out_dead.wait_for(|dead| *dead) => {
+                        break "signaling writer stalled or closed".to_owned();
+                    }
+                    _ = silence_check.tick() => {
+                        let (instant, wall) = *shared.last_inbound.lock().unwrap_or_else(PoisonError::into_inner);
+                        let quiet = instant.elapsed().max(wall.elapsed().unwrap_or_default());
+                        if quiet >= KEEPALIVE_TIMEOUT {
                             pinger.close();
                             break "signaling keepalive timed out".to_owned();
                         }
+                        continue;
+                    }
+                    () = tokio::time::sleep_until(keepalive) => {
+                        keepalive = next_keepalive(tokio::time::Instant::now());
+                        let (instant, wall) = *shared.last_inbound.lock().unwrap_or_else(PoisonError::into_inner);
+                        let quiet = instant.elapsed().max(wall.elapsed().unwrap_or_default());
+                        if quiet >= KEEPALIVE_TIMEOUT {
+                            pinger.close();
+                            break "signaling keepalive timed out".to_owned();
+                        }
+                        let mut write_failed = false;
                         for signal in keepalive_signals() {
                             let is_app_ping = matches!(&signal, Signal::Text(text) if text == APP_PING);
                             let is_ping = signal == Signal::Ping;
@@ -586,7 +615,13 @@ impl SignalingClient {
                                 } else if is_ping {
                                     shared.ping_sent();
                                 }
+                            } else {
+                                write_failed = true;
+                                break;
                             }
+                        }
+                        if write_failed {
+                            break "signaling write queue closed".to_owned();
                         }
                         continue;
                     }
@@ -596,7 +631,6 @@ impl SignalingClient {
                     Some(Err(error)) => break format!("signaling read failed: {error}"),
                     None => break "signaling socket closed".to_owned(),
                 };
-                last_inbound = tokio::time::Instant::now();
                 *shared.last_inbound.lock().unwrap_or_else(PoisonError::into_inner) =
                     (std::time::Instant::now(), std::time::SystemTime::now());
                 shared.inbound.send_modify(|count| *count += 1);
@@ -619,14 +653,12 @@ impl SignalingClient {
             // The writer waits on the queue, not on the socket: stop it, so
             // it releases the socket's write half.
             pinger.close();
-            *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
-            let sessions: Vec<_> = shared
-                .sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain()
-                .map(|(_, tx)| tx)
-                .collect();
+            // Hold `sessions` lock while marking `closed` so concurrent `subscribe()` never races.
+            let sessions: Vec<_> = {
+                let mut sessions = shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+                sessions.drain().map(|(_, tx)| tx).collect()
+            };
             for tx in sessions {
                 let _ = tx.send(SessionEvent::Disconnected);
             }
@@ -724,10 +756,12 @@ impl SignalingClient {
     /// returned receiver.
     pub fn subscribe(&self, session_id: &str) -> mpsc::UnboundedReceiver<SessionEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
+        let mut sessions = self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         if self.closed_reason().is_some() {
             let _ = tx.send(SessionEvent::Disconnected);
+        } else {
+            sessions.insert(session_id.to_owned(), tx);
         }
-        self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).insert(session_id.to_owned(), tx);
         rx
     }
 
