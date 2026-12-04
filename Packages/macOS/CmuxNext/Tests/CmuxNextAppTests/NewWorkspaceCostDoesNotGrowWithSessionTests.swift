@@ -1,8 +1,12 @@
 import AppKit
+import CmuxNextActions
+import CmuxNextAppCore
 import CmuxNextBridge
 @testable import CmuxNextApp
 import CmuxNextCompat
 @testable import CmuxNextDaemon
+import CmuxNextDesign
+@testable import CmuxNextSettings
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -14,10 +18,12 @@ import Testing
 ///
 /// Each size opens a whole window (`LargeSessionWindowFixture.withController(tree:keys:services:_:)`) and runs the key's
 /// turn of New Workspace as `WorkspaceSpawner.start` runs it once the daemon is connected (the offline store of a test
-/// has no connection, so the action stops before it): the placement rule, the claim, the pin expectation, the default
-/// name, the pending row and the create intent. It checks that
+/// has no connection, so the action stops before it): the placement rule and the spawn's row slot from it, the claim, the
+/// pin expectation, the default name, the pending row and the create intent. It checks that
 /// - the name is the next default number, and the name the op gives for the full list of names;
-/// - the row shows right below the current workspace (`workspaces.newPlacement` `afterCurrent`, the default), once;
+/// - the row shows right below the current workspace, once: `workspaces.newPlacement` is named `afterCurrent` here (the
+///   default is `top`, which puts the row first, `NewWorkspacePlacementDefaultTests`), so the slot that reads the
+///   current row's place runs;
 /// - the pin lookup answers the new workspace's room and an old workspace's daemon pin, before and after the create ends;
 /// - the create wakes as many observers in both sizes, and the pin expectation of a new key wakes none;
 /// - the window's sidebar runs one pass (`SidebarModel.setSections`) for the create in both sizes: the pass of the
@@ -83,10 +89,22 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
         controller.sidebar.model.sections.flatMap(\.workspaces).map(\.id.rawValue)
     }
 
+    /// Settings that name `workspaces.newPlacement` `afterCurrent`.
+    static func afterCurrentSettings() async throws -> SettingsController {
+        let config = FileManager.default.temporaryDirectory.appendingPathComponent("new-workspace-cost-\(UUID().uuidString).json")
+        try Data(#"{"workspaces":{"newPlacement":"afterCurrent"}}"#.utf8).write(to: config)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: config,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        await settings.reload()
+        return settings
+    }
+
     /// Opens a window of `count` workspaces showing the first and runs one New Workspace in it.
     static func create(in count: Int) async throws -> Created {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
+        services.settings = try await afterCurrentSettings()
+        try #require(services.settings?.snapshot.newWorkspacePlacement == .afterCurrent)
         let keys = (1...count).map(key)
         return try await LargeSessionWindowFixture.withController(tree: tree(count), keys: keys, services: services) { store, controller in
             services.windows.reconcileMembership() // as in the app: the first reconcile installs the store's list hook
@@ -112,6 +130,7 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
             try ObservationWakes.$current.withValue(wakes) {
                 // `WorkspaceSpawner.start`, in its order, from the placement rule to the create intent.
                 let rule = NewWorkspacePlacements.rule(for: window, in: windows)
+                let row = WorkspaceSpawn(newTabPage: true).placement(setting: rule).row // a plain Cmd-N's row slot
                 windows.claimNew(workspaceID: workspaceKey.rawValue, window: window)
                 ObservationWakes.$current.withValue(pinWakes) {
                     personal.expectPin(session: session, key: workspaceKey, room: .defaultProfile)
@@ -121,7 +140,7 @@ struct NewWorkspaceCostDoesNotGrowWithSessionTests {
                     existing: store.workspaces.filter { $0.kind != SidebarMapping.homeKind }.map(\.name), reserved: reserved)
                 created.name = SidebarMapping.nextWorkspaceName(in: store, reserved: reserved)
                 PendingWorkspaceRows.shared.add(creating: workspaceKey.rawValue, window: window, machine: machine, name: created.name,
-                                                opensPage: true, slot: nil, byDefault: rule)
+                                                opensPage: true, slot: nil, byDefault: row)
                 let first = ProvisionalTab().terminal(TerminalID.generate(), cwd: nil)
                 store.intend(.createWorkspace(provisional: ProvisionalWorkspace(key: workspaceKey, name: created.name, tab: first), index: nil),
                              transaction: made)
