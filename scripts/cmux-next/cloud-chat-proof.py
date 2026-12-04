@@ -1307,10 +1307,19 @@ if CACHE_CLAUDE_LOGIN:
     evidence["claude_login"]["connection"] = bool(added)
 
 # 2. A VM agent key at the selected environment's issuer.
+# Both codex halves of the 2026-12-04 nightly (run 47364637061) timed out here at 60 s, seconds after a ready that
+# took 5 s, while the claude halves, whose ready took minutes, answered in 2 s: a CLI call into an app still
+# settling. A timeout is asked once more with a longer bound, and a failure keeps the app's link log and state, so
+# the red names where the app waited instead of only "timed out".
 started = time.monotonic()
 code, out, err = cmux("vm", "token", "create", "--ttl", "30m", "--json", timeout=60)
+if code == 124:
+    record("vm token create (timed out; asked again)", code, "", err,
+           elapsed_ms=round((time.monotonic() - started) * 1000))
+    code, out, err = cmux("vm", "token", "create", "--ttl", "30m", "--json", timeout=180)
 # The token is intentionally not retained in the evidence or the job log.
-record("vm token create", code, out, err, elapsed_ms=round((time.monotonic() - started) * 1000))
+record("vm token create", code, out, err, elapsed_ms=round((time.monotonic() - started) * 1000),
+       **({"app_link_log": app_link_log(LINK_LOG_SINCE), "app_link_state": app_link_state(args.tag)} if code != 0 else {}))
 if code != 0:
     finish("fail: vm token create")
 VM_TOKEN_CREATED = True
@@ -1356,7 +1365,8 @@ if args.model_stub:
         BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
         FOLDER_PROOF_FILE if FOLDER_PROOF_DIR and not args.empty_folder else None,
         EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD)
-    install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script)
+    install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script,
+                                               claude_key=CLAUDE_TOKEN if claude_chat(args.agent) else "")
     code, out_text, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in parsed(r[1]).get("stdout", "") else None)(
         cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", install, "--json", timeout=120))) \
         or (1, "", "the model stub did not start on the machine in 120 s")
