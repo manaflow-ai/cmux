@@ -67,6 +67,11 @@ public struct ListStressSettings: Equatable, Sendable {
     public var leavesNewest: Bool
     /// `CMUX_MOBILE_LIST_TERMINAL_VISIBLE=1` (terminals): the first terminal stays on screen.
     public var terminalVisible: Bool
+    /// `CMUX_MOBILE_LIST_TABS_PAGE=1` (tabs): the workspace stays on its first page (the paged strip
+    /// and its live neighbour pages) instead of opening the grid.
+    public var tabsStayOnPage: Bool
+    /// `CMUX_MOBILE_LIST_TABS_AGENTS=1` (tabs): every tab is an agent chat (chat pages side by side).
+    public var tabsAllAgents: Bool
     /// `CMUX_MOBILE_LIST_OPEN_DELAY=S`: seconds before a transcript opens (default 1), so `SAMPLE` catches the open.
     public var openDelay: Double
     public var passes: Int
@@ -128,6 +133,8 @@ public struct ListStressSettings: Equatable, Sendable {
         holdsTurn = environment["CMUX_MOBILE_LIST_HOLD_TURN"] == "1"
         leavesNewest = environment["CMUX_MOBILE_LIST_LEAVE_NEWEST"] != "0"
         terminalVisible = environment["CMUX_MOBILE_LIST_TERMINAL_VISIBLE"] == "1"
+        tabsStayOnPage = environment["CMUX_MOBILE_LIST_TABS_PAGE"] == "1"
+        tabsAllAgents = environment["CMUX_MOBILE_LIST_TABS_AGENTS"] == "1"
         openDelay = environment["CMUX_MOBILE_LIST_OPEN_DELAY"].flatMap(Double.init) ?? 1
         passes = environment["CMUX_MOBILE_LIST_PASSES"].flatMap(Int.init) ?? 2
         speed = environment["CMUX_MOBILE_LIST_SPEED"].flatMap(Double.init) ?? 2400

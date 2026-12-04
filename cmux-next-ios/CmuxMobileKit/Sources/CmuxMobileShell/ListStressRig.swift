@@ -111,7 +111,7 @@ final class ListStressRig: NSObject {
             shell.tab = .workspaces
         case "tabs":
             guard var ws = store.workspace(id: "ws-cmux") else { return }
-            ws.tabs = Self.tabs(count: settings.count)
+            ws.tabs = Self.tabs(count: settings.count, allAgents: settings.tabsAllAgents)
             ws.activeTabID = "t-g0"
             store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
             store.requestOpen(tabID: "t-g0", in: ws.id)
@@ -130,6 +130,8 @@ final class ListStressRig: NSObject {
                 let chat = AgentSessionDirectory.shared.existingStore(id: "t-g0", macID: ws.macID)
                 log.notice("FRAMELOG list-stress tabs stream running=\(chat?.isRunning ?? false, privacy: .public) turns=\(chat?.turns.count ?? -1, privacy: .public)")
             }
+            // `LIST_TABS_PAGE=1`: held on the page, the paged strip and its live neighbours shown.
+            guard !settings.tabsStayOnPage else { break }
             FrameIntervalLog.shared.begin("tabs-open-grid")
             WorkspaceDemoDirector.shared.post(.showGrid(true))
             try? await Task.sleep(for: .seconds(2))
@@ -283,9 +285,9 @@ final class ListStressRig: NSObject {
     }
 
     /// `count` tabs: agents, terminals and browsers in turn.
-    static func tabs(count: Int) -> [WorkspaceTab] {
+    static func tabs(count: Int, allAgents: Bool = false) -> [WorkspaceTab] {
         (0..<max(count, 1)).map { index in
-            switch index % 3 {
+            switch allAgents ? 0 : index % 3 {
             case 0: WorkspaceTab(id: "t-g\(index)", kind: .agent, title: "Claude \(index)", subtitle: "Refactor the dialer", harness: "claude")
             case 1: WorkspaceTab(id: "t-g\(index)", kind: .terminal, title: "zsh \(index)", subtitle: "~/Development/cmux")
             default: WorkspaceTab(id: "t-g\(index)", kind: .browser, title: "Docs \(index)", subtitle: "developer.apple.com",
