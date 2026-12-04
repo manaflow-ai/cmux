@@ -7,6 +7,7 @@ import type { WorkspaceBackground } from "../ops";
 import { t } from "../strings";
 import { rangeFill } from "../format";
 import { rangeDrag } from "../../../ui/rangeRelease";
+import { GlisseSegmented } from "../glisseControls";
 
 /** The tile that clears a workspace's own background, so it follows All Workspaces again. */
 export const FOLLOW_ID = "follow";
@@ -55,20 +56,13 @@ export function BackdropScopePicker({
     { own: true, label: t("settingsWindow.backdropPicker.thisWorkspace", title) },
   ];
   return (
-    <fieldset className="segmented backdrop-scope" aria-label={t("settingsWindow.backdropPicker.scope")}>
-      {choices.map((choice) => (
-        <label key={String(choice.own)} className="segment" data-checked={own === choice.own ? "" : undefined}>
-          <input
-            type="radio"
-            name="backdrop-scope"
-            aria-label={choice.label}
-            checked={own === choice.own}
-            onChange={() => onChange(choice.own)}
-          />
-          {choice.label}
-        </label>
-      ))}
-    </fieldset>
+    <GlisseSegmented
+      className="backdrop-scope"
+      name={t("settingsWindow.backdropPicker.scope")}
+      choices={choices.map((choice) => ({ value: String(choice.own), label: choice.label }))}
+      value={String(own)}
+      onChange={(next) => onChange(next === "true")}
+    />
   );
 }
 

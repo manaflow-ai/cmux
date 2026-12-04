@@ -1,3 +1,6 @@
+// Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
+// MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
+
 import {
   forwardRef,
   useEffect,
@@ -14,7 +17,7 @@ import { held } from "./internal/hold";
 import { boxUnits, createLens, liftAhead, quiet, understudy, unseen, type LensOptions } from "./internal/lens";
 import { kindOf, rehearsing, type Rehearsal } from "./internal/refraction";
 import { createOpticLens, drawsGlass, type Optic } from "./internal/optics";
-import { createSpring, type Spring } from "./internal/spring";
+import { createSpring, prefersReducedMotion, type Spring } from "./internal/spring";
 
 export interface SwitchProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value" | "defaultValue" | "defaultChecked" | "onChange"> {
@@ -46,6 +49,14 @@ const OPTIC: Optic["tune"] = { depth: 0.35, bend: 0.6, dispersion: 0.5, blur: 1,
 
 const STEPS = 20;
 
+// cmux (local change, README.md): a toggle that is not a drag (a tap, a key, a value set from
+// elsewhere) glides the knob (`translate`) and fades the on color (`opacity`) as one Web Animation
+// each, on one duration and easing, which the engine runs off the page's main thread. A settings
+// write that holds the main thread right after the click then freezes neither, so the knob never
+// slides while the color waits, nor stops and snaps (Lawrence 2026-12-03, cmux#74176). The springs
+// still follow a drag, frame by frame, as upstream. The curve is the springs' own settle, sampled.
+const GLIDE: KeyframeAnimationOptions = { duration: 240, easing: "cubic-bezier(0.2, 0.85, 0.25, 1)" };
+
 /**
  * Draws a switch's first lift ahead of its first press, where it can't be
  * seen, as a bar's is (see segments.tsx): while the page is idle a copy of
@@ -68,6 +79,8 @@ function rehearse(el: HTMLButtonElement, travel: () => number, busy: () => boole
     copy = understudy(el);
     const part = (selector: string) => copy!.querySelector<HTMLElement>(selector)!;
     const thumb = part(".lg-switch-thumb");
+    // The copy's knob moves by its transform alone (cmux: the live knob's travel is its `translate`).
+    thumb.style.translate = "none";
     const face = part(".lg-thumb-face");
     lens = createLens(thumb, part(".lg-switch-inset"), LENS, part(".lg-switch-bed"));
     let step = 0;
@@ -106,14 +119,13 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
   const [checked, setChecked] = useControllable(checkedProp, defaultChecked, onCheckedChange);
   const travel = TRAVEL;
   const latest = useRef({ checked, setChecked, travel });
-  const springs = useRef<{ position: Spring; color: Spring } | null>(null);
+  const springs = useRef<{ position: Spring; color: Spring; glide: (to: number) => void } | null>(null);
   const rehearsal = useRef<Rehearsal | null>(null);
   useImperativeHandle(forwardedRef, () => ref.current!);
 
   useEffect(() => {
     latest.current = { checked, setChecked, travel };
-    springs.current?.position.set(checked ? 1 : 0);
-    springs.current?.color.set(checked ? 1 : 0);
+    springs.current?.glide(checked ? 1 : 0);
   }, [checked, setChecked, travel]);
 
   useEffect(() => {
@@ -137,8 +149,12 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       : filtered();
     let x = 0;
     let scale = 0.65;
+    let shown = 0;
+    // The knob's travel is its own `translate`, apart from the lift's scale in `transform`, so a
+    // glide (see GLIDE) animates the one while a spring paints the other.
     const paint = () => {
-      thumb.style.transform = `translate(${x}px, -50%) scale(${scale})`;
+      thumb.style.transform = `translate(0, -50%) scale(${scale})`;
+      thumb.style.translate = `${x}px 0`;
       lens.update();
     };
 
@@ -148,7 +164,8 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       paint();
     });
     const color = createSpring(initial, 1000, 80, (value) => {
-      for (const fill of fills) fill.style.opacity = String(unit(value));
+      shown = unit(value);
+      for (const fill of fills) fill.style.opacity = String(shown);
     });
     const lift = createSpring(0, 2000, 80, (value) => {
       scale = 0.65 + 0.25 * value;
@@ -157,7 +174,30 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       lens.setActive(value > 0.01);
       paint();
     });
-    springs.current = { position, color };
+    let glides: Animation[] = [];
+    const settleGlides = () => {
+      for (const animation of glides) animation.finish();
+      glides = [];
+    };
+    const glide = (to: number) => {
+      const target = to * latest.current.travel;
+      if (x === target && shown === to) return;
+      // A glide turned back midway starts where it is drawn now, not where it was headed.
+      const now = glides.length ? getComputedStyle(thumb) : null;
+      const from = {
+        x: now ? parseFloat(now.translate) || 0 : x,
+        shown: glides.length && fills[0] ? Number(getComputedStyle(fills[0]).opacity) : shown,
+      };
+      for (const animation of glides) animation.cancel();
+      glides = [];
+      position.set(to, true);
+      color.set(to, true);
+      if (prefersReducedMotion() || typeof thumb.animate !== "function") return;
+      if (from.x !== x) glides.push(thumb.animate({ translate: [`${from.x}px 0`, `${x}px 0`] }, GLIDE));
+      if (from.shown !== shown)
+        for (const fill of fills) glides.push(fill.animate({ opacity: [String(from.shown), String(shown)] }, GLIDE));
+    };
+    springs.current = { position, color, glide };
     position.paint();
     color.paint();
     lift.paint();
@@ -172,10 +212,7 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       ? liftAhead((amount) => lift.set(amount, true), busy)
       : (rehearsal.current = rehearse(el, () => latest.current.travel, busy));
 
-    const sync = () => {
-      position.set(latest.current.checked ? 1 : 0);
-      color.set(latest.current.checked ? 1 : 0);
-    };
+    const sync = () => glide(latest.current.checked ? 1 : 0);
 
     const settle = (next?: boolean) => {
       const old = gesture;
@@ -204,6 +241,8 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
         // switch's own: a zoomed or scaled switch's are larger or smaller.
         scale: el.offsetWidth && box.width ? box.width / el.offsetWidth : 1,
       };
+      // A press mid-glide takes the knob where the glide ends (cmux, see GLIDE).
+      settleGlides();
       el.setPointerCapture(event.pointerId);
       lift.set(1);
     };
@@ -262,6 +301,7 @@ export const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLB
       rehearsal.current = null;
       ready();
       [position, color, lift].forEach((spring) => spring.stop());
+      for (const animation of glides) animation.cancel();
       lens.destroy();
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);

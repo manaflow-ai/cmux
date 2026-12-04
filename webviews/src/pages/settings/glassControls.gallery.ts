@@ -14,8 +14,8 @@ function variant(section: string, on: boolean, note: string, focus?: string): Se
     play: async (ctx) => {
       await ctx.waitFor(() =>
         on
-          ? ctx.document.querySelector(".settings[data-glass-controls] .glisse-switch")
-          : ctx.document.querySelector(".settings:not([data-glass-controls]) .ui-switch"),
+          ? ctx.document.querySelector(".settings[data-glass-controls] .lg-switch")
+          : ctx.document.querySelector(".settings:not([data-glass-controls]) .lg-switch"),
       );
     },
   };
@@ -26,7 +26,7 @@ export default settingsPageEntry({
   title: "Glass Controls: switch and slider knobs drawn as glass",
   area: "Settings",
   height: 760,
-  covers: ["page:cmux.settings", "pages/settings/glassControls.css", "pages/settings/glassControls.ts", "pages/settings/glisseControls.tsx"],
+  covers: ["page:cmux.settings", "pages/settings/glassControls.css", "pages/settings/glassControls.ts"],
   variants: {
     "switches-off": variant(
       "experimental",

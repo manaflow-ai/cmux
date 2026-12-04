@@ -1,0 +1,25 @@
+{
+  "title": "Settings in Glisse (Kelvin Zhang's Liquid Glass, vendored, MIT), light and dark: switches, a pop-up button and its menu, a slider, and the Fill | Fit segmented control; switches flipped from the CLI glide (knob and color together). Record it with: cmux-ci capture SHA --mac --video --state tour:glisse-settings",
+  "settings": {},
+  "steps": [
+    {"title": "Launch", "wait": 3, "shot": false},
+    {"title": "Light", "rpc": {"method": "debug.appearance", "params": {"mode": "light"}}, "wait": 1, "shot": false, "optional": "debug.appearance is DEBUG only"},
+    {"title": "Open Settings > General", "cmux": ["action", "run", "openSettings", "--setting", "app.quitBehavior"], "wait": 4, "shot": false},
+    {"title": "Wait for the General rows", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "wait", "selector": "[data-row-key=\"app.quitBehavior\"] .ui-select-button", "timeout_ms": 15000}}, "wait": 0.5, "shot": false},
+    {"title": "General, light: Glisse switches and the pop-up button", "wait": 1, "shot": {"name": "general-light"}},
+    {"title": "Switch on (from the CLI): the knob glides and the accent fades in together", "cmux": ["settings", "set", "app.warnBeforeQuitShortcut", "true"], "wait": 0.6, "shot": false},
+    {"title": "Switch off again", "cmux": ["settings", "set", "app.warnBeforeQuitShortcut", "false"], "wait": 0.6, "shot": false},
+    {"title": "Switch on", "cmux": ["settings", "set", "app.warnBeforeQuitShortcut", "true"], "wait": 0.6, "shot": false},
+    {"title": "Open the Quit menu, light: Glisse's menu glass, appearing at once", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "click", "selector": "[data-row-key=\"app.quitBehavior\"] .ui-select-button"}}, "wait": 1, "shot": {"name": "menu-light"}},
+    {"title": "Close the menu", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "click", "selector": "[data-row-key=\"app.quitBehavior\"] .ui-select-button"}}, "wait": 0.6, "shot": false, "optional": "the menu may close on its own"},
+    {"title": "Settings > Appearance: the Glisse slider (Terminal Font Size)", "cmux": ["action", "run", "openSettings", "--setting", "terminal.fontSize"], "wait": 3, "shot": {"name": "slider-light"}},
+    {"title": "A picture background", "cmux": ["settings", "set", "appearance.background", "laurence-mckinley"], "wait": 3, "shot": false},
+    {"title": "Settings > Appearance > Background: the Fill | Fit segmented control, light", "cmux": ["action", "run", "openSettings", "--setting", "appearance.background"], "wait": 3, "shot": {"name": "segmented-light"}, "optional": "the placement preview shows only for a picture"},
+    {"title": "Dark", "rpc": {"method": "debug.appearance", "params": {"mode": "dark"}}, "wait": 2, "shot": {"name": "segmented-dark"}, "optional": "debug.appearance is DEBUG only"},
+    {"title": "Settings > Appearance, dark: the slider", "cmux": ["action", "run", "openSettings", "--setting", "terminal.fontSize"], "wait": 3, "shot": {"name": "slider-dark"}},
+    {"title": "Settings > General, dark", "cmux": ["action", "run", "openSettings", "--setting", "app.quitBehavior"], "wait": 3, "shot": {"name": "general-dark"}},
+    {"title": "Switch off (dark)", "cmux": ["settings", "set", "app.warnBeforeQuitShortcut", "false"], "wait": 0.6, "shot": false},
+    {"title": "Switch on (dark)", "cmux": ["settings", "set", "app.warnBeforeQuitShortcut", "true"], "wait": 0.6, "shot": false},
+    {"title": "Open the Quit menu, dark", "rpc": {"method": "debug.page", "params": {"page": "cmux.settings", "action": "click", "selector": "[data-row-key=\"app.quitBehavior\"] .ui-select-button"}}, "wait": 1, "shot": {"name": "menu-dark"}}
+  ]
+}

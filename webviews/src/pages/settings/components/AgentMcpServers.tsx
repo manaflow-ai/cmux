@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { Switch } from "../../../ui/Switch";
+import { GlisseSwitch as Switch } from "../glisseControls";
 import { useStore } from "../context";
 import { Select } from "../editors/Select";
 import type { AgentMcpRun, AgentMcpServer, AgentMcpState } from "../ops";

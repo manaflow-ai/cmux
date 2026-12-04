@@ -4,9 +4,8 @@ import { effectiveNumber } from "../inheritance";
 import { text } from "../strings";
 import { NumberField } from "./NumberField";
 import type { EditorProps } from "./types";
-import { rangeFill } from "../format";
 import { rangeDrag } from "../../../ui/rangeRelease";
-import { GlisseSlider, useGlisseControls } from "../glisseControls";
+import { GlisseSlider } from "../glisseControls";
 
 /**
  * Slider + field. While the slider moves the page sends `preview` (never written); releasing
@@ -26,7 +25,6 @@ export function NumberEditor({ row, value, disabled, labelId }: EditorProps) {
   const pending = useRef<number | null>(null);
   const slider = useRef<HTMLInputElement | null>(null);
   const current = drag ?? stored ?? effective ?? range.placeholder;
-  const glisse = useGlisseControls();
   const release = () => {
     const next = pending.current;
     if (next === null) return;
@@ -54,52 +52,33 @@ export function NumberEditor({ row, value, disabled, labelId }: EditorProps) {
     const onCommit = () => releaseRef.current();
     element.addEventListener("change", onCommit);
     return () => element.removeEventListener("change", onCommit);
-    // The element changes when Glass Controls switches between Glisse's slider and the native one.
-  }, [glisse]);
+  }, []);
   const inherited = drag === null && stored === null && known;
-  const onSlide = (raw: number) => {
-    const next = Math.min(Math.max(raw, range.min), range.max);
-    pending.current = next;
-    setDrag(next);
-    store.preview(row.key, next);
-  };
   return (
     <span className="number-editor" data-inherited={inherited ? "" : undefined}>
-      {glisse ? (
-        // Glass Controls on: Glisse's Liquid Glass slider (src/vendor/glisse, MIT, Kelvin Zhang).
-        <GlisseSlider
-          ref={slider}
-          className="glisse-slider"
-          min={range.min}
-          max={range.max}
-          step={range.step}
-          value={current}
-          disabled={disabled || range.min >= range.max}
-          aria-labelledby={labelId}
-          onValueChange={onSlide}
-          {...rangeDrag({ end: release })}
-          onKeyUp={release}
-        />
-      ) : (
-        <input
-          ref={slider}
-          type="range"
-          className="slider"
-          min={range.min}
-          max={range.max}
-          step={range.step}
-          value={current}
-          style={rangeFill(current, range.min, range.max)}
-          // A range with no travel (Opacity over a picture whose legibility floor reaches its cap).
-          disabled={disabled || range.min >= range.max}
-          aria-labelledby={labelId}
-          onChange={(event) => onSlide(Number(event.currentTarget.value))}
-          // No pointer capture (rangeRelease.ts): the native `change` above is the release wherever
-          // the pointer is; these end it too.
-          {...rangeDrag({ end: release })}
-          onKeyUp={release}
-        />
-      )}
+      {/* Glisse's Liquid Glass slider (glisseControls.tsx): the range input is its own, under a glass
+          thumb that lifts into a lens while held. */}
+      <GlisseSlider
+        ref={slider}
+        className="slider glisse-slider"
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={current}
+        // A range with no travel (Opacity over a picture whose legibility floor reaches its cap).
+        disabled={disabled || range.min >= range.max}
+        aria-labelledby={labelId}
+        onValueChange={(raw) => {
+          const next = Math.min(Math.max(raw, range.min), range.max);
+          pending.current = next;
+          setDrag(next);
+          store.preview(row.key, next);
+        }}
+        // No pointer capture (rangeRelease.ts): the native `change` above is the release wherever
+        // the pointer is; these end it too.
+        {...rangeDrag({ end: release })}
+        onKeyUp={release}
+      />
       <NumberField
         value={drag ?? stored}
         inherited={inherited ? effective : null}

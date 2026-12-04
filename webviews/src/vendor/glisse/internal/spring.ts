@@ -1,3 +1,6 @@
+// Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
+// MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
+
 export interface Spring {
   paint(): void;
   /** Heads for `target`: at once if `instant`, and thrown at `velocity`, in its units a second, where a drag let go of it. */
@@ -79,7 +82,16 @@ function tick(time: number): void {
 }
 
 export function prefersReducedMotion(): boolean {
-  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // cmux (local change, README.md): the app's own Motion setting, Off or Reduced, which the page's
+  // root carries, stills a spring as the system's Reduce Motion does.
+  const root = document.documentElement;
+  const motion = root.getAttribute("data-cmux-motion");
+  return (
+    matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    root.hasAttribute("data-reduce-motion") ||
+    motion === "off" ||
+    motion === "reduced"
+  );
 }
 
 export function createSpring(

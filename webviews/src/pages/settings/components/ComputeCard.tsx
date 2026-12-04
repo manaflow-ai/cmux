@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
-import { Switch } from "../../../ui/Switch";
+import { GlisseSwitch as Switch } from "../glisseControls";
 import {
   computeModel,
   HOLD_SWITCH_SECONDS,

@@ -1,15 +1,32 @@
 # Glisse (vendored)
 
 Source of [Glisse](https://glisse.kelvinzhang.com), "a faithful implementation of Apple's Liquid Glass
-for the web", by Kelvin Zhang: <https://github.com/0kzh/glisse>.
+for the web", by Kelvin Zhang ([@0kzh](https://github.com/0kzh)): <https://github.com/0kzh/glisse>.
 
 - Copied from `src/` of 0kzh/glisse at commit
   [`91ea5e93`](https://github.com/0kzh/glisse/commit/91ea5e93786588b57c952ba28add1a4192caecc0)
   (version 1.0.2), not installed from npm.
 - License: MIT, Copyright (c) 2026 Kelvin Zhang. The full text is in [LICENSE](./LICENSE) and must
-  stay with this code.
-- Local changes: none to the component code. Keep edits small and list them here so a later sync
-  from upstream stays easy.
+  stay with this code. `THIRD_PARTY_LICENSES.md` (section "Glisse (Settings controls)") lists it for
+  the app bundle.
+- Every file starts with a two-line header naming the author, the upstream commit and the license.
 
-Used by the Settings page (`pages/settings/glisseControls.tsx`): its switches and sliders when
-Glass Controls (`appearance.glassControls`) is on.
+## Local changes
+
+Keep edits small and list each here, so a later sync from upstream stays easy.
+
+1. The attribution header at the top of every file.
+2. `internal/spring.ts` `prefersReducedMotion()`: also true when cmux's own Motion setting is Off or
+   Reduced (`data-cmux-motion` or `data-reduce-motion` on the root), as the system's Reduce Motion.
+3. `switch.tsx`: a toggle that is not a drag (a tap, Space, a value set from elsewhere) moves the
+   knob (`translate`, split from the lift's `transform`) and fades the on color (`opacity`) as Web
+   Animations with one duration and easing (`GLIDE`), which the engine runs off the main thread. A
+   Settings write that holds the page's main thread right after a click then freezes neither (cmux
+   #74176: the knob slid while the track stopped at a dim navy, then snapped). Drags still follow
+   the springs frame by frame, as upstream.
+
+## Where cmux uses it
+
+The Settings page (`pages/settings/glisseControls.tsx`, `pages/settings/glisse.css`): its switches,
+sliders and segmented controls are Glisse's components, and its pop-up buttons and their menus wear
+Glisse's field and menu glass.

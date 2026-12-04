@@ -71,7 +71,7 @@ await requireBrowserLane("settings-controls-browser.test.ts", async () => {
           const toggle = page.locator(`${selector} [role=switch]`);
           await toggle.waitFor();
           await toggle.scrollIntoViewIfNeeded();
-          if (!baseline) expect(await toggle.getAttribute("class")).toContain("ui-switch");
+          if (!baseline) expect(await toggle.getAttribute("class")).toContain("lg-switch");
           const before = await toggle.boundingBox();
           expect(await toggle.getAttribute("aria-checked")).toBe("false");
           await toggle.focus();

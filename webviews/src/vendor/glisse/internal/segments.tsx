@@ -1,3 +1,6 @@
+// Glisse by Kelvin Zhang (0kzh), https://github.com/0kzh/glisse at 91ea5e93786588b57c952ba28add1a4192caecc0.
+// MIT License, Copyright (c) 2026 Kelvin Zhang: see LICENSE in this folder. Vendored source; see README.md.
+
 // The engine shared by TabBar and SegmentedControl: a row of choices with one
 // selected, under a selection that springs between them, follows a drag, and
 // lifts into a lens while held. The two differ in what choosing means (a tab
