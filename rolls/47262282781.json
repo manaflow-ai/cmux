@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47262282781",
+  "recorded_at": "2026-12-04T04:02:00Z",
+  "reason": "cmux-tui bf096e5aba7c changes the image's cmux-tui (pinned 3474069bfb46)",
+  "dry_run": false,
+  "cmux_tui": "bf096e5aba7c5ebe690ca1ca94647118eea7ad54",
+  "fixes": [
+    {
+      "sha": "67c5c23861365db70c3f27bce77e3bb1ff6743cd",
+      "mergedAt": "2026-12-03T19:17:30-08:00",
+      "subject": "safe-push train: merge d1e433b260ff (feat-cmux-next-resume-toast)"
+    },
+    {
+      "sha": "0cf0cc5ce135c440bc5b5eefd3a0458397f70b5e",
+      "mergedAt": "2026-12-04T03:12:49Z",
+      "subject": "acpmux: place_cancel RPC and a Move to Cloud / Bring Back cancel-and-resume matrix (#73710)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T04:02:00Z",
+    "snapshot_id": "sh-c322b83ca06f47be9f372bb6b6b1e541",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47262282781): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9dcfb20a21b8b8592f52348c369a1f98fc8d03a9",
+    "image": "cloud-native-auto-bf096e5a-47262282781-1",
+    "revision": "ci-47262282781-1",
+    "at": "2026-12-04T04:02:00Z"
+  },
+  "rolled_back": false
+}
