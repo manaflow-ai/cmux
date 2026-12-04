@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// Closes an extension's action popup on a press outside it, as Chrome does (CMUX-1271).
 ///
@@ -23,7 +24,7 @@ final class CEFExtensionPopupDismissal {
     /// Installs and removes the event monitor (a test passes its own and sends presses through ``pressed(window:hit:)``).
     private let addMonitor: (@escaping (NSEvent) -> NSEvent?) -> Any?
     private let removeMonitor: (Any) -> Void
-    /// Whether a window is one of Chromium's own (Views) windows: the popup itself, or a bubble or menu of Chromium.
+    /// Whether a window is one of Chromium's own bubble/popup windows (`NativeWidgetMacNSWindow`, excluding `CefNSWindow` pages).
     private let isChromiumWidget: @MainActor (NSWindow) -> Bool
 
     private struct WeakTab { weak var tab: CEFTab? }
@@ -44,7 +45,7 @@ final class CEFExtensionPopupDismissal {
         guard monitor == nil else { return }
         monitor = addMonitor { [weak self] event in
             guard let self else { return event }
-            self.pressed(window: event.window, hit: Self.hitView(of: event))
+            self.pressed(window: event.window, hit: Self.hitView(of: event), isLeftPress: event.type == .leftMouseDown)
             return event
         }
     }
@@ -56,12 +57,15 @@ final class CEFExtensionPopupDismissal {
     }
 
     /// A press the app is about to dispatch: in `window`, on `hit` (the view AppKit gives it to). Every open popup closes
-    /// unless the press is inside one of Chromium's own windows or on the toolbar button of an open popup.
-    func pressed(window: NSWindow?, hit: NSView?) {
-        let shown = Set(open.values.compactMap { $0.tab?.openExtensionPopup })
-        guard Self.closes(pressIn: window, hit: hit, openActions: shown, isChromiumWidget: isChromiumWidget) else { return }
+    /// unless the press is inside a Chromium bubble/popup window or a left press on that popup's own toolbar button in its pane/window.
+    func pressed(window: NSWindow?, hit: NSView?, isLeftPress: Bool = true) {
+        if let window, isChromiumWidget(window) { return }
+        let hitAction = isLeftPress ? Self.extensionButtonActionID(for: hit) : nil
+        let hitChromeTab = hitAction != nil ? Self.chromeTab(for: hit) : nil
         for entry in Array(open.values) {
-            guard let tab = entry.tab, tab.openExtensionPopup != nil else { continue }
+            guard let tab = entry.tab, let action = tab.openExtensionPopup else { continue }
+            if let hitAction, hitAction == action, let window, tab.container.window === window,
+               hitChromeTab == nil || hitChromeTab === tab { continue }
             closedByPress += 1
             tab.hideExtensionPopups()
         }
@@ -69,23 +73,29 @@ final class CEFExtensionPopupDismissal {
         stopIfIdle()
     }
 
-    /// Whether a press in `window` on `hit` closes the open action popups. Not for a press in one of Chromium's own
-    /// windows (the popup itself, its menus, a Chromium bubble), nor on the toolbar button of a popup in `openActions`:
-    /// that button's own action toggles its popup (Chrome's `ExtensionActionViewController` hides a showing popup), and
-    /// closing first would open it again. Every other press is outside: the page, cmux's toolbar and sidebar, another
-    /// pane, another cmux window, and another extension's button (its popup replaces the open one, as in Chrome).
-    static func closes(pressIn window: NSWindow?, hit: NSView?, openActions: Set<String>,
-                       isChromiumWidget: @MainActor (NSWindow) -> Bool) -> Bool {
-        if let window, isChromiumWidget(window) { return false }
-        if let hit, let button = sequence(first: hit, next: \.superview).lazy.compactMap({ $0 as? ExtensionActionButton }).first,
-           openActions.contains(button.actionID) { return false }
-        return true
+    /// Dismisses every tracked action popup without counting as a mouse press (e.g. app resign-active).
+    func dismissAll() {
+        for entry in Array(open.values) {
+            guard let tab = entry.tab, tab.openExtensionPopup != nil else { continue }
+            tab.hideExtensionPopups()
+        }
+        open = open.filter { $0.value.tab?.openExtensionPopup != nil }
+        stopIfIdle()
     }
 
-    /// Chromium's Views windows (`NativeWidgetMacNSWindow` and its subclasses).
+    private static func extensionButtonActionID(for hit: NSView?) -> String? {
+        guard let hit else { return nil }
+        return sequence(first: hit, next: \.superview).lazy.compactMap({ $0 as? ExtensionActionButton }).first?.actionID
+    }
+
+    private static func chromeTab(for hit: NSView?) -> (any BrowserTab)? {
+        guard let hit else { return nil }
+        return sequence(first: hit, next: \.superview).lazy.compactMap({ $0 as? BrowserChromeView }).first?.tab
+    }
+
+    /// Chromium's Views bubble/popup windows (`NativeWidgetMacNSWindow`), excluding `CefNSWindow` page windows.
     static func isChromiumWidgetWindow(_ window: NSWindow) -> Bool {
-        guard let widget = NSClassFromString("NativeWidgetMacNSWindow") else { return false }
-        return window.isKind(of: widget)
+        window.isChromiumBubbleWindow
     }
 
     /// The view AppKit gives `event` to: the hit test of its window's frame view. `hitTest` takes a point in the view's

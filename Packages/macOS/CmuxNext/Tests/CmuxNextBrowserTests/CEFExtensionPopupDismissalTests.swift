@@ -15,6 +15,7 @@ import Testing
     nonisolated enum Spy {
         nonisolated(unsafe) static var hidden: [String] = []
         nonisolated(unsafe) static var ran: [String] = []
+        nonisolated(unsafe) static weak var closeTabOnRun: CEFTab?
     }
 
     /// A runtime whose fork runs an action with a popup (`cmux_shim_ext_action_run` 1) and records each popup it is
@@ -22,9 +23,11 @@ import Testing
     static func runtime() throws -> (CEFRuntime, URL) {
         Spy.hidden = []
         Spy.ran = []
+        Spy.closeTabOnRun = nil
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, _, _ in 1 }
         let run: @convention(c) (Int32, UnsafePointer<CChar>?, Int32, Int32) -> Int32 = { _, id, _, _ in
             Spy.ran.append(id.map { String(cString: $0) } ?? "")
+            if let tab = Spy.closeTabOnRun { MainActor.assumeIsolated { tab.extensionPopupClosed() } }
             return 1
         }
         let hide: @convention(c) (Int32, UnsafePointer<CChar>?) -> Void = { _, id in Spy.hidden.append(id.map { String(cString: $0) } ?? "") }
@@ -162,5 +165,79 @@ import Testing
 
         #expect(tab.openExtensionPopup == nil)
         #expect(!runtime.extensionPopupDismissal.isMonitoring, "the press monitor outlived the browser")
+    }
+
+    /// Re-clicking the open extension's toolbar button toggles it closed inside Chromium (synchronously firing
+    /// `extensionPopupClosed()`) while `extActionRun` still returns 1; Swift must not re-arm stale state or monitor.
+    /// If `extensionPopupClosed()` did NOT fire (stale `openExtensionPopup` reopening a fresh popup), monitoring stays armed.
+    @Test func togglingTheOpenExtensionButtonClosedDoesNotRearmMonitor() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root); Spy.closeTabOnRun = nil }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 340), styleMask: .titled, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        let tab = try Self.tab(runtime, in: window)
+        try Self.openPopup(tab)
+
+        // Real toggle-close path: Chromium synchronously invokes extensionPopupClosed(), then extActionRun returns 1.
+        Spy.closeTabOnRun = tab
+        tab.runExtensionAction("vault", anchor: CGRect(x: 500, y: 0, width: 28, height: 28))
+        #expect(tab.openExtensionPopup == nil, "self-toggle re-armed stale openExtensionPopup")
+        #expect(!runtime.extensionPopupDismissal.isMonitoring, "self-toggle left the press monitor active")
+
+        // Stale-state reopen path: extActionRun opens a new popup without emitting extensionPopupClosed().
+        Spy.closeTabOnRun = nil
+        Spy.ran = []
+        try Self.openPopup(tab)
+        tab.runExtensionAction("vault", anchor: CGRect(x: 500, y: 0, width: 28, height: 28))
+        #expect(tab.openExtensionPopup == "vault", "stale state must not invert toggle phase on reopen")
+        #expect(runtime.extensionPopupDismissal.isMonitoring)
+    }
+
+    /// Right-clicking the open popup's button, left-clicking the same extension in another window, or app deactivation
+    /// all dismiss the open popup and stop monitoring.
+    @Test func rightPressOtherWindowButtonAndAppResignCloseThePopup() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 340), styleMask: .titled, backing: .buffered, defer: true)
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 340), styleMask: .titled, backing: .buffered, defer: true)
+        defer { window.closeAfterTest(); other.closeAfterTest() }
+        let tab = try Self.tab(runtime, in: window)
+        let buttonHere = ExtensionActionButton(actionID: "vault")
+        let buttonThere = ExtensionActionButton(actionID: "vault")
+        try #require(window.contentView).addSubview(buttonHere)
+        try #require(other.contentView).addSubview(buttonThere)
+
+        try Self.openPopup(tab)
+        runtime.extensionPopupDismissal.pressed(window: window, hit: buttonHere, isLeftPress: false)
+        #expect(Spy.hidden == ["vault"], "right press on the open button left the popup open")
+
+        Spy.ran = []
+        try Self.openPopup(tab)
+        runtime.extensionPopupDismissal.pressed(window: other, hit: buttonThere, isLeftPress: true)
+        #expect(Spy.hidden == ["vault", "vault"], "clicking same extension in another window left the popup open")
+
+        Spy.ran = []
+        try Self.openPopup(tab)
+        let pressesBeforeResign = runtime.extensionPopupDismissal.closedByPress
+        runtime.windowGuard.onAppResignedActive?()
+        #expect(Spy.hidden == ["vault", "vault", "vault"], "app deactivation left the popup open")
+        #expect(runtime.extensionPopupDismissal.closedByPress == pressesBeforeResign, "app deactivation must not inflate closedByPress")
+        #expect(!runtime.extensionPopupDismissal.isMonitoring)
+    }
+
+    /// CMUX-1474: undocked DevTools panel must not fade out on close (`orderOutWithChildren` and `close`).
+    @Test func devToolsWindowDisablesCloseAnimationAndOrdersOutChildWindows() {
+        let window = CEFDevToolsWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        #expect(window.animationBehavior == .none)
+        let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        child.isReleasedWhenClosed = false
+        child.animationBehavior = .documentWindow
+        window.addChildWindow(child, ordered: .above)
+        window.orderOutWithChildren()
+        #expect(window.animationBehavior == .none)
+        #expect(child.animationBehavior == .none)
+        #expect(!child.isVisible)
+        window.close()
+        child.close()
     }
 }

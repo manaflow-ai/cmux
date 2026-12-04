@@ -205,10 +205,8 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in
-            self?.keyReturn.windowBecameKey(window)
-            self?.windowBecameKey(window)
-        }
+        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window); self?.windowBecameKey(window) }
+        guard_.onAppResignedActive = { [weak self] in self?.extensionPopupDismissal.dismissAll() }
         guard_.onOcclusionChanged = { [weak self] window in
             ChromiumPageWindowVisibility.parentOcclusionChanged(window)
             self?.windowOcclusionChanged(window)

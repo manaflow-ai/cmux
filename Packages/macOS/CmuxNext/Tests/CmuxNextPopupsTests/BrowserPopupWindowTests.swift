@@ -412,6 +412,30 @@ import Testing
         other.closeAll()
     }
 
+    /// CMUX-1257: extension popout child page windows are ordered out with no fade before `super.close()` so they never
+    /// linger floating while Chromium processes the async browser close.
+    @Test func closeOrdersOutAttachedChildWindowsWithNoFade() {
+        let (popups, _, window, _) = open("https://example.com")
+        let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: .borderless, backing: .buffered, defer: true)
+        child.isReleasedWhenClosed = false
+        child.animationBehavior = .documentWindow
+        window.addChildWindow(child, ordered: .above)
+        window.close()
+        #expect(child.animationBehavior == .none)
+        #expect(!child.isVisible)
+        child.close()
+        popups.closeAll()
+    }
+
+    /// CMUX-1255: becoming key focuses the popup's page unless the omnibar holds focus or `focusAddressBar()` drove it.
+    @Test func becomeKeyFocusesPageWhenAddressBarIsNotFocused() {
+        let (popups, tab, window, _) = open("https://example.com")
+        defer { popups.closeAll() }
+        tab.commands.removeAll()
+        window.becomeKey()
+        #expect(tab.commands.last == .focus(true), "becoming key must forward keyboard focus to the popup page")
+    }
+
     @Test func aPopupsOwnPopupIsAnotherPopupWindowOfTheSameOpenerTab() throws {
         let (popups, tab, window, _) = open("https://example.com")
         defer { popups.closeAll() }

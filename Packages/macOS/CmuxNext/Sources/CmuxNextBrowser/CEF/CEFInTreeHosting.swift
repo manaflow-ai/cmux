@@ -369,7 +369,8 @@ final class CEFInTreeHosting {
     /// never takes the keyboard from the shown one.
     func resignKeyboard(browser: Int32) {
         guard let container, let window = container.window, let responder = window.firstResponder as? NSView,
-              let view = calls?.contentView(browser), view.isDescendant(of: container),
+              let view = calls?.contentView(browser) ?? (browser == self.browser ? page : nil),
+              view.isDescendant(of: container),
               responder === view || responder.isDescendant(of: view) else { return }
         _ = FocusRoute(.system, "cmux took an in-tree page's focus").moveKeyboard(in: window, to: nil)
     }
@@ -378,8 +379,9 @@ final class CEFInTreeHosting {
     /// keyboard.
     func viewHasTheKeyboard(_ browser: Int32) -> Bool {
         guard page != nil, let container, let window = container.window,
+              let responder = window.firstResponder as? NSView,
               let view = calls?.contentView(browser), view.isDescendant(of: container) else { return false }
-        return window.firstResponder === view
+        return responder.isDescendant(of: view)
     }
 
     /// Gives `browser`'s page the keyboard on cmux's behalf (`CEFTab.grantFocus`): Chromium's focus call and the move of

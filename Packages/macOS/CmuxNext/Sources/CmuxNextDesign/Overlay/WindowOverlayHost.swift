@@ -362,7 +362,7 @@ public final class WindowOverlayHost {
     /// AppKit's own child windows are not pages (`isAppKitChrome`).
     public nonisolated static func isPageWindow(_ child: NSWindow) -> Bool {
         if child is ContentChildPanel { return true }
-        return !(child is NSPanel) && !isAppKitChrome(child)
+        return !(child is NSPanel) && !isAppKitChrome(child) && !child.isChromiumBubbleWindow
     }
 
     /// A child window AppKit adds by itself: the full screen titlebar
