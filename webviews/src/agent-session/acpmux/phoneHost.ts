@@ -62,6 +62,8 @@ function setTextScale(value: number): void {
   // Dynamic Type size, as a factor of its default.
   if (!Number.isFinite(value) || value <= 0) return;
   document.documentElement.style.setProperty("--cmux-chat-text-scale", String(Math.round(value * 1000) / 1000));
+  // chatDisplay.ts read the scale when it loaded (before this ran) and reads it again on the host's scale event.
+  window.dispatchEvent(new Event("cmux-ui-scale-change"));
 }
 
 function native(): PhonePost | undefined {

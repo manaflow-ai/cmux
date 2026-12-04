@@ -20,6 +20,12 @@
   pointer-events: none;
 }
 
+/* The thread map down the transcript's left edge is a pointer's (hover cards, a narrow rail to aim at): on a
+   phone the app's scroll indicator and jump button stand for it. */
+:root[data-cmux-host="phone"] .acpmux-minimap {
+  display: none !important;
+}
+
 /* The app's jump button stands for the page's disc (which it still clicks: phoneHost.ts). */
 :root[data-cmux-host="phone"] .acpmux-jump-latest:not(.acpmux-jump-up) {
   visibility: hidden !important;
