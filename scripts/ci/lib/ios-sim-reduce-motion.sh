@@ -4,11 +4,11 @@
 
 # sim_reduce_motion UDID [SET]: Reduce Motion on in a booted simulator (its own com.apple.Accessibility
 # domain, never the host's), then read back inside it; prints the value read, fails unless it is 1.
-# A just-made iPhone can lose the write: step d948731902b3 (aws-m4pro-7, a stock iPhone 17 Pro made on a
-# SIMWARM_MISS) read back 0 right after it, and failed before any test ran. So the write and its read-back
-# repeat until the read gives 1, at most sim_reduce_motion_attempts times, sim_reduce_motion_pause seconds
-# apart; a first read of 1 returns at once, as before. A late 1 and a failure (with the attempts and the last
-# value) are reported on stderr.
+# A just-made iPhone can lose the write: a stock iPhone 17 Pro made fresh for a step's UI tests read back 0
+# right after it, and the step failed before any test ran. So the write and its read-back repeat until the
+# read gives 1, at most sim_reduce_motion_attempts times, sim_reduce_motion_pause seconds apart; a first read
+# of 1 returns at once, as before. A late 1 and a failure (with the attempts and the last value) are reported
+# on stderr.
 sim_reduce_motion_attempts=10
 sim_reduce_motion_pause=2
 sim_reduce_motion() {

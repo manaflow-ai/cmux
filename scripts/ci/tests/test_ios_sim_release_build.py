@@ -401,7 +401,7 @@ class ReduceMotionTests(unittest.TestCase):
         ])
 
     def test_a_late_1_passes_after_writing_again(self):
-        # d948731902b3: a just-made iPhone read back 0 right after the write. Each attempt writes again,
+        # A just-made iPhone once read back 0 right after the write. Each attempt writes again,
         # after a pause, and the read that gives 1 ends it.
         p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
                       "0\n0\n1")
