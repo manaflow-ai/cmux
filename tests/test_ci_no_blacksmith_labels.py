@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No workflow names a Blacksmith Linux label outside the named leftovers, and the Blacksmith macOS literals only shrink.
 
-Leo, 2026-11-29: "dont keep teh bullshit labels around anymore anywhere esp for jobs like we have our own borgified
+Leo, 2026-11-29: "dont keep teh nonsense labels around anymore anywhere esp for jobs like we have our own borgified
 stuff". A job sat 236 min on a Blacksmith label no runner served. feat-cmux-next retired its runs-on literals in
 cmux#68244 (tests/test_ci_runs_on_live_set.py there); this is main's lint, as cmuxterm-hq#41654's lint is that repo's.
 

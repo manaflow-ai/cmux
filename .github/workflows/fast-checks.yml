@@ -51,7 +51,7 @@ env:
 
 jobs:
   # A small picker starts on Blacksmith 2 vCPU, never GitHub-hosted (Leo,
-  # 2026-11-19: "why the fuck do you keep having the fucking GitHub hosted
+  # 2026-11-19: "why do you keep having the GitHub hosted
   # runners?"), or on the smallest measured Blacksmith size when the broker
   # re-dispatches a run whose admission waited 180 seconds with no runner: its
   # one re-run route, never 16 or 32 vCPU. It proves an online, idle fleet Linux runner from the routing

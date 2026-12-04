@@ -5,7 +5,7 @@ scripts/ci/validate-cla-policy.rb authorizes a change to the CLA policy or to
 the guard itself only with an approving review of the exact pull-request head
 from a trusted reviewer other than the author. Agent pull requests are opened
 from Leo's account, so with only two teammates trusted they could never clear
-it on their own. Leo, 2026-10-29: "STOP BLOCKING ON THIS BULLSHIT. IT
+it on their own. Leo, 2026-10-29: "Stop blocking on this nonsense. It
 SHOULDN'T HAPPEN." An independent review at the head now clears it: the
 cmux-bot App's approval (type Bot) or Leo's (on a pull request he did not open).
 """

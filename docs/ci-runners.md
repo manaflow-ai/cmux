@@ -1001,7 +1001,7 @@ admission or is draining, pressured, or unavailable.
 
 ## Runner pools
 
-Leo, 2026-10-28: "I hate pins. Like, just pin the set of the shit that isn't
+Leo, 2026-10-28: "I hate pins. Like, just pin the set of the stuff that isn't
 hilariously slow. Like most of what GitHub has is hilariously slow. We can't
 be using them."
 

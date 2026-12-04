@@ -125,7 +125,7 @@ HOSTED_LITERAL_RUNNER = re.compile(
 # and a fork running its own CI gets GitHub-hosted. Either provider can then
 # carry the merge-gating checks while the other is down.
 TRUSTED_JIT_LABEL = "cmux-gcp-secret-jit-x64"
-# No GitHub-hosted label (Leo, 2026-11-19: "F*** GitHub."); a fork running its own CI still gets ubuntu-24.04.
+# No GitHub-hosted label (Leo, 2026-11-19: "Forget GitHub."); a fork running its own CI still gets ubuntu-24.04.
 TRUSTED_RUNNER_LABELS = ("blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404",
                          "blacksmith-8vcpu-ubuntu-2404", TRUSTED_JIT_LABEL)
 TRUSTED_RUNNER_EXPRESSION = (
@@ -589,7 +589,7 @@ PERSISTENT_POOL_LITERAL = r"'cmux-linux'|(?<![\w'.-])cmux-linux(?![\w'.-])"
 # Every label the persistent Linux pool's runners register with: cmuxterm-hq
 # skills/infra/linux-runner-pool/pool.sh (POOL_LABELS, hq#15393) registers each pool VM with
 # cmux-linux, cmux-fleet-linux-x64 and blacksmith-{2,4,8,16,32}vcpu-ubuntu-2404 (Leo, 2026-11-20
-# 11:32Z: "4V CPU, 8, 16, 32, who gives a shit? Just send it somewhere."). A job naming any of them
+# 11:32Z: "4V CPU, 8, 16, 32, who cares? Just send it somewhere."). A job naming any of them
 # can land on a reused VM, so a Blacksmith label is no longer ephemeral by name. A fork pull
 # request takes a label outside this set (GitHub-hosted ubuntu-24.04), #47956 review.
 POOL_REGISTERED_LABELS = frozenset(

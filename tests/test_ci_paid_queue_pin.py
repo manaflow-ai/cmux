@@ -43,7 +43,7 @@ PAID_MACOS = re.compile(r"blacksmith-\d+vcpu-macos-[a-z0-9]+|\bvars\.MACOS_RUNNE
 # repository) and a fork pull request's `... head.repo.full_name != github.repository [&& !contains(...)]
 # && '<label>'`. Only these short-circuits are taken out; anything after them still counts.
 # The shared Mac pool a plain-Mac job names behind vars.CI_OVERFLOW_MAC (docs/design/ci-v2.md). Leo:
-# "unfuck the labels. idk why you guys named them such stupid things in the first place."
+# "fix the labels. idk why you guys named them such stupid things in the first place."
 CMUX_MAC = "'cmux-mac'"
 FORK_BRANCHES = (
     re.compile(r"github\.repository_owner != 'manaflow-ai' && '[^']+'"),

@@ -18,7 +18,7 @@ on:
   # Publish every push to a release-candidate branch as the RC channel. A push
   # to main starts no run at all: main publishes only on the 15-minute tick
   # below. Leo, 2026-11-25: "every commit to main starts its own nightly run,
-  # so 7 or more run at once. but why? prevent dumb shit like this" and
+  # so 7 or more run at once. but why? prevent silly things like this" and
   # "shouldnt we have like a 10 or 15 or 20 or 30 minute timer per?". Every
   # merge used to start a run whose `decide` spent the installation's API
   # quota, and 7+ ran or queued at once on 2026-11-25 until the cmux-tui

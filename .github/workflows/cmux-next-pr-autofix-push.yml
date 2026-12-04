@@ -10,7 +10,7 @@ run-name: "PR autofix push for run ${{ github.event.workflow_run.id }} (${{ gith
 # of them pushed again, p50 60 min from the red to that push (cmuxterm-hq
 # docs/ci/bottleneck-and-skip-candidates-2026-11-21.md, section 3).
 #
-# Leo: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS"
+# Leo: "Why is lint even stopping stuff instead of just being oops"
 #
 # This is the workflow_run broker the push job's comment asked for. A workflow_run workflow always runs the
 # default branch's copy, never the pull request's, so the App key only meets code from main and from the

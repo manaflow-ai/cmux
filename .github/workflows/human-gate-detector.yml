@@ -1,7 +1,7 @@
 name: human gate detector
 
-# Leo, 2026-11-29: "make sure we dont have bullshit in ci like there shouldnt be review or land gates esp for our
-# teammates. for ourselves, fine whatever. for everybody else, just keep shit normal."
+# Leo, 2026-11-29: "make sure we dont have nonsense in ci like there shouldnt be review or land gates esp for our
+# teammates. for ourselves, fine whatever. for everybody else, just keep stuff normal."
 #
 # Once a day, scripts/ci/human_gate_detector.py live (feat-cmux-next, beside scripts/ci/pr_author.py) reads the
 # rulesets on main and feat-cmux-next and the heads of the newest open pull requests opened by people. It fails when

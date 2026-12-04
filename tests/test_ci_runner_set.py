@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No job's runner comes only from labels written in its workflow (.github/runners.json pools).
 
-Leo, 2026-10-28: "I hate pins. Like, just pin the set of the shit that isn't hilariously slow."
+Leo, 2026-10-28: "I hate pins. Like, just pin the set of the stuff that isn't hilariously slow."
 The rule: no job names one runner size or label directly; every job resolves its runner from the
 declared set, so a stalled size is left for a live one. `.github/runners.json` declares that set
 (`pools`) and scripts/ci/runner_pools.py keeps the RUNNER_POOLS variable on each pool's live member.
