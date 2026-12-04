@@ -1,7 +1,0 @@
-{
-  "description": "iPhone 版 cmux 需配合 Mac 上的 cmux 使用。用同一个账户登录，你的 Mac 会自动出现。\n\n• 打开 Mac 的工作区，使用其中的终端和浏览器标签页。\n• 查看编程智能体的聊天，并在 iPhone 上回复它们。\n• 给 Chief 发消息，它是你 Mac 上负责调度其他智能体的智能体。\n• 智能体提出问题、需要权限或完成任务时，你会收到通知。\n\n可以要求用面容 ID 打开 cmux，也可以随时在设置中删除你的账户。\n\niPhone 版 cmux 需要 cmux 账户和 Mac 上的 cmux。\n\n使用条款：https://cmux.com/terms-of-service\n隐私政策：https://cmux.com/privacy-policy",
-  "keywords": "终端,编程,智能体,AI,人工智能,开发者,代码,工作区,远程,Mac",
-  "promotionalText": "把 Mac 上的终端、浏览器标签页和编程智能体带到 iPhone 上。",
-  "marketingUrl": "https://cmux.com",
-  "supportUrl": "https://cmux.com/support"
-}
