@@ -52,7 +52,10 @@ public struct BrowserPlacementDemoRoot: View {
         return VStack(alignment: .leading, spacing: 3) {
             Text("Open New Pages: \(fixture.preference.title)")
                 .font(.caption.weight(.semibold))
-            Text("\(fixture.address) → \(fixture.decision.target == .phone ? "On iPhone" : "Streamed from Mac") (\(fixture.decision.reason.rawValue))\(moved ? (onPhone ? ", then on iPhone" : ", then mirrored") : "")")
+            Text(fixture.kind == "localhost-restored"
+                 // Not placed again: the rule's pick for a new tab does not apply.
+                 ? "\(fixture.address) → restored tab, \(onPhone ? "On iPhone" : "still streamed from Mac")"
+                 : "\(fixture.address) → \(fixture.decision.target == .phone ? "On iPhone" : "Streamed from Mac") (\(fixture.decision.reason.rawValue))\(moved ? (onPhone ? ", then on iPhone" : ", then mirrored") : "")")
                 .font(.caption2.monospaced())
                 .lineLimit(2)
         }
