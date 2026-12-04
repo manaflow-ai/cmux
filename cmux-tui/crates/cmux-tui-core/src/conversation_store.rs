@@ -1069,8 +1069,7 @@ pub(crate) struct ConversationHost {
     pub(crate) typing: Mutex<TypingByConversation>,
     /// `home-inbox` `since`: each caller's revisioned Home row changes, by
     /// principal (memory only; a new daemon run starts new revisions).
-    pub(crate) home_changes:
-        Mutex<std::collections::HashMap<String, cmux_conversation::HomeChangeLog>>,
+    pub(crate) home_changes: Mutex<HashMap<String, cmux_conversation::HomeChangeLog>>,
     /// Remote-relay peers, pairing records and revocation limits.
     pub(crate) remote: crate::remote_relay_state::RemoteRelayState,
     /// Wakes the Send Later sender when the queue changes.

@@ -2,6 +2,7 @@
 //! (feed_places.rs).
 
 use super::super::*;
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 use crate::server::feed_places::MuxFeedPlacesExt;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use cmux_feed_core::client::{FeedItem, Poster, Row};
