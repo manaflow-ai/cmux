@@ -180,7 +180,9 @@ await requireBrowserLane("settings-glisse-switch-motion-browser.test.ts", async 
           while (performance.now() - start < 400) {
             // Busy: the settings write's main-thread work.
           }
-          // The first frame once the thread is free.
+          // The first frame begun once the thread is free: a frame already begun before the hold hands
+          // its callbacks that frame's (older) time, so wait one more (CI: 0.77 opacity, 3 running).
+          await new Promise(requestAnimationFrame);
           await new Promise(requestAnimationFrame);
           return {
             running: root.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length,
