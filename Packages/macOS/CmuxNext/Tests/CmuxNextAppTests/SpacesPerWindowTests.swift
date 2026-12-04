@@ -90,6 +90,7 @@ struct SpacesPerWindowTests {
         let restored = relaunch.services.windows
         restored.registry.isLaunching = true
         let launching = WindowState(record: try #require(saved.first { $0.id == fixture.a.state.id }), focusInput: relaunch.services.focusInput)
+        restored.states[launching.id] = launching
         restored.registry.provisional[launching.id] = ["a1", "a2"]
         #expect(relaunch.bar(launching) == [Self.home, Self.work.rawValue], "during the launch window A lists \(relaunch.bar(launching))")
         restored.registry.clearProvisional()
