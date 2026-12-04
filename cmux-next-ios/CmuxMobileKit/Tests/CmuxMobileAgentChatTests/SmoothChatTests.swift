@@ -12,8 +12,10 @@ import Testing
 @Suite struct SmoothChatTests {
     final class Silent: AgentSessionSource {
         let summary = AgentSessionSummary(id: "s", name: "S", harness: "codex", agentName: "Codex", cwd: "~", workspaceTitle: "w", macName: "m")
+        var earlierHistoryRequests = 0
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
+        func loadEarlierHistory() { earlierHistoryRequests += 1 }
     }
 
     static let at = Date(timeIntervalSince1970: 1_700_000_000)
@@ -353,22 +355,33 @@ import UIKit
 /// reconfigures only rows in both snapshots. Found by `chat_scroll_fill_ui`.
 @MainActor
 @Suite struct HeldOlderPageTests {
-    @Test func anOlderPageHeldForLayoutTakesSessionStartWithoutATrap() {
+    @Test func anOlderPageHeldForLayoutTakesSessionStartWithoutATrap() async {
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         store.nextFrame = nil
         store.apply(.earlierHistory(true))
         store.apply(.batch((30..<40).flatMap { SmoothChatTests.turn($0) }))
         let list = ChatTranscriptList(store: store, surface: AgentChatSurface())
-        list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        // In a window: off one, PagedList holds every update after the first (review r2 of #73143),
+        // and the apply this guards never ran.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.addSubview(list.collectionView)
+        list.collectionView.frame = host.view.bounds
         list.boundsMayHaveChanged()
         list.collectionView.layoutIfNeeded()
         #expect(list.layout.items.first?.id == "session-start")
+        let applied = list.collectionView.numberOfItems(inSection: 0)
         // The page's rows have no off-main layout yet: its turns are held, `session-start` with them.
         store.apply(.earlierPage((0..<30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
         list.reload()
-        list.collectionView.layoutIfNeeded()
+        for _ in 0 ..< 8 { await ListWorkCountersTests.frame(window) }
         #expect(store.turns.first?.id == "t0")
         #expect(!list.layout.items.isEmpty)
+        #expect(list.collectionView.numberOfItems(inSection: 0) == list.layout.items.count, "the page's apply ran")
+        #expect(list.collectionView.numberOfItems(inSection: 0) != applied, "the page's apply ran")
     }
 }
 
