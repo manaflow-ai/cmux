@@ -133,6 +133,14 @@ import Testing
         // Plain text stays as it is.
         #expect(TurnFailureCopy.plain("Already answered.") == "Already answered.")
     }
+
+    /// A refusal whose JSON body has nothing readable is not a turn that stopped: `plainIfSaid` gives
+    /// nil, and the refusal line falls through to its own copy.
+    @Test func aRefusalWithNothingReadableFallsThrough() {
+        #expect(TurnFailureCopy.plainIfSaid(#"{"error":{"code":"x.y"}}"#) == nil)
+        #expect(TurnFailureCopy.plainIfSaid(#"{"error":{"message":"model gpt-x is not available"}}"#) != nil)
+        #expect(TurnFailureCopy.plainIfSaid("Already answered.") == "Already answered.")
+    }
 }
 
 

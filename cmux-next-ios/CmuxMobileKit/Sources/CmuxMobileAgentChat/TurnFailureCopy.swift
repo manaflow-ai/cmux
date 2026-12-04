@@ -79,8 +79,15 @@ public struct TurnFailureCopy: Hashable, Sendable {
     /// `message` for a toast or a refusal line: a JSON error body becomes its sentence;
     /// plain text stays as it is.
     public static func plain(_ message: String, harness: String? = nil, harnessName: String? = nil) -> String {
+        plainIfSaid(message, harness: harness, harnessName: harnessName) ?? TurnFailureCopy(message: message, harness: harness, harnessName: harnessName).sentence
+    }
+
+    /// `plain`, or nil when a JSON body says nothing a person can read: a refusal is not a turn that
+    /// stopped, so its caller falls through to its own line ("Your Mac couldn't do that.").
+    public static func plainIfSaid(_ message: String, harness: String? = nil, harnessName: String? = nil) -> String? {
         guard message.contains("{"), message.contains("}") else { return message }
-        return TurnFailureCopy(message: message, harness: harness, harnessName: harnessName).sentence
+        let copy = TurnFailureCopy(message: message, harness: harness, harnessName: harnessName)
+        return copy.isGeneric ? nil : copy.sentence
     }
 
     // MARK: - Classification (the Mac's order: trust, capacity and network first)

@@ -551,7 +551,7 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         }
         if message.hasPrefix("no pending permission") { return "Already answered on your Mac." }
         // An agent's raw JSON error (a model the account lacks) reads as a sentence.
-        if message.contains("{"), message.contains("}") { return TurnFailureCopy.plain(message) }
+        if message.contains("{"), message.contains("}"), let said = TurnFailureCopy.plainIfSaid(message) { return said }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         if retryAfterMs != nil { return "Your Mac is busy. Try again in a moment." }
         return "Your Mac couldn't do that. Try again."
