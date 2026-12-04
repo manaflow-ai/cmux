@@ -304,7 +304,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.hostMacID = workspace.macID
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
-            (session as? DaemonTerminalSession)?.reconnect()
+            // The person's Retry: an attach still waiting on a silent link is dropped for a new one.
+            (session as? DaemonTerminalSession)?.retryNow()
             self?.liveDataChanged()
         }
         model.uploader = live == nil ? nil : uploaderProvider?(tab, workspace.macID)
