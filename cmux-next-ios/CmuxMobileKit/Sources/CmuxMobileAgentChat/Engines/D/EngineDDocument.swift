@@ -465,6 +465,9 @@ final class EngineDDocument {
     /// The card's view while it is drawn (nil: a text row, or a card off screen).
     func cardView(for id: String) -> EngineDRowView? { attachments[id]?.rowView }
 
+    /// Whether the row is a card (an attachment) rather than document text.
+    func isCard(_ id: String) -> Bool { inline[id] == false }
+
     /// The card's view: its own while it is near what shows, else a spare one of its kind drawn
     /// again for it, else a new one.
     func view(for attachment: EngineDAttachment) -> EngineDRowView {
