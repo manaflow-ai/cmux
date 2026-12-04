@@ -84,6 +84,7 @@ WORD = re.compile(r"[\w@$!]+")
 ALNUM = re.compile(r"[^\W_]+")
 CAMEL = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 MAX_LINE = 4000
+MAX_OVERLAP = 64  # longer than any word or phrase, so a piece boundary never splits one unread
 
 
 def _leet_candidate(piece: str) -> bool:
@@ -167,9 +168,18 @@ class Lexicon:
                    for pattern, words, _ in self.phrases)
 
     def find(self, line: str) -> list[tuple[str, str]]:
-        """Return (matched text, severity) for each profane word in the line."""
-        if len(line) > MAX_LINE:
-            line = line[:MAX_LINE]
+        """Return (matched text, severity) for each profane word in the line. A long line (minified code, a JSON
+        document on one line) is read in overlapping pieces, so a word past its first MAX_LINE characters counts."""
+        if len(line) <= MAX_LINE:
+            return self._find(line)
+        hits: list[tuple[str, str]] = []
+        for start in range(0, len(line), MAX_LINE - MAX_OVERLAP):
+            for hit in self._find(line[start:start + MAX_LINE]):
+                if hit not in hits:
+                    hits.append(hit)
+        return hits
+
+    def _find(self, line: str) -> list[tuple[str, str]]:
         masked = list(MASKED_ANY.finditer(line)) if maybe_masked(line.lower()) else []
         hits = [(m.group(0), "strong") for m in masked]
         clean = BLOB.sub(lambda m: " " if sum(c.isdigit() for c in m.group(0)) >= 3 or len(m.group(0)) >= 64
@@ -240,8 +250,8 @@ def mask(word: str) -> str:
     return word[0] + "*" * max(len(word) - 1, 1) if word else word
 
 
-def git(repo: Path, *args: str) -> bytes:
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+def git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, input=stdin)
     if result.returncode != 0:
         sys.stderr.write(result.stderr.decode(errors="replace"))
         raise SystemExit(2)
@@ -309,20 +319,37 @@ def scan_tree(repo: Path, words: Path, allowlist: Path, jobs: int) -> list[dict]
         return [hit for result in pool.map(_scan_files, chunks) for hit in result]
 
 
+# Fixed prefixes and unquoted paths whatever the person's config says (diff.noprefix, diff.mnemonicPrefix,
+# core.quotePath): the parser below reads `+++ b/PATH`.
+DIFF = ("-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", "--no-textconv",
+        "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--diff-filter=AMT")
+
+
+def _diff_path(header: str) -> str | None:
+    """PATH from a `+++ b/PATH` header line (git quotes a name with a quote, tab or newline in it)."""
+    name = header[4:].rstrip("\t")
+    if name.startswith('"') and name.endswith('"'):
+        name = codecs.escape_decode(name[1:-1].encode("utf-8", "surrogateescape"))[0].decode("utf-8", "replace")
+    return name[2:] if name.startswith("b/") else None
+
+
 def added_lines(repo: Path, *spec: str) -> list[tuple[str, int, str]]:
     """(path, line number, text) of each line `git diff SPEC` adds; renames count as a delete and an add."""
-    out = git(repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--no-textconv", "-U0",
-              "--diff-filter=AM", *spec)
+    out = git(repo, *DIFF, *spec)
     lines: list[tuple[str, int, str]] = []
     path = None
     lineno = 0
+    header = False  # between `diff --git` and the first hunk: `+++ ` there names the file, not an added line
     for raw in out.decode(errors="replace").splitlines():
-        if raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else None
+        if raw.startswith("diff --git "):
+            header, path = True, None
+        elif header and raw.startswith("+++ "):
+            path = _diff_path(raw)
         elif raw.startswith("@@"):
+            header = False
             m = re.search(r"\+(\d+)", raw)
             lineno = int(m.group(1)) if m else 0
-        elif raw.startswith("+") and path:
+        elif not header and raw.startswith("+") and path:
             lines.append((path, lineno, raw[1:]))
             lineno += 1
     return lines
@@ -340,8 +367,12 @@ def scan_diff(repo: Path, lex: Lexicon, allow: Allowlist, base: str, head: str) 
     return judge_lines(added_lines(repo, f"{base}...{head}"), lex, allow)
 
 
-def scan_commits(repo: Path, lex: Lexicon, allow: Allowlist, *revs: str) -> list[dict]:
-    out = git(repo, "log", "--format=%H%x00%B%x01", *revs).decode(errors="replace")
+def scan_commits(repo: Path, lex: Lexicon, allow: Allowlist, *revs: str, stdin: list[str] | None = None) -> list[dict]:
+    if stdin is not None:  # many commits: on stdin, never one argv past the system's limit
+        out = git(repo, "log", "--format=%H%x00%B%x01", "--no-walk", "--stdin", *revs,
+                  stdin="".join(f"{sha}\n" for sha in stdin).encode()).decode(errors="replace")
+    else:
+        out = git(repo, "log", "--format=%H%x00%B%x01", *revs).decode(errors="replace")
     hits: list[dict] = []
     for record in out.split("\x01"):
         sha, _, body = record.strip("\n").partition("\x00")
@@ -354,11 +385,18 @@ def scan_commits(repo: Path, lex: Lexicon, allow: Allowlist, *revs: str) -> list
     return hits
 
 
+def _changed_paths(repo: Path, base: str, head: str) -> set[str]:
+    out = git(repo, "-c", "core.quotePath=false", "diff", "--no-renames", "--diff-filter=AMT", "--name-only", "-z",
+              base, head)
+    return {path for path in out.decode("utf-8", "surrogateescape").split("\0") if path}
+
+
 def scan_push(repo: Path, lex: Lexicon, refs: str, allowlist: Path, explicit_allowlist: bool) -> list[dict]:
     """What each pushed ref adds. The push's own commits are those no remote-tracking ref (and not the ref's old
     remote head) reaches; their boundary commits are where it starts. A line is the push's own when it is added
     against every boundary, so lines a merge brought in from upstream are not judged, and a later commit of the
-    push may reword an earlier one (only the net change lands)."""
+    push may reword an earlier one (only the net change lands). Only paths every boundary sees changed are
+    diffed in full, so a branch that merged its base many times costs one name list per merge."""
     hits: list[dict] = []
     for raw in refs.splitlines():
         fields = raw.split()
@@ -372,16 +410,29 @@ def scan_push(repo: Path, lex: Lexicon, refs: str, allowlist: Path, explicit_all
             stop.append(remote_sha)
         listed = git(repo, "rev-list", "--boundary", local, "--not", *stop).decode().split()
         own = [line for line in listed if not line.startswith("-")]
+        bases = [line[1:] for line in listed if line.startswith("-")]
         if not own:
             continue
-        bases = [line[1:] for line in listed if line.startswith("-")] or [EMPTY_TREE]
+        if not bases:
+            # No remote-tracking ref or old remote head bounds the push (a mirror clone, a first push of a new
+            # history): every commit would count as the push's own. CI judges what reaches a pull request.
+            print(f"check-profanity: {fields[2]}: no remote-tracking ref bounds this push; not judged here",
+                  file=sys.stderr)
+            continue
         allow = Allowlist.load(allowlist) if explicit_allowlist else Allowlist.at(repo, local, allowlist)
-        added = added_lines(repo, bases[0], local)
-        for base in bases[1:]:
-            keep = {(path, text) for path, _, text in added_lines(repo, base, local)}
-            added = [line for line in added if (line[0], line[2]) in keep]
+        paths = set.intersection(*(_changed_paths(repo, base, local) for base in bases))
+        paths = sorted(path for path in paths if not allow.skips_path(path))
+        added: list[tuple[str, int, str]] = []
+        for start in range(0, len(paths), 200):
+            chunk = paths[start:start + 200]
+            found = added_lines(repo, bases[0], local, "--", *(f":(literal){path}" for path in chunk))
+            for base in bases[1:]:
+                keep = {(path, text) for path, _, text in
+                        added_lines(repo, base, local, "--", *(f":(literal){path}" for path in chunk))}
+                found = [line for line in found if (line[0], line[2]) in keep]
+            added += found
         hits.extend(judge_lines(added, lex, allow))
-        hits.extend(scan_commits(repo, lex, allow, "--no-walk", *own))
+        hits.extend(scan_commits(repo, lex, allow, stdin=own))
     return hits
 
 
@@ -395,6 +446,14 @@ def summarize(hits: list[dict]) -> dict[str, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except (ValueError, OSError) as error:  # a malformed allowlist or word list, an unreadable file
+        print(f"check-profanity: {error}", file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     # --diff, --commits and --title combine (one CI step judges a pull request's lines, commits and title);
     # with none of them, nor --text or --pre-push, the whole tree is scanned.
