@@ -2,6 +2,7 @@
 import CmuxAgentQuestion
 import CmuxMobileAgentChat
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -81,7 +82,8 @@ struct ChiefQuestionBar: View {
     @ViewBuilder private var content: some View {
         if case .failure(_, let failure)? = shown {
             failureBar(failure)
-        } else if case .macAway(let reason)? = shown {
+        } else if case .macAway(let reason)? = shown, CloudGate.enabled {
+            // Ask Cloud Chief: no Cloud on the iPhone for now (CloudGate).
             macAwayBar(reason: reason)
         }
     }
