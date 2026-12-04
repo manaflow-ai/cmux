@@ -70,7 +70,9 @@ draw them yet; `--kind menu` is refused until `cmux.context_menu/1` lands.
 - **No focus, placement or navigation of your own.** A view cannot take focus or place itself;
   actions run from a click (`cmux.actions.run`, scope `actions:run`, which the person turns on).
 - **No network or file access you did not declare.** `cmux.net.fetch` needs `net:<host>` in
-  `scopes`; read scopes are granted at install, the rest the person turns on.
+  `scopes`; the install card lists the scopes it grants, and the person's Install grants them
+  (a restricted or elevated scope is never on the card). Change `scopes` and the person sees a
+  new card: an install from the old one is refused.
 - **Do not skip the proof.** A recipe or a change is done when `cmux ext dev --once --json`
   exits 0 and the `scene` shows what you meant.
 

@@ -758,3 +758,23 @@ fn a_failed_or_unserved_projection_is_a_fallback_and_off_or_small_is_not() {
     assert!(!failed.why.contains("second line"), "only the first line: {}", failed.why);
     assert_eq!(failed.json()["code"], json!("projection.failed"));
 }
+
+/// The whole folder will not come after the head mounted: the Mac's `projection.head_only` names
+/// the projection and a reason the agent can read, on one line and cut short.
+#[test]
+fn a_head_only_dial_names_the_projection_and_a_short_reason() {
+    let line = head::head_only_line("chat-1", "the listing failed");
+    assert_eq!(line["cmd"], cmux_tui_core::projection::HEAD_ONLY);
+    assert_eq!(line["name"], "chat-1");
+    assert_eq!(line["reason"], "the listing failed");
+    assert!(cmux_tui_core::projection::frame_command(&line.to_string()).is_some());
+
+    let error = anyhow::anyhow!("the machine refused the full listing:\n  {}", "x".repeat(1000))
+        .context("listing");
+    let reason = head::head_only_reason(&error);
+    assert!(reason.starts_with("listing: the machine refused the full listing: xxx"), "{reason}");
+    assert!(!reason.contains('\n'));
+    assert_eq!(reason.chars().count(), 303, "{reason}");
+    assert!(reason.ends_with("..."));
+    assert_eq!(head::head_only_reason(&anyhow::anyhow!("short")), "short");
+}

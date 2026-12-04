@@ -661,6 +661,9 @@ pub(crate) struct TerminalMetadata {
     program_status: crate::program_status::SharedProgramStatus,
     /// The running shell command (`terminal-activity-v1`).
     pub(crate) activity: crate::terminal_activity::ShellActivity,
+    /// OSC 7577 report bodies (after `7577;`) since the last take, raw: only
+    /// the daemon, which holds the pane's token, can check them.
+    program_resume: crate::program_resume::PendingReports,
 }
 
 impl TerminalMetadata {
@@ -702,6 +705,7 @@ impl TerminalMetadata {
             notifications: &mut self.notifications,
             shell_marks: &mut self.shell_marks,
             activity: &mut self.activity,
+            program_resume: &mut self.program_resume,
         };
         (&mut self.osc, sink)
     }
@@ -714,6 +718,7 @@ struct OscBodySink<'m> {
     notifications: &'m mut Vec<TerminalNotification>,
     shell_marks: &'m mut Vec<crate::shell_history::ShellMark>,
     activity: &'m mut crate::terminal_activity::ShellActivity,
+    program_resume: &'m mut crate::program_resume::PendingReports,
 }
 
 impl OscBodySink<'_> {
@@ -744,8 +749,23 @@ impl OscBodySink<'_> {
                 TerminalNotification::new(&rest[..title_end], &rest[title_end + 1..])
             }
             b"99" => observe_kitty_notification(kitty, data),
+            b"7577" => {
+                self.program_resume.push(data);
+                None
+            }
             b"133" => {
                 if let Some(mark) = crate::shell_history::ShellMark::parse(data) {
+                    match mark {
+                        crate::shell_history::ShellMark::PromptStart => {
+                            self.program_resume.prompt_after_command |=
+                                self.program_resume.command_started;
+                            self.program_resume.prompt_started = true;
+                        }
+                        crate::shell_history::ShellMark::CommandStart => {
+                            self.program_resume.command_started = true;
+                        }
+                        _ => {}
+                    }
                     let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
                     if activity.observe(mark, now_ms) {
                         progress.clear();
@@ -792,6 +812,17 @@ impl TerminalMetadata {
     /// The OSC 7501 records this metadata publishes.
     pub(crate) fn program_status(&self) -> crate::program_status::SharedProgramStatus {
         self.program_status.clone()
+    }
+
+    /// OSC 7577 bodies and whether a prompt started, since the last call.
+    pub(crate) fn take_program_resume(&mut self) -> crate::program_resume::PendingReports {
+        std::mem::take(&mut self.program_resume)
+    }
+
+    /// The program word of a command that just started, for the next
+    /// [`Self::take_program_resume`] (mux/agent_resume_offer.rs).
+    pub(crate) fn note_started_program(&mut self, program: String) {
+        self.program_resume.started_program = Some(program);
     }
 
     /// OSC 133 marks parsed since the last call, oldest first.

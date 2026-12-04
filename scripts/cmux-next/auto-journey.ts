@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { phoneSends, s4Detail, type S4Result } from "./auto-journey-s4.ts";
 import { Api, CHAT_START_SIZE, STACK, directExec, http, listAllMachines, passwordSignIn, resolveBackend, scrub, sleep, staleJourneyInstalls, staleJourneyMachines, waitRunning } from "./cloud-journey.ts";
+import { guestScript, writeGuestHarnessProfile } from "./guest-harness-profile";
 
 type Step = { step: string; status: "pass" | "fail" | "skip"; ms: number; detail: string };
 type View = { id: string; holder: string; epoch: number; version: number; lastSeq: number; snapshot: number; standby: string[]; auto: boolean; move?: unknown; leaseExpiresAt?: number };
@@ -72,6 +73,12 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const short = (v: unknown) => JSON.stringify(v ?? null).slice(0, 300);
 /** The guest's shell prelude (cloud-journey.ts GUEST): HOME, and `$c` the guest's cmux-tui. */
 const GUEST = 'export HOME="${HOME:-/home/cmux}"; cd "$HOME" 2>/dev/null || cd /; c=cmux-tui; [ -x "$HOME/.cmux/bin/cmux-tui" ] && c="$HOME/.cmux/bin/cmux-tui"; c="$(command -v "$c" || echo "$c")"; ';
+
+/** A failed turn's records in full (the error, stop reason or failed status), not the last 400 characters of all of them. */
+const turnFailure = (records: Array<{ seq: number; record: unknown }>): string => {
+  const said = records.map((e) => `seq ${e.seq} ${JSON.stringify(e.record)}`).filter((t) => /error|fail|stopReason|stop_reason|turn_result|refus/i.test(t));
+  return (said.length ? said.slice(-6).map((t) => t.slice(0, 600)).join(" | ") : `no error record in ${records.length} event(s)`).slice(-3000);
+};
 
 /** The stand-in agent: answers where it ran and leaves a line in the chat's folder. */
 const agentScript = (side: "mac" | "vm") => `#!/bin/sh
@@ -400,10 +407,17 @@ async function main(): Promise<number> {
       const r = await exec(`${GUEST}{ sudo -n journalctl -u acpmux.service --since '15 min ago' --no-pager -o cat 2>/dev/null; tail -n 2000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null; } | grep -iE 'auto.session|import|mirror|folder' | tail -n 8 | cut -c1-300`, 60_000).catch((e: unknown) => ({ stdout: `unread: ${String(e)}`, stderr: "" }));
       return r.stdout.trim().split("\n").join(" / ").slice(-1500) || "no import lines";
     };
+    /** The guest daemon's last words about running a turn (harness, cli-agent, a failed turn), for a failure's message:
+     * on 11-29 (run 46277684701) the turn ended `status: failed` and the message kept only the record's tail, not why. */
+    const turnLines = async (): Promise<string> => {
+      const r = await exec(`${GUEST}{ journalctl -u acpmux.service --since '15 min ago' --no-pager -o cat 2>/dev/null; tail -n 4000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null; } | grep -iE 'harness|${HARNESS}|cli.agent|turn|prompt|spawn|error|fail' | tail -n 12 | cut -c1-300`, 60_000).catch((e: unknown) => ({ stdout: `unread: ${String(e)}`, stderr: "" }));
+      return r.stdout.trim().split("\n").join(" / ").slice(-2500) || "no turn lines";
+    };
     await J.step("stand-in harness on the machine", async () => {
-      const script = "$HOME/.cmux/auto-journey-agent.sh";
-      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.config/cmux/harnesses"; cat > "${script}" <<'AJ_AGENT'\n${agentScript("vm")}AJ_AGENT\nchmod 755 "${script}"; ` +
-        `printf '%s\\n' 'schema = 1' 'id = "${HARNESS}"' 'protocol = "acp"' "command = \\"$c\\"" "args = [\\"acp\\", \\"cli-agent\\", \\"--\\", \\"${script.replace("$HOME", "'\"$HOME\"'")}\\"]" > "$HOME/.config/cmux/harnesses/${HARNESS}.toml"; ` +
+      const scriptRel = ".cmux/auto-journey-agent.sh";
+      const script = guestScript(scriptRel);
+      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.cmux"; cat > "${script}" <<'AJ_AGENT'\n${agentScript("vm")}AJ_AGENT\nchmod 755 "${script}"; ` +
+        writeGuestHarnessProfile(HARNESS, scriptRel) +
         `"$c" acp daemon reload >/dev/null 2>&1 || true; "$c" --version 2>/dev/null | head -1; echo "@@ok"`;
       const r = await exec(cmd, 120_000);
       if (!/@@ok/.test(r.stdout)) throw new Error(`exit ${r.code}: ${(r.stdout + r.stderr).slice(-400)}`);
@@ -564,7 +578,7 @@ async function main(): Promise<number> {
           if (v.holder !== `vm:${machine}`) throw new Error(`holder moved during the turn: ${v.holder}`);
           return { value: null, detail: `delivery ${posted.body.state}; answered side=vm through seq ${all.at(-1)?.seq}` };
         }
-        if (Date.now() > deadline) throw new Error(`no side=vm answer in the store's events after seq ${inCloud.lastSeq}: ${text.slice(-400)}`);
+        if (Date.now() > deadline) throw new Error(`no side=vm answer in the store's events after seq ${inCloud.lastSeq}: ${turnFailure(all.filter((e) => e.seq > inCloud.lastSeq))}; the machine's turn: ${await turnLines()}`);
         await sleep(3000);
       }
     });

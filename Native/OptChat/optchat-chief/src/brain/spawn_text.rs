@@ -66,7 +66,7 @@ impl Brain {
             super::outcome_ledger::HOST_SPAWN_KEY,
             spawned.join(",")
         );
-        if self.host_post(key_of, lines, None) {
+        if self.host_post(key_of, lines, &[]) {
             (self.log)(&format!(
                 "turn {key} started {} and posted no text; host-posting the start",
                 spawned.join(", ")

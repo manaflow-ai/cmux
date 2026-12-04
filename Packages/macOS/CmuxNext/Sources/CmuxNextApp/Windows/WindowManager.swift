@@ -51,7 +51,7 @@ final class WindowManager {
     private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
     var claims = WorkspaceClaims()
-    /// Spaces off (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
+    /// Switcher hidden (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
     /// window still shows what it showed at the move (`since`) or that workspace: a pick made since wins.
     var pinSelections: [String: (window: String, since: String?)] = [:]
     /// Windows to open behind (automation, Option).
@@ -294,7 +294,7 @@ final class WindowManager {
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
         // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
-        if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
+        if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil, homeListed: services.home.homeWorkspace != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
         // Restored windows but the front one come back at their saved place, in any content arrival order.
         restacking = Set(registry.value.openRecency.dropFirst())
         // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`).

@@ -35,21 +35,16 @@ fn a_named_auto_start_is_sent_again_without_its_mode() {
     assert!(!named_auto_mode(&json!({"_meta": {"acpmux": {"mode": "bypassPermissions"}}})));
 }
 
-/// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness". A Claude
-/// chat on the caller's own Cloud VM with no pick, under the person's full-access level, moves to
-/// Claude Code's Auto once it started (it keeps Bypass permissions where Claude Code refuses Auto).
-/// A pick, another level and another family keep what the start gave them.
+/// 2026-12-02: "for the cloud chats, give all permissions please". A Claude chat on the
+/// person's own Cloud VM stays in Bypass permissions; nothing moves it to Auto.
 #[test]
-fn an_owner_cloud_claude_start_defaults_to_auto() {
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude"), Some("auto"));
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude-sr2"), Some("auto"));
-    assert_eq!(cloud_default_mode(Some("bypassPermissions"), Some("fullAccess"), "claude"), None);
+fn an_owner_cloud_claude_start_stays_in_bypass_permissions() {
+    for family in ["claude", "claude-sr2", "codex"] {
+        for level in [Some("fullAccess"), Some("standard"), Some("ask"), None] {
+            assert_eq!(cloud_default_mode(None, level, family), None);
+        }
+    }
     assert_eq!(cloud_default_mode(Some("default"), Some("fullAccess"), "claude"), None);
-    assert_eq!(cloud_default_mode(None, Some("standard"), "claude"), None);
-    assert_eq!(cloud_default_mode(None, Some("ask"), "claude"), None);
-    assert_eq!(cloud_default_mode(None, None, "claude"), None);
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "codex"), None);
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claudette"), None);
 }
 
 /// A call on a Cloud VM (a start, a chat move in, folder trust) runs only
@@ -537,9 +532,8 @@ fn session_new_unshaped_names_the_failed_pool_rule() {
 /// or unshaped start, a malformed reason, or an older acpmux that does not say.
 #[test]
 fn session_new_cold_names_the_claim_miss() {
-    let of = |acpmux: Value| {
-        super::session_new_cold(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
-    };
+    let of =
+        |acpmux: Value| session_new_cold(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}));
     let cold = |why: Value| of(json!({"startPool": "cold", "startPoolWhy": why}));
     assert_eq!(cold(json!("no_entry")).as_deref(), Some("no_entry"));
     let key = cold(json!("key_changed,machine,tool_servers"));
@@ -563,6 +557,9 @@ fn a_cloud_start_asks_for_the_interactive_class() {
     assert_eq!(person_priority_tags(false, false), None);
 }
 
+/// Each request a fake acpmux saw: its method and its createKey.
+type SeenCalls = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// A fake acpmux on a unix socket: `initialize` lists `features`; the first `closes` calls of a
 /// method in `close_on` end their connection with no reply (a restart under them); every other
 /// call answers `{"sessionId": "s1"}` (or `{}`). Each request's method and createKey is noted.
@@ -570,7 +567,7 @@ fn restarting_acpmux(
     features: Value,
     close_on: &'static str,
     closes: usize,
-) -> (PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
+) -> (PathBuf, SeenCalls) {
     acpmux_restarting(features, close_on, closes, false)
 }
 
@@ -581,7 +578,7 @@ fn acpmux_restarting(
     close_on: &'static str,
     closes: usize,
     typed: bool,
-) -> (PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
+) -> (PathBuf, SeenCalls) {
     use std::io::{BufRead, BufReader, Write};
     let dir = std::env::temp_dir().join(format!(
         "ras-{}-{}",
@@ -591,7 +588,7 @@ fn acpmux_restarting(
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("acpmux.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let seen: SeenCalls = Arc::default();
     let noted = seen.clone();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::spawn(move || {

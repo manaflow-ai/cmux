@@ -183,6 +183,52 @@ import Testing
         #expect(memo.patches > 0, "no update was patched (\(memo.wholeBuilds) whole builds)")
     }
 
+    /// Collapse Workspace Group: a tap folds every member's group in place (same group id, rows in
+    /// their places), and the Mac's refresh repeats it. The group's header and the rows it hides
+    /// read the section's group, so the inbox must carry the fold there too: an update that only
+    /// swapped the member rows left the header on its old fold, and the tap did nothing (2026-12-03).
+    @Test func aGroupFoldShowsInItsSection() {
+        let group = MacWorkspaceGroup(id: "g1", name: "Ship", color: "green")
+        var rows = Self.rows(6, macOrder: true, macs: ["m1"])
+        for index in 1...3 { rows[index].group = group }
+        let store = Self.store(rows)
+        let memo = WorkspaceInbox.Memo()
+        func section(_ inbox: WorkspaceInbox) -> RecentSection? { inbox.recentSections.first { $0.group?.id == "g1" } }
+        #expect(section(memo.inbox(Self.input(store, memo)))?.group?.isCollapsed == false)
+
+        // The tap: each member's group folds in place (WorkspaceCreator.setGroupCollapsed).
+        for index in 1...3 { _ = store.updateWorkspace("w\(index)") { $0.group?.isCollapsed = true } }
+        var inbox = memo.inbox(Self.input(store, memo))
+        #expect(section(inbox)?.group?.isCollapsed == true, "the header still shows the group open")
+        #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+
+        // A live update from the Mac (a member's title, the fold as the Mac now holds it): still folded.
+        var live = store.workspaces.filter { $0.group?.id == "g1" }
+        live[0].title = "agent 1 (spinner)"
+        store.updateWorkspaces(macID: "m1", rows: live)
+        inbox = memo.inbox(Self.input(store, memo))
+        #expect(section(inbox)?.group?.isCollapsed == true, "a live update opened the group")
+        #expect(inbox.workspace("w1")?.title == "agent 1 (spinner)")
+
+        // Expand, through the store's whole-list setter this time (the Mac's whole list).
+        var next = store.workspaces
+        for index in next.indices where next[index].group?.id == "g1" { next[index].group?.isCollapsed = false }
+        store.workspaces = next
+        inbox = memo.inbox(Self.input(store, memo))
+        #expect(section(inbox)?.group?.isCollapsed == false, "the header still shows the group folded")
+        #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+
+        // A rename and a color from the Mac show on the header the same way.
+        next = store.workspaces
+        for index in next.indices where next[index].group?.id == "g1" {
+            next[index].group?.name = "Shipped"
+            next[index].group?.color = "red"
+        }
+        store.workspaces = next
+        inbox = memo.inbox(Self.input(store, memo))
+        #expect(section(inbox)?.group?.name == "Shipped" && section(inbox)?.group?.color == "red")
+    }
+
     /// Two changes before the list reads the inbox (two publications in one pass): both rows.
     @Test func changesSinceTheLastInboxAreAllUpdated() {
         let store = Self.store(Self.rows(200))
