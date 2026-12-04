@@ -168,6 +168,8 @@ final class ShellModel {
         // the list's pending row can be seen (verify/record-wsdesign.sh).
         let delay = UserDefaults.standard.double(forKey: "cmux-mobile-mock-create-delay")
         let mock = delay > 0 ? MockWorkspaceCreationBackend(latency: .seconds(delay)) : MockWorkspaceCreationBackend()
+        // `-cmux-mobile-mock-tab-fail <words>`: the next new tab is refused (a new tab's Try Again).
+        mock.failNextTab = UserDefaults.standard.string(forKey: "cmux-mobile-mock-tab-fail")
         mockCreation = mock
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
