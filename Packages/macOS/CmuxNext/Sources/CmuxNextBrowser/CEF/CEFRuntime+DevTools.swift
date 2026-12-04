@@ -98,14 +98,18 @@ extension CEFRuntime {
     /// browser's call order; either way only while `allowed()` still holds at the send (a page picture: its page
     /// still lives and quit did not begin). For cmux's own small parameters (encoded in the caller's turn).
     ///
+    /// - Parameter sentNow: Called in the caller's turn when the call was sent then, with false when Chromium
+    ///   refused it (the page is gone); never called for a call that waits its turn.
     /// - Returns: Awaits the JSON result. Throws `snapshotUnavailable` when `allowed()` was false at the send,
     ///   `closed` when the browser was gone, closes or quit begins first, and `timedOut` after `timeout`.
     func startDevTools(_ browser: Int32, method: String, params: [String: Any], timeout: Duration = CEFRuntime.devToolsTimeout,
+                       sentNow: ((Bool) -> Void)? = nil,
                        while allowed: @escaping @MainActor @Sendable () -> Bool) -> @MainActor @Sendable () async throws -> String {
         let text = CEFDevToolsResult.params(params)
         if devToolsOrder.isIdle(browser) {
             guard allowed() else { return { throw BrowserTabError.snapshotUnavailable } }
             let sent = sendDevTools(browser, method: method, encodedParams: text)
+            sentNow?(sent != nil)
             // The caller awaits from a later turn: an answer that comes first is kept for it.
             if let sent, sent.answered == nil { unawaitedDevTools[sent.key] = .some(nil) }
             return { [weak self] in
@@ -127,7 +131,7 @@ extension CEFRuntime {
         return { try await call.value }
     }
 
-    /// ``startDevTools(_:method:params:timeout:while:)`` for parameters that may be large (a page's document scripts):
+    /// ``startDevTools(_:method:params:timeout:sentNow:while:)`` for parameters that may be large (a page's document scripts):
     /// small ones go as there; a large one takes its place in the browser's call order in the caller's turn and is
     /// encoded off the main actor, as ``devTools(_:method:payload:timeout:)`` does. Calls started one after another in
     /// one turn reach Chromium in that order, and their answers can be awaited together, in about one round trip.
@@ -150,7 +154,7 @@ extension CEFRuntime {
         return { try await call.value }
     }
 
-    /// ``result(of:method:timeout:)`` of a call ``startDevTools(_:method:params:timeout:while:)`` sent in an earlier
+    /// ``result(of:method:timeout:)`` of a call ``startDevTools(_:method:params:timeout:sentNow:while:)`` sent in an earlier
     /// turn: its answer if it came meanwhile, `closed` when its browser closed or quit began meanwhile.
     private func awaitedResult(of sent: CEFDevToolsSend?, method: String, timeout: Duration) async throws -> String {
         guard let sent, sent.answered == nil else { return try await result(of: sent, method: method, timeout: timeout) }

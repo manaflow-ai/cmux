@@ -137,6 +137,7 @@ class App:
     def __init__(self, movies):
         self.movies = movies
         self.app = types.SimpleNamespace(gui_session=True)
+        self.in_tree_requested, self.in_tree_status = "off", "off"  # what launch() read back (in_tree_mode)
 
     def launch(self):
         return self
@@ -165,6 +166,7 @@ class RowMovie(unittest.TestCase):
         not_run = self.entry(fails)
         self.assertEqual([e["status"] for e in (measured, invalid, not_run)], ["measured", "invalid", "not run"])
         self.assertEqual({e["movie"] for e in (measured, invalid, not_run)}, {"/work/cmux-tab-switch-take1.mov"})
+        self.assertEqual({(e["in_tree_requested"], e["in_tree"]) for e in (measured, invalid, not_run)}, {("off", "off")})
 
 
 class Recorder:

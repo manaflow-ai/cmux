@@ -35,6 +35,7 @@ on:
       - .github/actions/zig-global-cache/action.yml
       - scripts/ci/toolchain-r2.sh
       - scripts/cmux-next/cloud-journey.ts
+      - scripts/cmux-next/cloud-key-probe.py
 
 permissions:
   contents: read

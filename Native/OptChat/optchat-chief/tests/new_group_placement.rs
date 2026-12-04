@@ -6,12 +6,20 @@
 use optchat_chief::workspaces::new_group_index;
 use std::path::Path;
 
+/// The settings file the Chief reads for home `home`: cmux-config's path (on macOS NEXT's own
+/// `~/.config/cmux-next/cmux-next.json`, not the Classic `~/.config/cmux/` folder).
+fn settings_path(home: &std::path::Path) -> std::path::PathBuf {
+    cmux_config::location::config_path_from(|name| {
+        (name == "HOME").then(|| home.as_os_str().to_owned())
+    })
+}
+
 fn home_with(settings: Option<&str>) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     if let Some(text) = settings {
-        let config = dir.path().join(".config/cmux");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("cmux-next.json"), text).unwrap();
+        let file = settings_path(dir.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
     }
     dir
 }

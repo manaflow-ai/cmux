@@ -203,8 +203,8 @@ trap 'handle_signal 15' TERM
     [[ "$stall_seconds" -gt 0 ]] || continue
     size="$(wc -c <"$output_log" 2>/dev/null | tr -d ' ')"
     snapshot="$(build_tree_snapshot)"
-    pids="$(awk '{ print $1 }' <<<"$snapshot" | paste -sd, -)"
-    cpu="$(awk '{ s += $2 } END { printf "%.2f", s + 0 }' <<<"$snapshot")"
+    pids="$(awk '{ print $1 }' < <(printf '%s\n' "$snapshot") | paste -sd, -)"
+    cpu="$(awk '{ s += $2 } END { printf "%.2f", s + 0 }' < <(printf '%s\n' "$snapshot"))"
     if [[ "$size" != "$idle_size" || "$pids" != "$idle_pids" ]] \
       || awk -v c="$cpu" -v b="$idle_cpu" -v m="$stall_cpu_seconds" 'BEGIN { exit !(c - b >= m) }'; then
       idle_since="$now_epoch"

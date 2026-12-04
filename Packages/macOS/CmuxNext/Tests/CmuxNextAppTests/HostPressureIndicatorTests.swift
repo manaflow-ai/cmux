@@ -36,7 +36,7 @@ import Testing
     }
 
     /// Lawrence 2026-11-02: "get rid of host-pressure warning by default, can be enabled in cmd shift p tho".
-    /// With nothing set, a seen window's indicator makes no service, so no monitor, no 15 s timer and no banner.
+    /// With nothing set, a seen window's indicator makes no service, so no monitor and no banner.
     @Test func theToggleShipsOffAndOffNeverMakesTheService() {
         #expect(HostPressureTunables.enabled.defaultValue == false)
         for enabled in [nil, false] as [Bool?] {

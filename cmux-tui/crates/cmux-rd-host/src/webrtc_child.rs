@@ -28,6 +28,10 @@ pub const CHILD_FLAG: &str = "--screen-stream-host";
 /// The signing identifiers a team-signed helper runs: cmux app builds (release, NIGHTLY, RC, tags).
 pub const CHILD_IDENTIFIER_PREFIX: &str = "com.cmuxterm.app";
 
+/// `__browser-capture`'s check of its app (src/browser_capture.rs), the same rule as this child's.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+pub(crate) use platform::check_audit_token_peer;
+
 /// Runs the child to its end; the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some((executable, rest)) = args.split_first().filter(|(path, _)| path.starts_with('/'))
@@ -69,6 +73,8 @@ mod platform {
         static kCFTypeDictionaryKeyCallBacks: Opaque;
         static kCFTypeDictionaryValueCallBacks: Opaque;
         fn CFNumberCreate(allocator: CFTypeRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
+        #[cfg(feature = "browser-capture")]
+        fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
         fn CFDictionaryCreate(
             allocator: CFTypeRef,
             keys: *const CFTypeRef,
@@ -291,22 +297,41 @@ mod platform {
         )?;
         // `kSecGuestAttributePid` is the string "pid" (Security/SecCode.h). Made here rather than linked:
         // the fleet's macOS cross SDK does not export the symbol, so linking it broke every fleet app build.
-        let pid_key = b"pid";
-        // SAFETY: the bytes are live for the call; CFString copies them.
-        let pid_key = Owned::new(
+        check_guest(b"pid", &number, team)
+    }
+
+    /// `__browser-capture`'s peer (src/browser_capture.rs): when this helper is signed by a team, the
+    /// process named by the control socket's audit token runs code that satisfies Apple's anchor and
+    /// that team, signed as a cmux app; an ad hoc helper has no team to compare (its grants are its
+    /// own code hash's, a dev build's alone), so any peer passes here and only the parent check holds.
+    #[cfg(feature = "browser-capture")]
+    pub(crate) fn check_audit_token_peer(token: &[u32; 8]) -> Result<(), String> {
+        let Some(team) = own_team()? else { return Ok(()) };
+        // SAFETY: the token is live for the call; CFData copies it.
+        let data = Owned::new(
             unsafe {
-                CFStringCreateWithBytes(
-                    ptr::null(),
-                    pid_key.as_ptr(),
-                    pid_key.len() as CFIndex,
-                    UTF8,
-                    0,
-                )
+                CFDataCreate(ptr::null(), token.as_ptr().cast(), size_of_val(token) as CFIndex)
+            },
+            "CFDataCreate",
+        )?;
+        // `kSecGuestAttributeAudit` is the string "audit" (Security/SecCode.h), made here like "pid".
+        check_guest(b"audit", &data, &team).map_err(|e| {
+            format!("the app on the control channel is not a cmux app of this helper's team: {e}")
+        })
+    }
+
+    /// The guest `key` = `value` names satisfies Apple's anchor and `team`, with a cmux app's
+    /// signing identifier.
+    fn check_guest(key: &[u8], value: &Owned, team: &str) -> Result<(), String> {
+        // SAFETY: the bytes are live for the call; CFString copies them.
+        let key = Owned::new(
+            unsafe {
+                CFStringCreateWithBytes(ptr::null(), key.as_ptr(), key.len() as CFIndex, UTF8, 0)
             },
             "CFStringCreateWithBytes",
         )?;
-        let keys = [pid_key.0];
-        let values = [number.0];
+        let keys = [key.0];
+        let values = [value.0];
         // SAFETY: one live key and value; the standard callbacks retain them.
         let attributes = Owned::new(
             unsafe {

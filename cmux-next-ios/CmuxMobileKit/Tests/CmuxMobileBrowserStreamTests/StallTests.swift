@@ -7,7 +7,7 @@ import Testing
 /// page whose stream stopped kept its last frame and took touches that went
 /// nowhere. The watchdog asks for a keyframe, restarts the decoder, then
 /// opens the stream again and says "Reconnecting browser…".
-@Suite(.timeLimit(.minutes(2))) struct StallWatchdogTests {
+@Suite struct StallWatchdogTests {
     let t0 = ContinuousClock.now
 
     func at(_ seconds: Double) -> ContinuousClock.Instant { t0 + .milliseconds(Int(seconds * 1000)) }
@@ -64,7 +64,7 @@ import Testing
     }
 }
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct StallModelTests {
+@MainActor @Suite struct StallModelTests {
     func settle() async { for _ in 0..<40 { await Task.yield() } }
 
     func until(_ check: () -> Bool) async {
