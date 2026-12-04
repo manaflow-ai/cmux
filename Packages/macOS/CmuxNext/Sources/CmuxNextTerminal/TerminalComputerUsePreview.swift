@@ -349,10 +349,10 @@ public final class TerminalComputerUsePreview: NSView {
         settled = session
         guard !isHidden else { return }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = Self.leaveSeconds
                 animator().alphaValue = 0
-            }
+            }, completionHandler: nil)
             try? await Task.sleep(for: .seconds(Self.leaveSeconds))
         }
         // A card that ran again during the fade stays (``show(_:)`` put its alpha back).
