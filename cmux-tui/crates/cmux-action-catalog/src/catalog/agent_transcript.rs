@@ -66,4 +66,20 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "action agent-pane-next-bookmarked-prompt",
         ..Action::DEFAULT
     },
+    // The focused chat's transcript at Verbose (thinking, tool output, hooks; Claude Code's Ctrl-O), and
+    // back to its level before. Leo, 2026-12-03: "why dont we have verbose mode for claude code/the transcript".
+    Action {
+        id: "agentPane.toggleVerboseTranscript",
+        group: GROUP,
+        title: t("ActionCatalog", "action.agentPane.toggleVerboseTranscript", "Show Verbose Transcript"),
+        keywords: &["agent", "chat", "verbose", "transcript", "ctrl+o", "detail", "thinking", "tool output", "hooks", "full transcript"],
+        category: "agents",
+        symbol: "doc.plaintext",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        requires: &["agentPaneFocused"],
+        targets: &["pane"],
+        cli_name: "action agent-pane-toggle-verbose-transcript",
+        ..Action::DEFAULT
+    },
 ];

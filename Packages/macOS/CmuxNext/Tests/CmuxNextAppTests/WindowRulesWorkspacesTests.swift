@@ -42,7 +42,7 @@ import Testing
         #expect(rules.survivor(active: 1, windows: [["a"], ["b", "c"]], closing: ["a"]) == 1)
         #expect(rules.survivor(active: 0, windows: [["a"], ["b", "c"]], closing: ["a", "b", "c"]) == nil)
         #expect(rules.rowsWindow(["w", nil, "v"]).spans)
-        let prompt = try #require(rules.closePrompt(.init(count: 2, programs: ["vim", "top"], askWithoutUndo: false, incognito: false, titled: false)))
+        let prompt = try #require(rules.closePrompt(.init(count: 2, programs: ["vim", "top"], askWithoutUndo: false, incognito: false, titled: false, pinned: [])))
         #expect(prompt.title == .count(2) && prompt.body == .running(["top", "vim"]) && prompt.suppressesWarning)
     }
 
