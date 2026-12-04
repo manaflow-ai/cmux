@@ -17,6 +17,15 @@ extension PageWebView {
         guard ChatOpenTrace.shared.isArmed, descriptor.id == ChatOpenTrace.agentPageID else { return }
         ChatOpenTrace.shared.mark(mark, page: self)
     }
+
+    /// The page in a pane was told visible after it was hidden (an adopted New Tab spare, a tab shown again), and then
+    /// its first frame (an animation frame and a task in the page): unbound marks, the first of each after arming, so a
+    /// shown spare marks them though the trace binds the pane made after it (its replacement).
+    func traceShownAgain() {
+        guard ChatOpenTrace.shared.isArmed, descriptor.id == ChatOpenTrace.agentPageID, !inOffscreenParking, !liesOutsideWindowContent else { return }
+        ChatOpenTrace.shared.mark(.pageToldVisible)
+        afterNextFrame { ChatOpenTrace.shared.mark(.pageFrameAfterShow) }
+    }
 }
 #endif
 

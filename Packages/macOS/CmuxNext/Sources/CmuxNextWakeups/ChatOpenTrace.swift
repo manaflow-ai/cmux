@@ -43,7 +43,9 @@ public final class ChatOpenTrace {
              spareAdopted, spareEmpty, spareUnready, spareRefused,
              // A fork (Fork Conversation): the forking chat's page asked the host to open the fork
              // (`chat.openTab`, after acpmux answered the fork).
-             forkOpenAsked
+             forkOpenAsked,
+             // A page in a pane told visible again after it was hidden, and its first frame after that (debug marks).
+             pageToldVisible, pageFrameAfterShow
 
         /// The mark's name in `debug.chat_open_trace` results.
         public var name: String {
@@ -69,6 +71,8 @@ public final class ChatOpenTrace {
             case .spareUnready: "spare_unready"
             case .spareRefused: "spare_refused"
             case .forkOpenAsked: "fork_open_asked"
+            case .pageToldVisible: "page_told_visible"
+            case .pageFrameAfterShow: "page_frame_after_show"
             }
         }
     }

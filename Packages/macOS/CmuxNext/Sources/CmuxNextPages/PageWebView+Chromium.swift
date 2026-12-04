@@ -40,7 +40,12 @@ extension PageWebView {
         guard let session = chromiumSession else { return }
         // Health times only a page whose document can beat: it hears each change of what Chromium was told.
         let wasHidden = session.toldHidden
-        defer { if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) } }
+        defer {
+            if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) }
+            #if DEBUG || CMUX_BENCH_HOOKS
+            if wasHidden, !session.toldHidden { traceShownAgain() }
+            #endif
+        }
         guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return session.setVisible(false) }
         let ancestors = sequence(first: self as NSView, next: \.superview).dropFirst()
         let clear = ancestors.contains { $0.alphaValue <= 0.001 && !($0 is PageOffscreenParking) }
