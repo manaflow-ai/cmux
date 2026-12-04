@@ -20,6 +20,20 @@ import UIKit
 
     @Test func aBusyRowInTheMacsOrderIsPatchedNotRebuilt() throws {
         let store = AppStore.mock()
+        // The Mac Studio's rows in its sidebar order, three of them in an open group (the mock's
+        // `CMUX_MOBILE_MOCK_GROUPS` layout), the rest of its rows loose after them.
+        let group = MacWorkspaceGroup(id: "grp_ship", name: "Ship", color: "green", index: 0)
+        var place = 0
+        store.workspaces = store.workspaces.map { row in
+            guard row.macID == "mac-studio" else { return row }
+            var row = row
+            row.sidebarIndex = place
+            place += 1
+            if ["ws-web", "ws-ios", "ws-infra"].contains(row.id) { row.group = group }
+            row.isPinned = false
+            row.needsAttention = false
+            return row
+        }
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let page = NavigationStack { WorkspacesList(store: store, creator: creator, open: { _ in }) }
         let host = UIHostingController(rootView: page)
@@ -35,7 +49,7 @@ import UIKit
         }
         for _ in 0..<5 { settle() }
         _ = probe.takeCounts()
-        // The mock Mac Studio's rows are in its sidebar order; cmux.com is in its open Ship group.
+        // cmux.com, in the open Ship group.
         let busy = try #require(store.workspace(id: "ws-web"))
         #expect(busy.sidebarIndex != nil && busy.group != nil && !busy.isPinned && !busy.needsAttention)
         for round in 0..<10 {
