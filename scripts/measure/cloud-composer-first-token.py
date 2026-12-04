@@ -197,8 +197,11 @@ def one_run(app: App, tail: LogTail, folder: Path, think: float, timeout: float,
     word = f"ccft{secrets.token_hex(3)}"
     t_send = time.monotonic()
     sent = app.pane("compose_send", pane, text=f"Reply with exactly the word {word} and nothing else.", timeout=60)
-    if sent.get("error") or sent.get("sent") is False:
-        row["error"] = f"compose_send: {sent.get('error') or sent}"
+    if sent.get("error") or sent.get("sent") is not True:
+        # The composer kept the draft (signed out, "Connect Claude to use Cloud", no machine): nothing starts, so no
+        # wait for a first token that never comes. The composer as drawn says why.
+        composer = app.pane("chat_state", pane).get("composer")
+        row["error"] = f"compose_send: {sent.get('error') or sent}; composer {json.dumps(composer)[:300]}"
         return row
     deadline = t_send + timeout
     parsed = None
