@@ -36,6 +36,10 @@ struct TerminalKeyBar: View {
                 .padding(.leading, TerminalDockMetrics.horizontalInset)
             }
             .contentShape(.rect)
+            if ClassicFadeHarness.on {
+                ClassicFadeRow(model: model, clipped: clipped)
+                    .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+            } else {
             ScrollView(.horizontal) {
                 // Its own view, fed only reference types, so SwiftUI skips the
                 // ~30 glass keys' bodies when the bar's body runs again with the
@@ -89,6 +93,7 @@ struct TerminalKeyBar: View {
             // 4 pt short of them.
             .contentMargins(.leading, TerminalDockMetrics.keySpacing, for: .scrollContent)
             .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+            }
         }
         // The row's layout height stays 28 pt.
         .padding(.vertical, -KeyRowGlass.liftRoom)
