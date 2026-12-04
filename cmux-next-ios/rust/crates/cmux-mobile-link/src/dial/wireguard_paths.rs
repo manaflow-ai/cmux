@@ -26,6 +26,8 @@ use cmux_transport::{
     local_networks, medium_of,
 };
 use cmux_wg::{DueProbes, PathWatch, ProbeConfig};
+use std::collections::VecDeque;
+use std::time::Duration;
 use tokio::time::Instant;
 
 use super::{Carrier, Route};
@@ -34,10 +36,25 @@ use super::{Carrier, Route};
 /// (`UDP_PATH`, `TURN_PATH`), which a peer's probe answer names.
 const FIRST_ID: u16 = 16;
 
+/// While the session rides a relay, a direct route that died is probed again
+/// this often, instead of at a path's 30 s `other_interval`: a phone and a Mac
+/// on one Wi-Fi whose LAN path missed three probes (a radio asleep, a busy
+/// access point) came back to it only 30 s later, so a same-network link spent
+/// most of its time on TURN (I29: path=Turn on 20 of 24 links in a day, each
+/// direct stint ending in a 34 s TURN stint).
+pub(super) const DIRECT_RETRY: Duration = Duration::from_secs(2);
+/// The retry doubles per further recent drop from direct back to a relay, up to this
+/// (the old interval), so a path that flaps does not thrash the session.
+pub(super) const DIRECT_RETRY_MAX: Duration = Duration::from_secs(30);
+/// Drops from direct back to a relay count toward the retry's backoff this long.
+const DROP_MEMORY: Duration = Duration::from_secs(300);
+
 struct Entry {
     id: PathId,
     route: Route,
     watch: PathWatch,
+    /// When this dead direct route is probed again while the session rides a relay.
+    retry_at: Option<Instant>,
 }
 
 /// One route the underlay may use, and whether it rides a TURN server.
@@ -55,6 +72,11 @@ pub(super) struct Paths {
     networks: Vec<LocalNetwork>,
     probes: ProbeConfig,
     last_probe_id: u64,
+    /// When the session last left a direct path for a relay (inside [`DROP_MEMORY`]).
+    drops: VecDeque<Instant>,
+    /// Whether the last route the session had was direct: a silence passes through no route
+    /// (direct, then none, then the relay), and that is still a drop to the relay.
+    last_direct: Option<bool>,
 }
 
 impl Paths {
@@ -66,6 +88,8 @@ impl Paths {
             networks: local_networks(),
             probes: ProbeConfig::default(),
             last_probe_id: 0,
+            drops: VecDeque::new(),
+            last_direct: None,
         }
     }
 
@@ -118,7 +142,12 @@ impl Paths {
                 let id = PathId(self.next_id);
                 self.next_id = self.next_id.checked_add(1).unwrap_or(FIRST_ID);
                 if self.selector.add_path_on(id, kind, medium).is_ok() {
-                    self.entries.push(Entry { id, route: want.route, watch: PathWatch::default() });
+                    self.entries.push(Entry {
+                        id,
+                        route: want.route,
+                        watch: PathWatch::default(),
+                        retry_at: None,
+                    });
                     break;
                 }
             }
@@ -230,7 +259,49 @@ impl Paths {
         if let Some(rtt_us) = entry.watch.answer(&config, probe, now) {
             // An answer also says the path is not silent.
             entry.watch.heard();
+            let before = self.selector.current();
             let _ = self.selector.on_probe(id, ProbeOutcome::Answered { rtt_us });
+            self.note_switch(before, "a probe answered", now);
+        }
+    }
+
+    /// How long a dead direct route waits for its next probe while the
+    /// session rides a relay: [`DIRECT_RETRY`], doubled per recent drop.
+    pub fn direct_retry(&self) -> Duration {
+        // The first drop is the cut that sent the session to the relay; each further one is a flap.
+        let drops = u32::try_from(self.drops.len().saturating_sub(1)).unwrap_or(u32::MAX).min(8);
+        DIRECT_RETRY.saturating_mul(1 << drops).min(DIRECT_RETRY_MAX)
+    }
+
+    fn is_direct_id(&self, id: Option<PathId>) -> Option<bool> {
+        id.and_then(|id| self.selector.path(id)).map(|view| view.kind.class().is_direct())
+    }
+
+    /// Logs a change of the selector's route (the person's "why is it on
+    /// TURN?"), and counts a drop from direct to a relay for the retry's backoff.
+    fn note_switch(&mut self, before: Option<PathId>, why: &str, now: Instant) {
+        let after = self.selector.current();
+        if after == before {
+            return;
+        }
+        let kind = |paths: &Self, id: Option<PathId>| {
+            id.and_then(|id| paths.selector.path(id)).map(|view| (view.kind, view.state))
+        };
+        tracing::info!(
+            from = ?self.route_of_id(before),
+            from_kind = ?kind(self, before),
+            to = ?self.route_of_id(after),
+            to_kind = ?kind(self, after),
+            why,
+            "WireGuard path selector switched route"
+        );
+        let was_direct = self.is_direct_id(before).or(self.last_direct);
+        let is_direct = self.is_direct_id(after);
+        if was_direct == Some(true) && is_direct == Some(false) {
+            self.drops.push_back(now);
+        }
+        if is_direct.is_some() {
+            self.last_direct = is_direct;
         }
     }
 
@@ -242,8 +313,30 @@ impl Paths {
         let mut lost = Vec::new();
         let mut silent = Vec::new();
         let config = self.probes;
+        while self.drops.front().is_some_and(|at| now.saturating_duration_since(*at) > DROP_MEMORY) {
+            self.drops.pop_front();
+        }
+        let on_relay = self.is_direct_id(current) == Some(false);
+        let retry = self.direct_retry();
         for entry in &mut self.entries {
             let Some(view) = self.selector.path(entry.id) else { continue };
+            if on_relay && view.kind.class().is_direct() && view.state == PathState::Dead {
+                // Riding a relay: try the dead direct route again soon, not at its 30 s turn.
+                match entry.retry_at {
+                    Some(at) if now >= at => {
+                        entry.watch.probe_now(now);
+                        entry.retry_at = Some(now + retry);
+                    }
+                    Some(_) => {}
+                    None => entry.retry_at = Some(now + retry),
+                }
+                due.next = match (due.next, entry.retry_at) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            } else {
+                entry.retry_at = None;
+            }
             let roles = (current == Some(entry.id), chosen == Some(entry.id));
             let step = entry.watch.step(&config, &view, roles, &mut self.last_probe_id, now);
             if step.lost {
@@ -261,12 +354,16 @@ impl Paths {
             };
         }
         for id in lost {
+            let before = self.selector.current();
             let _ = self.selector.on_probe(id, ProbeOutcome::Lost);
+            self.note_switch(before, "a probe was lost", now);
         }
         let chosen_quiet = chosen.is_some_and(|id| silent.contains(&id));
         for id in silent {
             tracing::debug!(route = ?self.route_of(id), "WireGuard route went quiet; sending on every route");
+            let before = self.selector.current();
             let _ = self.selector.on_silence(id);
+            self.note_switch(before, "the route went quiet", now);
         }
         // The path we sent on lost its standing in this poll, by silence or
         // by a lost probe. Above about 250 ms of RTT the probe's 1 s timeout
@@ -467,6 +564,112 @@ mod tests {
         assert!(
             refreshed <= ms(20),
             "others probed {refreshed:?} after suspicion at {at:?}, not at their 30 s turn"
+        );
+    }
+
+    /// Drives `paths` in 10 ms steps from `start` for at most `limit`; `answers(route)` says
+    /// whether a probe on that route is answered (after 2 ms). Returns when `done` holds.
+    fn drive(
+        paths: &mut Paths,
+        start: Instant,
+        limit: std::time::Duration,
+        answers: impl Fn(Route) -> bool,
+        done: impl Fn(&Paths) -> bool,
+    ) -> Option<Instant> {
+        let ms = std::time::Duration::from_millis;
+        let mut now = start;
+        while now.duration_since(start) <= limit {
+            now += ms(10);
+            // Traffic flows: the current route carries datagrams.
+            if let Some(route) = paths.current() {
+                paths.sent(route, now);
+            }
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id).is_some_and(&answers) {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            if done(paths) {
+                return Some(now);
+            }
+        }
+        None
+    }
+
+    /// I29: a same-network link whose LAN path missed a few probes rode TURN
+    /// for 30 s each time before trying the LAN again. Riding a relay, a dead
+    /// direct route is probed again every [`DIRECT_RETRY`].
+    #[test]
+    fn a_link_on_the_relay_returns_to_the_lan_within_seconds_not_thirty() {
+        let mut paths = paths_on(lan_table());
+        let lan = udp("172.20.21.225:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        assert_eq!(paths.current(), Some(lan));
+        // The Wi-Fi drops the LAN path for a moment: only the relay answers until it is dead.
+        let on_relay = drive(
+            &mut paths,
+            start,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("the relay takes over once the LAN path dies");
+        // The LAN works again right away.
+        let back = drive(
+            &mut paths,
+            on_relay,
+            std::time::Duration::from_secs(40),
+            |_| true,
+            |paths| paths.current() == Some(lan),
+        )
+        .expect("the LAN path comes back");
+        let took = back.duration_since(on_relay);
+        assert!(
+            took <= DIRECT_RETRY + std::time::Duration::from_secs(1),
+            "back on the LAN {took:?} after falling to the relay, not at the 30 s turn"
+        );
+    }
+
+    #[test]
+    fn a_flapping_lan_path_backs_the_retry_off() {
+        let mut paths = paths_on(lan_table());
+        let lan = udp("172.20.21.225:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let mut now = answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
+        assert_eq!(paths.direct_retry(), DIRECT_RETRY);
+        let mut retries = Vec::new();
+        for _ in 0..3 {
+            now = drive(
+                &mut paths,
+                now,
+                std::time::Duration::from_secs(10),
+                |route| route == relay,
+                |paths| paths.current() == Some(relay),
+            )
+            .expect("falls to the relay");
+            retries.push(paths.direct_retry());
+            now = drive(
+                &mut paths,
+                now,
+                std::time::Duration::from_secs(40),
+                |_| true,
+                |paths| paths.current() == Some(lan),
+            )
+            .expect("back on the LAN");
+        }
+        let secs = |n| std::time::Duration::from_secs(n);
+        assert_eq!(retries, vec![secs(2), secs(4), secs(8)], "doubles per further drop back to the relay");
+        // Long after the last drop the retry is quick again.
+        assert_eq!(
+            {
+                paths.poll(now + DROP_MEMORY + secs(1));
+                paths.direct_retry()
+            },
+            DIRECT_RETRY
         );
     }
 

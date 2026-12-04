@@ -642,6 +642,42 @@ fn path_of(route: Option<Route>, labels: &Labels, own: Option<TurnTransport>) ->
     }
 }
 
+/// The candidate types of a route, as the person's link report names them: this side's TURN
+/// allocation is a local relay candidate, a peer's relayed address a remote one, and a plain UDP
+/// peer address is its host, tailnet or reflexive address by where it is. This side's own end of
+/// plain UDP is its host address on a LAN or a tailnet and its NAT mapping across the internet.
+/// cmux's HTTPS relay is no ICE candidate: both ends unnamed.
+fn candidates_of(route: Option<Route>, labels: &Labels) -> crate::link_report::CandidatePair {
+    use crate::link_report::{CandidateKind, CandidatePair, kind_of_peer_addr};
+    match route {
+        Some(Route { carrier: Carrier::Udp, addr }) if labels.peer_relayed.contains(&addr) => {
+            CandidatePair { local: Some(kind_of_peer_addr_local(addr)), remote: Some(CandidateKind::Relay) }
+        }
+        Some(Route { carrier: Carrier::Udp, addr }) => {
+            let remote = kind_of_peer_addr(addr.ip());
+            CandidatePair { local: Some(remote), remote: Some(remote) }
+        }
+        Some(Route { carrier: Carrier::Turn, addr }) => CandidatePair {
+            local: Some(CandidateKind::Relay),
+            remote: Some(if labels.peer_relayed.contains(&addr) {
+                CandidateKind::Relay
+            } else {
+                kind_of_peer_addr(addr.ip())
+            }),
+        },
+        Some(Route { carrier: Carrier::Relay, .. }) | None => CandidatePair::default(),
+    }
+}
+
+/// This side's end of plain UDP to a peer's relayed address: its NAT mapping (the TURN server is
+/// on the internet), or its host address when the TURN server is on this network.
+fn kind_of_peer_addr_local(relayed: SocketAddr) -> crate::link_report::CandidateKind {
+    match crate::link_report::kind_of_peer_addr(relayed.ip()) {
+        crate::link_report::CandidateKind::Host => crate::link_report::CandidateKind::Host,
+        _ => crate::link_report::CandidateKind::ServerReflexive,
+    }
+}
+
 /// How long after a roam (this side's or the peer's) every datagram also
 /// goes to the peer's plain UDP candidates, so a new NAT mapping opens on
 /// both sides while the route settles.
@@ -789,6 +825,8 @@ struct HybridUnderlay {
     path: watch::Sender<LinkPath>,
     /// The direct path's peer address, beside `path` ([`super::peer_scope`]).
     peer: watch::Sender<Option<IpAddr>>,
+    /// The route's candidate types, beside `path` ([`crate::link_report`]).
+    route_kinds: watch::Sender<crate::link_report::CandidatePair>,
     control: mpsc::UnboundedReceiver<Control>,
     /// STUN transactions of the current socket still unanswered, and where
     /// the reflexive addresses go.
@@ -905,6 +943,7 @@ impl HybridUnderlay {
             last_relayed_arrival: None,
             path: spec.path,
             peer: watch::channel(None).0,
+            route_kinds: watch::channel(crate::link_report::CandidatePair::default()).0,
             control: spec.control,
             stun: Vec::new(),
             reflexive: None,
@@ -1619,6 +1658,8 @@ impl HybridUnderlay {
         );
         let peer = self.direct.filter(|_| path == LinkPath::Direct).map(|route| route.addr.ip());
         self.peer.send_if_modified(|current| std::mem::replace(current, peer) != peer);
+        let kinds = candidates_of(self.direct, &self.labels);
+        self.route_kinds.send_if_modified(|current| std::mem::replace(current, kinds) != kinds);
     }
 
     fn demote(&mut self, why: &str) {
@@ -2094,6 +2135,7 @@ struct Tunnel {
     session: Arc<Session>,
     path: watch::Receiver<LinkPath>,
     peer: super::PeerAddr,
+    route: crate::link_report::RouteWatch,
 }
 
 /// What a side knows when it starts its tunnel.
@@ -2199,6 +2241,7 @@ fn start_tunnel(
         ultra: ultra_for_dial(options.ultra),
     };
     let peer = underlay.peer.subscribe();
+    let route = underlay.route_kinds.subscribe();
     let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
@@ -2222,7 +2265,7 @@ fn start_tunnel(
         path_rx.clone(),
         if spec.dialer { roam::SILENT_TUNNEL_DIALER } else { roam::SILENT_TUNNEL_ANSWER },
     );
-    Ok(Tunnel { session, path: path_rx, peer })
+    Ok(Tunnel { session, path: path_rx, peer, route })
 }
 
 /// The running tunnel, unless `bye` already dropped it.
@@ -2450,6 +2493,7 @@ impl Dialer for WireGuardDialer {
                 stream: Box::new(stream),
                 path: tunnel.path,
                 peer: tunnel.peer,
+                route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
                 media,
@@ -2620,6 +2664,7 @@ impl Dialer for WireGuardDialer {
                 stream: Box::new(stream),
                 path: tunnel.path,
                 peer: tunnel.peer,
+                route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
                 webrtc_media,
