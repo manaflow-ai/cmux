@@ -71,6 +71,25 @@ public nonisolated struct CrashReportIdentity: Sendable, Equatable {
         if member != nil { defaults.set(true, forKey: cmuxTeamMemberKey) } else { defaults.removeObject(forKey: cmuxTeamMemberKey) }
     }
 
+    /// Records, for the next launch, each signed-in member a running app sees. A nil before the
+    /// first member is the account still loading at launch: clearing the record then would turn
+    /// the next launch's reports off after a crash during startup, so it is kept. A nil after a
+    /// member (sign-out, a team change) clears it.
+    public struct TeamMemberRecord {
+        private let defaults: UserDefaults
+        private var sawMember = false
+
+        /// - Parameter defaults: The app's own defaults.
+        public init(defaults: UserDefaults) { self.defaults = defaults }
+
+        /// Notes the signed-in member now.
+        /// - Parameter member: The signed-in cmux team member, or nil.
+        public mutating func note(_ member: CrashTeamMember?) {
+            if member != nil { sawMember = true }
+            if sawMember { CrashReportIdentity.recordTeamMember(member, in: defaults) }
+        }
+    }
+
     /// This Mac's install id in `defaults`, made and stored on the first call.
     /// - Parameter defaults: The app's own defaults.
     /// - Returns: A UUID string, the same on every later call.

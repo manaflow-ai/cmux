@@ -64,6 +64,20 @@ import Testing
         #expect(!reporter(bundleID: "com.cmuxterm.app.nightly", defaults: defaults).policy.shouldStart)
     }
 
+    @Test func aLaunchKeepsTheRecordWhileTheAccountLoads() {
+        let (defaults, suite) = defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        CrashReportIdentity.recordTeamMember(member, in: defaults)
+        var record = CrashReportIdentity.TeamMemberRecord(defaults: defaults)
+        record.note(nil)  // the account is still loading at launch
+        #expect(defaults.bool(forKey: CrashReportIdentity.cmuxTeamMemberKey), "a crash during startup must still send next launch")
+        record.note(member)
+        record.note(nil)  // sign-out
+        #expect(defaults.object(forKey: CrashReportIdentity.cmuxTeamMemberKey) == nil)
+        record.note(member)
+        #expect(defaults.bool(forKey: CrashReportIdentity.cmuxTeamMemberKey))
+    }
+
     @Test func theManagedPolicyStillWins() {
         let (defaults, suite) = defaults()
         defer { defaults.removePersistentDomain(forName: suite) }
