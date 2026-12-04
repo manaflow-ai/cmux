@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Foundation
 import CmuxMobileModel
 import CmuxMobileWorkspaces
@@ -15,6 +16,17 @@ import Testing
         #expect(entry.options.count == TabsKitHistoryStyle.allCases.count)
         #expect(entry.defaultValue == TabsKitHistoryStyle.shipped.rawValue)
         for style in TabsKitHistoryStyle.allCases { #expect(entry.label(of: style.rawValue) == style.title) }
+    }
+
+    /// `tabs.quickSlide`: the catalog lists every prototype WorkspaceScreen accepts, with
+    /// CmuxTabsKit's labels, and its default is the DEBUG default WorkspaceScreen uses.
+    @Test func quickSlideCatalogMatchesTabsKit() throws {
+        let entry = try #require(DevSwitches.named("tabs.quickSlide"))
+        #expect(entry.key == CmuxMobilePreferences.Key.quickSlide)
+        #expect(Set(entry.options.map(\.value)) == Set(TabsKitQuickSlide.allCases.map(\.rawValue)))
+        #expect(entry.options.count == TabsKitQuickSlide.allCases.count)
+        #expect(entry.defaultValue == CmuxMobilePreferences.defaultQuickSlide)
+        for mode in TabsKitQuickSlide.allCases { #expect(entry.label(of: mode.rawValue) == mode.label) }
     }
 
     /// `tabs.newTabNow`: the catalog's key is the one the tabs source reads, its default is the
