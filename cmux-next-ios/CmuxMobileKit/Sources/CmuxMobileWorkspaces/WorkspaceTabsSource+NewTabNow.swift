@@ -38,8 +38,11 @@ extension WorkspaceTabsSource {
         var address: String?
     }
 
-    /// Whether a pick opens a local tab at once (`newTabNowKey`, the paged strip on).
-    var opensNewTabsNow: Bool {
+    /// Whether a pick opens a local tab at once (`newTabNowKey`, the paged strip on; `newTabNowOn`).
+    var opensNewTabsNow: Bool { newTabNowOn() }
+
+    /// ``opensNewTabsNow`` as the app's settings have it.
+    nonisolated static func opensNewTabsNowInSettings() -> Bool {
         let defaults = UserDefaults.standard
         let strip = defaults.object(forKey: CmuxMobilePreferences.Key.horizontalTabs) as? Bool
             ?? CmuxMobilePreferences.defaultHorizontalTabs

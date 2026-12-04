@@ -91,6 +91,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var openingTerminalChats: Set<String> = []
     /// The Terminal and Chat toggle (`CmuxMobilePreferences.terminalChatToggle`, on by default); tests set it.
     @ObservationIgnored var terminalChatToggleOn: @MainActor () -> Bool = { CmuxMobilePreferences.terminalChatToggle() }
+    /// Whether a New Tab pick opens its tab here at once (`opensNewTabsNow`,
+    /// WorkspaceTabsSource+NewTabNow.swift): Settings › Horizontal Tabs and `tabs.newTabNow`, both
+    /// on by default. Tests set it, so a test names the path it covers instead of reading the
+    /// simulator's defaults.
+    @ObservationIgnored var newTabNowOn: @MainActor () -> Bool = { WorkspaceTabsSource.opensNewTabsNowInSettings() }
     /// Created with their tabs (never during a view update); each model is
     /// itself observable, so toolbar state follows the page.
     @ObservationIgnored private var browsers: [String: BrowserTabModel] = [:]
