@@ -258,7 +258,7 @@ struct CloudMove {
                 services.cloud.logger.error("cloud move: link agent move: \(String(describing: error), privacy: .public)")
                 throw Failure(message: CloudMoveStrings.unresolved, retry: again)
             }
-            guard moved.ok, let movedSession = moved.sessionID else { throw CloudMoveFailure.moving(moved, machine: name, retry: again) }
+            guard moved.ok, let movedSession = moved.sessionID else { place.phases(session, "carry", moved.phases); throw CloudMoveFailure.moving(moved, machine: name, retry: again) }
             place.step(session, "commit", kept: ("carry", moved.phases))
             if credential?.kind == "claude-token" || credential?.kind == "api-key" { credentials?.credentialConnectionsChanged() }
             if let host = AgentTabStore.registryHost(of: machine.daemon) {

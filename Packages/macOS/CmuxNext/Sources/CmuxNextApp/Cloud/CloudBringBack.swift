@@ -283,7 +283,7 @@ struct CloudBringBack {
             throw Failure(message: CloudBringBackStrings.unresolved, retry: again)
         }
         guard moved.ok, let session = moved.sessionID else {
-            var failure = CloudMoveFailure.bringingBack(moved, machine: name, retry: again, askedFirst: askFirst)
+            place.phases(flow, "carry", moved.phases); var failure = CloudMoveFailure.bringingBack(moved, machine: name, retry: again, askedFirst: askFirst)
             // A move to another machine keeps its pin through any stop of the transfer.
             if target != nil, failure.retry == nil { failure.retry = again }
             throw failure
