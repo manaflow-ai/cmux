@@ -207,6 +207,12 @@ public final class SettingsStore {
     @ObservationIgnored private let defaults: UserDefaults
 
     public var transport: TransportKind { didSet { save(transport.rawValue, "transport") } }
+
+    /// The WebRTC switch flipped off while WebRTC was chosen: back to ``TransportKind/fallback``.
+    public func refreshOfferedTransport() {
+        let offered = transport.offeredOrFallback(in: defaults)
+        if offered != transport { transport = offered }
+    }
     public var appearance: AppearanceMode { didSet { save(appearance.rawValue, "appearance") } }
     /// Read by `CmuxMobileHaptics` through the same key.
     public var hapticsEnabled: Bool { didSet { save(hapticsEnabled, "hapticsEnabled") } }
@@ -272,7 +278,8 @@ public final class SettingsStore {
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: "cmuxMobile.settings.\(key)") as? Bool ?? fallback }
         // A saved choice stays; an install that never chose gets WireGuard
         // (it used to get WebRTC; verify/hybrid-link.md).
-        transport = string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback
+        // A WebRTC choice saved before v1 hid it (UnfinishedFeature.webrtcTransport) dials WireGuard.
+        transport = (string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback).offeredOrFallback(in: defaults)
         appearance = string("appearance").flatMap(AppearanceMode.init(rawValue:)) ?? .system
         hapticsEnabled = bool("hapticsEnabled", true)
         terminalFontSize = defaults.object(forKey: "cmuxMobile.settings.terminalFontSize") as? Int ?? Self.defaultTerminalFontSize
