@@ -21,6 +21,9 @@
 name: cmux NEXT Intel build
 
 on:
+  # TRY ONLY, removed before review: registers the workflow from this lane branch (a dispatch needs it known).
+  push:
+    branches: [lane/intel-build-dec7]
   workflow_dispatch:
     inputs:
       launch_seconds:
@@ -185,7 +188,7 @@ jobs:
       - name: Launch the x86_64 slice under Rosetta
         shell: bash
         env:
-          LAUNCH_SECONDS: ${{ inputs.launch_seconds }}
+          LAUNCH_SECONDS: ${{ inputs.launch_seconds || '30' }}
         run: |
           set -euo pipefail
           plist="$APP/Contents/Info.plist"
