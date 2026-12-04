@@ -12,6 +12,32 @@ fn agents_resume_after_restart_unless_the_file_says_no() {
 }
 
 #[test]
+fn the_resume_offer_asks_unless_the_person_said_never() {
+    use super::agent_resume_ask_from_config_text as asks;
+    assert!(asks("", "antigravity"), "no file: ask");
+    assert!(asks("{}", "antigravity"));
+    assert!(asks(r#"{"sessions": {"askAgentResume": true}}"#, "antigravity"));
+    // "Don't ask for any agent".
+    assert!(!asks(r#"{"sessions": {"askAgentResume": false}}"#, "antigravity"));
+    assert!(!asks(r#"{"sessions.askAgentResume": false}"#, "gemini"), "flat key");
+    // "Never for Antigravity": only that agent.
+    let never = r#"{"sessions": {"agentResumeNeverAsk": ["antigravity"]}}"#;
+    assert!(!asks(never, "antigravity"));
+    assert!(asks(never, "gemini"));
+    assert!(!asks(r#"{"sessions.agentResumeNeverAsk": ["kimi"]}"#, "kimi"), "flat key");
+    // An unreadable choice asks nothing.
+    assert!(!asks("{not json", "antigravity"));
+    assert!(!asks(r#"{"sessions": {"askAgentResume": "yes"}}"#, "antigravity"));
+    assert!(!asks(r#"{"sessions": {"agentResumeNeverAsk": "antigravity"}}"#, "antigravity"));
+    // Both forms in one file (a hand edit beside the Settings switch): a `false` in either wins,
+    // and Never in either holds.
+    let both = r#"{"sessions.askAgentResume": true, "sessions": {"askAgentResume": false}}"#;
+    assert!(!asks(both, "antigravity"));
+    let both = r#"{"sessions.agentResumeNeverAsk": ["kimi"], "sessions": {"agentResumeNeverAsk": ["antigravity"]}}"#;
+    assert!(!asks(both, "kimi") && !asks(both, "antigravity") && asks(both, "gemini"));
+}
+
+#[test]
 fn agents_cmux_mcp_is_on_unless_the_file_says_off() {
     use super::AgentsCmuxMcp as Choice;
     assert_eq!(Choice::from_config_text(""), Choice::On);
