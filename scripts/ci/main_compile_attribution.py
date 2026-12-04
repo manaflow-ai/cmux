@@ -589,14 +589,37 @@ def already_fixing(prs: Iterable[Mapping], culprit_pr: int, merged_at: str | Non
     return None
 
 
+def rate_limited(error: BaseException) -> bool:
+    """A read refused for the token's hourly budget (403 or 429 naming the rate limit)."""
+    text = str(error)
+    return bool(re.search(r": HTTP (403|429) ", text + " ")) and "rate limit" in text.lower()
+
+
+def skipped_report(head: str, error: BaseException) -> dict:
+    """No verdict: the read token's installation was out of calls (2026-11-30 22:48Z, cmux-bot at
+    12500 of 12500, run 46530261253 failed Analyze on main). The pass is skipped and keeps its last
+    state, as app_spend_mark.py's floor promises; the next run after the reset decides."""
+    print(f"::warning::compile attribution skipped: the read token is out of calls ({str(error)[:200]}); "
+          "the last state stands until the next run", file=sys.stderr)
+    report: dict = {"head": head, "state": "skipped", "newest_known": None, "newest_run": None,
+                    "breaks": [], "probes": [], "skipped": str(error)[:300]}
+    report["headline"] = headline(report)
+    return report
+
+
 def command_analyze(args: argparse.Namespace) -> int:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     # READ_TOKEN: an App's, with its own budget; the analysis only reads.
     gh = GitHub(os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"), token,
                 read_token=os.environ.get("READ_TOKEN") or "")
     head = args.head or git("rev-parse", "HEAD")
-    report = analyze(Source(gh), gh, head, args.log_wait)
-    target = fix_target(report)
+    try:
+        report = analyze(Source(gh), gh, head, args.log_wait)
+    except RuntimeError as error:
+        if not rate_limited(error):
+            raise
+        report = skipped_report(head, error)
+    target = fix_target(report) if report["state"] != "skipped" else None
     if target:
         pull = gh.pull(int(target["culprit"]["pr"]))
         target["culprit"]["merged_at"] = pull.get("merged_at")

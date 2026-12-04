@@ -100,6 +100,7 @@
     "iroh-release-gate.yml:tailscale-version-skew": {"class": "mac-build", "warm": [], "exempt": "cold: swift test into a scratch path the gate script empties first; no warm source wired yet"},
     "iroh-v2.yml:backend": {"class": "linux-js", "warm": [], "exempt": "cold: bun or npm install and TypeScript checks or tests with no dependency cache; no warm source wired yet"},
     "iroh-v2.yml:client": {"class": "mac-test", "warm": [], "exempt": "cold: swift build or test into a fresh .build; no warm source wired yet"},
+    "key-glass-probe.yml:probe": {"class": "linux-rust", "warm": [], "exempt": "cold: cargo from an empty target directory; no warm source wired yet"},
     "linux-tests.yml:test": {"class": "linux-js", "warm": ["actions-cache"]},
     "main-compile-probe.yml:compile": {"class": "mac-build", "warm": ["deriveddata-reuse", "ssd-cas", "actions-cache"]},
     "nightly-next-canary.yml:failed": {"class": "linux-build", "warm": [], "exempt": "files the canary issue and dispatches the rollback on the one-job Linux VM (cmux-gcp-nightly-jit-x64); compiles nothing"},

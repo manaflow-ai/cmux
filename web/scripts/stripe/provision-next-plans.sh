@@ -31,9 +31,9 @@ fi
 
 # plan id | product name | monthly cents | lookup key | description (checkout shows it)
 PLANS=(
-  "next_plus|cmux NEXT Plus|2000|cmux-next-plus-monthly-20|Up to 8 Cloud machines running at once, each up to 4 vCPU and 16 GB RAM with a 64 GB disk. 30,000 machine minutes included each month."
-  "next_pro|cmux NEXT Pro|5000|cmux-next-pro-monthly-50|Up to 32 Cloud machines running at once, each up to 8 vCPU and 32 GB RAM with a 128 GB disk. 75,000 machine minutes included each month."
-  "next_max|cmux NEXT Max|20000|cmux-next-max-monthly-200|Up to 64 Cloud machines running at once, each up to 32 vCPU and 64 GB RAM with a 256 GB disk. 300,000 machine minutes included each month."
+  "next_plus|cmux NEXT Plus|2000|cmux-next-plus-monthly-20|Up to 8 Cloud machines running at once, each up to 4 vCPU and 16 GB RAM with a 64 GB disk. 90,000 machine minutes included each month, plus 50 GiB-months paused storage."
+  "next_pro|cmux NEXT Pro|5000|cmux-next-pro-monthly-50|Up to 32 Cloud machines running at once, each up to 8 vCPU and 32 GB RAM with a 128 GB disk. 225,000 machine minutes included each month, plus 150 GiB-months paused storage."
+  "next_max|cmux NEXT Max|20000|cmux-next-max-monthly-200|Up to 64 Cloud machines running at once, each up to 16 vCPU and 64 GB RAM with a 256 GB disk. 900,000 machine minutes included each month, plus 600 GiB-months paused storage."
 )
 
 if [[ "${CMUX_NEXT_PLANS_PRINT:-}" == "1" ]]; then
