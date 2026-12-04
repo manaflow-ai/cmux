@@ -449,8 +449,7 @@ struct TerminalWindowFrameSyncTests {
         return (pressed && screen.root.context.hosts["p2"]?.frame != frame, steps)
     }
 
-    /// Normal motion, one press that moves the p1 | p2 divider toward `direction` (default Ctrl-Shift-L on p1: p2 shrinks;
-    /// Left is Ctrl-Shift-H on p2, pane keys "One edge"), stepped one frame per commit
+    /// Normal motion, one press moving the p1 | p2 divider (`direction`, default L on p1: p2 shrinks), stepped one frame per commit
     /// (the step, its layout pass, its commit) to the landing, recorded from the press to rest.
     /// `pacedByRefresh`: after each frame's commit, commits until one refresh of wall-clock time passed since the step
     /// (the renderer draws the size asked ahead meanwhile), with a line of output in each terminal. Returns whether p2
@@ -468,8 +467,7 @@ struct TerminalWindowFrameSyncTests {
         let refresh = Duration.milliseconds(refreshMs(of: screen.window))
         recorder.start()
         let pressed = ContinuousClock.now
-        let pane: LayoutPaneID = direction == .right ? "p1" : "p2"
-        let moved = PaneResize.press(pane, direction, model: screen.model, view: screen.root)
+        let pane: LayoutPaneID = direction == .right ? "p1" : "p2", moved = PaneResize.press(pane, direction, model: screen.model, view: screen.root)
         var moving = true, steps = 0, firstFrameMs = 0.0, stepMs: [Double] = []
         while moving, steps < 240 {
             let stepped = ContinuousClock.now

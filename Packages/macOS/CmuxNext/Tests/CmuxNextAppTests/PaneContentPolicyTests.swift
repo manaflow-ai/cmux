@@ -235,8 +235,7 @@ struct PaneContentPolicyTests {
         }
     }
 
-    /// A press and its reverse in one key hold (Ctrl-Shift-H on p2, then L on p1 4 frames later, before the first lands;
-    /// pane keys, "One edge": the reverse is the same key on the pane across the edge): the panes
+    /// A press and its reverse in one key hold (H on p2, then L on p1 4 frames later, before the first lands): the panes
     /// rest where they began. Each terminal's surface has its pane's size in every refresh and rests at its start size; its
     /// PTY gets at most one grid per read of its grids and per 25 ms window (m18: the view's grid coalesced; m6 sent each
     /// press's final grid by its first frame), and ends at its start grid.
@@ -428,8 +427,7 @@ struct PaneContentPolicyTests {
     }
 
     /// Review of #35470 at c4d6c936c92 (H1 b): Ctrl-Shift-J on p1 twice (its prompt
-    /// in the lower half), then Ctrl-Shift-K on p2 before the landing (pane keys, "One edge": K on p1, at the window's
-    /// top, would grow p1 again). The rest is still taller than at the start of the hold,
+    /// in the lower half), then Ctrl-Shift-K on p2 before the landing. The rest is still taller than at the start of the hold,
     /// so the K press kept a bottom hold at its final size, shorter than p1's area mid-spring: a band of the terminal's
     /// ground showed at the top of the pane until the landing (#35914 gave such a hold the area's frame). cmux-ad m14
     /// replaced the hold: in every frame p1's surface has its area's height, on its top edge, and holds nothing.
@@ -463,8 +461,7 @@ struct PaneContentPolicyTests {
     }
 
     /// Review of #35470 at 447f784c3cf (G1 a): Ctrl-Shift-J grows p1 down with its prompt in the lower half;
-    /// Ctrl-Shift-K on p2 before the landing reverses it (pane keys, "One edge": K on p1, at the window's top, would grow
-    /// p1 again).
+    /// Ctrl-Shift-K on p2 before the landing reverses it (K on p1, at the window's top, would grow p1 again).
     /// The J press held p1's surface at its final size on the bottom edge (F2) and the bottom hold stayed until the
     /// landing, so the shrinking pane showed the text with its top step cut off over an empty band. cmux-ad m14 (switch on)
     /// and m18 (switch off too; m19 deleted the switch) replaced that hold: the J press holds nothing, and each surface has its
