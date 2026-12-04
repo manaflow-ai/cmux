@@ -42,14 +42,16 @@ final class FrameProbe {
     @ObservationIgnored private var busy: CFTimeInterval = 0
     @ObservationIgnored private var keyboardHost: UIView?
 
+    @ObservationIgnored private var markerObserver: MarkerObserver?
+
     private init() {
-        NotificationCenter.default.addObserver(forName: TabsKitFrameProbe.markerNotification, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let view = note.object as? UIView else { return }
-                self?.markers.add(view)
-            }
-        }
+        let observer = MarkerObserver(self)
+        markerObserver = observer
+        NotificationCenter.default.addObserver(observer, selector: #selector(MarkerObserver.marker(_:)),
+                                               name: TabsKitFrameProbe.markerNotification, object: nil)
     }
+
+    fileprivate func addMarker(_ view: UIView) { markers.add(view) }
 
     /// Samples every frame for `seconds`, under `label`; the report replaces the last one.
     func begin(_ label: String, seconds: Double = 3) {
@@ -192,11 +194,22 @@ final class FrameProbe {
         if let observer { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes) }
     }
 
-    /// The display link's target, so the link (which retains it) does not retain the probe.
-    private final class Ticker: NSObject {
+    /// The display link's target, so the link (which retains it) does not retain the probe. The
+    /// link is added to the main run loop, so it calls on the main thread.
+    @MainActor private final class Ticker: NSObject {
         weak var probe: FrameProbe?
         init(_ probe: FrameProbe) { self.probe = probe }
-        @objc func tick(_ link: CADisplayLink) { MainActor.assumeIsolated { probe?.tick(link) } }
+        @objc func tick(_ link: CADisplayLink) { probe?.tick(link) }
+    }
+
+    /// Markers announce themselves from `didMoveToWindow`, on the main thread.
+    @MainActor private final class MarkerObserver: NSObject {
+        weak var probe: FrameProbe?
+        init(_ probe: FrameProbe) { self.probe = probe }
+        @objc func marker(_ note: Notification) {
+            guard let view = note.object as? UIView else { return }
+            probe?.addMarker(view)
+        }
     }
 }
 
