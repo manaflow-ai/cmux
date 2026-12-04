@@ -57,7 +57,7 @@ struct CloudMove {
     /// Why the invocation's tab cannot move (its menu rows disabled with it, every run refused); nil when a Retry only reopens it.
     func refusal(_ invocation: ActionInvocation, context: AppActionContext) -> String? {
         // An agent's run names its own chat, not the focused tab: its ask checks that chat (``CloudMoveAsks``).
-        guard !CloudMoveAsks.isAgent(invocation), let (tab, _) = context.daemonTab(invocation), let reason = Self.refusal(tab, services) else { return nil }
+        guard !invocation.isAgentRun, let (tab, _) = context.daemonTab(invocation), let reason = Self.refusal(tab, services) else { return nil }
         if case .show = services.cloud.moveRetries[tab.id] { return nil } // read only on a refusal: a defaults read per menu validation
         return reason
     }

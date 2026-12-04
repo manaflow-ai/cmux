@@ -12,6 +12,8 @@ export interface PlaceActions {
   setMode(mode: PlaceMode): void;
   /// Keep Running on (`high`) or off (`normal`): `chatPriority.set`.
   setPriority(priority: "high" | "normal"): void;
+  /// AutoCloud's reserve (`cloud.autoReservePercent`), one of `place.reserve.stops`; the app writes the setting.
+  setReserve(percent: number): void;
   cancel(): void;
   retry(): void;
 }
@@ -48,6 +50,7 @@ export function placeActions(session: string, say?: (text: string) => void, clai
   return {
     setMode: (mode) => run({ id: "chatPlace.set", mode, ...carried() }),
     setPriority: (priority) => run({ id: "chatPriority.set", priority }),
+    setReserve: (percent) => run({ id: "cloudReserve.set", percent }),
     cancel: () => run({ id: "chatMove.cancel" }),
     retry: () => run({ id: "chatMove.retry", ...carried() }),
   };

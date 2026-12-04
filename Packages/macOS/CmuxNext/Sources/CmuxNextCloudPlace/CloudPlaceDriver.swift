@@ -330,6 +330,8 @@ public final class CloudPlaceDriver {
         Task { @MainActor [weak self] in
             let verdict = await host.placeVerdict()
             guard let self else { return }
+            // Session Info's AutoCloud row reads the same verdict (``CloudPlaceFlows/reserveRow(session:keep:)``).
+            if place.lastVerdict != verdict { place.lastVerdict = verdict }
             decide(verdict: verdict)
             evaluating = false
             if again { again = false; evaluate() }

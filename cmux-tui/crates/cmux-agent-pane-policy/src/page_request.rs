@@ -501,6 +501,11 @@ fn run_action(p: &Params) -> Option<Value> {
         p.optional("mode", |m| id == "chatPlace.set" && ["local", "cloud", "auto"].contains(&m))?;
     let priority =
         p.optional("priority", |m| id == "chatPriority.set" && ["high", "normal"].contains(&m))?;
+    // The AutoCloud row's slider: a whole percent, only for its own action.
+    let percent = match p.get("percent") {
+        None => None,
+        Some(v) => Some(v.as_i64().filter(|n| id == "cloudReserve.set" && (0..=100).contains(n))?),
+    };
     let cargo = ["chatPlace.set", "chatMove.retry"].contains(&id);
     let queued = match p.get("queued") {
         None => None,
@@ -526,6 +531,7 @@ fn run_action(p: &Params) -> Option<Value> {
             "id": id, "session": session, "environment": environment, "handoff": handoff, "app": app,
             "repo": repo, "returnTo": return_to, "org": org, "mode": mode, "queued": queued,
             "hasDraft": has_draft, "sessions": sessions, "priority": priority,
+            "percent": percent,
         }),
     ))
 }

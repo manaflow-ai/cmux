@@ -47,19 +47,19 @@ extension CloudHandlers {
                 && services.agentTabs.gitLink?(tab)?.isLocal == true
         }
         bind(CloudMove.action, registry, reason: reason) { invocation in
-            if CloudMoveAsks.isAgent(invocation) { return try services.cloud.moveAsks.ask(invocation, services: services) }
+            if invocation.isAgentRun { return try services.cloud.moveAsks.ask(invocation, services: services) }
             try CloudMove(services: services).start(invocation, context: context)
         }
         bind(CloudBringBack.action, registry, reason: reason) { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
+            guard !invocation.isAgentRun else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
             try CloudBringBack(services: services).start(invocation, context: context)
         }
         bind(CloudTransferLocal.action, registry, reason: reason) { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
+            guard !invocation.isAgentRun else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
             try CloudTransferLocal(services: services).start(invocation, context: context)
         }
         bind(CloudBringBack.toMachine, registry, reason: reason) { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
+            guard !invocation.isAgentRun else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
             try CloudBringBack(services: services).start(invocation, context: context, toMachine: true)
         }
         bindSSHMove(into: registry, context: context)
@@ -77,7 +77,7 @@ extension CloudHandlers {
             // A cancel is never refused; the rest only for why this chat cannot move now (`reason`), never an experiment switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
             let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() }, modes = { services.settings?.snapshot.placeModes ?? [] }
             bind(id, registry, reason: cancels ? allowed : gated) { invocation in
-                guard !CloudMoveAsks.isAgent(invocation), !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
+                guard !invocation.isAgentRun, !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
                 let tab = context.daemonTab(invocation)?.0.id, named = CloudPlaceDriver.named(invocation["sessions"]?.stringValue), row = CloudPlaceDriver.row(named)
                 switch id {
                 case AppServices.placeSet:
@@ -96,6 +96,7 @@ extension CloudHandlers {
                 }
             }
         }
+        CloudReserveAction(settings: { services.settings }).bind(into: registry)
         // A chat that cannot move now (no first message yet) shows its rows disabled with why, and every run refuses with it.
         let refusal: @MainActor (ActionInvocation) -> String? = { CloudMove(services: services).refusal($0, context: context) }
         context.setTargetReason(CloudMove.action, refusal)
@@ -114,7 +115,7 @@ extension CloudHandlers {
             source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? [])
         }
         registry.bindEffect("agent.moveToMachine") { invocation in
-            guard !CloudMoveAsks.isAgent(invocation) else { return .refused(SSHChatMoveStrings.personOnly) }
+            guard !invocation.isAgentRun else { return .refused(SSHChatMoveStrings.personOnly) }
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }
             let key = services.agentTabs.tabKey(of: tab)
             guard let acpmux = QuitAgents.environment(services), var record = services.agentTabs.record(for: key)?.record else { return .refused(SSHChatMoveStrings.failed) }

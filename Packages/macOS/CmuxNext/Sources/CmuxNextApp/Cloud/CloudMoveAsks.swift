@@ -47,11 +47,6 @@ final class CloudMoveAsks {
     var defaults: @MainActor () -> UserDefaults? = { nil }
     private var grants = CloudMoveAlwaysGrants()
 
-    /// Whether `invocation` is an agent's: a cmux MCP run, or one naming the agent chat that sent it.
-    static func isAgent(_ invocation: ActionInvocation) -> Bool {
-        invocation.origin == .mcp || invocation.callerAgentSession != nil
-    }
-
     /// The agent's ask: checks the chat, then (in tracked work) shows the card in it, or moves at
     /// once from an "Always" folder. Throws before anything shows when the chat can't move.
     func ask(_ invocation: ActionInvocation, services: AppServices) throws {

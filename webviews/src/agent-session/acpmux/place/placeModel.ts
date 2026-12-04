@@ -96,6 +96,44 @@ export interface PlaceState {
   /// RFD 0080 piece 4: what AutoSize did to the chat's computer (Rust `autosize_row::Row`, oldest first), behind
   /// `cmux.cloud.autosizeRows`; absent while there is none.
   readonly autosize?: readonly AutoSizeRow[];
+  /// RFD 0072's AutoCloud reserve for Session Info's slider (Rust `reserve_row::row`, FFI `cloud_hybrid_reserve_row`):
+  /// the share of this computer Auto keeps free, and what the agents use now. Absent from an older app.
+  readonly reserve?: PlaceReserve;
+}
+
+/// The AutoCloud slider's state: the reserve kept free (`keep`, a stop of `stops`, in percent), the share agents may
+/// use (`limit`), the share they use now (`used`, absent before the daemon measures), and whether that is past the
+/// limit (`over`). `out` is why the reserve rule holds this chat on Cloud, when it does.
+export interface PlaceReserve {
+  readonly keep: number;
+  readonly stops: readonly number[];
+  readonly index: number;
+  readonly limit: number;
+  readonly used?: number;
+  readonly over: boolean;
+  readonly out?: string;
+}
+
+/// The app's `place.reserve`, or nothing for a shape this build does not read.
+export function reserveOf(value: unknown): PlaceReserve | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const stops = Array.isArray(raw.stops) ? raw.stops.flatMap((v) => (num(v) === undefined ? [] : [v as number])) : [];
+  const keep = num(raw.keep);
+  const limit = num(raw.limit);
+  const index = num(raw.index);
+  if (keep === undefined || limit === undefined || index === undefined || stops.length < 2) return undefined;
+  const used = num(raw.used);
+  return {
+    keep,
+    stops,
+    index: Math.min(Math.max(0, Math.round(index)), stops.length - 1),
+    limit,
+    ...(used !== undefined ? { used } : {}),
+    over: raw.over === true,
+    ...(typeof raw.out === "string" && raw.out ? { out: raw.out } : {}),
+  };
 }
 
 /// Keep Running's state for one chat: asked for (`priority`), holding a slot (`lit`) or waiting for one, and the plan's slots.
@@ -288,6 +326,7 @@ export function placeOf(value: unknown): PlaceState | undefined {
     ? MODES.filter((mode) => (raw.modes as readonly unknown[]).includes(mode))
     : undefined;
   const autosize = autoSizeRowsOf(raw.autosize);
+  const reserve = reserveOf(raw.reserve);
   return {
     mode: raw.mode as PlaceMode,
     at: raw.at === "cloud" ? "cloud" : "local",
@@ -300,6 +339,7 @@ export function placeOf(value: unknown): PlaceState | undefined {
     ...(status ? { status } : {}),
     ...(modes ? { modes } : {}),
     ...(autosize ? { autosize } : {}),
+    ...(reserve ? { reserve } : {}),
   };
 }
 

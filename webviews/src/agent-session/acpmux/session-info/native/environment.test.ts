@@ -86,3 +86,37 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   const all = rows({ cloud: cloud(), remoteControl: { on: false, set: () => undefined } });
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
+
+// Leo, 2026-12-01: "the remote control row i was thinking about it being the autocloud slider for how many resources
+// it'd be until auto moving to cloud and back and whatnot".
+const RESERVE = { keep: 75, stops: [0, 25, 50, 75], index: 3, limit: 25, used: 38, over: true } as const;
+
+test("AutoCloud's row stands in Remote Control's slot: the kept share, the agents' use and its stops on AutoCloud", () => {
+  const picked: number[] = [];
+  const all = rows({
+    cloud: cloud({
+      view: { lit: true, pin: "auto", at: "local", used: 0, total: 0 },
+      reserve: RESERVE,
+      setReserve: (p) => picked.push(p),
+    }),
+    remoteControl: { on: false, set: () => undefined },
+  });
+  const ids = all.map((row) => row.id);
+  expect(ids.indexOf("autoCloud")).toBeLessThan(ids.indexOf("remoteControl"));
+  const row = all.find((r) => r.id === "autoCloud");
+  expect(row?.title).toBe(translate("sessionInfo.autoCloud.name"));
+  expect(row?.tone).toBe("waiting");
+  expect(row?.meter).toBe(0.38);
+  expect(row?.menu?.map((item) => item.disabled === true)).toEqual([false, false, false, true]);
+  expect(row?.subtitle).toContain(translate("sessionInfo.autoCloud.over"));
+});
+
+test("off AutoCloud the row says how to turn it on and offers no stops; no reading, no row", () => {
+  const off = rows({ cloud: cloud({ reserve: RESERVE, setReserve: () => undefined }) }).find(
+    (r) => r.id === "autoCloud",
+  );
+  expect(off?.subtitle).toBe(translate("sessionInfo.autoCloud.off"));
+  expect(off?.menu).toBeUndefined();
+  expect(off?.meter).toBeUndefined();
+  expect(rows({ cloud: cloud() }).some((r) => r.id === "autoCloud")).toBe(false);
+});
