@@ -156,7 +156,7 @@ public final class AgentPageRedraw {
                   let pane, pane.superview === place, pane.frame.size == size, (pane as? AgentPaneView)?.isUntouchedNewTab == true else { return }
             self?.remembered = (image, size, appearance, generation)
             guard generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
-            AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation, theme: AgentPaneNewTabFrame.shared.theme(in: pane))
+            AgentPaneNewTabFrame.shared.store(image, size: size, appearance: appearance, generation: generation, theme: AgentPaneNewTabFrame.shared.theme(in: pane), window: pane.window)
         }
     }
 
@@ -174,7 +174,7 @@ public final class AgentPageRedraw {
             defer { completion() }
             guard let image = await page?.clearAreaSnapshot(), let pane, pane.superview === place, pane.frame.size == size,
                   (pane as? AgentPaneView)?.isUntouchedNewTab == true, generation == frames.generation, let model, frames.shows(model).0 else { return }
-            frames.store(image, size: size, appearance: appearance, generation: generation, theme: look.theme)
+            frames.store(image, size: size, appearance: appearance, generation: generation, theme: look.theme, window: pane.window)
         }
     }
 

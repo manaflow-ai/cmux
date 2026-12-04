@@ -27,10 +27,14 @@ public final class AgentPaneNewTabFrame {
     public var sizesHeld: [CGSize] { frames.filter { $0.generation == generation }.map(\.size) }
     /// Bumped on every content change: a frame from an older generation shows old content.
     public private(set) var generation: UInt64 = 0
-    private var frames: [(image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, look: Look)] = []
+    private var frames: [(image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, look: Look, window: ObjectIdentifier?)] = []
     /// Frames kept: the sizes of a split workspace's panes and of the whole area. The bound of the store: at most this many
-    /// pictures of a page's own area as the page gave it (Chromium's PNG, WebKit's snapshot), none composed or padded to its
-    /// pane; drawn, one takes at most its area's pixels x 4 bytes (a 1200x760 pt area at 2x: 14.6 MB; four: 58 MB).
+    /// pictures of a page's own area as the page gave it, none composed or padded to its pane, each in one form only (its
+    /// decoded pixels: Chromium's PNG is decoded off the main actor and not kept, ``PageWebView/clearAreaSnapshot()``; a
+    /// WebKit snapshot is pixels). One takes its area's pixels x 4 bytes: a 1200x760 pt area at 2x is 2400 x 1520 x 4 =
+    /// 14.6 MB; the worst case, a 6K display at 2x (a 3008x1692 pt window, its pane area about 6016x3300 px), is about
+    /// 79 MB, four 318 MB. They go at a memory warning (``dropAll()``, from the spare pool's pressure state), with
+    /// their window (``windowClosed(_:)``) and at every content change.
     static let sizes = 4
 
     /// What a picture was drawn with besides its pane's size, appearance and content: the screen's backing scale (a picture
@@ -117,12 +121,23 @@ public final class AgentPaneNewTabFrame {
     public static func row(over page: NSImage, in size: CGSize) -> CGFloat { max(0, size.height - page.size.height) }
 
     /// Keeps `image` (the page's own area, ``fits(_:in:)``) as the frame of a pane of `size` and `appearance`, the newest one.
-    func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, theme: String? = nil) {
+    /// `window`: the window it was taken in; its pictures go when it closes.
+    func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64, theme: String? = nil, window: NSWindow? = nil) {
         guard Self.fits(image, in: size) else { return }
         frames.removeAll { $0.size == size && $0.appearance == appearance }
         let pixels = image.representations.first.map { CGFloat($0.pixelsWide) } ?? 0, row = Self.row(over: image, in: size)
-        frames.append((image, size, appearance, generation, Look(scale: pixels > 0 ? (pixels / size.width).rounded() : 0, theme: theme, row: row)))
+        frames.append((image, size, appearance, generation, Look(scale: pixels > 0 ? (pixels / size.width).rounded() : 0, theme: theme, row: row), window.map(ObjectIdentifier.init)))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
+    }
+
+    /// Drops every picture: the app's memory level is not normal (the spare pool's pressure state).
+    public func dropAll() {
+        frames = []
+    }
+
+    /// Drops the pictures taken in `window`, which closes.
+    public func windowClosed(_ window: NSWindow) {
+        frames.removeAll { $0.window == ObjectIdentifier(window) }
     }
 
     /// What one page draws: the chat list and model it last drew, and how many answers it got.
@@ -179,7 +194,7 @@ public final class AgentPaneNewTabFrame {
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
                       view.superview is PageOffscreenParking, view.isUntouchedNewTab, let snapshot = await redraw.snapshot(), view.snapshotKeepsClearAreas,
                       !view.pageDrawsOverCovers, takenAt == self.generation, self.shows(view.model) == before else { return } // the engine read before the await
-                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: self.theme(in: view))
+                self.store(snapshot, size: size, appearance: appearance, generation: takenAt, theme: self.theme(in: view), window: view.window)
             }
         }
     }

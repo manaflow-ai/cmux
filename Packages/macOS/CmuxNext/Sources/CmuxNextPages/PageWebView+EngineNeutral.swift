@@ -2,6 +2,7 @@ public import AppKit
 public import CmuxNextDesign
 import CmuxNextBrowserCore
 import Foundation
+import ImageIO
 import WebKit
 
 // Calls a host makes on a page whichever engine shows it (WebKit, or Chromium through the DevTools
@@ -50,10 +51,21 @@ extension PageWebView {
     public func clearAreaSnapshot() async -> NSImage? {
         guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
         guard let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams),
-              let data = await Self.screenshotData(json), let image = NSImage(data: data) else { return nil }
+              let data = await Self.screenshotData(json), let pixels = await Self.decodedPixels(data) else { return nil }
         // The viewport: the page window lays its web contents one point under its top edge (``chromiumFrameBand``).
-        image.size = NSSize(width: bounds.width, height: max(0, bounds.height - Self.chromiumFrameBand))
-        return image
+        return NSImage(cgImage: pixels, size: NSSize(width: bounds.width, height: max(0, bounds.height - Self.chromiumFrameBand)))
+    }
+
+    /// `data` (a PNG) decoded into a bitmap of its own, off the main actor: a picture kept to draw at once (a New Tab
+    /// page's, ``clearAreaSnapshot()``) keeps one form only. An image made from the PNG kept the PNG and, once drawn, its
+    /// decoded pixels too; decoded at the draw, it cost the main thread in the frame that showed it.
+    @concurrent nonisolated static func decodedPixels(_ data: Data) async -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 
     /// `Page.captureScreenshot` for ``clearAreaSnapshot()``.

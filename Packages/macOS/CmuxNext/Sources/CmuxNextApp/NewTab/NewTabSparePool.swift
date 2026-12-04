@@ -138,6 +138,7 @@ final class NewTabSparePool {
             [weak self] note in
             let window = note.object as? NSWindow
             MainActor.assumeIsolated { // main-proof: observer on queue: .main
+                if let window { AgentPaneNewTabFrame.shared.windowClosed(window) } // the New Tab pictures taken in it
                 guard let self, let window, window === self.target else { return }
                 let next = self.services.windows.controllers.compactMap(\.window).first { $0 !== window && $0.isVisible }
                 if let next { self.retarget(next) } else { self.dropAll() }
@@ -397,7 +398,10 @@ final class NewTabSparePool {
     private func watchMemoryPressure() {
         guard pressureObservation == nil else { return }
         pressureObservation = memoryPressure.observe { [weak self] level in
-            if level != .normal { self?.dropAll() } else if self?.warm.isReading == false { self?.scheduleWarm() } // a normal the warm read: it makes the spare itself
+            if level != .normal {
+                self?.dropAll()
+                AgentPaneNewTabFrame.shared.dropAll() // the New Tab pictures too: up to four decoded page areas
+            } else if self?.warm.isReading == false { self?.scheduleWarm() } // a normal the warm read: it makes the spare itself
         }
     }
 }
