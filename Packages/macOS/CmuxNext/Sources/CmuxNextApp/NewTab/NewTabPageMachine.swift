@@ -52,14 +52,25 @@ extension AgentPaneView {
         return OmnibarRowMorph(from: rowBefore, to: omnibarRow(of: content?.view))
     }
 
-    /// Made once per page view; a spare page adopted by another tab, or moved to another machine's pane, follows its tab.
+    /// Made once per page view, or ahead at idle for a parked spare (``prepareOmnibarRow(services:)``), so the key's turn
+    /// builds none; a spare page adopted by another tab, or moved to another machine's pane, follows its tab.
     private func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
-        if let row = topBar.view as? NewTabOmnibarRow {
-            (row.key, row.machine) = (key, machine)
-            row.entry.state.profileBadge = services.cache.profileBadge?(key)
-            row.findExtensions()
-            return
-        }
+        let row = (topBar.view ?? topBar.ahead) as? NewTabOmnibarRow ?? makeOmnibarRow(key: key, services: services)
+        (row.key, row.machine) = (key, machine)
+        row.entry.state.profileBadge = services.cache.profileBadge?(key)
+        row.findExtensions()
+        if topBar.view !== row { topBar.set(row, height: { [weak row] in row?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak row] in row?.focusLocation() }) }
+    }
+
+    /// The pool's idle prepare of a parked spare (NewTabSparePool): its row, made now and kept in no view tree
+    /// (``AgentPaneTopBar/ahead``). The key's show sets its tab, machine, badge and extensions (`attachOmnibarRow`).
+    func prepareOmnibarRow(services: AppServices) {
+        guard model.newTab != nil, topBar.view == nil, topBar.ahead == nil else { return }
+        topBar.ahead = makeOmnibarRow(key: "", services: services)
+    }
+
+    private func makeOmnibarRow(key: String, services: AppServices) -> NewTabOmnibarRow {
+        services.newTabSpares.omnibarRowBuilds += 1
         weak var row: NewTabOmnibarRow?
         let actions = NewTabOmnibarRow.Actions(open: { [weak services] url, beside in
             guard let row, let handler = services?.agentTabs.newTabPage(row.key, machine: row.machine)?.handler else { return }
@@ -71,12 +82,10 @@ extension AgentPaneView {
         }, extensions: { [weak services] in services?.cache.cef.extensionStore(for: .default) })
         let made = NewTabOmnibarRow(key: key, cardClip: self, suggestions: { services.cache.suggestionEngine(forPage: $0) },
                                     history: services.cache.history(for: .default), actions: actions)
-        made.machine = machine
         made.entry.state.configureToolbar = { [weak services] buttons in
             buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback }
         }
-        made.entry.state.profileBadge = services.cache.profileBadge?(key)
         row = made
-        topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() })
+        return made
     }
 }

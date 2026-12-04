@@ -199,11 +199,14 @@ final class NewTabSparePool {
     private(set) var deferredPrepares = 0; private var preparer = AgentPaneNewTabPreparer()
     /// The pool's looks at its parked pages, and the whole pages it built for them (tests read them).
     private(set) var prepareChecks = 0, pagePrepares = 0
+    /// New Tab omnibar rows built (`AgentPaneView.prepareOmnibarRow`, else at a page's show): a test reads the key's turn.
+    var omnibarRowBuilds = 0
     /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
     /// A page that draws the target's screen already is left alone: a tab selection in the same folder builds no page.
     private func prepareParked() {
         guard !refills.isOpening else { return }
         prepareChecks += 1
+        for view in slot.all where view.superview === parking { view.prepareOmnibarRow(services: services) } // its row, so Cmd-T builds none
         if reservedNeedsPrepare { services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() } }
         let screen = preparedPage(screen: true), parked = slot.all.filter { $0.superview === parking && $0.model.newTab?.drawsSameScreen(as: screen) != true }
         let ready = parked.contains { $0.model.hasHandshake && $0.model.hasPainted }
@@ -310,6 +313,7 @@ final class NewTabSparePool {
         preparer.reset()
         for view in slot.dropAll() {
             covers.forget(view)
+            view.topBar.ahead = nil // its row made ahead, never shown
             view.removeFromSuperview()
             view.close()
         }
