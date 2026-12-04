@@ -84,18 +84,22 @@ extension RemoteTmuxControlConnection {
 
     /// When the watch should next look, or nil once the connection is no longer connected.
     /// Internal so a test can read what the watch would do without waiting for it.
+    ///
+    /// Also nil while a stream that stopped answering is being left to resume by itself (see
+    /// ``handleUnansweredStream(cause:)``): there is nothing to ask it until it delivers output, and
+    /// that output re-arms the watch.
     func nextTransportLivenessWake() -> ContinuousClock.Instant? {
-        guard connectionState == .connected else { return nil }
+        guard connectionState == .connected, unansweredSince == nil else { return nil }
         let now = transportLiveness.now()
         if case .wait(let until) = transportLiveness.policy.decide(now: now) { return until }
         return now
     }
 
     /// Acts on the liveness decision for `now`: sends the probe, or treats a probe that went
-    /// unanswered as a dropped transport and reconnects.
+    /// unanswered as a stream that stopped answering. ssh reconnects; et is left to resume it.
     @discardableResult
     func checkTransportLiveness(now: ContinuousClock.Instant) -> RemoteTmuxTransportLiveness.Decision {
-        guard connectionState == .connected else {
+        guard connectionState == .connected, unansweredSince == nil else {
             return .wait(until: now + RemoteTmuxTransportLiveness.probeAfterSilence)
         }
         let decision = transportLiveness.policy.decide(now: now)
@@ -116,10 +120,9 @@ extension RemoteTmuxControlConnection {
                 return transportLiveness.policy.decide(now: now)
             }
             let seconds = Int(silentFor.components.seconds)
-            record("transport-stall silent=\(seconds)s")
             cmuxDebugLog(
                 "remote.stall host=\(host.destination) silent=\(seconds)s pending=\(pendingCommands.count)")
-            beginReconnecting()
+            handleUnansweredStream(cause: "transport-stall silent=\(seconds)s")
         }
         return decision
     }
