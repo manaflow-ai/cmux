@@ -1069,6 +1069,7 @@ test("landNewestTail ignores stale skipped-range status, clears asks on turn_res
   dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
 
   await until(() => hasAnswer(latest, 28), "landNewestTail landed turn 28");
+  expect(latest?.summary?.status).toBe("idle");
   expect(latest?.isWorking).toBe(false);
   expect(latest?.permission).toBeUndefined();
   expect(latest?.secret).toBeUndefined();

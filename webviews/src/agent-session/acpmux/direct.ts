@@ -4620,9 +4620,20 @@ export class AcpmuxDirectClient {
     attempt: number,
     options: { hidden?: boolean; silentIfEmpty?: boolean; preferNewestTail?: boolean } = {},
   ): void {
-    // Past `newerLeft`: `loadNewer` brings it. Flush any deferred `hiddenEmit` if no lag read runs.
+    // Past `newerLeft`: `loadNewer` brings it. If a retrying lag read hit this boundary, settle it
+    // (restarting from any queued `again` below the window, else flushing any deferred `hiddenEmit`).
     if (this.newerLeft && afterSeq >= this.newerLeft.after) {
-      if (this.lagRead?.sessionId !== sessionId || this.lagRead?.generation !== generation) this.flushHiddenEmit();
+      const out = this.lagRead;
+      if (attempt > 0 && out && out.sessionId === sessionId && out.generation === generation) {
+        this.lagRead = undefined;
+        if (out.again !== undefined && out.again < this.newerLeft.after) {
+          this.readMissedAfterLag(sessionId, generation, out.again, 0);
+        } else {
+          this.flushHiddenEmit();
+        }
+        return;
+      }
+      if (out?.sessionId !== sessionId || out?.generation !== generation) this.flushHiddenEmit();
       return;
     }
     const out = this.lagRead;
@@ -4949,7 +4960,7 @@ export class AcpmuxDirectClient {
       this.usageFromSeq = hasMore && held.length > 0 ? held[0]!.seq : 0;
       acpmuxPerf.recordsTaken("read", held.length, held.at(-1)!.seq);
       this.sawPrompts(held);
-      this.rebuildKeepingLiveState(afterSeq, undefined, skippedMux);
+      this.rebuildKeepingLiveState(afterSeq, undefined, skippedMux, true);
       for (const [other, gap] of this.gapReads)
         if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq)) this.gapReads.delete(other);
       const through = readThroughOf(tailResult, page, afterSeq);
@@ -5010,7 +5021,7 @@ export class AcpmuxDirectClient {
               mergeIntoHeld(this.events, read);
               acpmuxPerf.recordsTaken("read", read.length, read.at(-1)!.seq);
               this.sawPrompts(read);
-              this.rebuildKeepingLiveState(afterSeq, afterSeq + 1);
+              this.rebuildKeepingLiveState(afterSeq, afterSeq + 1, undefined, true);
             }
             for (const [other, gap] of this.gapReads)
               if (other === key || (gap.sessionId === sessionId && gap.seq >= afterSeq)) this.gapReads.delete(other);
@@ -5107,8 +5118,14 @@ export class AcpmuxDirectClient {
       mergeIntoHeld(this.events, missed);
       acpmuxPerf.recordsTaken("read", missed.length, missed.at(-1)!.seq);
       this.sawPrompts(missed);
-      // Refold from the hole (`changedFrom`).
-      this.rebuildKeepingLiveState(replayLiveState ? afterSeq : undefined, afterSeq + 1);
+      // Refold from the hole (`changedFrom`). Drain cancelled asks on turn end only when catching
+      // up live state at the chat's live end (`!this.newerLeft`).
+      this.rebuildKeepingLiveState(
+        replayLiveState ? afterSeq : undefined,
+        afterSeq + 1,
+        undefined,
+        replayLiveState && !this.newerLeft,
+      );
     }
     // Also clears older failed reads starting at or past `afterSeq`.
     for (const [other, gap] of this.gapReads)
@@ -9715,17 +9732,53 @@ export class AcpmuxDirectClient {
   /// Keeps live summary, queue, permission; reapplies events after replayAfterSeq. `changedFrom`:
   /// `rebuild`. `skippedMux`: mux records strictly between `replayAfterSeq` and `this.events[0]` on
   /// a tail jump, applied before `rebuild` so live state updates while skipped-turn row artifacts
-  /// are wiped by `rebuild`.
+  /// are wiped by `rebuild`. `drainAsksOnTurnEnd`: true only for live-end gap/tail-jump catch-up
+  /// (never historical repairs or `newerLeft`-clamped windows), draining asks cancelled by a turn's
+  /// own end while ignoring late/superseded turn ends.
   private rebuildKeepingLiveState(
     replayAfterSeq?: number,
     changedFrom = replayAfterSeq === undefined ? undefined : replayAfterSeq + 1,
     skippedMux?: readonly EventRecord[],
+    drainAsksOnTurnEnd = false,
   ): void {
+    let replayTurn: string | undefined;
+    const replaySuperseded = new Set<string>();
+    const replayEnded = new Set<string>();
+    const replayLiveMux = (event: EventRecord, allowStatus: boolean): void => {
+      if (event.dir !== "mux") return;
+      const msg = event.msg ?? {};
+      if (event.kind === "turn_started") {
+        const startedId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        if (replayTurn && startedId && replayTurn !== startedId) replaySuperseded.add(replayTurn);
+        replayTurn = startedId;
+        return;
+      }
+      if (event.kind === "turn_end" || event.kind === "turn_result" || event.kind === "turn_error") {
+        if (!drainAsksOnTurnEnd) return;
+        const terminalTurnId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        const late =
+          terminalTurnId !== undefined &&
+          (replayTurn !== undefined
+            ? terminalTurnId !== replayTurn
+            : replaySuperseded.has(terminalTurnId) || replayEnded.has(terminalTurnId));
+        if (late) return;
+        if (event.kind === "turn_result" && terminalTurnId) replayEnded.add(terminalTurnId);
+        if (terminalTurnId === undefined || replayTurn === terminalTurnId) replayTurn = undefined;
+        this.pendingPermission = undefined;
+        this.waitingPermissions.clear();
+        this.groupedPermissions.clear();
+        this.openQuestions.clear();
+        this.heldEdits.clear();
+        this.pendingSecret = undefined;
+        return;
+      }
+      if (!allowStatus && event.kind === "status") return;
+      this.reduceLiveState(event, false);
+    };
     if (skippedMux && skippedMux.length > 0) {
       // Never apply historical `"status"` records from `skippedMux`: `page` is fetched with
       // `attachKinds` (which excludes `"status"`), so a skipped `"status"` would overwrite live status.
-      for (const event of skippedMux)
-        if (event.dir === "mux" && event.kind !== "status") this.reduceLiveState(event, false);
+      for (const event of skippedMux) replayLiveMux(event, false);
     }
     const summary = this.summary;
     // Restore limitsSeq with the summary's limit, else the reapply of a missed `limits` is refused.
@@ -9747,8 +9800,7 @@ export class AcpmuxDirectClient {
     this.pendingSecret = secret;
     if (replayAfterSeq !== undefined)
       for (let at = firstHeldFrom(this.events, replayAfterSeq + 1); at < this.events.length; at += 1) {
-        const event = this.events[at]!;
-        if (event.dir === "mux") this.reduceLiveState(event, false);
+        replayLiveMux(this.events[at]!, true);
       }
     this.dateTurnFromHost();
   }
@@ -9762,17 +9814,6 @@ export class AcpmuxDirectClient {
     if (event.kind === "user_message" && typeof msg.promptId === "string" && msg.promptId) {
       if (this.queue.some((entry) => entry.id === msg.promptId))
         this.queue = this.queue.filter((entry) => entry.id !== msg.promptId);
-      return;
-    }
-    if (event.kind === "turn_end" || event.kind === "turn_result") {
-      // Turn completion/cancellation drains open asks even when the daemon cancels them without
-      // appending separate decision records (`cancel_pending_permissions`, `cancel_pending_secrets`).
-      this.pendingPermission = undefined;
-      this.waitingPermissions.clear();
-      this.groupedPermissions.clear();
-      this.openQuestions.clear();
-      this.heldEdits.clear();
-      this.pendingSecret = undefined;
       return;
     }
     if (event.kind === "queue_updated") {
