@@ -393,8 +393,12 @@ pub(super) fn join_stalled(failure: &Failure) -> bool {
 /// waited out the whole 15 s [`HANDSHAKE_TIMEOUT`] (`outcome=handshake`, `handshake_ms` 9.8 to
 /// 16.5 s, first dial 13.2 to 19.4 s), and the next attempt connected in about 2 s every time. A
 /// daemon that answers finishes all three lanes in 0.9 s at the median and 2.75 s at p99 (444
-/// connected dials since 11-15; 3 above 4 s).
-pub(super) const HANDSHAKE_REDIAL: Duration = Duration::from_secs(4);
+/// connected dials since 11-15; 3 above 4 s). At 4 s that stall was still the largest step of a
+/// claimed spare's start: 2 of 5 default Cloud starts on 2026-12-04 paid 4.4 s on a first dial that
+/// never answered, then connected in 0.75 s (cmux#73990), while this Mac's 100 connected dials that
+/// day all answered within 2.5 s (half within 0.5 s). 2 s gives a stalled first dial up in half the
+/// time; a daemon slower than that is still reached, on the next attempt's doubled wait.
+pub(super) const HANDSHAKE_REDIAL: Duration = Duration::from_secs(2);
 
 /// The handshake wait of an attempt after `handshake_stalls` attempts of this dial whose daemon
 /// never answered: [`HANDSHAKE_REDIAL`], doubled per stall, at most [`HANDSHAKE_TIMEOUT`]. A
