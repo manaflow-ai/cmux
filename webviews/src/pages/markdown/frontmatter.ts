@@ -1,8 +1,9 @@
 // Front matter as a quiet header (the rich view's metadata block): the YAML between the `---` fences
 // read into key and value rows, then shown as the name or title, the description under it, short
-// values as chips and anything longer as key and value rows. Only a view: the raw block keeps the text verbatim (sourceMap.ts), so a
-// save writes it back byte for byte. A small reader, not a YAML parser: top-level `key: value`
-// lines, with a nested map, a list or a block scalar under a key shown compactly on one row.
+// values as chips and anything longer as key and value rows. Only a view: the raw block keeps the
+// text verbatim (sourceMap.ts), so a save writes it back byte for byte. A small reader, not a YAML
+// parser: top-level `key: value` lines, with a nested map, a list or a block scalar under a key shown
+// compactly on one row.
 
 export interface FrontmatterRow {
   key: string;
@@ -131,7 +132,11 @@ export function frontmatterParts(rows: readonly FrontmatterRow[]): FrontmatterPa
   return parts;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.className = className;
   if (text !== undefined) node.textContent = text;
@@ -155,8 +160,8 @@ function chip(row: FrontmatterRow): HTMLElement {
     node.append(el("span", "md-frontmatter-chip-key", row.key));
     return node;
   }
-  node.append(el("span", "md-frontmatter-chip-key", row.key), el("span", "md-frontmatter-chip-value",
-    Array.isArray(row.value) ? row.value.join(", ") : row.value));
+  const value = Array.isArray(row.value) ? row.value.join(", ") : row.value;
+  node.append(el("span", "md-frontmatter-chip-key", row.key), el("span", "md-frontmatter-chip-value", value));
   return node;
 }
 
