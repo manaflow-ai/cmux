@@ -37,6 +37,31 @@ import Testing
         #expect(view.tabRowToolsWidth ?? 0 > 0, "a chat's header tools left the tab row")
     }
 
+    /// "it should be gone the moment that i enter a chat into the main composer": a Send leaves the page's New Tab screen
+    /// for the chat view at once, while the chat's session starts (seconds). The bar went only when the session existed
+    /// (`session.persist`), so it stayed over "Working for 3s". It goes with the page's `newTab.shows false`, and comes
+    /// back when a failed start returns the page to its New Tab screen.
+    @Test func theBarGoesTheMomentThePageLeavesForTheChat() async throws {
+        let view = try Self.page(newTab: true)
+        view.topBar.set(NSView()) { 34 }
+        try #require(view.showsToolbarRow, "setup: the New Tab page shows its bar")
+        _ = await view.model.respond(to: .newTabShows(false))
+        #expect(!view.showsToolbarRow, "the omnibar row stayed over the chat the Send started")
+        #expect(view.tabRowToolsWidth ?? 0 > 0, "the chat's header tools stayed out of the tab row")
+        #expect(view.model.newTab != nil, "the page stopped being the tab's New Tab page before its chat exists")
+        _ = await view.model.respond(to: .newTabShows(true))
+        #expect(view.showsToolbarRow, "a start that failed returned the New Tab page without its bar")
+    }
+
+    /// The next New Tab context a page takes starts with its bar, whatever the page said before.
+    @Test func aPageMadeANewTabPageAgainShowsItsBar() async throws {
+        let view = try Self.page(newTab: false)
+        view.topBar.set(NSView()) { 34 }
+        _ = await view.model.respond(to: .newTabShows(false)) // a chat page: no New Tab page to leave
+        view.becomeNewTab(AgentPaneNewTab(kind: .agent))
+        #expect(view.showsToolbarRow, "a page made a New Tab page kept a stale left-the-page mark: no bar")
+    }
+
     /// Cmd-L on a New Tab page focuses the omnibar row's field over it, as on a browser tab (the review of this change:
     /// the page's own field took it, the one the React omnibar had caught).
     @Test func focusLocationGoesToTheBarsField() throws {

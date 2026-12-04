@@ -90,8 +90,15 @@ public final class AgentPaneModel {
     public private(set) var newTab: AgentPaneNewTab? {
         didSet {
             if newTab != nil { cloudOpenLeaseSpent = false }
-            if (oldValue == nil) != (newTab == nil) { onNewTabChange?() }
+            // A page handed a New Tab context (or a chat) starts as what the host says it is.
+            if (oldValue == nil) != (newTab == nil) { pageLeftNewTab = false; onNewTabChange?() }
         }
+    }
+    /// The page left its New Tab screen for the chat view at a Send (`newTab.shows false`) while its chat starts:
+    /// ``newTab`` stays until the session exists (``adoptSession(_:)``), but the page draws the chat from the Send on,
+    /// so the omnibar row over it goes at once (a start takes seconds: the bar stayed over "Working for 3s").
+    public private(set) var pageLeftNewTab = false {
+        didSet { if oldValue != pageLeftNewTab { onNewTabChange?() } }
     }
     @ObservationIgnored var onNewTabChange: (() -> Void)? // it became or left a New Tab page (the view's bar on top)
     /// Receives the current opening’s focused-field acknowledgement.
@@ -787,6 +794,9 @@ public final class AgentPaneModel {
         case .invalidRunAttach: return AgentPaneRunAttach.invalidReply
         case .typeAhead(let text): return AgentPaneOpenTab.typeAhead(text, in: self)
         case .touched: return AgentPaneReply.success()
+        case .newTabShows(let shows):
+            if newTab != nil { pageLeftNewTab = !shows }
+            return AgentPaneReply.success()
         // A chat on another machine runs its commands there, never on this Mac (cx-k21v).
         case .shellRun, .shellRead, .shellStop:
             return await respondToShell(request)
