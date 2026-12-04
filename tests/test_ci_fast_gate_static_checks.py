@@ -7,6 +7,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
@@ -76,6 +83,14 @@ class Test(unittest.TestCase):
                                             "4675 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n"), [])
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
+
+    def test_strings_awaiting_review_are_no_finding(self):
+        # cmux#73193: three new keys with machine translations failed on localization_catalog.py's review note, a
+        # count it reports and never fails; raising its baseline instead turns the base's debt ratchet red.
+        note = "note: more strings await review than the baseline records: {} needs_review 1169 -> {}\n"
+        self.assertEqual(mod.added_findings(note.format("A.xcstrings:", 1242), note.format("A.xcstrings:", 1218)), [])
+        self.assertEqual(mod.added_findings("A.xcstrings: identical 25 -> 51\n", "A.xcstrings: identical 25 -> 50\n"),
+                         ["A.xcstrings: identical 25 -> 51"])
 
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")

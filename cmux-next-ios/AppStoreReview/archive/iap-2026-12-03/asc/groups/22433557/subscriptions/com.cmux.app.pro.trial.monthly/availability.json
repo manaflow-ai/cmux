@@ -1,0 +1,31 @@
+{
+  "data": {
+    "type": "subscriptionAvailabilities",
+    "id": "6822947304",
+    "attributes": {
+      "availableInNewTerritories": false
+    },
+    "relationships": {
+      "availableTerritories": {
+        "meta": {
+          "paging": {
+            "total": 0,
+            "limit": 10
+          }
+        },
+        "data": [],
+        "links": {
+          "self": "https://api.appstoreconnect.apple.com/v1/subscriptionAvailabilities/6822947304/relationships/availableTerritories",
+          "related": "https://api.appstoreconnect.apple.com/v1/subscriptionAvailabilities/6822947304/availableTerritories"
+        }
+      }
+    },
+    "links": {
+      "self": "https://api.appstoreconnect.apple.com/v1/subscriptionAvailabilities/6822947304"
+    }
+  },
+  "included": [],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6822947304/subscriptionAvailability?include=availableTerritories"
+  }
+}

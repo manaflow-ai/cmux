@@ -144,6 +144,11 @@ fn machine(args: &Map<String, Value>) -> Result<&str, Failure> {
 /// `POST /v1/cloud/machines/{machine}/acpmux/keyed-start`: restarts the machine's acpmux with
 /// the person key in `key` (the bytes after the request's line, exactly `key_length` of them).
 /// Answers `{personInstance}`, the new daemon run.
+///
+/// cmux#73990: the bytes may also carry a person_holds nonce line after the key line, and then
+/// the answer's `holds` {instance, proof} when the machine's one exec gave it; `args.restart`
+/// `"never"` sends [`RESTART_HEADER`] `never`, so a machine that takes the key only by a
+/// restart refuses (`cloud.acpmux.needs_restart`).
 pub(crate) async fn keyed_start(
     http: &Http,
     args: &Map<String, Value>,
@@ -154,17 +159,36 @@ pub(crate) async fn keyed_start(
     if length != Some(key.len()) || key.is_empty() {
         return Err(Failure::Transport("the key did not reach the request body".into()));
     }
+    let never = match args.get("restart") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(word)) if word == "never" => true,
+        Some(_) => return Err(Failure::Transport("restart takes only never".into())),
+    };
     let segments = ["v1", "cloud", "machines", machine, "acpmux", "keyed-start"];
     // The request owns the key's buffer (no copy), and it is wiped when reqwest drops it.
     let body = Body::Bytes(key, "application/octet-stream");
-    let value = post_value(http, &segments, body, Duration::from_secs(100))
+    let headers = [(RESTART_HEADER, "never".to_owned())];
+    let named: &[(&'static str, String)] = if never { &headers } else { &[] };
+    let value = post_value_named(http, &segments, body, named, Duration::from_secs(100))
         .await
         .map_err(without_service_text)?;
-    match value.get("personInstance").and_then(Value::as_str) {
-        Some(instance) => Ok(json!({ "personInstance": instance })),
-        None => Err(Failure::Decoding(format!("{}: no personInstance", path_text(&segments)))),
-    }
+    let Some(instance) = value.get("personInstance").and_then(Value::as_str) else {
+        return Err(Failure::Decoding(format!("{}: no personInstance", path_text(&segments))));
+    };
+    let holds = value.get("holds").and_then(|holds| {
+        let instance = holds.get("instance")?.as_str()?;
+        let proof = holds.get("proof")?.as_str()?;
+        Some(json!({ "instance": instance, "proof": proof }))
+    });
+    Ok(match holds {
+        Some(holds) => json!({ "personInstance": instance, "holds": holds }),
+        None => json!({ "personInstance": instance }),
+    })
 }
+
+/// The keyed start's one header beside the auth's (a fixed word, no secret): `never` refuses a
+/// restart of the machine's daemon (cmux-platform AcpmuxRoute.ts `ACPMUX_RESTART_HEADER`).
+pub(crate) const RESTART_HEADER: &str = "x-cmux-acpmux-restart";
 
 /// `failure` with no text the service wrote: a refusal of the keyed start could echo the person
 /// key, which the caller's credential scrub does not know. Only the status, a code from the
@@ -189,9 +213,21 @@ async fn post_value(
     body: Body,
     timeout: Duration,
 ) -> Result<Value, Failure> {
+    post_value_named(http, segments, body, &[], timeout).await
+}
+
+/// [`post_value`] with `named` headers beside the auth's own.
+async fn post_value_named(
+    http: &Http,
+    segments: &[&str],
+    body: Body,
+    named: &[(&'static str, String)],
+    timeout: Duration,
+) -> Result<Value, Failure> {
     let path = path_text(segments);
+    let url = http.url(segments, &[]);
     let reply =
-        http.send(Method::POST, http.url(segments, &[]), Some(body), None, timeout, &path).await?;
+        http.send_named(Method::POST, url, Some(body), (None, named), timeout, &path).await?;
     let object = reply.json();
     match object.as_ref().filter(|_| reply.ok()) {
         Some(o) if o.get("ok") == Some(&Value::Bool(true)) && o.get("value").is_some() => {

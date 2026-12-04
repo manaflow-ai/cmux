@@ -35,7 +35,7 @@ final class TerminalComposerBarUITests: XCTestCase {
     /// (`KeyBarKey.identifier`), every one of the default layout.
     private static let scrollerKeys = [
         "control", "alt", "command", "shift", "paste", "tab", "escape", "return", "ctrl-c", "ctrl-d",
-        "launcher-claude", "launcher-codex", "launcher-ollama", "up", "down", "left", "right", "ctrl-l",
+        "up", "down", "left", "right", "launcher-claude", "launcher-codex", "launcher-ollama", "ctrl-l",
         "ctrl-z", "home", "end", "page-up", "page-down", "zoom-out", "zoom-in", "hide-chrome",
     ]
 
@@ -53,7 +53,7 @@ final class TerminalComposerBarUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30), "composer field\n\(app.debugDescription)")
         Thread.sleep(forTimeInterval: 1.5)
 
-        // Keyboard down, empty.
+        // Keyboard down: the key row shows with or without the keyboard.
         shoot(app, "\(look)-kbd-down-empty")
 
         // Keyboard up, empty: the row at its start, middle and end.
@@ -88,8 +88,8 @@ final class TerminalComposerBarUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.2)
             shoot(app, "\(look)-kbd-down-filled")
 
-            // Leave no draft behind: drafts persist (#48958), and the next suite
-            // starts with an empty field.
+            // Leave no draft behind: drafts persist, and the next suite expects
+            // the empty field.
             field.tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60))
             Thread.sleep(forTimeInterval: 0.5)

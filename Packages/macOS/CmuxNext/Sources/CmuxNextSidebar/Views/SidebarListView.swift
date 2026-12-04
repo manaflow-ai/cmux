@@ -81,8 +81,8 @@ final class SidebarListView: NSView {
     var settling: SidebarSettlingDrop?
     /// The drag whose look the list shows: the running one, else the settling one.
     var shownDrag: Drag? { drag ?? settling?.drag }
-    /// The drag whose card is flying to its slot (the motion probe's card after the settle ended).
-    var landing: Drag?
+    var landing: Drag? // the drag whose card is flying to its slot (the motion probe's card after the settle ended)
+    let pinFlights = SidebarPinFlights() // a Pin's wait for its other half, and its card's deadline (SidebarListView+PinFlight)
     /// The apply running now adopts a drag's look (a drop, a refusal, a settle's end, a model change
     /// under a held drag): rows spring from where they are on the drag's one additive spring, new rows
     /// appear in their slot with no opening, so frames the drag already shows move nothing.

@@ -13,10 +13,11 @@ extension CEFPaneHost {
         if activate {
             lastActivated = browser
             tabSwitchMark("activate")
-            _ = runtime.shim?.tabActivate(browser)
+            hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
             tabSwitchMark("activated")
         }
         hostView.layerHosting.pageShown(browser: browser)
+        hostView.inTree.pageShown(browser: browser)
         hostView.postGeometryChange()
         // A window-wide side panel stays open across tabs: no event.
         tab.sidePanel.scheduleRefresh()

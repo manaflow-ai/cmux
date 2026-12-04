@@ -62,7 +62,7 @@ main() {
   local shipped; shipped="$(copy_app "$out/app.dmg" "$out/mnt" "$out/masters")" || exit 3
   NAME="$(basename "$shipped")"
   gate app exec "$shipped"
-  local list; IFS=, read -r -a list <<<"$arms"
+  local list; IFS=, read -r -a list < <(printf '%s\n' "$arms")
   local needed=() a
   for a in "${list[@]}"; do
     case "$a" in
@@ -126,7 +126,7 @@ removable() {
   find "$app/Contents/Frameworks" -maxdepth 1 -name '*.app' -print
   find "$app/Contents/Resources" -type f 2>/dev/null | while read -r f; do is_macho "$f" && echo "$f"; done
   find "$app/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' | while read -r f; do
-    grep -qxF "$(basename "$f")" <<<"$linked" || echo "$f"
+    grep -qxF "$(basename "$f")" < <(printf '%s\n' "$linked") || echo "$f"
   done
 }
 

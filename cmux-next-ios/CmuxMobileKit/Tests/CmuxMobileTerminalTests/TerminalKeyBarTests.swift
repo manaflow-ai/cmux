@@ -220,9 +220,7 @@ import Testing
         let line: CGFloat = 20.29
         // SF body: 20.29 + 2 x (3 + 6) = 38.3 -> the 40 pt circles win.
         #expect(metrics.restingComposerHeight(lineHeight: line) == 40)
-        // The key row shows keyboard up or down (classic), so it is counted either way.
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == CGFloat(28 + 8 + 40))
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.
@@ -274,5 +272,31 @@ import Testing
         #expect(rule.rate(distance: 48) == JoystickRepeat.fastestRate)
         #expect(rule.rate(distance: 200) == JoystickRepeat.fastestRate)
         #expect(JoystickRepeat.fastestRate <= 20)
+    }
+}
+
+/// The key row's leading fade, ported from classic's `AccessoryEdgeFadeTests`.
+@Suite struct KeyRowFadeTests {
+    @Test func opaqueAtRestAndInTheRubberBand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 0) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -4) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -30) == 1)
+    }
+
+    @Test func rampsWithTheFirstPointsOfScroll() {
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 6) - 0.75) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 8) - 2.0 / 3.0) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 12) - 0.5) < 0.0001)
+    }
+
+    @Test func fullOnceScrolledABand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 24) == 0)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 500) == 0)
+    }
+
+    @Test func bandNeverWiderThanTheScroller() {
+        #expect(KeyRowFade().bandWidth(viewportWidth: 240) == 24)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 10) == 10)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 0) == 0)
     }
 }

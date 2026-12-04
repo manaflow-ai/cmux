@@ -2517,8 +2517,9 @@ function shapeTurn(
   // later prompt picks one of its answers or the person moves on past a later card
   // (`settleNextSteps`), whatever turns come between. Read once per ended turn, never while the turn
   // runs. A turn that stopped or failed keeps the ask in its prose.
-  // The agent's wrap-up call goes before a tagged ask in its prose, and stays as the turn's recap
-  // once a prompt follows. A recap alone needs no reply to wait for.
+  // The agent's wrap-up question goes before a tagged ask in its prose. A wrap-up with no question
+  // is still the turn's card, drawn as nothing (NextStepCard.tsx): it takes back an earlier question
+  // and settles older cards, but the agent's recap is its answer's own prose.
   // Another agent's message that opens the next turn answers nothing: the question was the person's
   // to answer, and it stays theirs (Leo, 2026-11-06, on a question the next agent's message took
   // back: "we want to keep these things rendered, and perhaps persistent at the bottom").
@@ -2959,7 +2960,9 @@ function shapeTurn(
   const noticeStarted = user.incoming?.kind === "notice" || user.incoming?.kind === "inbox";
   // acpmux's next attempt of a failed prompt is `P~resume-n` (hub/auto_resume.rs SUFFIX); one that
   // failed too says so on its card (cmux#34369).
-  const failedAgain = isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? "");
+  // A chat.rows turn end carries it from the daemon (rows/adapter.ts `turnSummary`); only a turn end
+  // folded from v1 records on the page is still worked out here.
+  const failedAgain = summary.failedAgain === true || (isFailed(summary) && /~resume-\d+$/.test(user.promptId ?? ""));
   const continuable =
     offers && lastSummary < 0 && isFailed(summary) && (noticeStarted || body.some((row) => row.kind !== "user"));
   // The hint renders only for a settled retry target; skip scanning the body per live token.
@@ -3510,6 +3513,8 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "permission" ||
   // A move to the fallback harness changes who answers; folded, nobody would see it.
   row.kind === "failover" ||
+  // A machine / Cloud handoff divider marks where execution moved; never fold it into a turn.
+  row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
   // So is where the person left off (SinceDivider.tsx).

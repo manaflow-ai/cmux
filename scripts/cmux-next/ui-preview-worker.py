@@ -145,6 +145,9 @@ HEAVY_SCENES = {
     "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
     "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
     "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
+    "screen-share-picker": "cmux-ui-browser",  # CmuxNextBrowser: ScreenShareUiScene
+    "screen-share-grant": "cmux-ui-browser",
+    "page-location": "cmux-ui-browser",
     "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
@@ -155,7 +158,7 @@ HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
     "UiAgentPaneHost": ("agentpane-native",),
     "UiScreenHost": ("mac-screen-home",),
-    "UiBrowserHost": ("browser-chrome",),
+    "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
     "UiSettingsHost": ("density-overlay",),
     "UiCloudHost": ("env-secrets",),
@@ -172,7 +175,7 @@ SWIFT_SCENES = {
     "CmuxNextHomeEngine": ("chief-teleport",),
     "CmuxNextAgentPane": ("agentpane-native",),
     "CmuxNextMacScreen": ("mac-screen-home",),
-    "CmuxNextBrowser": ("browser-chrome",),
+    "CmuxNextBrowser": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
@@ -235,6 +238,10 @@ SHALLOW_FETCH_SECONDS = 60  # a depth-1 fetch by id is about 1 s; past this the 
 SHALLOW_FETCH = os.environ.get("UI_PREVIEW_SHALLOW_FETCH", "1") != "0"
 COLD_BUILD_SECONDS = 45 * 60
 BUILD_SECONDS = 15 * 60
+# No index store: a preview build is never opened in an editor, and Apple clang 21 segfaults in the index writer
+# (ModuleMap::addHeader under writeUnitData) on swift-atomics' _AtomicsShims module, leaving a crash reproducer
+# (.c/.sh/.cache) in the account's TMPDIR on every look.
+SWIFT_BUILD_FLAGS = ("--disable-index-store",)
 SHOOT_SECONDS = 180
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
@@ -1203,7 +1210,7 @@ class Worker:
     # The Swift shell.
     def shell_binary(self, product: str = SHELL_PRODUCT) -> Path:
         pkg = self.swift_tree / SHELL_PACKAGE
-        out = run(["swift", "build", "--product", product, "--show-bin-path"], cwd=pkg, timeout=120,
+        out = run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product, "--show-bin-path"], cwd=pkg, timeout=120,
                   what="swift build --show-bin-path")
         return Path(out.strip().splitlines()[-1]) / product
 
@@ -1216,7 +1223,7 @@ class Worker:
             raise LookError(f"{SHELL_PACKAGE} has no {product} at this commit")
         if product in GHOSTTY_PRODUCTS:
             self.ensure_ghosttykit()
-        run(["swift", "build", "--product", product], cwd=pkg,
+        run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
             timeout=COLD_BUILD_SECONDS if cold else BUILD_SECONDS, what=f"the {product} swift build")
 
     def ensure_ghosttykit(self) -> None:

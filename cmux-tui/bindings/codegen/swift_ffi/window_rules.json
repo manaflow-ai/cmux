@@ -252,7 +252,7 @@
     },
     "launch::FreshFacts": {
       "swift": "WindowRules.FreshFacts",
-      "init": "emptyTree, noSavedWindowOpen, classicHome, homeEnsured, homeNotEnsuredYet"
+      "init": "emptyTree, noSavedWindowOpen, classicHome, homeEnsured, homeListed, homeNotEnsuredYet"
     },
     "launch::FreshLanding": {
       "swift": "WindowRules.FreshLanding",
@@ -382,7 +382,7 @@
     },
     "workspaces::CloseFacts": {
       "swift": "WindowRules.CloseFacts",
-      "init": "count, programs, askWithoutUndo, incognito, titled"
+      "init": "count, programs, askWithoutUndo, incognito, titled, pinned"
     },
     "workspaces::ClosePrompt": {
       "swift": "WindowRules.ClosePrompt",

@@ -24,7 +24,7 @@ import Testing
 
     /// A session showing the phone's 50x20 grid.
     private func shownAtPhoneGrid() -> (DaemonTerminalSession, Box) {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         let box = Box()
         session.start { box.events.append($0) }
         session.resize(columns: 50, rows: 20)
@@ -107,7 +107,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }

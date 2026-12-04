@@ -54,6 +54,7 @@ impl Mux {
         // lock (R-DAEMON-STATE stage S1, mux/sizing_fast_path.rs).
         if self.input_lane.on() && surface.skips_sizing_note(client) {
             self.activity.note_user_input();
+            self.note_person_typed(surface);
             self.arm_echo(surface);
             return;
         }
@@ -66,8 +67,15 @@ impl Mux {
             || self.clients.is_attached_to(client, surface.id)
         {
             self.activity.note_user_input();
+            self.note_person_typed(surface);
             self.arm_echo(surface);
         }
+    }
+
+    /// The person's input to `surface` counts toward its next `terminal.input` event (one atomic
+    /// load while no app listens, `server/activity/input_signal.rs`).
+    fn note_person_typed(&self, surface: &Surface) {
+        self.activity.input.note(surface.terminal_public_id().map(|id| id.as_str()));
     }
 
     /// The terminal's next output is the echo of this input (server/activity.rs `ECHO_CAPABILITY`).

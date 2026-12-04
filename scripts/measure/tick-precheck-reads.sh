@@ -238,4 +238,4 @@ for c in $(git -C "$src" rev-list --first-parent -n "$N" "$tip"); do
   [[ "$status" == 0 ]] || fail "exit $status" "$out"
 done
 echo "BENCH commits=$N state=${BENCH_STATE:-404} latency=${BENCH_LATENCY:-0}s reads=$(grep -c . "$TMP/precheck.log") distinct=$(sort -u "$TMP/precheck.log" | grep -c .) walk_s=$((SECONDS - start))"
-echo "last: $(grep -m3 'not promoting\|promotable' <<<"$out")"
+echo "last: $(grep -m3 'not promoting\|promotable' < <(printf '%s\n' "$out"))"

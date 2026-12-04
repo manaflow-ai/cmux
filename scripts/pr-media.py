@@ -24,6 +24,10 @@ lower frame rate until it fits (gif_attempts). Only a gif that still does not
 fit at the smallest step, or a screenshot past it, is refused. An mp4 is only
 linked, so it is allowed to be larger.
 
+The gif is made in two ffmpeg passes, the palette into a file and then the
+frames through it, so memory stays flat however long the clip, and it shows at
+most the clip's first GIF_MAX_SECONDS (the mp4 linked beside it is whole).
+
 Nothing already on the branch is replaced without `--force`, and the run names
 the blob it replaced. Every file is converted and measured before the upload,
 and the whole batch lands as one commit, so a file the tool refuses cannot
@@ -88,6 +92,8 @@ DEFAULT_GIF_FPS = 30
 GIF_MAX_FPS = 50
 GIF_FPS_LADDER = (50, 30, 24, 20, 15, 12, 10)
 DEFAULT_GIF_WIDTH = 900
+# The longest stretch of a clip its gif shows (the mp4 is linked whole): bounds every ffmpeg run's time.
+GIF_MAX_SECONDS = 120
 # An image in a PR body is proxied by Camo, which refuses anything past 5 MiB
 # and leaves the reader a broken image. So an inline gif or screenshot stops
 # there: uploading it would look like it worked and render like it did not.
@@ -291,27 +297,28 @@ def require_matching_content(path: Path) -> None:
     )
 
 
-def gif_argv(source: Path, destination: Path, fps: int, width: int) -> list[str]:
-    """One-pass mp4 to gif: a palette from the clip itself, then the frames.
+def gif_passes(source: Path, palette: Path, destination: Path, fps: int, width: int,
+               seconds: int = GIF_MAX_SECONDS) -> list[list[str]]:
+    """Two ffmpeg runs, mp4 to gif: the palette into a file first, then the frames through it.
 
-    `min(width\\,iw)` keeps a narrow clip at its own width instead of blowing it
-    up, and the comma is escaped because a filter graph separates filters with
-    one. stats_mode=diff spends the palette on what moves, which is what a UI
-    clip is for.
+    One graph (`split`, palettegen, paletteuse) cannot write a frame until palettegen has seen the last one, so
+    split held every decoded frame in memory: 2026-12-03, a hot-verify video's 50 fps gif reached tens of GB on
+    a build Mac. Here each pass streams; memory stays flat however long the clip. Both read at most `seconds`
+    of the clip (the mp4 stays linked whole beside the gif), so a long recording cannot keep ffmpeg busy for
+    every step of gif_attempts.
+
+    `min(width\\,iw)` keeps a narrow clip at its own width instead of blowing it up, and the comma is escaped
+    because a filter graph separates filters with one. stats_mode=diff spends the palette on what moves, which
+    is what a UI clip is for.
     """
-    chain = (
-        f"fps={fps},"
-        f"scale=w='min({width}\\,iw)':h=-1:flags=lanczos,"
-        "split[frames][forpalette];"
-        "[forpalette]palettegen=stats_mode=diff[palette];"
-        "[frames][palette]paletteuse=dither=bayer:bayer_scale=3"
-    )
+    frames = f"fps={fps},scale=w='min({width}\\,iw)':h=-1:flags=lanczos"
+    head = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-t", str(seconds), "-i", str(source)]
     return [
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-        "-i", str(source),
-        "-filter_complex", chain,
-        "-loop", "0",
-        str(destination),
+        [*head, "-filter_complex", f"{frames},palettegen=stats_mode=diff", "-frames:v", "1", "-update", "1",
+         str(palette)],
+        [*head, "-i", str(palette),
+         "-filter_complex", f"[0:v]{frames}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=3",
+         "-loop", "0", str(destination)],
     ]
 
 
@@ -723,6 +730,29 @@ class MediaBranch:
             return None
         return fields[2].decode("ascii")
 
+    def fetch_replaced(self, tip: str, paths: list[str], objects: dict[str, str]) -> None:
+        """The blobs PATHS hold at TIP, fetched into the upload's scratch dir (OBJECTS) when this blob-less clone
+        lacks them. A push over https always sends a thin pack, which deltas each replaced file against its old
+        blob: git's remote helper drops --no-thin (transport-helper lists the thin option as unsupported), so
+        pack-objects asked for the old blob and GIT_NO_LAZY_FETCH failed the push. 2026-12-02, cmux#72362's
+        --force upload of 8 files: "could not fetch 60776025... from promisor remote", the after-dark.png it
+        replaced. A new path has no old blob and fetches nothing; the scratch dir goes when the upload returns."""
+        old: list[str] = []
+        for line in self.git_bytes("ls-tree", "-z", tip, "--", *paths, objects=objects).split(b"\0"):
+            fields = line.partition(b"\t")[0].split()
+            if len(fields) == 3 and fields[1] == b"blob":
+                old.append(fields[2].decode("ascii"))
+        missing = [sha for sha in dict.fromkeys(old)
+                   if self.git("cat-file", "-e", sha, check=False, objects=objects).returncode != 0]
+        if not missing:
+            return
+        done = self.git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                        "--recurse-submodules=no", "--filter=blob:none", "origin", *missing, check=False,
+                        objects=objects)
+        if done.returncode != 0:
+            raise GitTransportError(f"git fetch of the {len(missing)} blob(s) this upload replaces failed: "
+                                    f"{redact((done.stderr or done.stdout).strip())}")
+
     def tree_with(self, base: str | None, changes: dict[str, str], objects: dict[str, str] | None = None) -> str:
         """The tree BASE with CHANGES (relative path -> blob) written in, built with `mktree --missing` so
         nothing it leaves alone is read. Names stay bytes end to end, exactly as the branch has them.
@@ -804,8 +834,7 @@ class MediaBranch:
                                     capture_output=True, text=True, env=env, timeout=60)
             if commit.returncode != 0:
                 raise MediaError(f"git commit-tree failed: {(commit.stderr or commit.stdout).strip()}")
-            # --no-thin: a thin pack deltas against what the remote has, which means reading the blob a
-            # replaced file had, and this clone has none (and must not fetch one).
+            self.fetch_replaced(tip, list(files), objects)
             done = self.git("push", "-q", "--no-thin", "origin",
                             f"{commit.stdout.strip()}:refs/heads/{self.branch}", check=False, objects=objects)
             if done.returncode == 0:
@@ -1108,15 +1137,20 @@ def convert(upload: Upload, into: Path, fps: int | None, width: int, runner=None
     run = runner or subprocess.run
     destination = into / upload.name
     rate = source_fps(upload.local, run) if fps is None else None
-    for attempt_fps, attempt_width in gif_attempts(gif_widths(width), fps, rate):
-        done = run(gif_argv(upload.local, destination, attempt_fps, attempt_width),
-                   capture_output=True, text=True, env=tool_env())
-        if done.returncode != 0:
-            raise MediaError(f"ffmpeg failed on {upload.local.name}: {(done.stderr or done.stdout).strip()}")
-        if not destination.exists() or destination.stat().st_size == 0:
-            raise MediaError(f"ffmpeg wrote no gif for {upload.local.name}")
-        if destination.stat().st_size <= limit:
-            break
+    palette = into / f".{upload.name}.palette.png"
+    try:
+        for attempt_fps, attempt_width in gif_attempts(gif_widths(width), fps, rate):
+            for argv in gif_passes(upload.local, palette, destination, attempt_fps, attempt_width):
+                done = run(argv, capture_output=True, text=True, env=tool_env())
+                if done.returncode != 0:
+                    raise MediaError(f"ffmpeg failed on {upload.local.name}: "
+                                     f"{(done.stderr or done.stdout).strip()}")
+            if not destination.exists() or destination.stat().st_size == 0:
+                raise MediaError(f"ffmpeg wrote no gif for {upload.local.name}")
+            if destination.stat().st_size <= limit:
+                break
+    finally:
+        palette.unlink(missing_ok=True)
     return destination
 
 

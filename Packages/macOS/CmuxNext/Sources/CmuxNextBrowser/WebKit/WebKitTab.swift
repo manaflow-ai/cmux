@@ -448,10 +448,10 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
             favicon = nil
             return
         }
-        guard let loader = engine?.faviconLoader else { return }
-        let profile = profileID
+        guard engine != nil else { return }
         Task { [weak self] in
-            let image = await loader.favicon(at: url, profile: profile)
+            // The page's own fetch first (WebKitTab+Favicon.swift), as a Chromium tab's goes through its request context.
+            let image = await self?.fetchFavicon(url)
             guard let self, self.state.faviconURL == url else { return }
             self.favicon = image
         }

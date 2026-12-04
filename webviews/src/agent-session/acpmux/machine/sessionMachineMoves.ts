@@ -10,7 +10,7 @@ import { machinePlaceModes, machinePlaceOpen, MACHINE_PLACE_KEYS } from "../hybr
 import type { PlaceState } from "../place/placeModel";
 import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
-import { moveDestinationName, shownMachineName } from "./machineChipModel";
+import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
@@ -93,7 +93,7 @@ export function machineMenuEntries(
   if (stopped)
     out.push({
       id: "failed",
-      label: move.reason ? t("machineChip.lastFailed", { reason: move.reason }) : t("machineChip.lastFailedPlain"),
+      label: failedText(move, t, shownMachineName(localName) ?? t("place.thisMac")),
       disabled: true,
       run: () => undefined,
     });
