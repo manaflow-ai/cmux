@@ -58,12 +58,13 @@ set -euo pipefail
 # writes pair.json and holds; when the Mac app exits it ends and launchd starts it again, so a crash or a reboot
 # heals with a fresh pairing. The supervisor keeps the phone's app running in between.
 #
-# Data floor (IOS_LIVE_MIN_FREE_GIB, default 40, 0 turns it off): a slot is 10-35 GiB each of src, test-src and
-# test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
+# Data floor (IOS_LIVE_MIN_FREE_GIB, default 40, 0 turns it and the disk cap off): a slot is 10-35 GiB each of src,
+# test-src and test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
 # IOS_LIVE_ROOT), `slot-take` takes no new slot (exit 3, as when every slot is held, so the client goes on to the next
 # host; a holder still renews hers), `test-start` starts no run (exit 3) and the warm keeper starts no build.
 # aws-m4pro-7, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
-# whose df says nothing readable (Linux df has no -g) keeps no floor.
+# whose df says nothing readable (Linux df has no -g) keeps no floor. The disk cap (disk_py, by warm_tick) keeps a cold
+# build from starting over the floor and ending under it.
 #
 # FFI cache (scripts/ci/ios_ffi_cache.py): every FFI restore and build here (up, swap, pair-up, and a test run's
 # cmux-next-ios-sim.sh) gets a CMUX_CI_CACHE_DIR when the caller names none: the host's fleet worker's own cmux-ci cache
@@ -123,6 +124,15 @@ fi
 min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
 [[ "$min_free" =~ ^[0-9]{1,6}$ ]] || { echo "ios-live: bad IOS_LIVE_MIN_FREE_GIB $min_free" >&2; exit 1; }
 min_free=$((10#$min_free))
+# The disk cap (above disk_py): what a cold slot takes on the Data volume, the most slots the warm keeper keeps at the
+# tip, and its shortest interval. The two warm limits are fixed here, not read from the client or host.conf, so a client
+# older than #74522 (which sends 6 and 600 with every take) cannot raise them.
+cold_gib="${IOS_LIVE_COLD_SLOT_GIB:-35}"
+[[ "$cold_gib" =~ ^[0-9]{1,4}$ ]] || { echo "ios-live: bad IOS_LIVE_COLD_SLOT_GIB $cold_gib" >&2; exit 1; }
+cold_gib=$((10#$cold_gib))
+warm_cap_slots=2
+warm_cap_every=1800
+cap_owner=ios-live-disk-cap
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
 # AXe (tap, type, the accessibility tree): pinned like xcodegen, so a pair host never lacks it (cmux10s-mac-mini,
@@ -257,7 +267,10 @@ import fcntl, json, os, sys, time
 base, n, sub, owner, minutes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], min(int(sys.argv[5]), 120)
 LOG_BASE = base
 '"$lease_log_py"'
-mode = sys.argv[6] if len(sys.argv) > 6 else ""  # "built": no cold slot; "own": a renewal only (the Data floor)
+# "built": no cold slot; "own": a renewal only (the Data floor); "nocold": no room on the Data volume for a cold build
+# (the disk cap): a built slot, else one whose test tree is built (test-dd), never a cold one; exit 4 when it passed over a
+# free cold slot or one the disk cap holds, so slot-take can say why.
+mode, CAP = sys.argv[6], sys.argv[7]
 def read(i):
     d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
     lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -280,10 +293,17 @@ def built(i):
     except Exception: return False
 # Your own slot first, so a second take renews it rather than holding two; then a free slot that is already
 # built (the warm keeper keeps one per host at the tip), so a swap is ~16 s, not a cold build; then any free slot.
-for pick in {"own": ("own",), "built": ("own", "built")}.get(mode, ("own", "built", "free")):
+tested = lambda i: os.path.isdir(os.path.join(base, "slots", str(i), "test-dd"))
+passed = False
+for pick in {"own": ("own",), "built": ("own", "built"), "nocold": ("own", "built", "tested")}.get(mode, ("own", "built", "free")):
     for i in range(1, n + 1):
         if pick == "built" and not built(i): continue
+        if pick == "tested" and (built(i) or not tested(i)):
+            if not built(i) and not passed:
+                l, _, c = read(i); l.close(); passed = not c or c.get("owner") == CAP
+            continue
         lock, path, cur = read(i)
+        if mode == "nocold" and pick != "own" and cur.get("owner") == CAP: passed = True
         if (cur.get("owner") == owner) if pick == "own" else not cur:
             now = int(time.time())
             try: old = json.load(open(path))
@@ -295,8 +315,8 @@ for pick in {"own": ("own",), "built": ("own", "built")}.get(mode, ("own", "buil
             log("renew" if cur else "take", str(i), owner, until=new["until"], since=new["since"], pick=pick)
             print(i); sys.exit(0)
         lock.close()
-sys.exit(3)
-' "$base_root" "$slot_count" "$@"
+sys.exit(4 if passed else 3)
+' "$base_root" "$slot_count" "${1:-}" "${2:-}" "${3:-20}" "${4:-}" "$cap_owner"
 }
 
 # --- checkout, toolchain, device ---------------------------------------------------------------
@@ -940,49 +960,297 @@ supervise_one() {
   echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: $cause -> $how ($ms ms, $result)"
 }
 
-# Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock.
+# Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
+# cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
+# wait behind it (its trim runs detached).
 supervise_all() {
   local d n
+  # The disk cap before each supervise-one too: a relaunch can hold the pass for half an hour, and launchd starts no
+  # other pass meanwhile, so holds are renewed and released on time.
+  disk_cap_tick
   for d in "$base_root"/people/*/; do
     [[ -f "$d/person.json" ]] || continue
     n="$(basename "$d")"
+    disk_cap_tick
     (IOS_LIVE_SLOT="" IOS_LIVE_PERSON="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   # A pair's phone, once its hold has paired it (pair.json): the hold owns the Mac app and the first launch.
   for d in "$base_root"/pairs/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9]$ && -f "$d/pair.json" ]] || continue
+    disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
+  # A slot the disk cap holds has no driver: it is left alone.
   for d in "$base_root"/slots/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9][0-9]?$ ]] || continue
     python3 -I -c 'import json, sys, time
-sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)' "$d/lease/owner.json" 2>/dev/null || continue
+o = json.load(open(sys.argv[1]))
+sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] else 1)' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || continue
+    disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
   warm_tick
+}
+
+# --- the disk cap (supervisor_version 6) -----------------------------------------------------------------------------
+# The Data floor stops new work only once a host is under it, and a cold slot build that started over it takes 25-50 GiB
+# more (src, test-src, test-dd): on 2026-12-04 cmux10s-mac-mini refilled 25 GiB within 30 min of a cleanup, and
+# aws-m4pro-1 reached 0 bytes free and its test runs died on ENOSPC. A client older than #74522 also sends warm 6/600
+# with every take, which host.conf keeps, so the warm keeper rebuilt up to six slots per tip move. An old client runs
+# its own host.sh for slot-take and test-start, so the cap lives in the launchd supervisor (which only a copy with a
+# higher supervisor_version replaces), and it acts through what every host.sh honours, the slot's lease/owner.json:
+#   - warm_tick keeps at most warm_cap_slots (2) slots warm, at most one start per warm_cap_every (1800) s, whatever
+#     host.conf or the env says;
+#   - room: how many cold slot builds the volume takes now, (free - floor) / IOS_LIVE_COLD_SLOT_GIB (default 35: a full
+#     slot on cmux11s-mac-mini, 2026-12-04, less the FFI target the FFI cache removes), less one for each slot someone
+#     took in the last 90 min that is still growing (not up, and no test run of theirs has ended). A warm build starts
+#     only with room for one, and this host.sh's slot-take takes a slot that is not up only with room for one;
+#   - disk_cap_tick holds free slots under the lease owner ios-live-disk-cap: every free slot while the host is under
+#     the floor, else the free slots that are not up beyond the room (the lowest stay open). A take by any host.sh skips
+#     a held slot, so an old client gets a built slot or none. A hold lapses after 2 h unless renewed (the cap runs
+#     before each slot's supervise-one, so a long pass still renews it), and goes as soon as there is room;
+#   - under the floor plus one cold slot the supervisor trims (_disk-trim, in the background, at most every 10 min),
+#     until the volume is back over that mark: test runs that ended over 2 h ago with nothing open in them (lsof), then
+#     the build products of free slots, the highest slot first: the FFI cargo targets older builds left behind
+#     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then the test tree's host-side
+#     cargo target (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
+#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build.
+# IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
+disk_py() {  # disk_py room | cap | trim
+  python3 -I -c '
+import fcntl, json, os, subprocess, sys, time
+base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
+LOG_BASE = base
+'"$lease_log_py"'
+now = time.time()
+# A hold outlives a supervise pass: one app relaunch held a pass for 38 min on cmux11s-mac-mini (2026-12-04), and a
+# 10 min hold lapsed meanwhile. It is renewed once under 90 min is left, and released as soon as there is room.
+PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 2 * 3600, 90 * 60, 2 * 3600
+stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def free_gib():  # df -g as below_floor reads it; None when it says nothing readable (no floor, no cap)
+    try:
+        v = subprocess.run(["df", "-g", base], capture_output=True, text=True).stdout.splitlines()[1].split()[3]
+        return int(v) if v.isdigit() else None
+    except Exception: return None
+def slot_nums():  # 1..n and every slot folder there is (a client with a higher count made more)
+    nums = set(range(1, n + 1))
+    try: nums |= {int(x) for x in os.listdir(os.path.join(base, "slots")) if x.isdigit() and x[0] != "0" and int(x) < 100}
+    except OSError: pass
+    return sorted(nums)
+def lease_read(i):  # the slot lease under its lock, as slots_py reads it: (lock, path, live holder or {}, raw)
+    d = os.path.join(base, "slots", str(i), "lease"); os.makedirs(d, exist_ok=True)
+    lock = open(os.path.join(d, "lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
+    path = os.path.join(d, "owner.json")
+    try: raw = json.load(open(path))
+    except Exception: raw = {}
+    return lock, path, raw if raw.get("until", 0) > now else {}, raw
+def holder(i):
+    lock, _, cur, _ = lease_read(i); lock.close(); return cur
+def up(i):  # slots_py built(): the slot has an app build
+    try: return bool(json.load(open(os.path.join(base, "slots", str(i), "state.json"))).get("base"))
+    except Exception: return False
+def warm(i):  # costs little more disk to use: an app build, or a built test tree (most agents only run tests)
+    return up(i) or os.path.isdir(os.path.join(base, "slots", str(i), "test-dd"))
+def run_ended_since(i, t):  # a test run in slot i ended at or after t (its test tree is built)
+    d = os.path.join(base, "slots", str(i), "tests")
+    try: names = os.listdir(d)
+    except OSError: return False
+    for x in names:
+        try:
+            if os.stat(os.path.join(d, x, "rc")).st_mtime >= t: return True
+        except OSError: pass
+    return False
+def cold_takes():  # (slot, owner, since) of the takes of a cold slot (pick "free") in the last lines of the lease log
+    try:
+        with open(os.path.join(base, "leases.jsonl"), "rb") as f:
+            f.seek(0, 2); at = max(0, f.tell() - (1 << 20)); f.seek(at)
+            lines = f.read().decode(errors="replace").splitlines()[1 if at else 0:]  # a cut first line is dropped
+    except OSError: return set()
+    out = set()
+    for x in lines:
+        try: e = json.loads(x)
+        except ValueError: continue
+        if e.get("event") == "take" and e.get("pick") == "free": out.add((str(e.get("slot")), e.get("owner"), e.get("since")))
+    return out
+def pending():  # slots still growing: taken cold (or by the warm keeper) in the last 90 min, not up, no test run ended since
+    colds, k = cold_takes(), 0
+    for i in slot_nums():
+        cur = holder(i)
+        if not cur or cur.get("owner") == cap or up(i) or now - cur.get("since", now) >= PENDING_S: continue
+        if (str(i), cur.get("owner"), cur.get("since")) not in colds and cur.get("owner") != "ios-live-warm": continue
+        if not run_ended_since(i, cur.get("since", now)): k += 1
+    return k
+def room(free):  # (cold slot builds the volume takes now, slots still growing)
+    if free is None or floor == 0: return 99, 0
+    if free < floor: return -1, 0
+    if cold == 0: return 99, 0
+    p = pending()
+    return (free - floor) // cold - p, p
+free = free_gib()
+if sub == "room":
+    r, p = room(free); print(r, "-" if free is None else free, p); sys.exit(0)
+if sub == "cap":
+    r, p = room(free)
+    frees = [i for i in slot_nums() if (lambda c: not c or c.get("owner") == cap)(holder(i))]
+    if free is None or floor == 0: hold = set()
+    elif r < 0: hold = set(frees)
+    else: hold = set([i for i in frees if not warm(i)][max(r, 0):])
+    took, let_go = [], []
+    for i in slot_nums():
+        lock, path, cur, raw = lease_read(i)
+        try:
+            mine = cur.get("owner") == cap
+            if i in hold and (mine or not cur):
+                if mine and cur["until"] - now >= RENEW_S: continue
+                if not cur and raw.get("owner") and raw.get("owner") != cap:
+                    log("expired", str(i), raw["owner"], ts=raw.get("until"), since=raw.get("since"))
+                new = {"owner": cap, "since": cur.get("since", int(now)) if mine else int(now), "until": int(now) + HOLD_S}
+                json.dump(new, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+                log("renew" if mine else "take", str(i), cap, until=new["until"], since=new["since"], free_gib=free, room=r)
+                if not mine: took.append(i)
+            elif mine and i not in hold:
+                os.remove(path); log("release", str(i), cap, since=cur.get("since"), free_gib=free, room=r); let_go.append(i)
+        finally: lock.close()
+    if took or let_go:
+        why = ("under the %d GiB floor" % floor) if r < 0 else ("room for %d cold slot build%s of %d GiB over the %d GiB floor%s"
+               % (max(r, 0), "" if r == 1 else "s", cold, floor, ", %d still growing" % p if p else ""))
+        print("%s disk: Data %s GiB free, %s; holding free slots %s (took %s, released %s)" % (stamp(), free, why,
+              ",".join(map(str, sorted(hold))) or "none", ",".join(map(str, took)) or "none", ",".join(map(str, let_go)) or "none"),
+              flush=True)
+    sys.exit(0)
+if sub != "trim": sys.exit("ios-live: disk_py room|cap|trim")
+mark = floor + cold
+def say(msg): print("%s trim: %s" % (stamp(), msg), flush=True)
+def done():
+    f = free_gib(); return f is None or f >= mark
+def size_mb(p):
+    try: return int(subprocess.run(["du", "-sk", p], capture_output=True, text=True, timeout=600).stdout.split()[0]) // 1024
+    except Exception: return -1
+def open_by(p):  # why p counts as open ("" when nothing has a file open under it); no answer from lsof counts as open
+    try: r = subprocess.run(["lsof", "-t", "+D", p], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired: return "lsof gave no answer in 120 s"
+    except Exception as e: return "no lsof (%s)" % e.__class__.__name__
+    if r.stdout.split(): return "open in pid " + ",".join(r.stdout.split()[:5])
+    return "" if r.returncode in (0, 1) else "lsof exit %d" % r.returncode
+def remove(i, p, what):
+    if not os.path.lexists(p): return
+    mb = size_mb(p)
+    subprocess.run(["rm", "-rf", p], capture_output=True)
+    say("slot %d: removed %s (%s MB)" % (i, what, mb if mb >= 0 else "?"))
+def in_slot(i, fn):  # fn(slot dir) while the slot is free (or the cap holds it) and nothing builds or runs in it
+    s = os.path.join(base, "slots", str(i))
+    if not os.path.isdir(s): return
+    fds = []
+    try:
+        for name in ("drive.lock", "test.lock"):
+            fd = os.open(os.path.join(s, "lease", name), os.O_RDWR | os.O_CREAT, 0o644); fds.append(fd)
+            try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: return
+        cur = holder(i)
+        if cur and cur.get("owner") != cap: return
+        fn(i, s)
+    finally:
+        for fd in fds: os.close(fd)
+def old_runs(i, s):
+    t = os.path.join(s, "tests")
+    try: names = sorted(os.listdir(t))
+    except OSError: return
+    for x in names:
+        d = os.path.join(t, x)
+        try: age = now - os.stat(os.path.join(d, "rc")).st_mtime
+        except OSError: continue  # no rc: not finished
+        if age < RUN_AGE_S: continue
+        why = open_by(d)
+        if why: say("slot %d: kept test run %s (ended %.1f h ago): %s" % (i, x, age / 3600, why)); continue
+        remove(i, d, "test run %s (ended %.1f h ago)" % (x, age / 3600))
+def leftovers(i, s):
+    for rel in ("src/cmux-next-ios/rust/target", "test-src/cmux-next-ios/rust/target"): remove(i, os.path.join(s, rel), rel)
+def builds(i, s):  # the host-side cargo target first: test-dd keeps the next test run of a slot warm
+    for rel in ("test-src/cmux-tui/target", "test-dd"):
+        cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
+        if done() or (cur and cur.get("owner") != cap): return
+        remove(i, os.path.join(s, rel), rel)
+f0 = free_gib()
+say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
+for phase in (old_runs, leftovers, builds):
+    for i in sorted(slot_nums(), reverse=True):
+        if done(): break
+        in_slot(i, phase)
+say("end: Data %s GiB free (was %s)" % (free_gib(), f0))
+' "$base_root" "$slot_count" "$min_free" "$cold_gib" "$cap_owner" "$@"
+}
+
+# cap_refuse GROWING WHAT: the disk cap's refusal (no room for a cold slot over the floor), as floor_refuse.
+cap_refuse() {
+  local g="${1:-0}" more=""; [[ "$g" =~ ^[0-9]+$ ]] || g=0
+  (( g == 0 )) || more=" and $cold_gib GiB for each of $g slots still building"
+  echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $((min_free + cold_gib * (1 + g))) GiB a cold slot needs (the $min_free GiB floor, $cold_gib GiB to build it$more); $2"
+  exit 3
+}
+
+# detach LOG CMD...: CMD in its own session (setsid, then a second fork), stdout and stderr to LOG, so it outlives the
+# supervisor's tick.
+detach() {
+  python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp(sys.argv[2], sys.argv[2:])' "$@"
+}
+
+# disk_cap_tick: the holds, and a trim under the mark (floor + one cold slot), at most one start per 10 min.
+disk_cap_tick() {
+  [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" && "$min_free" != 0 ]] || return 0
+  disk_py cap || true
+  below_floor || true
+  [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < min_free + cold_gib )) || return 0
+  python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 600 else 1)' "$base_root/logs/trim.stamp" 2>/dev/null && return 0
+  lock_busy "$base_root/logs/trim.lock" && return 0
+  touch "$base_root/logs/trim.stamp"
+  echo "$(date -u +%FT%TZ) disk: Data $data_free GiB free, under $((min_free + cold_gib)) GiB; trimming (log $base_root/logs/disk.log)"
+  detach "$base_root/logs/disk.log" nice -n 10 bash "$self" _disk-trim
 }
 
 # warm_tick: keep the first IOS_LIVE_WARM_SLOTS (default 1) slots of this host built at the tip of feat-cmux-next, so
 # the next `lease take` gets a slot that swaps in ~16 s instead of a cold FFI and app build (15+ min on a loaded
 # host, 2026-11-29). A free slot that is not up, or whose base is behind the tip, is leased to ios-live-warm and
 # rebuilt with `up` at nice 10, then `test build` warms its test DerivedData; the lease goes back when it ends.
-# One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800).
+# One warm build per host at a time, and at most one start per IOS_LIVE_WARM_EVERY seconds (default 1800). The disk cap
+# (above) clamps both, whatever host.conf says, to at most warm_cap_slots slots and at least warm_cap_every seconds.
 warm_tick() {
-  local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base
+  local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base room
   want="${want:-1}"; every="${every:-1800}"
-  [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 ]] || return 0
+  [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 && "$every" =~ ^[0-9]+$ ]] || return 0
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
+  local asked="warm_slots=$want warm_every=$every"
+  (( want <= warm_cap_slots )) || want=$warm_cap_slots
+  (( every >= warm_cap_every )) || every=$warm_cap_every
+  # Said once per change of what was asked (logs/warm.clamp), not on every 15 s tick.
+  if [[ "$asked" != "warm_slots=$want warm_every=$every" && "$(cat "$base_root/logs/warm.clamp" 2>/dev/null)" != "$asked" ]]; then
+    echo "$(date -u +%FT%TZ) warm: host.conf asks $asked; the supervisor keeps $want slots warm, one start per $every s at most" >&2
+    echo "$asked" >"$base_root/logs/warm.clamp"
+  fi
   # The stamp's age by python, not BSD `stat -f %m`, so the tests read it on Linux too.
   python3 -I -c 'import os, sys, time
 sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < float(sys.argv[2]) else 1)' "$stamp" "$every" 2>/dev/null && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
-  # Under the Data floor no warm build starts (each is a checkout, a DerivedData and a test tree). Said at most once per
-  # IOS_LIVE_WARM_EVERY: the stamp is touched as for a start.
-  if below_floor; then
-    echo "$(date -u +%FT%TZ) warm: Data $data_free GiB free, under the $min_free GiB floor; no warm build" >&2
+  # Under the Data floor, or with no room for one cold slot over it (disk_py room), no warm build starts (each is a
+  # checkout, a DerivedData and a test tree). Said at most once per IOS_LIVE_WARM_EVERY: the stamp is touched as for a start.
+  local growing=0
+  read -r room data_free growing < <(disk_py room) || true
+  [[ "$room" =~ ^-?[0-9]+$ ]] || room=99
+  if (( room < 1 )); then
+    if (( room < 0 )); then
+      echo "$(date -u +%FT%TZ) warm: Data $data_free GiB free, under the $min_free GiB floor; no warm build" >&2
+    else
+      echo "$(date -u +%FT%TZ) warm: $(cap_refuse "$growing" "no warm build" | sed 's/^ios-live: [^:]*: //')" >&2
+    fi
     touch "$stamp"; return 0
   fi
   # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
@@ -1014,12 +1282,23 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
 # 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: the Data floor stops warm builds,
-# 5: warm builds take build slots and the FFI cache).
-supervisor_version=5
+# 5: warm builds take build slots and the FFI cache, 6: the disk cap: warm counts clamped to 2 and 1800 s whatever
+# host.conf says, a warm build only with room for a cold slot over the floor, free slots held while there is none,
+# finished runs and free slots' build products trimmed under the floor plus one cold slot, 7: cap holds last 2 h and
+# are renewed before each slot's supervise-one, the trim says why it keeps a finished run).
+supervisor_version=7
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
   mkdir -p "$agents" "$base_root/bin" "$base_root/logs"
+  # A running copy with a higher supervisor_version stays (person-create and pair-install call this too, from any
+  # checkout's host.sh): an older client never takes the disk cap away.
+  local running_v
+  running_v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$bin" 2>/dev/null || true; } | head -n 1)"
+  if (( ${running_v:-0} > supervisor_version )); then
+    echo "supervisor: version $running_v runs, newer than this host.sh's $supervisor_version; kept"
+    return 0
+  fi
   if ! cmp -s "$self" "$bin"; then cp "$self" "$bin.tmp" && mv "$bin.tmp" "$bin"; changed=1; fi
   tmp="$(mktemp)"
   cat >"$tmp" <<PLIST
@@ -1069,6 +1348,17 @@ for x in r[-5:]: print("  %s  %s -> %s  %d ms  %s" % (x["at"], x["cause"], x["ho
 
 cmd="${1:-status}"; shift || true
 
+# The supervisor and what it starts (the warm keeper's builds and test runs, the disk cap's trim) keep a floor of at
+# least 40 GiB whatever host.conf says: the last take's client may have sent a lower one, 0, or none (a client older
+# than the floor drops min_free_gib from host.conf; cmux11s-mac-mini, 2026-12-04). Only their own env lowers it (tests).
+case "$cmd" in
+  supervise|_warm-one|_disk-trim)
+    if [[ -z "${IOS_LIVE_MIN_FREE_GIB:-}" ]]; then
+      (( min_free >= 40 )) || min_free=40
+      export IOS_LIVE_MIN_FREE_GIB="$min_free"
+    fi ;;
+esac
+
 # Commands that change the device or its app run one at a time per device, under its drive lock:
 # a caller who is admitted waits for the one before it (a person slot has no timed lease to wait on).
 case "$cmd" in
@@ -1116,7 +1406,22 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
       (( rc == 3 )) && floor_refuse "no new slot here"
       exit "$rc"  # 0: your slot renewed; anything else is slots_py's own failure, not the floor
     fi
-    slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "${3:-}" ;;
+    # Over the floor with no room for a cold build (disk_py room): yours or a built slot, never one that is not up. slots_py
+    # answers 4 when it passed over such a slot (or one the disk cap holds), said here as the reason (exit 3).
+    mode="${3:-}"; room=99; growing=0
+    if [[ "$mode" != built ]]; then
+      read -r room data_free growing < <(disk_py room) || true
+      [[ "$room" =~ ^-?[0-9]+$ ]] || room=99  # no answer is no cap, as a df that says nothing is no floor
+      (( room >= 1 )) || mode=nocold
+    fi
+    rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" "$mode" || rc=$?
+    if (( rc == 4 )); then
+      cap_refuse "$growing" "no new cold slot here"
+    fi
+    exit "$rc" ;;
+  _disk-trim)  # the disk cap's trim (disk_py trim), one at a time per host (logs/trim.lock); disk_cap_tick starts it
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/trim.lock" ]]; then with_lock try "$base_root/logs/trim.lock" bash "$self" _disk-trim "$@"; fi
+    disk_py trim ;;
   _warm-one)  # _warm-one N TIP: slot N rebuilt at TIP and its test tree warmed, under the ios-live-warm lease (warm_tick)
     n="${1:?}"; tip="${2:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
