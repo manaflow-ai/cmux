@@ -2,7 +2,7 @@ public import CmuxNextActions
 public import CmuxNextDaemon
 import CmuxNextCompat
 public import CmuxNextWakeups
-import Foundation
+public import Foundation
 
 /// The Dock sidebar's workspace (cmux#74660): what Toggle Right Dock (Cmd-Opt-B) opens on a window with no right
 /// dock. With `dock.json` beside the settings file (``DockConfig``), one pane per control, top to bottom: a terminal
