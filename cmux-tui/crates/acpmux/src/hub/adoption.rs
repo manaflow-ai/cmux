@@ -566,11 +566,70 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl Hub {
+    /// An adopted Claude Code chat shows its past before its harness starts: the newest turns are
+    /// read from the transcript alone ([`Hub::replay_adopted`]) and Claude Code's resume replays
+    /// nothing, so a client that reads the chat while `claude` starts already has its rows. A
+    /// start that fails removes the session, and these records with it. `early` is the adopt and
+    /// its transcript, None for a fork. Codex replays after its load
+    /// ([`Hub::replay_adopted_own`]): a harness that sends its own history then keeps it.
+    pub(super) async fn show_adopted_early(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        early: Option<(&AdoptRequest, &PathBuf)>,
+        (shown, kind): (Option<&AdoptShown>, crate::config::HarnessKind),
+    ) -> bool {
+        // Claude Code itself only (`claude-stdio`): another agent on Claude's store keeps the
+        // replay after its load, which leaves out a history that agent sent.
+        let claude = family == "claude" && kind == crate::config::HarnessKind::ClaudeStdio;
+        let Some((adopt, file)) = early.filter(|_| claude) else { return false };
+        // A transcript that gave no turn shows nothing: nobody is told, and the start replays it.
+        if !self.replay_adopted(session, family, file.clone()).await {
+            return false;
+        }
+        // The creating connection learns the session's id here (`_acpmux/adopt_shown`): its
+        // `session/new` answers only once the harness runs, and the chat reads from now on.
+        if let Some(shown) = shown {
+            shown.tell(json!({
+                "sessionId": session.id,
+                "harness": family,
+                "agentSessionId": adopt.agent_session_id,
+            }));
+        }
+        true
+    }
+
+    /// The adopted chat shows its past once its harness resumed it: Claude Code's resume replays
+    /// nothing, and a Codex session/load's history is logged as `.replay` records no client shows,
+    /// so both replay their own transcript (a store acpmux cannot read as turns showed what its
+    /// agent replayed on the load: `load_history.rs`). A
+    /// Claude Code chat shown early ([`Hub::show_adopted_early`], `shown_early`) has its past
+    /// already and is not replayed again: [`Hub::replay_adopted`]'s own check reads messages
+    /// only, and a past of tool calls alone has none.
+    pub(super) async fn replay_adopted_own(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: Option<PathBuf>,
+        shown_early: bool,
+    ) {
+        let reads = crate::adopt::reads_transcript(family);
+        if let (false, true, Some(file)) = (shown_early, reads, file) {
+            self.replay_adopted(session, family, file).await;
+        }
+    }
+
     /// Appends the adopted conversation's past turns (`adopt_replay::read`) as this session's
     /// history, unless the session already shows some (a harness that sent history after its load).
-    pub(super) async fn replay_adopted(&self, session: &Arc<Session>, family: &str, file: PathBuf) {
+    /// True when it wrote turns.
+    pub(super) async fn replay_adopted(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: PathBuf,
+    ) -> bool {
         if self.shows_history(session) {
-            return;
+            return false;
         }
         let fam = family.to_owned();
         // A Claude Code transcript is read from its end, one page (`adopt_replay_page.rs`): it can
@@ -592,9 +651,9 @@ impl Hub {
             }
         })
         .await;
-        let Ok((turns, before, mark)) = read else { return };
+        let Ok((turns, before, mark)) = read else { return false };
         if turns.is_empty() {
-            return;
+            return false;
         }
         // Older turns stay in the transcript: `before` is where the next older page ends.
         if before > 0 && mark.is_some() {
@@ -614,6 +673,7 @@ impl Hub {
             let records = super::native_history::turn_records(turn, &agent_sid, &ids.0, &ids.1);
             self.append_past_turn(session, records);
         }
+        true
     }
 
     /// Whether `session`'s log already shows a message, of the person or the agent. Stops at the
