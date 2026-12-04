@@ -121,7 +121,8 @@ jobs:
           lib="$(find "$xcf" -path '*/macos-*/libcmux_app_ffi.dylib' | head -n 1)"
           [[ -n "$lib" ]] || { echo "no libcmux_app_ffi.dylib in $xcf" >&2; exit 1; }
           echo "libcmux_app_ffi.dylib: $(lipo -archs "$lib")"
-          lipo "$lib" -verify_arch arm64 x86_64
+          # lipo -verify_arch takes one arch per call on Xcode 27 ("requires exactly one input file" with two).
+          for arch in arm64 x86_64; do lipo "$lib" -verify_arch "$arch"; done
           bash scripts/cmux-next/use-local-app-ffi.sh "$xcf"
 
       # 2. The bundled Rust and Swift helpers for both architectures.
@@ -179,7 +180,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I scripts/cmux-next/report-bundle-archs.py "$APP" --want x86_64 --summary "$GITHUB_STEP_SUMMARY"
-          lipo "$APP/Contents/MacOS/cmux" -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do lipo "$APP/Contents/MacOS/cmux" -verify_arch "$arch"; done
 
       - name: Ad-hoc sign
         run: codesign --force --deep --sign - "$APP"
