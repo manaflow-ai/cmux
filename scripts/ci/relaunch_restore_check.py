@@ -538,16 +538,18 @@ def layout_film(report: dict | None, launch_ms: float | None = None) -> dict:
     return out
 
 
-def page_marks(inst: Instance) -> dict[str, int]:
+def page_marks(inst: Instance, *, timeout: float = 10.0) -> dict[str, int]:
     """The shown chat page's own launch marks (perf.ts `launchTimeline`: page origin, handshake asked and answered,
     connect, first event) in ms since the app process started, beside the app's marks. Without them the ~300 ms from
     `chat_page.setup_done` to `agent_pane.transport_open_start` could not be split (2026-11-22). Empty when the build
     serves neither."""
-    stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=10)
+    stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=timeout)
     launch = stats.get("launch") if isinstance(stats, dict) else None
-    timings = call(inst.sock, "debug.timings", timeout=10)
+    if not isinstance(launch, dict):
+        return {}
+    timings = call(inst.sock, "debug.timings", timeout=timeout)
     zero = timings.get("process_start_epoch_ms") if isinstance(timings, dict) else None
-    if not isinstance(launch, dict) or not isinstance(zero, (int, float)):
+    if not isinstance(zero, (int, float)):
         return {}
     return {f"page.{name.removesuffix('_epoch_ms')}": round(at - zero) for name, at in launch.items()
             if name.endswith("_epoch_ms") and isinstance(at, (int, float))}

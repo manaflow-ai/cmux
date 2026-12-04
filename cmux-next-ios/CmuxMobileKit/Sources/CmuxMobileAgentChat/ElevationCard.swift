@@ -4,8 +4,9 @@ import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
 
-/// acpmux's sudo card on the phone (hub/elevation.rs): who asks, the exact command sudo runs on
-/// the Mac, the agent's reason, a password field, Approve and Deny. It takes the composer's place
+/// acpmux's sudo card on the phone (hub/elevation.rs), in the Mac card's order (webviews
+/// ElevationCard.tsx): who asks, the agent's reason, the exact command sudo runs on the Mac, the time
+/// limit and where the password goes, a password field, Deny and Approve. It takes the composer's place
 /// while it waits, as the permission bar does. Approve signs with this phone's approval key; the
 /// password goes to acpmux only and the field empties as it is sent. Deny is final.
 public struct ElevationCard: View {
@@ -31,10 +32,10 @@ public struct ElevationCard: View {
             Text("\(agentName) asks to run this as root on \(ask.host)")
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
-            CodeCard(language: "bash", code: ask.commandLine, title: "Command", maxHeight: 6 * 19 + 60)
             if !ask.reason.isEmpty {
-                Text(ask.reason).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Text(ask.reason).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            CodeCard(language: "bash", code: ask.commandLine, title: "Command", maxHeight: 6 * 19 + 60)
             Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             SecureField("Password for sudo", text: $password)
                 .textContentType(.password)
@@ -67,10 +68,15 @@ public struct ElevationCard: View {
         }
     }
 
+    /// The Mac card's note line: the time limit in its largest unit ("Stops after 10 min", never
+    /// "600 s"), then where the password goes.
     private var note: String {
-        let base = "Your password goes only to sudo on the Mac; the agent never sees it. It covers this one command."
-        guard let seconds = ask.timeoutSecs else { return base }
-        return base + " Stops after \(seconds) s."
+        let base = String(localized: "mobile.agentChat.elevation.private", defaultValue: "The agent never sees your password; it goes only to sudo on the Mac, for this one command.", bundle: .module)
+        guard let seconds = ask.timeoutSecs, seconds > 0 else { return base }
+        // The largest whole unit, as the Mac card's `limitText`: 600 is "10 min", 3661 stays "3661 sec".
+        let unit: Duration.UnitsFormatStyle.Unit = seconds % 3600 == 0 ? .hours : seconds % 60 == 0 ? .minutes : .seconds
+        let limit = Duration.seconds(seconds).formatted(.units(allowed: [unit], width: .abbreviated))
+        return String(localized: "mobile.agentChat.elevation.limit", defaultValue: "Stops after \(limit) · \(base)", bundle: .module)
     }
 
     private func approve() {
