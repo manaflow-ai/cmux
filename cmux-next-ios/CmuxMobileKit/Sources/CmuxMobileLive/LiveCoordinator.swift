@@ -857,7 +857,7 @@ public final class LiveCoordinator {
         focusedMacID = macID
         appearance.focus(macID: macID)
         if let macID { lastShown[macID] = instants.now() }
-        pairingState = focused.pairingState
+        publishPairing()
         chiefFollowsFocus()
         ChiefComputer.shared.macChanged()
         phaseChanged(focused)
@@ -911,6 +911,7 @@ public final class LiveCoordinator {
         for id in showingMacs ?? Set(sessions.keys) { lastShown[id] = now }
         showingMacs = macIDs
         applyLinks()
+        askAgainOnOpen(macIDs)
     }
 
     /// The session for `mac`, made on first use with its own link.

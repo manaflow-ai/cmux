@@ -6,7 +6,10 @@ import {
   browserDeviceIsCurrent,
   connectBrowserDevice,
   invalidateBrowserDevice,
+  noteBrowserChatRefusal,
   prepareBrowserDevice,
+  browserSignInNeeded,
+  subscribeBrowserSignIn,
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
@@ -339,6 +342,7 @@ import {
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
+  HELD_IN_VIEW,
   HELD_RECORDS,
   HELD_RETRY,
   type HeldSplit,
@@ -1368,6 +1372,8 @@ export class AcpmuxDirectClient {
   private socket?: WebSocket;
   private browserIdentity?: BrowserDeviceIdentity;
   private browserDeviceReady = false;
+  /// The browser sign-in gate's subscription (browserDevice.ts): a new sign-in reconnects now, a sign-out drops the socket.
+  private browserSignInWatch?: () => void;
   private nextRequest = 1;
   private pending = new Map<
     number | string,
@@ -2628,6 +2634,7 @@ export class AcpmuxDirectClient {
     this.workspaceRead += 1;
     this.browserWorkspaces = undefined;
     if (this.host.browserDevice) {
+      this.browserSignInWatch ??= subscribeBrowserSignIn(this.browserSignInChanged);
       if (this.host.transport !== "acpmux-websocket" || !this.host.endpoint) throw browserDeviceError();
       this.browserIdentity = prepareBrowserDevice(new URL(this.host.endpoint));
     }
@@ -2932,6 +2939,7 @@ export class AcpmuxDirectClient {
               )
                 return;
               this.openRefusal = reason;
+              if (this.host.browserDevice) noteBrowserChatRefusal(reason);
               this.resetSessionState("unlisted chat refused");
               this.emit();
             });
@@ -3965,6 +3973,18 @@ export class AcpmuxDirectClient {
       void this.open().catch(() => this.scheduleReconnect());
     }, delay);
   }
+
+  /// Signed in: a waiting reconnect runs now and enrolls. Signed out: the socket's identity is gone, so it drops.
+  private browserSignInChanged = (): void => {
+    if (this.closed) return;
+    if (browserSignInNeeded() === undefined) return this.reconnectNow();
+    const socket = this.socket;
+    if (socket && this.browserIdentity && !browserDeviceIsCurrent(this.browserIdentity) && this.browserDeviceReady) {
+      this.browserDeviceReady = false;
+      this.connectionEnded(socket, "browser signed out");
+      socket.close();
+    }
+  };
 
   /// `online` or page shown: a waiting reconnect runs now, so chats catch up after sleep.
   private reconnectNow = (): void => {
@@ -6855,6 +6875,7 @@ export class AcpmuxDirectClient {
       this.selectionGeneration += 1;
       this.resetSessionState("attach refused");
       this.openRefusal = reason;
+      if (this.host.browserDevice) noteBrowserChatRefusal(reason);
       this.emit();
       return [];
     }
@@ -7999,13 +8020,13 @@ export class AcpmuxDirectClient {
       });
     cut = unspanned(cut);
     // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
-    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_KEPT`
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_IN_VIEW`
     // extra records; else the count cuts. keepAt: held index of the view row's oldest record; rows with no id
-    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_KEPT`.
+    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_IN_VIEW`.
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
     if (keepAt !== undefined && cut > 0 && keepAt < cut) {
       const kept = unspanned(keepAt);
-      if (cut - kept <= HELD_KEPT) cut = kept;
+      if (cut - kept <= HELD_IN_VIEW) cut = kept;
     }
     // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
@@ -18494,6 +18515,8 @@ export class AcpmuxDirectClient {
   }
   /// onclose skips a let-go socket; settle here.
   close(): void {
+    this.browserSignInWatch?.();
+    this.browserSignInWatch = undefined;
     if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
     this.promptStartTimer = undefined;
     this.raceListeners.clear();
