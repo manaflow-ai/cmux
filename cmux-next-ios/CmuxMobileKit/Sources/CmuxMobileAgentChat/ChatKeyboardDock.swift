@@ -934,7 +934,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// `ChatMotionLog`: what moved the transcript, with the animation it ran in (`inh`, the
     /// inherited duration; 0 outside one) and the state the next frame is drawn from.
-    private func noteMotion(_ what: String, detail: String) {
+    private func noteMotion(_ what: String, detail: @autoclosure () -> String) {
+        guard ChatMotionLog.isOn else { return }
+        let detail = detail()
         let inherited: Double = UIView.inheritedAnimationDuration
         let animating: Int = UIView.areAnimationsEnabled ? 1 : 0
         let following: Int = surface.following ? 1 : 0
@@ -1419,8 +1421,6 @@ final class PassthroughView: UIView {
     }
 }
 
-/// Breaks the display link's retain of the controller.
-@MainActor
 /// The follow's chase link (`ChatFollowChase`), weak to the controller.
 @MainActor
 private final class ChaseLinkTarget: NSObject {
@@ -1435,6 +1435,8 @@ private final class ChaseLinkTarget: NSObject {
     }
 }
 
+/// Breaks the display link's retain of the controller.
+@MainActor
 private final class DragLinkTarget: NSObject {
     weak var owner: ChatTranscriptController?
     init(_ owner: ChatTranscriptController) { self.owner = owner }
