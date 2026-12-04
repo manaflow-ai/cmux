@@ -17,6 +17,8 @@ extension PaneCommitMotion {
             guard let layer = host.layer, let clip = host.clipView.layer, Self.shows(layer) else { continue }
             let at = Self.presented(layer).frame
             let shown = Self.presented(clip).frame.offsetBy(dx: at.minX, dy: at.minY)
+            // The host clips to its bounds as the render server shows them: a growing pane draws no more than that.
+            let drawn = shown.intersection(at)
             var place = " z \(Int(layer.zPosition))"
             for parts in Self.holes(of: clip).compactMap(\.sublayers) where parts.count == 4 {
                 // The parts are above, below, left and right of the hole, in the clip's coordinates less its bounds origin.
@@ -27,10 +29,10 @@ extension PaneCommitMotion {
             let giver = host.content.paneCommitMotionLastFrameGiver
             if (giver?.layer).map({ Self.shows($0) }) ?? true {
                 let live = giver.map { host.convert($0.bounds, from: $0).offsetBy(dx: at.minX, dy: at.minY) } ?? shown
-                pictures.append("\(host.pane.rawValue) live \(Self.text(live.intersection(shown)))\(place)")
+                pictures.append("\(host.pane.rawValue) live \(Self.text(live.intersection(drawn)))\(place)")
             }
             if let last = lastFrame, last.superview === host.clipView, let picture = last.layer, Self.shows(picture) {
-                pictures.append("\(host.pane.rawValue) last \(Self.text(last.frame.offsetBy(dx: shown.minX, dy: shown.minY).intersection(shown)))\(place)")
+                pictures.append("\(host.pane.rawValue) last \(Self.text(last.frame.offsetBy(dx: shown.minX, dy: shown.minY).intersection(drawn)))\(place)")
             }
         }
         MotionTrace.note("layout.pictures: " + pictures.joined(separator: "; "))
