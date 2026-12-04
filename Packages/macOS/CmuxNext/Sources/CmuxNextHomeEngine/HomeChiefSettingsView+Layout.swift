@@ -15,8 +15,8 @@ extension HomeChiefSettingsView {
         view.widthAnchor.constraint(equalTo: target.widthAnchor).isActive = true
     }
 
-    /// The avatar (a menu changes it) beside the Name row, where the brain runs under the name. The
-    /// profile shows the avatar in its header, which leaves the Name row.
+    /// The avatar (a menu changes it) beside the Name row. The profile shows the avatar in its header, which leaves
+    /// the Name row.
     func identityRow() -> NSView {
         avatarButton.target = self
         avatarButton.action = #selector(showPictureMenu)
@@ -32,32 +32,39 @@ extension HomeChiefSettingsView {
         nameField.placeholderString = HomeEngineStrings.name
         nameField.font = Typography.body
         let box = ThemedFieldBox(field: nameField, height: Metrics.controlHeight)
-        place.font = Typography.caption
-        place.ink = .secondary
-        place.lineBreakMode = .byTruncatingTail
-        place.stringValue = HomeEngineStrings.runsHere
-        hostSwitch.isBordered = false
-        hostSwitch.bezelStyle = .inline
-        hostSwitch.font = Typography.caption
-        hostSwitch.contentTintColor = Palette.litGlyph
-        hostSwitch.target = self
-        hostSwitch.action = #selector(switchHost)
-        hostSwitch.isHidden = true
-        hostSwitch.setAccessibilityIdentifier("cmux.home.chief.switchHost")
-        let text = NSStackView(views: [box, place, hostSwitch])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = Metrics.space1
-        text.translatesAutoresizingMaskIntoConstraints = false
-        box.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
-        place.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor).isActive = true
-        let name = Self.row(HomeEngineStrings.name, text, fills: true)
+        let name = Self.row(HomeEngineStrings.name, box, fills: true)
         let row = NSStackView(views: [avatarButton, name])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = Metrics.space3
         // The name takes the rest of the row.
         name.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true
+        return row
+    }
+
+    /// Where the Chief runs, a row of its own in the identity group (not a caption under the name; cmux issue 74459):
+    /// "Runs on this Mac" at the leading edge, and "Switch to …" at the trailing edge while the Chief has another host.
+    func placeRow() -> NSView {
+        place.font = Typography.body
+        place.lineBreakMode = .byTruncatingTail
+        place.stringValue = HomeEngineStrings.runsHere
+        place.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        hostSwitch.isBordered = false
+        hostSwitch.bezelStyle = .inline
+        hostSwitch.font = Typography.body
+        hostSwitch.contentTintColor = Palette.litGlyph
+        hostSwitch.target = self
+        hostSwitch.action = #selector(switchHost)
+        hostSwitch.isHidden = true
+        hostSwitch.setAccessibilityIdentifier("cmux.home.chief.switchHost")
+        hostSwitch.setContentHuggingPriority(.required, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [place, spacer, hostSwitch])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = Self.labelGap
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
         return row
     }
 
@@ -77,7 +84,13 @@ extension HomeChiefSettingsView {
     /// than truncates), the control at the start of the control column. A picker or a field (`fills`)
     /// takes the whole control column. The label's first line sits on the control's first line, so a
     /// control taller than a line (the pet grid, the name with the line under it) keeps its label at its top.
+    ///
+    /// A switch or a small push button (Show Chief Pet, Primary Chief, Chat Colors) sits at the row's trailing edge
+    /// instead, its title on one line across the row, as Messages and System Settings put a switch (``trailingRow(_:_:)``).
     static func row(_ title: String, _ control: NSView, fills: Bool? = nil) -> NSView {
+        if fills != true, control is NSSwitch || (control is NSButton && !(control is NSPopUpButton)) {
+            return trailingRow(title, control)
+        }
         let label = ThemedLabel(wrappingLabelWithString: title)
         label.font = Typography.body
         label.preferredMaxLayoutWidth = labelWidth
@@ -106,6 +119,25 @@ extension HomeChiefSettingsView {
             spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
             row.addArrangedSubview(spacer)
         }
+        return row
+    }
+
+    /// One line: the title at the leading edge, `control` at the trailing edge.
+    static func trailingRow(_ title: String, _ control: NSView) -> NSView {
+        let label = ThemedLabel(labelWithString: title)
+        label.font = Typography.body
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [label, spacer, control])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = labelGap
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
         return row
     }
 

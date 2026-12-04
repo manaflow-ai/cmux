@@ -75,8 +75,8 @@ final class HomeChiefReactionRows: NSStackView {
         }
     }
 
-    /// The closed disclosure over the classifier's fields: its title at the column's edge, then the
-    /// triangle, one click target, as the card's Diagnostics.
+    /// The closed disclosure over the classifier's fields: its title at the column's edge, the triangle at the
+    /// row's trailing edge, one click target.
     private func disclosureRow() -> NSView {
         classifierToggle.setButtonType(.pushOnPushOff)
         classifierToggle.bezelStyle = .disclosure
@@ -89,12 +89,17 @@ final class HomeChiefReactionRows: NSStackView {
         // One control for VoiceOver and Tab: the triangle; the title is a larger pointer target only.
         title.cell?.setAccessibilityElement(false)
         title.refusesFirstResponder = true
-        title.ink = .secondary
+        title.ink = .primary
         title.textFont = Typography.body
-        let row = NSStackView(views: [title, classifierToggle])
+        // A row of the group as the others are: its title at the leading edge, the triangle at the trailing edge
+        // (cmux issue 74459: not a stray secondary link under Wake Chief).
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        let row = NSStackView(views: [title, spacer, classifierToggle])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = Metrics.space1
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.controlHeight).isActive = true
         return row
     }
 
