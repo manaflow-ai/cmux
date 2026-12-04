@@ -355,6 +355,12 @@ impl Side {
         };
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(SIDE_WITHIN))?;
+        // macOS reads the peer pid (and takes a read timeout) only while the sender's end is open:
+        // once it closed, both fail (ENOTCONN, EINVAL). `hand` keeps its end open when asked for
+        // the connections too, as every take-over start asks, until `hand_connections` late in
+        // its stop. This start binds as before when that end is closed first: a sender that is
+        // not asked for connections (a daemon from before `handConnections`), or a stop that
+        // reaches `hand_connections` before this thread runs (a stall of milliseconds here).
         if from.is_some() && peer_pid(&stream) != from {
             return Err(io::Error::other("the handover came from another process"));
         }

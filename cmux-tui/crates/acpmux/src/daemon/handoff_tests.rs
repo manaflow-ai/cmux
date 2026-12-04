@@ -133,3 +133,48 @@ fn adoption_refuses_what_is_not_the_lock_or_a_listening_socket() {
     let unix = std::os::unix::net::UnixListener::bind(dir.path().join("t.sock")).unwrap();
     assert!(adopt_tcp(OwnedFd::from(unix), &[any]).is_err());
 }
+
+/// A unix socket bound at `path` that never listens, as a descriptor.
+fn bound_only_unix(path: &Path) -> OwnedFd {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: a plain socket call; the result is checked before it is owned.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+    // SAFETY: fd is a fresh descriptor this test owns from here on.
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: an all-zero sockaddr_un is valid; the path is copied in below.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    let bytes = path.as_os_str().as_bytes();
+    assert!(bytes.len() < addr.sun_path.len());
+    for (slot, byte) in addr.sun_path.iter_mut().zip(bytes) {
+        *slot = *byte as libc::c_char;
+    }
+    let len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+    // SAFETY: addr is a valid sockaddr_un of `len` bytes.
+    let rc = unsafe { libc::bind(fd, (&raw const addr).cast(), len) };
+    assert_eq!(rc, 0, "bind: {}", std::io::Error::last_os_error());
+    owned
+}
+
+/// macOS answers `SO_ACCEPTCONN` with ENOPROTOOPT, so the listening check reads the kernel's
+/// socket info there: a listener on the socket path is taken, and a socket bound at that same
+/// path that never listened is still refused (macOS 26.6 refused every handed listener before).
+#[tokio::test]
+async fn only_a_socket_that_listens_is_adopted() {
+    let dir = cmux_unix_socket::short_test_dir("amx-lst");
+    let socket = dir.path().join("s.sock");
+    let bound = bound_only_unix(&socket);
+    let refused = adopt_unix(bound, &socket).expect_err("a bound socket that does not listen");
+    assert!(refused.contains("does not listen"), "{refused}");
+    std::fs::remove_file(&socket).unwrap();
+    // As the daemon binds it: at a staging name, renamed into place, which the kernel keeps.
+    let listener = crate::server::bind_unix(&socket).await.unwrap().into_std().unwrap();
+    let named = listener.local_addr().unwrap().as_pathname().map(Path::to_path_buf).unwrap();
+    assert_ne!(named, socket, "bound at its staging name");
+    adopt_unix(OwnedFd::from(listener), &socket).expect("the daemon's own listener");
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    adopt_tcp(OwnedFd::from(tcp), &[any]).expect("a TCP listener");
+}

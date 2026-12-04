@@ -625,6 +625,46 @@ fn listening_socket(fd: &OwnedFd) -> Result<(), String> {
     if (st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
         return Err("not a socket".into());
     }
+    accepts_connections(fd)
+}
+
+/// macOS answers `getsockopt(SO_ACCEPTCONN)` with ENOPROTOOPT for every socket (checked on
+/// macOS 26.6 with the system headers, TCP and unix alike), so every handed listener was refused
+/// and the restart bound again. The kernel's socket info for this process's own descriptor
+/// carries the same `SO_ACCEPTCONN` bit in `soi_options`.
+#[cfg(target_os = "macos")]
+fn accepts_connections(fd: &OwnedFd) -> Result<(), String> {
+    // `struct socket_fdinfo` (<sys/proc_info.h>), which the libc crate does not define: its size
+    // and the offset of `psi.soi_options` (a short), as `offsetof` gives them.
+    const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+    const SFI_SIZE: usize = 792;
+    const SFI_OPTIONS: usize = 188;
+    let mut info = vec![0u8; SFI_SIZE];
+    // SAFETY: the buffer is writable for SFI_SIZE bytes, which is passed.
+    let filled = unsafe {
+        libc::proc_pidfdinfo(
+            std::process::id() as libc::c_int,
+            fd.as_raw_fd(),
+            PROC_PIDFDSOCKETINFO,
+            info.as_mut_ptr().cast(),
+            SFI_SIZE as libc::c_int,
+        )
+    };
+    if filled <= 0 {
+        return Err(format!("its socket info: {}", std::io::Error::last_os_error()));
+    }
+    if filled as usize != SFI_SIZE {
+        return Err(format!("socket info of {filled} bytes, not {SFI_SIZE}"));
+    }
+    let options = i16::from_ne_bytes([info[SFI_OPTIONS], info[SFI_OPTIONS + 1]]);
+    if options as libc::c_int & libc::SO_ACCEPTCONN == 0 {
+        return Err("a socket that does not listen".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn accepts_connections(fd: &OwnedFd) -> Result<(), String> {
     let mut on: libc::c_int = 0;
     let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
     // SAFETY: getsockopt writes at most `len` bytes into `on`.
@@ -644,13 +684,17 @@ fn listening_socket(fd: &OwnedFd) -> Result<(), String> {
     Ok(())
 }
 
-/// `fd` when it is a listening unix socket bound to `socket`.
+/// `fd` when it is a listening unix socket bound to `socket`, or to the staging name the daemon
+/// binds it at before it renames it into place: the kernel keeps that name, so comparing only
+/// the path refused every handed listener (`listener_handover::serves_path`).
 fn adopt_unix(fd: OwnedFd, socket: &Path) -> Result<std::os::unix::net::UnixListener, String> {
     listening_socket(&fd)?;
     let listener = std::os::unix::net::UnixListener::from(fd);
     let bound = listener.local_addr().map_err(|e| format!("not a unix socket: {e}"))?;
+    if super::listener_handover::serves_path(&listener, socket) {
+        return Ok(listener);
+    }
     match bound.as_pathname() {
-        Some(path) if super::same_path(path, socket) => Ok(listener),
         Some(path) => Err(format!("bound to {}, not {}", path.display(), socket.display())),
         None => Err(format!("bound to no path, not {}", socket.display())),
     }
