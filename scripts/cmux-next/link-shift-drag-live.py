@@ -281,43 +281,67 @@ def hold_state():
     return {"highlight": report, "hint": report.get("link") if isinstance(report, dict) else None}
 
 
-def setup_case():
-    """A fresh workspace: the test page in a browser pane and a terminal pane to its right."""
-    made = rpc("action.run", {"action": "newWorkspace", "wait": True, "focus": True, "origin": "script",
-                              "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
-    opened = rpc("browser.open_split", {"url": BASE + "/page", "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
+def new_workspace():
+    """A fresh workspace at the top of the sidebar (one terminal pane), shown."""
+    before = {p.get("pane") for p in panes()}
+    made = rpc("action.run", {"action": "workspace.newAtTop", "args": {}, "focus": True, "origin": "script"}, 60)
+    until(lambda: len(panes()) == 1 and {p.get("pane") for p in panes()} != before, 15)
+    return made
+
+
+def setup_case(url=None):
+    """A fresh workspace: its terminal pane and the test page (or `url`) in a browser split beside it."""
+    made = new_workspace()
+    opened = rpc("browser.open_split", {"url": url or BASE + "/page", "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
     tab = opened.get("tab_id") if isinstance(opened, dict) else None
-    until(lambda: page_eval(tab, "document.readyState") == "complete" and page_eval(tab, "!!document.getElementById('link')"), 30)
-    until(lambda: page_eval(tab, "!!(document.body.dataset.sortable && document.body.dataset.pdnd)"), 20)
-    split = rpc("action.run", {"action": "splitRight", "wait": True, "focus": False, "origin": "script",
-                               "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
     until(lambda: len(panes()) >= 2, 15)
-    time.sleep(0.6)  # sleep-ok: the split's spring lands (pane frames read next)
-    return {"workspace": made, "opened": opened, "split": split, "tab": tab}
+    if not url:
+        until(lambda: page_eval(tab, "document.readyState") == "complete" and page_eval(tab, "!!document.getElementById('link')"), 30)
+        until(lambda: page_eval(tab, "!!(document.body.dataset.sortable && document.body.dataset.pdnd)"), 20)
+    time.sleep(0.8)  # sleep-ok: the split's spring lands (pane frames read next)
+    return {"workspace": made, "opened": opened, "tab": tab}
+
+
+def screen_panes():
+    b = window_bounds()
+    if not b:
+        return None, []
+    to_screen = lambda r: {"x": b["x"] + r["x"], "y": b["y"] + r["y"], "w": r["width"], "h": r["height"]}
+    cells = [dict(p, cellS=to_screen(p["cell"]), borderS=to_screen(p["border"]), stripS=to_screen(p["strip"])) for p in panes()]
+    return b, sorted(cells, key=lambda p: p["cellS"]["x"])
+
+
+def calibrate(tab, cells, mx_script):
+    """Which pane shows the page, and the page's client-to-screen offset: the real pointer moves over each pane's
+    middle and the page reports clientX/Y when it is over the page."""
+    for index, cell in enumerate(cells):
+        c = cell["borderS"]
+        probe = (c["x"] + c["w"] * 0.5, c["y"] + c["h"] * 0.6)
+        page_eval(tab, mx_script[1])
+        mouse(5, *probe); time.sleep(0.15); mouse(5, probe[0] + 1, probe[1]); time.sleep(0.25)  # sleep-ok: real moves
+        mx = page_eval(tab, mx_script[0])
+        if mx and mx[0] is not None:
+            return index, (probe[0] + 1 - mx[0], probe[1] - mx[1])
+    return None, None
+
+
+TEST_PAGE_MX = ("document.body.dataset.mx === undefined ? null : [+document.body.dataset.mx, +document.body.dataset.my]",
+                "delete document.body.dataset.mx; delete document.body.dataset.my; 1")
 
 
 def geometry(tab):
-    """Screen points (top-left origin) of the page's elements and of the panes, by calibration: the real pointer
-    moves over the page and the page reports clientX/Y there."""
-    b = window_bounds()
-    ps = panes()
-    if not b or not ps:
+    """Screen points (top-left origin) of the page's elements and of the panes."""
+    b, cells = screen_panes()
+    if not b or len(cells) < 2:
         return None
-    to_screen = lambda r: {"x": b["x"] + r["x"], "y": b["y"] + r["y"], "w": r["width"], "h": r["height"]}
-    cells = [dict(p, cellS=to_screen(p["cell"]), borderS=to_screen(p["border"]), stripS=to_screen(p["strip"])) for p in ps]
-    cells.sort(key=lambda p: p["cellS"]["x"])
-    # Calibrate: move over the left pane's border middle and read clientX/Y.
-    left = cells[0]["borderS"]
-    probe = (left["x"] + left["w"] * 0.5, left["y"] + left["h"] * 0.6)
-    mouse(5, *probe); time.sleep(0.15); mouse(5, probe[0] + 1, probe[1]); time.sleep(0.2)  # sleep-ok: real moves
-    mx = page_eval(tab, "[+document.body.dataset.mx, +document.body.dataset.my]")
-    if not mx or mx[0] is None:
+    page_index, off = calibrate(tab, cells, TEST_PAGE_MX)
+    if page_index is None:
         return None
-    off = (probe[0] + 1 - mx[0], probe[1] - mx[1])
     rects = page_eval(tab, "Object.fromEntries(['link','blocked','custom','lib','pic','text','urltext','zone','sortA','pdnd'].map(i => {"
                            "const r = document.getElementById(i).getBoundingClientRect(); return [i, [r.left + 8, r.top + r.height / 2, r.width]]; }))") or {}
     el = {k: (v[0] + off[0], v[1] + off[1]) for k, v in rects.items()}
-    return {"bounds": b, "panes": cells, "off": off, "el": el}
+    others = [c for i, c in enumerate(cells) if i != page_index]
+    return {"bounds": b, "panes": cells, "page": cells[page_index], "terminal": others[0], "off": off, "el": el}
 
 
 def reset_log(tab):
@@ -367,7 +391,7 @@ def run_case(name, plan, expect):
             return
         case["panes_before"] = len(g["panes"])
         tabs_before = {t.get("id") for t in tabs()}
-        page_pane, term_pane = g["panes"][0], g["panes"][-1]
+        page_pane, term_pane = g["page"], g["terminal"]
         src = g["el"][plan.get("source", "link")]
         if plan.get("select"):
             select(tab, plan["select"])
@@ -443,7 +467,7 @@ CASES = {
     "shift-page-left-edge": ({"pane": "page", "side": "left", "shift": "before-dest"}, lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "split left of the page with the link")),
     "shift-window-right-edge": ({"point": lambda g: (g["panes"][-1]["cellS"]["x"] + g["panes"][-1]["cellS"]["w"] + 3, g["panes"][-1]["cellS"]["y"] + g["panes"][-1]["cellS"]["h"] * 0.5), "shift": "before-dest"},
                                 lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "new column at the window's right edge")),
-    "shift-terminal-tab-bar": ({"point": lambda g: (g["panes"][-1]["stripS"]["x"] + g["panes"][-1]["stripS"]["w"] * 0.6, g["panes"][-1]["stripS"]["y"] + g["panes"][-1]["stripS"]["h"] / 2), "shift": "before-dest"},
+    "shift-terminal-tab-bar": ({"point": lambda g: (g["terminal"]["stripS"]["x"] + g["terminal"]["stripS"]["w"] * 0.6, g["terminal"]["stripS"]["y"] + g["terminal"]["stripS"]["h"] / 2), "shift": "before-dest"},
                                lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"], "new tab in the terminal's pane")),
     "shift-page-zone": ({"pane": "page", "side": "zone", "shift": "before-dest"}, lambda c: (page_saw_shift_drop(c) and nothing_opened(c), "the page keeps its own drop zone with Shift")),
     "shift-press-release": ({"side": "right", "shift": "press-release"}, lambda c: (nothing_opened(c), "Shift released before the drop: nothing opens")),
@@ -482,37 +506,31 @@ SITE_PROBE = """(() => { if (window.__probe) return 'again'; window.__probe = []
 
 
 def site_drag(site, with_shift):
-    made = rpc("action.run", {"action": "newWorkspace", "wait": True, "focus": True, "origin": "script",
-                              "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
-    opened = rpc("browser.open_split", {"url": site["url"], "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
-    tab = opened.get("tab_id") if isinstance(opened, dict) else None
+    s = setup_case(site["url"])
+    tab = s["tab"]
     sel = json.dumps(site["selector"])
     until(lambda: page_eval(tab, f"document.readyState === 'complete' && !!document.querySelector({sel})"), 40, 0.5)
-    rpc("action.run", {"action": "splitRight", "wait": True, "focus": False, "origin": "script", "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
-    until(lambda: len(panes()) >= 2, 15)
-    time.sleep(1.5)  # sleep-ok: the split's spring lands and the page reflows (frames read next)
+    time.sleep(1.0)  # sleep-ok: the page settles after load (its own scripts lay out)
     row = {"with_shift": with_shift, "tab": tab, "title": page_eval(tab, "document.title")}
     page_eval(tab, SITE_PROBE)
-    b, ps = window_bounds(), panes()
-    if not b or len(ps) < 2:
+    b, cells = screen_panes()
+    if not b or len(cells) < 2:
         row["error"] = "no window or panes"
         return row
-    cells = sorted([dict(p, borderS={"x": b["x"] + p["border"]["x"], "y": b["y"] + p["border"]["y"], "w": p["border"]["width"], "h": p["border"]["height"]}) for p in ps], key=lambda p: p["borderS"]["x"])
-    left = cells[0]["borderS"]
-    probe = (left["x"] + left["w"] * 0.5, left["y"] + left["h"] * 0.6)
-    mouse(5, *probe); time.sleep(0.15); mouse(5, probe[0] + 1, probe[1]); time.sleep(0.2)  # sleep-ok: real moves
-    mx = page_eval(tab, "window.__mx || null")
     rect = page_eval(tab, f"(() => {{ const e = document.querySelector({sel}); if (!e) return null; e.scrollIntoView({{block: 'center'}});"
                           " const r = e.getBoundingClientRect(); return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2, e.tagName, e.getAttribute('href')]; })()")
-    if not mx or not rect:
-        row["error"] = f"no calibration ({mx}) or element ({rect})"
+    page_index, off = calibrate(tab, cells, ("window.__mx || null", "window.__mx = null; 1"))
+    if page_index is None or not rect:
+        row["error"] = f"no calibration or element ({rect})"
         return row
+    ps = cells
+    terminal = [c for i, c in enumerate(cells) if i != page_index][0]
     if site["kind"] == "text":
         page_eval(tab, f"(() => {{ const r = document.createRange(); r.selectNodeContents(document.querySelector({sel})); getSelection().removeAllRanges(); getSelection().addRange(r); return 1; }})()")
-    src = (rect[0] + probe[0] + 1 - mx[0], rect[1] + probe[1] - mx[1])
+    src = (rect[0] + off[0], rect[1] + off[1])
     row["element"] = rect[2:]
     before_panes, before_tabs = len(ps), {t.get("id") for t in tabs()}
-    dest = edge(cells[-1], "right")
+    dest = edge(terminal, "right")
     before = rpc("debug.drop_highlight", {"report": True}) or {}
     waypoints = [((src[0] + 60, src[1] + 40), None), (dest, (lambda: shift(True)) if with_shift else None)]
     row["hold"] = press_drag(src, waypoints, during=hold_state)
