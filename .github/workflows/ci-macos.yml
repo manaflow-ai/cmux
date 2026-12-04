@@ -1140,7 +1140,7 @@ jobs:
           name: app-host-products-v1-${{ steps.product-key.outputs.key }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app-host-products.tar.gz
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 3  # retention-class: report
           compression-level: 0
 
       - name: Record compile admission metrics
@@ -2724,7 +2724,7 @@ jobs:
           name: release-products-v1-${{ steps.release-product-key.outputs.key }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-release-product.tar.gz
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 3  # retention-class: report
           compression-level: 0
 
       - name: Emit Release product reuse receipt

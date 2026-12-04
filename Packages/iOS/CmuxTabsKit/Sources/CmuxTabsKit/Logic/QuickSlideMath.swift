@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// A straight track the finger slides along to pick one of `count` entries (the quick slide's
 /// rail, its scrubber): the track is cut into `count` equal cells, as the Contacts index rail
@@ -131,14 +132,17 @@ struct QuickSlideFisheye: Equatable {
     /// The row for `count` entries on a track `length` long: base tiles of at most `maxBase`
     /// points, swelling to at most `maxTile` under the finger, the row spreading by at most
     /// `spread` of the track (so with 40 tabs it still mostly fits on the screen).
-    static func make(count: Int, start: CGFloat, length: CGFloat, maxBase: CGFloat = 34, maxTile: CGFloat = 54,
-                     spread: CGFloat = 0.6) -> QuickSlideFisheye {
+    /// `viewport`: the part of the track on screen at once, when the track is longer than the screen
+    /// (`QuickSlideDockScroll`); the spread is a share of what is on screen. Default: all of it.
+    static func make(count: Int, start: CGFloat, length: CGFloat, viewport: CGFloat? = nil, maxBase: CGFloat = 34,
+                     maxTile: CGFloat = 54, spread: CGFloat = 0.6) -> QuickSlideFisheye {
         let track = QuickSlideTrack(count: count, start: start, length: length)
         let cell = length / CGFloat(max(1, count))
         let base = min(maxBase, cell * 0.82)
-        let radius = min(length, max(2.5 * cell, 64))
+        let seen = min(length, viewport ?? length)
+        let radius = min(seen, max(2.5 * cell, 64))
         let wanted = maxTile / max(1, base)
-        let allowed = 1 + spread * length / max(1, radius)
+        let allowed = 1 + spread * seen / max(1, radius)
         return QuickSlideFisheye(track: track, magnification: max(1, min(wanted, allowed)), radius: radius)
     }
 
@@ -173,6 +177,64 @@ struct QuickSlideFisheye: Equatable {
         if x < low { return low - (low - x) * 0.25 }
         if x > high { return high + (x - high) * 0.25 }
         return x
+    }
+}
+
+/// The dock's row when its tabs do not fit the screen: each entry keeps at least `minCell` points of
+/// track (13 points of tile, wide enough for its glyph), so 50 or 200 tabs make a track longer than
+/// the screen, and `scroll` says how far along it the screen is. Track points are screen points plus
+/// `scroll`; with few tabs the track is the screen and `maxScroll` is 0, as before.
+struct QuickSlideDockScroll: Equatable {
+    /// The screen part of the track: where it starts and how long it is.
+    var start: CGFloat
+    var viewport: CGFloat
+    var count: Int
+
+    static let minCell: CGFloat = 16
+
+    /// The whole track, in track points (its start is the screen start at scroll 0).
+    var track: QuickSlideTrack {
+        QuickSlideTrack(count: count, start: start, length: max(viewport, CGFloat(count) * Self.minCell))
+    }
+
+    var maxScroll: CGFloat { max(0, track.length - viewport) }
+
+    func clamp(_ scroll: CGFloat) -> CGFloat { min(max(scroll, 0), maxScroll) }
+
+    /// The scroll that puts entry `i` in the middle of the screen (as near as the ends allow).
+    func centered(on i: Int) -> CGFloat { clamp(track.center(of: i) - (start + viewport / 2)) }
+}
+
+/// Edge scrolling for the dock (the macOS Dock and Finder's drag at a window edge): a finger held in
+/// the `zone` points at either screen edge scrolls the row on, faster the deeper it is and the longer
+/// it stays, so every tab of a long pane is reachable in one gesture.
+enum QuickSlideEdgeScroll {
+    /// How far in from each screen edge the zone reaches.
+    static let zone: CGFloat = 56
+    /// Points per second at the zone's inner edge and added at the screen's edge, at first.
+    /// (At 16 points a tab: 8 tabs a second at the zone's inner edge, 40 at the screen's edge.)
+    static let slowest: CGFloat = 120
+    static let deeper: CGFloat = 520
+    /// How much faster it gets per second held, up to `longest` seconds.
+    static let ramp: CGFloat = 1.8
+    static let longest: Double = 2
+    static let fastest: CGFloat = 4000
+
+    /// -1...1: how deep the finger at `x` is in the left (negative) or right (positive) zone of a
+    /// screen `width` wide; 0 outside both.
+    static func depth(finger x: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 2 * zone else { return 0 }
+        if x < zone { return -min(1, (zone - x) / zone) }
+        if x > width - zone { return min(1, (x - (width - zone)) / zone) }
+        return 0
+    }
+
+    /// Points per second (signed like `depth`) after the finger has held in the zone for `held` seconds.
+    static func velocity(depth: CGFloat, held: Double) -> CGFloat {
+        guard depth != 0 else { return 0 }
+        let base = slowest + deeper * abs(depth)
+        let speed = min(fastest, base * (1 + ramp * CGFloat(min(max(held, 0), longest))))
+        return depth < 0 ? -speed : speed
     }
 }
 
@@ -222,5 +284,199 @@ struct QuickSlideFrameStats: Equatable {
             line += " bodies " + bodies.keys.sorted().map { "\($0) \(bodies[$0] ?? 0)" }.joined(separator: " ")
         }
         return line
+    }
+}
+
+/// How sharp the dock's frozen previews are drawn (`QuickSlidePreviewStore`): at the screen's scale
+/// while `count` stills of a `card`-sized preview fit in `bytes`, coarser past that (down to
+/// `floor`), so 50 or 200 tabs cost a bounded amount of memory. A still is 4 bytes a pixel.
+enum QuickSlidePreviewBudget {
+    static let bytes = 24 * 1024 * 1024
+    static let floor: CGFloat = 0.75
+    /// The sharpest a still is drawn: a 190-point card at 2x is already finer than the page it
+    /// shrinks (the page is scaled to under half), and 3x stills were 2.7 MB textures each.
+    static let ceiling: CGFloat = 2
+
+    static func scale(count: Int, card: CGSize, display: CGFloat, bytes: Int = Self.bytes) -> CGFloat {
+        let area = max(1, card.width * card.height) * 4
+        let fit = (CGFloat(bytes) / (CGFloat(max(1, count)) * area)).squareRoot()
+        return min(max(display, 1), ceiling, max(floor, fit))
+    }
+
+    /// The bytes `count` stills take at `scale` (what the budget bounds).
+    static func cost(count: Int, card: CGSize, scale: CGFloat) -> Int {
+        let w = Int((card.width * scale).rounded(.up)), h = Int((card.height * scale).rounded(.up))
+        return count * w * h * 4
+    }
+}
+
+/// The dock's landing (Aziz, 2026-12-03: "when I finally select a tab by horizontally sliding, the
+/// transition to that tab is inaccurate, the tab rect ends up in the wrong place and wrong scale"):
+/// the preview card's rect as it was on screen at the lift is the start, the page's frame (the
+/// screen) is the end, and one progress on one curve carries every edge straight from one to the
+/// other. The card's picture is the page laid out at its full size and scaled to the card's width,
+/// so at every step it is the page at that rect's scale, and at the end it is the page.
+enum QuickSlideLanding {
+    /// The docked card's corner radius, and its hairline's opacity.
+    static let cardRadius: CGFloat = 18
+
+    /// The docked card: centered on the dock's focus (the point under the finger, behind its spring),
+    /// kept `margin` in from the screen's sides, `top` under the shelf; `open` (0 closed, 1 open)
+    /// shrinks it toward its top edge's middle (0.86 closed). Its height is the page's proportion
+    /// of its width, as far as the screen leaves room (`bottom` is the lowest it may reach).
+    static func dockedCard(focus: CGFloat, top: CGFloat, card: CGSize, screenWidth: CGFloat, bottom: CGFloat,
+                           open: CGFloat, margin: CGFloat = 12) -> CGRect {
+        let w = card.width, h = max(1, min(card.height, bottom - top))
+        let cx = min(max(focus, w / 2 + margin), screenWidth - w / 2 - margin)
+        let s = 0.86 + 0.14 * open
+        return CGRect(x: cx - w * s / 2, y: top, width: w * s, height: h * s)
+    }
+
+    /// The rect at `progress` from `from` (0) to `to` (1): each edge on a straight line.
+    static func rect(from: CGRect, to: CGRect, progress p: CGFloat) -> CGRect {
+        CGRect(x: from.minX + (to.minX - from.minX) * p, y: from.minY + (to.minY - from.minY) * p,
+               width: from.width + (to.width - from.width) * p, height: from.height + (to.height - from.height) * p)
+    }
+
+    static func radius(from: CGFloat, to: CGFloat, progress p: CGFloat) -> CGFloat {
+        from + (to - from) * p
+    }
+
+    /// The landing's timing: a cubic Bézier (`QuickSlideLayer.landingCurve`) fitted to a spring
+    /// with no bounce (`.smooth`, response 0.38 s) to within 1.3% of the way, which ends on the
+    /// page at `duration`. The spring called itself done at about 98.4% of the way, and its
+    /// completion opened the tab, whose first layout held the main thread for 130-670 ms: the
+    /// next frame, after that, put the card on the page in one step (16e run 0f4413f3: every
+    /// landing's biggest step was that last one; with `early`, which opens the tab at the lift,
+    /// none was). The curve is done only on the page; its last 40 ms move it under half a point.
+    static let curve = (x1: CGFloat(0.2), y1: CGFloat(0.1), x2: CGFloat(0.2), y2: CGFloat(1))
+    static let duration: Double = 0.4
+
+    /// The curve's progress at `t` of its duration (0...1): what the card's rect is drawn at.
+    static func timing(_ t: CGFloat) -> CGFloat {
+        let x = min(max(t, 0), 1)
+        let c = curve
+        func bezier(_ a: CGFloat, _ b: CGFloat, _ u: CGFloat) -> CGFloat {
+            3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u
+        }
+        // The curve's x is increasing in u: bisect for the u whose x is `x`.
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0..<40 {
+            let u = (lo + hi) / 2
+            if bezier(c.x1, c.x2, u) < x { lo = u } else { hi = u }
+        }
+        return bezier(c.y1, c.y2, (lo + hi) / 2)
+    }
+
+    /// The docked card's size on a screen `screen` big: the page's proportions at 46% of the screen's
+    /// width, at most 190 points, so the card is the page scaled down and grows into it by scaling alone.
+    static func cardSize(screen size: CGSize) -> CGSize {
+        let w = min(190, size.width * 0.46)
+        return CGSize(width: w, height: (w * size.height / max(1, size.width)).rounded())
+    }
+
+    /// The page's scale in a card `width` wide: the page is laid out at its full width.
+    static func contentScale(width: CGFloat, page: CGSize) -> CGFloat {
+        page.width > 0 ? width / page.width : 1
+    }
+
+    /// 0 at `a` and below, 1 at `b` and above, smooth between.
+    static func smoothstep(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
+        let t = min(max((x - a) / max(0.0001, b - a), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+}
+
+/// The frames a landing drew (`QuickSlideLanding`), and what they say: where it started against the
+/// card's rect at the lift, where it ended against the page's frame, the biggest step between two
+/// frames against the ones beside it (a jump), and how far any edge went past its end (an overshoot).
+/// The UI tests read `summary` and the frames from the strip's accessibility value.
+struct QuickSlideLandTrace: Equatable {
+    struct Frame: Equatable {
+        /// Seconds since the lift.
+        var t: Double
+        var progress: CGFloat
+        var rect: CGRect
+        var radius: CGFloat
+        var opacity: CGFloat
+    }
+
+    var variant: String
+    /// The card's rect in the last frame drawn before the lift, and the page's frame.
+    var from: CGRect
+    var to: CGRect
+    var frames: [Frame] = []
+
+    /// Every edge's distance between two rects: the largest.
+    static func distance(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.maxX - b.maxX), abs(a.maxY - b.maxY))
+    }
+
+    /// The first frame against the card at the lift (0: it starts where the card was).
+    var startError: CGFloat { frames.first.map { Self.distance($0.rect, from) } ?? .infinity }
+    /// The last frame against the page's frame (0: it ends exactly on the page).
+    var endError: CGFloat { frames.last.map { Self.distance($0.rect, to) } ?? .infinity }
+
+    /// How far any edge went past the page's (or back past the card's) on its way.
+    var overshoot: CGFloat {
+        var worst: CGFloat = 0
+        for f in frames {
+            let edges: [(CGFloat, CGFloat, CGFloat)] = [(f.rect.minX, from.minX, to.minX), (f.rect.minY, from.minY, to.minY),
+                                                        (f.rect.maxX, from.maxX, to.maxX), (f.rect.maxY, from.maxY, to.maxY)]
+            for (v, a, b) in edges {
+                let lo = min(a, b), hi = max(a, b)
+                worst = max(worst, lo - v, v - hi)
+            }
+        }
+        return worst
+    }
+
+    /// Every edge moves one way only, from the card's toward the page's.
+    var monotonic: Bool {
+        guard frames.count > 1 else { return true }
+        for k in 1..<frames.count {
+            let a = frames[k - 1].rect, b = frames[k].rect
+            let pairs: [(CGFloat, CGFloat, CGFloat)] = [(a.minX, b.minX, to.minX - from.minX), (a.minY, b.minY, to.minY - from.minY),
+                                                        (a.maxX, b.maxX, to.maxX - from.maxX), (a.maxY, b.maxY, to.maxY - from.maxY)]
+            for (p, q, dir) in pairs where (q - p) * dir < -0.01 { return false }
+        }
+        return true
+    }
+
+    /// The biggest frame-to-frame step of any edge, in points.
+    var maxStep: CGFloat {
+        guard frames.count > 1 else { return 0 }
+        return (1..<frames.count).map { Self.distance(frames[$0 - 1].rect, frames[$0].rect) }.max() ?? 0
+    }
+
+    /// A jump: the biggest step over the larger of the steps just before and after it (a spring's
+    /// steps change gradually, about 1 to 1.6 between frames at 60 Hz; a frame the display dropped
+    /// doubles one). The first step is from the card's rect at the lift, so a card that leaps as the
+    /// finger lifts shows too. Steps under 2 points never count.
+    var jumpRatio: CGFloat {
+        guard frames.count > 1 else { return 1 }
+        let rects = [from] + frames.map(\.rect)
+        let steps = (1..<rects.count).map { Self.distance(rects[$0 - 1], rects[$0]) }
+        var worst: CGFloat = 1
+        for k in steps.indices where steps[k] >= 2 {
+            let before = k > 0 ? steps[k - 1] : 0, after = k + 1 < steps.count ? steps[k + 1] : 0
+            worst = max(worst, steps[k] / max(1, max(before, after)))
+        }
+        return worst
+    }
+
+    /// `land snapshot frames 31 start 0.0 end 0.0 over 0.0 step 41.2 jump 1.40 mono 1`.
+    var summary: String {
+        let f = { (v: CGFloat, digits: Int) in String(format: "%.\(digits)f", Double(v)) }
+        return "land \(variant) frames \(frames.count) start \(f(startError, 1)) end \(f(endError, 1)) over \(f(overshoot, 1))"
+            + " step \(f(maxStep, 1)) jump \(f(jumpRatio, 2)) mono \(monotonic ? 1 : 0)"
+    }
+
+    /// The frames, `t:x,y,w,h,r,o;` in milliseconds and points.
+    var encoded: String {
+        frames.map { f in
+            String(format: "%.0f:%.1f,%.1f,%.1f,%.1f,%.1f,%.2f", f.t * 1000, Double(f.rect.minX), Double(f.rect.minY),
+                   Double(f.rect.width), Double(f.rect.height), Double(f.radius), Double(f.opacity))
+        }.joined(separator: ";")
     }
 }

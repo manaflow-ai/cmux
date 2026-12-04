@@ -97,7 +97,6 @@
 .github/workflows/cloud-capture-provision.yml
 .github/workflows/cloud-chat-proof.yml
 .github/workflows/cloud-chief-machine.yml
-.github/workflows/cloud-chief-start.yml
 .github/workflows/cloud-harness-matrix.yml
 .github/workflows/cloud-journey-pr.yml
 .github/workflows/cloud-journey-prod.yml
