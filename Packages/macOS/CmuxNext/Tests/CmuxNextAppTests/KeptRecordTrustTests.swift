@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 @testable import CmuxNextUpdater
 import Testing
@@ -149,6 +150,128 @@ import Testing
         }
         #expect(FileManager.default.fileExists(atPath: target.bundle.path), "nothing moved")
         #expect(NSDictionary(contentsOf: current.appending(path: "Contents/Info.plist"))?["CFBundleVersion"] as? String == "200")
+    }
+
+    @Test(arguments: ["", "Contents/Resources"])
+    func directoryXattrsLeaveTheSealAndAllowTheSwap(path: String) throws {
+        let root = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let full = Counter()
+        let store = Self.store(root, full: full)
+        let old = root.appending(path: "a/cmux.app", directoryHint: .isDirectory)
+        try Self.makeBundle(at: old, build: "100")
+        try store.keep(bundle: old, build: "100", limit: 2)
+        let target = try #require(store.list().first)
+        let before = try #require(KeptSeal(bundle: target.bundle))
+        let folder = path.isEmpty ? target.bundle : target.bundle.appending(path: path)
+
+        try #require(Darwin.setxattr(folder.path, "org.cmux.kept-seal-test", "value", 5, 0, 0) == 0)
+
+        #expect(KeptSeal(bundle: target.bundle) == before)
+        #expect(store.checkedTeam(of: target) == "TEAM")
+        #expect(full.value == 1, "the original full check still counts")
+        let current = root.appending(path: "Applications/cmux.app", directoryHint: .isDirectory)
+        try Self.makeBundle(at: current, build: "200")
+        try RollbackSwap.perform(current: current, currentBuild: "200", target: target, store: store, limit: 2)
+        #expect(NSDictionary(contentsOf: current.appending(path: "Contents/Info.plist"))?["CFBundleVersion"] as? String == "100")
+    }
+
+    enum BundleChange: CaseIterable, Sendable {
+        case writeFile, addFile, removeFile, renameFile, chmodFile, replaceFile, chmodFolder, replaceFolder, retargetSymlink
+    }
+
+    @Test(arguments: BundleChange.allCases)
+    func changesInsideTheBundleBreakItsSeal(change: BundleChange) throws {
+        let root = try Self.scratch()
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let app = root.appending(path: "cmux.app", directoryHint: .isDirectory)
+        try Self.makeBundle(at: app, build: "100")
+        let resources = app.appending(path: "Contents/Resources", directoryHint: .isDirectory)
+        let file = resources.appending(path: "app.js")
+        let other = resources.appending(path: "alt.js")
+        let link = resources.appending(path: "link.js")
+        let empty = resources.appending(path: "empty", directoryHint: .isDirectory)
+        try Data("ok()".utf8).write(to: other)
+        try files.createSymbolicLink(atPath: link.path, withDestinationPath: "app.js")
+        try files.createDirectory(at: empty, withIntermediateDirectories: false)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: resources.path)
+        let before = try #require(KeptSeal(bundle: app))
+
+        switch change {
+        case .writeFile:
+            // Keep the file's size and inode so the seal has to notice ctime.
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: Data("no()".utf8))
+        case .addFile:
+            try Data().write(to: resources.appending(path: "new.js"))
+        case .removeFile:
+            try files.removeItem(at: other)
+        case .renameFile:
+            try files.moveItem(at: other, to: resources.appending(path: "new.js"))
+        case .chmodFile:
+            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        case .replaceFile:
+            let replacement = root.appending(path: "replacement.js")
+            try Data("ok()".utf8).write(to: replacement)
+            try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: replacement.path)
+            try #require(Darwin.rename(replacement.path, file.path) == 0)
+        case .chmodFolder:
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: resources.path)
+        case .replaceFolder:
+            let replacement = root.appending(path: "replacement", directoryHint: .isDirectory)
+            try files.createDirectory(at: replacement, withIntermediateDirectories: false)
+            try files.removeItem(at: empty)
+            try files.moveItem(at: replacement, to: empty)
+        case .retargetSymlink:
+            try files.removeItem(at: link)
+            try files.createSymbolicLink(atPath: link.path, withDestinationPath: "alt.js")
+        }
+
+        let after = try #require(KeptSeal(bundle: app))
+        #expect(after != before)
+    }
+
+    @Test(arguments: [false, true])
+    func anOldRecordUsesTheSealFromItsNewCheck(changedAfterCheck: Bool) throws {
+        let root = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let full = Counter()
+        let store = Self.store(root, full: full)
+        let old = root.appending(path: "a/cmux.app", directoryHint: .isDirectory)
+        try Self.makeBundle(at: old, build: "100")
+        try store.keep(bundle: old, build: "100", limit: 2, record: KeptRecord(build: "100", storeSchemas: ["chats": 3]))
+        let kept = try #require(store.list(teams: false).first)
+        let file = kept.bundle.deletingLastPathComponent().appending(path: KeptVersionStore.recordName)
+        var legacy = try #require(KeptRecord.read(from: file))
+        var seal = try #require(legacy.seal)
+        seal.version = nil
+        seal.digest = String(repeating: "0", count: 64)
+        legacy.seal = seal
+        // Sign the fixture with the original record format so it exercises a real upgrade.
+        let message = Data("cmux kept build v2\u{0}100\u{0}TEAM\u{0}\(seal.digest)\u{0}\(seal.items)\u{0}chats=3".utf8)
+        legacy.mac = HMAC<SHA256>.authenticationCode(for: message, using: Self.key).map { String(format: "%02x", $0) }.joined()
+        try legacy.save(to: file)
+
+        let listed = try #require(store.list(teams: false).first)
+        #expect(listed.storeSchemas == ["chats": 3])
+        let target = store.checkedVersion(listed)
+        #expect(target.teamID == "TEAM")
+        #expect(full.value == 2, "an old seal needs a full check")
+        let current = root.appending(path: "Applications/cmux.app", directoryHint: .isDirectory)
+        try Self.makeBundle(at: current, build: "200")
+
+        if changedAfterCheck {
+            try Data("changed".utf8).write(to: target.bundle.appending(path: "Contents/Resources/app.js"))
+            #expect(throws: RollbackSwap.Changed.self) {
+                try RollbackSwap.perform(current: current, currentBuild: "200", target: target, store: store, limit: 2)
+            }
+        } else {
+            try RollbackSwap.perform(current: current, currentBuild: "200", target: target, store: store, limit: 2)
+            #expect(NSDictionary(contentsOf: current.appending(path: "Contents/Info.plist"))?["CFBundleVersion"] as? String == "100")
+        }
     }
 
     @Test func aBuildThatFailsItsCheckIsTriedAgainOnlyWhenAnotherBuildRuns() throws {

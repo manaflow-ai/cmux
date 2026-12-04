@@ -17,7 +17,7 @@ import Darwin
 nonisolated public struct KeptVersionStore: Sendable {
     public let root: URL
     /// The signing team of a bundle with a full check of every file (SecStaticCode in the app;
-    /// injected in tests). Only a bundle kept without a record pays it.
+    /// injected in tests). Used when keeping a build or when its stored seal cannot be used.
     public let teamID: @Sendable (URL) -> String?
     /// The signing team of a bundle with the quick check a rollback makes at the click: the main
     /// executable and its Info.plist. Its resources are covered by the seal of the full check.
@@ -95,18 +95,15 @@ nonisolated public struct KeptVersionStore: Sendable {
             let info = NSDictionary(contentsOf: bundle.appending(path: "Contents/Info.plist")) as? [String: Any] ?? [:]
             let record = KeptRecord.read(from: folder.appending(path: Self.recordName))
             let plistSchemas = (info["CmuxStoreSchemas"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.intValue }
-            let team = teams ? checkedTeam(bundle: bundle, record: record) : record?.teamID
-            return KeptVersion(build: info["CFBundleVersion"] as? String ?? build,
-                               shortVersion: info["CFBundleShortVersionString"] as? String ?? build,
-                               bundle: bundle, storeSchemas: plistSchemas ?? record?.trustedStoreSchemas(key: recordKey()), teamID: team,
-                               keptAt: record?.keptAt, date: record?.date, commit: info["CMUXCommit"] as? String)
+            let kept = KeptVersion(build: info["CFBundleVersion"] as? String ?? build,
+                                   shortVersion: info["CFBundleShortVersionString"] as? String ?? build,
+                                   bundle: bundle, storeSchemas: plistSchemas ?? record?.trustedStoreSchemas(key: recordKey()), teamID: record?.teamID,
+                                   keptAt: record?.keptAt, date: record?.date, commit: info["CMUXCommit"] as? String)
+            return teams ? checkedVersion(kept, record: record) : kept
         }
         .sorted { Self.isNewer($0.build, than: $1.build) }
     }
 
-    /// The team `kept` is signed by, checked for a rollback to it: the record's while the bundle's
-    /// seal is the one taken around its full check, the record is one this app wrote (its MAC, by
-    /// ``recordKey``) and the quick check of its executable agrees; else a full check of every file.
     /// Puts a kept build's store schemas, its CLI's answer, into its record, signed, and only into a
     /// record the key vouched for before: one another process wrote stays unsigned, so its schemas
     /// never count (the next read runs the CLI again).
@@ -126,16 +123,39 @@ nonisolated public struct KeptVersionStore: Sendable {
         try? record.save(to: file)
     }
 
+    /// The team from a quick check of a sealed bundle or a full signature check.
     public func checkedTeam(of kept: KeptVersion) -> String? {
-        checkedTeam(bundle: kept.bundle, record: KeptRecord.read(from: kept.bundle.deletingLastPathComponent().appending(path: Self.recordName)))
+        checkedVersion(kept).teamID
     }
 
-    private func checkedTeam(bundle: URL, record: KeptRecord?) -> String? {
-        if let record, let recorded = record.teamID, let seal = record.seal, record.isAuthentic(key: recordKey()),
-           seal == KeptSeal(bundle: bundle) {
-            return quickTeamID(bundle) == recorded ? recorded : nil
+    /// Checks the target's signing team and carries a fresh seal to the swap for legacy records.
+    func checkedVersion(_ kept: KeptVersion) -> KeptVersion {
+        let file = kept.bundle.deletingLastPathComponent().appending(path: Self.recordName)
+        return checkedVersion(kept, record: KeptRecord.read(from: file))
+    }
+
+    private func checkedVersion(_ kept: KeptVersion, record: KeptRecord?) -> KeptVersion {
+        var checked = kept
+        checked.checkedLegacySeal = nil
+        if let record, let recorded = record.teamID, let seal = record.seal, record.isAuthentic(key: recordKey()) {
+            if seal.version == nil {
+                // Recheck the signed build named by the old record before using its cached schemas.
+                let verified = KeptSeal.verified(kept.bundle) { bundle in
+                    let info = NSDictionary(contentsOf: bundle.appending(path: "Contents/Info.plist"))
+                    guard info?["CFBundleVersion"] as? String == record.build, kept.build == record.build else { return nil }
+                    return teamID(bundle)
+                }
+                checked.teamID = verified?.team == recorded ? recorded : nil
+                checked.checkedLegacySeal = checked.teamID == nil ? nil : verified?.seal
+                return checked
+            }
+            if seal == KeptSeal(bundle: kept.bundle) {
+                checked.teamID = quickTeamID(kept.bundle) == recorded ? recorded : nil
+                return checked
+            }
         }
-        return teamID(bundle)
+        checked.teamID = teamID(kept.bundle)
+        return checked
     }
 
     /// Checks every file of each kept build kept without a sealed team (``Check/later``) and seals
@@ -158,10 +178,10 @@ nonisolated public struct KeptVersionStore: Sendable {
         }
     }
 
-    /// Whether `kept` is still the bundle its record sealed: taken again right before the swap moves
-    /// it into place, so nothing changed between the click's check and the rename goes in. True for a
-    /// bundle with no seal (the click checked every file of it).
+    /// Compares the seal again before the swap. A legacy record uses the seal from the click's full
+    /// check. A bundle with no trusted record or seal passed a full check at the click.
     public func stillSealed(_ kept: KeptVersion) -> Bool {
+        if let seal = kept.checkedLegacySeal { return seal == KeptSeal(bundle: kept.bundle) }
         let record = KeptRecord.read(from: kept.bundle.deletingLastPathComponent().appending(path: Self.recordName))
         guard let seal = record?.seal, record?.isAuthentic(key: recordKey()) == true else { return true }
         return seal == KeptSeal(bundle: kept.bundle)
