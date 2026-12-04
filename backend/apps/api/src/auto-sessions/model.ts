@@ -152,6 +152,7 @@ export type AutoFail =
   | "auto.stale_epoch"
   | "auto.not_holder"
   | "auto.no_machine"
+  | "auto.machines_unread"
   | "auto.held_in_cloud"
   | "auto.seq_gap"
   | "auto.snapshot_incomplete"

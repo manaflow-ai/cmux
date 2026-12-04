@@ -46,15 +46,6 @@ pub(super) enum Refusal {
     Failed(String),
 }
 
-/// `cmux setup cloud-machine`'s report, for `cmux chat move` when a move to Cloud finds no
-/// Cloud machine: it has one, or asks the person for one on a card in cmux.
-pub(super) fn cloud_machine_report(global: &GlobalArgs) -> Result<Value, String> {
-    match cloud_machine::run(global, &[]) {
-        Ok(outcome) => Ok(outcome.report),
-        Err(Refusal::Usage(message) | Refusal::Failed(message)) => Err(message),
-    }
-}
-
 /// Handles `cmux setup` before the normal daemon grammar.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command_args) = parse_globals(args).ok()?;

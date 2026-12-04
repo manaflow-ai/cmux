@@ -15,6 +15,7 @@ const STATUS: Record<string, number> = {
   "auto.stale_epoch": 409,
   "auto.not_holder": 409,
   "auto.no_machine": 409,
+  "auto.machines_unread": 503,
   "auto.held_in_cloud": 409,
   "auto.seq_gap": 409,
   "auto.snapshot_incomplete": 409,
