@@ -178,7 +178,12 @@ struct NewTabWakesDoNotGrowWithSessionTests {
         for site in Set(small.keys).union(stress.keys).sorted() {
             print("tabs read \(site): 2x6 \(small[site, default: 0]), 14x6 \(stress[site, default: 0])")
         }
-        let grew = stress.filter { $0.value > small[$0.key, default: 0] }.sorted { $0.value > $1.value }
+        // Every tab of this session is in ONE workspace, and that workspace's sidebar row lists each of its tabs by title
+        // (its stage asks every tab's title, `SidebarFaceRowBatch`): it reads its own workspace's tabs by design, and a
+        // change of one maps that row only (`SidebarRowFanOutTests`). Its tracking is kept from map to map, so its count
+        // here is the changes that found it armed again, which depends on how many display frames ran between them.
+        let ownWorkspaceRow = "CmuxNextSidebar/SidebarRowFeed.swift:"
+        let grew = stress.filter { $0.value > small[$0.key, default: 0] && !$0.key.hasPrefix(ownWorkspaceRow) }.sorted { $0.value > $1.value }
             .map { "\($0.key) \(small[$0.key, default: 0]) -> \($0.value)" }
         #expect(!small.isEmpty, "fixture: no observer read a tab (the counter is not wired)")
         #expect(grew.isEmpty, "observers that read more tabs with 14 panes x 6 tabs than with 2 x 6 (they read the whole session): \(grew)")

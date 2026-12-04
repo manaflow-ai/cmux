@@ -373,7 +373,15 @@ extension NewTabKeySessionWalkTests {
             let withIcon = page.tabs.filter { $0.icon != nil }.map(\.id)
             print("new tab key, \(start.workspaces) workspaces: a page lists \(page.tabs.count) tab rows, \(withIcon.count) with an icon; "
                 + "the read mapped \(atRead.workspaces) workspaces")
-            #expect(Set(withIcon) == Set(pages.map(\.id)), "the listed rows with an icon are not the 3 tabs that have one")
+            // Every browser tab of this session is a page of one site (http://127.0.0.1:9/<id>, `LargeSessionWindowFixture`):
+            // once one of its tabs shows the site's icon, the site's other tabs show it too (`OriginFaviconKeeper`, a tab
+            // never goes back to the globe once its site's icon was known), and that icon may be on disk from an earlier
+            // run. So the rows with an icon are the 3 tabs and other pages of their site, never a page of another site.
+            let site = OriginFaviconKeeper.origin(of: pages[0].url.flatMap { URL(string: $0) })
+            let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let otherSite = withIcon.filter { id in OriginFaviconKeeper.origin(of: byID[id]?.url.flatMap { URL(string: $0) }) != site }
+            #expect(Set(pages.map(\.id)).isSubset(of: Set(withIcon)), "a listed row of the 3 tabs that have an icon shows none")
+            #expect(site != nil && otherSite.isEmpty, "listed rows show an icon of another site: \(otherSite)")
             #expect(page.tabs == Array(walk.tabs.prefix(cap)), "a page's tab rows, icons included, are not the walk's first \(cap)")
             #expect(atRead.workspaces == 0, "the read of a page's lists mapped \(atRead.workspaces) workspaces, want 0")
         }
