@@ -101,6 +101,77 @@ public struct WorkspaceNavMorphMath: Equatable, Sendable {
     }
 }
 
+/// The timing a transition's own animation runs on, to fade the list's bar on the same curve in
+/// the render server (`WorkspaceNavMorphMath.listBarFade`): the bar then leaves with the page even
+/// on frames the app does not draw (a cold first open stalls its main thread for most of the push).
+public enum WorkspaceNavMorphCurve: Equatable, Sendable {
+    /// A spring from 0 to 1 (Core Animation's: initial velocity in distances per second).
+    case spring(mass: Double, stiffness: Double, damping: Double, initialVelocity: Double)
+    /// A cubic Bézier timing function through (0, 0), `c1`, `c2` and (1, 1).
+    case bezier(c1: CGPoint, c2: CGPoint)
+    /// The morph's own clock (`readProgress`): a critically damped spring settled by the end.
+    case clock
+
+    /// How far the transition is (0 to 1; a spring may pass 1) `time` seconds into an animation
+    /// `duration` seconds long.
+    public func progress(at time: Double, duration: Double) -> Double {
+        let t = max(time, 0)
+        switch self {
+        case let .spring(mass, stiffness, damping, velocity):
+            guard mass > 0, stiffness > 0 else { return 1 }
+            let w0 = (stiffness / mass).squareRoot()
+            let zeta = damping / (2 * (stiffness * mass).squareRoot())
+            // What is left of the distance: 1 at the start, falling at `velocity`.
+            let left: Double
+            if zeta < 1 {
+                let wd = w0 * (1 - zeta * zeta).squareRoot()
+                left = exp(-zeta * w0 * t) * (cos(wd * t) + (zeta * w0 - velocity) / wd * sin(wd * t))
+            } else if zeta == 1 {
+                left = exp(-w0 * t) * (1 + (w0 - velocity) * t)
+            } else {
+                let root = (zeta * zeta - 1).squareRoot()
+                let s1 = -w0 * (zeta - root), s2 = -w0 * (zeta + root)
+                let c2 = (-velocity - s1) / (s2 - s1)
+                left = (1 - c2) * exp(s1 * t) + c2 * exp(s2 * t)
+            }
+            return 1 - left
+        case let .bezier(c1, c2):
+            guard duration > 0 else { return 1 }
+            let x = min(t / duration, 1)
+            func axis(_ a: Double, _ b: Double, _ s: Double) -> Double {
+                3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+            }
+            // The curve's parameter where its time is `x` (time only grows along it).
+            var low = 0.0, high = 1.0
+            for _ in 0..<32 {
+                let mid = (low + high) / 2
+                if axis(Double(c1.x), Double(c2.x), mid) < x { low = mid } else { high = mid }
+            }
+            return axis(Double(c1.y), Double(c2.y), (low + high) / 2)
+        case .clock:
+            guard duration > 0 else { return 1 }
+            let x = min(t / duration, 1)
+            let w = 7.0
+            return min((1 - (1 + w * x) * exp(-w * x)) / (1 - (1 + w) * exp(-w)), 1)
+        }
+    }
+}
+
+extension WorkspaceNavMorphMath {
+    /// The list's bar across a push, as key frames on the transition's own curve: `samples` + 1
+    /// evenly spaced times (0 to 1 of `duration`) with the bar's opacity at each, the same
+    /// `listBarOpacity` the morph's glass fades in against.
+    public static func listBarFade(curve: WorkspaceNavMorphCurve, duration: Double, reduceMotion: Bool,
+                                   samples: Int = 40) -> [(time: Double, opacity: CGFloat)] {
+        let count = max(samples, 2)
+        return (0...count).map { step in
+            let time = Double(step) / Double(count)
+            let progress = curve.progress(at: time * duration, duration: duration)
+            return (time, listBarOpacity(at: CGFloat(progress), reduceMotion: reduceMotion))
+        }
+    }
+}
+
 /// One push or pop between the list and a workspace as it showed, frame by frame: how far the
 /// morph was and how much of the list's bar was still drawn (its effective on-screen opacity,
 /// read from the presentation layers, not the value the morph asked for). The log and the DEBUG
@@ -152,14 +223,45 @@ public struct WorkspaceNavMorphTrace: Equatable, Sendable {
     /// The frames strictly between the two ends: the ones the eye sees move.
     public var between: [Frame] { frames.filter { $0.progress > 0.02 && $0.progress < 0.98 } }
 
-    /// The hand-off showed: the morph followed the transition over several frames, and on none
-    /// of them where its glass was solid was the list's bar still drawn.
-    public var handOffShown: Bool {
-        let moving = between
-        guard moving.count >= 3 else { return false }
-        guard moving.contains(where: { $0.progress >= Self.solid }) else { return false }
-        return !moving.contains { $0.progress >= Self.solid && $0.listBar > 0.05 }
+    /// The app went this long without drawing a frame while it ran: past this it stalled.
+    static let stall = 100
+
+    /// How the hand-off showed.
+    public enum HandOff: String, Sendable {
+        /// The morph followed the transition over several frames, and on none of them where its
+        /// glass was solid was the list's bar still drawn.
+        case ok
+        /// The app itself stalled (no frame for `stall` ms or more: a cold first open builds the
+        /// page and its glass), so it drew too few frames for a morph to show; on every one it
+        /// drew, the list's bar was gone wherever the glass was solid. The bar rides the
+        /// transition in the render server (`listBarFade`), so it leaves with the page anyway.
+        case stalled
+        /// The list's bar stayed up over solid glass, or the morph never followed.
+        case missing
     }
+
+    /// The longest the app went without a frame, from the transition's start, in ms.
+    public var longestGap: Int {
+        var last = 0
+        var gap = 0
+        for frame in frames {
+            gap = max(gap, frame.at - last)
+            last = frame.at
+        }
+        return gap
+    }
+
+    public var handOff: HandOff {
+        let moving = between
+        let stacked = frames.contains { $0.progress >= Self.solid && $0.listBar > 0.05 }
+        let solid = frames.contains { $0.progress >= Self.solid }
+        if !stacked, solid, moving.count >= 3, moving.contains(where: { $0.progress >= Self.solid }) { return .ok }
+        if !stacked, solid, moving.count < 3, longestGap >= Self.stall { return .stalled }
+        return .missing
+    }
+
+    /// The hand-off showed over several frames (`HandOff.ok`).
+    public var handOffShown: Bool { handOff == .ok }
 
     /// Every frame (`p/bar/source`) and event, for a failure message.
     public var detail: String {
@@ -168,7 +270,7 @@ public struct WorkspaceNavMorphTrace: Equatable, Sendable {
     }
 
     /// One line for the log and the probe, e.g.
-    /// `push done frames=14 between=12 miss=1 src=probe:14 bar@solid=0.00 bar@start=1.00 handoff=ok`.
+    /// `push done frames=14 between=12 miss=1 gap=33 src=probe:14 bar@solid=0.00 bar@start=1.00 handoff=ok`.
     public var summary: String {
         let moving = between
         let sources = Source.allCases.compactMap { source -> String? in
@@ -180,7 +282,7 @@ public struct WorkspaceNavMorphTrace: Equatable, Sendable {
         func format(_ value: CGFloat?) -> String { value.map { String(format: "%.2f", Double($0)) } ?? "-" }
         let state = finished ? (cancelled ? "cancelled" : "done") : "running"
         return "\(push ? "push" : "pop") \(state) frames=\(frames.count) between=\(moving.count) miss=\(misses) "
-            + "src=\(sources.isEmpty ? "-" : sources) bar@solid=\(format(solidBar)) bar@list=\(format(edge?.listBar)) "
-            + "handoff=\(handOffShown ? "ok" : "missing")" + (note.isEmpty ? "" : " note=\(note)")
+            + "gap=\(longestGap) src=\(sources.isEmpty ? "-" : sources) bar@solid=\(format(solidBar)) bar@list=\(format(edge?.listBar)) "
+            + "handoff=\(handOff.rawValue)" + (note.isEmpty ? "" : " note=\(note)")
     }
 }

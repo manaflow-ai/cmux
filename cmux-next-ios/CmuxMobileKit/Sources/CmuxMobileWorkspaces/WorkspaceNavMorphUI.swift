@@ -175,6 +175,10 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         /// The list's own bar buttons, to read how much of them shows (`listBarShown`).
         private var listItemViews: [Weak] = []
         private var barFaded = false
+        /// The list's bar fades on the push's own animation in the render server (`rideBar`):
+        /// the frames leave it alone.
+        private var barRides = false
+        private static let barFadeKey = "cmux.navmorph.listBarFade"
         private var reduceMotion = false
         private var settledAt: CFTimeInterval = 0
         private var trace: WorkspaceNavMorphTrace?
@@ -251,6 +255,7 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             clockTo = 1 - start
             clockDuration = max(coordinator.transitionDuration, 0.1)
             bar = navigation.navigationBar
+            barRides = false
             fadeBar(progress: start)
             probe?.removeFromSuperview()
             let probe = UIView(frame: CGRect(x: start * Self.span, y: 0, width: 1, height: 1))
@@ -266,11 +271,14 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
                 let done = context.percentComplete
                 MainActor.assumeIsolated { self?.fingerLifted(cancelled: cancelled, percentComplete: done) }
             }
+            let interactive = coordinator.isInteractive
+            let duration = coordinator.transitionDuration
             let animates = coordinator.animate(alongsideTransition: { [weak self] _ in
                 probe.frame.origin.x = (1 - start) * Self.span
                 MainActor.assumeIsolated {
                     self?.clockStart = CACurrentMediaTime()
                     self?.mark("alongside(keys=\(probe.layer.animationKeys()?.count ?? 0))")
+                    if push, !interactive { self?.rideBar(like: probe, duration: duration) }
                 }
             }, completion: { [weak self] context in
                 let cancelled = context.isCancelled
@@ -347,7 +355,7 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
                     return
                 }
                 morph.progress = read.progress
-                fadeBar(progress: read.progress)
+                if !barRides { fadeBar(progress: read.progress) }
                 trace?.frames.append(.init(progress: read.progress, listBar: listBarShown(), source: read.source,
                                           at: Int((CACurrentMediaTime() - begunAt) * 1000)))
                 #if DEBUG
@@ -370,6 +378,7 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             probe?.removeFromSuperview()
             probe = nil
             coordinator = nil
+            barRides = false
             settledAt = CACurrentMediaTime()
             if var trace {
                 trace.finished = true
@@ -385,11 +394,59 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
                 startLink()
             } else {
                 morph.progress = 0
+                bar?.layer.removeAnimation(forKey: Self.barFadeKey)
                 fadeBar(progress: 0)
                 morph.end()
                 // The workspace is gone: the next one publishes its own sides.
                 morph.sides = nil
             }
+        }
+
+        /// A push: the list's bar fades in the render server, on the curve, clock and start of the
+        /// push's own animation (the probe's, added this transaction), so it leaves with the page
+        /// on every frame the page moves, drawn by the app or not. A cold first open stalls the
+        /// app's main thread for most of the push: the frames then came too late to fade it, and
+        /// it stayed up over the page until the push ended, then went at once (run2, 32675c62).
+        private func rideBar(like probe: UIView, duration fallback: TimeInterval) {
+            guard let bar, let key = probe.layer.animationKeys()?.first,
+                  let motion = probe.layer.animation(forKey: key) else {
+                mark("ride(none)")
+                return
+            }
+            let curve: WorkspaceNavMorphCurve
+            if let spring = motion as? CASpringAnimation {
+                curve = .spring(mass: Double(spring.mass), stiffness: Double(spring.stiffness),
+                                damping: Double(spring.damping), initialVelocity: Double(spring.initialVelocity))
+            } else if let timing = motion.timingFunction {
+                var c1: [Float] = [0, 0]
+                var c2: [Float] = [0, 0]
+                timing.getControlPoint(at: 1, values: &c1)
+                timing.getControlPoint(at: 2, values: &c2)
+                curve = .bezier(c1: CGPoint(x: CGFloat(c1[0]), y: CGFloat(c1[1])), c2: CGPoint(x: CGFloat(c2[0]), y: CGFloat(c2[1])))
+            } else if motion is CABasicAnimation {
+                curve = .bezier(c1: .zero, c2: CGPoint(x: 1, y: 1))
+            } else {
+                curve = .clock
+            }
+            let duration = motion.duration > 0 ? motion.duration : max(fallback, 0.1)
+            let frames = WorkspaceNavMorphMath.listBarFade(curve: curve, duration: duration, reduceMotion: reduceMotion)
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.keyTimes = frames.map { NSNumber(value: $0.time) }
+            fade.values = frames.map { NSNumber(value: Float($0.opacity)) }
+            fade.calculationMode = .linear
+            fade.duration = duration
+            fade.speed = motion.speed
+            fade.timeOffset = motion.timeOffset
+            fade.fillMode = .backwards
+            // Unset, both begin when this transaction commits; set, it is in the probe's time.
+            if motion.beginTime != 0 {
+                fade.beginTime = bar.layer.convertTime(probe.layer.convertTime(motion.beginTime, to: nil), from: nil)
+            }
+            UIView.performWithoutAnimation { bar.alpha = 0 }
+            bar.layer.add(fade, forKey: Self.barFadeKey)
+            barRides = true
+            barFaded = true
+            mark("ride(\(String(describing: type(of: motion)).prefix(18)),d=\(Int(duration * 1000)))")
         }
 
         private func fadeBar(progress: CGFloat) {
@@ -401,6 +458,7 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
 
         private func restoreBar() {
             guard barFaded else { return }
+            bar?.layer.removeAnimation(forKey: Self.barFadeKey)
             bar?.alpha = 1
             barFaded = false
         }

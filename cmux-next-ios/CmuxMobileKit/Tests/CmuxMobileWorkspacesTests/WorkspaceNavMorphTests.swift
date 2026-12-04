@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileWorkspaces
 import CoreGraphics
+import Foundation
 import Testing
 
 /// The Workspaces list's bar morphing into a workspace's (I38, Aziz 2026-12-03: "their toolbars
@@ -152,13 +153,58 @@ import Testing
             }
             trace.finished = true
             #expect(trace.handOffShown, "push \(push)")
-            #expect(trace.summary == "\(push ? "push" : "pop") done frames=21 between=19 miss=0 src=probe:21 bar@solid=0.00 bar@list=1.00 handoff=ok")
+            #expect(trace.summary == "\(push ? "push" : "pop") done frames=21 between=19 miss=0 gap=0 src=probe:21 bar@solid=0.00 bar@list=1.00 handoff=ok")
         }
         // Too few frames between the ends (it jumped): not a hand-off anyone saw.
         var jump = WorkspaceNavMorphTrace(push: true)
         jump.frames = [.init(progress: 0, listBar: 1, source: .clock), .init(progress: 0.6, listBar: 0, source: .clock),
                        .init(progress: 1, listBar: 0, source: .clock)]
         #expect(!jump.handOffShown)
+        #expect(jump.handOff == .missing)
+    }
+
+    /// A cold first open (run2, 32675c62, 17 Pro): no frame for 720 ms, then the page already in.
+    /// The bar rode the push in the render server, so it was gone on the frames the app drew: a
+    /// stall, not a missing hand-off. The same frames with the bar still up are missing.
+    @Test func traceTellsAStallFromAMissingHandOff() {
+        var cold = WorkspaceNavMorphTrace(push: true)
+        cold.frames = [.init(progress: 0, listBar: 1, source: .probe, at: 720), .init(progress: 0, listBar: 1, source: .probe, at: 813),
+                       .init(progress: 0.99, listBar: 0, source: .probe, at: 908), .init(progress: 1, listBar: 0, source: .probe, at: 940)]
+        cold.finished = true
+        #expect(cold.handOff == .stalled)
+        #expect(cold.summary.contains("gap=720"))
+        #expect(cold.summary.hasSuffix("handoff=stalled"))
+        var stuck = cold
+        stuck.frames[2].listBar = 1
+        #expect(stuck.handOff == .missing)
+    }
+
+    /// The bar's render-server fade follows the push's own curve: fully up at the start, gone
+    /// by the time the transition passes the hand-over, and gone at the end, for a spring, a
+    /// Bézier and the morph's clock.
+    @Test func listBarFadeFollowsTheTransitionsCurve() {
+        let curves: [WorkspaceNavMorphCurve] = [
+            .spring(mass: 3, stiffness: 1000, damping: 500, initialVelocity: 0),
+            .spring(mass: 1, stiffness: 300, damping: 30, initialVelocity: 0),
+            .bezier(c1: CGPoint(x: 0.25, y: 0.1), c2: CGPoint(x: 0.25, y: 1)),
+            .clock,
+        ]
+        for curve in curves {
+            #expect(abs(curve.progress(at: 0, duration: 0.5)) < 0.001, "\(curve)")
+            let frames = WorkspaceNavMorphMath.listBarFade(curve: curve, duration: 0.5, reduceMotion: false)
+            #expect(frames.first?.time == 0 && frames.last?.time == 1)
+            #expect((frames.first?.opacity ?? 0) > 0.999, "\(curve)")
+            for frame in frames {
+                let progress = curve.progress(at: frame.time * 0.5, duration: 0.5)
+                if progress >= 0.4 { #expect(frame.opacity < 0.05, "\(curve) at \(frame.time)") }
+            }
+        }
+        // A critically damped spring at its own time constant: 1 - 2/e.
+        let critical = WorkspaceNavMorphCurve.spring(mass: 1, stiffness: 100, damping: 20, initialVelocity: 0)
+        #expect(abs(critical.progress(at: 0.1, duration: 1) - (1 - 2 / M_E)) < 0.0001)
+        // The Bézier at its ends and the linear one halfway.
+        #expect(abs(WorkspaceNavMorphCurve.bezier(c1: .zero, c2: CGPoint(x: 1, y: 1)).progress(at: 0.25, duration: 0.5) - 0.5) < 0.001)
+        #expect(abs(WorkspaceNavMorphCurve.bezier(c1: CGPoint(x: 0.4, y: 0), c2: CGPoint(x: 0.2, y: 1)).progress(at: 1, duration: 0.5) - 1) < 0.001)
     }
 }
 #endif

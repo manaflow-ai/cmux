@@ -33,7 +33,9 @@ final class NavTransitionsUITests: XCTestCase {
         flow("ws-open-tap") { row.tap() }
         XCTAssertTrue(page.waitForExistence(timeout: 10), "the workspace opens")
         barSidesShown(app, "after the push")
-        listBarHandedOff(app, "push", "the push from the list")
+        // The first open is cold (it builds the page and its glass): the app may draw only a frame
+        // or two of it, so it may only be `stalled`; the second open below is warm and must morph.
+        listBarHandedOff(app, "push", "the push from the list", allowStall: true)
         flow("ws-back-button") { self.back(app).tap() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Back returns to the list")
         listBarHandedOff(app, "pop", "Back to the list")
@@ -41,6 +43,7 @@ final class NavTransitionsUITests: XCTestCase {
         flow("ws-open-tap-2") { row.tap() }
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         barSidesShown(app, "after the second push")
+        listBarHandedOff(app, "push", "the second push from the list")
         flow("ws-back-swipe") { self.edgeSwipe(app, to: 0.8) }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "an edge swipe returns to the list")
 
@@ -235,7 +238,7 @@ final class NavTransitionsUITests: XCTestCase {
     /// frame (`workspaces.navmorph.probe`, WorkspaceNavMorphTrace): the morph followed the page
     /// over several frames, and on none where its glass was solid was the list's bar still drawn.
     @MainActor
-    private func listBarHandedOff(_ app: XCUIApplication, _ kind: String, _ when: String) {
+    private func listBarHandedOff(_ app: XCUIApplication, _ kind: String, _ when: String, allowStall: Bool = false) {
         let probe = app.descendants(matching: .any)["workspaces.navmorph.probe"].firstMatch
         XCTAssertTrue(probe.waitForExistence(timeout: 3), "the nav morph probe is installed")
         let value = probe.value as? String ?? ""
@@ -245,7 +248,8 @@ final class NavTransitionsUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         XCTAssertTrue(value.hasPrefix("\(kind) done"), "\(when): the morph followed it (\(value))")
-        XCTAssertTrue(value.contains("handoff=ok"), "\(when): the list's bar faded under the morph while the page moved (\(value))")
+        let handedOff = value.contains("handoff=ok") || (allowStall && value.contains("handoff=stalled"))
+        XCTAssertTrue(handedOff, "\(when): the list's bar faded under the morph while the page moved (\(value))")
     }
 
     /// The workspace's own Back and Tabs circles are on screen and take taps: the bar morph
