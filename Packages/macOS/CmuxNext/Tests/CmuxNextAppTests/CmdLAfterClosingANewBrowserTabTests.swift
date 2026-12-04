@@ -73,7 +73,7 @@ struct CmdLAfterClosingANewBrowserTabTests {
             let page = try #require(Self.pageTab(pane))
             pane.select(StripTabID(page.id))
             // The person is on the page: the pane has the focus, its content the keyboard.
-            controller.focus.send(.focusPane(pane.paneKey, source: .intent))
+            controller.focus.send(.focusPane(pane.paneKey, source: controller.focus.intent))
             try await PasswordManagerRouteTests.until({ pane.showSelected(); return pane.currentTabKey == page.id && Self.bar(pane) != nil
                 && controller.focusedPane === pane && Self.bar(pane)?.isEditing == false },
                 report: { "the page shows with the keyboard off its omnibar: tab \(pane.currentTabKey ?? "none"), focus \(controller.focus.state.resolved)" })
@@ -138,7 +138,7 @@ struct CmdLAfterClosingANewBrowserTabTests {
             let dockTabs = dock.pane.tabs.map(\.id)
 
             // The person is in the Chief dock: its pane has the focus.
-            controller.focus.send(.focusPane(dock.paneKey, source: .intent))
+            controller.focus.send(.focusPane(dock.paneKey, source: controller.focus.intent))
             try await PasswordManagerRouteTests.until({ pane.showSelected(); return pane.currentTabKey == page.id && Self.bar(pane) != nil
                 && controller.focusedPane === dock && Self.bar(pane)?.isEditing == false },
                 report: { "the dock has the focus, the page shows beside it: tab \(pane.currentTabKey ?? "none"), focus \(controller.focus.state.resolved)" })

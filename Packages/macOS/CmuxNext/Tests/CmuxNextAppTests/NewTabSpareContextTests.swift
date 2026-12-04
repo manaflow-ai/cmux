@@ -76,7 +76,7 @@ struct NewTabSpareContextTests {
             }
             try await PasswordManagerRouteTests.until({
                 guard controller.state.workspaceID == workspace, let pane = terminalPane() else { return false }
-                if focused() !== pane { controller.focus.send(.focusPane(pane.paneKey, source: .intent)) }
+                if focused() !== pane { controller.focus.send(.focusPane(pane.paneKey, source: controller.focus.intent)) }
                 return focused() === pane && keyCwd() != nil
             }, report: {
                 "shows \(controller.state.workspaceID ?? "nil"), selected \(focused()?.selectedTab.map { String(describing: $0.kind) } ?? "nil"), "

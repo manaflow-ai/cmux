@@ -172,7 +172,7 @@ struct NewTabRapidPairTests {
             }
             try await PasswordManagerRouteTests.until({
                 guard controller.state.workspaceID == workspace, let pane = terminalPane() else { return false }
-                if controller.content?.focusedPane !== pane { controller.focus.send(.focusPane(pane.paneKey, source: .intent)) }
+                if controller.content?.focusedPane !== pane { controller.focus.send(.focusPane(pane.paneKey, source: controller.focus.intent)) }
                 return controller.content?.focusedPane === pane && keyPage()?.cwd != nil
             }, report: { "the workspace's terminal never had the focus and a folder" })
             pool.paneLayoutDidChange(in: window)

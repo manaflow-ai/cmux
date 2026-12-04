@@ -56,10 +56,23 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     public struct Column: Hashable, Sendable, Codable {
         public var id: String
         public var panes: [String]
+        /// Each pane's close sibling (close-focus.md, `close_focus::pane_or_sibling`): the first pane of its split's other
+        /// side. A pane with none (alone in its tree) is not a key.
+        public var siblings: [String: String]
 
-        public init(id: String, panes: [String]) {
+        public init(id: String, panes: [String], siblings: [String: String] = [:]) {
             self.id = id
             self.panes = panes
+            self.siblings = siblings
+        }
+
+        /// The reducer writes no `siblings` key for a column with none (`skip_serializing_if`): a checkpoint's topology
+        /// still decodes.
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            panes = try container.decode([String].self, forKey: .panes)
+            siblings = try container.decodeIfPresent([String: String].self, forKey: .siblings) ?? [:]
         }
     }
 
@@ -84,14 +97,17 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     public func contains(tab id: String) -> Bool { panes.contains { $0.tab(id) != nil } }
 
     /// This topology without `pane`, as the daemon's tree without it will show it: its column keeps
-    /// its id and loses the pane, and a column left empty goes (`PaneController.showPaneClose`).
-    public func removing(pane id: String) -> FocusTopology {
+    /// its id and loses the pane, and a column left empty goes (`PaneController.showPaneClose`). Each
+    /// column's close siblings are `siblings[column id]` (those of the tree without the pane), else
+    /// none: a sibling found while the pane was in the tree is not the daemon's any more.
+    public func removing(pane id: String, siblings: [String: [String: String]] = [:]) -> FocusTopology {
         var topology = self
         topology.panes.removeAll { $0.id == id }
         topology.screens = screens.map { columns in
             columns.compactMap { column in
                 var column = column
                 column.panes.removeAll { $0 == id }
+                column.siblings = siblings[column.id] ?? [:]
                 return column.panes.isEmpty ? nil : column
             }
         }
@@ -101,14 +117,15 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     /// Without pane `id`, each of its tabs `carry` gives a pane (moves that empty it) carried there first, as
     /// `carry` returns it (the kind its store reports): a moved tab never leaves the topology, so its browser
     /// focus mode stays. A tab whose destination the topology lacks leaves with the pane.
-    public func removing(pane id: String, carrying carry: (Tab) -> (pane: String, tab: Tab)?) -> FocusTopology {
+    public func removing(pane id: String, siblings: [String: [String: String]] = [:],
+                         carrying carry: (Tab) -> (pane: String, tab: Tab)?) -> FocusTopology {
         var topology = self
         for tab in pane(id)?.tabs ?? [] {
             guard let moved = carry(tab), let index = topology.panes.firstIndex(where: { $0.id == moved.pane }),
                   topology.panes[index].tab(moved.tab.id) == nil else { continue }
             topology.panes[index].tabs.append(moved.tab)
         }
-        return topology.removing(pane: id)
+        return topology.removing(pane: id, siblings: siblings)
     }
 
     public var allTabIDs: Set<String> { Set(panes.flatMap { $0.tabs.map(\.id) }) }

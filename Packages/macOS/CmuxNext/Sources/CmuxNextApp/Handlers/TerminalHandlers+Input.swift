@@ -33,8 +33,8 @@ extension TerminalHandlers {
                 home.showFind(text: invocation["text"]?.stringValue, takeFocus: invocation.allowsViewChange)
             case .browser:
                 guard let window = ctx.services.windowController(showing: pane) else { return }
-                window.focus.send(.focusPane(pane.paneKey, source: .intent))
-                window.focus.send(.focusTarget(.findBar, source: .intent))
+                window.focus.send(.focusPane(pane.paneKey, source: window.focus.intent))
+                window.focus.send(.focusTarget(.findBar, source: window.focus.intent))
             case .terminal(let entry):
                 let find = entry.session.find
                 // The text argument, else the last query, else the selection.

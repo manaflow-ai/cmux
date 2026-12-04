@@ -21,7 +21,7 @@ struct BrowserSamePaneReuseTests {
             let model = try #require(services.daemon.store.tab(surface: created.surface))
             let controller = try #require(services.paneController(for: pane.pane))
             try await PinnedPageTests.until({ pane.pane.tabs.contains { $0.id == model.id } })
-            controller.select(TabID(model.id), source: .intent)
+            controller.select(TabID(model.id))
             try await PinnedPageTests.until({ pane.stripModel.selectedID?.rawValue == model.id })
             try await PinnedPageTests.until({ services.cache.existingBrowser(model.id) != nil })
             let page = try #require(services.cache.existingBrowser(model.id)?.tab)
