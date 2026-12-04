@@ -200,6 +200,6 @@ fn caller_subagent(params: &Value) -> Option<Value> {
     Some(json!({"id": word("id")?, "type": word("type")?}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "bg_tasks_tests.rs"]
 mod tests;

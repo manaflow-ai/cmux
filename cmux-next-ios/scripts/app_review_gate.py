@@ -213,6 +213,13 @@ REVIEW_NOTES_BY_LANE = {"internal-submission": "cmux-next-ios/AppStoreReview/rev
 # (CmuxMobileBilling's BillingPurchaseAvailability): their plans screen is
 # read-only, with no purchase, restore, manage or renewal-terms control.
 APPS_WITHOUT_SUBSCRIPTIONS = re.compile(r"\bappsWithoutSubscriptions\s*:\s*Set<String>\s*=\s*\[([^\]]*)\]")
+# The app's one billing switch (CmuxMobileModel's BillingGate.billingEnabled). While it is false
+# (v1, Aziz 2026-12-03: "We are not getting billing into the first version of our iOS app") the
+# app shows no plan, price, purchase, restore or manage control and calls no StoreKit API: the
+# review notes and the store listing promise none, and the selling rules do not apply.
+BILLING_ENABLED = re.compile(r"\bstatic\s+let\s+billingEnabled\s*=\s*(true|false)\b")
+# What review notes or a listing must not promise while billing is off.
+BILLING_OFF_PROMISES = re.compile(r'"Subscribe"|"Restore Purchases"|"Manage Subscription"|"Plans?"|\bSandbox\b|\bIn-app purchases?\b', re.I)
 # Blockers the app already had when pushes and pull requests started failing on
 # new ones; a fix removes its entry, and nothing is ever added to dodge a red.
 KNOWN_BLOCKERS_FILE = "cmux-next-ios/AppStoreReview/known-blockers.json"
@@ -244,6 +251,15 @@ APPSTORE_ENTITLEMENTS = (
 )
 UITEST_DIR = "cmux-next-ios/UITests"
 STORE_RULES = "scripts/cmux-next/check-app-store-rules.py"
+
+
+def billing_enabled(texts: dict[Path, str]) -> bool | None:
+    """BillingGate.billingEnabled in the app's sources; None for a tree without the gate."""
+    for text in texts.values():
+        match = BILLING_ENABLED.search(text)
+        if match:
+            return match.group(1) == "true"
+    return None
 
 
 def apps_without_subscriptions(texts: dict[Path, str]) -> set[str]:
@@ -643,6 +659,15 @@ class Lint:
         notes = notes_path.read_text(errors="ignore") if notes_path.is_file() else ""
         notes = "\n".join(line for line in notes.splitlines() if not line.startswith("##"))
         bundle = LANE_BUNDLE_ID.get(self.lane, APPSTORE_BUNDLE_ID)
+        if billing_enabled(texts) is False:
+            # Billing is off in every build (BillingGate): the code is linked but nothing
+            # reaches it, so the reviewer is sent looking for no plan, purchase or restore.
+            promised = sorted({m.group(0) for m in BILLING_OFF_PROMISES.finditer(notes)})
+            if promised:
+                self.add("iap.review-notes", "2.1(b)", "blocker",
+                         f"the review notes ({notes_rel}) promise {', '.join(promised)}, but billing is off "
+                         "(BillingGate.billingEnabled = false): the app shows no plan, purchase or restore", notes_rel)
+            return
         if self.strict and bundle in apps_without_subscriptions(texts):
             # The app itself offers no purchase in this bundle, so the reviewer
             # must not be sent looking for one (2.1): the notes name the "Plan"
@@ -950,14 +975,17 @@ class Lint:
                              f"keywords name {match.group(0)!r}, another company's name or trademark", rel)
         # 2.3.1: a build that sells nothing has no listing that says it sells in the app.
         bundle = LANE_BUNDLE_ID.get(self.lane)
-        if self.strict and bundle in apps_without_subscriptions(texts):
-            claim = re.compile(r"(?i)\b(bought|buy|purchase[ds]?|subscribe)\b[^.]{0,40}\bin (the )?app\b|\bin-app purchase")
+        billing_off = billing_enabled(texts) is False
+        if self.strict and (billing_off or bundle in apps_without_subscriptions(texts)):
+            claim = re.compile(r"(?i)\b(bought|buy|purchase[ds]?|subscribe)\b[^.]{0,40}\bin (the )?app\b|\bin-app purchase"
+                               + (r"|\bsubscriptions?\b|\bcmux (Go|Pro|Max)\b" if billing_off else ""))
             for rel, body in meta.items():
                 description = body.get("description") if isinstance(body, dict) else None
                 if isinstance(description, str) and rel.endswith("en-US.json") and claim.search(description):
-                    self.add("metadata.iap-claim", "2.3.1", "warning",
-                             f"{bundle} sells nothing in the app, but the store description says "
-                             f"{claim.search(description).group(0)!r}", rel)
+                    # Billing off (BillingGate) is a blocker: the listing would sell what no build has.
+                    self.add("metadata.iap-claim", "2.3.1", "blocker" if billing_off else "warning",
+                             f"{bundle} sells nothing in the app{' (BillingGate.billingEnabled = false)' if billing_off else ''}, "
+                             f"but the store description says {claim.search(description).group(0)!r}", rel)
         # 2.1: the reviewer gets sign-in steps (a demo account) in the notes.
         if self.strict:
             notes_rel = REVIEW_NOTES_BY_LANE.get(self.lane, REVIEW_NOTES)

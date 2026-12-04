@@ -1,7 +1,7 @@
 //! A forward page of some kinds passes the log's other lines unparsed (`Hub::events_page`).
 
 use super::*;
-use crate::store::{EventRecord, LocalStore, PARSED_LINES, SessionMeta, Store};
+use crate::store::{EventRecord, HEADS_READ, LocalStore, PARSED_LINES, SessionMeta, Store};
 
 fn hub(store: Box<dyn Store>) -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -95,5 +95,78 @@ fn a_forward_kinds_page_parses_only_lines_its_kinds_may_hold() {
     // Every kind still reads every line.
     let page = hub.events_page("c", 0, None, 5000, None, false, &EventFilter::all()).unwrap();
     assert_eq!(page.events.len(), log.len());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent message the chat recorded (`Hub::record_session_message`).
+fn message(seq: u64, n: usize) -> EventRecord {
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "mux".into(),
+        kind: "_acpmux/message".into(),
+        msg: json!({"messageId": format!("m{n}"), "sessionId": "c", "text": "hi"}),
+        host_seq: None,
+    }
+}
+
+/// A forward page of kinds the log keeps copies of (`_acpmux/message`, as a peer's outbox pages
+/// it from seq 0 to learn whether a chat holds its message) reads the copies, not every line of
+/// the log. It looked at every line's head on each page: with 8 messages held against 1-3 GB
+/// chats, a peer's once-a-minute checks took 38% of a core of the NIGHTLY daemon on a person's
+/// Mac (Leo, 2026-12-03: "you guys are fucking using 100% cpu all of you rn so figure out how to
+/// do better"). The pages are the same records, in order, paged by `afterSeq` and `limit`.
+#[test]
+fn a_forward_page_of_copied_kinds_reads_the_copies_not_the_log() {
+    let root = std::env::temp_dir().join(format!("acpmux-forward-copied-{}", uuid::Uuid::now_v7()));
+    let sessions = root.join("sessions");
+    let mut log = Vec::new();
+    for n in 0..4000 {
+        let seq = n as u64 + 1;
+        log.push(if n % 100 == 0 { message(seq, n) } else { raw(seq, n) });
+    }
+    {
+        // 64 KiB segments: the log is many closed segments and one open one, as a long chat's is.
+        let writer = LocalStore::new(sessions.clone(), 64 << 10).unwrap();
+        writer.save(&meta("c")).unwrap();
+        for rec in &log {
+            writer.append("c", rec).unwrap();
+        }
+        writer.flush().unwrap();
+    }
+    let segments = std::fs::read_dir(sessions.join("c").join("events")).unwrap().count();
+    assert!(segments > 10, "the log is {segments} segments");
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), 64 << 10).unwrap()));
+    let filter = EventFilter::parse(Some(&json!(["_acpmux/message"]))).unwrap();
+    let want: Vec<u64> =
+        log.iter().filter(|r| r.kind == "_acpmux/message").map(|r| r.seq).collect();
+    assert_eq!(want.len(), 40);
+
+    // The first read may make the closed segments' copies; every later one reads them.
+    let page = hub.events_page("c", 0, None, 5000, None, false, &filter).unwrap();
+    assert_eq!(page.events.iter().map(|r| r.seq).collect::<Vec<_>>(), want);
+
+    let heads_before = HEADS_READ.with(std::cell::Cell::get);
+    let mut got = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = hub.events_page("c", after, None, 16, None, false, &filter).unwrap();
+        got.extend(page.events.iter().map(|r| r.seq));
+        match page.events.last() {
+            Some(last) if page.has_more => after = last.seq,
+            _ => break,
+        }
+    }
+    let heads = HEADS_READ.with(std::cell::Cell::get) - heads_before;
+    assert_eq!(got, want);
+    // Before: every page looked at the head of every line past `afterSeq` (about 4,000 here
+    // over the three pages). Now: the open segment's lines at most, once per page.
+    let open_lines = log.len() as u64 / segments as u64 + 1;
+    assert!(heads <= 3 * open_lines, "3 pages read {heads} line heads of {} lines", log.len());
+
+    // Bounded by `before`, the page still ends there.
+    let page = hub.events_page("c", 0, Some(2000), 5000, None, false, &filter).unwrap();
+    let early: Vec<u64> = want.iter().copied().filter(|&s| s < 2000).collect();
+    assert_eq!(page.events.iter().map(|r| r.seq).collect::<Vec<_>>(), early);
     let _ = std::fs::remove_dir_all(&root);
 }
