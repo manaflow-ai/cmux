@@ -25,6 +25,12 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// Directory holding cmux's control sockets, or `nil` when cmux shares
     /// no connections because no private directory is available.
     public let controlSocketDirectoryPath: String?
+    /// The release app's socket directory when this process is another build, else `nil`.
+    ///
+    /// A snapshot written before builds had their own directories can carry a path the release
+    /// app generated in it. This build must not reuse that master, including when its own
+    /// directory is unavailable, so this does not depend on ``controlSocketDirectoryPath``.
+    private let releaseControlSocketDirectoryPath: String?
     private let authenticationLockDirectory: URL
     /// Private option key carrying a resolved route's identity, or `true`
     /// when the route is sensitive but no identity could be resolved.
@@ -91,11 +97,27 @@ public struct SSHConnectionSharingOptions: Sendable {
         authenticationLockDirectoryPath: String? = nil
     ) {
         self.userID = userID
-        self.controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
+        let controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
             home: home,
             userID: userID,
             build: build
         )
+        self.controlSocketDirectoryPath = controlSocketDirectoryPath
+        if build.directoryName == nil {
+            self.releaseControlSocketDirectoryPath = nil
+        } else if let controlSocketDirectoryPath {
+            self.releaseControlSocketDirectoryPath = (controlSocketDirectoryPath as NSString).deletingLastPathComponent
+        } else {
+            // The release app writes the resolved directory into its paths.
+            let shared = ((home as NSString).appendingPathComponent(".cmux") as NSString)
+                .appendingPathComponent("ssh")
+            if let resolved = realpath(shared, nil) {
+                self.releaseControlSocketDirectoryPath = String(cString: resolved)
+                free(resolved)
+            } else {
+                self.releaseControlSocketDirectoryPath = shared
+            }
+        }
         self.authenticationLockDirectory = URL(
             fileURLWithPath: authenticationLockDirectoryPath ?? NSTemporaryDirectory(),
             isDirectory: true
@@ -118,8 +140,16 @@ public struct SSHConnectionSharingOptions: Sendable {
         authenticationLockDirectoryPath: String? = nil
     ) {
         self.userID = userID
-        self.controlSocketDirectoryPath = controlSocketDirectoryPath.flatMap {
+        let controlSocketDirectoryPath = controlSocketDirectoryPath.flatMap {
             SSHControlSocketDirectory.isUsable($0) ? $0 : nil
+        }
+        self.controlSocketDirectoryPath = controlSocketDirectoryPath
+        // A build's directory is an eight-hex-character subdirectory of the release app's.
+        self.releaseControlSocketDirectoryPath = controlSocketDirectoryPath.flatMap { directory in
+            let url = URL(fileURLWithPath: directory, isDirectory: true)
+            guard Self.isBuildDirectoryName(url.lastPathComponent),
+                  url.deletingLastPathComponent().lastPathComponent == "ssh" else { return nil }
+            return url.deletingLastPathComponent().path
         }
         self.authenticationLockDirectory = URL(
             fileURLWithPath: authenticationLockDirectoryPath ?? NSTemporaryDirectory(),
@@ -757,18 +787,12 @@ public struct SSHConnectionSharingOptions: Sendable {
 
     /// Whether `path` is the release app's generated socket path from a snapshot written before
     /// tagged builds received their own socket directory. A non-release build must migrate this
-    /// path to its own directory; preserving it as a custom path would reconnect to the release
-    /// app's master. Custom paths under the same parent remain user-managed.
+    /// path to its own directory, or to `none` when it has no usable directory; preserving it as a
+    /// custom path would reconnect to the release app's master. Custom paths under the same parent
+    /// remain user-managed.
     private func isLegacyGeneratedReleaseControlPath(_ path: String) -> Bool {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let directory = controlSocketDirectoryPath else { return false }
-        let url = URL(fileURLWithPath: directory, isDirectory: true)
-        let directoryName = url.lastPathComponent
-        guard Self.isBuildDirectoryName(directoryName),
-              url.deletingLastPathComponent().lastPathComponent == "ssh" else {
-            return false
-        }
-        let releaseDirectory = url.deletingLastPathComponent().path
+        guard let releaseDirectory = releaseControlSocketDirectoryPath else { return false }
         let prefix = releaseDirectory + "/"
         guard trimmed.hasPrefix(prefix) else {
             return trimmed == "~/.cmux/ssh/%C"
