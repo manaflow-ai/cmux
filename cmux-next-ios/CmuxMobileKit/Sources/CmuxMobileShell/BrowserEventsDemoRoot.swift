@@ -8,8 +8,10 @@ import SwiftUI
 import UIKit
 
 /// Synthetic host data, rendered by the production browser and TabsKit controls.
-/// Launch with `-cmux-mobile-browser-events empty|context|select|dialog|prompt|page-menu|video`
-/// (`video`: the page is a moving clip, no synthetic backdrop over it).
+/// Launch with `-cmux-mobile-browser-events empty|context|select|dialog|prompt|page-menu|video|resize|keyboard`
+/// (`video`: the page is a moving clip, no synthetic backdrop over it; `resize`: a page the
+/// synthetic Mac renders at each size the phone asks for, a beat late; `keyboard`: the
+/// same page focusing and blurring a field, so the keyboard rises and goes by itself).
 @MainActor
 public struct BrowserEventsDemoRoot: View {
     public static var isRequested: Bool {
@@ -73,8 +75,8 @@ private final class BrowserEventsDemoFixture {
             print("browser-events-demo: browser.page not found")
             return
         }
-        // The clip is the page itself: nothing drawn over the stream.
-        guard scene != "video" else { return }
+        // The clip (or the resizing page) is the page itself: nothing drawn over the stream.
+        guard !["video", "resize", "keyboard"].contains(scene) else { return }
         installBackdrop(in: page)
         if scene == "context" {
             presentContextMenu(on: page)
