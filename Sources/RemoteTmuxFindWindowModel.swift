@@ -70,6 +70,9 @@ final class RemoteTmuxFindWindowModel {
     /// The last pane whose hits made the published list, once the list reached
     /// ``RemoteTmuxFindWindowSearch/maximumContentHits``; hits from panes after it change nothing.
     @ObservationIgnored private var lastListedContentPaneIndex: Int?
+    /// The result that was selected when the list was cleared for names and titles still
+    /// being matched, so the selection can return to it when they arrive.
+    @ObservationIgnored private var heldSelectionID: RemoteTmuxFindWindowResult.ID?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var paneSearchTasks: [Task<Void, Never>] = []
@@ -125,15 +128,20 @@ final class RemoteTmuxFindWindowModel {
         searchTask = nil
         paneSearchTasks.forEach { $0.cancel() }
         paneSearchTasks = []
+        heldSelectionID = nil
     }
 
     func moveSelection(by delta: Int) {
         guard !results.isEmpty else { return }
+        heldSelectionID = nil
         selectedIndex = min(max(0, selectedIndex + delta), results.count - 1)
     }
 
     func select(_ result: RemoteTmuxFindWindowResult) {
-        if let index = results.firstIndex(where: { $0.id == result.id }) { selectedIndex = index }
+        if let index = results.firstIndex(where: { $0.id == result.id }) {
+            heldSelectionID = nil
+            selectedIndex = index
+        }
     }
 
     /// Jumps to the selected result. Returns false when nothing is selected.
@@ -182,12 +190,33 @@ final class RemoteTmuxFindWindowModel {
             publish()
             return
         }
-        nameResults = search.nameAndTitleResults(in: candidates)
+        // A glob or regex runs as long as its pattern makes it, and a regex that backtracks
+        // on a long title stops only when its task is cancelled, so those match names and
+        // titles in the search task below, which the next keystroke cancels. Fuzzy matching
+        // costs at most a title's length times the query's, so it answers right away.
+        let matchesNamesInTask = !search.isEmpty && options.syntax != .text
+        if matchesNamesInTask {
+            if heldSelectionID == nil { heldSelectionID = selectedResult?.id }
+            nameResults = []
+        } else {
+            nameResults = search.nameAndTitleResults(in: candidates)
+        }
         publish()
-        guard !search.isEmpty, options.matchesContents, !texts.isEmpty else { return }
+        if !matchesNamesInTask { heldSelectionID = nil }
+        let searchesContents = !search.isEmpty && options.matchesContents && !texts.isEmpty
+        guard matchesNamesInTask || searchesContents else { return }
         let generation = generation
-        let panes = candidates.compactMap { candidate in texts[candidate.id].map { (candidate, $0) } }
+        let candidates = candidates
+        let panes = searchesContents
+            ? candidates.compactMap { candidate in texts[candidate.id].map { (candidate, $0) } }
+            : []
         searchTask = Task.detached(priority: .userInitiated) { [weak self] in
+            if matchesNamesInTask {
+                let names = search.nameAndTitleResults(in: candidates)
+                guard !Task.isCancelled else { return }
+                await self?.setNameResults(names, generation: generation)
+            }
+            guard !panes.isEmpty else { return }
             var found: [RemoteTmuxFindWindowCandidate.ID: [RemoteTmuxFindWindowResult]] = [:]
             for (candidate, text) in panes {
                 guard !Task.isCancelled else { return }
@@ -195,6 +224,13 @@ final class RemoteTmuxFindWindowModel {
             }
             await self?.mergeContentResults(found, generation: generation)
         }
+    }
+
+    private func setNameResults(_ names: [RemoteTmuxFindWindowResult], generation: Int) {
+        guard generation == self.generation else { return }
+        nameResults = names
+        publish()
+        heldSelectionID = nil
     }
 
     private func searchContents(of candidate: RemoteTmuxFindWindowCandidate, text: RemoteTmuxPaneText) {
@@ -243,7 +279,7 @@ final class RemoteTmuxFindWindowModel {
     /// selection on the same result when it is still there. Walks only panes with hits,
     /// and stops once the list holds ``RemoteTmuxFindWindowSearch/maximumContentHits``.
     private func publish() {
-        let selectedID = selectedResult?.id
+        let selectedID = heldSelectionID ?? selectedResult?.id
         var merged = nameResults
         var contentCount = 0
         lastListedContentPaneIndex = nil
