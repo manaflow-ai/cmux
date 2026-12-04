@@ -36,19 +36,21 @@ digest in images.json. A tag that boots a later point release is listed as "tag 
 | 15.7.3 | 15.7.3 | PASS (upgrade run; basics boot lost to a third VM, fixed) | PASS | PASS | |
 | 15.7.7 | 15.7.7 | PASS | PASS | PASS | |
 | 26.0 | 26.0 | PASS | PASS | PASS | |
-| 26.1 | 26.1 | PASS | PASS | PASS | |
+| 26.1 | 26.1 | PASS | PASS | PASS (tour); FAIL canary end (v3) | canary end: assumed the ranker pick bug (shot not checked) |
 | 26.2 | 26.2 | PASS (rerun) | PASS | PASS | |
-| 26.3 | 26.3 | PASS (rerun) | PASS | FAIL input check (late Cmd+N, harness fixed) | |
-| 26.4 | 26.4 | PASS (rerun) | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
-| 26.5 | 26.5 | PASS (rerun) | PASS (rerun; first: quit hang, exit 137) | FAIL canary end | ranker pick bug; quit hang: open |
-| 26.6.1 | 26.6.1 | PASS | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
+| 26.3 | 26.3 | PASS (rerun) | PASS | PASS (v3; first: input check, late Cmd+N, harness fixed) | |
+| 26.4 | 26.4 | PASS (rerun) | PASS | PASS (v3); FAIL canary end (tour) | ranker pick bug (fixed at cause; shot checked) |
+| 26.5 | 26.5 | PASS (rerun) | PASS (rerun; first: quit hang, exit 137) | FAIL canary end, hangs=1 (v3) | hang flag: the sample shows an idle main thread (open); quit hang: open |
+| 26.6.1 | 26.6.1 | PASS | PASS | PASS (v3); FAIL canary end (tour) | ranker pick bug (fixed at cause) |
 | 26.6.2 | 26.6.2 | PASS (rerun) | PASS | PASS | |
 | 27.0 | 27.0 (26A428) | PASS on rerun | PASS on rerun (first: quit, exit 137) | FAIL canary end | ranker pick bug (fixed at cause) |
 | 27.2 | - | - | - | - | needs a macOS 27.2 host |
 
 No crash and no main-thread hang over 2 s in any fuzz run (0 crash reports, 0 hang reports, 0 relaunches).
-"Fuzz" is the run with the fixed tour and the palette canary (sweep work-v2, plus work-tour for 26.x). The 26.x
-column is updated by the work-v3 rerun on aws-m4pro-9 (the first v2 pass had no disk room).
+"Fuzz" is the run with the fixed tour and the palette canary (sweep work-v2, plus work-tour for 26.x). For 26.1 to
+26.6.2 both runs are listed: the tour sweep and the v3 rerun on aws-m4pro-9 (2026-12-04). A canary-end failure is
+expected with the nightly under test until it has the ranker fix. 26.4, 26.5 and 26.6.1 ran only 93 to 121 steps
+in v3 (a loaded host), against 250 to 450 elsewhere.
 
 Renders (render_diff.py over every tour shot): within each major, 0 surfaces differ on 14 and 15; on 26 the only
 two flags are 0-byte shots (a capture that failed, not a frame). Across majors every surface differs by about the
