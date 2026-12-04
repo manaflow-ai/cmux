@@ -8,12 +8,14 @@
     "CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"
   ],
   "ui": [
+    "WorkspacesPullToRefreshUITests",
     "HomePullToRefreshUITests"
   ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift",
+    "cmux-next-ios/UITests/WorkspacesPullToRefreshUITests.swift"
   ]
 }
