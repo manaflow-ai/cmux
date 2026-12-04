@@ -221,11 +221,6 @@ import CmuxNextCompat
     public nonisolated static let cloudStartTicketLifetime: TimeInterval = 120
     /// How long a prompt held for the folder trust answer keeps its send's gesture.
     public nonisolated static let heldPromptLifetime: TimeInterval = 600
-    /// How long a permission mode or config pick (`session/set_mode`, `session/set_config_option`)
-    /// keeps its gesture. A New Tab's pick is held until its Send opens the chat, often minutes of
-    /// typing later: at ``ticketLifetime`` it ran out first, and the new chat started on the agent's
-    /// default with "Click the choice again to apply it." (cmux#73985). As long as a held prompt.
-    public nonisolated static let heldPickLifetime: TimeInterval = heldPromptLifetime
     /// The most prompt tickets older than the live gesture that one connection keeps. Fresh
     /// tickets are retained so a burst of real sends cannot lose its proof before the relay sees it.
     nonisolated static let promptTicketsKept = 8

@@ -46,7 +46,7 @@ struct AgentPaneHeldPickTicketTests {
         #expect(intent.lifetime == AgentPaneUserGestures.heldPromptLifetime)
         gestures.record()
         let late = try #require(gestures.reserve(connection: 1, intent: intent))
-        clock.now += AgentPaneUserGestures.heldPickLifetime + 1
+        clock.now += AgentPaneGestureIntent.heldPickLifetime + 1
         #expect(!gestures.redeem(late, connection: 1, pick: AgentPaneGesturePick(
             method: "session/set_config_option", params: ["configId": "effort", "value": "low"])))
         gestures.record()
