@@ -173,8 +173,9 @@ import Testing
         _ = zoom.harness.root.advanceFrame(Self.dt)
         #expect(PaneCommitMotionTests.inFlight(zoom.screen), "round-trip burst snapped an in-flight zoom motion dead")
         #expect(Dim.dim(zoom.harness)?.view === zoomDim.view, "round-trip burst removed an in-flight zoom dim")
+        let hosts = PaneCommitMotionTests.hosts(of: zoom.screen)
         for covered in ["p1", "p2", "p3"] as [PaneID] {
-            let host = try #require(zoom.harness.root.context.hosts[covered])
+            let host = try #require(hosts[covered], "covered pane \(covered) missing from screen subviews")
             #expect(!host.isHidden, "round-trip burst hid covered pane \(covered) behind the still-moving zoomed pane")
         }
         _ = PaneCommitMotionTests.toTheEnd(zoom.harness, zoom.screen)

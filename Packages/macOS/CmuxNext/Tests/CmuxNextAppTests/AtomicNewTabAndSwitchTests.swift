@@ -217,21 +217,19 @@ struct AtomicNewTabAndSwitchTests {
         #expect(CEFPageChromiumPage(tab: tab, pageID: "chat-1").drawsInHostLayer)
     }
 
-    // MARK: 2. inTreePages default is false and CMUX_IN_TREE_PAGES=1 enables it
+    // MARK: 2. inTreePages defaults to true and honors env and file overrides
 
-    @Test func inTreePagesDefaultsToFalseAndHonorsEnvAndFileOverrides() throws {
+    @Test func inTreePagesDefaultsToTrueAndHonorsEnvAndFileOverrides() throws {
         defer { InTreePages.shared.setForTesting(requested: nil) }
-        // Default is Off until off-main compositor (`cmux-page-thread=all`, fork API 41).
-        #expect(InTreePages.decide(fileOverride: nil, environment: [:]) == (false, "default"))
+        #expect(InTreePages.decide(fileOverride: nil, environment: [:]) == (true, "default"))
         #expect(InTreePages.decide(fileOverride: nil, environment: [InTreePages.environmentKey: "1"]) == (true, "environment"))
         #expect(InTreePages.decide(fileOverride: false, environment: [InTreePages.environmentKey: "1"]) == (true, "environment"))
-        #expect(InTreePages.decide(fileOverride: true, environment: [:]) == (true, "file"))
+        #expect(InTreePages.decide(fileOverride: false, environment: [:]) == (false, "file"))
         #expect(InTreePages.decide(fileOverride: true, environment: [InTreePages.environmentKey: "0"]) == (false, "environment"))
-
         InTreePages.shared.setForTesting(requested: nil)
         InTreePages.shared.latch(fileOverride: nil, environment: [:])
-        #expect(!InTreePages.shared.isRequested)
-        #expect(!InTreePages.shared.buildDefault)
+        #expect(InTreePages.shared.isRequested && InTreePages.shared.buildDefault)
+        InTreePages.shared.setForTesting(requested: false)
         let shim = try ShimSpy.library()
         #expect(!CEFMessagePump.runsAtSteps(shim: shim, environment: [:]), "step pump passes stay gated off when inTreePages is off")
     }
@@ -437,7 +435,7 @@ struct AtomicNewTabAndSwitchTests {
         let hibernation = BrowserHibernation(cache: services.cache, memoryPressure: MemoryPressureEvents(source: ManualMemoryPressureSource()),
                                              lowPower: LowPowerMode(enabled: false))
         services.cache.hibernation = hibernation
-        hibernation.apply(BrowserHibernationSetting(mode: .off, freezeSeconds: 0.02, wakesOnHover: false))
+        hibernation.apply(BrowserHibernationSetting(mode: .off, freezeSeconds: 0.02, neighborRadius: 0, wakesOnHover: false))
         hibernation.start()
 
         let store = services.machines.local.store
@@ -544,6 +542,9 @@ struct AtomicNewTabAndSwitchTests {
         #expect(!tabA.picturesAtHide && !tabB.picturesAtHide, "CEFTab must skip main-thread JPEG leave screenshots")
         #expect(CEFHiddenPageTrim.level == "moderate")
 
+        rootView.addSubview(tabA.contentView)
+        tabA.setContentVisible(true)
+        tabB.setContentVisible(false)
         var detachCalls: [Bool] = []
         var layerBlocks: [@MainActor @Sendable () -> Void] = []
         let hosting = host.hostView.layerHosting
@@ -554,11 +555,7 @@ struct AtomicNewTabAndSwitchTests {
             setDetachedHosting: { _, detached in detachCalls.append(detached); return true }
         ))
         for block in layerBlocks { block() }
-        try #require(hosting.page != nil)
-
-        rootView.addSubview(tabA.contentView)
-        tabA.setContentVisible(true)
-        tabB.setContentVisible(false)
+        try #require(hosting.page != nil && !hosting.holdsFirstFrame())
         detachCalls.removeAll()
 
         spy.onActivate = { _ in
