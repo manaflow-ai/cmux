@@ -121,6 +121,10 @@ const ACCOUNT_DELETION_RESUME_MAX_ATTEMPTS = 16;
 const ACCOUNT_DELETION_RESUME_START_BUDGET_MS = 6 * 60 * 1000;
 // Tombstones parked at the retired hosted step.
 const HOSTED_CHECKPOINT_STATUSES = ["hosted_delete_pending", "legacy_delete_pending"] as const;
+// The account is gone; only its analytics (PostHog) person deletion is left.
+// The tombstone keeps the user id (PostHog's distinct id) until the cron's
+// retry succeeds, then clears it like any completed deletion.
+const ANALYTICS_DELETE_PENDING_STATUS = "analytics_delete_pending";
 // Statuses a live attempt holds and refreshes. Once the lease is stale, the
 // attempt timed out or crashed, and nothing else would ever pick it up.
 const LEASED_ATTEMPT_STATUSES = ["pending", "in_progress", "stack_delete_pending"] as const;
@@ -207,6 +211,12 @@ type AccountDeletionProgress = {
   resumeCheckpoint: AccountDeletionResumeCheckpoint;
   destroyedVms: number;
   restoreBillingEntitlementsOnFailure: boolean;
+  /**
+   * The analytics (PostHog) person deletion failed or could not run, and the
+   * account deletion went on without it: the tombstone keeps the user id in
+   * `analytics_delete_pending` and the resume cron retries it.
+   */
+  analyticsDeletionDeferred: boolean;
 };
 
 type AccountDeletionContext = {
@@ -291,7 +301,7 @@ async function resumeStalledAccountDeletions(): Promise<{
     .where(and(
       isNotNull(accountDeletionTombstones.userId),
       or(
-        inArray(accountDeletionTombstones.status, [...HOSTED_CHECKPOINT_STATUSES]),
+        inArray(accountDeletionTombstones.status, [...HOSTED_CHECKPOINT_STATUSES, ANALYTICS_DELETE_PENDING_STATUS]),
         and(
           inArray(accountDeletionTombstones.status, [...LEASED_ATTEMPT_STATUSES]),
           lt(accountDeletionTombstones.updatedAt, staleBefore),
@@ -305,7 +315,10 @@ async function resumeStalledAccountDeletions(): Promise<{
   for (const row of rows) {
     if (!row.userId || !isResumableTombstone(row)) continue;
     if (Date.now() - startedAt > ACCOUNT_DELETION_RESUME_START_BUDGET_MS) break;
-    if (await resumeAccountDeletion(row.userId, row.status)) completed += 1;
+    const done = row.status === ANALYTICS_DELETE_PENDING_STATUS
+      ? await retryDeferredAnalyticsDeletion(row.userId)
+      : await resumeAccountDeletion(row.userId, row.status);
+    if (done) completed += 1;
     else retryable += 1;
   }
   return { resumed: completed + retryable, completed, retryable };
@@ -316,6 +329,7 @@ function isResumableTombstone(row: {
   readonly updatedAt: Date | null;
 }): boolean {
   if ((HOSTED_CHECKPOINT_STATUSES as readonly string[]).includes(row.status)) return true;
+  if (row.status === ANALYTICS_DELETE_PENDING_STATUS) return true;
   return (LEASED_ATTEMPT_STATUSES as readonly string[]).includes(row.status) &&
     isStaleAccountDeletionTombstone(row.updatedAt);
 }
@@ -500,6 +514,7 @@ function initialAccountDeletionProgress(): AccountDeletionProgress {
     resumeCheckpoint: null,
     destroyedVms: 0,
     restoreBillingEntitlementsOnFailure: true,
+    analyticsDeletionDeferred: false,
   };
 }
 
@@ -520,7 +535,7 @@ async function deleteAccount(
   // access, VM, vault, or tenant cleanup can mutate the account. Pass the
   // validated snapshot to the later request so environment changes cannot
   // introduce a second validation failure after destructive work begins.
-  const postHogDeletionConfig = postHogPersonDeletionConfig();
+  const postHogDeletionConfig = postHogPersonDeletionConfigOrDeferral(context, progress);
   progress.stage = "account_scope";
   const accountScope = await accountDeletionScopeForUser(stackUser);
   progress.stage = "configuration";
@@ -530,18 +545,28 @@ async function deleteAccount(
   }
   progress.stage = "posthog";
   // The tombstone blocks new forwards before this fail-prone external call.
-  // Complete analytics deletion before billing, access, VM, vault, tenant,
-  // or Stack cleanup so a retryable PostHog failure leaves those resources
-  // intact and the signed-in user can safely retry.
-  await deletePostHogPersonForAccountDeletion(userId, {
-    config: postHogDeletionConfig,
-    beforeExternalRequest: () => {
-      progress.analyticsCleanupStarted = true;
-    },
-    afterExternalMutation: async () => {
-      await markAccountDeletionTombstoneAnalyticsDeleted(userId);
-    },
-  });
+  // Analytics deletion runs first so a working PostHog finishes it before the
+  // account goes, but a PostHog that is down, misconfigured or refusing never
+  // blocks the account deletion itself (App Store Guideline 5.1.1(v); staging
+  // answered every deletion `account_delete_retryable` on 2026-12-03 because
+  // its bulk_delete failed). The person deletion is then deferred: the
+  // tombstone keeps the user id in `analytics_delete_pending` and the resume
+  // cron retries it until it succeeds or reports exhaustion.
+  if (!progress.analyticsDeletionDeferred) {
+    try {
+      await deletePostHogPersonForAccountDeletion(userId, {
+        config: postHogDeletionConfig,
+        beforeExternalRequest: () => {
+          progress.analyticsCleanupStarted = true;
+        },
+        afterExternalMutation: async () => {
+          await markAccountDeletionTombstoneAnalyticsDeleted(userId);
+        },
+      });
+    } catch (error) {
+      deferAnalyticsDeletion(context, progress, error);
+    }
+  }
   progress.stage = "stack_metadata";
   await markAccountDeletingAndClearBillingEntitlements(stackUser);
   progress.stackMetadataMarked = true;
@@ -743,7 +768,11 @@ async function deleteStackUserAndFinishAccountCleanup(
     await finishPostStackAccountCleanup(userId, teamIds, {
       deletePostHogPerson: false,
     });
-    await markAccountDeletionTombstoneCompleted(userId);
+    if (progress.analyticsDeletionDeferred) {
+      await markAccountDeletionTombstoneAnalyticsPending(userId);
+    } else {
+      await markAccountDeletionTombstoneCompleted(userId);
+    }
   } catch (error) {
     logAccountDeleteError("account.delete.post_stack_cleanup_failed", error);
     reportAccountDeletionFailure(context, progress, error, {
@@ -752,7 +781,12 @@ async function deleteStackUserAndFinishAccountCleanup(
     });
     if (progress.accountDeletionTombstoneStarted) {
       try {
-        await markAccountDeletionTombstoneCleanupIncomplete(userId, error);
+        // A deferred analytics deletion keeps the user id for the cron's retry.
+        if (progress.analyticsDeletionDeferred) {
+          await markAccountDeletionTombstoneAnalyticsPending(userId, error);
+        } else {
+          await markAccountDeletionTombstoneCleanupIncomplete(userId, error);
+        }
       } catch (markIncompleteError) {
         logAccountDeleteError("account.delete.post_stack_cleanup_mark_incomplete", markIncompleteError);
       }
@@ -874,6 +908,106 @@ class AccountDeletionStageError extends Error {
  * only: messages can embed Stack team ids, and the user id never leaves the
  * tombstone. The sanitized message is in the tombstone's error_message.
  */
+/**
+ * The PostHog configuration for the analytics person deletion, or null. A
+ * configuration error (a production deployment without a personal API key or
+ * environment id) no longer stops the account deletion: it is reported and the
+ * analytics deletion deferred to the resume cron, which reports again at its
+ * attempt cap.
+ */
+function postHogPersonDeletionConfigOrDeferral(
+  context: AccountDeletionContext,
+  progress: AccountDeletionProgress,
+): PostHogPersonDeletionConfig | null {
+  try {
+    return postHogPersonDeletionConfig();
+  } catch (error) {
+    deferAnalyticsDeletion(context, progress, error);
+    return null;
+  }
+}
+
+/** Records that the account deletion goes on without its analytics deletion, and reports why. */
+function deferAnalyticsDeletion(
+  context: AccountDeletionContext,
+  progress: AccountDeletionProgress,
+  error: unknown,
+): void {
+  progress.analyticsDeletionDeferred = true;
+  logAccountDeleteError("account.delete.analytics_deferred", error);
+  reportAccountDeletionFailure(context, { ...progress, stage: "posthog" }, error, {
+    retryable: true,
+    tombstoneStatus: ANALYTICS_DELETE_PENDING_STATUS,
+  });
+}
+
+/**
+ * The cron's retry of a deferred analytics (PostHog) person deletion for an
+ * account that is already deleted. Returns true once it succeeded and the
+ * tombstone is completed. Below the attempt cap a failure leaves the row for
+ * the next run; at the cap the row becomes `failed` and Sentry gets a report.
+ */
+async function retryDeferredAnalyticsDeletion(userId: string): Promise<boolean> {
+  try {
+    const config = postHogPersonDeletionConfig();
+    await deletePostHogPersonForAccountDeletion(userId, { config });
+    await markAccountDeletionTombstoneAnalyticsDeleted(userId);
+    await markAccountDeletionTombstoneCompleted(userId);
+    return true;
+  } catch (error) {
+    logAccountDeleteError("account.delete.analytics_retry_failed", error);
+    try {
+      await recordDeferredAnalyticsDeletionFailure(userId, error);
+    } catch (recordError) {
+      logAccountDeleteError("account.delete.analytics_retry_record_failed", recordError);
+    }
+    return false;
+  }
+}
+
+async function recordDeferredAnalyticsDeletionFailure(userId: string, error: unknown): Promise<void> {
+  const userIdHash = accountDeletionUserHash(userId);
+  const [row] = await cloudDb()
+    .select({ attemptCount: accountDeletionTombstones.attemptCount })
+    .from(accountDeletionTombstones)
+    .where(eq(accountDeletionTombstones.userIdHash, userIdHash))
+    .limit(1);
+  const attemptCount = (row?.attemptCount ?? 0) + 1;
+  const exhausted = attemptCount >= ACCOUNT_DELETION_RESUME_MAX_ATTEMPTS;
+  await cloudDb()
+    .update(accountDeletionTombstones)
+    .set({
+      attemptCount,
+      updatedAt: new Date(),
+      errorMessage: exhausted
+        ? "analytics deletion attempts exhausted"
+        : sanitizedErrorSummary(error),
+      ...(exhausted ? { status: "failed" as const } : {}),
+    })
+    .where(and(
+      eq(accountDeletionTombstones.userIdHash, userIdHash),
+      eq(accountDeletionTombstones.status, ANALYTICS_DELETE_PENDING_STATUS),
+    ));
+  if (exhausted) {
+    reportError(
+      new AccountDeletionStageError("posthog"),
+      {
+        operation: "account_deletion",
+        stage: "posthog",
+        trigger: "resume",
+        retryable: false,
+        tombstone_status: "failed",
+        attempt_count: attemptCount,
+        error_name: error instanceof Error ? error.name : typeof error,
+      },
+      {
+        fingerprint: ["account-deletion-analytics-exhausted"],
+        tags: { deletion_stage: "posthog" },
+      },
+    );
+  }
+}
+
 function reportAccountDeletionFailure(
   context: AccountDeletionContext,
   progress: AccountDeletionProgress,
@@ -1102,6 +1236,25 @@ async function markAccountDeletionTombstoneCompleted(userId: string): Promise<vo
       legacySubrouterRetiredTenantIds: [],
       hostedSubrouterDeletedTeamIds: [],
       errorMessage: null,
+    })
+    .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
+}
+
+/**
+ * The account and its cmux data are deleted; only the deferred analytics
+ * deletion is left. Keeps the user id (PostHog's distinct id) for the cron.
+ */
+async function markAccountDeletionTombstoneAnalyticsPending(userId: string, error?: unknown): Promise<void> {
+  const now = new Date();
+  await cloudDb()
+    .update(accountDeletionTombstones)
+    .set({
+      status: ANALYTICS_DELETE_PENDING_STATUS,
+      updatedAt: now,
+      completedAt: now,
+      legacySubrouterRetiredTenantIds: [],
+      hostedSubrouterDeletedTeamIds: [],
+      errorMessage: error === undefined ? null : sanitizedErrorSummary(error),
     })
     .where(eq(accountDeletionTombstones.userIdHash, accountDeletionUserHash(userId)));
 }
