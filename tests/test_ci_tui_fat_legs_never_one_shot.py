@@ -82,8 +82,12 @@ class FatLegsNeverOneShot(unittest.TestCase):
             ("manaflow-ai/cmux", "someone/cmux"),
         ):
             with self.subTest(event=event, ref=ref, repo=repo):
-                label = route(selector, {"github.repository": repo, "github.event_name": event,
-                                         "github.ref": f"refs/heads/{ref}"})
+                ctx = {"github.repository": repo, "github.event_name": event, "github.ref": f"refs/heads/{ref}"}
+                label = route(selector, {**ctx, "vars.CMUX_TUI_NIGHTLY_COMPILER_RUNNER": NIGHTLY_COMPILER})
+                unset = route(selector, {**ctx, "vars.CMUX_TUI_NIGHTLY_COMPILER_RUNNER": ""})
+                # Unset, no leg names a label nothing may serve: the build package's owned default takes it.
+                self.assertFalse(unset)
+                self.assertEqual(fat_runner(label=unset, variable=""), BUILD_JIT)
                 if repo == "manaflow-ai/cmux" and event != "pull_request" and ref in ("feat-cmux-next", "nightly-next"):
                     self.assertEqual(label, NIGHTLY_COMPILER)
                     self.assertEqual(fat_runner(label=label, variable=BUILD_JIT), NIGHTLY_COMPILER)

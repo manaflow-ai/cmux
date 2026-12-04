@@ -172,7 +172,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
 
     def test_nightly_compiler_label_is_not_a_control_or_publish_route(self) -> None:
         jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-        self.assertIn(NIGHTLY_COMPILER, jobs["tree-preflight"]["outputs"]["nightly_build_runner"])
+        self.assertIn("vars.CMUX_TUI_NIGHTLY_COMPILER_RUNNER", jobs["tree-preflight"]["outputs"]["nightly_build_runner"])
         for name in NIGHTLY_PINNED_JOBS:
             with self.subTest(job=name):
                 runner = jobs[name]["runs-on"]
