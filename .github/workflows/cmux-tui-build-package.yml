@@ -1583,6 +1583,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          # A newer run already saved this leg's delta: its upload would be minutes on the publish path
+          # for an archive no prefix restore reads (scripts/ci/r2-cache.sh).
+          CI_CACHE_R2_SKIP_SUPERSEDED: "1"
         with:
           backend: r2
           path: ${{ runner.temp }}/cargo-delta-out
