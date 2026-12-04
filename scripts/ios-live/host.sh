@@ -606,6 +606,8 @@ build_ffi() {
   command -v rustup >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
   local stamp xcf="$src/cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
   stamp="$(ffi_stamp | tr '\n' '-')"
+  # An FFI build runs in the cache's warm cargo targets (ffi_cache_env), so the checkout's own (about 9 GiB) is left over.
+  rm -rf "$src/cmux-next-ios/rust/target"
   if [[ -f "$xcf/Info.plist" && "$(cat "$root/ffi.stamp" 2>/dev/null)" == "$stamp" ]]; then ffi_how=unchanged; return 0; fi
   if [[ -f "$base_root/ffi/synced" ]]; then  # copied in by `ios-live ffi-sync` (a host with no Rust iOS targets)
     mkdir -p "$src/cmux-next-ios/CmuxMobileKit"
@@ -619,8 +621,6 @@ build_ffi() {
     local pin; pin="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$src/cmux-tui/rust-toolchain.toml" | head -n 1)"
     [[ -z "$pin" ]] || export RUSTUP_TOOLCHAIN="$pin"
   fi
-  # A miss builds in the cache's warm cargo targets: the checkout's own (about 9 GiB) is only left over.
-  rm -rf "$src/cmux-next-ios/rust/target"
   local key=""
   key="$(cd "$src" && python3 -I scripts/ci/ios_ffi_cache.py key "$src" "$root/logs/ffi-inputs.json" 2>/dev/null)" || key=""
   if [[ "$key" =~ ^[0-9a-f]{64}$ ]] && (cd "$src" && python3 -I scripts/ci/ios_ffi_cache.py restore "$src" "$key" "$root/logs/ffi-inputs.json") >"$root/logs/ffi-cache.log" 2>&1 \
