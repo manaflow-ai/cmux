@@ -98,6 +98,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     private var reportedChrome: (header: CGFloat, footer: CGFloat, leading: CGFloat, framed: Bool) = (-1, -1, -1, true)
     /// The outgoing view kept while the shown one has not painted (`PaneContentView+PaintHold`).
     let paintHold = PanePaintHold(owner: "pane.paint-hold"), stripHold = PaneStripHold(owner: "pane.strip-hold")
+    var paintHoldTab: TabID? // the strip's id of the tab whose view the paint hold keeps unseen (`beginPaintHold`); a show of that view under a new id (a renamed tab) moves it
     /// The strip the hold's outgoing view showed under, kept until the swap.
     var holdKeepsStrip = false
     /// An agent page's last image under the content at launch (`PaneContentView+LaunchImage`).
@@ -339,7 +340,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     @discardableResult
     func show(_ view: NSView?, tab: String? = nil) -> NSView? { // `tab`: the strip's id of `view`'s tab (a paint hold syncs the strip only for it)
         let previous = content
-        guard previous !== view || (view != nil && !hostsContent && !(view?.staysParked(awayFrom: self) ?? false)) else { paintHold.endIfPaintDeferred(); return previous } // shown again: a hold its paint deferred ends with the strip's sync
+        guard previous !== view || (view != nil && !hostsContent && !(view?.staysParked(awayFrom: self) ?? false)) else { if let tab, view.map(paintHold.waits(for:)) == true { paintHoldTab = TabID(tab) }; paintHold.endIfPaintDeferred(); return previous } // shown again (also under a new id): a hold its paint deferred ends with the strip's sync
         Self.tabSwitchMark("show")
         defer { Self.tabSwitchMark("shown") }
         // Another pane may have reparented `previous` already (a moved tab):

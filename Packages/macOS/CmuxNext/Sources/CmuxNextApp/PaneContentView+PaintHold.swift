@@ -53,7 +53,7 @@ extension PaneContentView {
             // The host is not flipped: a fixed height on the strip's far side.
             outgoing.autoresizingMask = barPosition == .top ? [.width, .maxYMargin] : [.width, .minYMargin]
         }
-        let tab = tab.map(TabID.init), owns = { [weak self] in tab == nil || self?.stripView.model.selectedID == tab }; paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, release: { [weak self] outgoing in
+        paintHoldTab = tab.map(TabID.init); let owns = { [weak self] in self.map { $0.paintHoldTab == nil || $0.stripView.model.selectedID == $0.paintHoldTab } ?? true }; paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, release: { [weak self] outgoing in
             guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
             retire(outgoing)
             (outgoing as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
