@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 import CmuxNextCompat
 import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// The agent pane's side of the machine-state feed (Leo, 2026-10-28: "you just get a little green
 /// dot ... as if you were working on your own computer, but now it's remote"). A chat on another
