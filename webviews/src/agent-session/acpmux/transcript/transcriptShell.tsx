@@ -77,7 +77,8 @@ export type TranscriptShellDeps = {
   promptCount: MinimapProps["promptCount"];
   loadThrough: MinimapProps["loadThrough"];
   loadPromptIndex: MinimapProps["loadPromptIndex"];
-  loadTurnPreview: MinimapProps["loadTurnPreview"];
+  /// Optional like the prop it forwards: a list that cannot read a reply (the anchored list) omits it.
+  loadTurnPreview?: MinimapProps["loadTurnPreview"];
   sessionId: string | undefined;
   room: number;
   railBox: { height: number; foot: number; live: number };
