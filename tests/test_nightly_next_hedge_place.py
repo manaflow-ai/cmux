@@ -92,7 +92,7 @@ class Wiring(unittest.TestCase):
     def test_hedge_runs_on_the_placed_pin_after_the_placement(self):
         text = WORKFLOW.read_text()
         hedge = text[text.index("\n  nightly-next-hedge:\n"):text.index("\n  nightly-next-hedge-verdict:\n")]
-        self.assertIn("place-nightly-next-hedge", hedge.split("runs-on:")[0])
+        self.assertIn("place-nightly-next-hedge", hedge.split("needs:", 1)[1].split("\n", 1)[0])
         self.assertIn("needs.place-nightly-next-hedge.outputs.pin", hedge)
         self.assertNotIn("outputs.hedge_pin)", hedge)
         place_job = text[text.index("\n  place-nightly-next-hedge:\n"):]
