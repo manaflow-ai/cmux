@@ -77,6 +77,10 @@ pub struct CmuxFocusPane {
     pub tab_count: u32,
 }
 
+/// One column of screen `screen`, or with `reserved` 1 not a column of the
+/// layout: the ids of the screen's panes that exist and are not shown (a
+/// zoom hides them; `Topology::hidden`). Those panes are listed only there:
+/// not in `panes`, in no other column. Any other `reserved` is refused.
 #[repr(C)]
 pub struct CmuxFocusColumn {
     pub id: CmuxFocusStr,

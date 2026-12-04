@@ -262,7 +262,7 @@ fn is_settled_on(state: &FocusState, topology: &Topology) -> bool {
     settled_pane
         && !(matches!(state.target, Target::AddressBar {} | Target::FindBar {})
             && topology.selected_kind(state.pane.as_deref()) != Some(Kind::Browser))
-        && state.recent_panes().iter().all(|p| topology.contains_pane(p))
+        && state.recent_panes().iter().all(|p| topology.contains_pane(p) || topology.hides_pane(p))
         && state.browser_focus_mode.iter().all(|t| topology.contains_tab(t))
 }
 
@@ -302,12 +302,13 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
         // Focus follows the selection; the old tab's chrome is gone.
         state.target = Target::Content {};
     }
-    // Closed (or moved away) panes leave the shown workspace's history.
+    // Closed (or moved away) panes leave the shown workspace's history; a
+    // pane a zoom hides still exists and stays in it.
     if let Some(workspace) = state.topology.workspace.as_ref()
         && let Some(recent) = state.history.get_mut(workspace)
     {
         let topology = &state.topology;
-        recent.retain(|p| topology.contains_pane(p));
+        recent.retain(|p| topology.contains_pane(p) || topology.hides_pane(p));
         if recent.is_empty() {
             state.history.remove(workspace);
         }

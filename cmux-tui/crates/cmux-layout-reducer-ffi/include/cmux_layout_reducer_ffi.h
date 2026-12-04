@@ -382,7 +382,8 @@ typedef struct CmuxFocusColumn {
     uint32_t screen;     /* < screen_count; columns of a screen in visual order */
     uint32_t pane_start; /* index into column_panes */
     uint32_t pane_count;
-    uint32_t reserved;
+    uint32_t reserved;   /* 0: a column. 1: not a column, the ids of the screen's panes that exist and are not shown
+                            (a zoom hides them); they are in no other column and not in panes. Others are refused. */
 } CmuxFocusColumn;
 
 typedef struct CmuxFocusTopology {

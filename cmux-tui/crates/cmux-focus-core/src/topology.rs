@@ -84,6 +84,14 @@ pub struct Topology {
     /// one column holding `panes` in order.
     #[serde(default)]
     pub screens: Vec<Vec<Column>>,
+    /// The workspace's panes that exist and are not shown: Toggle Pane Zoom
+    /// shows one pane of a screen alone and hides the others, it closes none.
+    /// A hidden pane is in no column and not in `panes`, and it is never a
+    /// focus target. Its only reader is the focus history, which keeps it
+    /// (plans/cmux-next/close-focus.md, "Zoom"). The C topology sends them as
+    /// a column flagged `reserved = 1`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     /// Pane id -> index in `panes`; tab id -> (pane index, tab index).
     /// Derived from `panes` by `index`; not part of the value. Build a
     /// topology with `new` (or decode it); after any direct edit of `panes`
@@ -103,11 +111,13 @@ struct TopologyWire {
     panes: Vec<Pane>,
     #[serde(default)]
     screens: Vec<Vec<Column>>,
+    #[serde(default)]
+    hidden: Vec<String>,
 }
 
 impl From<TopologyWire> for Topology {
     fn from(wire: TopologyWire) -> Topology {
-        Topology::new(wire.workspace, wire.panes, wire.screens)
+        Topology::new(wire.workspace, wire.panes, wire.screens).hiding(wire.hidden)
     }
 }
 
@@ -116,6 +126,7 @@ impl PartialEq for Topology {
         self.workspace == other.workspace
             && self.panes == other.panes
             && self.screens == other.screens
+            && self.hidden == other.hidden
     }
 }
 
@@ -127,11 +138,18 @@ impl Topology {
             workspace,
             panes,
             screens,
+            hidden: Vec::new(),
             panes_by_id: HashMap::new(),
             tabs_by_id: HashMap::new(),
         };
         topology.index();
         topology
+    }
+
+    /// This topology with `hidden` as the panes that exist and are not shown.
+    pub fn hiding(mut self, hidden: Vec<String>) -> Topology {
+        self.hidden = hidden;
+        self
     }
 
     /// Rebuilds the id indexes from `panes` (after a decode). The first pane
@@ -185,6 +203,11 @@ impl Topology {
 
     pub fn contains_pane(&self, id: &str) -> bool {
         self.panes_by_id.contains_key(id)
+    }
+
+    /// A pane of the workspace that exists and is not shown (`hidden`).
+    pub fn hides_pane(&self, id: &str) -> bool {
+        self.hidden.iter().any(|p| p == id)
     }
 
     pub fn contains_tab(&self, id: &str) -> bool {

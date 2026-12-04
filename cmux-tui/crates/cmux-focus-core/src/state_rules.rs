@@ -163,7 +163,8 @@ pub fn removing(topology: &Topology, pane: &str) -> Topology {
                 .collect()
         })
         .collect();
-    Topology::new(topology.workspace.clone(), panes, screens)
+    let hidden = topology.hidden.iter().filter(|id| *id != pane).cloned().collect();
+    Topology::new(topology.workspace.clone(), panes, screens).hiding(hidden)
 }
 
 /// Without `pane`, each of its tabs that `carried` (by tab id) gives a pane
@@ -185,7 +186,8 @@ pub fn removing_carrying(
         }
         target.tabs.push(moved.tab.clone());
     }
-    let carrying = Topology::new(topology.workspace.clone(), panes, topology.screens.clone());
+    let carrying = Topology::new(topology.workspace.clone(), panes, topology.screens.clone())
+        .hiding(topology.hidden.clone());
     removing(&carrying, pane)
 }
 
