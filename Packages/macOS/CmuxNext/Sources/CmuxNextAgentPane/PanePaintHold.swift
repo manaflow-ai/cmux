@@ -89,8 +89,10 @@ public final class PanePaintHold {
     /// selects now: the incoming view's paint ends the hold only while the two agree (``ownsSelection``).
     private var tab: String?
     private var selected: (() -> String?)?
-    /// The incoming view painted while another tab was selected; the next show of a selection ends the hold.
+    /// The incoming view painted (or the limit passed, ``limitDeferred``) while another tab was selected; the next show of
+    /// a selection ends the hold.
     private var paintedWhileDeferred = false
+    private var limitDeferred = false
 
     /// The incoming view that drew out of sight is back in place.
     private func showUnseen() {
@@ -152,7 +154,7 @@ public final class PanePaintHold {
         self.ended = ended
         self.tab = tab
         self.selected = selected
-        paintedWhileDeferred = false
+        (paintedWhileDeferred, limitDeferred) = (false, false)
         if incoming.superview === host {
             host.addSubview(incoming, positioned: .above, relativeTo: outgoing)
         }
@@ -181,8 +183,23 @@ public final class PanePaintHold {
     /// (``standsIn(_:)``) and it shows now, in one frame. When one has no picture, it shows when it paints or after `rest`.
     private func firstLimitPassed(_ token: UInt64, rest: Duration) {
         guard holding, self.token == token, let incoming else { return }
+        guard ownsSelection else { return limitPassed(token) }
         guard Self.standsIn(incoming) || rest <= .zero else {
-            return deadline.schedule(after: rest) { @MainActor [weak self] in self?.end(token) }
+            return deadline.schedule(after: rest) { @MainActor [weak self] in self?.limitPassed(token) }
+        }
+        end(token)
+    }
+
+    /// The limit of hold `token` passed. While the container selects another tab (a newer Cmd-T whose show waits for its
+    /// frame), the hold keeps what shows: ending it showed this page under the strip's cell of the tab before it, for a
+    /// frame or more. The newer selection's show hands the hold off or ends it (``showsAgain(_:as:)``); one more limit
+    /// ends it all the same, so no hold outlasts two limits.
+    private func limitPassed(_ token: UInt64) {
+        guard holding, self.token == token else { return }
+        guard ownsSelection || limitDeferred else {
+            limitDeferred = true
+            paintedWhileDeferred = true
+            return deadline.schedule(after: Self.limit) { @MainActor [weak self] in self?.limitPassed(token) }
         }
         end(token)
     }
@@ -260,7 +277,7 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
-        paintedWhileDeferred = false
+        (paintedWhileDeferred, limitDeferred) = (false, false)
         showUnseen()
         if let incoming {
             remove(incoming)
@@ -288,7 +305,7 @@ public final class PanePaintHold {
         guard holding, token == nil || self.token == token else { return }
         holding = false
         deadline.cancel()
-        paintedWhileDeferred = false
+        (paintedWhileDeferred, limitDeferred) = (false, false)
         let release = release
         let ended = ended
         self.release = nil
