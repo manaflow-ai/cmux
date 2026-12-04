@@ -60,9 +60,21 @@ matrix_dir="$(cd "$ci/../fuzz/macos-matrix" 2>/dev/null && pwd)"
 images="$matrix_dir/images.json"
 vm_sh="${NIGHTLY_MATRIX_VM_SH:-$matrix_dir/vm.sh}"
 dir="${RUNNER_TEMP:?}/macos-matrix"
-root="${NIGHTLY_MATRIX_ROOT:-/Users/Shared/cmux-macos-matrix}"
+# The VM image cache's own APFS volume with a size quota (hq mini-ops/ops/vm-image-volume.sh; Leo, 2026-12-04: "ok then"
+# to giving the VM image cache on fleet Macs its own volume with a quota, so a cache that grows cannot take the disk free
+# CI jobs need). A Mac that has it keeps the cache there; the 100 GB floor guards the data volume, which a pull no longer
+# writes to, so on the volume a fetch needs only the image's size free on the volume (df of a quota volume is the quota's
+# remainder, capped by the container's free space) and the host's reclaimer, which frees the data volume, is not asked.
+image_volume="${NIGHTLY_MATRIX_IMAGE_VOLUME:-/Volumes/cmux-vm-images}"
+if [ -z "${NIGHTLY_MATRIX_ROOT:-}" ] && [ -d "$image_volume/cmux-macos-matrix" ] && [ -w "$image_volume/cmux-macos-matrix" ]; then
+  root="$image_volume/cmux-macos-matrix"
+else
+  root="${NIGHTLY_MATRIX_ROOT:-/Users/Shared/cmux-macos-matrix}"
+fi
 cache="$root/cache"
 floor="${NIGHTLY_MATRIX_FLOOR_GB:-100}"
+on_volume=0
+case "$root" in "$image_volume"/*) on_volume=1; floor=0 ;; esac
 streams="${NIGHTLY_MATRIX_PULL_STREAMS:-4}"
 pull_s="${NIGHTLY_MATRIX_PULL_SECONDS:-1800}"
 waiter="${NIGHTLY_MATRIX_WAITER_JOB:-}"
@@ -111,7 +123,7 @@ free_gb() {
   kb="$(df -k "$root" 2>/dev/null | awk 'NR == 2 { print $4 }')"
   [ -n "$kb" ] || return 0
   gb=$(( kb * 1024 / 1000000000 ))
-  if [ "${NIGHTLY_MATRIX_FREE_DF:-0}" != 1 ] && [ -x /usr/bin/osascript ]; then
+  if [ "${NIGHTLY_MATRIX_FREE_DF:-0}" != 1 ] && [ "$on_volume" = 0 ] && [ -x /usr/bin/osascript ]; then
     local important
     important="$(bounded 20 /usr/bin/osascript -l JavaScript -e 'function run(a) { ObjC.import("Foundation");
       var r = $.NSURL.fileURLWithPath(a[0]).resourceValuesForKeysError(["NSURLVolumeAvailableCapacityForImportantUsageKey"], null);
@@ -349,9 +361,13 @@ fetch_locked() {
   need="$(gate need-gb --images "$images" --major "$major")" || { echo "images.json has no size for macOS $major"; return 1; }
   free="$(free_gb)"
   if [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_space_from_cache "$major" "$need"; free="$(free_gb)"; fi
-  if [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_room $(( need + floor )); free="$(free_gb)"; fi
+  if [ "$on_volume" = 0 ] && [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_room $(( need + floor )); free="$(free_gb)"; fi
   if [ -z "$free" ] || [ $(( free - need )) -lt "$floor" ]; then
-    echo "macOS $major's image needs about $need GB and $root has ${free:-an unknown number of} GB free: fetching it would take the host under its $floor GB floor"
+    if [ "$on_volume" = 1 ]; then
+      echo "macOS $major's image needs about $need GB and the VM image volume $image_volume has ${free:-an unknown number of} GB left of its quota: fetching it would overfill the cache volume"
+    else
+      echo "macOS $major's image needs about $need GB and $root has ${free:-an unknown number of} GB free: fetching it would take the host under its $floor GB floor"
+    fi
     [ -n "$free" ] && return 2
     return 1
   fi
