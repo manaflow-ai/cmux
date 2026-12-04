@@ -38,7 +38,7 @@ struct MenuStyleTests {
         DesignSettings.shared.menuStyle = .current
         let cards = (0..<3).map { _ in Glass.makeMenuPanel(content: NSView(), cornerRadius: 9) }
         let pinned = MenuStyle.rendering(.highContrast) { Glass.makeMenuPanel(content: NSView(), cornerRadius: 9) }
-        #expect(MenuStyleSurfaces.shared.liveCount >= cards.count)
+        #expect(DesignSettings.shared.menuSurfaces.liveCount >= cards.count)
         let original = cards.map(\.materialOverride)
 
         DesignSettings.shared.menuStyle = .solid

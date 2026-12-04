@@ -487,11 +487,13 @@ public final class DesignSettings {
             } else {
                 menuStyleFallback = newValue
             }
-            MenuStyleSurfaces.shared.restyleAll()
+            menuSurfaces.restyleAll()
         }
     }
     /// The style set while the Debug store is inert.
     private var menuStyleFallback: MenuStyle?
+    /// The live menu cards the style restyles, and the Debug gallery (``MenuStyleSurfaces``).
+    @ObservationIgnored public let menuSurfaces = MenuStyleSurfaces()
     /// `appearance.cornerFlush`: how the selected tab meets the content card (``CornerFlush``); nil while the key is
     /// unset, so the default (`flush`, no goo) draws only over the stock chrome (``CornerFlush/current``). A Debug
     /// Settings pick of `chrome.cornerFlush` still overrides it. A change repaints, as the tone does.

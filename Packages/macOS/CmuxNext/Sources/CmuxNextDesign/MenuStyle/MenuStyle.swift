@@ -64,22 +64,30 @@ public nonisolated enum MenuStyle: String, Sendable, CaseIterable, Hashable, Tun
     }
 
     /// The style in use now (``DesignSettings/menuStyle``), or the one a gallery card is being made in.
-    @MainActor public static var active: MenuStyle { renderOverride ?? DesignSettings.shared.menuStyle }
-
-    /// The style the menus made inside ``rendering(_:_:)`` take, whatever the active one is (the gallery).
-    @MainActor private static var renderOverride: MenuStyle?
+    @MainActor public static var active: MenuStyle {
+        DesignSettings.shared.menuSurfaces.renderOverride ?? DesignSettings.shared.menuStyle
+    }
 
     /// Makes menus in `style` for the length of `body`: their rows, type and card keep it after a
     /// later switch (``MenuStyleSurfaces`` pins the card).
     @MainActor public static func rendering<T>(_ style: MenuStyle, _ body: () throws -> T) rethrows -> T {
-        let previous = renderOverride
-        renderOverride = style
-        defer { renderOverride = previous }
+        let surfaces = DesignSettings.shared.menuSurfaces
+        let previous = surfaces.renderOverride
+        surfaces.renderOverride = style
+        defer { surfaces.renderOverride = previous }
         return try body()
     }
 
-    /// The style a card made now is pinned to, nil when it follows the switch.
-    @MainActor static var pinnedForNewCard: MenuStyle? { renderOverride }
+    /// Debug Settings > Glass, "Menu style gallery": opens the gallery on a sample menu (`debug.tunables`
+    /// drives it in captures). Off closes it.
+    public static let galleryTunable = Tunable<MenuStyleGallerySample>.choice(
+        "menus.gallery", .glass, "Menu style gallery",
+        help: "Shows one sample menu in every menu style side by side.", default: .off, code: "MenuStyle.galleryTunable")
+
+    /// Debug Settings > Glass, "Menu style gallery appearance": the gallery window's light or dark.
+    public static let galleryAppearanceTunable = Tunable<MenuStyleGalleryAppearance>.choice(
+        "menus.galleryAppearance", .glass, "Menu style gallery appearance",
+        help: "The gallery window's appearance.", default: .system, code: "MenuStyle.galleryAppearanceTunable")
 
     /// Debug Settings > Glass, "Menu style". The App follows the store into ``DesignSettings/menuStyle``.
     public static let tunable = Tunable<MenuStyle>.choice(
@@ -91,4 +99,33 @@ public nonisolated enum MenuStyle: String, Sendable, CaseIterable, Hashable, Tun
 extension DesignSettings {
     /// The menu look in effect: the theme file's (``menuLook``) under the style's overrides (``MenuStyleSpec/look(over:)``).
     public var effectiveMenuLook: MenuLook { menuStyle.spec.look(over: menuLook) }
+}
+
+/// The gallery's sample menus (``MenuStyleGallery``), or off.
+public nonisolated enum MenuStyleGallerySample: String, Sendable, CaseIterable, Hashable, TunableChoice {
+    case off, groupMenu, browserMenu, accountMenu, pageInfo, extensions, chief
+
+    public var tunableTitle: String { title }
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .groupMenu: "Sidebar group"
+        case .browserMenu: "Browser More"
+        case .accountMenu: "Account"
+        case .pageInfo: "Site info"
+        case .extensions: "Extensions"
+        case .chief: "Chief"
+        }
+    }
+
+    /// Every sample (not off).
+    public static var samples: [MenuStyleGallerySample] { allCases.filter { $0 != .off } }
+}
+
+/// The gallery window's appearance.
+public nonisolated enum MenuStyleGalleryAppearance: String, Sendable, CaseIterable, Hashable, TunableChoice {
+    case system, dark, light
+
+    public var tunableTitle: String { rawValue.capitalized }
 }

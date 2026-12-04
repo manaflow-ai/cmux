@@ -18,9 +18,6 @@ extension AppControl {
             .mainActor("debug.menu_item") { call in
                 .value(DebugMainMenu.perform(call.params))
             },
-            .mainActor("debug.menu_style") { call in
-                .value(DebugMenuStyle.handle(call.params))
-            },
             // The host pressure popover for captures (its level is the `hostPressure.force` tunable).
             .mainActor("debug.host_pressure") { call in
                 .value(HostPressureIndicatorView.debug(call.params))

@@ -7,8 +7,6 @@ import CmuxNextDesignTokens
 /// made between opens (page info, extensions, the Chief card) as well as the next menu that opens.
 @MainActor
 public final class MenuStyleSurfaces {
-    public static let shared = MenuStyleSurfaces()
-
     private final class Entry {
         weak var surface: OverlaySurfaceView?
         let baseRadius: CGFloat
@@ -19,24 +17,44 @@ public final class MenuStyleSurfaces {
     }
 
     private var entries: [Entry] = []
-    /// Follows the Debug choice (`menus.style`): each change restyles every live card.
+    /// The style the menus made inside ``MenuStyle/rendering(_:_:)`` take (the gallery's cards).
+    var renderOverride: MenuStyle?
+    /// The Debug gallery, made on its first show.
+    private var gallery: MenuStyleGallery?
+    /// Follows the Debug choices (`menus.style`, `menus.gallery`, `menus.galleryAppearance`): a style change
+    /// restyles every live card; a gallery choice shows or closes the gallery.
     private var watch: Task<Void, Never>?
 
     public init() {
         watch = Task { [weak self] in
-            var last = MenuStyle.tunable.value
-            for await style in ObservationStream({ MenuStyle.tunable.value }) where style != last {
-                last = style
-                self?.restyleAll()
+            var last = (MenuStyle.tunable.value, MenuStyle.galleryTunable.value, MenuStyle.galleryAppearanceTunable.value)
+            let values = ObservationStream {
+                (MenuStyle.tunable.value, MenuStyle.galleryTunable.value, MenuStyle.galleryAppearanceTunable.value)
+            }
+            for await now in values where now != last {
+                if now.0 != last.0 { self?.restyleAll() }
+                if now.1 != last.1 || now.2 != last.2 { self?.showGallery(now.1, appearance: now.2) }
+                last = now
             }
         }
+    }
+
+    /// The gallery on `sample` in `appearance`; ``MenuStyleGallerySample/off`` closes it.
+    public func showGallery(_ sample: MenuStyleGallerySample, appearance: MenuStyleGalleryAppearance = .system) {
+        guard sample != .off else {
+            gallery?.close()
+            return
+        }
+        let gallery = self.gallery ?? MenuStyleGallery()
+        self.gallery = gallery
+        gallery.show(sample: sample, appearance: appearance)
     }
 
     /// Styles `surface` in the active style now and again on every later change. A card made inside
     /// ``MenuStyle/rendering(_:_:)`` (the gallery) keeps that style and never follows a change.
     func register(_ surface: OverlaySurfaceView, baseRadius: CGFloat) {
         let spec = MenuStyle.active.spec
-        if MenuStyle.pinnedForNewCard == nil {
+        if renderOverride == nil {
             entries.removeAll { $0.surface == nil }
             entries.append(Entry(surface, baseRadius: baseRadius))
         }

@@ -162,7 +162,7 @@ extension Glass {
         veil.autoresizingMask = [.width, .height]
         surface.contentView.addSubview(veil, positioned: .below, relativeTo: nil)
         // The debug menu style (``MenuStyle``): its material, corner, fill and edge, now and on each change.
-        MenuStyleSurfaces.shared.register(surface, baseRadius: base)
+        DesignSettings.shared.menuSurfaces.register(surface, baseRadius: base)
         return surface
     }
 }

@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextWakeups
 
 /// A menu cmux draws on its own glass (``GlassMenuMaterial``) from a plain `NSMenu`: the same rows,
 /// actions, validation, shortcuts, checks, subtitles and submenus, drawn as the web's menus are, so a
@@ -39,6 +40,10 @@ public final class GlassMenu {
     private var closed = false
     /// A picked row is blinking before the chain closes (root only).
     private var blinking = false
+    /// The row blinking: its item, the menu it is in and its index (root only).
+    private var blinkPick: (item: NSMenuItem, menu: GlassMenu, index: Int)?
+    /// The blink's two steps (root only).
+    private lazy var blinkTimer = DemandTimer(owner: "glassMenu.blink")
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
     private var holdsSelf: GlassMenu?
 
@@ -270,32 +275,33 @@ public final class GlassMenu {
             return root.finish(runs: item)
         }
         root.blinking = true
-        var menu: GlassMenu? = root
-        while let current = menu {
-            current.panel.ignoresMouseEvents = true
-            menu = current.child
-        }
+        root.blinkPick = (item, self, index)
+        root.setChainIgnoresMouse(true)
         list.highlight(nil)
-        Self.after(MenuDismissMotion.blinkOff) { [self] in
-            list.highlight(index)
-            Self.after(MenuDismissMotion.blinkOn) { [self] in
-                let root = self.root
-                var menu: GlassMenu? = root
-                while let current = menu {
-                    current.panel.ignoresMouseEvents = false
-                    menu = current.child
-                }
-                root.blinking = false
-                root.finish(runs: item)
-            }
+        root.blinkTimer.schedule(after: .milliseconds(Int(MenuDismissMotion.blinkOff * 1000))) { @MainActor [weak root] in
+            root?.blinkOn()
         }
     }
 
-    /// Runs `body` once, `delay` from now, on the main run loop in every mode (it fires while a press is
-    /// tracked too): the blink's bounded steps.
-    private static func after(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
-        let timer = Timer(timeInterval: delay, repeats: false) { _ in MainActor.assumeIsolated { body() } } // main-proof: a timer on the main run loop fires on the main thread
-        RunLoop.main.add(timer, forMode: .common)
+    /// The blink's second step: the row lit again, then the close.
+    private func blinkOn() {
+        guard let pick = blinkPick, !closed else { return }
+        pick.menu.list.highlight(pick.index)
+        blinkTimer.schedule(after: .milliseconds(Int(MenuDismissMotion.blinkOn * 1000))) { @MainActor [weak self] in
+            guard let self, let pick = self.blinkPick else { return }
+            self.blinkPick = nil
+            self.setChainIgnoresMouse(false)
+            self.blinking = false
+            self.finish(runs: pick.item)
+        }
+    }
+
+    private func setChainIgnoresMouse(_ ignores: Bool) {
+        var menu: GlassMenu? = self
+        while let current = menu {
+            current.panel.ignoresMouseEvents = ignores
+            menu = current.child
+        }
     }
 
     /// Runs the root menu's item whose key equivalent `event` presses; false when none does.

@@ -1,34 +1,20 @@
 public import AppKit
 
-/// The menu style gallery (Cmd-Shift-P "Menu Style Gallery", `debug.menu_style {"gallery": …}`): one sample
+/// The menu style gallery (Cmd-Shift-P "Menu Style Gallery", Debug `menus.gallery`): one sample
 /// menu in every ``MenuStyle`` side by side, real ``GlassMenu`` rows on real cards, each card pinned to its
 /// style, over a busy backdrop so the glass shows what it does over a page. The sample menus mirror the
 /// menus in Lawrence's screenshots of 2026-12-03 (the sidebar group menu, the browser's More menu, the
 /// account menu, page info, extensions, the Chief card). Every card shows its second row highlighted.
 @MainActor
 public final class MenuStyleGallery {
-    public static let shared = MenuStyleGallery()
-
-    /// A sample menu.
-    public enum Sample: String, CaseIterable, Sendable {
-        case groupMenu, browserMenu, accountMenu, pageInfo, extensions, chief
-
-        public var title: String {
-            switch self {
-            case .groupMenu: "Sidebar group"
-            case .browserMenu: "Browser More"
-            case .accountMenu: "Account"
-            case .pageInfo: "Site info"
-            case .extensions: "Extensions"
-            case .chief: "Chief"
-            }
-        }
-    }
+    public typealias Sample = MenuStyleGallerySample
 
     private var window: NSWindow?
     private let grid = NSView()
     private var menus: [GlassMenu] = []
     private(set) public var sample: Sample = .groupMenu
+    /// The sample rows' target: their actions do nothing.
+    private let target = MenuStyleGalleryTarget()
     private let picker = NSSegmentedControl()
     private let appearancePicker = NSSegmentedControl()
 
@@ -37,20 +23,27 @@ public final class MenuStyleGallery {
     /// The gallery window's number (`debug.window_snapshot {"window": …}`), nil while closed.
     public var windowNumber: Int? { window?.isVisible == true ? window?.windowNumber : nil }
 
-    /// Shows the gallery on `sample`, in `appearance` (nil: the app's).
+    /// Shows the gallery on `sample`, in `appearance`.
     @discardableResult
-    public func show(sample: Sample? = nil, appearance: NSAppearance.Name? = nil) -> NSWindow {
+    public func show(sample: Sample? = nil, appearance: MenuStyleGalleryAppearance = .system) -> NSWindow {
         let window = self.window ?? makeWindow()
         self.window = window
-        if let appearance { window.appearance = NSAppearance(named: appearance) }
+        window.appearance = switch appearance {
+        case .system: nil
+        case .dark: NSAppearance(named: .darkAqua)
+        case .light: NSAppearance(named: .aqua)
+        }
         appearancePicker.selectedSegment = window.appearance?.name == .aqua ? 2 : window.appearance?.name == .darkAqua ? 1 : 0
-        if let sample { self.sample = sample }
-        picker.selectedSegment = Sample.allCases.firstIndex(of: self.sample) ?? 0
+        if let sample, sample != .off { self.sample = sample }
+        picker.selectedSegment = Sample.samples.firstIndex(of: self.sample) ?? 0
         rebuild()
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
         return window
     }
+
+    /// Closes the gallery window.
+    public func close() { window?.close() }
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
@@ -62,8 +55,8 @@ public final class MenuStyleGallery {
         let root = MenuStyleGalleryBackdrop()
         window.contentView = root
 
-        picker.segmentCount = Sample.allCases.count
-        for (index, sample) in Sample.allCases.enumerated() {
+        picker.segmentCount = Sample.samples.count
+        for (index, sample) in Sample.samples.enumerated() {
             picker.setLabel(sample.title, forSegment: index)
         }
         picker.trackingMode = .selectOne
@@ -95,7 +88,7 @@ public final class MenuStyleGallery {
     }
 
     @objc private func pickSample() {
-        sample = Sample.allCases[max(0, picker.selectedSegment)]
+        sample = Sample.samples[max(0, picker.selectedSegment)]
         rebuild()
     }
 
@@ -115,7 +108,7 @@ public final class MenuStyleGallery {
         let styles = MenuStyle.allCases
         var cards: [(MenuStyle, NSView, CGSize)] = []
         for style in styles {
-            let menu = Self.menu(for: sample)
+            let menu = Self.menu(for: sample, target: target)
             let glass = MenuStyle.rendering(style) { GlassMenu(menu: menu) }
             guard let (card, size) = MenuStyle.rendering(style, { glass.galleryCard(highlighting: 1) }) else { continue }
             menus.append(glass)
@@ -158,27 +151,27 @@ public final class MenuStyleGallery {
 
     // MARK: Samples
 
-    static func menu(for sample: Sample) -> NSMenu {
+    static func menu(for sample: Sample, target: MenuStyleGalleryTarget) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ symbol: String? = nil, key: String = "", modifiers: NSEvent.ModifierFlags = .command,
                  enabled: Bool = true, state: NSControl.StateValue = .off, submenu: [String]? = nil) {
             let item = NSMenuItem(title: title, action: enabled ? #selector(MenuStyleGalleryTarget.noop(_:)) : nil, keyEquivalent: key)
             item.keyEquivalentModifierMask = modifiers
-            item.target = MenuStyleGalleryTarget.shared
+            item.target = target
             item.isEnabled = enabled
             item.state = state
             if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
             if let submenu {
                 let sub = NSMenu()
-                submenu.forEach { sub.addItem(withTitle: $0, action: #selector(MenuStyleGalleryTarget.noop(_:)), keyEquivalent: "").target = MenuStyleGalleryTarget.shared }
+                submenu.forEach { sub.addItem(withTitle: $0, action: #selector(MenuStyleGalleryTarget.noop(_:)), keyEquivalent: "").target = target }
                 item.submenu = sub
             }
             menu.addItem(item)
         }
         func separator() { menu.addItem(.separator()) }
         switch sample {
-        case .groupMenu:
+        case .off, .groupMenu:
             add("New Workspace in Group", "plus")
             add("Move to New Window", "macwindow")
             add("Close All in Group", "xmark")
@@ -262,9 +255,7 @@ extension GlassMenu {
 
 /// The actions of the gallery's sample rows: they do nothing.
 @MainActor
-final class MenuStyleGalleryTarget: NSObject {
-    static let shared = MenuStyleGalleryTarget()
-    @objc func noop(_ sender: NSMenuItem) {}
+final class MenuStyleGalleryTarget: NSObject {    @objc func noop(_ sender: NSMenuItem) {}
 }
 
 /// A card's drop shadow in the gallery, in its style's strength (a popup's comes from its panel).
@@ -313,7 +304,7 @@ final class MenuStyleGalleryBackdrop: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        NSColor.textBackgroundColor.setFill()
+        Palette.surfaceBackground.setFill()
         bounds.fill()
         let colors: [NSColor] = [.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemTeal, .systemBlue, .systemPurple, .systemPink]
         let band: CGFloat = 46
