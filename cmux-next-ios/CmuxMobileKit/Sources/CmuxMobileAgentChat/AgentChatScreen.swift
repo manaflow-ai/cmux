@@ -845,8 +845,7 @@ public struct AgentChatBottomStack: View {
                                  cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
-                                 },
-                                 onSent: { [surface] in surface.sentPrompt() })
+                                 })
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.stackSpace)).minY }) { offset in
                             if composerOffset != offset { composerOffset = offset }
                         }
@@ -917,6 +916,8 @@ public struct AgentChatBottomStack: View {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() }
             }
         }
+        // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
     }
 }
 
