@@ -158,6 +158,21 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
         (tick) => `${tick.dataset.tick}@${Math.round(tick.getBoundingClientRect().top * 10) / 10}`,
       ),
     );
+  /// RAIL_SHOT_DIR set: a picture of the card and the rail beside it, for the PR's before and after.
+  const shot = async (page: Page, name: string) => {
+    const dir = process.env.RAIL_SHOT_DIR;
+    if (!dir) return;
+    const card = await page.evaluate(() => {
+      const box = document.querySelector(".acpmux-minimap__card")?.getBoundingClientRect();
+      return box ? { y: box.top, height: box.height, right: box.right } : undefined;
+    });
+    if (!card) return;
+    const y = Math.max(0, card.y - 60);
+    await page.screenshot({
+      path: path.join(dir, `${name}.png`),
+      clip: { x: 0, y, width: Math.min(1280, card.right + 40), height: card.height + 120 },
+    });
+  };
   const cardText = (page: Page) =>
     page.evaluate(() => document.querySelector(".acpmux-minimap__card .acpmux-minimap__prompt")?.textContent ?? "");
 
@@ -214,9 +229,11 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
           { timeout: 5_000 },
         )
         .catch(async (error: unknown) => {
+          await shot(page, "rail-far-hover");
           const reads = await page.evaluate(() => (window as unknown as { __indexReads: number }).__indexReads);
           throw new Error(`${String(error)}; index reads ${reads}; card ${await cardText(page)}`);
         });
+      await shot(page, "rail-far-hover");
       expect(
         await page.evaluate(() => document.querySelector(".acpmux-minimap__card")!.hasAttribute("data-pending")),
       ).toBe(false);
@@ -234,6 +251,7 @@ await requireBrowserLane("thread-rail-pending-load.test.ts", async () => {
       await page.waitForSelector(".acpmux-minimap__card[data-pending]");
       // PENDING_CARD_MS (10 s) and a little.
       await page.waitForSelector(".acpmux-minimap__card[data-failed] .acpmux-minimap__retry", { timeout: 14_000 });
+      await shot(page, "rail-far-retry");
       expect(
         await page.evaluate(() => document.querySelector(".acpmux-minimap__card")!.getAttribute("aria-busy")),
       ).toBe(null);
