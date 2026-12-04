@@ -15,6 +15,15 @@ extension AgentPaneView {
     package func clearPictureWhenShown(limit: Duration, _ clear: @escaping @MainActor () -> Void) -> () -> Bool {
         let shown = PictureShown()
         dropsPictureBelow = clear
+        // A New Tab page's picture shows a composer that works. Over a page that has not drawn its own by
+        // ``newTabPictureLimit`` (its composer's report never came: a stalled font or script, an error it does not say),
+        // the picture goes and the pane shows the loading state: before, it stayed until the give-up, about 8 s.
+        if model.newTab != nil {
+            shown.limit.schedule(after: Self.newTabPictureLimit) { @MainActor [weak self] in
+                guard let self, !model.hasPainted else { return }
+                dropPictureBelow(showsLoading: true)
+            }
+        }
         loadingView.whenRevealed { [weak self] in
             guard let self else { return clear() }
             whenPageDrawsInPlace(limit: limit, clear)
@@ -25,6 +34,10 @@ extension AgentPaneView {
         }
         return { [weak self] in self.map { $0.model.hasPainted && shown.value } ?? true }
     }
+
+    /// How long a New Tab page's picture stands in for a page that has not reported its composer drawn
+    /// (``clearPictureWhenShown(limit:_:)``). A cold page's composer drew 300 ms to 1.3 s after Cmd-T on build v4.
+    static let newTabPictureLimit: Duration = .seconds(2)
 
     /// Runs `body` once, when the page has painted (``AgentPaneModel/whenPainted(_:)``) and the window shows it in
     /// place (``whenPageDrawsInPlace(limit:_:)``), or `limit` after the paint at the latest.
@@ -148,4 +161,6 @@ private final class PageShownWait {
 @MainActor
 private final class PictureShown {
     var value = false
+    /// ``AgentPaneView/newTabPictureLimit``'s deadline.
+    let limit = DemandTimer(owner: "agentPane.newTabPicture.limit")
 }
