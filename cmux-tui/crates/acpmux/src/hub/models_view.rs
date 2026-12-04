@@ -196,8 +196,13 @@ fn offered(
     if claude && !live {
         return out;
     }
+    // A row a curated model stands for (by id, alias or label) is not listed again.
+    let stands_for = |entry: &(String, String), m: &HarnessModel| {
+        lists_by_id(std::slice::from_ref(entry), m)
+            || labelled(reported, m) == Some(entry.0.as_str())
+    };
     for entry in reported {
-        if !curated.models.iter().any(|m| lists(std::slice::from_ref(entry), m)) {
+        if !curated.models.iter().any(|m| stands_for(entry, m)) {
             out.push(reported_json(entry, catalog));
         }
     }
