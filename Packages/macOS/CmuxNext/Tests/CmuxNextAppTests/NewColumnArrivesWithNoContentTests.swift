@@ -124,67 +124,77 @@ import Testing
         _ = NSApplication.shared
         let theme = ThemeScope.app.store.input
         if shape.seeThrough { _ = ThemeScope.app.store.apply(ThemeBridge.input(WindowBackgroundOpacityTests.ghostty(opacity: 0.6, blur: 0))) }
-        let services = AppServices(environment: AppEnvironment.current([:]))
-        AppActions.bind(services)
-        services.windows.ordersWindowsIn = false
-        let capabilities = [DaemonCapability.splitClientKeys, .rowClientKeys, .rows].map(\.rawValue)
-        let identity = DaemonIdentity(capabilities: capabilities, generation: DaemonGeneration(rawValue: "new-pane-arrives"))
-        let connection = DaemonConnection(endpoint: .init(socketPath: "/tmp/cmux-new-pane-\(UUID().uuidString.prefix(8)).sock"))
-        services.daemon.start(first: { .success((connection, identity)) }, makeConnection: { connection })
-        await services.daemon.firstConnection()
-        let store = services.daemon.store
-        store.noteHandshake(identity)
-        store.connectionState = .connected(identity)
-        store.apply(snapshot: Self.tree(shape))
-        let count = max(shape.widths.count, 1)
-        let controller = try #require(services.windows.openWindow(workspaces: [Self.workspace], frame: CGRect(x: 200, y: 200, width: 1200, height: 700)))
-        // test-wait: the window shows the workspace's panes once its content controller builds them.
-        for _ in 0..<200 where controller.workspaceContent?.panes.count != count { try await Task.sleep(for: .milliseconds(10)) }
-        let content = try #require(controller.workspaceContent)
-        try #require(content.panes.count == count, "SETUP: the window never showed the workspace's \(count) panes")
-        controller.window?.orderFrontRegardless()
-        let root = content.layoutView
-        // The panes move at a commit, as with the app's pane animations on; the test is the layout's clock.
-        root.context.reduceMotionOverride = false
-        root.context.commitMotionOverride = true
-        root.driver.isManual = true
-        root.driver.detach()
-        root.driver.attach(to: root)
-        content.layoutModel.newColumnWidthModeOverride = .matchCurrent
-        content.layoutModel.rowsEnabledOverride = true
-        if shape.renamesALine {
-            // A line between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say.
-            content.layoutModel.followsDesignMetrics = false
-            content.layoutModel.baseStyle.showsPaneBorder = false
-            content.layoutModel.baseStyle.paneSeparation = .dividers
-        }
-        content.applyCurrent()
-        content.contentView.layoutSubtreeIfNeeded()
-        let pane = try #require(content.panes.values.first { $0.pane.handle == DaemonPaneID(rawValue: UInt64(shape.focus + 1)) })
-        let anchor = pane.layoutPaneID
-        PaneHandlers.focus(anchor, in: content)
-        Self.land(root)
-        try #require(content.layoutModel.focusedPane == anchor, "SETUP: the focus is not in the pane of the key")
-        let screen = try #require(root.context.hosts[anchor]?.superview as? ScreenContentView, "SETUP: the focused pane does not show")
-        try #require(!PaneCommitMotionTests.inFlight(screen), "SETUP: the screen does not rest before the key")
-        let frames = content.panes.keys.reduce(into: [LayoutPaneID: CGRect]()) { $0[$1] = root.context.hosts[$1]?.layer?.frame }
-        MotionTrace.start()
+        // A setup that fails closes its window and puts the theme back: one failure does not hide behind another.
+        var opened: (AppServices, WindowController)?
+        do {
+            let services = AppServices(environment: AppEnvironment.current([:]))
+            AppActions.bind(services)
+            services.windows.ordersWindowsIn = false
+            let capabilities = [DaemonCapability.splitClientKeys, .rowClientKeys, .rows].map(\.rawValue)
+            let identity = DaemonIdentity(capabilities: capabilities, generation: DaemonGeneration(rawValue: "new-pane-arrives"))
+            let connection = DaemonConnection(endpoint: .init(socketPath: "/tmp/cmux-new-pane-\(UUID().uuidString.prefix(8)).sock"))
+            services.daemon.start(first: { .success((connection, identity)) }, makeConnection: { connection })
+            await services.daemon.firstConnection()
+            let store = services.daemon.store
+            store.noteHandshake(identity)
+            store.connectionState = .connected(identity)
+            store.apply(snapshot: Self.tree(shape))
+            let count = max(shape.widths.count, 1)
+            let controller = try #require(services.windows.openWindow(workspaces: [Self.workspace], frame: CGRect(x: 200, y: 200, width: 1200, height: 700)))
+            opened = (services, controller)
+            // test-wait: the window shows the workspace's panes once its content controller builds them.
+            for _ in 0..<200 where controller.workspaceContent?.panes.count != count { try await Task.sleep(for: .milliseconds(10)) }
+            let content = try #require(controller.workspaceContent)
+            try #require(content.panes.count == count, "SETUP: the window never showed the workspace's \(count) panes")
+            controller.window?.orderFrontRegardless()
+            let root = content.layoutView
+            // The panes move at a commit, as with the app's pane animations on; the test is the layout's clock.
+            root.context.reduceMotionOverride = false
+            root.context.commitMotionOverride = true
+            root.driver.isManual = true
+            root.driver.detach()
+            root.driver.attach(to: root)
+            content.layoutModel.newColumnWidthModeOverride = .matchCurrent
+            content.layoutModel.rowsEnabledOverride = true
+            if shape.renamesALine {
+                // A line between panes at rest (`layout.paneSeparation` dividers), whatever the Mac's settings say.
+                content.layoutModel.followsDesignMetrics = false
+                content.layoutModel.baseStyle.showsPaneBorder = false
+                content.layoutModel.baseStyle.paneSeparation = .dividers
+            }
+            content.applyCurrent()
+            content.contentView.layoutSubtreeIfNeeded()
+            let pane = try #require(content.panes.values.first { $0.pane.handle == DaemonPaneID(rawValue: UInt64(shape.focus + 1)) })
+            let anchor = pane.layoutPaneID
+            PaneHandlers.focus(anchor, in: content)
+            Self.land(root)
+            try #require(content.layoutModel.focusedPane == anchor, "SETUP: the focus is not in the pane of the key")
+            let screen = try #require(root.context.hosts[anchor]?.superview as? ScreenContentView, "SETUP: the focused pane does not show")
+            try #require(!PaneCommitMotionTests.inFlight(screen), "SETUP: the screen does not rest before the key")
+            let frames = content.panes.keys.reduce(into: [LayoutPaneID: CGRect]()) { $0[$1] = root.context.hosts[$1]?.layer?.frame }
+            MotionTrace.start()
 
-        // The key's action, in one turn with no await: the daemon cannot have answered.
-        let ran = services.registry.perform(shape.row ? "newRow" : "newColumn",
-                                            invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), origin: .user))
-        try #require(ran, "SETUP: the action was refused")
-        let entry = try #require(store.intentLog.entries.last, "SETUP: the action put no intent in the store")
-        guard case let .splitPane(_, _, _, provisional) = entry.kind else { throw SetupError.notASplit("\(entry.kind)") }
-        let made = try #require(content.panes.values.first { $0.pane.handle == provisional.handle }, "the key's turn did not mount the new pane")
-        try #require(!made.view.hostsContent, "SETUP: the new pane has content in the key's turn; the key path makes it on a later frame")
-        try #require(content.layoutModel.focusedPane == made.layoutPaneID, "the focus did not go to the new pane in the key's turn")
-        try #require(!shape.seeThrough || made.view.contentHost.waitingGround == nil, "SETUP: the window is not see-through: the terminal has a ground")
-        let layer = try #require(root.context.hosts[made.layoutPaneID]?.layer, "the key's turn shows no host for the new pane")
-        let size = provisional.row.map { Double($0.height) } ?? provisional.column?.width ?? 0
-        return Turn(services: services, controller: controller, content: content, root: root, screen: screen, made: made, layer: layer,
-                    frames: frames, anchor: anchor, provisional: provisional, size: size, transaction: entry.transaction,
-                    theme: theme, seeThrough: shape.seeThrough)
+            // The key's action, in one turn with no await: the daemon cannot have answered.
+            let ran = services.registry.perform(shape.row ? "newRow" : "newColumn",
+                                                invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), origin: .user))
+            try #require(ran, "SETUP: the action was refused")
+            let entry = try #require(store.intentLog.entries.last, "SETUP: the action put no intent in the store")
+            guard case let .splitPane(_, _, _, provisional) = entry.kind else { throw SetupError.notASplit("\(entry.kind)") }
+            let made = try #require(content.panes.values.first { $0.pane.handle == provisional.handle }, "the key's turn did not mount the new pane")
+            try #require(!made.view.hostsContent, "SETUP: the new pane has content in the key's turn; the key path makes it on a later frame")
+            try #require(content.layoutModel.focusedPane == made.layoutPaneID, "the focus did not go to the new pane in the key's turn")
+            try #require(!shape.seeThrough || made.view.contentHost.waitingGround == nil, "SETUP: the window is not see-through: the terminal has a ground")
+            let layer = try #require(root.context.hosts[made.layoutPaneID]?.layer, "the key's turn shows no host for the new pane")
+            let size = provisional.row.map { Double($0.height) } ?? provisional.column?.width ?? 0
+            return Turn(services: services, controller: controller, content: content, root: root, screen: screen, made: made, layer: layer,
+                        frames: frames, anchor: anchor, provisional: provisional, size: size, transaction: entry.transaction,
+                        theme: theme, seeThrough: shape.seeThrough)
+        } catch {
+            MotionTrace.stop()
+            if let opened { opened.1.teardown(); opened.1.window?.close(); opened.0.daemon.shutdownConnection() }
+            if shape.seeThrough { _ = ThemeScope.app.store.apply(theme) }
+            throw error
+        }
     }
 
     enum SetupError: Error { case notASplit(String) }
