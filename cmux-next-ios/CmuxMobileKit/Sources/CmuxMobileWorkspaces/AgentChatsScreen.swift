@@ -389,24 +389,7 @@ struct AgentChatsScreen: View {
             .toolbar(.visible, for: .navigationBar)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Show", selection: $model.scope) {
-                            ForEach(AgentChatScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.inline)
-                        Section {
-                            // The Mac's Stop All Agents: every chat working now on this Mac.
-                            Button("Stop All Agents", systemImage: "stop.circle", role: .destructive) { confirmingStopAll = true }
-                                .disabled(model.activeChats.isEmpty || model.stoppingAll)
-                                .accessibilityIdentifier("agentChats.stopAll")
-                        }
-                    } label: {
-                        Label("Filter", systemImage: model.scope == .archived ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                    }
-                    .accessibilityLabel("Filter")
-                    .accessibilityIdentifier("agentChats.filter")
-                }
+                AgentChatsTopBar.items(model: model, confirmingStopAll: $confirmingStopAll)
             }
             .task { await model.load() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
