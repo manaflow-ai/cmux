@@ -22,11 +22,21 @@ process before main.
       The floor defaults to the outer bundle's LSMinimumSystemVersion.
       exit 0 = every file loads on the floor, 1 = offenders, 2 = usage error.
 
+  macho_minos.py linked APP
+      Print the install name of every system library a Mach-O in APP loads,
+      one a line: the --libraries input of vm.sh's exports suite.
+
+  macho_minos.py exports --dump EXPORTS.txt.gz --out-dir DIR
+      Make the full floor list DIR/exports-<version>.bin (+ .json) from the
+      dump that scripts/fuzz/macos-matrix/vm.sh --suite exports took in a VM
+      of that exact macOS release (dyld_info of each library the app links,
+      re-exports followed): every exported symbol, C, Objective-C and Swift.
+
   macho_minos.py exports --out FILE [--libraries NAMES]
-      Run ON a macOS of the floor's major version (a VM of that major): write
-      the floor export list FILE from the live system libraries (dyld_info).
-      NAMES (from `macho_minos.py libraries` on the build Mac) adds the newer
-      SDK's Swift-exporting libraries to the ones the floor's own SDK names.
+      (The older Swift-only list.) Run ON a macOS of the floor's major version
+      with the Command Line Tools: write the Swift export list FILE from the
+      live system libraries (dyld_info). NAMES (from `macho_minos.py libraries`
+      on the build Mac) adds the newer SDK's Swift-exporting libraries.
 
 FLOOR EXPORTS. The compiler weak-links (or refuses) an API newer than the
 deployment target only when the SDK says so. The SDK's Swift interfaces do not
@@ -38,7 +48,18 @@ check compares the binary's strong Swift imports from /usr/lib and /System with
 what the floor really exports: macos-floor/swift-exports-<major>.bin beside this
 script, the 40-bit BLAKE2b hashes of every Swift symbol exported by that macOS's
 Swift libraries and Swift-exporting frameworks (made by `exports` on that OS).
-The list for the floor's major is used, else the oldest newer one.
+FULL FLOOR LISTS (exports-<version>.bin, 2026-12-04). A Swift-only list of a major's
+newest release misses two kinds of dyld stop before main on the floor itself: a
+symbol a later release of the same major added (a list made on 14.8.7 has every
+14.x addition, so 14.0 is not checked at all), and a C function or an
+Objective-C class (`_OBJC_CLASS_$_...`) the SDK declares with no availability.
+A full list is made in a VM of the exact floor release (vm.sh --suite exports,
+then `exports --dump`) and holds every symbol those libraries export, and its
+.json names the libraries the floor has. With one, scan checks every strong
+import from a system library and every strong load of a library the floor
+lacks. The full list used is the newest one whose version is not above the
+floor (exports-14.0.bin for 14.0); without one, the Swift-only list below.
+The Swift-only list for the floor's major is used, else the oldest newer one.
 swift-exports-14.bin was made on macOS 14.8.7 in a Tart VM (CI has no macOS 14
 runner), with the macOS 27 SDK's library names (`exports --libraries`): it is the
 14.0 floor's list. swift-exports-15.bin (macOS 15.7.4) stood in for it before
@@ -82,6 +103,18 @@ DYLIB_COMMANDS = (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LAZY_
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
 HASH_BYTES = 5
 FLOOR_DIR = Path(__file__).resolve().parent / "macos-floor"
+
+# Every checked-in floor list, by path from this script's folder. scan finds them by glob; this names them so the
+# app build's input scan (tests/test_cmux_next_route.py native_script_reads) sees each one as read by this script
+# and a change to a list runs the app compiles and their floor check. tests/test_ci_macho_minos_floor_symbols.py
+# fails when a list in macos-floor/ is missing here.
+FLOOR_LISTS = (
+    "macos-floor/exports-14.0.bin",
+    "macos-floor/exports-14.0.json",
+    "macos-floor/swift-exports-14.bin",
+    "macos-floor/swift-exports-15.bin",
+)
+
 PLATFORM_MACOS = 1
 PLATFORM_MACCATALYST = 6
 FILE_TYPES = {1: "object", 2: "execute", 6: "dylib", 8: "bundle", 9: "dylib_stub", 10: "dsym", 11: "kext_bundle"}
@@ -299,6 +332,39 @@ def symbol_hash(symbol: str) -> bytes:
     return hashlib.blake2b(symbol.encode(), digest_size=HASH_BYTES).digest()
 
 
+def full_floor_list(floor: str, directory: Path = FLOOR_DIR) -> Path | None:
+    """The full list (exports-<version>.bin) of the newest release not above the floor, else None. A list of a
+    release above the floor would pass a symbol that release added, so it never stands in for the floor."""
+    want = parse_version(floor)
+    lists = []
+    for path in directory.glob("exports-*.bin"):
+        try:
+            lists.append((parse_version(path.stem.split("-", 1)[1]), path))
+        except MachOError:
+            continue
+    usable = sorted((v, p) for v, p in lists if v <= want)
+    return usable[-1][1] if usable else None
+
+
+def load_hashes(path: Path) -> set[bytes]:
+    blob = path.read_bytes()
+    if len(blob) % HASH_BYTES:
+        raise MachOError(f"{path} is not a list of {HASH_BYTES}-byte hashes")
+    return {blob[i : i + HASH_BYTES] for i in range(0, len(blob), HASH_BYTES)}
+
+
+def load_full_floor(floor: str, directory: Path = FLOOR_DIR) -> tuple[set[bytes], dict[str, bool], Path] | None:
+    """(export hashes, {library: the floor has it} for every library the list examined, list path) of
+    full_floor_list(), or None."""
+    path = full_floor_list(floor, directory)
+    if path is None:
+        return None
+    meta = json.loads(path.with_suffix(".json").read_text())
+    libraries = {lib: True for lib in meta["libraries_present"]}
+    libraries.update({lib: False for lib in meta["libraries_absent"]})
+    return load_hashes(path), libraries, path
+
+
 def floor_list(floor: str, directory: Path = FLOOR_DIR) -> Path | None:
     """The export list for the floor's major, else the oldest list of a newer major (a symbol that macOS adds in
     between is then not caught for the floor itself), else None."""
@@ -312,21 +378,20 @@ def floor_list(floor: str, directory: Path = FLOOR_DIR) -> Path | None:
 def load_floor_exports(floor: str, directory: Path = FLOOR_DIR) -> set[bytes] | None:
     """The Swift export hashes of floor_list(), or None when there is none."""
     path = floor_list(floor, directory)
-    if path is None:
-        return None
-    blob = path.read_bytes()
-    if len(blob) % HASH_BYTES:
-        raise MachOError(f"{path} is not a list of {HASH_BYTES}-byte hashes")
-    return {blob[i : i + HASH_BYTES] for i in range(0, len(blob), HASH_BYTES)}
+    return None if path is None else load_hashes(path)
 
 
-def too_new_imports(slice_info: dict, floor_exports: set[bytes]) -> list[tuple[str, str]]:
-    """(symbol, library) of each strong Swift import from a system library that the floor does not export."""
+def too_new_imports(slice_info: dict, floor_exports: set[bytes], examined: dict[str, bool] | None = None) -> list[tuple[str, str]]:
+    """(symbol, library) of each strong import from a system library that the floor does not export: Swift
+    symbols only, or with examined (a full list's libraries) every symbol, C and Objective-C included, from
+    each library the list examined and the floor has."""
     found = set()
     for symbol, lib, weak in slice_info.get("imports", []):
-        if weak or not lib or not lib.startswith(SYSTEM_PREFIXES) or not symbol.startswith("_$s"):
+        if weak or not lib or not lib.startswith(SYSTEM_PREFIXES) or not (examined is not None or symbol.startswith("_$s")):
             continue
         if NEWER_THAN_14.get(lib):  # the whole library is newer: the load check reports it
+            continue
+        if examined is not None and not examined.get(lib, False):  # absent (the load check) or not examined
             continue
         if symbol_hash(symbol) not in floor_exports:
             found.add((symbol, lib))
@@ -361,7 +426,12 @@ def bundle_floor(app: Path) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def scan(app: Path, floor: str, floor_exports: set[bytes] | None = None) -> dict:
+def scan(app: Path, floor: str, floor_exports: set[bytes] | None = None, floor_libraries: dict[str, bool] | None = None) -> dict:
+    """With floor_libraries (a full list: {library: the floor has it}), floor_exports holds every symbol and a strong
+    load of a library the floor lacks is an offender too. A system library the list never examined (one the app
+    newly links, or a private one) fails as a strong load and is named in `unexamined`: add it to the list
+    (vm.sh --suite exports) to cover it. A weak load of one passes (dyld skips a missing weak library)."""
+    unexamined: set[str] = set()
     want = parse_version(floor)
     files, offenders = [], []
     declared = bundle_floor(app)
@@ -396,15 +466,97 @@ def scan(app: Path, floor: str, floor_exports: set[bytes] | None = None) -> dict
                     since = NEWER_THAN_14.get(lib)
                     if since and parse_version(since) > want:
                         offenders.append({"file": rel, "arch": s["arch"], "problem": f"strong load of {lib} (macOS {since}+)"})
+                    elif floor_libraries is not None and floor_libraries.get(lib) is False:
+                        offenders.append({"file": rel, "arch": s["arch"], "library": lib,
+                                          "problem": f"strong load of {lib}, which macOS {floor} does not have"})
+                if floor_libraries is not None:
+                    for lib in s["strong"]:
+                        if lib.startswith(SYSTEM_PREFIXES) and lib not in floor_libraries:
+                            unexamined.add(lib)
+                            offenders.append({"file": rel, "arch": s["arch"], "library": lib,
+                                              "problem": f"strong load of {lib}, which the floor list never examined: "
+                                                         "nothing proves macOS {floor} has it or its symbols (add it to "
+                                                         "the list: scripts/fuzz/macos-matrix/vm.sh --suite exports)".replace("{floor}", floor)})
                 if floor_exports is not None:
-                    for symbol, lib in too_new_imports(s, floor_exports):
+                    for symbol, lib in too_new_imports(s, floor_exports, floor_libraries):
                         offenders.append({"file": rel, "arch": s["arch"], "symbol": symbol, "library": lib,
                                           "problem": f"strong import of {symbol} from {lib}, which the floor's system "
-                                                     "libraries do not export (dyld stops before main there): guard it "
-                                                     "with if #available or use an older API"})
+                                                     "libraries do not export (dyld stops the process there: before main "
+                                                     "for a chained-fixup bind, at the first call for a lazy bind): guard "
+                                                     "it with if #available, look it up with dlsym, or use an older API"})
             for s in slices:
                 s.pop("imports", None)
-    return {"app": str(app), "floor": floor, "macho_count": len(files), "offenders": offenders, "files": files}
+    return {"app": str(app), "floor": floor, "macho_count": len(files), "offenders": offenders, "files": files,
+            "unexamined": sorted(unexamined)}
+
+
+def linked_libraries(app: Path) -> list[str]:
+    """Install names of the system libraries any Mach-O in app loads (strong or weak)."""
+    names = set()
+    for root, _dirs, files in os.walk(app):
+        for name in files:
+            path = Path(root) / name
+            if path.is_symlink():
+                continue
+            for s in inspect(path) or []:
+                names.update(lib for lib in s["strong"] + s["weak"] if lib.startswith(SYSTEM_PREFIXES))
+    return sorted(names)
+
+
+def parse_dump(text: str) -> tuple[dict, dict[str, list[str]], set[str]]:
+    """(sw_vers fields, library -> exported symbols, libraries dyld_info opened) of a vm.sh exports dump. A
+    library dyld_info could not open is not on that macOS."""
+    sw, libs, current, opened = {}, {}, None, set()
+    section = ""
+    for line in text.splitlines():
+        if line.startswith("### "):
+            current, section = line[4:].strip(), "exports"
+            if current != "sw_vers":
+                libs.setdefault(current, [])
+            continue
+        if line.startswith("#### "):  # the library's dependents (re-exports), after its exports
+            section = line[5:].strip()
+            continue
+        if current == "sw_vers":
+            if ":" in line:
+                key, value = line.split(":", 1)
+                sw[key.strip()] = value.strip()
+            continue
+        if current is None or section != "exports":
+            continue
+        words = line.split()
+        if words == ["-exports:"]:
+            opened.add(current)  # dyld_info read the library: it is on this macOS (an umbrella exports nothing itself)
+        elif len(words) >= 2 and words[0] == "[re-export]":
+            libs[current].append(words[1])
+        elif len(words) >= 2 and words[0].startswith("0x"):
+            # "0x… _name", "0x… _name [resolver=0x…]", "[weak-def]"…; most names start with _, a few do not
+            # (dyld_stub_binder).
+            libs[current].append(words[1])
+    return sw, {lib: symbols for lib, symbols in libs.items()}, opened
+
+
+def write_full_floor(dump: Path, out_dir: Path) -> int:
+    import gzip
+    text = (gzip.open(dump, "rt", errors="replace") if dump.suffix == ".gz" else dump.open(errors="replace")).read()
+    sw, libs, opened = parse_dump(text)
+    version = sw.get("ProductVersion", "")
+    parse_version(version)
+    present = sorted(lib for lib in libs if lib in opened)
+    hashes = {symbol_hash(s) for symbols in libs.values() for s in symbols}
+    if not hashes:
+        print("error: the dump has no exports", file=sys.stderr)
+        return 2
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"exports-{version}.bin"
+    out.write_bytes(b"".join(sorted(hashes)))
+    meta = {"product_version": version, "build_version": sw.get("BuildVersion"), "symbols": len(hashes),
+            "libraries_present": present, "libraries_absent": sorted(lib for lib in libs if lib not in opened),
+            "made_by": "scripts/fuzz/macos-matrix/vm.sh --suite exports, then scripts/ci/macho_minos.py exports --dump"}
+    out.with_suffix(".json").write_text(json.dumps(meta, indent=1) + "\n")
+    print(f"{out}: {len(hashes)} exports of {len(present)} libraries on macOS {version} ({sw.get('BuildVersion')}); "
+          f"{len(meta['libraries_absent'])} named libraries absent")
+    return 0
 
 
 def swift_libraries(sdk: Path) -> list[str]:
@@ -455,7 +607,11 @@ def main(argv: list[str]) -> int:
     p_scan.add_argument("--json", action="store_true", help="print the full per-file report")
     p_scan.add_argument("--exports-dir", type=Path, default=FLOOR_DIR, help="where swift-exports-<major>.bin lives")
     p_exports = sub.add_parser("exports")
-    p_exports.add_argument("--out", type=Path, required=True)
+    p_exports.add_argument("--out", type=Path)
+    p_exports.add_argument("--dump", type=Path, help="a vm.sh --suite exports dump (exports.txt.gz): make the full list")
+    p_exports.add_argument("--out-dir", type=Path, default=FLOOR_DIR, help="with --dump: where exports-<version>.bin goes")
+    p_linked = sub.add_parser("linked", help="print the system libraries the Mach-Os in APP load")
+    p_linked.add_argument("app", type=Path)
     p_exports.add_argument("--libraries", type=Path,
                            help="a file of extra install names, one a line (the output of `libraries` on the build Mac)")
     sub.add_parser("libraries", help="print the install names of this Mac's SDK Swift libraries (for exports --libraries)")
@@ -464,7 +620,14 @@ def main(argv: list[str]) -> int:
         sdk = Path(subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip())
         print("\n".join(swift_libraries(sdk)))
         return 0
+    if args.command == "linked":
+        print("\n".join(linked_libraries(args.app)))
+        return 0
+    if args.command == "exports" and args.dump:
+        return write_full_floor(args.dump, args.out_dir)
     if args.command == "exports":
+        if not args.out:
+            parser.error("exports needs --dump or --out")
         extra = [l.strip() for l in args.libraries.read_text().splitlines() if l.strip()] if args.libraries else []
         return write_floor_exports(args.out, extra)
     if not args.app.is_dir():
@@ -475,20 +638,28 @@ def main(argv: list[str]) -> int:
         print(f"error: {args.app} has no LSMinimumSystemVersion and no --floor was given", file=sys.stderr)
         return 2
     try:
-        floor_exports = load_floor_exports(floor, args.exports_dir)
+        full = load_full_floor(floor, args.exports_dir)
+        if full is not None:
+            report = scan(args.app, floor, full[0], full[1])
+            report["exports_list"] = full[2].name
+            floor_exports = full[0]
+        else:
+            floor_exports = load_floor_exports(floor, args.exports_dir)
         if floor_exports is None:
             print(f"error: no Swift export list for macOS {floor} in {args.exports_dir} (make it with `exports` on that macOS)",
                   file=sys.stderr)
             return 2
-        report = scan(args.app, floor, floor_exports)
-        report["exports_list"] = floor_list(floor, args.exports_dir).name
+        if full is None:
+            report = scan(args.app, floor, floor_exports)
+            report["exports_list"] = floor_list(floor, args.exports_dir).name
     except MachOError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(report, indent=1))
     else:
-        print(f"{report['macho_count']} Mach-O files in {args.app.name}, floor macOS {floor}, Swift imports checked "
+        print(f"{report['macho_count']} Mach-O files in {args.app.name}, floor macOS {floor}, "
+              f"{'every' if full is not None else 'Swift'} system import checked "
               f"against {report['exports_list']}")
         for item in report["offenders"]:
             print(f"OFFENDER {item['file']}{' [' + item['arch'] + ']' if item.get('arch') else ''}: {item['problem']}")

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/macho_minos.py"
 FLOOR_14 = ROOT / "scripts/ci/macos-floor/swift-exports-14.bin"
 FLOOR_15 = ROOT / "scripts/ci/macos-floor/swift-exports-15.bin"
+FULL_14_0 = ROOT / "scripts/ci/macos-floor/exports-14.0.bin"
 sys.path.insert(0, str(SCRIPT.parent))
 import macho_minos  # noqa: E402
 
@@ -26,6 +27,12 @@ LOGGER_INIT = "_$s2os6LoggerV9subsystem8categoryACSS_SStcfC"
 LIBSWIFTOS = "/usr/lib/swift/libswiftos.dylib"
 # MutableCollection.moveSubranges(_:to:) with RangeSet: libswiftCore exports it from macOS 15 (Swift 6), not on 14.
 MOVE_SUBRANGES = "_$sSMsE13moveSubranges_2toSny5IndexQzGs8RangeSetVyADG_ADtF"
+LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
+# libproc's audit-token signal: libproc.h declares it with no availability, and macOS 14.0 (23A339) does not export
+# it. cmux-tui's process scope (dda8c8f2a52a) imported it lazily, so the daemon stopped with "Symbol not found" the
+# first time a journal hook's scope ended on 14.0.
+AUDIT_TOKEN_SIGNAL = "_proc_signal_with_audittoken"
+NEW_FRAMEWORK = "/System/Library/Frameworks/Newer.framework/Versions/A/Newer"
 
 
 def dylib_command(cmd: int, name: str) -> bytes:
@@ -34,8 +41,9 @@ def dylib_command(cmd: int, name: str) -> bytes:
     return struct.pack("<IIIIII", cmd, 24 + len(raw), 24, 2, 0x10000, 0x10000) + raw
 
 
-def macho(symbol: str, weak_import: bool = False, weak_library: bool = False) -> bytes:
-    """A thin arm64 dylib: LC_BUILD_VERSION macOS 14.0, libswiftos as ordinal 1, and one chained-fixup import."""
+def macho(symbol: str, weak_import: bool = False, weak_library: bool = False, library: str = LIBSWIFTOS) -> bytes:
+    """A thin arm64 dylib: LC_BUILD_VERSION macOS 14.0, library (libswiftos) as ordinal 1, and one chained-fixup
+    import."""
     names = b"\0" + symbol.encode() + b"\0"
     header_size = 28
     imports_offset = header_size
@@ -45,7 +53,7 @@ def macho(symbol: str, weak_import: bool = False, weak_library: bool = False) ->
     fixups += b"\0" * (-len(fixups) % 8)
     commands = [
         struct.pack("<IIIIII", 0x32, 24, 1, 0x0E0000, 0x1B0200, 0),  # LC_BUILD_VERSION macOS, minos 14.0, sdk 27.2
-        dylib_command(0x18 | 0x80000000 if weak_library else 0x0C, LIBSWIFTOS),
+        dylib_command(0x18 | 0x80000000 if weak_library else 0x0C, library),
     ]
     sizeofcmds = sum(len(c) for c in commands) + 16
     fixups_at = 32 + sizeofcmds
@@ -111,7 +119,92 @@ class FloorSymbolsTest(unittest.TestCase):
         run = self.scan(macho(MOVE_SUBRANGES), exports_dir=FLOOR_14.parent)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn(MOVE_SUBRANGES, run.stdout)
-        self.assertIn("swift-exports-14.bin", run.stdout)
+        self.assertIn("exports-14.0.bin", run.stdout)
+
+
+def full_list(directory: Path, version: str, symbols: list[str], present: list[str], absent: list[str] = ()) -> None:
+    """A full floor list as `exports --dump` writes it."""
+    (directory / f"exports-{version}.bin").write_bytes(b"".join(sorted(macho_minos.symbol_hash(s) for s in symbols)))
+    (directory / f"exports-{version}.json").write_text(macho_minos.json.dumps(
+        {"product_version": version, "libraries_present": present, "libraries_absent": list(absent)}))
+
+
+class FullFloorListTest(unittest.TestCase):
+    """Full lists (exports-<version>.bin): every symbol of every library the app links, made in a VM of the exact
+    floor release, so a C function or an Objective-C class the SDK declares with no availability is checked too."""
+
+    scan = FloorSymbolsTest.scan
+
+    def tmpdir(self) -> Path:
+        return Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_the_14_0_list_fails_the_audit_token_signal_and_passes_kill(self):
+        self.assertEqual(macho_minos.full_floor_list("14.0"), FULL_14_0)
+        run = self.scan(macho(AUDIT_TOKEN_SIGNAL, library=LIBSYSTEM), exports_dir=FULL_14_0.parent)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(AUDIT_TOKEN_SIGNAL, run.stdout)
+        self.assertIn("lazy bind", run.stdout)
+        run = self.scan(macho("_kill", library=LIBSYSTEM), exports_dir=FULL_14_0.parent)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.scan(macho(AUDIT_TOKEN_SIGNAL, weak_import=True, library=LIBSYSTEM),
+                                   exports_dir=FULL_14_0.parent).returncode, 0)
+
+    def test_a_list_above_the_floor_never_stands_in_for_it(self):
+        lists = self.tmpdir()
+        full_list(lists, "14.4", [AUDIT_TOKEN_SIGNAL], [LIBSYSTEM])
+        self.assertIsNone(macho_minos.full_floor_list("14.0", lists))
+        full_list(lists, "14.0", ["_kill"], [LIBSYSTEM])
+        self.assertEqual(macho_minos.full_floor_list("14.0", lists).name, "exports-14.0.bin")
+        self.assertEqual(macho_minos.full_floor_list("14.6", lists).name, "exports-14.4.bin")
+        self.assertEqual(self.scan(macho(AUDIT_TOKEN_SIGNAL, library=LIBSYSTEM), exports_dir=lists).returncode, 1)
+
+    def test_a_strong_load_of_a_library_the_floor_lacks_fails(self):
+        lists = self.tmpdir()
+        full_list(lists, "14.0", ["_kill"], [LIBSYSTEM], absent=[NEW_FRAMEWORK])
+        run = self.scan(macho("_OBJC_CLASS_$_NewerThing", library=NEW_FRAMEWORK), exports_dir=lists)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("does not have", run.stdout)
+        self.assertEqual(self.scan(macho("_OBJC_CLASS_$_NewerThing", weak_library=True, library=NEW_FRAMEWORK),
+                                   exports_dir=lists).returncode, 0)
+
+    def test_a_strong_load_of_a_library_the_list_never_examined_fails(self):
+        """Deny by default: a framework the app newly links has no proof it exists on the floor."""
+        lists = self.tmpdir()
+        full_list(lists, "14.0", ["_kill"], [LIBSYSTEM])
+        run = self.scan(macho("_OBJC_CLASS_$_NewerThing", library=NEW_FRAMEWORK), exports_dir=lists)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("never examined", run.stdout)
+        self.assertEqual(self.scan(macho("_OBJC_CLASS_$_NewerThing", weak_library=True, library=NEW_FRAMEWORK),
+                                   exports_dir=lists).returncode, 0)
+
+    def test_every_checked_in_list_is_named_for_the_build_routing(self):
+        on_disk = {f"macos-floor/{p.name}" for p in FULL_14_0.parent.iterdir() if p.suffix in (".bin", ".json")}
+        self.assertEqual(on_disk, set(macho_minos.FLOOR_LISTS))
+
+    def test_parse_dump_reads_the_14_and_27_dyld_info_formats(self):
+        dump = "\n".join([
+            "### sw_vers", "ProductName:\t\tmacOS", "ProductVersion:\t\t14.0", "BuildVersion:\t\t23A339",
+            f"### {LIBSYSTEM}", f"{LIBSYSTEM} [arm64e]:", "    -exports:", "        offset      symbol",
+            "        0x49AE9D60  ___crashreporter_info__", "        0x00001AAC  dyld_stub_binder",
+            "        0x00002000  _vDSP_vadd [resolver=0x1234]",
+            "#### dependents", f"{LIBSYSTEM} [arm64e]:", "    -dependents:", "        attributes     load path",
+            "        re-export      /usr/lib/system/libsystem_kernel.dylib",
+            "### /usr/lib/system/libsystem_kernel.dylib", "/usr/lib/system/libsystem_kernel.dylib [arm64e]:",
+            "    -exports:", "        offset      symbol", "        0x00000010  _kill",
+            "#### dependents", "/usr/lib/system/libsystem_kernel.dylib [arm64e]:", "    -linked_dylibs:",
+            "        attributes       load path", "        re-export        /usr/lib/system/libother.dylib",
+            "### /System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+            "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate [arm64e]:", "    -exports:",
+            "        offset      symbol",
+            f"### {NEW_FRAMEWORK}", "#### dependents", ""])
+        sw, libs, opened = macho_minos.parse_dump(dump)
+        self.assertEqual((sw["ProductVersion"], sw["BuildVersion"]), ("14.0", "23A339"))
+        self.assertEqual(libs[LIBSYSTEM], ["___crashreporter_info__", "dyld_stub_binder", "_vDSP_vadd"])
+        self.assertEqual(libs["/usr/lib/system/libsystem_kernel.dylib"], ["_kill"])
+        self.assertNotIn("/usr/lib/system/libother.dylib", libs)
+        # An umbrella that exports nothing itself is on the system; a library dyld_info could not open is not.
+        self.assertIn("/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate", opened)
+        self.assertNotIn(NEW_FRAMEWORK, opened)
 
 
 if __name__ == "__main__":
