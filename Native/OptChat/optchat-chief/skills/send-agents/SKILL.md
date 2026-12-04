@@ -1,13 +1,14 @@
 ---
 name: send-agents
-description: Send Claude or Codex on a task as an agent chat in the cmux app, each in its own workspace at the top of the sidebar, and follow it until its pull request lands. Use when the person says "send Claude", "send Codex", "start Claude on X" or "an agent for each of these", and when an agent's pull request merges.
+description: Send Claude or Codex on a task as an agent chat in the cmux app, each in its own workspace at the top of the sidebar, and follow it until its work lands the way the person's landing rule says. Use when the person says "send Claude", "send Codex", "start Claude on X" or "an agent for each of these", and when an agent's pull request merges.
 cmux-managed: true
 ---
 
 # Sending agents
 
 "Send Claude on X" means a new agent chat the person sees in the cmux app,
-one per task, that does the work and opens a pull request. Do it yourself,
+one per task, that does the work and lands it the way the person's landing
+rule for that repository says. Do it yourself,
 now, one chat per task: never a subagent whose job is to start agents,
 never a terminal (unless the person says terminal), never a message to a
 chat that is already open on something else.
@@ -61,7 +62,10 @@ cmux --json agents chat new --top --harness claude --model claude-opus-5-5 \
 
 The person's own words for the task first, then these lines (they are the
 standing rules for every agent you send; add the person's own rules that
-apply, in their words):
+apply, in their words). LANDING_RULE is the person's landing rule for that
+repository; with none yet, it is "commit on a work branch, push nothing and
+open no pull request; report the branch", and you ask the person the landing
+question when the work is ready:
 
 ```
 Do the work yourself: never start other agent chats or workspaces; use
@@ -69,12 +73,13 @@ in-process subagents only if you need them.
 Make a complete fix, not only an investigation. Work on your own: make
 the choices you can make yourself instead of asking. Verify it yourself as
 far as you can (tests, a dev build) before you call it done.
-Open a pull request when it works, and open it in a browser in the right
+Land it the way these rules say: LANDING_RULE. When that is a pull
+request, open it when it works, and open it in a browser in the right
 split of your own workspace: `cmux identify --json` gives your pane
 (.caller.pane); split it with `cmux --json pane <pane_…> split --right
 --ratio 0.5` and `cmux browser open <PR URL> --pane <new pane_…>`. Never
 use the `current` or `focused` selectors and never pass --focus.
-Keep going until the pull request is ready: checks your change broke are
+When that is a pull request: Keep going until the pull request is ready: checks your change broke are
 fixed, review comments answered, merge conflicts resolved and pushed into
 the pull request (not only resolved locally). Then stop.
 If you launch a dev build, quit it once you are done verifying it, or when

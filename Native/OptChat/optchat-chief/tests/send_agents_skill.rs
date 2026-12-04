@@ -38,6 +38,7 @@ fn the_send_agents_skill_ships_with_the_whole_recipe() {
         "--harness codex",
         "No GitHub issue by default",
         "only when the person asks for one",
+        "LANDING_RULE",
         "never the person's raw prompt",
         "`<issue#>: <3-5 words>`",
         "the issue number with no `#`",

@@ -253,7 +253,7 @@ fn the_cloud_base_names_the_tools_it_does_offer() {
         "to a subagent",
         "sleep(seconds, note)",
         "remember(text)",
-        "a reaction alone",
+        "react to it with a like",
         "\"[id]\"",
     ] {
         assert!(text.contains(present), "{present:?} missing");
@@ -309,7 +309,9 @@ fn every_local_chief_knows_how_to_send_agents_and_drive_workspaces() {
             "- Verify: say a thing is sent, done or fixed only after you saw it",
             "diagnosis is a claim: check it against real data",
             "One agent per task",
-            "open a pull request in the right split of its own workspace and keep going until it is ready",
+            "land as the user's landing rule for that repository says",
+            "a pull request opens in the right split of its own workspace",
+            "with no rule yet commit on a work branch and stop there",
             "quit any dev build it launched",
             "Then check `cmux agents chat state <chat>` shows it running",
             "When its pull request merges, close the workspace you made for it.",
