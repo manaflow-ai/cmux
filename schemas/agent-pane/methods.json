@@ -141,6 +141,7 @@
     "catalog.refresh": {"params": []},
     "_acpmux/info": {"params": ["sessionId", "waitLogs", "includeLiveTree"]},
     "_acpmux/request_state": {"params": []},
+    "_acpmux/ping": {"params": []},
     "_acpmux/place_chat": {"params": ["where", "targets", "parent", "key"]},
     "_acpmux/prompts_list": {"params": []},
     "_acpmux/prompts_save": {"params": ["name", "text"]},

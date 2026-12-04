@@ -455,6 +455,11 @@ pub mod method {
     /// proof, per request, that a slow answer is still being worked on (webviews `direct.ts`
     /// `checkRequests`). Answered in order with the connection's requests, never queued for a slot.
     pub const MUX_REQUEST_STATE: &str = "_acpmux/request_state";
+    /// The agent pane's liveness probe (webviews `direct.ts` `probeDaemon`): `{}` -> `{}`.
+    /// Answered by the connection's reader itself, never queued for a slot or a handler task,
+    /// and sent in the read lane (`server/outbound.rs`), so its answer measures whether the daemon
+    /// runs at all, not how long a busy daemon takes to serve its other requests.
+    pub const MUX_PING: &str = "_acpmux/ping";
 
     // acpmux extension namespace. Everything a plain ACP client does not need.
     pub const MUX_STATUS: &str = "_acpmux/status";

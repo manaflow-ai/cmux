@@ -225,6 +225,13 @@ pub(super) async fn serve_connection_from(
                     Some(&m),
                 );
             }
+            // The pane's liveness probe (`direct.ts` `probeDaemon`): answered here, by the
+            // reader, in the read lane. Never a slot, a handler task or a hub lock, so a daemon
+            // that has every slot taken or a huge replay queued still proves it runs within one
+            // read; a `_acpmux/peers` probe built a ~0.5 MB list of every machine per ask.
+            Message::Request { id, method: m, .. } if m == method::MUX_PING => {
+                conn.send_replying(&Message::ok(id, json!({})), Some(&m));
+            }
             Message::Request { id, method: m, mut params } => {
                 if m == method::MUX_SHUTDOWN {
                     tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: read");

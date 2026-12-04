@@ -1393,6 +1393,8 @@ export class AcpmuxDirectClient {
   /// shows "Waiting for the agent service", never for a merely slow daemon (Leo, 2026-11-19:
   /// the GUI too coupled to load, size and history). UI state, not failure.
   private daemonWaitingSince?: number;
+  /// The liveness probe's method (`probeDaemon`): the ping, or `_acpmux/peers` once a host refused it.
+  private daemonProbeMethod: typeof DAEMON_PING_METHOD | typeof DAEMON_PEERS_PROBE_METHOD = DAEMON_PING_METHOD;
   /// Waiting pending requests (`markWaiting`, `noteRequestSettled`): no per-reply walk (N²).
   private waitingRequests = 0;
   private daemonLastFrameAt = Date.now();
@@ -6363,6 +6365,13 @@ export class AcpmuxDirectClient {
   /// errors (`data.origin: "native"`): no proof; the deadline gives up.
   private probeAnswered(message: Reply): void {
     const data = message.error?.data as { code?: unknown; origin?: unknown } | undefined;
+    if (probeRefusals.has(String(data?.code)) && this.daemonProbeMethod === DAEMON_PING_METHOD) {
+      // A host that does not relay the ping yet: probe again at once with `_acpmux/peers`.
+      this.daemonProbeMethod = DAEMON_PEERS_PROBE_METHOD;
+      this.wire.lifecycle("liveness ping refused, probing with peers", { code: String(data?.code) });
+      const socket = this.socket;
+      if (socket && socket.readyState === WebSocket.OPEN && !this.closed) return this.probeDaemon(socket);
+    }
     const refused = probeRefusals.has(String(data?.code));
     if (message.error && !refused && data?.origin === "native") return;
     this.daemonProbe = undefined;
@@ -6508,12 +6517,15 @@ export class AcpmuxDirectClient {
     this.armRequestCheck();
   }
 
-  /// Off-budget probe; any reply proves life (`probeAnswered`). `_acpmux/peers` reaches the
-  /// daemon; `_acpmux/status` is bridge-answered.
+  /// Off-budget probe; any reply proves life (`probeAnswered`). `_acpmux/ping` is answered by
+  /// the daemon's connection reader in its read lane (`server/connection_loop.rs`), so it measures
+  /// whether the daemon runs, not how long its other requests take; a relay or host that refuses it
+  /// (an older app) gets `_acpmux/peers`, which reaches the daemon too. `_acpmux/status` is
+  /// bridge-answered.
   private probeDaemon(socket: WebSocket): void {
     if (!this.browserMaySend()) return;
     const id = this.nextRequest++;
-    const method = "_acpmux/peers";
+    const method = this.daemonProbeMethod;
     const text = JSON.stringify({ jsonrpc: "2.0", id, method, params: {} });
     this.daemonProbe = { at: Date.now(), id };
     // Daemon owes an answer from here.
@@ -18701,6 +18713,10 @@ function hostNotification(notification: Notification): boolean {
   if (typeof method !== "string" || method.startsWith("_cmux/")) return true;
   return method === "_acpmux/lagged" && notification.params?.reason === "host_queue_full";
 }
+
+/// The liveness probe (`probeDaemon`) and its fallback for a host that does not relay it.
+export const DAEMON_PING_METHOD = "_acpmux/ping";
+export const DAEMON_PEERS_PROBE_METHOD = "_acpmux/peers";
 
 /// Host refusals of the probe method itself.
 const probeRefusals = new Set(["remote.unsupported", "transport.method_refused", "native.unsupported"]);

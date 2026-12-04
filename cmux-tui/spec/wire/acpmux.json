@@ -283,6 +283,7 @@
     "method:_acpmux/peers",
     "method:_acpmux/perf",
     "method:_acpmux/person_enroll",
+    "method:_acpmux/ping",
     "method:_acpmux/place",
     "method:_acpmux/place_chat",
     "method:_acpmux/place_get",

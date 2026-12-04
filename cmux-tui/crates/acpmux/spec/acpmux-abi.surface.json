@@ -19100,6 +19100,12 @@
         "required": true
       }
     },
+    "request:_acpmux/ping": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/place": {
       "/*untyped*": {
         "ty": "json",
@@ -40022,6 +40028,12 @@
       },
       "/data/workingBelow": {
         "ty": "boolean"
+      }
+    },
+    "response:_acpmux/ping": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "response:_acpmux/place": {

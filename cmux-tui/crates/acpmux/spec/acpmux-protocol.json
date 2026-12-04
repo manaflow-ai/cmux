@@ -148,6 +148,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/ping",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "acp.session.fork",
       "params": {
         "$ref": "#/types/ForkParams"

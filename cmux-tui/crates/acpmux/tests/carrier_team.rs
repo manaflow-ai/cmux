@@ -343,6 +343,12 @@ async fn a_teammate_granted_chat_a_works_a_and_is_refused_b_and_every_other_verb
             assert_eq!(r["result"].as_object().map(|o| o.len()), Some(2), "{m}: {r}");
             continue;
         }
+        // The liveness ping is answered by the connection's reader before any gate too
+        // (`server/connection_loop.rs`): `{}`, which names nothing.
+        if m == method::MUX_PING {
+            assert_eq!(r["result"], json!({}), "{m}: {r}");
+            continue;
+        }
         assert_team_refused(m, &r);
     }
 

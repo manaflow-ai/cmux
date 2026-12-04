@@ -210,6 +210,8 @@ pub fn registry() -> Vec<MethodDecl> {
         ),
         // Which of the connection's requests still run (server/in_flight.rs `states`).
         untyped(method::MUX_REQUEST_STATE, Request),
+        // The pane's liveness probe, answered by the connection's reader (server/connection_loop.rs).
+        untyped(method::MUX_PING, Request),
         // ACP extensions acpmux names in the acp.* space.
         request::<ForkParams, Value>(method::ACP_SESSION_FORK),
         keyed::<params::TrustGetParams>(method::ACP_TRUST_GET, Request),
