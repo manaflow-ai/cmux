@@ -444,9 +444,8 @@ public final class CloudSetup {
         await launchReadiness(harness: harness, model: model, account: account).choice
     }
 
-    /// Selects the credential used by a Cloud launch and supplies the setup refusal when needed.
-    public func launchReadiness(harness: String?, model: String?, account: String? = nil, readyClaude: Bool = false) async -> (choice: Choice, refusal: Refusal?) {
-        let snapshot = routed(await read?() ?? .init(personal: nil, organization: nil))
+    var lastRead: (snapshot: Snapshot, at: Date)?; var readBehind: Task<Void, Never>? // cmux#73990 (CloudSetup+ReadReuse.swift)
+    func launchReadiness(_ snapshot: Snapshot, harness: String?, model: String?, account: String?, readyClaude: Bool) async -> (choice: Choice, refusal: Refusal?) {
         let normalized = (harness ?? "claude").lowercased()
         let isEndpointProfile = snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true
         if isEndpointProfile || normalized == "openrouter" {
@@ -562,7 +561,7 @@ public final class CloudSetup {
     }
 
     /// `snapshot` without the organization families a start found unrouted.
-    private func routed(_ snapshot: Snapshot) -> Snapshot {
+    func routed(_ snapshot: Snapshot) -> Snapshot {
         var snapshot = snapshot
         snapshot.personal?.removeAll { $0.kind.map { Self.localOnlyPlanKinds.contains($0) } == true }
         snapshot.organization?.subtract(unroutedOrganization)
@@ -693,6 +692,7 @@ public final class CloudSetup {
 
     /// The connections changed: every wait checks again.
     public func connectionsChanged() {
+        lastRead = nil
         changes += 1
         let woken = waiters
         waiters = [:]

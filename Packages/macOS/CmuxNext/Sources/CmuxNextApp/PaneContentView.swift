@@ -418,7 +418,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 
     /// Lets the content view go without touching it if another pane took it. `parks` (a first
     /// visit, whose surface comes next frame): it stays here, hidden (`retire`), not out of the window.
-    func detachContent(parks: Bool = false) {
+    /// `keepsClosed` (the pane is tearing down): lets `keepsClosedPage` reparent an untouched New Tab
+    /// page into the window's spare parking so closing a split recycles it in-window instead of detaching.
+    func detachContent(parks: Bool = false, keepsClosed: Bool = false) {
         // The strip's band pins end before the browser leaves (R109).
         releaseBand()
         // A displaced or closed page cannot reveal this pane's saved frame anymore.
@@ -430,7 +432,13 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         (shown as? AgentPaneView)?.onNativeToolMenuRequested = nil
         content = nil
         refreshNativeToolOwner()
-        if let shown { if parks { retire(shown) } else { shown.removeFromSuperview() } }
+        if let shown {
+            if parks {
+                retire(shown)
+            } else if !(keepsClosed && keepsClosedPage?(shown) == true) {
+                shown.removeFromSuperview()
+            }
+        }
         applyCornerRadius()
         updateBand()
         reportHeaderIfChanged()

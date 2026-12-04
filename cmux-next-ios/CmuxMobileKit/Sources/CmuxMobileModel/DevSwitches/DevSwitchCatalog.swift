@@ -21,5 +21,6 @@ extension DevSwitches {
         FeedGate.devSwitch,
         .chatGallery,
         .stressMockAgents,
+        .tabsQuickSlideLanding,
     ]
 }
