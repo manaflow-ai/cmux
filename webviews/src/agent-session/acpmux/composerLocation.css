@@ -2250,8 +2250,11 @@
 .acpmux-team-tag { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--ds-space-fixed-1); min-width: 0; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); white-space: nowrap; }
 .acpmux-team-tag > svg { flex: none; }
 .acpmux-team-tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* The MacBook and every device glyph keep their view box's wide aspect in chips and menus alike, at one ink size
-   (environmentIcon.css); this strip's 1.25 x 1 box drew it 14.4 x 8.1 px, smaller than the started chat's chip. */
+/* Composer chips keep the MacBook's wide aspect; menus keep their shared icon column. */
+:is(.acpmux-location-button, .acpmux-location-readonly) > .acpmux-icon.acpmux-macbook-icon {
+  width: calc(var(--ui-ghost-icon-size) * 1.25);
+  height: var(--ui-ghost-icon-size);
+}
 
 /* The folder location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the
    height the person gave it, not its own cap, and scrolls inside it; the search field and the actions
