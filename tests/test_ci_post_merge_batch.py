@@ -236,6 +236,31 @@ class WebTickTest(unittest.TestCase):
             self.assertEqual(pmb.cmd_tick(args), 0)
         self.assertFalse([p for p in dispatched if pmb.WORKFLOW in p])
 
+    def test_a_run_whose_jobs_read_502s_at_100_is_read_in_smaller_pages(self) -> None:
+        # Run 47012618671: per_page=100 answered HTTP 502 on every try, per_page=30 answered; every tick read its
+        # jobs, ended red, and started no batch for over 48 h (cmux NEXT post-merge batch tick, 2026-12-02..04).
+        jobs = [{"id": i, "name": "judge" if i == 134 else f"job {i}", "conclusion": "success"} for i in range(135)]
+        reads = []
+
+        def api(path, method="GET", fields=None, **_):
+            reads.append(path)
+            query = dict(part.split("=") for part in path.split("?")[1].split("&"))
+            per_page, page = int(query["per_page"]), int(query["page"])
+            if per_page == 100:
+                raise RuntimeError(f"gh api GET {path}: gh: Server Error (HTTP 502)")
+            return {"jobs": jobs[(page - 1) * per_page:page * per_page]}
+
+        with unittest.mock.patch("sys.stderr"):
+            got = pmb.run_jobs("o/r", 47012618671, api=api)
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertEqual(len(reads), 1 + 6)
+        # A rate limit or a 4xx is not this: it still raises, and the tick goes red as before.
+        for message in ("API rate limit exceeded (HTTP 403)", "Not Found (HTTP 404)"):
+            def refused(path, method="GET", fields=None, _m=message, **_):
+                raise RuntimeError(f"gh api GET {path}: {_m}")
+            with self.assertRaises(RuntimeError):
+                pmb.run_jobs("o/r", 1, api=refused)
+
     def test_a_tick_cancels_a_stalled_batch_and_starts_the_next(self) -> None:
         # Detector for a batch that holds the base: run 46164328032's shape, 200+ min live with no judge job.
         posts = []

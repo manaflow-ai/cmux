@@ -574,17 +574,38 @@ def list_runs(repo: str, branch: str, api=None, before: int = 0, batches: int = 
     return out
 
 
-def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
-    api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
+# GitHub answers some runs' jobs read with HTTP 502 at per_page=100 every time, not now and then: batch tick run
+# 47012618671 (135 jobs, attempt 2) failed page 1 at 100 on every try from 2026-12-02 ~07Z, while per_page=30 answered.
+# Every tick read that run's jobs (judged() on the newest batch), so every tick ended red and no tick started a batch
+# for over 48 h. A 5xx at 100 reads the run again in pages of SMALL_JOBS_PAGE, up to the same 500 jobs.
+JOBS_PAGE = 100
+SMALL_JOBS_PAGE = 25
+JOBS_CAP = 500
+
+
+def _run_jobs_paged(api, repo: str, run_id: int, per_page: int) -> list[dict]:
     jobs: list[dict] = []
     page = 1
     while True:
-        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}") or {}
+        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={per_page}&page={page}") or {}
         batch = list(data.get("jobs") or [])
         jobs += batch
-        if len(batch) < 100 or page >= 5:
+        if len(batch) < per_page or page * per_page >= JOBS_CAP:
             return jobs
         page += 1
+
+
+def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
+    api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
+    try:
+        return _run_jobs_paged(api, repo, run_id, JOBS_PAGE)
+    except RuntimeError as err:
+        text = str(err)
+        if RATE_LIMITED.search(text) or not SERVER_ERROR.search(text):
+            raise
+        print(f"::warning::run {run_id}'s jobs at per_page={JOBS_PAGE}: {text[-160:]}; reading it in pages of "
+              f"{SMALL_JOBS_PAGE}", file=sys.stderr)
+        return _run_jobs_paged(api, repo, run_id, SMALL_JOBS_PAGE)
 
 
 def job_base(name: str) -> str:
