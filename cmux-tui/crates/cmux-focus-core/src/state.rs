@@ -344,6 +344,12 @@ pub struct FocusState {
     pub remembered: HashMap<String, String>,
     /// Recently focused panes per workspace, newest first.
     pub history: HashMap<String, Vec<String>>,
+    /// Per workspace the window left while a zoom hid some of its panes:
+    /// those panes (`Topology::hidden` of its last topology). Its history
+    /// keeps them; its recent list by name leaves them out
+    /// (`recent_panes_of`). Dropped when the workspace is shown again.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub hidden_when_left: HashMap<String, BTreeSet<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expectation: Option<Expectation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -371,6 +377,7 @@ impl Default for FocusState {
             overlays: Vec::new(),
             remembered: HashMap::new(),
             history: HashMap::new(),
+            hidden_when_left: HashMap::new(),
             expectation: None,
             drag: None,
             browser_focus_mode: BTreeSet::new(),
@@ -392,6 +399,23 @@ impl FocusState {
         self.full_history()
             .iter()
             .filter(|p| topology.contains_pane(p))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// `workspace`'s recently focused panes, newest first, without a pane a
+    /// zoom hides: the shown workspace's `recent_panes`; another one's
+    /// history without the panes its last topology hid (`hidden_when_left`).
+    pub fn recent_panes_of(&self, workspace: &str) -> Vec<&str> {
+        if self.topology.workspace.as_deref() == Some(workspace) {
+            return self.recent_panes();
+        }
+        let hidden = self.hidden_when_left.get(workspace);
+        self.history
+            .get(workspace)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter(|p| hidden.is_none_or(|hidden| !hidden.contains(*p)))
             .map(String::as_str)
             .collect()
     }

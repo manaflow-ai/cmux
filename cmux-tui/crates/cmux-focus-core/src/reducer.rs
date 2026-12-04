@@ -273,6 +273,19 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
         if let (Some(workspace), Some(pane)) = (old.workspace.as_ref(), state.pane.clone()) {
             state.remembered.insert(workspace.clone(), pane);
         }
+        // The workspace left keeps its history; its list by name leaves out
+        // what its last topology hid. The one shown now has its topology.
+        if let Some(workspace) = old.workspace.as_ref() {
+            if old.hidden.is_empty() {
+                state.hidden_when_left.remove(workspace);
+            } else {
+                let hidden = old.hidden.iter().flatten().cloned().collect();
+                state.hidden_when_left.insert(workspace.clone(), hidden);
+            }
+        }
+        if let Some(workspace) = state.topology.workspace.as_ref() {
+            state.hidden_when_left.remove(workspace);
+        }
         let topology = &state.topology;
         state.pane = topology
             .workspace

@@ -266,3 +266,15 @@ fn the_same_hidden_panes_in_another_order_are_settled() {
     assert!(!changed, "another order of the hidden panes is a change: {effects:?}");
 }
 
+/// The window leaves workspace W while W is zoomed: W's list by name names no pane its last
+/// topology hid; its history keeps them, so after the unzoom the list has its old order again.
+#[test]
+fn a_workspace_left_zoomed_lists_no_hidden_pane_by_name() {
+    let mut state = walked(&WALK);
+    show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
+    show(&mut state, layout("v", &["p", "q"], None));
+    assert_eq!(state.recent_panes_of("w"), ["c"], "the list by name names a hidden pane");
+    show(&mut state, layout("w", &["a", "b", "c", "d"], None));
+    assert_eq!(state.recent_panes_of("w"), ["c", "d", "b", "a"], "the unzoom lost the order");
+    assert_eq!(state.recent_panes(), ["c", "d", "b", "a"]);
+}

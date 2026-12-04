@@ -312,19 +312,14 @@ impl FocusReply {
     ) -> &CmuxFocusStrings {
         self.list.clear();
         self.list_bytes.clear();
-        // The shown workspace's list leaves out the panes a zoom hides; another workspace's
-        // history is what it was when the window left it.
-        match workspace.filter(|w| state.topology.workspace.as_deref() != Some(*w)) {
-            Some(workspace) => {
-                for pane in state.history.get(workspace).map_or(&[][..], Vec::as_slice) {
-                    push(&mut self.list, &mut self.list_bytes, pane);
-                }
-            }
-            None => {
-                for pane in state.recent_panes() {
-                    push(&mut self.list, &mut self.list_bytes, pane);
-                }
-            }
+        // No pane a zoom hides: the shown workspace's, and another workspace's by the panes its
+        // last topology hid.
+        let recent = match workspace {
+            Some(workspace) => state.recent_panes_of(workspace),
+            None => state.recent_panes(),
+        };
+        for pane in recent {
+            push(&mut self.list, &mut self.list_bytes, pane);
         }
         self.finish_list()
     }

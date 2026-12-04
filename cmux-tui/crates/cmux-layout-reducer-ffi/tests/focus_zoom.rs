@@ -135,13 +135,18 @@ fn pane(id: &str) -> Value {
 
 /// Panes `shown`, one column each, of workspace `w`.
 fn shown(panes: &[&str]) -> Topology {
+    shown_in("w", panes)
+}
+
+/// Panes `shown`, one column each, of `workspace`.
+fn shown_in(workspace: &str, panes: &[&str]) -> Topology {
     let columns: Vec<Value> = panes
         .iter()
         .map(|id| serde_json::json!({"id": format!("col-{id}"), "panes": [id]}))
         .collect();
     let listed: Vec<Value> = panes.iter().map(|id| pane(id)).collect();
     serde_json::from_value(
-        serde_json::json!({"workspace": "w", "panes": listed, "screens": [columns]}),
+        serde_json::json!({"workspace": workspace, "panes": listed, "screens": [columns]}),
     )
     .unwrap()
 }
@@ -353,6 +358,18 @@ fn the_same_hidden_panes_in_another_order_change_nothing() {
     let reordered = zoomed("c", &["d", "a", "b"]);
     let reply = reordered.send_to(handle.0);
     assert_eq!((reply.ok, reply.changed), (1, 0), "another order of the hidden panes is a change");
+}
+
+/// The window leaves workspace W while W is zoomed: W's list by name names no pane its last
+/// topology hid. Back on W after the unzoom, the list has its old order again.
+#[test]
+fn a_workspace_left_zoomed_lists_no_hidden_pane_by_name() {
+    let handle = Handle::walked(&WALK);
+    zoomed("c", &["a", "b", "d"]).send_to(handle.0);
+    Wire::of(&shown_in("v", &["p", "q"])).send_to(handle.0);
+    assert_eq!(handle.recent(Some("w")), ["c"], "the list by name names a hidden pane");
+    Wire::of(&shown(&["a", "b", "c", "d"])).send_to(handle.0);
+    assert_eq!(handle.recent(Some("w")), ["c", "d", "b", "a"], "the unzoom lost the order");
 }
 
 /// A hidden pane is no focus target: FocusPane is ignored, SelectTab is remembered only.
