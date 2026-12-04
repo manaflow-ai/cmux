@@ -573,8 +573,7 @@ public final class CloudSetup {
     /// makes (``Snapshot/serves(_:)``, without unrouted organization keys). A family the read could not decide is
     /// left out: "not served" needs both this Mac's connections and the team's keys read (a team key read that was
     /// still loading must not show Connect for a family the team serves). With no reader the answer is empty, and
-    /// the picker shows nothing (`cloud.setup.state`).
-    /// `machineLogins` (``serving()``): a Claude login on any of the person's machines counts with no `machine` named (#70380).
+    /// the picker shows nothing (`cloud.setup.state`). `machineLogins` (``serving()``): any machine's Claude login counts.
     public func served(machine: String? = nil, environment: String? = nil, machineLogins: Bool = false) async -> Readiness {
         var initial = Readiness()
         if let machine, let environment {
