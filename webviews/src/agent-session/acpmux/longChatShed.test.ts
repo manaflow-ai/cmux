@@ -425,17 +425,54 @@ test("a shed keeps every record of the view's oldest row, however far back past 
 
 test("a turn that never ends, its prompt at the view's top, still sheds: the kept row's span stays capped (#73317)", async () => {
   // The running turn's prompt is the view's oldest row (its steps fold under it): a row of a running turn keeps
-  // only `HELD_KEPT` past the count cut, so the turn's records never pile up.
+  // at most `HELD_IN_VIEW` past the count cut (the rows on screen stay held, #70346), so the turn's records never
+  // pile up past that.
   const chat = await streamed(neverEnding, 16_000, (keepFrom, _pane, snapshot) => {
     const prompt = snapshot.rows.find((row) => row.text === "coordinate");
     if (prompt) keepFrom(String(prompt.id), Number(prompt.at));
     return false;
   });
   try {
-    const { HELD_KEPT } = await import("./direct");
+    const { HELD_IN_VIEW } = await import("./direct/heldRecords");
     expect(chat.sheds).toBeGreaterThan(1);
-    // A shed that keeps the view's row retries `HELD_RETRY` records later: flat, within a shed's span.
-    expect(chat.pane.events.length).toBeLessThanOrEqual(chat.HELD_RECORDS + HELD_KEPT);
+    // A shed that keeps the view's row retries `HELD_RETRY` records later: flat, within the in-view allowance.
+    expect(chat.pane.events.length).toBeLessThanOrEqual(chat.HELD_RECORDS + HELD_IN_VIEW);
+  } finally {
+    chat.cleanup();
+  }
+}, 300_000);
+
+test("a shed while following never cuts the rows on screen, however many records they span", async () => {
+  const { HELD_KEPT, HELD_RECORDS } = await import("./direct");
+  // Leo, 2026-11-30: the stack of messages above "keeps reloading, keeps re-rendering". In a coordinator's turn that
+  // never ends, records keep coming while the screen's oldest row stays put (calls stream into rows already drawn).
+  // Once the held records passed that row by more than `HELD_KEPT` past the count's cut, the shed cut through the
+  // rows on screen; the view read them back as an older page and the next records shed them again.
+  let kept: { id: string; at: number; from: number } | undefined;
+  let cutThrough = false;
+  let sheds = 0;
+  let oldest = 1;
+  const chat = await streamed(neverEnding, 12_000, (keepFrom, pane, snapshot) => {
+    const first = pane.events[0]?.seq ?? 1;
+    if (first > oldest) sheds += 1;
+    oldest = first;
+    if (kept) {
+      if (!snapshot.rows.some((row) => row.id === kept!.id)) cutThrough = true;
+      return cutThrough || pane.events.at(-1)!.seq > kept.from + 2 * HELD_RECORDS;
+    }
+    if (pane.events.length < HELD_RECORDS - 50) return false;
+    const at = pane.events[10]!.at;
+    const row = snapshot.rows.find((candidate) => Number(candidate.at) >= at && typeof candidate.id === "string");
+    if (!row) return false;
+    kept = { id: String(row.id), at: Number(row.at), from: pane.events.at(-1)!.seq };
+    keepFrom(kept.id, kept.at);
+    return false;
+  });
+  try {
+    expect(kept, "a row to keep from").toBeDefined();
+    expect(sheds, "the chat shed while the row was on screen").toBeGreaterThan(0);
+    expect(cutThrough, "a shed cut the row on screen").toBe(false);
+    expect(chat.pane.events.length, "held stays bounded").toBeLessThan(HELD_RECORDS + 4 * HELD_KEPT * 2 + 500);
   } finally {
     chat.cleanup();
   }

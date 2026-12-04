@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "type": "subscriptionLocalizations",
+      "id": "237c7670-3917-4a62-becb-c55c5be8ee73",
+      "attributes": {
+        "name": "cmux Plus",
+        "locale": "en-US",
+        "description": "30,000 machine-minutes a month and 1 Chief",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/237c7670-3917-4a62-becb-c55c5be8ee73"
+      }
+    },
+    {
+      "type": "subscriptionLocalizations",
+      "id": "ef0584d2-e787-402e-b05b-1668b16f1508",
+      "attributes": {
+        "name": "cmux Plus",
+        "locale": "ja",
+        "description": "毎月30,000マシン分とChief 1体",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/ef0584d2-e787-402e-b05b-1668b16f1508"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160813/subscriptionLocalizations?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 2,
+      "limit": 200
+    }
+  }
+}
