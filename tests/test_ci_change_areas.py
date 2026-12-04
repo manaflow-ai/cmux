@@ -2427,6 +2427,35 @@ def test_router_change_with_app_source_uses_trusted_base_product_routing() -> No
     assert outputs == ["macos=true", "web=false", "agent_session_web=false", "swift_packages=false", "release_build=true"]
 
 
+def test_trusted_base_router_includes_vendored_swift_package_manifests() -> None:
+    manifest = "vendor/stack-auth-swift-sdk-prerelease/Package.swift"
+    result, outputs = run_detect_step_for_paths(
+        [
+            "scripts/ci/detect_ci_change_areas.py",
+            "Packages/iOS/CmuxMobileShellModel/Sources/CmuxMobileShellModel/Probe.swift",
+        ],
+        base_files={manifest: (ROOT / manifest).read_text(encoding="utf-8")},
+    )
+
+    assert "classifying product inputs with the trusted base router" in result.stdout
+    assert "macos=false" in outputs, (outputs, result.stderr)
+    assert "release_build=false" in outputs, (outputs, result.stderr)
+
+
+def test_trusted_base_router_reads_the_swift_package_test_lane() -> None:
+    lane = "scripts/ci/package-test-lane.sh"
+    result, outputs = run_detect_step_for_paths(
+        [
+            "scripts/ci/detect_ci_change_areas.py",
+            "Packages/macOS/CmuxUpdater/Tests/CmuxUpdaterTests/Probe.swift",
+        ],
+        base_files={lane: (ROOT / lane).read_text(encoding="utf-8")},
+    )
+
+    assert "classifying product inputs with the trusted base router" in result.stdout
+    assert "swift_packages=true" in outputs, (outputs, result.stderr)
+
+
 def test_owned_control_plane_helper_reaches_detector_instead_of_fail_open_guard() -> None:
     result, outputs = run_detect_step_for_paths(["scripts/ci/download-run-artifact.py"])
 
