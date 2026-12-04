@@ -283,6 +283,9 @@ extension AgentPaneView: PanePaintHoldUnseen {
         // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold.
         guard holdsPageAway, chromiumMoveWait == nil else { return }
         holdsPageAway = false
+        // Not painted at the hold's limit, over a picture drawn meanwhile: it stays away until its first frame, as a page
+        // held for its picture from the show (``holdChromiumPageUntilPainted(rebuilt:)``), never in place in pieces over it.
+        if !model.hasPainted, ground.standsOverPicture { return holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }) }
         pageContent.frame = topBar.pageFrame(in: bounds)
         applyNativeRects() // the tab row's holes, taken while it was away, follow it back
         pageContent.layoutSubtreeIfNeeded()
