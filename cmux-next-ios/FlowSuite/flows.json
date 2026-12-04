@@ -547,6 +547,21 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
         "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
+    },
+    {
+      "id": "terminal-open-no-false-shell-ended",
+      "title": "Opening a workspace focused on a terminal the Mac parked (lazy start) never flashes \"The shell ended.\"; a shell that truly ended still shows it with Restart Shell Here",
+      "source": ["pr:73881"],
+      "kit": ["CmuxMobileLiveTests/ShellEndedWhileOpeningTests"],
+      "ui": ["ShellEndedOverlayUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Panes.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Workspace.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+ShellOpen.swift",
+        "cmux-next-ios/UITests/ShellEndedOverlayUITests.swift"
+      ]
     }
   ]
 }

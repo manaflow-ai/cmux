@@ -1670,6 +1670,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
 
+    /// Whether the page shows `tab` as a shell that ended ("The shell ended.", Restart Shell
+    /// Here): its Mac's live list says so. Last-known rows (a cold launch, a link still coming up)
+    /// may name a shell the Mac has started again since: until the Mac answers, the page shows
+    /// the terminal opening (its last frame), never the dead-tab overlay.
+    public func showsEndedShell(_ tab: WorkspaceTab) -> Bool {
+        tab.hasEndedShell && !awaitsMacList
+    }
+
     /// Restart Shell Here: the Mac starts the tab's shell again; the tab turns live when
     /// the Mac's tree says so.
     public func restartShell(_ id: TabsKitTab.ID) async {
@@ -2398,7 +2406,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             let copy = TabsKitMenuItem(title: "Copy Directory", systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.subtitle ?? workspace.directory }
             // The Mac shows Restart Shell Here only on a tab whose shell ended.
-            let restart = tab.hasEndedShell && canEditTabs
+            let restart = showsEndedShell(tab) && canEditTabs
                 ? [TabsKitMenuItem(title: Self.restartShellTitle, systemImage: "arrow.counterclockwise") { [weak self] in
                     Task { await self?.restartShell(tab.id) }
                 }] : []
@@ -2536,7 +2544,7 @@ struct WorkspaceTabPage: View {
         source.terminal.page(for: tab, in: workspace, context: terminalContext)
             .overlay {
                 // The Mac's dead-tab overlay: the shell ended; its button restarts it.
-                if tab.hasEndedShell {
+                if source.showsEndedShell(tab) {
                     VStack(spacing: 12) {
                         Text("The shell ended.").font(.headline)
                         Button(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise") {
