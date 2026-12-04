@@ -1,5 +1,6 @@
 #if DEBUG && os(iOS)
 import CmuxMobileModel
+import CmuxSpinner
 import SwiftUI
 
 /// The Chats list (``AgentChatsList``, the screen's own `List`) on fixed chats, for screenshots and
@@ -41,7 +42,7 @@ public struct AgentChatsGallery: View {
                 case .loaded:
                     AgentChatsList(model: model, macName: "Studio Mac", openHere: { _ in nil }, openNew: { _ in nil })
                 case .loading:
-                    ProgressView()
+                    CmuxSpinner(.large, role: .page)
                 case .failed(let message):
                     ContentUnavailableView("Couldn't load chats", systemImage: "exclamationmark.triangle", description: Text(message))
                         .accessibilityIdentifier("agentChats.failed")
@@ -162,7 +163,8 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         // motion: not an animation; the gallery's Mac answers after a network-like delay.
-        try await Task.sleep(for: cursor == nil ? .milliseconds(600)
+        // `hold`: the first page never comes while a capture looks at the loading state.
+        try await Task.sleep(for: cursor == nil ? (scenario == "hold" ? .seconds(600) : .milliseconds(600))
                              : scenario == "stall" ? .seconds(600) : scenario == "slow" ? .seconds(6) : .milliseconds(600))
         if scenario == "firstfail" { throw Refused() }
         if Self.searchScenarios.contains(scenario) {

@@ -1179,7 +1179,7 @@ struct MacConversationScreen: View {
             if let session = loader.session ?? shownKept {
                 ChiefConversationScreen(session: session)
             } else {
-                CmuxSpinner().accessibilityIdentifier("home.conversation.loading")
+                CmuxSpinner(role: .page).accessibilityIdentifier("home.conversation.loading")
             }
         }
         // Owned by the screen: a retry button disappearing cannot cancel the load it requested.
@@ -1378,14 +1378,25 @@ struct ChiefAvatar: View {
 /// The three-dot typing bubble Messages shows on a pinned avatar. The dots
 /// pulse with a Core Animation animation on the render server: no per-frame
 /// body while a Chief types (it was a `TimelineView(.animation)` per bubble).
+/// When the agent-thinking DEV switch (`ui.spinner.thinking`) picks another
+/// style than the dots, the bubble draws that spinner in their place.
 struct TypingBubble: View {
+    @AppStorage(CmuxSpinnerStyle.switchKey) private var everywhere = CmuxSpinnerStyle.automatic
+    @AppStorage(CmuxSpinnerRole.thinking.switchKey) private var thinking = ""
+
     var body: some View {
-        TypingDots()
-            .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(theme.colors.surfaceRaised.color, in: .capsule)
-            .accessibilityLabel("Typing")
+        Group {
+            if CmuxSpinnerStyle.resolve(role: .thinking, everywhere: everywhere, roleValue: thinking) == .dots {
+                TypingDots()
+            } else {
+                CmuxSpinner(size: 16, tint: theme.colors.label2.color, role: .thinking)
+            }
+        }
+        .frame(width: TypingDotsView.width, height: TypingDotsView.dot)
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(theme.colors.surfaceRaised.color, in: .capsule)
+        .accessibilityLabel("Typing")
     }
 }
 
