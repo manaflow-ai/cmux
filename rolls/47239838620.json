@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47239838620",
+  "recorded_at": "2026-12-04T01:27:13Z",
+  "reason": "cmux-tui ca609fa882b8 changes the image's cmux-tui (pinned d0a16be399a0)",
+  "dry_run": false,
+  "cmux_tui": "ca609fa882b8094d61932e5f9b71e5f7f3ea9607",
+  "fixes": [
+    {
+      "sha": "4afbdefbfd3a37153899b689b8a24da068aad007",
+      "mergedAt": "2026-12-03T16:27:46-08:00",
+      "subject": "cmux-tui, cmux-remote: flip CMUX_VM_READY_STATE_PUSH and CMUX_REMOTE_SNAPSHOT_RESUME on by default (#73909)"
+    },
+    {
+      "sha": "05fc9190cb4f02724609f23f0a0e71415f70197c",
+      "mergedAt": "2026-12-03T16:22:40-08:00",
+      "subject": "chat.rows: the daemon says a retry failed again; the page stops working it out (#71156)"
+    },
+    {
+      "sha": "6ce04b909c393c36434304af60479f5c8d803512",
+      "mergedAt": "2026-12-03T16:22:03-08:00",
+      "subject": "Agents: one git fetch for every session asking the same, and whole-tree searches take turns (flag, off) (#70695)"
+    },
+    {
+      "sha": "b690c6247d9c9a487112f1bff4fd527ebd5d7f94",
+      "mergedAt": "2026-12-03T16:20:27-08:00",
+      "subject": "Cloud machine agents: cmux wait pr|run names the failed step; cmux worktree add makes a second checkout in seconds (#72152)"
+    },
+    {
+      "sha": "43a45db3a72f796540da0d1cea1a61033c99c675",
+      "mergedAt": "2026-12-03T16:06:39-08:00",
+      "subject": "Agents request a passkey and wait for Leo's click: browser passkey --reason/--wait, passkey-status (#70447)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T01:27:13Z",
+    "snapshot_id": "sh-4cacf98093884123b0a1c38464db1113",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47239838620): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9c84faeeffd611e915ab1c9eb292ccfabb1d6f13",
+    "image": "cloud-native-auto-ca609fa8-47239838620-1",
+    "revision": "ci-47239838620-1",
+    "at": "2026-12-04T01:27:13Z"
+  },
+  "rolled_back": false
+}
