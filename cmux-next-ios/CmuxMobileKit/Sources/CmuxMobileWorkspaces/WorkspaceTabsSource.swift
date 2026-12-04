@@ -2908,7 +2908,7 @@ struct BrowserBottomRow: View {
                 .opacity(dim)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Trailing reload / stop slot (44 pt).
+                // Trailing reload / stop slot (44 pt): the browser's own Reload control, the bar's (TabsKit `Toolbar`).
                 Button(action: onReload) {
                     ZStack {
                         if loading {
@@ -2925,6 +2925,7 @@ struct BrowserBottomRow: View {
                     .animation(theme.motion.resolve(.easeInOut(duration: 0.15)), value: loading)
                 }
                 .buttonStyle(.cmuxPressGlass)
+                // retry-prompt-ok: the browser's Reload control, not a failure prompt; a reload re-runs the page on the Mac
                 .accessibilityLabel(loading ? "Stop" : "Reload")
                 .accessibilityIdentifier("browser.reload")
                 .opacity(dim)
