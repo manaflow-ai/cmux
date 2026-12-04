@@ -41,10 +41,25 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
         let five = (1...5).map { TaskAgentPick(harness: "a\($0)") }
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", picks: five)) == .tooManyAgents)
-        // No agents connected on the only Mac: no Mac takes tasks.
+        // No agents connected on the only Mac: no Mac takes tasks, and New Task says to set one
+        // up there (I37: the button stays; it no longer hides).
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
         #expect(creator.taskMacs.isEmpty)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noAgentSetUp)
+        #expect(TaskStartBlocker.noAgentSetUp.message == "Set up an agent in cmux on your Mac to start tasks from your iPhone.")
+        // No Mac online at all: that is what it says.
+        backend.creatable = []
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
+    }
+
+    /// I37 (2026-12-03): the New Task button shows on every root page; with no agent it opens
+    /// and says why (``TaskStartBlocker/noAgentSetUp``), never vanishes.
+    @Test func theNewTaskButtonNeverHidesForNoAgents() throws {
+        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/NewTaskFloatingButton.swift")
+        let text = try String(contentsOf: button, encoding: .utf8)
+        #expect(text.contains("private var shows: Bool { atRoot }"))
+        #expect(!text.contains("taskMacs.isEmpty"))
+        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
     }
 
     @Test func homeIsNeverATaskFolderAndANoFolderMacSaysSo() {
