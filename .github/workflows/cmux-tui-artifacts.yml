@@ -481,7 +481,11 @@ jobs:
       pull-requests: read
     outputs:
       darwin_builder: ${{ steps.darwin-builder.outputs.builder }}
-      nightly_build_runner: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-owned-build-x64-64vcpu' || '' }}
+      # The nightly tree legs' compiler label, from vars.CMUX_TUI_NIGHTLY_COMPILER_RUNNER (cmux-owned-build-x64-64vcpu
+      # once a host serves it). Unset, the legs take cmux-tui-build-package.yml's LINUX_FAT_RUNNER default
+      # (cmux-owned-build-x64). 2026-12-04: no runner carried the 64vcpu label, so every tree build from 14:41Z sat
+      # queued, no tree published and nightly-next could not promote; a variable lets the fleet switch it back on.
+      nightly_build_runner: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && vars.CMUX_TUI_NIGHTLY_COMPILER_RUNNER || '' }}
       # What each build call builds (lto, target_set, artifact_prefix, the
       # Windows legs), from scripts/cmux-next/cmux-tui-build-profiles.json, a
       # tree-key input: a change to what gets built moves the key, and a
