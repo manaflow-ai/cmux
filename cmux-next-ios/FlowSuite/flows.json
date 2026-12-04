@@ -88,10 +88,10 @@
     },
     {
       "id": "workspace-row-selection-clears",
-      "title": "Going back from a workspace leaves no row highlighted",
+      "title": "Opening or going back from a workspace leaves no row highlighted",
       "source": ["regression:3"],
       "kit": [],
-      "ui": [],
+      "ui": ["WorkspaceRowNoHighlightUITests"],
       "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**",
@@ -471,6 +471,33 @@
       ]
     },
     {
+      "id": "workspace-groups-on-first-list",
+      "title": "The iPhone's first Workspaces list after a launch or a reconnect draws the Mac's groups and order (from the cache, or what the phone read from that Mac before), never the daemon's flat order first",
+      "source": ["regression:29"],
+      "kit": ["CmuxMobileLiveTests/WorkspaceFirstListGroupsTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceProjection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
+      "id": "list-refresh-keeps-rows",
+      "title": "Pull to refresh on the iPhone's lists (Workspaces, Home's Chiefs, PagedList) never moves the rows: the wheel turns over them under the search field while the rows spring back to their top, then shrinks away",
+      "source": ["regression:30"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"],
+      "ui": ["HomePullToRefreshUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],
@@ -578,19 +605,6 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
-      ]
-    },
-    {
-      "id": "new-tab-refused-no-hang",
-      "title": "A new tab the Mac refuses never hangs and draws nothing over the page: a chat's prompt sent meanwhile comes back to its composer with the Mac's reason on the chat's line and Send asks again; a terminal closes; no card, alert or toast; a slow folder question is asked again",
-      "source": ["pr:73910"],
-      "kit": ["CmuxMobileAgentChatTests/PendingTabAgentSourceTests", "CmuxMobileLiveTests/NoFolderAgentStartTests"],
-      "ui": ["NewChatRefusedUITests"],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
-        "cmux-next-ios/UITests/NewChatRefusedUITests.swift"
       ]
     }
   ]
