@@ -200,6 +200,51 @@ async fn store_work<T: Send + 'static>(
         .map_err(store_failure)
 }
 
+/// Two sign-ins' emails name one person (OpenAI compares them without case). No email is no match.
+pub(crate) fn same_email(a: Option<&str>, b: Option<&str>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()))
+}
+
+/// Removes the second row an account got before sign-in recognized the retired token-sharing
+/// client's record as the same account (`oauth::save`): a route whose record here another OAuth
+/// client wrote (it never signs in again: "Sign in needed" forever), still on that protocol's base
+/// URL (another cmux signing in on it would have moved it to [`CODEX_BACKEND`]), beside a signed-in
+/// route of the same email. The route goes to the route backups, the record and its grant go.
+/// Once per daemon start; answers the removed ids.
+pub(crate) fn retire_duplicates(dir: Option<&Path>, home: &Path) -> Vec<String> {
+    let records = store::all(home);
+    let mut removed = Vec::new();
+    for (id, record) in &records {
+        if record.client_id == CODEX_CLIENT_ID {
+            continue;
+        }
+        let replaced = records.iter().any(|(other, current)| {
+            other != id
+                && current.signed_in()
+                && same_email(current.email.as_deref(), record.email.as_deref())
+                && is_chatgpt_route(dir, other)
+        });
+        let retired_route = routes::find(dir, id).is_ok_and(|r| {
+            r.file.kind == RouteKind::ChatgptPlan
+                && r.file.openai_base_url.as_deref() != Some(CODEX_BACKEND)
+        });
+        if !replaced || !retired_route {
+            continue;
+        }
+        match routes::remove(dir, home, id) {
+            Ok(_) => {
+                if let Err(error) = store::delete(home, id) {
+                    tracing::warn!(%id, code = error.code(), "retired ChatGPT duplicate's record stays");
+                }
+                tracing::info!(%id, "removed a retired duplicate ChatGPT connection");
+                removed.push(id.clone());
+            }
+            Err(error) => tracing::warn!(%id, "retired ChatGPT duplicate stays: {error}"),
+        }
+    }
+    removed
+}
+
 /// Whether route `id` in `dir` is a Sign in with ChatGPT connection.
 pub(crate) fn is_chatgpt_route(dir: Option<&Path>, id: &str) -> bool {
     routes::find(dir, id).is_ok_and(|r| r.file.kind == RouteKind::ChatgptPlan)

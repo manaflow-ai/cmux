@@ -1273,3 +1273,117 @@ fn callback_pages_use_the_cmux_sign_in_page_styles() {
         std::fs::write(format!("{dir}/error.html"), err).unwrap();
     }
 }
+
+/// A `chatgpt-plan` route the retired token-sharing client signed in (its own OAuth app, so its own
+/// `sub`; on api.openai.com), with that client's record in this home for `email`.
+fn retired_sign_in(s: &Setup, id: &str, email: &str, base_url: &str) {
+    let file = crate::routes::RouteFile {
+        credential_instance: None,
+        name: Some(format!("ChatGPT plan ({email})")),
+        kind: RouteKind::ChatgptPlan,
+        families: vec!["codex".into()],
+        anthropic_base_url: None,
+        openai_base_url: Some(base_url.into()),
+        auth: None,
+        secret: None,
+        claude_token_expires_at: None,
+        cloud_enabled: None,
+        headers: Default::default(),
+        health_url: None,
+        fallback: vec![],
+        auto_fallback: false,
+        notes: None,
+        account_home: None,
+        shadow_of: None,
+        disabled: false,
+        provider: Some("openai".into()),
+    };
+    routes::add(s.places.routes.as_deref(), id, &file, true).expect("route");
+    let record = store::Record {
+        client_id: "oaiapp_fixture-retired-client".into(),
+        sub: format!("fixture-retired-subject-{id}"),
+        email: Some(email.into()),
+        access_token: "fixture-retired-access".into(),
+        refresh_token: "fixture-retired-refresh".into(),
+        expires_at: now() + 3600,
+        ..store::Record::default()
+    };
+    store::write(&s.places.home, id, &record).expect("record");
+    assert!(!store::metadata(&s.places.home, id).unwrap().signed_in(), "retired reads signed out");
+}
+
+/// The duplicate "ChatGPT plan (email) · Sign in needed" beside "ChatGPT (email)": a sign-in of the
+/// account the retired client's record names (same email, another `sub`) takes that record's route
+/// instead of adding `chatgpt-2`, from Add and from that row's Sign In Again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_takes_the_route_of_its_email_s_retired_client_record() {
+    let s = setup().await;
+    let dir = s.places.routes.as_deref();
+    retired_sign_in(&s, "chatgpt", "Alex@Example.com", "https://api.openai.com/v1");
+
+    let (status, _) = sign_in(&s, &[("code", "add")]).await;
+    assert_eq!(status, Status::Done("chatgpt".into()), "the same route, not a second one");
+    assert!(routes::find(dir, "chatgpt-2").is_err(), "no duplicate connection");
+    assert_eq!(store::all(&s.places.home).len(), 1);
+    let record = store::read(&s.places.home, "chatgpt").unwrap().expect("record");
+    assert!(record.signed_in());
+    assert_eq!(record.sub, "user-1");
+    let route = routes::find(dir, "chatgpt").expect("route");
+    assert_eq!(route.file.openai_base_url.as_deref(), Some(super::CODEX_BACKEND));
+    assert_eq!(route.file.name.as_deref(), Some("ChatGPT (alex@example.com)"));
+
+    // The row's own Sign In Again is not "a different account" for the retired record's `sub`.
+    retired_sign_in(&s, "chatgpt", "alex@example.com", "https://api.openai.com/v1");
+    let (status, _) = sign_in_again(&s, Some("chatgpt"), &[("code", "again")]).await;
+    assert_eq!(status, Status::Done("chatgpt".into()));
+    assert!(store::read(&s.places.home, "chatgpt").unwrap().unwrap().signed_in());
+
+    // Another person's retired record is neither taken by Add nor signed in again as someone else.
+    retired_sign_in(&s, "chatgpt", "prior@example.com", "https://api.openai.com/v1");
+    let (status, _) = sign_in_again(&s, Some("chatgpt"), &[("code", "other")]).await;
+    assert_eq!(
+        status,
+        Status::WrongAccount {
+            actual: "alex@example.com".into(),
+            expected: "prior@example.com".into(),
+        }
+    );
+    let (status, _) = sign_in(&s, &[("code", "add-other")]).await;
+    assert_eq!(status, Status::Done("chatgpt-2".into()));
+}
+
+/// Existing duplicates go once per daemon start: the retired client's route and record beside a
+/// signed-in route of the same email. A retired row with no replacement, another email's, or one
+/// another cmux signed in on again (now on the Codex backend) stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retire_duplicates_removes_only_a_replaced_retired_row() {
+    let s = setup().await;
+    let dir = s.places.routes.as_deref();
+    let home = &s.places.home;
+    retired_sign_in(&s, "lonely", "alex@example.com", "https://api.openai.com/v1");
+    assert!(super::retire_duplicates(dir, home).is_empty(), "nothing replaces it yet");
+
+    let (status, _) = sign_in(&s, &[("code", "first")]).await;
+    assert_eq!(status, Status::Done("lonely".into()), "a sign-in takes the retired row");
+    retired_sign_in(&s, "chatgpt-old", "ALEX@example.com", "https://api.openai.com/v1");
+    retired_sign_in(&s, "someone", "prior@example.com", "https://api.openai.com/v1");
+    retired_sign_in(&s, "moved", "alex@example.com", super::CODEX_BACKEND);
+
+    assert_eq!(super::retire_duplicates(dir, home), vec!["chatgpt-old".to_owned()]);
+    assert!(routes::find(dir, "chatgpt-old").is_err());
+    assert!(store::metadata(home, "chatgpt-old").is_none());
+    for kept in ["lonely", "someone", "moved"] {
+        assert!(routes::find(dir, kept).is_ok(), "{kept}");
+        assert!(store::metadata(home, kept).is_some(), "{kept}");
+    }
+    assert!(store::read(home, "lonely").unwrap().unwrap().signed_in());
+    assert!(super::retire_duplicates(dir, home).is_empty(), "once");
+}
+
+#[test]
+fn same_email_ignores_case_and_never_matches_nothing() {
+    assert!(super::same_email(Some("A@b.c"), Some(" a@B.c")));
+    assert!(!super::same_email(Some("a@b.c"), Some("d@b.c")));
+    assert!(!super::same_email(None, None));
+    assert!(!super::same_email(Some(""), Some("")));
+}

@@ -958,7 +958,7 @@ export type ModelsRun =
       servesCloud?: boolean;
     }
   | { action: "openChatGPTDevice" }
-  | { action: "connectClaudeToken"; label?: string }
+  | { action: "connectClaudeToken"; label?: string; replacement?: { id: string; instance: string } }
   | { action: "cancelClaudeToken" }
   | { action: "claudeSetupToken" }
   | { action: "addClaudeToken"; token: string; label?: string; replacement?: { id: string; instance: string } }

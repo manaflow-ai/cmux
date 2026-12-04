@@ -288,6 +288,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       .map((c) => (visible.has(c.id) ? (reordered.next().value ?? c.id) : c.id));
     void rowRun({ action: "order", ids: ordered });
   };
+  // Cloud: the order picks which account a Cloud chat of a model uses; the first row serving any of a
+  // row's models is its default, and Make Default moves a row there.
+  const rowFamilies = (c: ModelConnection) => c.cloudFamilies ?? c.families;
+  const firstSharing = (connection: ModelConnection) =>
+    ids.findIndex((id) => {
+      const other = routeRows.find((row) => row.id === id);
+      return !!other && rowFamilies(other).some((f) => rowFamilies(connection).includes(f));
+    });
+  const sharesFamily = (connection: ModelConnection) =>
+    routeRows.some(
+      (other) => other.id !== connection.id && rowFamilies(other).some((f) => rowFamilies(connection).includes(f)),
+    );
   const setup = selection && "id" in selection ? selection : undefined;
   const rowAction = selection && "kind" in selection ? selection : undefined;
   const visitMachine = setup?.machine ?? machine;
@@ -304,12 +316,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const existingClaude =
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
-  const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
+  // Cloud Claude connects only with a setup token: every way into it (Connect, a row's Reconnect, a
+  // chat's setup link naming its machine) runs `claude setup-token`; a Reconnect replaces that token.
+  const allowClaudeToken = cloud
+    ? active?.id === "claude"
+    : active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
   const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
   const awaitingSignIn =
     active?.id === devicePreset
       ? devicePending || locked
-      : (active?.id === "claude" || active?.id === "claude-login") && (claudePending || locked);
+      : cloud && active?.id === "claude"
+        ? tokenPending || locked
+        : (active?.id === "claude" || active?.id === "claude-login") && (claudePending || locked);
   const activeRow = setup?.target
     ? displayed.find((c) => c.id === setup.target)
     : displayed.find((c) => c.id === setup?.id);
@@ -483,6 +501,14 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                   onMove={(to) => order(moveId(ids, connection.id, to))}
                   onSetup={pick}
                   onAction={pick}
+                  isDefault={
+                    cloud && sharesFamily(connection) && firstSharing(connection) === ids.indexOf(connection.id)
+                  }
+                  onMakeDefault={
+                    cloud && sharesFamily(connection) && ids.indexOf(connection.id) > firstSharing(connection)
+                      ? () => order(moveId(ids, connection.id, firstSharing(connection)))
+                      : undefined
+                  }
                   onCloudChange={
                     cloud && instance && keyRevision && canToggleCloud(connection)
                       ? () =>

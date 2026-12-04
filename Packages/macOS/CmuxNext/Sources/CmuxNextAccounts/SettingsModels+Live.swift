@@ -185,9 +185,12 @@ extension SettingsModels {
     /// which opens in the app's own browser; the token the run prints is captured by acpmux, stored in
     /// the Keychain and added as a reference, never shown or sent here. The wait loop is
     /// ``awaitChatGPT``'s; a code the page shows instead of returning goes in with ``claudeTokenCode``.
-    func connectClaudeToken(label: String?) async throws -> JSONValue {
+    /// `replacing`: the saved token this run's token replaces once saved (Reconnect on its row), so
+    /// reconnecting never leaves a second row for one Claude plan.
+    func connectClaudeToken(label: String?, replacing: (id: String, instance: String)? = nil) async throws -> JSONValue {
         let environment = try await requireDaemonEnvironment()
         if let attempt = claudeTokenAttempt { await endClaudeToken(attempt, environment) }
+        claudeTokenReplacing = nil
         setClaudeToken(attempt: nil, phase: "starting", error: nil)
         var params: [String: any Sendable] = [:]
         if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { params["label"] = label }
@@ -207,6 +210,7 @@ extension SettingsModels {
             setClaudeToken(attempt: nil, phase: nil, error: "claude_token.bad_reply")
             throw PageError(code: "cmux.models.claude_token_bad_reply", message: "acpmux did not start a Claude sign-in")
         }
+        claudeTokenReplacing = replacing.map { (attempt, $0.id, $0.instance) }
         if let url {
             setClaudeToken(attempt: attempt, phase: "signing_in", error: nil)
             do {
@@ -272,6 +276,16 @@ extension SettingsModels {
             case "done":
                 setClaudeToken(attempt: attempt, phase: "saving", error: nil)
                 await refresh()
+                if let replacing = claudeTokenReplacing, replacing.attempt == attempt {
+                    claudeTokenReplacing = nil
+                    let added = reply["connection"]
+                    if let id = added?["id"]?.stringValue, let instance = added?["credential_instance"]?.stringValue {
+                        // The new token is saved either way; a replacement that cannot finish leaves the
+                        // old row for its own Remove rather than failing the connection.
+                        try? await replaceClaudeToken(added: (id, instance), replacing: (replacing.id, replacing.instance))
+                    }
+                }
+                guard claudeTokenAttempt == attempt else { return }
                 return finishClaudeToken(attempt, error: nil, saved: true)
             case "cancelled":
                 return finishClaudeToken(attempt, error: nil)
@@ -360,6 +374,24 @@ extension SettingsModels {
         guard connections.contains(where: {
             $0["id"]?.stringValue == id && $0["credentialInstance"]?.stringValue == instance
         }) else { throw changed }
+        try await mutate(.connectionsRemove, ["id": replacing.id, "instance": replacing.instance])
+    }
+
+    /// Puts the token a Reconnect run saved where the token it replaces was, then removes that one.
+    func replaceClaudeToken(added: (id: String, instance: String), replacing: (id: String, instance: String)) async throws {
+        let listed = { (id: String, instance: String) in
+            self.connections.contains(where: {
+                $0["id"]?.stringValue == id && $0["credentialInstance"]?.stringValue == instance
+            })
+        }
+        guard added.id != replacing.id, listed(added.id, added.instance), listed(replacing.id, replacing.instance) else {
+            throw PageError.invalidParams("replacement needs both saved Claude token instances")
+        }
+        let ids = connections
+            .filter { $0["kind"]?.stringValue != "native-login" }
+            .compactMap { $0["id"]?.stringValue }
+            .filter { $0 != added.id }
+        try await mutate(.connectionsOrderSet, ["ids": ids.flatMap { $0 == replacing.id ? [added.id, $0] : [$0] }])
         try await mutate(.connectionsRemove, ["id": replacing.id, "instance": replacing.instance])
     }
 

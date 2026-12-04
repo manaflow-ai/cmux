@@ -117,6 +117,19 @@ const claudeForCloud = personalOnly([codexLogin, claudeLogin, claudeToken]);
 const chatgptForCloud = personalOnly([codexLogin, claudeLogin, chatgptPlan]);
 const chatgptSignedOut = personalOnly([codexLogin, claudeLogin, { ...chatgptPlan, signedIn: false }]);
 const chatgptOff = personalOnly([codexLogin, claudeLogin, { ...chatgptPlan, enabled: false }]);
+/** The reported duplicate (cmux-next routes `chatgpt` and `chatgpt-2`): the retired token-sharing
+ * client's signed-out "ChatGPT plan" row beside the same account's later sign-in, and a setup token. */
+const cloudDuplicates = personalOnly([
+  {
+    ...chatgptPlan,
+    id: "chatgpt-2",
+    credentialInstance: "fixture-chatgpt-2",
+    label: "ChatGPT (alex@work.example.com)",
+    plan: "pro",
+  },
+  { ...chatgptPlan, signedIn: false, plan: null },
+  claudeToken,
+]);
 
 export function mockChatGPTDevice(
   expiresAt = Math.floor(Date.now() / 1000) + 900,
@@ -160,6 +173,7 @@ export const mockModels = {
   claudeForCloud,
   chatgptForCloud,
   chatgptSignedOut,
+  cloudDuplicates,
   chatgptOff,
   chatgptPending: { ...macLogins, chatgpt: { attempt: "attempt-1", error: null } },
   chatgptError: { ...macLogins, chatgpt: { attempt: null, error: "no_chatgpt_account" } },

@@ -94,6 +94,16 @@ export function ModelConnectionDialog({
   }, []);
   const connection = rowAction?.connection;
   const directClaude = provider?.kind === "claude-login" || (provider?.id === "claude-login" && !target);
+  // Claude on Cloud connects only with a Claude Code setup token (`claude setup-token`), never a
+  // browser sign-in on a Cloud machine: Connect, Reconnect and a chat's setup all land here.
+  const cloudClaude = cloud && directClaude;
+  const tokenRow = models?.personal.connections.find(
+    (row) => row.id === target && row.kind === "claude-token" && !!row.credentialInstance,
+  );
+  const tokenReplacement =
+    tokenRow?.credentialInstance != null
+      ? { id: tokenRow.id, instance: tokenRow.credentialInstance, label: tokenRow.label }
+      : undefined;
   const standaloneChatGPT = models?.personal.connections.some(
     (row) => row.id === target && row.kind === "chatgpt-plan",
   );
@@ -209,13 +219,11 @@ export function ModelConnectionDialog({
                 )}
               </DialogDescription>
             )}
-            {provider && (
+            {provider && !cloudClaude && (
               <DialogDescription>
                 {t(
                   directClaude
-                    ? cloud
-                      ? "settingsWindow.models.claude.cloudBody"
-                      : "settingsWindow.models.dialog.claude.description"
+                    ? "settingsWindow.models.dialog.claude.description"
                     : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
                       ? "settingsWindow.models.dialog.antigravity.description"
                       : provider.dialog.description,
@@ -278,7 +286,7 @@ export function ModelConnectionDialog({
                 <ConnectionFooter busy={busy} onClose={dismiss} />
               </form>
             ))}
-          {!accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
+          {!accountFamily && directClaude && !cloudClaude && !(allowClaudeToken && tokenPending) && (
             <ClaudeLoginForm
               models={models}
               cloud={cloud}
@@ -294,13 +302,14 @@ export function ModelConnectionDialog({
               error={error}
             />
           )}
-          {allowClaudeToken && !claudePending && !accountSignIn.running && (
+          {allowClaudeToken && (cloudClaude || !claudePending) && !accountSignIn.running && (
             <ClaudeSetupTokenForm
               state={models.claudeToken}
               unavailable={localClaudeUnavailable}
               busy={busy}
               run={run}
-              error={tokenPending || accountFamily ? error : null}
+              replacement={cloudClaude ? tokenReplacement : undefined}
+              error={tokenPending || accountFamily || cloudClaude ? error : null}
               onDone={onClose}
               onCancel={onDismiss}
             />

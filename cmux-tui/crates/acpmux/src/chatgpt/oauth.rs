@@ -570,14 +570,28 @@ pub(super) fn save(
     };
     answer.apply(&mut record, super::now_unix());
     let workspace = record.workspace();
+    // A record another OAuth client wrote (the retired token-sharing client) names its account
+    // with that client's `sub`, never this one's: only its email says whose it is. It can never
+    // sign in again, so the same email signing in here takes its route instead of adding a
+    // second row for one account.
+    let retired_same = |r: &store::Metadata| {
+        r.client_id != client_id && super::same_email(r.email.as_deref(), record.email.as_deref())
+    };
     if let Some((_, expected)) = records.iter().find(|(id, _)| Some(id) == reauth.as_ref()) {
-        if expected.sub != record.sub {
+        let retired = expected.client_id != client_id;
+        if retired {
+            if expected.email.is_some() && !retired_same(expected) {
+                return Err(Failure::wrong_account(
+                    record.email.clone().unwrap_or_else(|| "another ChatGPT account".into()),
+                    expected.email.clone().unwrap_or_default(),
+                ));
+            }
+        } else if expected.sub != record.sub {
             return Err(Failure::wrong_account(
                 record.email.clone().unwrap_or_else(|| "another ChatGPT account".into()),
                 expected.email.clone().unwrap_or_else(|| "the connected ChatGPT account".into()),
             ));
-        }
-        if expected.workspace.is_some() && expected.workspace != workspace {
+        } else if expected.workspace.is_some() && expected.workspace != workspace {
             return Err(Failure::new("different_account", "ChatGPT approved a different account"));
         }
     }
@@ -597,6 +611,7 @@ pub(super) fn save(
     let id = reauth
         .filter(|id| super::is_chatgpt_route(dir, id))
         .or_else(|| records.iter().find(|(_, r)| same(r)).map(|(id, _)| id.clone()))
+        .or_else(|| records.iter().find(|(_, r)| retired_same(r)).map(|(id, _)| id.clone()))
         .unwrap_or_else(|| {
             let taken = |id: &str| {
                 records.iter().any(|(rid, _)| rid == id) || routes::find(dir, id).is_ok()

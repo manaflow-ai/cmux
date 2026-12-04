@@ -70,6 +70,7 @@ import { offersGateway, type CloudSignIn as CloudSignInActions } from "../cloudA
 import { useT, type Translate } from "../i18n";
 import {
   cloudClaudeTokenRejected,
+  ownedCloudClaude,
   failureCopy,
   failureKind,
   failureRecovery,
@@ -592,9 +593,10 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const turnOpenClaudeCloudSettings = sameHarness ? openClaudeCloudSettings : undefined;
   const turnApiKeySignIn = sameHarness ? apiKeySignIn : undefined;
   const goOnRecovery = failed ? errorRecovery(row, turnRoute, { resume, retry, retryFailed }) : undefined;
-  const recoverToken = cloudClaudeTokenRejected(row.error, turnRoute, row.errorCode)
-    ? turnOpenClaudeCloudSettings
-    : undefined;
+  const recoverToken =
+    cloudClaudeTokenRejected(row.error, turnRoute, row.errorCode) || ownedCloudClaude(turnRoute)
+      ? turnOpenClaudeCloudSettings
+      : undefined;
   const recovery =
     goOnRecovery ??
     (failed
@@ -835,7 +837,12 @@ function TurnFailure({
   // An expired login leads with Sign in again, and Continue or Retry follows it for once the login
   // is done. Where the chat has no login to run (a Cloud chat, a harness that names none), the card
   // is as it was: Switch model, and no Retry, which would fail the same way.
-  const renewClaude = cloudClaudeTokenRejected(message, route, code) ? openClaudeCloudSettings : undefined;
+  // Claude on an owned Cloud machine signs in only with a setup token: its sign-in failures lead to
+  // Settings > Cloud > Cloud models (Set up Claude Code credentials), never the machine's browser login.
+  const renewClaude =
+    cloudClaudeTokenRejected(message, route, code) || (recovery === "sign-in" && ownedCloudClaude(route))
+      ? openClaudeCloudSettings
+      : undefined;
   const signInFirst = !renewClaude && recovery === "sign-in" && reauthenticate !== undefined;
   // A Cloud chat's agent signs in on its own machine (Leo 2026-11-01, on the one-click sign-in:
   // "yes those are important"): Sign in to Claude or Codex leads the card, Use an API key beside it,

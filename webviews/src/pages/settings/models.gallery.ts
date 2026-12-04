@@ -200,6 +200,12 @@ export default settingsPageEntry({
     "cloud-mac-only": { ...cloud, models: mockModels.macOnly },
     "cloud-chatgpt-signed-out": { ...cloud, models: mockModels.chatgptSignedOut },
     "cloud-chatgpt-off": { ...cloud, models: mockModels.chatgptOff },
+    "cloud-duplicate-rows": { ...cloud, models: mockModels.cloudDuplicates },
+    "cloud-claude-token-menu": {
+      ...cloud,
+      models: mockModels.cloudDuplicates,
+      steps: [click('[data-menu="connection-claude-token"]'), wait('[data-value="remove"]')],
+    },
     "cloud-claude-token-starting": dialog("claude", mockModels.claudeStarting, cloud),
     "cloud-claude-token-signing-in": dialog("claude", mockModels.claudeSigningIn, cloud),
     "cloud-claude-token-saving": dialog("claude", mockModels.claudeSaving, cloud),

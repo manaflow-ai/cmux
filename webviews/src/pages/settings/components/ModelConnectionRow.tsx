@@ -42,6 +42,8 @@ export function ModelConnectionRow({
   onSetup,
   onAction,
   onCloudChange,
+  onMakeDefault,
+  isDefault,
 }: {
   connection: ModelConnection;
   index: number;
@@ -60,6 +62,10 @@ export function ModelConnectionRow({
   onSetup(selection: SetupSelection, trigger: HTMLElement): void;
   onAction(action: RowAction, trigger: HTMLElement): void;
   onCloudChange?(): void;
+  /** Cloud: puts this row first among the rows serving its models (the order picks the account). */
+  onMakeDefault?(): void;
+  /** Cloud: the row Cloud chats of its models use first, beside another that serves them. */
+  isDefault?: boolean;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const nameId = useId();
@@ -113,10 +119,11 @@ export function ModelConnectionRow({
   const edit =
     (apiKey && connection.canReplaceKey && !!connection.credentialInstance && provider?.kind === "api-key") ||
     (endpoint && !!connection.endpoint);
-  // Legacy Cloud token rows offer migration to the machine login.
-  const legacyClaude = cloud && connection.kind === "claude-token";
+  // Cloud Claude connects only with a setup token: a token row's Reconnect runs `claude setup-token`
+  // again and replaces that token (ModelConnectionDialog), keeping one row.
+  const cloudToken = cloud && connection.kind === "claude-token";
   const reauthProvider =
-    connection.id === "claude-cloud-login" || legacyClaude
+    connection.id === "claude-cloud-login" || cloudToken
       ? "claude"
       : connection.kind === "kimi-plan"
         ? kimiOtherBuild
@@ -141,13 +148,13 @@ export function ModelConnectionRow({
   const disconnect = cloud
     ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
     : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
-  const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !connection.enabled;
+  const enableCloudSubscription = cloud && cloudSubscription && !cloudToken && !connection.enabled;
   const status =
     !connection.enabled && connection.kind === "claude-token"
       ? t("settingsWindow.models.status.turnedOff")
       : connection.kind === "claude-token"
         ? undefined
-        : cloud && !connection.servesCloud && connection.kind !== "claude-login" && !legacyClaude
+        : cloud && !connection.servesCloud && connection.kind !== "claude-login" && !cloudToken
           ? t(onCloudChange ? "settingsWindow.cloud.status.offForNewChats" : "settingsWindow.cloud.status.notUsed")
           : !connection.enabled
             ? t("settingsWindow.models.status.turnedOff")
@@ -160,6 +167,10 @@ export function ModelConnectionRow({
                     ? t("settingsWindow.cloud.status.notReady")
                     : undefined));
   const plan = planName(connection.families[0] ?? "", connection.plan);
+  // Two rows of one provider read apart in Cloud: each says its account, and the one used first says so.
+  const rowDetail = cloud
+    ? [isDefault ? t("settingsPage.agents.defaultBadge") : undefined, kind].filter(Boolean).join(" · ")
+    : kind;
   const details = [
     connection.email,
     plan,
@@ -190,8 +201,8 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
-        detail={legacyClaude ? undefined : kind}
-        account={builtin ? (connection.email ?? undefined) : undefined}
+        detail={rowDetail}
+        account={builtin || cloud ? (connection.email ?? undefined) : undefined}
         status={status}
         warning={warning}
         loading={connecting || checking}
@@ -207,7 +218,7 @@ export function ModelConnectionRow({
             {t("settingsWindow.cloud.turnOn")}
           </Button>
         )}
-        {legacyClaude && reauthProvider && (
+        {cloudToken && reauthProvider && warning && (
           <Button
             variant="solid"
             size="sm"
@@ -242,15 +253,6 @@ export function ModelConnectionRow({
             </MenuButton>
             <MenuPopup align="end" className="models-row-menu">
               {details && <div className="ui-menu-group-label models-menu-details">{details}</div>}
-              {legacyClaude && connection.credentialInstance && (
-                <MenuItem
-                  data-value="replaceClaudeToken"
-                  onSelect={() => action({ kind: "replaceClaudeToken", connection })}
-                >
-                  <Icon name="reset" />
-                  {t("settingsWindow.models.org.replace")}
-                </MenuItem>
-              )}
               {onCloudChange && (
                 <MenuItem data-value="setCloud" onSelect={onCloudChange}>
                   <Icon name="cloud" />
@@ -280,7 +282,7 @@ export function ModelConnectionRow({
                   {t("settingsWindow.models.edit")}
                 </MenuItem>
               )}
-              {reauthProvider && !legacyClaude && (
+              {reauthProvider && (
                 <MenuItem
                   data-value="signInAgain"
                   onSelect={() => {
@@ -298,13 +300,25 @@ export function ModelConnectionRow({
                   }}
                 >
                   <Icon name="reset" />
-                  {t(otherBuild ? "settingsWindow.models.signInAgain" : "settingsWindow.models.reauthenticate")}
+                  {t(
+                    cloud
+                      ? "settingsWindow.models.reconnect"
+                      : otherBuild
+                        ? "settingsWindow.models.signInAgain"
+                        : "settingsWindow.models.reauthenticate",
+                  )}
                 </MenuItem>
               )}
               {rename && (
                 <MenuItem data-value="rename" onSelect={() => action({ kind: "rename", connection })}>
                   <Icon name="textformat" />
                   {t("settingsWindow.menus.rename")}
+                </MenuItem>
+              )}
+              {onMakeDefault && (
+                <MenuItem data-value="makeDefault" onSelect={onMakeDefault}>
+                  <Icon name="checkmark" />
+                  {t("settingsWindow.harnesses.accounts.makeDefault")}
                 </MenuItem>
               )}
               {canCheck && (
@@ -374,14 +388,14 @@ export function ModelConnectionRow({
                     onSelect={() => action({ kind: "disconnect", connection })}
                   >
                     <Icon name="link.slash" />
-                    {t("settingsWindow.models.disconnect")}
+                    {t(cloud ? "settingsPage.remove" : "settingsWindow.models.disconnect")}
                   </MenuItem>
                 </>
               )}
             </MenuPopup>
           </Menu>
         )}
-        {((!cloud && !nativeLogin && !endpoint) || legacyClaude) && (
+        {((!cloud && !nativeLogin && !endpoint) || cloudToken) && (
           <Switch
             checked={connection.enabled}
             disabled={busy}
