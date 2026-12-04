@@ -145,7 +145,9 @@ def seed(daemon):
     ids, groups = {}, {}
     names = list(SEED_LOOSE) + [n for _, _, _, members in SEED_GROUPS for n in members]
     for name in names:
-        made = daemon.op("workspace.create", {"name": name}, mutate=True) or {}
+        # A workspace as a person makes one (the CLI's default): the daemon refuses a create that names no
+        # initial content ("validation.invalid: initial_content required").
+        made = daemon.op("workspace.create", {"name": name, "initial_content": "terminal"}, mutate=True) or {}
         ws = (made.get("value") or made).get("workspace_id")
         if not ws:
             raise LegError(f"workspace.create {name}: no workspace_id in {json.dumps(made)[:200]}")
