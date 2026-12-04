@@ -114,7 +114,9 @@ private final class BrowserPlacementDemoFixture {
         let address = Self.addresses[kind] ?? Self.addresses["html"]!
         let preference = BrowserOpenDefault.current()
         let directory = StreamedBrowserDirectory()
-        let transport = BrowserEventsDemoTransport(scene: "empty")
+        // `loopback` (I61): the Mac's page has history, as Aziz's error page had, so ‹ › are live
+        // (the base drew the kit's Thumb Dock for them over the address).
+        let transport = BrowserEventsDemoTransport(scene: kind == "loopback" ? "loopback" : "empty")
         directory.opener = { transport }
         let suite = "browser-placement-demo"
         let defaults = UserDefaults(suiteName: suite)!

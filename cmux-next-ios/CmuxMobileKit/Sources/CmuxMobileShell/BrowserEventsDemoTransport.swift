@@ -100,6 +100,9 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
         case "resize", "keyboard":
             // The page has history: the toolbar's ‹ › dock shows beside the Keyboard button.
             emit(#"{"t":"rb.page","url":"https://events.example.test/form","title":"Project form","loading":false,"can_go_back":true,"can_go_forward":true}"#)
+        case "loopback":
+            // A Mac dev server's page that was navigated to (BrowserPlacementDemoRoot `loopback`): it has history.
+            emit(#"{"t":"rb.page","url":"http://127.0.0.1:8791/","title":"127.0.0.1","loading":false,"can_go_back":true,"can_go_forward":false}"#)
         case "prompt":
             emit(#"{"t":"rb.dialog.show","token":3,"dialog":{"kind":"prompt","origin":"https://events.example.test","message":"Name this project","default_text":"Research notes"}}"#)
         default: break
