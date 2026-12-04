@@ -1517,3 +1517,19 @@ extension LiveCoordinator {
     }
 }
 #endif
+
+#if DEBUG
+extension LiveCoordinator {
+    /// Test-only (compiled out of Release): each term of `LiveWorkspaceCreationBackend.canCreate`
+    /// for `macID`'s own session, for the pair-e2e rig's new-tab probe log.
+    public func debugManageState(macID: String) -> String {
+        guard let session = sessions[macID] else {
+            return "no session (focused \(focusedMacID?.prefix(8) ?? "none"), sessions \(sessions.keys.map { $0.prefix(8) }))"
+        }
+        let link = session.link, sync = session.workspaces
+        return "focused \(focusedMacID?.prefix(8) ?? "none"); session link target \(link.target?.macID.prefix(8) ?? "none") "
+            + "phase \(link.phase); sync bound \(sync.isBound) for \(sync.macID.prefix(8)), daemon \(sync.daemon != nil), "
+            + "error \(sync.lastError ?? "none")"
+    }
+}
+#endif

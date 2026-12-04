@@ -41,7 +41,8 @@ enum NewTabLiveProbe {
                 let state = "teams \(store.teams.count), active \(store.activeTeamID.prefix(14)), macs \(macs), "
                     + "workspaces \(store.workspaces.count), the Mac's \(ws.map { String($0.id.prefix(8)) } ?? "none"), "
                     + "presence \(presence.map { String(describing: $0) } ?? "-"), "
-                    + "link \(shell.live.map { "\($0.link.target?.macID.prefix(8) ?? "none") \($0.link.phase)" } ?? "none")"
+                    + "link \(shell.live.map { "\($0.link.target?.macID.prefix(8) ?? "none") \($0.link.phase)" } ?? "none"); "
+                    + "manage: \(ws.flatMap { w in shell.live.map { $0.debugManageState(macID: w.macID) } } ?? "-")"
                 if state != last {
                     probeLog.notice("newtab-probe shell: \(state, privacy: .public)")
                     last = state
@@ -51,6 +52,13 @@ enum NewTabLiveProbe {
                     store.requestOpen(tabID: tab.id, in: ws.id)
                     shell.tab = .workspaces
                     shell.workspacesPath = [ws]
+                    // What the page's edit rights read, each change for 60 s after the open.
+                    var seen = ""
+                    for _ in 0..<240 {
+                        let now = shell.live?.debugManageState(macID: ws.macID) ?? "no coordinator"
+                        if now != seen { probeLog.notice("newtab-probe manage: \(now, privacy: .public)"); seen = now }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
                     return
                 }
             }
