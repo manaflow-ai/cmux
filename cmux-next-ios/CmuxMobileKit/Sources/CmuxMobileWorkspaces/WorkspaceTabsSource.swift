@@ -2715,9 +2715,10 @@ struct WorkspaceTabAccessory: View {
                 // bottom bar's row: ‹ › and the Keyboard toggle beside it (I30).
                 BrowserBottomRow(tab: source.kitTab(tab, in: workspace),
                                  streamed: source.browser(tab) as? StreamedBrowserModel,
-                                 safeBottom: context.safeAreaInsets.bottom,
                                  onBack: { source.goBackInPage(tabID) }, onForward: { source.goForward(tabID) },
-                                 onAddress: { context.beginAddressEditing() })
+                                 onAddress: { context.beginAddressEditing() },
+                                 onMenu: { context.openPageMenu(from: $0) }, onReload: { source.reloadOrStop(tabID) },
+                                 menuOpen: context.isPageMenuOpen, safeBottom: context.safeAreaInsets.bottom)
             case .browser:
                 EmptyView()
             case .simulator:
@@ -2731,15 +2732,18 @@ struct WorkspaceTabAccessory: View {
 /// bottom toolbar's row (11-22, before the bar moved to the top), its spacing, heights and
 /// glass, with the Keyboard toggle where Tabs sat (Tabs is in the top bar now):
 ///
-///     [‹ ›] [ 🔍 address ] [⌨]
+///     [‹ ›] [ ≡  address  ↻ ] [⌨]
 ///
 /// All three are the bar's control height (48 pt) on one center line, 34 pt in from the
 /// sides with 8 pt between them, the row's bottom `max(safeBottom, 20)` above the screen's
-/// (the old bar's); the address flexes. ‹ › shows only while the page has history (the
-/// address takes its room otherwise), and Keyboard only for a streamed page. A tap on the
-/// address opens the address field with the page's URL and suggestions. While the streamed
-/// page's keyboard shows, the row steps aside: the key bar above the keyboard is the only
-/// row there, its Hide Keyboard on the toggle's spot.
+/// (the old bar's); the address flexes. The address capsule is the old bar's: the page menu
+/// at its leading end (it grows up from the capsule), the host in the middle (a tap opens the
+/// address field with the page's URL and suggestions), reload or stop at its trailing end and
+/// the load progress along its bottom. ‹ › is always there for a page with history (a side
+/// it cannot go to is dimmed), so the address never changes width as the page navigates.
+/// Keyboard shows only for a streamed page. While the streamed page's keyboard shows, the
+/// row steps aside: the key bar above the keyboard is the only row there, its Hide Keyboard
+/// on the toggle's spot.
 struct BrowserBottomRow: View {
     let tab: TabsKitTab
     /// The streamed page whose keyboard the trailing toggle shows (nil: a local web view).
@@ -2747,9 +2751,16 @@ struct BrowserBottomRow: View {
     let onBack: () -> Void
     let onForward: () -> Void
     let onAddress: () -> Void
+    /// Opens the page menu out of the address capsule (its frame in `TabsKitContentContext.coordinateSpace`).
+    var onMenu: (CGRect) -> Void = { _ in }
+    var onReload: () -> Void = {}
+    /// The page menu is open: the capsule's menu and reload glyphs dim, as the bar's did.
+    var menuOpen = false
     /// The home indicator's inset (the accessory row already rests on it).
     var safeBottom: CGFloat = 0
     @Environment(\.tabsKitTheme) private var theme
+    /// The address capsule in the tabs screen's space: where the page menu grows from.
+    @State private var addressFrame: CGRect = .zero
 
     /// The row's sizes, from the kit's bottom-bar metrics (`TabsKitTheme.Metrics`).
     struct Metrics: Equatable {
@@ -2771,6 +2782,8 @@ struct BrowserBottomRow: View {
 
         /// ‹ › as one capsule: the old bar's back | forward capsule.
         var historyWidth: CGFloat { control + forwardExtra }
+        /// The old capsule's trailing reload / stop slot (its leading page-menu slot is `control`).
+        var reloadWidth: CGFloat { 44 }
 
         /// The three frames in a row `width` wide whose controls are `control` tall from y 0.
         func frames(width: CGFloat, history: Bool, keyboard: Bool) -> (history: CGRect?, address: CGRect, keyboard: CGRect?) {
@@ -2780,6 +2793,16 @@ struct BrowserBottomRow: View {
             let maxX = k.map { $0.minX - gap } ?? width - side
             return (h, CGRect(x: minX, y: 0, width: max(0, maxX - minX), height: control), k)
         }
+
+        /// The address label's slot inside a capsule `address`: the middle, clear of the page-menu
+        /// and reload slots at the ends (the old capsule's). A placeholder has neither, so it keeps
+        /// half a slot at each end.
+        func labelFrame(in address: CGRect, slots: Bool) -> CGRect {
+            let inset = labelInset(slots: slots)
+            return CGRect(x: address.minX + inset, y: address.minY, width: max(0, address.width - 2 * inset), height: address.height)
+        }
+
+        func labelInset(slots: Bool) -> CGFloat { slots ? control : control / 2 }
     }
 
     /// The page's Keyboard button and its key bar's Hide Keyboard line up with this row's toggle.
@@ -2790,7 +2813,7 @@ struct BrowserBottomRow: View {
 
     var body: some View {
         let m = Metrics(theme.metrics, safeBottom: safeBottom)
-        let showsHistory = tab.navigation.canGoBackInPage || tab.navigation.canGoForward
+        let showsHistory = tab.features.contains(.history)
         let typing = streamed?.keyboard == true
         HStack(spacing: m.gap) {
             if showsHistory {
@@ -2844,37 +2867,87 @@ struct BrowserBottomRow: View {
         .accessibilityLabel("Page history")
     }
 
-    /// The address capsule: the old bar's, a magnifying glass and the host (or "Search or enter
-    /// website"), with the load progress along its bottom.
+    /// The address capsule: the old bar's. The page menu at its leading end, the host (or a
+    /// magnifying glass and "Search or enter website") in the middle, reload or stop at its
+    /// trailing end, and the load progress along its bottom.
     private func address(_ m: Metrics) -> some View {
-        Button(action: onAddress) {
-            HStack(spacing: 5) {
-                if isPlaceholder || isSearch {
-                    Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
-                }
-                Text(label).font(.system(size: theme.metrics.urlFont, weight: isPlaceholder ? .regular : .medium))
-                    .lineLimit(1).truncationMode(.tail)
-            }
-            .foregroundStyle(isPlaceholder ? theme.colors.secondaryLabel : theme.colors.label)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: m.control, maxHeight: m.control)
-            .overlay(alignment: .bottomLeading) {
-                if let progress {
-                    GeometryReader { geo in
-                        Rectangle().fill(theme.colors.accent)
-                            .frame(width: geo.size.width * progress, height: theme.metrics.progressHeight)
-                            .frame(maxHeight: .infinity, alignment: .bottom)
+        let slots = showsSlots
+        let dim: Double = menuOpen ? 0.3 : 1
+        return ZStack {
+            Button(action: onAddress) {
+                HStack(spacing: 5) {
+                    if isPlaceholder || isSearch {
+                        Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
                     }
-                    .allowsHitTesting(false)
+                    Text(label).font(.system(size: theme.metrics.urlFont, weight: isPlaceholder ? .regular : .medium))
+                        .lineLimit(1).truncationMode(.tail)
                 }
+                .foregroundStyle(isPlaceholder ? theme.colors.secondaryLabel : theme.colors.label)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(.rect)
             }
-            .clipShape(.capsule)
-            .contentShape(.capsule)
+            .buttonStyle(.cmuxPressGlass)
+            // The label owns the middle; the slots at either end are the menu's and reload's.
+            .padding(.horizontal, m.labelInset(slots: slots))
+            .accessibilityIdentifier("browser.addressLabel")
+            .accessibilityLabel(isPlaceholder ? "Search or enter website" : "Address, \(label)")
+
+            if slots {
+                // Leading page-menu slot (48 pt): the menu grows up out of this capsule.
+                Button { onMenu(addressFrame) } label: {
+                    PageMenuGlyph()
+                        .fill(theme.colors.label)
+                        .frame(width: 16.3, height: 12.3)
+                        .offset(x: 0.7)
+                        .frame(width: m.control, height: m.control)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .accessibilityLabel("Page Menu")
+                .accessibilityIdentifier("browser.pageMenu")
+                .opacity(dim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // Trailing reload / stop slot (44 pt).
+                Button(action: onReload) {
+                    ZStack {
+                        if loading {
+                            Image(systemName: "xmark").transition(.opacity)
+                        } else {
+                            Image(systemName: "arrow.clockwise").transition(.opacity)
+                        }
+                    }
+                    .offset(y: -1)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(theme.colors.label)
+                    .frame(width: m.reloadWidth, height: m.control)
+                    .contentShape(.rect)
+                    .animation(theme.motion.resolve(.easeInOut(duration: 0.15)), value: loading)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .accessibilityLabel(loading ? "Stop" : "Reload")
+                .accessibilityIdentifier("browser.reload")
+                .opacity(dim)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
-        .buttonStyle(.cmuxPressGlass)
+        .frame(maxWidth: .infinity, minHeight: m.control, maxHeight: m.control)
+        .overlay(alignment: .bottomLeading) {
+            if let progress {
+                GeometryReader { geo in
+                    Rectangle().fill(theme.colors.accent)
+                        .frame(width: geo.size.width * progress, height: theme.metrics.progressHeight)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .clipShape(.capsule)
         .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.capsule)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: TabsKitContentContext.coordinateSpace) }) { addressFrame = $0 }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser.bottomSearch")
-        .accessibilityLabel(isPlaceholder ? "Search or enter website" : "Address, \(label)")
     }
 
     /// Where Tabs sat in the old bar: shows the streamed page's keyboard. While it shows, the
@@ -2894,6 +2967,13 @@ struct BrowserBottomRow: View {
         .accessibilityLabel(Text("Keyboard"))
         .accessibilityIdentifier("browser.keyboard")
     }
+
+    /// The page menu and reload slots show for a page with an address (the old capsule's rule).
+    private var showsSlots: Bool {
+        !isPlaceholder && tab.features.contains(.pageMenu) && tab.features.contains(.reload)
+    }
+
+    private var loading: Bool { tab.navigation.isLoading }
 
     private var isPlaceholder: Bool {
         if case .url = tab.address { return false }

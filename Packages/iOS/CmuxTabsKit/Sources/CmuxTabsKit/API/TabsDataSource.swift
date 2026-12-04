@@ -234,12 +234,23 @@ public struct TabsKitContentContext {
     /// The top bar shows the paged strip of tabs (`TabsKitToolbarStyle.pagedTabs`) instead of
     /// the address capsule: a page with an address puts its own search field at the bottom.
     public var showsTabStrip: Bool = false
+    /// The page menu is open: a page's own page-menu and reload buttons dim, as the bar's do.
+    public var isPageMenuOpen: Bool = false
     let onScroll: @MainActor (CGFloat) -> Void
     var onBeginAddressEditing: @MainActor () -> Void = {}
+    var onOpenPageMenu: @MainActor (CGRect) -> Void = { _ in }
+
+    /// The tabs screen's coordinate space: measure an `openPageMenu(from:)` anchor in it.
+    public static var coordinateSpace: NamedCoordinateSpace { .named(TabsScreenSpace.name) }
 
     /// Opens the address field (the active tab's URL, its suggestions and other tabs), as a tap
     /// on the address capsule does: the strip's bottom search field calls it.
     @MainActor public func beginAddressEditing() { onBeginAddressEditing() }
+
+    /// Opens the active tab's page menu out of `anchor`, a capsule near the bottom edge measured
+    /// in `coordinateSpace`: the menu grows up from it, as the old bottom bar's grew from its
+    /// capsule. The strip's bottom address row calls it (the strip leaves the top bar no capsule).
+    @MainActor public func openPageMenu(from anchor: CGRect) { onOpenPageMenu(anchor) }
 
     init(pageSize: CGSize, safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool, isToolbarCollapsed: Bool,
          onScroll: @escaping @MainActor (CGFloat) -> Void) {

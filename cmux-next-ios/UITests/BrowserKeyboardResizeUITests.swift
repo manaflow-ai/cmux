@@ -43,6 +43,31 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         try keyboardChangesOnlyTheStreamedHeight(.light, horizontalTabs: false)
     }
 
+    /// The row's page menu (the old capsule's leading glyph) opens the page's menu, grown up out
+    /// of the address capsule, and a tap outside closes it.
+    @MainActor
+    func testPageMenuGrowsUpFromTheRow() throws {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let app = launch(style: nil)
+            _ = try waitForPicture(app)
+            let address = app.descendants(matching: .any)["browser.bottomSearch"]
+            XCTAssertTrue(address.waitForExistence(timeout: 10), "the bottom address\n\(app.debugDescription)")
+            tap(app.buttons["browser.pageMenu"])
+            let copy = app.buttons["Copy Link"]
+            XCTAssertTrue(copy.waitForExistence(timeout: 5), "the page menu did not open\n\(app.debugDescription)")
+            pause(0.6)
+            attach(XCUIScreen.main.screenshot(), "menu-\(Self.name(appearance))")
+            // It grows up from the capsule: its rows sit above the capsule's bottom, at its leading edge.
+            XCTAssertLessThanOrEqual(copy.frame.maxY, address.frame.maxY, "the menu drops below the row")
+            XCTAssertEqual(copy.frame.minX, address.frame.minX, accuracy: 12, "the menu does not grow from the capsule")
+            XCTAssertLessThanOrEqual(copy.frame.maxX, app.frame.width - 7.5, "the menu runs off the screen")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).tap()
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "the page menu did not close")
+            app.terminate()
+        }
+    }
+
     /// Each key bar variant (`browser.keybar`) in light and dark, for the design review; the
     /// shipped one is `groups`. Its layout is checked as the shipped one's is.
     @MainActor
@@ -143,6 +168,16 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         XCTAssertEqual(field.minX - dock.maxX, 8, accuracy: 0.5, "the gap after ‹ › is not 8 pt")
         XCTAssertEqual(keyboard.minX - field.maxX, 8, accuracy: 0.5, "the address runs under Keyboard")
         XCTAssertEqual(width - keyboard.maxX, 34, accuracy: 0.5, "Keyboard is not at the old bar's side inset")
+        // The old capsule's ends: the page menu leading (48 pt slot), reload trailing (44 pt slot).
+        let menu = app.buttons["browser.pageMenu"]
+        let reload = app.buttons["browser.reload"]
+        XCTAssertTrue(menu.exists && reload.exists, "the address capsule has no page menu or reload\n\(app.debugDescription)")
+        XCTAssertEqual(menu.frame.minX, field.minX, accuracy: 0.5, "the page menu is not at the capsule's leading end")
+        XCTAssertEqual(menu.frame.width, 48, accuracy: 0.5, "the page menu slot is not the old 48 pt")
+        XCTAssertEqual(reload.frame.maxX, field.maxX, accuracy: 0.5, "reload is not at the capsule's trailing end")
+        XCTAssertEqual(reload.frame.width, 44, accuracy: 0.5, "the reload slot is not the old 44 pt")
+        XCTAssertEqual(menu.frame.midY, field.midY, accuracy: 0.5, "the page menu is off the row's line")
+        XCTAssertEqual(reload.frame.midY, field.midY, accuracy: 0.5, "reload is off the row's line")
     }
 
     /// In every frame the picture spans the page's full width (its magenta edges at the

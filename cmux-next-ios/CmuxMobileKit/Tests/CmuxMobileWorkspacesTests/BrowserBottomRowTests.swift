@@ -47,6 +47,20 @@ import Testing
         }
     }
 
+    /// The address capsule is the old bar's: a 48 pt page-menu slot leading and reload trailing,
+    /// the label in the middle; a placeholder has neither glyph and keeps half a slot each side.
+    @Test func theAddressIsTheOldCapsule() {
+        let address = metrics.frames(width: 402, history: true, keyboard: true).address
+        let label = metrics.labelFrame(in: address, slots: true)
+        #expect(label.minX == address.minX + 48 && label.maxX == address.maxX - 48)
+        #expect(metrics.reloadWidth == 44)
+        let placeholder = metrics.labelFrame(in: address, slots: false)
+        #expect(placeholder.minX == address.minX + 24 && placeholder.maxX == address.maxX - 24)
+        // The 16e's narrower row still leaves the host room between the glyphs.
+        let narrow = metrics.frames(width: 390, history: true, keyboard: true).address
+        #expect(metrics.labelFrame(in: narrow, slots: true).width >= 70)
+    }
+
     /// The streamed page's key bar puts Hide Keyboard on the toggle's spot.
     @Test func theKeyBarLinesUpWithTheToggle() {
         let controls = BrowserBottomRow.controls(TabsKitTheme.mobile.metrics)

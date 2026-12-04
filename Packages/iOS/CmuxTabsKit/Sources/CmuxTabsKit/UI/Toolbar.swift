@@ -867,9 +867,12 @@ struct GlassContentButtonStyle: ButtonStyle {
 }
 
 /// Safari's page-menu glyph: three left-aligned rounded lines, the last
-/// one shorter (16.3 x 12.3 pt, 1.8 pt strokes).
-struct PageMenuGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
+/// one shorter (16.3 x 12.3 pt, 1.8 pt strokes). Public for a page's own address row (the
+/// strip's bottom row), which draws the bar's capsule.
+public struct PageMenuGlyph: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
         let t: CGFloat = 1.8
         let pitch = (rect.height - t) / 2
         var p = Path()
