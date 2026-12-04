@@ -84,6 +84,55 @@ struct ChatScrollRestoreDefaultPathTests {
         #expect(try detail("s-2", tab: "tab-a") == .object(["sessionId": .string("s-2"), "scrollAnchor": .null]))
     }
 
+    /// A host that answers the handshake it was made with, for chat `sessionId` when the page has one.
+    private actor PlaceHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake {
+            let connection = AcpmuxConnection(url: URL(string: "ws://127.0.0.1:1/")!, dashboardToken: "t", localAppToken: nil)
+            return AgentPaneHandshake.acpmux(connection, sessionId: sessionId)
+        }
+    }
+
+    /// A fresh page awaited `chat.scrollAnchor.get` (a host round trip raced against 250 ms) before
+    /// its client connected to acpmux. Its handshake carries the tab's place instead, as the adopt
+    /// event does: the place the tab left, an empty object when none is kept (the chat opens at its
+    /// latest message), and no `place` at all with no store, no chat or on a reconnect, so the page
+    /// asks as before.
+    @Test func theHandshakeCarriesWhereTheTabLeftTheChat() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "anchors-handshake-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            AgentPaneScrollAnchors.shared = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+        /// The handshake's value as the page gets it, for chat `session` in tab `tab`.
+        func value(_ session: String?, tab: String?, request: AgentPaneRequest = .ready) async throws -> [String: Any] {
+            let model = AgentPaneModel(host: PlaceHost(), sessionId: session)
+            model.tabKey = { tab }
+            return try #require(Self.value(await AgentPaneHandshakeReply.reply(to: request, in: model)) as? [String: Any])
+        }
+        AgentPaneScrollAnchors.shared = nil
+        #expect(try await value("s-1", tab: "tab-a")["place"] == nil)
+
+        let anchors = AgentPaneScrollAnchors(directory: directory, files: AgentPaneStateFiles())
+        AgentPaneScrollAnchors.shared = anchors
+        anchors.remember(AgentPaneScrollAnchor(rowId: "user-42", offset: 120.5), for: "s-1", tab: "tab-a")
+        anchors.remember(AgentPaneScrollAnchor(rowId: "user-7", offset: 3), for: "s-1", tab: "tab-b")
+        let own = try #require(try await value("s-1", tab: "tab-a")["place"] as? [String: Any])
+        #expect((own["scrollAnchor"] as? [String: Any])?["rowId"] as? String == "user-42")
+        #expect((own["scrollAnchor"] as? [String: Any])?["offset"] as? Double == 120.5)
+        let other = try #require(try await value("s-1", tab: "tab-b")["place"] as? [String: Any])
+        #expect((other["scrollAnchor"] as? [String: Any])?["rowId"] as? String == "user-7")
+        // The same place `chat.scrollAnchor.get` answers for that tab.
+        let asked = Self.value(AgentPaneScrollAnchors.reply(to: "chat.scrollAnchor.get", params: ["sessionId": "s-1"], tab: "tab-b")) as? [String: Any]
+        #expect(asked?["rowId"] as? String == "user-7")
+        // A chat with no place kept says so: the page opens it at its latest message without asking.
+        let none = try #require(try await value("s-2", tab: "tab-a")["place"] as? [String: Any])
+        #expect(none.isEmpty)
+        // A page with no chat yet (a New Tab page) has no place to carry, and a reconnect's page keeps its own.
+        #expect(try await value(nil, tab: "tab-a")["place"] == nil)
+        #expect(try await value("s-1", tab: "tab-a", request: .reconnect)["place"] == nil)
+    }
+
     /// Both hosts read and write the one store, so a chat opened on either reopens where the other
     /// left it — a pane with `agent.pageHost` on beside one without, or the setting changed between
     /// two runs.

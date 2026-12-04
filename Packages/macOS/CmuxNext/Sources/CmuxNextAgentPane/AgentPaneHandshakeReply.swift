@@ -121,6 +121,9 @@ enum AgentPaneHandshakeReply {
             model.pendingRevealTurn = nil
             // Only a fresh page reads it; a reconnect keeps it for the page's own ready.
             if request == .ready {
+                // Where this tab left the chat rides on the reply, as on an adopt event
+                // (AgentPaneView+SessionAdopt): the page asked for it before it connected to acpmux.
+                handshake.place = AgentPaneHandshake.Place(session: handshake.sessionId, tab: handshake.tab)
                 // At launch the last quit's state may still be read (AgentPaneRelaunchWake.hand): wait for it here.
                 if model.pendingWake == nil, let source = model.wakeSource { model.pendingWake = await source() }
                 AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_wake")

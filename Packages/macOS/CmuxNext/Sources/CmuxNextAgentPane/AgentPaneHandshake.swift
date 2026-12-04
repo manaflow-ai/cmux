@@ -25,7 +25,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The coded fields: everything but ``connection``, which never reaches the page.
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
-             linkScheme, sessionMustExist, revealTurn, subagentPane, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake,
+             linkScheme, sessionMustExist, revealTurn, subagentPane, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
              workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudHandoffs, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey, cloudStartResume, cloudTurnRewind, cloudFolderAdd
     }
 
@@ -154,6 +154,23 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// What a hidden chat's released page held that acpmux does not (``AgentPaneWakeState``): the
     /// page built when it shows again puts it back. Handed out once. Pages that predate it ignore it.
     public var wake: AgentPaneWakeState?
+    /// Where the reader left the chat in this tab (``AgentPaneScrollAnchors``), on a fresh page's
+    /// reply: the page read it with `chat.scrollAnchor.get`, a round trip raced against 250 ms,
+    /// before it connected to acpmux. Nil with no place store: the page asks, as before. Pages
+    /// that predate it ignore it and ask.
+    public var place: Place?
+
+    /// A chat's place in a tab: ``scrollAnchor`` nil is none kept, and the chat opens at its latest message.
+    public nonisolated struct Place: Codable, Sendable, Equatable {
+        public var scrollAnchor: AgentPaneScrollAnchor?
+
+        /// The place the app's store keeps for chat `session` in tab `tab`; nil with no chat or no store.
+        @MainActor
+        public init?(session: String?, tab: String?) {
+            guard let session, let anchors = AgentPaneScrollAnchors.shared else { return nil }
+            scrollAnchor = anchors.anchor(for: session, tab: tab)
+        }
+    }
     /// This app answers `sandbox.state` (``AgentPaneSandboxRuns``, hq#3367): the page reads the tab's
     /// Sandboxed send only when it is set. Pages that predate it ignore it.
     public var sandboxState: Bool? = true
