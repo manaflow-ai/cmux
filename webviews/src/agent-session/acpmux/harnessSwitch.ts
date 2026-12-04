@@ -2,10 +2,11 @@ import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErr
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
 import { agentName } from "./agents";
+import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
-import { heldOptionPick, isEffortOption, isFastModeOption } from "./heldOptions";
+import { heldOptionPick, isEffortOption } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
@@ -412,13 +413,7 @@ export class HarnessSwitch {
   switchTo(
     harness: string,
     folder?: string | null,
-    options: {
-      deferred?: boolean;
-      model?: string;
-      options?: Readonly<Record<string, string>>;
-      defaultMode?: string;
-      defaultOptions?: Readonly<Record<string, string>>;
-    } = {},
+    options: { deferred?: boolean; model?: string; options?: Readonly<Record<string, string>> } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
     const port = this.port;
@@ -457,11 +452,8 @@ export class HarnessSwitch {
       previous?.config.mode ?? (shownSession?.harness === leftHarness ? shownSession?.modeId : undefined);
     if (leftHarness && leftMode) this.modes.set(leftHarness, leftMode);
     // Only a switch back from another harness restores a mode: a new chat on the shown harness
-    // starts on acpmux's start mode (agent-pane-start-mode-chip), unless the caller carries over a
-    // remembered mode (`defaultMode`).
+    // starts on acpmux's start mode (agent-pane-start-mode-chip).
     const back = leftHarness === harness ? undefined : this.modes.get(harness);
-    const carriedMode = previous?.harness === harness ? previous.config.mode : undefined;
-    const startMode = back ?? carriedMode ?? options.defaultMode;
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -474,14 +466,13 @@ export class HarnessSwitch {
         ...(previous?.harness === harness ? previous.config : { options: {} }),
         // A model row of this harness, or the caller's `lastOfferedModel`, sets the new chat's model.
         ...(model ? { model } : {}),
-        ...(startMode ? { mode: startMode } : {}),
+        ...(back ? { mode: back } : {}),
       },
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       done,
     };
-    // The restored or carried mode takes its gesture ticket now, in the pick's handler.
-    if (startMode && !intent.tickets.has("mode"))
-      intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: startMode } }));
+    // The restored mode takes its gesture ticket now, in the pick's handler.
+    if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
     if (previous) this.retire(previous, false);
     this.modelPick = undefined;
     this.configPick = undefined;
@@ -489,15 +480,6 @@ export class HarnessSwitch {
     this.intent = intent;
     // Each held option takes its gesture ticket now, in the pick's handler.
     for (const [configId, value] of held) this.holdConfig(intent, configId, value);
-    // Remembered defaults fill in only option kinds not already explicitly held on this start.
-    const existingKeys = Object.keys(intent.config.options);
-    const hasOptionKind = (configId: string) =>
-      existingKeys.includes(configId) ||
-      (isEffortOption({ id: configId }) && existingKeys.some((id) => isEffortOption({ id }))) ||
-      (isFastModeOption({ id: configId }) && existingKeys.some((id) => isFastModeOption({ id })));
-    for (const [configId, value] of Object.entries(options.defaultOptions ?? {})) {
-      if (!hasOptionKind(configId)) this.holdConfig(intent, configId, value);
-    }
     if (shown && shownSession && !previous) {
       this.left = shownSession.empty ? { sessionId: shownSession.sessionId, harness: shownSession.harness } : undefined;
       port?.leave();
@@ -1198,15 +1180,20 @@ export function defaultModel(
   profiles: HarnessProfiles = harnessProfiles,
   folder?: string,
   newTab = false,
+  rememberedModel?: string | null,
 ): string | undefined {
   const profile = profiles.get(harness);
   const started = catalog.find((entry) => entry.id === harness)?.start;
   const start = newTab && started?.newTab ? started.newTab : started;
   // A saved default or the profile's own model wins over this page's last pick: acpmux starts the chat on it.
   const decided = start?.modelSource === "saved" || start?.modelSource === "profile" ? start.model : undefined;
+  const picked =
+    rememberedModel !== undefined
+      ? offeredModel(harness, catalog, rememberedModel ?? undefined)
+      : lastOfferedModel(harness, catalog, folder);
   return (
     decided ??
-    lastOfferedModel(harness, catalog, folder) ??
+    picked ??
     start?.model ??
     profile?.startModel ??
     profile?.model ??
@@ -1214,11 +1201,15 @@ export function defaultModel(
   );
 }
 
+function offeredModel(harness: string, catalog: Catalog, picked: string | undefined): string | undefined {
+  if (!picked || isDefaultChoice({ id: picked })) return undefined;
+  const models = catalog.find((entry) => entry.id === harness)?.models ?? [];
+  return models.length === 0 || models.some((model) => model.id === picked) ? picked : undefined;
+}
+
 /// The model last picked on `harness` in `folder` (lastPick.ts), if the harness still offers it.
 export function lastOfferedModel(harness: string, catalog: Catalog, folder?: string): string | undefined {
-  const picked = lastModel(harness, folder);
-  const models = catalog.find((entry) => entry.id === harness)?.models ?? [];
-  return picked && (models.length === 0 || models.some((model) => model.id === picked)) ? picked : undefined;
+  return offeredModel(harness, catalog, lastModel(harness, folder));
 }
 
 /// `raw` with a finished switch's picks and handed-off prompts drawn until the session reports them (`Settling`).

@@ -164,7 +164,9 @@ fn contributed_keybindings_list_in_keybindings_json_form() {
 fn the_cloud_start_ops_are_admitted_by_the_real_cloud_manifests_and_catalog() {
     const START_OPS: &[&str] =
         &["cloud.machine.place", "cloud.machine.create", "cloud.environment.boot"];
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    // affected-reads: first-party-apps/cloud
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for rel in [
         "first-party-apps/cloud",
         "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud",

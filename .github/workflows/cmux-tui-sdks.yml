@@ -61,6 +61,7 @@ on:
       - "scripts/ci/cmux_tui_manifest_sweep.py"
       - "scripts/ci/cmux_tui_tree_handoff.py"
       - "scripts/ci/deadline_http.py"
+      - "scripts/ci/job_deadline.py"  # scripts/ci/cmux_tui_tree_handoff.py imports it
       - "scripts/ci/gh_pages.py"
       - "scripts/ci/verify_cmux_tui_publication.py"
       - "tests/test_cmux_tui_headless_debug_workflow.py"
@@ -280,6 +281,7 @@ on:
       - "scripts/ci/cmux_tui_manifest_sweep.py"
       - "scripts/ci/cmux_tui_tree_handoff.py"
       - "scripts/ci/deadline_http.py"
+      - "scripts/ci/job_deadline.py"  # scripts/ci/cmux_tui_tree_handoff.py imports it
       - "scripts/ci/gh_pages.py"
       - "scripts/ci/verify_cmux_tui_publication.py"
       - "tests/test_cmux_tui_headless_debug_workflow.py"

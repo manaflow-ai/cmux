@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxAgentCursorKit
 import CmuxNextDesign
 import CmuxNextIcons
 import ImageIO
@@ -11,7 +12,9 @@ import QuartzCore
 /// A drag on the body moves it anywhere inside the pane without resizing; dragging any edge or
 /// corner resizes it while preserving aspect ratio; the expand button toggles between resting and
 /// enlarged floating size (never taking over the whole pane); the close button dismisses it
-/// permanently for the session with nothing left in its place.
+/// permanently for the session with nothing left in its place. A done card stays ``doneLinger``
+/// and then fades away by itself, as the agent chat's does (`COMPUTER_USE_PREVIEW_DONE_LINGER_MS`);
+/// it comes back when the session runs again.
 /// Where it sits, its size and whether it is hidden are the daemon's, per session (each card
 /// carries them); the card keeps the person's own move until a card echoes it.
 ///
@@ -109,6 +112,12 @@ public final class TerminalComputerUsePreview: NSView {
     public static let expandedWidth: CGFloat = 560
     public static let expandedFraction: CGFloat = 0.6
 
+    /// How long a done card stays (dimmed, with its check) before it goes by itself: the agent
+    /// chat's `COMPUTER_USE_PREVIEW_DONE_LINGER_MS` (webviews computerUsePreview.ts), for parity.
+    public static let doneLinger: Duration = .seconds(3)
+    /// The fade of a card that goes by itself, in seconds.
+    static let leaveSeconds: TimeInterval = 0.2
+
     /// A press that moves less than this is a click, more a drag.
     static let dragSlop: CGFloat = 4
     /// Width of the invisible edge/corner resize hit zone in points.
@@ -133,6 +142,12 @@ public final class TerminalComputerUsePreview: NSView {
     private var pending: Move?
     /// The person hid the card and no card said so yet (an old daemon never will).
     private var hiddenHere = false
+    /// The done session whose linger ran out: hidden until it runs again.
+    private var settled: String?
+    /// The pending linger of a done card, with its session.
+    private var linger: (session: String, task: Task<Void, Never>)?
+    /// How long a done card stays here (tests shorten it).
+    var lingerDuration: Duration = TerminalComputerUsePreview.doneLinger
     /// Dragging, manual resizing and the expand button (on by default). Off, the card is the top
     /// right card a click enlarges and the close button dismisses for the session; a place or
     /// hidden flag the daemon keeps is not drawn.
@@ -151,8 +166,8 @@ public final class TerminalComputerUsePreview: NSView {
     public var full: Bool { false }
     /// The person (or the daemon) dismissed the card: nothing remains in its place.
     private var hiddenCard: Bool { card != nil && (hiddenHere || card?.hidden == true) }
-    /// Dismissed: completely hidden with no "Show Preview" chip left behind.
-    private var gone: Bool { hiddenCard }
+    /// Dismissed, or done and lingered out: completely hidden with no "Show Preview" chip left behind.
+    private var gone: Bool { hiddenCard || (card != nil && settled == card?.session) }
     /// The width of the pane the card sits in (the host sets it on layout).
     var paneWidth: CGFloat = 800 { didSet { if oldValue != paneWidth { invalidateIntrinsicContentSize() } } }
     /// Where the card may go in its host: the pane less its margins and the find bar (the host
@@ -163,9 +178,10 @@ public final class TerminalComputerUsePreview: NSView {
 
     private let frameLayer = CALayer()
     private let dim = CALayer()
-    let ripple = CAShapeLayer()
-    let cursor = CAGradientLayer()
-    private let cursorMask = CAShapeLayer()
+    /// The agent's cursor: the shared agent cursor (the one Computer Use draws on the desktop and
+    /// browser use in the window), drawn at ``cursorScale`` as the window is, in `frameLayer`'s
+    /// points divided by that scale.
+    let agentCursor = AgentCursorKite(yDown: false)
     private var cursorPositioned = false
     private let badge = CAShapeLayer()
     private let checkmark = CAShapeLayer()
@@ -174,11 +190,8 @@ public final class TerminalComputerUsePreview: NSView {
     private var aspect: CGFloat = 0.625
     private var decoding: String?
 
-    /// Duration of the cursor's glide between pointer updates, matching the worker (`--glide-ms 150`)
-    /// and the agent chat preview (`computerUsePreview.css`).
-    static let cursorGlideDuration: CFTimeInterval = 0.15
-    private static let cursorBoxSize: CGFloat = 18
-    private static let cursorTip = CGPoint(x: 2, y: 16)
+    /// The cursor's size in the card: the preview shows a scaled-down window.
+    static let cursorScale: CGFloat = 0.6
 
     public init() {
         super.init(frame: .zero)
@@ -194,29 +207,9 @@ public final class TerminalComputerUsePreview: NSView {
         dim.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
         dim.isHidden = true
         frameLayer.addSublayer(dim)
-        ripple.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
-        ripple.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
-        let rippleBlue = NSColor(srgbRed: 0x2D / 255, green: 0x8C / 255, blue: 0xFF / 255, alpha: 1) // colour-allow: the click ripple blue (#2D8CFF), matching computerUsePreview.css
-        ripple.strokeColor = rippleBlue.withAlphaComponent(0.55).cgColor
-        ripple.fillColor = rippleBlue.withAlphaComponent(0.18).cgColor
-        ripple.lineWidth = 1
-        ripple.opacity = 0
-        frameLayer.addSublayer(ripple)
-        cursor.bounds = CGRect(x: 0, y: 0, width: Self.cursorBoxSize, height: Self.cursorBoxSize)
-        cursor.anchorPoint = CGPoint(x: Self.cursorTip.x / Self.cursorBoxSize, y: Self.cursorTip.y / Self.cursorBoxSize)
-        cursor.startPoint = CGPoint(x: 0.1, y: 0.9)
-        cursor.endPoint = CGPoint(x: 0.65, y: 0.15)
-        cursor.colors = [
-            NSColor(srgbRed: 0x62 / 255, green: 0xD8 / 255, blue: 0xFB / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo top gradient stop (#62D8FB)
-            NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo mid gradient stop (#2691FC)
-            NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo bottom gradient stop (#3060F6)
-        ]
-        cursor.locations = [0, 0.45, 1]
-        cursorMask.path = Self.kitePath
-        cursorMask.frame = cursor.bounds
-        cursor.mask = cursorMask
-        cursor.isHidden = true
-        frameLayer.addSublayer(cursor)
+        agentCursor.root.transform = CATransform3DMakeScale(Self.cursorScale, Self.cursorScale, 1)
+        agentCursor.root.isHidden = true
+        frameLayer.addSublayer(agentCursor.root)
         badge.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 24, height: 24), transform: nil)
         badge.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
         badge.fillColor = NSColor.systemGreen.cgColor
@@ -241,6 +234,9 @@ public final class TerminalComputerUsePreview: NSView {
         closeButton.layer?.cornerRadius = 9 // radius-allow: an 18 pt circle (bezelStyle .circular) floating over the window preview, not a toolbar button
         closeButton.target = self
         closeButton.action = #selector(close)
+        // On the press, as the card's own click: live, the release of a click on the card went
+        // elsewhere, so a button acting on its release never acted (the expand button did nothing).
+        closeButton.sendAction(on: .leftMouseDown)
         closeButton.setAccessibilityLabel(String(localized: "terminal.computerUsePreview.close", defaultValue: "Hide Preview", bundle: .localizedModule))
         addSubview(closeButton)
         fullButton.image = NSImage.icon(.viewExpand, size: 10)
@@ -251,6 +247,7 @@ public final class TerminalComputerUsePreview: NSView {
         fullButton.layer?.cornerRadius = 9 // radius-allow: the 18 pt circle beside the close button, the same chrome
         fullButton.target = self
         fullButton.action = #selector(toggleFull)
+        fullButton.sendAction(on: .leftMouseDown)
         addSubview(fullButton)
         updateFullLabel()
         setAccessibilityElement(true)
@@ -273,9 +270,12 @@ public final class TerminalComputerUsePreview: NSView {
             customWidth = nil
             pending = nil
             hiddenHere = false
+            settled = nil
+            endLinger()
+            alphaValue = 1
             cursorPositioned = false
-            cursor.removeAllAnimations()
-            ripple.removeAllAnimations()
+            agentCursor.body.removeAllAnimations()
+            agentCursor.clearEffects()
             frameLayer.contents = nil
             decoding = nil
             superview?.needsLayout = true
@@ -289,8 +289,8 @@ public final class TerminalComputerUsePreview: NSView {
             pending = nil
             hiddenHere = false
             cursorPositioned = false
-            cursor.removeAllAnimations()
-            ripple.removeAllAnimations()
+            agentCursor.body.removeAllAnimations()
+            agentCursor.clearEffects()
         } else if let echoed = card.place {
             if let pending, !Self.echoes(echoed, pending) {
                 // A frame sent before the daemon had the person's move: keep the move.
@@ -300,6 +300,7 @@ public final class TerminalComputerUsePreview: NSView {
             }
         }
         if hiddenHere, card.hidden { hiddenHere = false }
+        followDone(card)
         setAccessibilityLabel(Self.label(card))
         if card.frame != previous?.frame { decode(card.frame) }
         if place.size != before.size { sizeChanged() } else if place != before { superview?.needsLayout = true }
@@ -307,7 +308,58 @@ public final class TerminalComputerUsePreview: NSView {
         if previous?.done != card.done || previous?.pointer != card.pointer || clicked {
             layoutContents(animateCursor: sameSession && previous?.pointer != card.pointer, clicked: clicked)
         }
-        if gone { isHidden = true } else if isHidden, frameLayer.contents != nil { isHidden = false }
+        if gone {
+            isHidden = true
+        } else {
+            if alphaValue < 1 { alphaValue = 1 }
+            if isHidden, frameLayer.contents != nil { isHidden = false }
+        }
+    }
+
+    /// Starts the linger of a done card, or ends it (and shows the session again) when it runs
+    /// again: the agent chat's `followDone` (computerUsePreview.ts).
+    private func followDone(_ card: Card) {
+        guard card.done else {
+            endLinger()
+            if settled == card.session { settled = nil }
+            return
+        }
+        guard linger?.session != card.session, settled != card.session else { return }
+        endLinger()
+        let session = card.session
+        let duration = lingerDuration
+        // task-owner: one done card's linger; a running card, another session or a hide ends it (`linger`).
+        let task = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            await self?.lingerEnded(session)
+        }
+        linger = (session, task)
+    }
+
+    private func endLinger() {
+        linger?.task.cancel()
+        linger = nil
+    }
+
+    /// The done card of `session` stayed its linger: it fades and goes until the session runs again.
+    private func lingerEnded(_ session: String) async {
+        guard linger?.session == session, card?.session == session, card?.done == true else { return }
+        linger = nil
+        settled = session
+        guard !isHidden else { return }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = Self.leaveSeconds
+                animator().alphaValue = 0
+            }, completionHandler: nil)
+            try? await Task.sleep(for: .seconds(Self.leaveSeconds))
+        }
+        // A card that ran again during the fade stays (``show(_:)`` put its alpha back).
+        guard settled == session, card?.session == session else { return }
+        isHidden = true
+        alphaValue = 1
+        superview?.needsLayout = true
     }
 
     /// Whether the daemon's `place` has every part of the person's `move`.
@@ -316,14 +368,17 @@ public final class TerminalComputerUsePreview: NSView {
             && (move.size.map { $0 == place.size } ?? true)
     }
 
-    /// The person's change: drawn now, sent to the App, kept until a card echoes it.
-    func move(_ change: Move) {
+    /// The person's change: drawn now, sent to the App (unless `send` is off: a drag in progress,
+    /// sent once on release), kept until a card echoes it. While a drag is in progress the card's
+    /// place follows the pointer too, so a new frame's layout keeps the card under it instead of
+    /// pulling it back to where the drag started (the drag jumped about with each frame).
+    func move(_ change: Move, send: Bool = true) {
         guard let session = card?.session else { return }
         let before = place
         place = Place(x: change.x ?? place.x, y: change.y ?? place.y, size: change.size ?? place.size)
         pending = Move(x: change.x ?? pending?.x, y: change.y ?? pending?.y, size: change.size ?? pending?.size)
-        if place.size != before.size { sizeChanged() } else { superview?.needsLayout = true }
-        onMove?(session, change)
+        if place.size != before.size { sizeChanged() } else if send { superview?.needsLayout = true }
+        if send { onMove?(session, change) }
     }
 
     private func sizeChanged() {
@@ -344,7 +399,10 @@ public final class TerminalComputerUsePreview: NSView {
         let room = CGSize(width: max(0, area.width - size.width), height: max(0, area.height - size.height))
         // AppKit grows up: y 0 (the top) is the area's top edge.
         let place = drawn
-        return CGPoint(x: area.minX + CGFloat(place.x) * room.width, y: area.maxY - size.height - CGFloat(place.y) * room.height)
+        // Whole points: the host makes the frame integral, and a fractional origin grew the card by
+        // a point on each axis (181 by 114 for 180 by 113).
+        return CGPoint(x: (area.minX + CGFloat(place.x) * room.width).rounded(),
+                       y: (area.maxY - size.height - CGFloat(place.y) * room.height).rounded())
     }
 
     /// The place of a card whose origin is `origin`: the inverse of ``origin(for:)``, clamped.
@@ -437,30 +495,23 @@ public final class TerminalComputerUsePreview: NSView {
         badge.isHidden = !done
         badge.position = CGPoint(x: bounds.midX, y: bounds.midY)
         if let pointer = card?.pointer, !done {
-            cursor.isHidden = false
-            // Flipped: AppKit layers grow up; the pointer's y is from the top.
-            // `cursor.anchorPoint` sits at the kite's tip, so `position` lands the tip directly on the target.
-            let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
-            let from = cursor.presentation()?.position ?? cursor.position
+            agentCursor.root.isHidden = false
+            // AppKit layers grow up; the pointer's y is from the top. The cursor's root is scaled,
+            // so its points are the frame's divided by the scale.
+            let target = CGPoint(x: pointer.x * bounds.width / Self.cursorScale,
+                                 y: (1 - pointer.y) * bounds.height / Self.cursorScale)
             let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if animateCursor, cursorPositioned, !reduceMotion, from != target {
-                let glide = CABasicAnimation(keyPath: "position")
-                glide.fromValue = NSValue(point: from)
-                glide.toValue = NSValue(point: target)
-                glide.duration = Self.cursorGlideDuration
-                glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                cursor.add(glide, forKey: "glide")
-            } else if !animateCursor {
-                cursor.removeAnimation(forKey: "glide")
+            if animateCursor, cursorPositioned, !reduceMotion {
+                agentCursor.glide(to: target, animated: true, speed: 1)
+            } else {
+                agentCursor.place(at: target)
             }
-            cursor.position = target
             cursorPositioned = true
-            if clicked, !reduceMotion { playClickRipple(at: target, delayed: animateCursor && from != target) }
+            if clicked { agentCursor.ripple(animated: !reduceMotion, speed: 1) }
         } else {
-            cursor.isHidden = true
+            agentCursor.root.isHidden = true
             cursorPositioned = false
-            cursor.removeAnimation(forKey: "glide")
-            ripple.removeAnimation(forKey: "click")
+            agentCursor.place(at: agentCursor.tip ?? .zero)
         }
         CATransaction.commit()
         closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
@@ -472,22 +523,9 @@ public final class TerminalComputerUsePreview: NSView {
         }
     }
 
-    private func playClickRipple(at point: CGPoint, delayed: Bool) {
-        ripple.position = point
-        ripple.removeAnimation(forKey: "click")
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0.9
-        opacity.toValue = 0.0
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.4
-        scale.toValue = 1.6
-        let group = CAAnimationGroup()
-        group.animations = [opacity, scale]
-        group.duration = 0.24
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        if delayed { group.beginTime = CACurrentMediaTime() + Self.cursorGlideDuration }
-        group.fillMode = .backwards
-        ripple.add(group, forKey: "click")
+    /// Where the cursor's tip is drawn in the card's frame (tests).
+    var cursorTip: CGPoint? {
+        agentCursor.tip.map { CGPoint(x: $0.x * Self.cursorScale, y: $0.y * Self.cursorScale) }
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -563,6 +601,8 @@ public final class TerminalComputerUsePreview: NSView {
                     let nextFrame = resizedFrame(from: startFrame, edge: edge, delta: delta)
                     customWidth = nextFrame.width
                     frame = nextFrame
+                    let to = fractions(of: nextFrame.origin, size: nextFrame.size)
+                    move(Move(x: to.x, y: to.y), send: false)
                     layoutContents()
                 }
                 if next.type == .leftMouseUp { break }
@@ -582,7 +622,9 @@ public final class TerminalComputerUsePreview: NSView {
             if !dragged, hypot(delta.x, delta.y) >= Self.dragSlop { dragged = true }
             if dragged {
                 let to = fractions(of: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y), size: frame.size)
-                setFrameOrigin(self.origin(for: frame.size, at: to))
+                move(Move(x: to.x, y: to.y), send: false)
+                let next = self.origin(for: frame.size)
+                if frame.origin != next { setFrameOrigin(next) }
             }
             if next.type == .leftMouseUp { break }
         }
@@ -590,12 +632,6 @@ public final class TerminalComputerUsePreview: NSView {
             let to = fractions(of: frame.origin, size: frame.size)
             move(Move(x: to.x, y: to.y))
         }
-    }
-
-    /// ``origin(for:)`` at the fractions `at` instead of the card's place.
-    private func origin(for size: CGSize, at: (x: Double, y: Double)) -> CGPoint {
-        let room = CGSize(width: max(0, area.width - size.width), height: max(0, area.height - size.height))
-        return CGPoint(x: area.minX + CGFloat(at.x) * room.width, y: area.maxY - size.height - CGFloat(at.y) * room.height)
     }
 
     public override func mouseUp(with event: NSEvent) {}
@@ -623,6 +659,7 @@ public final class TerminalComputerUsePreview: NSView {
     /// The person dismissed the card: it disappears completely with no Show Preview chip left behind.
     @objc private func close() {
         guard let session = card?.session else { return }
+        endLinger()
         hiddenHere = true
         isHidden = true
         superview?.needsLayout = true
@@ -640,31 +677,6 @@ public final class TerminalComputerUsePreview: NSView {
             ? String(localized: "terminal.computerUsePreview.runningNoApp", defaultValue: "Live app preview", bundle: .localizedModule)
             : String(localized: "terminal.computerUsePreview.running", defaultValue: "\(app), live", bundle: .localizedModule)
     }
-
-    /// cmux NEXT Computer Use's kite logo (`computerUseTile.png`, matching
-    /// `cmux-computer-use/src/platform/macos/overlay.rs` and `AgentCursorOverlay.swift`),
-    /// scaled for the preview card with its rounded tip landing on ``cursorTip``.
-    private static let kitePath: CGPath = {
-        let scale: CGFloat = 0.09
-        let point = { (x: CGFloat, y: CGFloat) -> CGPoint in
-            CGPoint(x: cursorTip.x + (x - 38.4) * scale, y: cursorTip.y - (y - 45.9) * scale)
-        }
-        let corners: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
-            (21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0),
-        ]
-        let path = CGMutablePath()
-        let first = corners[0], last = corners[corners.count - 1]
-        path.move(to: point((last.x + first.x) / 2, (last.y + first.y) / 2))
-        for i in corners.indices {
-            let corner = corners[i]
-            let next = corners[(i + 1) % corners.count]
-            path.addArc(tangent1End: point(corner.x, corner.y),
-                        tangent2End: point(next.x, next.y),
-                        radius: corner.radius * scale)
-        }
-        path.closeSubpath()
-        return path
-    }()
 
     /// The white check on the green disc (24 pt).
     private static let check: CGPath = {

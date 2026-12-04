@@ -339,12 +339,6 @@ pub(super) fn refused_as(e: &anyhow::Error, code: &str) -> bool {
     format!("{e:#}").contains(code)
 }
 
-/// Whether a daemon's `initialize` or `_acpmux/status` reply lists pre-copy.
-pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
-    let ids = reply.pointer(pointer).and_then(Value::as_array);
-    ids.is_some_and(|ids| ids.iter().any(|id| id == crate::capabilities::TRANSFER_PRECOPY))
-}
-
 /// The chat's history as of now staged on `dst`, with no freeze, when both daemons list
 /// pre-copy (`live` module docs: in rounds, resumed, compressed); `Ok(None)` (a full move) when
 /// either does not or a step fails; `Err` only when the copy would be too slow

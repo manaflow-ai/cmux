@@ -54,8 +54,19 @@ extension CEFTab {
     /// granting one activates the page window, which takes the keys from
     /// the omnibar of a new tab (that omnibar stays focused until the
     /// user clicks the page) or from wherever the user is typing.
+    ///
+    /// In tree, a shown page that already has cmux's keyboard (its window's first responder is in its container) is
+    /// allowed: no window is activated, and Chromium's focus moves the keyboard only inside the page. cmux's grant runs
+    /// before a new page's first navigation, when the page has no `RenderWidgetHostViewCocoa`, and leaves the keyboard on
+    /// its `WebContentsViewCocoa`; CEF's ask after that navigation (source navigation) focuses the view it made. Refused,
+    /// the page never had Chromium's focus and keys typed with no click reached nothing (other-Mac run osr-func-17:
+    /// 0 keydowns, document.hasFocus() false; NIGHTLY's child-window mode, osr-func-18, keeps the focus).
     func chromiumRequestsFocus(_ source: CEFFocusSource) -> Bool {
         if isGrantingFocus { return true }
+        if presentation == .inTree, isShown, host.hostView.inTree.hasTheKeyboard {
+            host.lifecycleTrace.record(id, "focus-allowed source=\(source.name): the page has the keyboard")
+            return true
+        }
         host.lifecycleTrace.record(id, "focus-refused source=\(source.name)")
         return false
     }
@@ -79,17 +90,16 @@ extension CEFTab {
         // the ask is kept and the hold's end grants it, so nothing re-arms a grant each pass meanwhile.
         // A window still being restored (Restart to Update shows its windows one per frame) cannot hold the keys: a grant
         // now made the page window key before its cmux window showed, and the app lost its key window. The ask is kept
-        // and re-asked after each frame commit (at most 120) until the window is on screen.
-        if let owner = container.window, !owner.isVisible || !owner.occlusionState.contains(.visible) {
-            guard offscreenGrantRetries < 120 else { return }
-            offscreenGrantRetries += 1
+        // until the window comes on screen (`CEFRuntime.windowOcclusionChanged`), however many frames that takes. A count
+        // of re-asks after frame commits ran back to back in one turn (each commit wakes the run loop) and dropped the
+        // ask after the last.
+        if let owner = container.window, !owner.showsOnScreen {
             host.lifecycleTrace.record(id, "grant kept: window not on screen")
             traceGrant("kept: window not on screen")
             pendingFocus = true
-            AfterFrameCommit().run { [weak self] in self?.grantPendingFocusIfShown() }
+            runtime.asksAwaitingWindow[ObjectIdentifier(self)] = CEFAskAwaitingWindow(tab: self, window: owner)
             return
         }
-        offscreenGrantRetries = 0
         let hosting = host.hostView.layerHosting
         if hosting.holdsFirstFrame() {
             host.lifecycleTrace.record(id, "grant kept: first-frame hold")
@@ -112,6 +122,31 @@ extension CEFTab {
         }
         isGrantingFocus = true
         defer { isGrantingFocus = false }
+        // In-tree pages: the cmux window stays key; the page view becomes its first responder inside cmux's grant,
+        // which the window's gate lets through (InTreePageFocus). No page window is made key.
+        if presentation == .inTree {
+            let inTree = host.hostView.inTree
+            guard inTree.isInTree else {
+                host.lifecycleTrace.record(id, "grant kept: not in tree yet")
+                pendingFocus = true
+                return
+            }
+            // Chromium's ask after the page's first navigation moved the keyboard to its view already.
+            if inTree.viewHasTheKeyboard(browser) {
+                traceGrant("skipped: has the keys")
+                return host.lifecycleTrace.record(id, "grant skipped: the page's view has the keyboard")
+            }
+            // The fork never makes the page's headless window key (fork API 39, cef#48 one window): SetFocus makes the
+            // page view the first responder of this window, which keeps the keys. A grant that leaves the keyboard on no
+            // view of this page keeps the ask: the page had no view yet, or Chromium did not show it in the container yet
+            // (a tab that joined its pane's live window is granted inside `tab_add`). Its first load grants it again
+            // (`documentArrived`), as its next show does.
+            if !inTree.grantFocus(browser: browser, { runtime.shim?.setFocus(browser, 1) }) {
+                host.lifecycleTrace.record(id, "grant kept: the page's view does not have the keyboard yet")
+                pendingFocus = true
+            }
+            return
+        }
         runtime.shim?.setFocus(browser, 1)
         defer { keyedPageWindow = pageWindow.flatMap { keyWindows.keyWindow() === $0 ? $0 : nil } }
         // From the cmux window, or from another page window of it: Cmd-N typed in a page left that page's window key, and
@@ -132,6 +167,16 @@ extension CEFTab {
             } else {
                 "granted: another window is key"
             }
+            // The page has Chromium's focus, but no window of it is over its view to take the keys: Chromium orders the
+            // window of a page shown again in after this turn's commit, and a grant before that moved no keys, so the
+            // cmux window kept them with no responder (first-load focus, away arms, cmux12s 2026-12-01: every red row).
+            // The grant is made again, once, when a page window of this window comes in
+            // (``CEFRuntime/windowOcclusionChanged(_:)``); a later focus change drops the wait (``dropPageWindowWait()``).
+            // The wait is not a kept ask (``pendingFocus``): the page stays ready for keys, as after any grant, so a page
+            // window that never matches the view's rect (``pageWindow``) holds no key until its bound.
+            if pageWindow == nil, let owner = container.window {
+                runtime.asksAwaitingWindow[ObjectIdentifier(self)] = CEFAskAwaitingWindow(tab: self, window: owner, waits: .pageWindow)
+            }
             traceGrant(outcome)
             return
         }
@@ -145,10 +190,86 @@ extension CEFTab {
         WindowOverlayHost.existingHost(for: window)?.clickTrace.pageGrant(tab: "\(id)", outcome: outcome)
     }
 
+    /// Grants again a grant made before a page window was over this page's view (``grantFocus(_:)``), now that one is:
+    /// the ask is pending again and takes the usual path, once. Nothing when the wait was dropped meanwhile (a later
+    /// focus change) or no page window of this page came in (another page's window of the same cmux window).
+    func grantAwaitedPageWindow() {
+        let page = ObjectIdentifier(self)
+        guard runtime.asksAwaitingWindow[page]?.waits == .pageWindow, pageWindow != nil else { return }
+        runtime.asksAwaitingWindow[page] = nil
+        pendingFocus = true
+        grantPendingFocusIfShown()
+    }
+
+    /// Ends the wait of a grant made before a page window came in (``grantAwaitedPageWindow()``): a later focus change
+    /// asks anew, or takes the focus back.
+    func dropPageWindowWait() {
+        let page = ObjectIdentifier(self)
+        if runtime.asksAwaitingWindow[page]?.waits == .pageWindow { runtime.asksAwaitingWindow[page] = nil }
+    }
+
     /// Whether this page has the focus of its last grant and its window still has the keys that grant gave it: no blur
     /// since, and that window is in the cmux window and key.
     var pageWindowHasTheKeys: Bool {
         guard let window = keyedPageWindow, window.parent != nil, window.parent === container.window else { return false }
         return keyWindows.keyWindow() === window
     }
+}
+
+extension CEFRuntime {
+    /// A window's occlusion changed (``windowGuard``, the app's one observer of it). The focus asks pages kept while
+    /// this window was not on screen are granted once it is, after this pass's frame commit, each once: the grant clears
+    /// the page's ask. Only the pages waiting for this window are told. A change that leaves it off screen tells none,
+    /// and a grant that finds it off screen again (it came on screen and left before the commit) keeps the ask for the
+    /// next change.
+    /// A page window's own change (ordered in or out, covered or uncovered) tells the asks granted before a page window
+    /// of its cmux window was over their view: the window coming in is the change they wait for.
+    func windowOcclusionChanged(_ window: NSWindow) {
+        if let parent = window.parent, WindowOverlayHost.isPageWindow(window) { grantAsks(waitingForAPageWindowOf: parent) }
+        guard window.showsOnScreen else { return }
+        grantAsks(waitingFor: window)
+    }
+
+    /// A window became key (``windowGuard``). A window switch reports the window on screen before it reports it key, so
+    /// an ask re-asked when it came on screen found another window key and waited: it is granted now, as on screen. A
+    /// grant that finds the window off screen (key before it was ordered in) waits for its occlusion change. A page
+    /// window of a cmux window (its child) can take the keys without the cmux window becoming key (Cmd-` back to a
+    /// window whose page window had them); the hold counts a key page window as its window having the keys
+    /// (``CEFTab/grantPendingFocusIfShown()``), so the asks waiting for the parent are granted too. A panel of the
+    /// window (a popover, the tab-group editor, the palette) taking the keys is not: the person types in the panel,
+    /// and its parent becomes key when it closes.
+    func windowBecameKey(_ window: NSWindow) {
+        grantAsks(waitingFor: window)
+        guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
+        grantAsks(waitingFor: parent)
+        grantAsks(waitingForAPageWindowOf: parent)
+    }
+
+    /// Grants, after this pass's frame commit, the asks that wait for `window`. Each is told once, then forgotten: a
+    /// grant that finds the window off screen or another window key records its ask again for the next change, and one
+    /// the page's own state stops (hidden, no area, moving) is asked again by that state's own change. An entry whose
+    /// page or window is gone is dropped on the way (nothing reports a gone window again); a page still asking is
+    /// re-asked, and its grant records the window it is in now.
+    private func grantAsks(waitingFor window: NSWindow) {
+        for (page, ask) in asksAwaitingWindow where (ask.window === window && ask.waits == .window) || ask.tab == nil || ask.window == nil {
+            asksAwaitingWindow[page] = nil
+            guard let tab = ask.tab else { continue }
+            AfterFrameCommit().run { [weak tab] in tab?.grantPendingFocusIfShown() }
+        }
+    }
+
+    /// Grants again, after this pass's frame commit, the grants made before a page window of `window` was over their
+    /// page's view, for each page that now has its window there (``CEFTab/grantAwaitedPageWindow()``). The others keep
+    /// waiting, with no SetFocus: the window's other page windows and panels change on their own.
+    private func grantAsks(waitingForAPageWindowOf window: NSWindow) {
+        for ask in asksAwaitingWindow.values where ask.window === window && ask.waits == .pageWindow {
+            guard let tab = ask.tab else { continue }
+            AfterFrameCommit().run { [weak tab] in tab?.grantAwaitedPageWindow() }
+        }
+    }
+}
+
+fileprivate extension NSWindow {
+    /// Ordered in and not fully covered: a window that can hold the keys.
+    var showsOnScreen: Bool { isVisible && occlusionState.contains(.visible) }
 }

@@ -32,10 +32,7 @@ extension ConversationViewController: ConversationAudioHost {
         store.sendAudio(data: data, info: info, replyToID: replyTarget?.id) != nil
     }
 
-    func canSendRecordedAudio() -> Bool {
-        // A held send keeps the review up; agreeing sends it.
-        sendGateAllows(retry: { [weak self] in self?.audioComposer.send() })
-    }
+    func canSendRecordedAudio() -> Bool { true }
 }
 
 extension UIViewController {
@@ -255,7 +252,7 @@ final class ConversationAudioComposer {
                 }
                 self.startTask = nil
                 self.startDisplayLink()
-                ConversationHaptics.impact(.light)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 self.run(.recorderStarted)
             } catch {
                 guard let self, self.recorder === recorder, !(error is CancellationError) else { return }

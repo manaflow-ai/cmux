@@ -94,7 +94,7 @@ struct Walk<'a> {
 /// `ignores` the `.gitignore` rules from `top` down to `dir` (a copy's; none for a share), by the
 /// module doc of [`super`]. A folder `enter` refuses (by its path from `top`) is never entered and
 /// counts once as skipped.
-pub(super) fn walk_plain_in(
+pub(in super::super) fn walk_plain_in(
     set: &mut LocalSet,
     rules: Rules,
     enter: &(dyn Fn(&str) -> bool + Sync),
@@ -480,7 +480,7 @@ impl Walk<'_> {
 
 /// The `.git/info/exclude` rules of the repository at `dir`, when its `.git` is a folder and the
 /// file a regular one of a sane size (a worktree's `.git` file names its repository elsewhere).
-fn read_exclude(dir: &Path) -> Option<Gitignore> {
+pub(in super::super) fn read_exclude(dir: &Path) -> Option<Gitignore> {
     let file = dir.join(".git").join("info").join("exclude");
     let meta = std::fs::symlink_metadata(&file).ok()?;
     if !meta.file_type().is_file() || meta.len() > 1 << 20 {
@@ -492,7 +492,7 @@ fn read_exclude(dir: &Path) -> Option<Gitignore> {
 }
 
 /// What goes of the file at `relative` of a git folder.
-pub(super) enum GitPick {
+pub(in super::super) enum GitPick {
     /// It stays here.
     Leave,
     /// These bytes go in its place (a config with only allow-listed settings, a reflog with no
@@ -504,7 +504,7 @@ pub(super) enum GitPick {
 
 /// What goes of the file at `relative` of a git folder (`name` in `dir`, at `path`, as `entry`
 /// found it), by the rules in the module doc: a repository's own, or one inside a plain copy.
-pub(super) fn git_pick(
+pub(in super::super) fn git_pick(
     relative: &str,
     path: &Path,
     dir: &place::Dir,
@@ -528,7 +528,7 @@ pub(super) fn git_pick(
         let text = String::from_utf8_lossy(&bytes).into_owned();
         return Ok(GitPick::Bytes(clean_config(&text).into_bytes()));
     }
-    if data_at.is_some_and(|index| parts[index] == "logs") {
+    if data_at.and_then(|index| parts.get(index)) == Some(&"logs") {
         let Some(bytes) = read()? else { return Ok(GitPick::Leave) };
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let cleaned: String = text.split_inclusive('\n').map(without_user_info).collect();

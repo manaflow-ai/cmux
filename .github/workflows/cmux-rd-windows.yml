@@ -395,6 +395,12 @@ jobs:
           # (ios-e2e.yml run 46603788832). The Windows peer is found by `tailscale ip`.
           args: --accept-dns=false
 
+      # The action sets a Mac's DNS to 100.100.100.100 whatever --accept-dns says
+      # (scripts/ci/macos-tailnet-keep-dns.sh): put the runner's own back.
+      - name: Give the runner back its own DNS
+        if: steps.tailnet.outputs.existing == 'false'
+        run: ./scripts/ci/macos-tailnet-keep-dns.sh
+
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

@@ -1,7 +1,9 @@
-import { memo, useId, type ReactNode, type Ref, useState } from "react";
+import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
-import { Editor } from "../editors/Editor";
+import { labsGateOf } from "../labsGates";
+import { Editor, editorFace } from "../editors/Editor";
+import { MenuFace, SwitchFace, useFaceWake, type WakeHandlers } from "../editors/EditorFace";
 import { Switch } from "../editors/ToggleEditor";
 import { FONT_PREVIEWS } from "../fontPreviewModel";
 import { Icon } from "../icons";
@@ -12,9 +14,9 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
+import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
-import { Highlight } from "./Highlight";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
 
@@ -49,18 +51,20 @@ const TEXT_FIELDS =
 
 /** One setting: title and its one short summary line on the left, its editor on the right. It
  * renders when its props or its own key's state change, never for another key's change. */
-export const SettingRow = memo(function SettingRow({
+const SettingRowBody = memo(function SettingRowBody({
   row,
-  query = "",
   focused = false,
   filtered = false,
   inactive = false,
   searching = false,
+  lazyEditor = false,
 }: {
   row: SchemaRow;
-  /** Marked in the title, summary and key. */
-  query?: string;
-  /** A search result: its key shows, even when `query` marks nothing in it. */
+  /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
+   * row or the row takes the focus; then its real editor. */
+  lazyEditor?: boolean;
+  /** A search result: its key shows; the search's terms are marked in the title, summary and key
+   * (Highlight, from the results' SearchMarks). */
   searching?: boolean;
   focused?: boolean;
   /** Shown but off: it applies only to a choice not made now (Change Picture without a shuffle). */
@@ -82,8 +86,12 @@ export const SettingRow = memo(function SettingRow({
   const isEnglish = locale() === "en";
   const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
   const summaryText = (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
+  const frame = useRef<HTMLDivElement | null>(null);
+  const lazy = useFaceWake(lazyEditor, frame);
+  const face = lazy.live || consent ? null : editorFace(row);
   return (
     <RowFrame
+      wakeOn={face ? lazy.on : undefined}
       settingKey={row.key}
       kind={row.kind}
       state={state}
@@ -95,24 +103,24 @@ export const SettingRow = memo(function SettingRow({
       <div className="row-main">
         <ContextMenu className="row-label" items={menu}>
           <div className="row-title" id={labelId}>
-            <Highlight text={titleText} query={query} />
+            <Highlight text={titleText} />
             {beta && <BetaChip />}
           </div>
           {summaryText && (
             <div className="row-help">
-              <Highlight text={summaryText} query={query} />
+              <Highlight text={summaryText} />
             </div>
           )}
-          {(searching || query) && (
+          {searching && (
             <div className="row-key">
-              <Highlight text={row.key} query={query} />
+              <Highlight text={row.key} />
             </div>
           )}
           <RowStatus settingKey={row.key} state={state} />
         </ContextMenu>
         {/* The control has the row's menu too (cx-2lm4); a text field keeps its own Cut, Copy and Paste. */}
         <ContextMenu className="row-control-menu" items={menu} ignore={TEXT_FIELDS}>
-          <div className="row-control">
+          <div className="row-control" ref={frame}>
             {consent ? (
               // Turning it on asks first (ConsentPrompt.tsx); turning it off never does.
               <Switch
@@ -124,6 +132,10 @@ export const SettingRow = memo(function SettingRow({
                   if (!next) void store.set(row.key, false);
                 }}
               />
+            ) : face === "switch" ? (
+              <SwitchFace row={row} checked={state.value === true} disabled={disabled} labelId={labelId} />
+            ) : face === "menu" ? (
+              <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
               <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
             )}
@@ -147,6 +159,17 @@ export const SettingRow = memo(function SettingRow({
 });
 
 /**
+ * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts): AutoCloud's
+ * rows (`cloud.autoCloud`, `cloud.autoCloudEnroll`) show only with `labs.autoCloud` on.
+ */
+export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
+  const gate = labsGateOf(props.row.key);
+  const flag = useRowState(gate ?? props.row.key);
+  if (gate && flag.value !== true) return null;
+  return <SettingRowBody {...props} />;
+});
+
+/**
  * A setting row's frame, shared by SettingRow and the Theme page's own rows: the row Up/Down and
  * `?focus=` reach (`data-row-key`, focusable), and the settings file's diagnostic about the key
  * above the row's content.
@@ -157,6 +180,7 @@ export function RowFrame({
   state,
   filtered = false,
   rowRef,
+  wakeOn,
   children,
   ...attributes
 }: {
@@ -167,6 +191,8 @@ export function RowFrame({
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
   rowRef?: Ref<HTMLDivElement>;
+  /** A lazy editor's wake (EditorFace.tsx `useFaceWake`): the row's events that draw its editor. */
+  wakeOn?: WakeHandlers;
   children: ReactNode;
   [data: `data-${string}`]: string | undefined;
 }) {
@@ -182,6 +208,7 @@ export function RowFrame({
       aria-hidden={filtered ? true : undefined}
       tabIndex={-1}
       ref={rowRef}
+      {...wakeOn}
       {...attributes}
     >
       {state?.diagnostics && <RowNotice settingKey={settingKey} messages={state.diagnostics} disabled={disabled} />}

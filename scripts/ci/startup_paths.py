@@ -651,11 +651,11 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                open_stderr=opener.stderr.read().decode(errors="replace")[-400:] if opener.stderr else "")
     out["gate"] = gate_log(opened_wall, until_wall)
     if home_at is None:
-        out["home_probe"] = dict(looks, last=home_probe(snap))
+        out["home_probe"] = dict(looks, last=home_probe(snap, smoke.shown_workspaces))
     return out
 
 
-def home_probe(snap: dict | None) -> dict | None:
+def home_probe(snap: dict | None, shown_workspaces=None) -> dict | None:
     """What the last snapshot showed while Home was awaited: each window (visible, workspace) and each tab of a
     shown workspace (page, kind, selected in its pane). Kept on a row whose Home never showed, so the failure says
     which part of `home_tab` missed: startup-matrix fresh-install round 1, step ab09f657 at 6863a5ae, marked
@@ -665,19 +665,19 @@ def home_probe(snap: dict | None) -> dict | None:
     topology = snap.get("topology") or {}
     windows = [{"visible": w.get("visible"), "workspace": w.get("workspace")}
                for w in topology.get("windows") or [] if isinstance(w, dict)]
-    shown = {w["workspace"] for w in windows}
+    shown = {w["workspace"] for w in windows} | (shown_workspaces(snap) if shown_workspaces else set())
     tabs = []
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
                 for tab in (pane or {}).get("tabs") or []:
                     if isinstance(tab, dict):
-                        tabs.append({"workspace": workspace.get("id"), "kind": workspace.get("kind"),
+                        tabs.append({"workspace": workspace.get("id"), "kind": tab.get("kind"),
                                      "page": tab.get("page"), "selected": tab.get("id") == (pane or {}).get("selected_tab"),
                                      "pane_selection": (pane or {}).get("selected_tab") is not None})
-    return {"windows": windows, "tabs": tabs[:40]}
+    return {"windows": windows, "docks": snap.get("window_docks"), "tabs": tabs[:40]}
 
 
 def timings(marks: dict, arrivals: dict, home_at: float | None, prompt: dict) -> dict:
@@ -759,11 +759,18 @@ class SyntheticLoad:
 
 
 def self_test() -> int:
-    probe = home_probe({"topology": {"windows": [{"visible": True, "workspace": "w"}, {"visible": False, "workspace": "x"}],
-                                     "workspaces": [{"id": "w", "kind": "home", "screens": [{"panes": [
-                                         {"selected_tab": "t2", "tabs": [{"id": "t1", "page": "home-dock"}, {"id": "t2"}]}]}]}]}})
-    assert probe["tabs"] == [{"workspace": "w", "kind": "home", "page": "home-dock", "selected": False, "pane_selection": True},
-                             {"workspace": "w", "kind": "home", "page": None, "selected": True, "pane_selection": True}], probe
+    probe = home_probe({"topology": {"windows": [{"visible": True, "workspace": "w", "key": "win"}, {"visible": False, "workspace": "x"}],
+                                     "workspaces": [{"id": "w", "screens": [{"panes": [
+                                         {"selected_tab": "t2", "tabs": [{"id": "t1", "kind": "page", "page": "home-dock"},
+                                                                         {"id": "t2", "kind": "terminal"}]}]}]},
+                                                    {"id": "ws_h", "key": "h", "screens": [{"panes": [
+                                                        {"selected_tab": "t3", "tabs": [{"id": "t3", "kind": "page", "page": "home-dock"}]}]}]}]},
+                        "window_docks": [{"window": "win", "edge": "left", "workspace": "h", "hidden": False}]},
+                       lambda snap: {d["workspace"] for d in snap["window_docks"]})
+    assert probe["tabs"] == [{"workspace": "w", "kind": "page", "page": "home-dock", "selected": False, "pane_selection": True},
+                             {"workspace": "w", "kind": "terminal", "page": None, "selected": True, "pane_selection": True},
+                             {"workspace": "ws_h", "kind": "page", "page": "home-dock", "selected": True, "pane_selection": True}], probe
+    assert probe["docks"] == [{"window": "win", "edge": "left", "workspace": "h", "hidden": False}], probe
     assert home_probe(None) is None
     assert quarantine_value(now=0x6739A000, ident="ab") == "0083;6739a000;Safari;AB"
     opened = parse_log_time("2026-11-17 00:40:01.000000+0000")

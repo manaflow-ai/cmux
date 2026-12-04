@@ -54,8 +54,13 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool, one label for every own-branch Linux job.
 CMUX_LINUX = 'cmux-linux'
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
-                   'check-nightly-app-store-shelf', 'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict')
+                   'check-nightly-webviews',
+                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
+# The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
+# cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
+# (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
+RESERVED_LINUX = 'cmux-gcp-nightly-x64'
+RESERVED_MEMORY_JOBS = ('check-nightly-app-store-shelf',)
 # The tail's secret jobs that take the ephemeral JIT nightly label, outside the push group, never Blacksmith
 # (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS has each one's reason). Every other nightly job runs on our own minis.
 # publish-nightly-next-github and keep-published-dsyms are loop-run hosted jobs (test_nightly_owned_minis_only.HOSTED_LOOP_JOBS).
@@ -615,7 +620,8 @@ class NightlyTrustedRouting(unittest.TestCase):
     def test_every_linux_nightly_job_takes_one_of_our_runners(self):
         # Nightlies never use Blacksmith (Lawrence, 2026-10-30). Every job whose route can name Ubuntu (a
         # Linux control, or a fork's fallback) resolves, with no placement or pick, to the owned nightly slot,
-        # the nightly-only Mac pool, our Linux pool (cmux-linux) or (a secret job glaeda does not give the whole mini yet) the ephemeral JIT
+        # the nightly-only Mac pool, our Linux pool (cmux-linux), the reserved nightly Linux label (RESERVED_MEMORY_JOBS)
+        # or (a secret job glaeda does not give the whole mini yet) the ephemeral JIT
         # nightly label on every attempt, whatever LINUX_RUNNER or RUNNER_POOLS hold. Never GitHub-hosted Ubuntu:
         # it starts nothing in manaflow-ai.
         checked = 0
@@ -644,6 +650,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
+                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
                                    else OUR_LABELS - {HOSTED} | {JIT_LABEL} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -965,6 +972,45 @@ class LightJobsOnCmuxLinux(unittest.TestCase):
         self.assertFalse(ids & {'light-route-token', 'place-light-start', 'place-light'})
         self.assertFalse(any('light_mini' in runs_on_text(job, name) for name, job in DOC['jobs'].items()))
         self.assertFalse((ROOT / 'scripts/ci/nightly-steps/light-placement.sh').exists())
+
+
+class MemoryHeavyJobsOffElasticSlots(unittest.TestCase):
+    """The nightly App Store shelf never takes cmux-linux.
+
+    Its cold build's acpmux rustc peaks at 12.9 GiB (cmux run 47004098296, CARGO_BUILD_JOBS=1), over the 8 GiB
+    memory.max of a cmux-linux elastic slot (ovh-N-el-wK, hetzner-N-el-wK): job 143853692974 on ovh-2-el-w11 died
+    there with rustc "signal: 9, SIGKILL". So it takes the reserved nightly label, which no elastic slot serves, on a
+    rerun and a loop retry too, since cmux-linux can hand any attempt an elastic slot; a fork takes hosted Ubuntu
+    (docs/ci/nightly-workflow-notes.md#note-52)."""
+
+    def runs_on(self, job, **changes):
+        context = {'github.repository_owner': 'manaflow-ai', 'github.run_attempt': 1, 'github.event_name': 'push',
+                   **changes}
+        source = runs_on_text(DOC['jobs'][job], job).removeprefix('${{').removesuffix('}}')
+        return evaluate(parse_expression(source), context)
+
+    def test_the_shelf_takes_the_reserved_label_on_every_attempt(self):
+        for job in RESERVED_MEMORY_JOBS:
+            for changes, expected in (({}, RESERVED_LINUX), ({'github.run_attempt': 2}, RESERVED_LINUX),
+                                      ({'github.run_attempt': 3}, RESERVED_LINUX),
+                                      ({'github.event_name': 'workflow_dispatch',
+                                        'inputs.nightly_next_loop_retry': '46989580193'}, RESERVED_LINUX),
+                                      ({'github.event_name': 'schedule'}, RESERVED_LINUX),
+                                      ({'github.repository_owner': 'someone'}, 'ubuntu-24.04')):
+                with self.subTest(job=job, changes=changes):
+                    self.assertEqual(self.runs_on(job, **changes), expected)
+            with self.subTest(job=job, reads='labels'):
+                text = runs_on_text(DOC['jobs'][job], job)
+                self.assertNotIn(CMUX_LINUX, text)
+                self.assertNotIn('vars.', text)
+
+    def test_the_shelf_holds_no_environment_and_no_secret(self):
+        # The reserved label is the nightly's own, but this job carries nothing a slot could keep.
+        for job in RESERVED_MEMORY_JOBS:
+            with self.subTest(job=job):
+                self.assertNotIn('environment', DOC['jobs'][job])
+                self.assertEqual(workflow_jobs.secret_names(DOC['jobs'][job]), set())
+                self.assertNotIn('id-token', DOC['jobs'][job].get('permissions', {}))
 
 
 class CmuxTuiClientPrefetch(unittest.TestCase):

@@ -951,6 +951,12 @@ working meanwhile."
         " Read its output with {}",
         crate::bg_hook::read_call(route.as_ref(), id)
     ));
+    // Every agent's shell has the CLI, whatever tools its chat lists; TaskStop knows only
+    // Claude Code's own tasks (`bg_hook::task_stop_answer`).
+    text.push_str(&format!(
+        " or `acpmux bg output {id}`. To stop it, run `acpmux bg stop {id}` (TaskStop does not \
+know it); `acpmux bg list` lists the tasks you started."
+    ));
     if start.slow.is_some() {
         text.push_str(&format!(
             " To run such a command in the foreground instead, add `{}` to it.",

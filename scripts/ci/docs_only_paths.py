@@ -82,6 +82,9 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "docs/privacy.md",  # tests/test_outbound_hosts.py
     "docs/network-requirements.md",  # tests/test_network_allowlist.py
     "docs/ci/cmux-next-workflow-notes.md",  # tests/test_cmux_next_checks_workflow.py (note-553)
+    "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md",  # tests/test_nightly_next_pkg_in_one.py
+    # tests/test_nightly_next_republish_off_signer.py
+    "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md",
     "docs/benches/coverage-map.md",  # tests/test_bench_coverage_map.py
     "README.md",  # tests/test_ci_linux_guard_routing.py
     "README.ja.md",  # tests/test_ci_linux_guard_routing.py

@@ -67,6 +67,20 @@ struct ContextMenuEssentialsTests {
         #expect(!more.contains("palette.markWorkspaceRead") && !more.contains("palette.markWorkspaceUnread"))
     }
 
+    /// #67066 (#66977) cut More to a fixed list and Dismiss Highlight fell out of every workspace menu, though the
+    /// sidebar still shows it while a row rings (cx-epgo, classic's cmux#42210). It is in More again, where it was
+    /// (More ▸ Options), beside Mute/Unmute Notifications. The several-rows menu shares this More; the sidebar takes
+    /// the row out of it (TabAttentionTests.aSelectionMenuOffersNoDismissHighlight).
+    @Test func theOneRowMenuOffersDismissHighlightInMore() throws {
+        let target = ActionTargetRef(kind: .workspace, id: "ws")
+        let one = registry().makeContextMenu(for: .workspaceRow, target: target)
+        #expect(!rows(one).contains("notifications.dismissHighlight"), "the top level stays as #66977 left it")
+        let more = try #require(one.items.first { $0.title == MenuFolder.more.title }?.submenu)
+        let ids = allActions(more)
+        let dismiss = try #require(ids.firstIndex(of: "notifications.dismissHighlight"), "Dismiss Highlight is not in More: \(ids)")
+        #expect(ids.indices.contains(dismiss + 1) && ids[dismiss + 1] == "notifications.toggleWorkspaceMute", "\(ids)")
+    }
+
     /// The most submenus deep a menu goes: a top-level submenu is 1, a submenu inside it 2.
     private func depth(_ menu: NSMenu) -> Int {
         menu.items.compactMap(\.submenu).map { 1 + depth($0) }.max() ?? 0
@@ -90,8 +104,9 @@ struct ContextMenuEssentialsTests {
         let more = try #require(menu.items.first { $0.title == MenuFolder.more.title }?.submenu)
         let listed = Set(ContextMenuCatalog.referencedIDs(ContextMenuEssentials.workspaceMore).map(\.rawValue))
         #expect(Set(allActions(more)).isSubset(of: listed), "More has rows workspaceMore does not name: \(allActions(more))")
-        // Both separators and rows: More fits a laptop screen with room to spare.
-        #expect(more.items.count <= 21, "More has \(more.items.count) items")
+        // Both separators and rows: More fits a laptop screen with room to spare. 22 with Dismiss Highlight, which
+        // the sidebar shows only while the row rings (SidebarContextMenus, cx-epgo): a quiet row's More has 21.
+        #expect(more.items.count <= 22, "More has \(more.items.count) items")
         #expect(menu.items.filter { !$0.isSeparatorItem }.count <= 17, "the top level has grown: \(menu.items.map(\.title))")
         // One title per row: no two rows say the same thing.
         let titles = (menu.items + more.items).filter { !$0.isSeparatorItem }.map(\.title)

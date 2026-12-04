@@ -123,6 +123,7 @@ nonisolated struct SidebarItemOrderInputs: Equatable, Sendable {
     var collapsedLayoutSections: Set<LayoutSectionID>
     var rowLimit: Int
     var settlesFinished: Bool
+    var foldsDone: Bool
     var openDoneFolds: Set<SidebarDoneFoldID>
     var openShowMore: Set<SidebarDoneFoldID>
     var treeShape: SidebarSessionTreeState?
@@ -139,6 +140,7 @@ nonisolated struct SidebarItemOrderInputs: Equatable, Sendable {
         collapsedLayoutSections = model.collapsedLayoutSections
         rowLimit = SidebarTunables.rowLimit
         settlesFinished = model.settlesFinished
+        foldsDone = model.foldsDone
         (openDoneFolds, openShowMore) = (model.openDoneFolds, model.openShowMore)
         treeShape = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)?.shape
     }

@@ -27,7 +27,7 @@ import Testing
 /// The tests use a synthesized pointer, with which `PointerHover.isTopmost` returns before its
 /// window server read. They count the asks one step before it: `passThroughWindows` is read
 /// exactly when a target reaches its topmost check, once for each window server ask of the app.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PointerHoverKeyFamilyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct PointerHoverKeyFamilyTests {
     private static func makeWindow(_ type: NSWindow.Type = NSWindow.self) -> NSWindow {
         let window = type.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
                                backing: .buffered, defer: true)

@@ -15,7 +15,7 @@ public import Foundation
 @MainActor
 public struct SignedInWebPage {
     /// One cookie of the web's answer, as `cmux cloud web-session` writes it.
-    public struct Cookie: Decodable, Equatable, Sendable {
+    public nonisolated struct Cookie: Decodable, Equatable, Sendable {
         public var name: String, value: String, domain: String?, path: String, secure: Bool, httpOnly: Bool
         public var sameSite: String?, expiresAt: Double?
 
@@ -26,13 +26,13 @@ public struct SignedInWebPage {
     }
 
     /// What `cmux cloud web-session` answered: cookies to write, or nothing (open the page as it is).
-    struct Answer: Decodable {
+    nonisolated struct Answer: Decodable {
         var kind: String
         var cookies: [Cookie]?
     }
 
     /// The facts the CLI reads (cmux-cloud-config `web_session::Facts`) and the app's tokens.
-    public struct Request: Encodable, Sendable {
+    public nonisolated struct Request: Encodable, Sendable {
         public var authWebOrigin: String, url: String, signedIn: Bool, stackProjectId: String, bundleId: String
         public var cookieNames: [String], accessToken: String, refreshToken: String
 
@@ -73,16 +73,27 @@ public struct SignedInWebPage {
     public func prepare(_ url: URL, profile: BrowserProfileID) async -> Bool {
         guard mayHandOff(url), let host = url.host?.lowercased() else { return false }
         let names = await cookieNames(profile, host)
-        // main-actor-ok: one request of eight short fields out and one answer line of a few cookies back, once per page open.
-        guard let request = await request(url, names), let body = try? JSONEncoder().encode(request),
+        guard let request = await request(url, names), let body = await Self.encoded(request),
               let output = try? await run(body),
-              let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
-              let answer = try? JSONDecoder().decode(Answer.self, from: Data(line)),
-              answer.kind == "cookies", let cookies = answer.cookies, !cookies.isEmpty else { return false }
+              let cookies = await Self.answeredCookies(output) else { return false }
         let writes = cookies.compactMap { Self.write($0, host: host, scheme: web.scheme ?? "https") }
         guard !writes.isEmpty else { return false }
         do { try await write(writes, profile) } catch { return false }
         return true
+    }
+
+    /// `request` as the CLI reads it, encoded off the main actor.
+    @concurrent nonisolated static func encoded(_ request: Request) async -> Data? {
+        try? JSONEncoder().encode(request)
+    }
+
+    /// The cookies of the CLI's last answer line in `output`, decoded off the main actor; nil when it answered
+    /// anything but cookies (open the page as it is).
+    @concurrent nonisolated static func answeredCookies(_ output: Data) async -> [Cookie]? {
+        guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
+              let answer = try? JSONDecoder().decode(Answer.self, from: Data(line)),
+              answer.kind == "cookies", let cookies = answer.cookies, !cookies.isEmpty else { return nil }
+        return cookies
     }
 
     /// One answered cookie as the profile's Chromium jar takes it; a host-only cookie (no `Domain`) is named by its URL only.
