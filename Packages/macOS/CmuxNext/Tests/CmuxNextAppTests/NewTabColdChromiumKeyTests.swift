@@ -52,6 +52,12 @@ struct NewTabColdChromiumKeyTests {
         return (page, kept)
     }
 
+    /// The page's paint report, through the pane's own message route (the request the page posts). `newTabDrawn` false:
+    /// the New Tab screen did not draw yet (its chunk or its composer); true: it drew (App.tsx `pane.painted`).
+    private static func paintReport(_ page: AgentPaneView, newTabDrawn: Bool) async {
+        _ = await page.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": ["newTabDrawn": newTabDrawn]]))
+    }
+
     /// Waits for the hold that keeps `kept` to end; `cause` runs after the wait is set. At the end: the strip's selected
     /// cells, the tab the pane shows, and whether the page shows in place.
     private static func holdEnd(of kept: NSView, _ pane: PaneController, _ page: AgentPaneView,
@@ -75,7 +81,11 @@ struct NewTabColdChromiumKeyTests {
                 #expect(page.page?.chromiumShows == true, "the page that never painted is hidden to Chromium during the hold: it draws no first frame, and the hold runs to its limit")
                 #expect(!page.pageContent.frame.intersects(page.bounds), "the page draws its first frame in place under the hold's clear view, where it is hidden")
 
-                let end = try #require(await Self.holdEnd(of: kept, pane, page) { page.model.markPainted() }, "the hold ended before the row could wait for its end")
+                // A report that the New Tab screen has not drawn (no composer yet) ends nothing.
+                await Self.paintReport(page, newTabDrawn: false)
+                #expect(pane.view.paintHold.kept === kept && !page.model.hasPainted, "a report with no composer drawn ended the hold")
+                let end = try #require(await Self.holdEnd(of: kept, pane, page) { Task { await Self.paintReport(page, newTabDrawn: true) } },
+                                       "the hold ended before the row could wait for its end")
                 #expect(pane.view.paintHold.kept == nil, "the page's first frame did not end the hold: it keeps the tab before it until its limit")
                 #expect(end.cells == [end.shown].compactMap { $0 } && end.shown != before,
                         "the hold ended with the strip's selected cells \(end.cells), not the new tab's (the pane shows \(end.shown ?? "none"))")
