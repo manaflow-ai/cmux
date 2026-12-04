@@ -10,6 +10,12 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
 
     // MARK: Agent Chats (Search Agent Chats over the mock workspace; CaptureMockAgentChats.swift)
 
+    /// Opens ws-cmux; CMUX_CAPTURE_SHEET (the vehicle's hook in WorkspaceTabsSource) opens the sheet.
+    @MainActor
+    private static func openWorkspace(_ app: XCUIApplication) -> String? {
+        C.steps([{ C.tap(app.buttons["workspace.row.ws-cmux"].firstMatch, "workspace row ws-cmux") }, { C.pause(3); return nil }])
+    }
+
     @MainActor
     private static func openPageMenuItem(_ app: XCUIApplication, _ title: String) -> String? {
         C.steps([
@@ -78,15 +84,15 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
     @MainActor
     func testAgentChats() {
         capture([
-            Scene(group: Self.g, id: "agentchats-top", args: Self.workspaces) { app in
-                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) }, { C.pause(1.5); return nil }])
+            Scene(group: Self.g, id: "agentchats-top", args: Self.workspaces, env: ["CMUX_CAPTURE_SHEET": "agentchats"]) { app in
+                C.steps([{ Self.openWorkspace(app) }, { Self.agentChatsShown(app) }, { C.pause(1.5); return nil }])
             },
-            Scene(group: Self.g, id: "agentchats-bottom", args: Self.workspaces) { app in
-                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) },
+            Scene(group: Self.g, id: "agentchats-bottom", args: Self.workspaces, env: ["CMUX_CAPTURE_SHEET": "agentchats"]) { app in
+                C.steps([{ Self.openWorkspace(app) }, { Self.agentChatsShown(app) },
                          { C.scrollDown(app, times: 6) }, { C.pause(2); return nil }])
             },
-            Scene(group: Self.g, id: "agentchats-empty", args: Self.workspaces, env: ["CMUX_CAPTURE_AGENT_CHATS": "0"]) { app in
-                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") },
+            Scene(group: Self.g, id: "agentchats-empty", args: Self.workspaces, env: ["CMUX_CAPTURE_AGENT_CHATS": "0", "CMUX_CAPTURE_SHEET": "agentchats"]) { app in
+                C.steps([{ Self.openWorkspace(app) },
                          { C.wait(C.label(app, contains: "No Agent Chats"), "empty state") }])
             },
         ])
@@ -152,9 +158,9 @@ final class NativeListsCaptureUITests: UIStateCaptureCase {
     @MainActor
     func testMoveTab() {
         capture([
-            Scene(group: Self.g, id: "movetab-sheet", args: Self.workspaces) { app in
+            Scene(group: Self.g, id: "movetab-sheet", args: Self.workspaces, env: ["CMUX_CAPTURE_SHEET": "movetab"]) { app in
                 C.steps([
-                    { Self.openPageMenuItem(app, "Move Tab to Workspace") },
+                    { Self.openWorkspace(app) },
                     {
                         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.'")).firstMatch
                         return row.waitForExistence(timeout: 10) ? nil : "no Move Tab rows"
