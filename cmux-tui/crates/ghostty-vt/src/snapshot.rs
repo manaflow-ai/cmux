@@ -377,6 +377,72 @@ impl Terminal {
     }
 }
 
+impl Terminal {
+    /// The screen digest of the active screen (libghostty-vt
+    /// `ghostty_terminal_screen_digest`, version [`SCREEN_DIGEST_VERSION`]):
+    /// which screen is active, its grid, the cursor in the active area and
+    /// one hash per active row over codepoints, width markers and wrap
+    /// flags, with no colors, styles or cursor style. A mirror that applies
+    /// its own color and cursor policy computes the same values for the same
+    /// bytes (`ghostty_surface_screen_digest`), so it can compare this with
+    /// its own screen and name the rows that differ. `None` when it fails.
+    pub fn screen_digest(&self) -> Option<ScreenDigest> {
+        // SAFETY: an all-zero GhosttyTerminalScreenDigest is valid plain
+        // data; `size` is set before the call (the sized-struct ABI).
+        let mut header: sys::GhosttyTerminalScreenDigest = unsafe { std::mem::zeroed() };
+        header.size = std::mem::size_of::<sys::GhosttyTerminalScreenDigest>();
+        let mut rows = vec![0u64; usize::from(self.rows())];
+        for _ in 0..2 {
+            // The pointers are valid for the call and `rows.len()` is the
+            // slice's length; the caller owns the terminal (`&self`).
+            let result = unsafe {
+                sys::ghostty_terminal_screen_digest(
+                    self.raw(),
+                    &mut header,
+                    rows.as_mut_ptr(),
+                    rows.len(),
+                )
+            };
+            if result == sys::GHOSTTY_OUT_OF_SPACE {
+                // The active screen has more rows than the terminal reports
+                // (never expected): retry once with the header's count.
+                rows = vec![0u64; usize::from(header.rows)];
+                continue;
+            }
+            check(result).ok()?;
+            rows.truncate(usize::from(header.rows));
+            return Some(ScreenDigest {
+                version: header.version,
+                alternate: header.alternate,
+                cols: header.cols,
+                rows: header.rows,
+                cursor_x: header.cursor_x,
+                cursor_y: header.cursor_y,
+                row_hashes: rows,
+            });
+        }
+        None
+    }
+}
+
+/// The screen digest algorithm version of [`Terminal::screen_digest`].
+pub const SCREEN_DIGEST_VERSION: u32 = sys::GHOSTTY_TERMINAL_SCREEN_DIGEST_VERSION;
+
+/// [`Terminal::screen_digest`]: the active screen's header and row hashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenDigest {
+    pub version: u32,
+    /// The active screen is the alternate screen.
+    pub alternate: bool,
+    pub cols: u16,
+    pub rows: u16,
+    /// The cursor within the active area (not the viewport).
+    pub cursor_x: u16,
+    pub cursor_y: u16,
+    /// One hash per active row, top to bottom (`rows` entries).
+    pub row_hashes: Vec<u64>,
+}
+
 /// The history digest algorithm version of [`Terminal::history_digest`].
 pub const HISTORY_DIGEST_VERSION: u32 = sys::GHOSTTY_TERMINAL_HISTORY_DIGEST_VERSION;
 

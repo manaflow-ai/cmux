@@ -1018,7 +1018,7 @@ merged_compile_check() {
   local verdict status=0
   local -a trust=()
   # Compiling an unreviewed fork's merge commit runs its code (build plugins, macros, build.rs) on the fleet.
-  if jq -e '.isCrossRepository == true' <<<"$pr_json" >/dev/null 2>&1 &&
+  if jq -e '.isCrossRepository == true' < <(printf '%s\n' "$pr_json") >/dev/null 2>&1 &&
      [ "$fork_trusted" -ne 1 ] && [ -z "$trust_fork_head" ]; then
     trust=(--untrusted-fork)
   fi
@@ -1033,7 +1033,7 @@ merged_compile_check() {
   case "$status" in
     1)
       refuse \
-        "not merged: the merge commit of $ref with $base does not compile or merge: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
+        "not merged: the merge commit of $ref with $base does not compile or merge: $(jq -r '.why' < <(printf '%s\n' "$verdict") 2>/dev/null)" \
         'fix the break on the pull request (merge the base in, build), push, and retry'
       ;;
     4)
@@ -1043,12 +1043,12 @@ merged_compile_check() {
       ;;
     3)
       refuse \
-        "not merged: the merge commit of $ref is stale: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
+        "not merged: the merge commit of $ref is stale: $(jq -r '.why' < <(printf '%s\n' "$verdict") 2>/dev/null)" \
         'run gh-merge-green again on the current head and tip'
       ;;
     *)
       printf 'warning: the merge commit was not compiled (exit %s): %s\n' "$status" \
-        "$(jq -r '.why' <<<"$verdict" 2>/dev/null || true)" >&2
+        "$(jq -r '.why' < <(printf '%s\n' "$verdict") 2>/dev/null || true)" >&2
       ;;
   esac
 }
