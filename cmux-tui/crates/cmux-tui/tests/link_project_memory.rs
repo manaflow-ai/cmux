@@ -22,7 +22,8 @@ fn cli(state: &Path) -> Command {
     cli.env("CMUX_TUI_STATE_DIR", state)
         .env("CMUX_PROJECTED_FOLDERS", "1")
         .env("CMUX_PROJECTED_MOVES", "1")
-        .env("CMUX_PROJECT_HOT", "0");
+        .env("CMUX_PROJECT_HOT", "0")
+        .env("LC_ALL", "C");
     cli
 }
 

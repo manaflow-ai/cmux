@@ -34,8 +34,8 @@ pub(super) fn list_full(
     folder: &Path,
     dirs: Vec<String>,
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
-    let carry = projection_carry(folder);
     let set = local::listed_for_projection(folder)?;
+    let carry = projection_carry(folder);
     let listed = fitted(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
 }

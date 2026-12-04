@@ -186,7 +186,7 @@ struct Served {
 }
 
 const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
-                     REMOTE | back --socket S --at REMOTE FOLDER | release --socket S --at REMOTE FOLDER [--why \
+                     REMOTE [--socket S] | back --socket S --at REMOTE FOLDER | release --socket S --at REMOTE FOLDER [--why \
                      archived|deleted] | detach --socket S --at REMOTE [--name NAME] [--chat ID] FOLDER | pin --socket S --at REMOTE FOLDER PATH | unpin --socket S --at \
                      REMOTE FOLDER PATH | pins --socket S --at REMOTE FOLDER | sync-status --socket S [--chat ID] [--name N] [--json] | enable | disable | status | \
                      moves on|off | sync-back off|on|status FOLDER | read-only on|off|status FOLDER";
@@ -370,7 +370,7 @@ pub(crate) fn start(
     let _registration = registration_lock(&log, &server)?;
     if let Some(on) = read_server(&log, &server) {
         anyhow::ensure!(
-            on.machine == machine && on.local == local,
+            !still_serving(&log, &server) || (on.machine == machine && on.local == local),
             "a different folder is already projected at {remote} on this machine"
         );
         stop_registered(&log, &server)?;
@@ -733,8 +733,9 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     }) {
         return head::serve_head(&socket, machine.as_deref(), &name, &at, &folder, started);
     }
+    let set = local::listed_for_projection(&folder)?;
     let carry = projection_carry(&folder);
-    let listed = list_with_carry(&folder, carry.as_ref())?;
+    let listed = fitted(&folder, set, Vec::new(), carry.as_ref())?;
     let listed_ms = elapsed_ms(started);
     // Every attached folder is projected, a small one too (`--any-size` stays for old callers).
     let _ = any_size;
@@ -1211,13 +1212,10 @@ pub(crate) fn read_only_kept(read_only: bool, answer: &Value) -> anyhow::Result<
 /// The folder as the copy lists it ([`local::listed`], no cap), with every file's size and
 /// modification time, as a manifest; and every tracked file the copy's rules keep here, listed by
 /// its stat alone ([`super::project_kept`]), whose bytes are never served.
+#[cfg(test)]
 fn list(folder: &Path) -> anyhow::Result<Listed> {
-    list_with_carry(folder, None)
-}
-
-fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
     let set = local::listed_for_projection(folder)?;
-    fitted(folder, set, Vec::new(), carry)
+    fitted(folder, set, Vec::new(), None)
 }
 
 /// [`from_set`] of a whole folder, its listing first fitted to what a machine takes
