@@ -236,5 +236,77 @@ class Workflow(unittest.TestCase):
         self.assertIn("inputs.delete", condition)
 
 
+
+
+class ScratchPruneTests(unittest.TestCase):
+    def _make_art(self, aid, name, days, *, wf_id=227933670, branch="main", size=700 * 1024 * 1024, expired=False):
+        return {
+            "id": aid,
+            "name": name,
+            "created_at": (NOW - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "size_in_bytes": size,
+            "expired": expired,
+            "workflow_run": {"id": aid * 10, "workflow_id": wf_id, "head_branch": branch},
+        }
+
+    def _fake_api(self, artifacts, *, page_size=4):
+        import prune_ci_scratch_artifacts as scratch
+
+        class _API:
+            def __init__(self):
+                self.artifacts = sorted(artifacts, key=scratch.parse_ts, reverse=True)
+                self.deleted = []
+                self.pages_read = 0
+                self.remaining = None
+
+            def artifact_page(self, page):
+                start = (page - 1) * page_size
+                batch = self.artifacts[start : start + page_size]
+                if batch:
+                    self.pages_read += 1
+                return batch
+
+            def delete(self, aid):
+                self.deleted.append(aid)
+
+        return scratch, _API()
+
+    def test_deletes_older_than_1d_keeps_newest_per_workflow_and_skips_release_tags(self):
+        scratch, api = self._fake_api([
+            self._make_art(101, "app-host-products-v1-aaa-1", 0.2, wf_id=1),
+            self._make_art(102, "app-host-products-v1-bbb-1", 1.5, wf_id=1, size=700 * 1024 * 1024),
+            self._make_art(103, "app-host-products-v1-ccc-1", 2.5, wf_id=1, size=800 * 1024 * 1024),
+            self._make_art(104, "app-host-products-v1-tag-1", 2.0, wf_id=1, branch="v1.2.3"),
+            self._make_art(105, "app-host-products-v1-rel-1", 2.0, wf_id=1, branch="release/1.2"),
+            self._make_art(199, "unrelated-log", 2.0, wf_id=1),
+            self._make_art(201, "cmux-continuation-tools-aaa", 1.2, wf_id=2, size=150 * 1024 * 1024),
+            self._make_art(202, "cmux-continuation-tools-bbb", 2.2, wf_id=2, size=150 * 1024 * 1024),
+        ])
+        summary = scratch.prune_scratch(api, NOW, delete=True)
+        self.assertEqual(api.deleted, [103, 102, 202])
+        self.assertEqual(summary["kept_newest"], 1)
+        self.assertEqual(summary["skipped_release"], 2)
+
+    def test_stops_scanning_past_lookback_horizon(self):
+        scratch, api = self._fake_api([
+            self._make_art(1, "app-host-products-v1-a-1", 0.5),
+            self._make_art(2, "app-host-products-v1-b-1", 5.0),
+            self._make_art(3, "app-host-products-v1-c-1", 6.0),
+        ], page_size=2)
+        summary = scratch.prune_scratch(api, NOW, delete=False, lookback_days=4.0)
+        self.assertEqual(api.pages_read, 1)
+        self.assertEqual(summary["candidates"], 1)
+
+    def test_dry_run_deletes_nothing(self):
+        scratch, api = self._fake_api([
+            self._make_art(101, "app-host-products-v1-a-1", 0.1),
+            self._make_art(102, "app-host-products-v1-b-1", 2.0),
+        ])
+        summary = scratch.prune_scratch(api, NOW, delete=False)
+        self.assertEqual(summary["candidates"], 1)
+        self.assertEqual(summary["deleted"], 0)
+        self.assertEqual(api.deleted, [])
+
+
 if __name__ == "__main__":
     unittest.main()

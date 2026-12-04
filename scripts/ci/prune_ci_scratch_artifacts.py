@@ -11,100 +11,37 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import os
+from pathlib import Path
 import re
 import sys
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 
-API = "https://api.github.com"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from actions_artifact_prune import (  # noqa: E402
+    GitHub as BaseGitHub,
+    Unavailable,
+    created as parse_ts,
+    expiring,
+    low_quota,
+)
+
 SCRATCH_PREFIXES = ("app-host-products-v1-", "cmux-continuation-tools-")
 DEFAULT_MAX_AGE_DAYS = 1.0
 LOOKBACK_DAYS = 4.0
 MAX_SCAN_PAGES = 350
-QUOTA_FLOOR = 50
-DELETE_INTERVAL = 0.4
 TAG_BRANCH_RE = re.compile(r"^(v\d|release[-/]|nightly[-/]|tags/)", re.I)
 
 
-class Unavailable(Exception):
-    """GitHub 5xx or rate limit: stop cleanly and let the next 6 h run continue."""
-
-
-class SlowDown(Unavailable):
-    """GitHub secondary rate limit."""
-
-
-class GitHub:
-    def __init__(self, repo: str, token: str):
-        self.repo, self.token = repo, token
-        self.calls = 0
-        self.remaining: int | None = None
-
-    def request(self, method: str, path: str, query: dict | None = None):
-        url = f"{API}/repos/{self.repo}{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
-        req = urllib.request.Request(
-            url,
-            method=method,
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "cmux-ci-scratch-artifact-prune",
-            },
-        )
-        self.calls += 1
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                body = resp.read()
-                remaining = resp.headers.get("X-RateLimit-Remaining")
-        except urllib.error.HTTPError as err:
-            if err.code == 429 or (
-                err.code == 403
-                and (err.headers.get("Retry-After") or err.headers.get("X-RateLimit-Remaining") == "0")
-            ):
-                raise SlowDown(f"{method} {path}: HTTP {err.code}") from err
-            if err.code >= 500:
-                raise Unavailable(f"{method} {path}: HTTP {err.code}") from err
-            raise
-        if remaining is not None and remaining.isdigit():
-            self.remaining = int(remaining)
-        return json.loads(body) if body else None
-
+class GitHub(BaseGitHub):
     def artifact_page(self, page: int) -> list[dict]:
         data = self.request("GET", "/actions/artifacts", {"per_page": 100, "page": page})
         return (data or {}).get("artifacts", [])
-
-    def delete(self, artifact_id: int) -> None:
-        try:
-            self.request("DELETE", f"/actions/artifacts/{artifact_id}")
-        except urllib.error.HTTPError as err:
-            if err.code not in (404, 410):
-                raise
-        time.sleep(DELETE_INTERVAL)  # sleep-ok: secondary rate limit pacing between DELETEs
-
-
-def parse_ts(value: str) -> dt.datetime:
-    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def expiring(artifact: dict, now: dt.datetime) -> bool:
-    stamp = artifact.get("expires_at")
-    return bool(stamp) and parse_ts(stamp) <= now
 
 
 def is_release_or_tag_artifact(artifact: dict) -> bool:
     wr = artifact.get("workflow_run") or {}
     branch = str(wr.get("head_branch") or "")
     return bool(TAG_BRANCH_RE.match(branch))
-
-
-def low_quota(api) -> bool:
-    remaining = getattr(api, "remaining", None)
-    return remaining is not None and remaining < QUOTA_FLOOR
 
 
 def matching_prefix(name: str) -> str | None:
@@ -159,7 +96,7 @@ def prune_scratch(
         summary["pages_scanned"] += 1
         oldest_on_page: dt.datetime | None = None
         for art in page:
-            ts = parse_ts(art["created_at"])
+            ts = parse_ts(art)
             if oldest_on_page is None or ts < oldest_on_page:
                 oldest_on_page = ts
             if art.get("expired") or expiring(art, now):
@@ -201,7 +138,7 @@ def prune_scratch(
             continue
         eligible.append((prefix, art))
 
-    eligible.sort(key=lambda item: (-int(item[1].get("size_in_bytes") or 0), parse_ts(item[1]["created_at"])))
+    eligible.sort(key=lambda item: (-int(item[1].get("size_in_bytes") or 0), parse_ts(item[1])))
 
     for prefix, art in eligible:
         size = int(art.get("size_in_bytes") or 0)
@@ -237,8 +174,9 @@ def render(summary: dict, delete: bool) -> str:
     tail = "; capped, remainder next run" if summary["capped"] else ""
     lines = [
         f"{verb} {cnt} scratch artifacts, {gib(bts)} "
-        f"(scanned {summary['pages_scanned']} pages; candidates {summary['candidates']}, {gib(summary['candidate_bytes'])}; "
-        f"kept {summary['kept_newest']} newest; skipped {summary['skipped_release']} release/tag){tail}"
+        f"(scanned {summary['pages_scanned']} pages; candidates {summary['candidates']}, "
+        f"{gib(summary['candidate_bytes'])}; kept {summary['kept_newest']} newest; "
+        f"skipped {summary['skipped_release']} release/tag){tail}"
     ]
     for prefix, row in summary["by_prefix"].items():
         if row["candidates"]:
