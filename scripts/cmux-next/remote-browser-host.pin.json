@@ -1,12 +1,12 @@
 {
   "asset": "cmux-remote-browser-host-macos-arm64",
   "arch": "arm64",
-  "sha256": "e5f6b3563306dac22625e1ab0aa10c571ecc88b090009f2dec37c0a3f2e4e723",
+  "sha256": "f489f4a44e80a40df81d97e05df35933ca31294f09abf860ceaf90216aecb591",
   "r2_bucket": "cmux-cef",
-  "r2_key": "remote-browser-host/e5f6b3563306dac22625e1ab0aa10c571ecc88b090009f2dec37c0a3f2e4e723/cmux-remote-browser-host-macos-arm64",
-  "source_commit": "61ec085ee61172175684683094586f79963afc5d",
+  "r2_key": "remote-browser-host/f489f4a44e80a40df81d97e05df35933ca31294f09abf860ceaf90216aecb591/cmux-remote-browser-host-macos-arm64",
+  "source_commit": "f3029df2fc1aa0576d6a06416779d3d0095f1ce5",
   "crate_tree": "bfb2a1cdeda04957b589d3a39876516e4edeb068",
-  "cef_version": "cef-157.0.0-cmux.62",
-  "cef_sha256": "1142cb0a3a7dfb942c64d2a59c34ac03f9e96b7c48c4edaeb58f0925acaf5364",
-  "build_step": "6d59f8f04ebd4cf82c5abd10"
+  "cef_version": "cef-157.0.0-cmux.63",
+  "cef_sha256": "b31dda944385f6280c29db8516ee60ac829b1cd849efa2c6aa78c4d9815ed685",
+  "build_step": "e52a56e4fc8e8aac3f05c35d"
 }
