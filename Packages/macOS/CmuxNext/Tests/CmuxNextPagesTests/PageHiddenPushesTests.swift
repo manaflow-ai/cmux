@@ -110,7 +110,7 @@ struct PageHiddenPushesTests {
             pages.forEach { $0.setConnected(step % 2 == 0) }
             #expect(await settles { zip(pages, before).allSatisfy { $0.shownPushes.heldCount > $1 } }, "scale change \(step) was not seen")
         }
-        #expect(documents.allSatisfy { $0.messages.isEmpty }, "a hidden page got \(documents.map(\.messages.count)) messages")
+        #expect(documents.allSatisfy { $0.messages.isEmpty }, "a hidden page got \(documents.map { $0.messages.count }) messages")
 
         // A command is not whole state: it reaches a hidden page at once.
         #expect(pages[1].send(command: "find"))
@@ -136,7 +136,7 @@ struct PageHiddenPushesTests {
         #expect(pages[0].router.heldSubscriptions.isEmpty && pages[0].shownPushes.owedNames.isEmpty)
 
         // The other pages still got nothing but the command.
-        #expect(documents.dropFirst().map(\.messages.count) == [1] + Array(repeating: 0, count: 8))
+        #expect(documents.dropFirst().map { $0.messages.count } == [1] + Array(repeating: 0, count: 8))
     }
 
     @Test(.timeLimit(.minutes(1))) func aPageThatJoinsAWindowAgainUnchangedBuildsNoThemeAgain() async throws {
