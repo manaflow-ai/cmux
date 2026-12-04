@@ -729,37 +729,59 @@ gen_project() {
 
 has_live_code() { [[ -x "$src/scripts/live-code/ios-sim.sh" || -f "$src/scripts/live-code/ios-sim.sh" ]]; }
 
+# A slot keeps its DerivedData across bases, and Xcode keys an explicit .pcm by its compile arguments without checking
+# its input headers: when a binary target's pin moves (same header path, same arguments) the old .pcm is reused and
+# clang refuses it. cmux11s-mac-mini slot 2, 2026-12-04: the GhosttyNextKit pin moved (d4b0f4a7; ghostty.h 89704 ->
+# 91746 bytes, both dated 1980-01-01 as the release zip has them) and every `ios-live up` there failed for 12 h on
+# "ghostty.h has been modified since the module file .../SwiftExplicitPrecompiledModules/GhosttyNextKit-*.pcm was
+# built". A build killed mid-write or a full disk leaves "is not a valid module file". The signs and the folders are
+# the fleet worker's (hq build-fleet/cmd/worker/step_warm_modules.go): the modules without XCBuildData would leave
+# scans the build database still lists.
+stale_module_sign="has been modified since the (module|precompiled) file '|Failed to query serialized dependencies at '|fatal error: module file '[^']*' not found|error reading dependency file '|is not a valid module file"
+stale_module_paths=(ModuleCache.noindex Build/Intermediates.noindex/ExplicitPrecompiledModules
+  Build/Intermediates.noindex/SwiftExplicitPrecompiledModules Build/Intermediates.noindex/XCBuildData)
+# healing_build DD LABEL LOG CMD...: build_slot_run LABEL LOG CMD. When CMD fails on stale modules in the DerivedData
+# DD, their folders are set aside (moved, then removed), one stderr line says so, the first try's log is kept as
+# LOG's .first.log, and CMD runs once more. The live code build's LOG holds only its error lines: the xcodebuild log
+# it names ("xcodebuild failed (log FILE)") is read too.
+healing_build() {
+  local dd="$1" label="$2" log="$3" rc=0 named sign aside p moved=()
+  shift 3
+  build_slot_run "$label" "$log" "$@" || rc=$?
+  (( rc != 0 )) || return 0
+  named="$(sed -n 's/.*xcodebuild failed (log \(.*\))$/\1/p' "$log" 2>/dev/null | tail -n 1)"
+  [[ -f "$named" ]] || named=/dev/null
+  sign="$(grep -h -o -m 1 -E "$stale_module_sign" "$log" "$named" 2>/dev/null | head -n 1)" || true
+  [[ -n "$sign" ]] || return "$rc"
+  aside="$dd.stale-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  for p in "${stale_module_paths[@]}"; do
+    [[ -e "$dd/$p" ]] || continue
+    mkdir -p "$(dirname "$aside/$p")" && mv "$dd/$p" "$aside/$p" && moved+=("${p##*/}")
+  done
+  (( ${#moved[@]} > 0 )) || { rm -rf "$aside"; return "$rc"; }
+  echo "ios-live: stale precompiled modules ($sign): set aside ${moved[*]} of $dd, building once more" >&2
+  rm -rf "$aside"
+  mv "$log" "${log%.log}.first.log"
+  build_slot_run "$label" "$log" "$@"
+}
+
 build_app() {
   local log="$root/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log" tag_settings=()
   # A pair's phone is its Mac's tag's app (dev.cmux.mobile.TAG), a plain build (the live code build takes no tag).
   [[ -z "$pair" ]] || tag_settings=("CMUX_MOBILE_DEV_TAG=.$(pair_tag "$pair")" "CMUX_MOBILE_TAG=.$(pair_tag "$pair")")
   if has_live_code && [[ -z "$pair" ]]; then
     build_kind=live-code
-    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" build_slot_run "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
+    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" healing_build "$root/live/dd" "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
       || { tail -30 "$log"; die "live code build failed (log $log)"; }
     app="$(cat "$root/live/app-path")"
   else
     build_kind=plain
-    plain_build() {
-      build_slot_run "the app build" "$log" xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
-        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
-        CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-        COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
-        'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build
-    }
-    if ! plain_build; then
-      # A slot's module cache can be left with truncated .pcm files (a build killed mid-write, a
-      # full disk): every later build then fails with "is not a valid module file". Set the cache
-      # aside (kept, not deleted) and build once more, which rebuilds it.
-      if grep -q "is not a valid module file" "$log" && [[ -d "$root/dd/ModuleCache.noindex" ]]; then
-        local aside="$root/dd/ModuleCache.noindex.bad-$(date -u +%Y%m%dT%H%M%SZ)"
-        echo "ios-live: truncated module cache; set aside as $aside, building again" >&2
-        mv "$root/dd/ModuleCache.noindex" "$aside"
-        plain_build || { grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"; }
-      else
-        grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"
-      fi
-    fi
+    healing_build "$root/dd" "the app build" "$log" xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
+      -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+      COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
+      'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build \
+      || { grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"; }
     app="$root/dd/Build/Products/Demo-iphonesimulator/CmuxMobileApp.app"
   fi
   ln -sf "$log" "$root/logs/build-latest.log"
@@ -1642,6 +1664,14 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
         rc=1; printf -- '- ios-live: exit 1, no proof of a run: %s\n' "$why" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
       fi
     fi
+    # A full Data volume shows only deep in the step log, and SUMMARY.md said "exit status: 1" (cmux12s-mac-mini,
+    # 2026-12-04, run 20261204T165817Z-70282): say it where test-summary reads first (the step log's tail with no SUMMARY).
+    if grep -q "No space left on device" "$tdir/step.log" 2>/dev/null; then
+      below_floor || true
+      enospc="- ios-live: disk full (No space left on device) in this run's step log; Data ${data_free:-?} GiB free now on $(hostname -s)"
+      if [[ -s "$tdir/SUMMARY.md" ]]; then printf '%s\n' "$enospc" | tee -a "$tdir/SUMMARY.md" >>"$tdir/step.log"
+      else printf '%s\n' "$enospc" >>"$tdir/step.log"; fi
+    fi
     step_rc="$rc"  # the step's verdict, its proof checked: what the EXIT trap writes to rc
     # wait_s: the wait for the slot's test lock and for build slots; run_s: the rest.
     python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
@@ -1679,7 +1709,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     checkout "$phone_base" >/dev/null; pick_xcode; ensure_xcodegen
     t0=$(now_ms); log="$root/logs/phone-build-$(date -u +%Y%m%dT%H%M%SZ).log"
     (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" LIVE_CODE_IOS_SDK=iphoneos \
-      build_slot_run "the phone build" "$log" bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
+      healing_build "$root/phone/dd" "the phone build" "$log" bash scripts/live-code/ios-sim.sh build "$root/phone" Demo) \
       || { tail -30 "$log"; die "phone live code build failed (log $log)"; }
     state_set phone_base="$phone_base" phone_build_ms=$(( $(now_ms) - t0 )) >/dev/null
     echo "phone-app $(cat "$root/phone/app-path")"
@@ -1981,10 +2011,26 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-
     echo "pair $pair: building and starting at the tip, detached (log $root/logs/reset.log; \`ios-live pair list\` says up)" ;;
   video)  # video SECONDS OUT.mp4: the device's screen for SECONDS (1-120), H.264 (read-only)
     secs="${1:-10}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 120 )) || die "video SECONDS (1-120)"
+    # On a full Data volume simctl records nothing and says nothing (cmux12s-mac-mini, 2026-12-04 16:58Z: a 0 B video).
+    # Under video_min_free GiB no recording starts, and an empty recording says when the disk is full.
+    video_min_free=2
+    below_floor || true
+    if [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < video_min_free )); then
+      die "$(hostname -s): Data $data_free GiB free, under the $video_min_free GiB a recording needs; no video"
+    fi
     out="$HOME/${2:?video SECONDS OUT}"; ensure_device
     xcrun simctl --set "$sims" io "$udid" recordVideo --codec h264 --force "$out" >/dev/null 2>&1 & vp=$!
-    sleep "$secs"; kill -INT "$vp" 2>/dev/null; wait "$vp" 2>/dev/null || true
-    test -s "$out" || die "no video was written"; echo "$out" ;;
+    # A recording that already ended (it failed at once) leaves nothing to stop: that kill's failure must not end this
+    # under set -e before the reason below.
+    sleep "$secs"; kill -INT "$vp" 2>/dev/null || true; wait "$vp" 2>/dev/null || true
+    if [[ ! -s "$out" ]]; then
+      below_floor || true
+      if [[ "$data_free" =~ ^[0-9]+$ ]] && (( data_free < video_min_free )); then
+        die "no video was written: the disk is full ($(hostname -s): Data $data_free GiB free)"
+      fi
+      die "no video was written"
+    fi
+    echo "$out" ;;
   pair-grid)  # pair-grid: the Mac terminal's grid and the phone's, as text rows, and whether they match (read-only).
     # Uses the pair's own scripts/ci/ios_grid_parity.py (the grid probe, cmux#70827); a base without it says so.
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
