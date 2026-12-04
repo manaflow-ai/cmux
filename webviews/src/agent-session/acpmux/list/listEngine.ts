@@ -2136,7 +2136,8 @@ export class ListEngine {
         ask: input.loadsOlder ? this.events.nearTop : undefined,
         under: top - room.above - origin,
         viewHeight: input.viewHeight,
-        fill: current.foot > 0,
+        // The rows are shorter than the view, wherever they are seated (a chat that rests at the top too).
+        fill: input.viewHeight - room.above - room.below - (layout.totalHeight - origin) > 0.5,
         key: olderKey(input),
       },
       byReader,
