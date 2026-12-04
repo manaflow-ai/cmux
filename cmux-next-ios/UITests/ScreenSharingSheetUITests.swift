@@ -77,7 +77,7 @@ final class ScreenSharingSheetUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // Settings › Appearance for this launch (the app overrides the window's style from it).
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.settings.appearance", appearance]
+                                "-cmuxMobile.settings.appearance", appearance, "-devswitch.features.screenSharing", "on"]
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-cmux"]
