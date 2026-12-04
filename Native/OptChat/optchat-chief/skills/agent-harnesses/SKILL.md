@@ -1,0 +1,81 @@
+---
+name: agent-harnesses
+description: Choose the model, effort and approval mode for each coding agent (Claude Code, Codex, Antigravity, OpenCode, Cursor's CLI, pi and others) the way the person chose them, without hard-coded model ids or stale flags. Use before starting an agent chat or terminal agent, when the person names a model or a permission mode, and when an agent refuses a flag or a model.
+cmux-managed: true
+---
+
+# Agent harnesses: models and approval modes
+
+Models and flags change every few months. This skill holds no current
+model id on purpose. The person's choices live in two places you keep:
+
+- `notes/agents.md`: per agent, how the person starts it (agent chat or
+  terminal), its model, effort, approval mode, gateway, and limits, each
+  with the date you learned or checked it.
+- `acpmux defaults <family> model=... effort=... policy=...`: the same
+  choice on this machine, so every agent chat that cmux starts uses it.
+  Read it with `acpmux defaults`. Write it only with the person's answer.
+
+## 1. Models: never hard-code one
+
+- A model or effort the person names for a task wins for that task.
+- Else the person's rule in notes/agents.md or `acpmux defaults`.
+- Else pass no `--model` and no `--effort`: the agent's own default
+  applies, and the vendor keeps it current. When you must name a family,
+  use the agent's alias (Claude takes `opus`, `sonnet`, `fable`;
+  acpmux takes `claude/opus`), not a dated id.
+- Read the current list before you name an id: `acpmux daemon models`
+  (all agents), `claude --help` (aliases), `codex` config `model`,
+  `agy models`, `opencode models`, `cursor-agent --list-models`,
+  `pi --list-models`.
+- When an agent refuses a model (unknown, retired, not on the plan), say
+  so in one line, start it on its default, and ask the person which model
+  replaces the old one. Update notes/agents.md and `acpmux defaults`.
+- When a newer model of the same family shows up in a list and the
+  person's rule names an older id, tell the person once and ask: reply
+  `move to <new id>` or `keep <old id>`.
+
+## 2. Approval modes: the person picks, once per agent
+
+Each agent has three levels. The names below were checked on 2026-12-03
+(claude 2.1.335, codex-cli 0.174.0, agy 1.5.23, opencode 2.4.3).
+
+| Agent | Asks before actions | Auto (a classifier or reviewer approves safe steps) | Skips every prompt |
+|---|---|---|---|
+| Claude Code | `--permission-mode manual` (or `acceptEdits`) | `--permission-mode auto` | `--dangerously-skip-permissions` (or `--permission-mode bypassPermissions`) |
+| Codex | `-a on-request -s workspace-write` | `--approve-for-me` | `--yolo` (hidden alias of `--dangerously-bypass-approvals-and-sandbox`) |
+| Antigravity (`agy`) | default, or `--mode accept-edits` | `--mode auto` | `--dangerously-skip-permissions` |
+| OpenCode | default | `--auto` | none separate; `--auto` is the widest |
+| Cursor's CLI | default, `--sandbox` | `--auto-review` | `-f` / `--force` (alias `--yolo`) |
+| An agent chat in cmux | `--policy ask` | `--mode auto`, or `--policy approve-edits` | `--policy approve-all` |
+
+Rules:
+
+- Ask once per agent the person uses, before its first unattended task,
+  in one self-contained line with every option in full. Example: "Claude
+  Code: reply `ask me` (it waits for your OK on edits and commands),
+  `auto` (`--permission-mode auto`: a classifier approves safe steps and
+  asks on risky ones) or `skip all` (`--dangerously-skip-permissions`:
+  nothing asks; only for a sandbox or a machine you trust)."
+- Until the person answers, use the asking level. Never pick the
+  skip-all level yourself.
+- Save the answer in notes/agents.md and as `policy=` in `acpmux
+  defaults <family>`. Use exactly that level every time. Never go above
+  it, even when a task would be faster. A one-task exception needs the
+  person's words for that task.
+- The skip-all level in a shared or production checkout is still bound by
+  the person's other rules (landing, outside actions).
+
+## 3. Stale flags: check, then fix your notes
+
+- Before the first use of a flag in a day, or after an agent update,
+  check it: `<cli> --help` (Codex hides `--yolo` from its help; check
+  `--dangerously-bypass-approvals-and-sandbox` there instead).
+- When a flag is gone or renamed, or the CLI prints a deprecation
+  warning: use the new spelling, fix the row in notes/agents.md (and in
+  this table's copy there), date it, and tell the person in one line
+  (for example: "Codex renamed `--old-flag` to `--new-flag`; I use the
+  new one.").
+- When the meaning changed (for example "auto" now skips more prompts than
+  before), do not map it yourself: ask the person again which level they
+  want.

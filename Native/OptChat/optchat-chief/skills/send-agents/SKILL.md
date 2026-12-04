@@ -41,15 +41,17 @@ repository the conversation is about.
 ## 2. Start the chat
 
 ```sh
-cmux --json agents chat new --top --harness claude --model claude-opus-5-5 \
-  --effort medium --cwd <repo> --name "<title>" -- "<prompt>"
+cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>" -- "<prompt>"
 ```
 
 - The person's agent rules come first (Chief's notes/agents.md: which
-  agent, how it starts, its model, effort and gateway, and whether one is
-  at its usage limit). Without them: Claude runs on Opus 5.5 at medium effort, as above. Codex: `--harness
-  codex` with its default model and effort. A model or effort the person
-  names wins.
+  agent, how it starts, its model, effort, approval mode and gateway, and
+  whether one is at its usage limit). Add `--model`, `--effort`, `--mode`
+  or `--policy` only as the person chose them. Without a rule, leave them
+  out: the agent's own defaults (and `acpmux defaults`) apply, so a new
+  model needs no change here. Codex: `--harness codex`. A model or effort
+  the person names for the task wins. The `agent-harnesses` skill has the
+  approval modes and how to check a model id or flag before using it.
 - `--top` makes a new workspace first in the sidebar, under Home, holding
   only the chat. Never `cmux workspace create` first (it adds a terminal),
   and add no terminal to it.

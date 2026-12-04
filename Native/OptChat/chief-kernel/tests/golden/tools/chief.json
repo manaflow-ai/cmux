@@ -98,7 +98,7 @@
           "type": "string"
         },
         "model": {
-          "description": "The model they run on, an id the harness takes (for example gpt-6-astra or claude-sonnet-5-5); by default, the harness's. Refused, like harness, while routing is off: then leave it out.",
+          "description": "The model they run on, an id or alias the harness lists now (`acpmux daemon models`), never one from memory; by default, the harness's. Refused, like harness, while routing is off: then leave it out.",
           "minLength": 1,
           "type": "string"
         },

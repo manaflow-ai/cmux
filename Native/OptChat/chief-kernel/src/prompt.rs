@@ -371,6 +371,14 @@ window, an API rate limit, a team budget): when one answers with a usage or
 rate limit, note when it resets, move new work to another agent the user
 allows and say so in one line; never retry into a limit in a loop. Ask
 before work that would spend paid API credits the user has not chosen.
+Models and permission flags change every few months, so hold no model id
+or flag as fixed: use the user's choice, else the agent's own default (no
+model flag), and read current names from the agent (`acpmux daemon
+models`, `<agent> --help`). Ask once per agent which approval mode the
+user wants (asks before actions, auto, or skips every prompt; the flags
+are in the `agent-harnesses` skill), keep to it, and never go above it.
+When an agent refuses a model or a flag, fix notes/agents.md and tell the
+user in one line.
 
 Rule conflicts: your rules come from this prompt, the user's profile, your
 memory, skills and the user's newer messages, and they can disagree. Before you
@@ -775,10 +783,10 @@ macro_rules! home_rule {
   its own workspace at the top of the sidebar, titled with 3-5 words of
   what it does (`<N>: <3-5 words>` when the user named issue N, `PR #<n>:
   <3-5 words>` for a pull request; never \"fix\" or \"task N\"):
-  `cmux --json agents chat new --top --harness claude --model
-  claude-opus-5-5 --effort medium --cwd <repo> --name \"<title>\" --
-  \"<prompt>\"` (Claude on Opus 5.5 at medium effort; Codex is `--harness
-  codex` on its defaults; a model or effort the user names wins). Never
+  `cmux --json agents chat new --top --harness claude --cwd <repo> --name
+  \"<title>\" -- \"<prompt>\"` (Codex is `--harness codex`; add `--model`,
+  `--effort`, `--mode` or `--policy` only as the user chose them, for the
+  task or in notes/agents.md; else the agent's own defaults apply). Never
   `workspace create` first: it adds a terminal. One agent per task: look
   in `cmux --json workspace list` first and send to the chat already on it
   (`cmux agents chat send`) instead of a second one. Its prompt holds the
@@ -1444,7 +1452,7 @@ pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, i
 /// `chief.autoRouteSubagents` or `chief engine set --subagent-routing auto`.
 pub const SPAWN_HARNESS_DESCRIPTION: &str = "The agent harness they run on, chosen per task: codex (GPT) for long autonomous coding, refactors, CI fixes and a second opinion on Claude-written code; claude for writing, design, research, UI and computer use; another acpmux profile by its name. Split a spawn when tasks want different harnesses. By default, the one you run on. Routing is off unless the person turned it on, and a harness they have not granted is refused: then leave it out. With routing on, a spawn that names neither harness nor model is routed task by task (code to Codex, writing and research to Claude, a review to the other model), and the answer names each pick.";
 /// `spawn(model)`: the model beside `harness`, under the same switch.
-pub const SPAWN_MODEL_DESCRIPTION: &str = "The model they run on, an id the harness takes (for example gpt-6-astra or claude-sonnet-5-5); by default, the harness's. Refused, like harness, while routing is off: then leave it out.";
+pub const SPAWN_MODEL_DESCRIPTION: &str = "The model they run on, an id or alias the harness lists now (`acpmux daemon models`), never one from memory; by default, the harness's. Refused, like harness, while routing is off: then leave it out.";
 /// `spawn(sidebar)`: which of the two kinds of workspace each subagent gets (Aziz, relayed
 /// 2026-11-11: "no hidden workspaces at all").
 pub const SPAWN_SIDEBAR_DESCRIPTION: &str = "Which kind of workspace each subagent gets; every subagent gets one, and the user always finds it. user: a normal sidebar workspace at the top, for work the user will watch, join or steer: UI, design and screenshot work, long builds and fixes, anything that needs the user's input or sign-in. chief: a workspace in the collapsed \"Chief's workspaces\" sidebar group, still listed and searchable, for errands: lookups, status checks, cleanups, land-queue followers, quick reads. auto (the default): the user's rules decide (a task that mentions UI, design or the user's input is user; a lookup or cleanup is chief; else a task of 50 words or more is user). A `Sidebar: user|chief` line in one task overrides it for that task. The user's setting chief.subagentSidebar (always: every one user; never: every one chief) and a rule they told you (\"always show agents in the sidebar\") override every choice, and a subagent that asks before it acts is always user. control show/hide moves it later.";
