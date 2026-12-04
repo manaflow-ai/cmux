@@ -58,6 +58,11 @@ public final class AcpmuxHub {
     /// coordinator opens a fresh `acpmux` channel on the same link and binds it. Nil: no recovery,
     /// a stalled read fails at its deadline as before.
     @ObservationIgnored public var onStall: (@MainActor () async -> Void)?
+    /// The channel failed to bind or closed under a link that may still be up (I62: agents stayed
+    /// "not connected" until the person retried or the link redialed). The live coordinator opens a
+    /// fresh `acpmux` channel on the same link, again with backoff, until one is ready. Not said for
+    /// an unbind, a newer bind, a cancelled bind, or a pairing that failed. Nil: nothing reopens it.
+    @ObservationIgnored public var onDown: (@MainActor () -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
     /// Requests ride out a reconnect (wait for the next ready channel) and retry an idempotent read
@@ -220,6 +225,7 @@ public final class AcpmuxHub {
             ConnectivityTelemetry.shared.record(.hub, "channel_closed", outcome: .failure,
                                                 fields: ["last_error": .text(self.lastError ?? "")])
             for source in self.liveSources { source.linkDown() }
+            self.onDown?()
         }
         do {
             // `initialize` and the first page go out together: acpmux answers a connection's
@@ -287,6 +293,7 @@ public final class AcpmuxHub {
                 ConnectivityTelemetry.shared.record(.hub, "bind_failed", outcome: .failure,
                                                     fields: ["error_code": code, "reason": .text(lastError ?? "")],
                                                     detail: String(describing: error))
+                onDown?()
             }
         }
     }
@@ -1433,6 +1440,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// One request to this chat's acpmux, its refusal as the Mac's own words.
     private func call(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
         let ready: Bool
+        // A channel left down with nothing reopening it is asked to come back (I62).
+        if let hub, !hub.isReady, hub.connection == nil { hub.onDown?() }
         if let hub { ready = hub.isReady ? true : await hub.waitUntilReady(timeout: hub.readyGrace, clock: ContinuousClock()) } else { ready = false }
         guard let hub, ready else {
             throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) aren't connected. Try again in a moment."))
