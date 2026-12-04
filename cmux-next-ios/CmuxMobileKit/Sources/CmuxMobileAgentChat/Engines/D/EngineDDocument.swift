@@ -263,6 +263,7 @@ final class EngineDDocument {
         recomputeStarts()
         index = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
         let firstLoad = !loaded
+        settledFrom = nil
         loaded = true
         if firstLoad || surface.following { layOutTail() }
         textView.setNeedsLayout()
@@ -638,9 +639,17 @@ final class EngineDDocument {
             return laidOut < limit
         }
         guard let unlaid else { return false }
+        // Only upward: a step that finds nothing above the last one it laid out has nothing left
+        // to do (TextKit can drop layout it made far from the viewport; that is not chased).
+        let offset = contentStorage.offset(from: contentStorage.documentRange.location, to: unlaid)
+        if let settled = settledFrom, offset >= settled { return false }
+        settledFrom = offset
         layoutManager.ensureLayout(for: NSTextRange(location: unlaid, end: viewport.location) ?? NSTextRange(location: unlaid))
-        return true
+        return offset > 0
     }
+
+    /// Where the last settling step began laying out (characters from the start); reset by an edit.
+    private var settledFrom: Int?
 
     // MARK: Text of rows
 
