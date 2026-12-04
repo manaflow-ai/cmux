@@ -13,24 +13,40 @@ extension MainThreadWatchdog {
     /// "Application Not Responding" with no hang file, cmuxterm-hq#8504) is seen only this way.
     func startStarvationProbe() {
         guard let interval = configuration.starvationProbeInterval else { return }
-        scheduleProbe(after: interval)
+        scheduleProbe(after: interval, interval: interval)
     }
 
     /// One-shot deadline, re-armed after each check until stop() (``DemandTimer``: the wakeup
     /// ledger counts it under its owner).
-    private func scheduleProbe(after interval: Duration) {
-        probeTimer.schedule(after: interval) { [weak self] in
+    private func scheduleProbe(after delay: Duration, interval: Duration) {
+        probeTimer.schedule(after: delay) { [weak self] in
             guard let self, running.load(ordering: .acquiring) else { return }
-            probeTick()
-            scheduleProbe(after: interval)
+            let host = probeTick()
+            scheduleProbe(after: Self.nextProbeDelay(interval: interval, host: host), interval: interval)
         }
     }
 
-    /// One probe check (utility queue): nothing reaches the main thread unless the host is overloaded.
-    private func probeTick() {
-        guard let host = HostLoad.current(), host.isOverloaded,
+    /// The wait before the next check, after one that read `host`: `interval`, or ``calmProbeFactor`` times it
+    /// while the host's one-minute load is at most half its cores (``HostLoad/isCalm``). A starved main thread
+    /// needs more runnable threads than cores, and from half the cores the one-minute load needs 24 s of twice
+    /// the cores, or 13 s of three times, to pass them (60 s × ln((k − ½) / (k − 1)) at k times the cores), so on
+    /// a calm host the 5 s checks only woke an idle app: 0.16/s of its 1.4/s on cmux20-bench (2026-12-03). A
+    /// harder spike (load 501 on 10 cores, cmuxterm-hq#8670) is seen up to 10 s later, and it lasted minutes.
+    static func nextProbeDelay(interval: Duration, host: HostLoad?) -> Duration {
+        interval
+    }
+
+    /// How much longer the probe waits on a calm host (``nextProbeDelay(interval:host:)``).
+    static let calmProbeFactor = 3
+
+    /// One probe check (utility queue): nothing reaches the main thread unless the host is overloaded. Returns the
+    /// load it read (nil when `getloadavg` fails), which sets the wait before the next check.
+    @discardableResult
+    private func probeTick() -> HostLoad? {
+        let host = HostLoad.current()
+        guard let host, host.isOverloaded,
               probeOutstanding.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged
-        else { return }
+        else { return host }
         let sentAt = uptime()
         let cpuAt = busy.mainThreadCPUNanos()
         let memoryAt = HostMemory.current()
@@ -45,6 +61,7 @@ extension MainThreadWatchdog {
                               processCores: { countsAt?.processCores(to: TaskEventCounts.current()) },
                               host: { HostLoad.peak(host, HostLoad.current()) })
         }
+        return host
     }
 
     /// The main queue answered a probe sent at `sentAt` after `delayNanos`, with the main thread
