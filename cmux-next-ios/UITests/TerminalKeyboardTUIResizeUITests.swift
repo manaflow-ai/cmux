@@ -59,6 +59,12 @@ final class TerminalKeyboardTUIResizeUITests: XCTestCase {
         try runKeyboardRounds(phase: "kbclauderealstream", name: "claude-real-stream-light", arguments: ["-CmuxMobileTerminalDemoLight"])
     }
 
+    /// The same with the Mac 250 ms away: what the redraw costs on a slow link.
+    @MainActor
+    func testAStreamingClaudeCodeRedrawsAboveTheKeyboardOnASlowLink() throws {
+        try runKeyboardRounds(phase: "kbclauderealstream", name: "claude-real-stream-slow", arguments: ["-CmuxMobileTerminalDemoMacMs", "250"])
+    }
+
     @MainActor
     func testTheKeyboardResizesVimOncePerToggleInLightMode() throws {
         try runKeyboardRounds(phase: "kbtui", name: "vim-light", arguments: ["-CmuxMobileTerminalDemoLight"])
