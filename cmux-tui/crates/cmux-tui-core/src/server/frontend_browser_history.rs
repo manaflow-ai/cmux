@@ -27,6 +27,13 @@ pub const FRONTEND_BROWSER_TAB_PROFILE_CAPABILITY: &str = "frontend-browser-tab-
 /// engine (a Chromium tab whose protected media cannot play moves to WebKit).
 pub const FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY: &str = "frontend-browser-tab-engine-v1";
 
+/// `agent` on `update-frontend-browser-tab`: the tab is that agent's own
+/// (`agent-browser-tabs-v1`, `mux/agent_browser_tabs.rs`): `browser list`
+/// shows it as `extra.agent`, and it closes after 30 minutes unused. The app
+/// sends it for the tab `cmux browser right --agent NAME` opened in the agent
+/// profile, on each call that uses it; never for the person's tabs.
+pub const FRONTEND_BROWSER_TAB_AGENT_CAPABILITY: &str = "frontend-browser-tab-agent-v1";
+
 /// `new-frontend-browser-tab {pane, split}`: the tab is created in a new pane
 /// on one side of `pane`, in one `pane.split` commit whose one `pane-added`
 /// delta holds the pane with the tab, as `conversation-tab-split-v1` does for
@@ -261,6 +268,9 @@ pub(super) struct UpdateTabParams {
     /// `frontend-browser-tab-engine-v1`: `webkit` or `cef`.
     #[serde(default)]
     engine: Option<String>,
+    /// `frontend-browser-tab-agent-v1`: the agent whose own tab this is.
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 /// `set-frontend-browser-history`: store a frontend-rendered browser's
@@ -279,13 +289,19 @@ pub(super) struct GetParams {
 }
 
 pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyhow::Result<Value> {
-    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine } = params;
+    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine, agent } =
+        params;
     // An engine is checked before anything is written, and moved after the
     // location: a bad request changes nothing.
     if let Some(engine) = &engine
         && !matches!(engine.as_str(), "webkit" | "cef")
     {
         anyhow::bail!("bad request: engine must be \"webkit\" or \"cef\", not {engine:?}");
+    }
+    if let Some(agent) = &agent
+        && !Mux::valid_browser_tab_agent(agent)
+    {
+        anyhow::bail!("bad request: agent must be 1-128 bytes with no control character");
     }
     let (mut record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
         actor,
@@ -304,6 +320,10 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
         }
         None => false,
     };
+    // Only once the update found a frontend browser tab on `surface`.
+    if let Some(agent) = &agent {
+        mux.claim_agent_browser_tab(surface, agent, &record.url);
+    }
     Ok(json!({
         "surface": surface,
         "url": record.url,
@@ -312,6 +332,7 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
         "profile_id": record.profile_id,
         "engine": record.engine,
         "owner": record.owner,
+        "agent": mux.agent_of_browser_tab(surface),
         "changed": changed || moved,
     }))
 }

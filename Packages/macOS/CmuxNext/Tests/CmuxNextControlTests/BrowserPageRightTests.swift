@@ -82,11 +82,20 @@ import Testing
         return snapshot
     }
 
-    func install(_ snapshot: ControlSnapshot = Self.homeSnapshot()) -> (ControlRouter, OpeningExecutor) {
+    /// Records which tabs the service says are an agent's own (`claimAgentTab`).
+    final class ClaimingEngine: BrowserPageEngine {
+        let claims = Mutex<[String]>([])
+        func run(_ operation: BrowserPageOperation, tabID: String, url: String?) async throws -> JSONValue { [:] }
+        func claimAgentTab(_ tabID: String, agent: String) async { claims.withLock { $0.append("\(agent):\(tabID)") } }
+        var all: [String] { claims.withLock { $0 } }
+    }
+
+    func install(_ snapshot: ControlSnapshot = Self.homeSnapshot(),
+                 engine: any BrowserPageEngine = NoEngine()) -> (ControlRouter, OpeningExecutor) {
         let executor = OpeningExecutor()
         let router = ControlRouter(identity: testIdentity(), executor: executor, configuration: .loadTolerant)
         executor.router.withLock { $0 = router }
-        BrowserPageService(engine: NoEngine()).install(on: router)
+        BrowserPageService(engine: engine).install(on: router)
         router.snapshots.publish { $0 = snapshot }
         return (router, executor)
     }
@@ -269,6 +278,21 @@ import Testing
         let opened = try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()
         #expect(opened["created"] == true)
         #expect(executor.count == 1)
+    }
+
+    /// The tab an agent opens, and each later call that uses it, is claimed as the agent's own, so
+    /// the daemon names the agent in `browser list` and closes it once unused; the person's tab it
+    /// reads or is handed is never claimed (agent tabs piled up in the person's app, 222 at once).
+    @Test func onlyTheTabTheAgentOpenedIsClaimedAsItsOwn() async throws {
+        let engine = ClaimingEngine()
+        let (router, _) = install(engine: engine)
+        _ = try await right(router, ["agent": "Chief", "verb": "browser.page.snapshot"]).get()
+        _ = try await right(router, ["agent": "Lane", "take": true]).get()
+        #expect(engine.all.isEmpty, "the person's tab was claimed")
+        _ = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
+        #expect(engine.all == ["Chief:tab_new1"])
+        _ = try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()
+        #expect(engine.all == ["Chief:tab_new1", "Chief:tab_new1"], "a later call did not restart the tab's idle period")
     }
 
     @Test func releaseHandsTheTabToTheNextAgent() async throws {

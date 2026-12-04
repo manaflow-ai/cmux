@@ -133,10 +133,18 @@ public protocol BrowserPageEngine: Sendable {
     /// The downloads `query` names: a list (oldest first), or for a wait the download that ended. The
     /// default has no downloads.
     func downloads(_ query: BrowserPageDownloadQuery) async throws -> BrowserPageDownloads
+
+    /// Tab `tabID` is `agent`'s own (the tab `browser.page.right` opened for it in the agent
+    /// profile), used now: the daemon names the agent in `browser list` and closes the tab after
+    /// 30 minutes unused (`frontend-browser-tab-agent-v1`). Never sent for the person's tabs.
+    /// The default does nothing.
+    func claimAgentTab(_ tabID: String, agent: String) async
 }
 
 extension BrowserPageEngine {
     public func announce(_ input: BrowserPageAgentInput, tabID: String) async {}
+
+    public func claimAgentTab(_ tabID: String, agent: String) async {}
 
     public func downloads(_ query: BrowserPageDownloadQuery) async throws -> BrowserPageDownloads {
         throw ControlError(code: "unsupported", message: ControlStrings.text("control.error.downloadsUnsupported",

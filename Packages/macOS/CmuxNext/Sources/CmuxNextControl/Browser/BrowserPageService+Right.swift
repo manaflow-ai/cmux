@@ -55,6 +55,7 @@ extension BrowserPageService {
 
     func rightMethod(router: ControlRouter) -> ControlMethod {
         let leases = leases
+        let engine = engine
         return .async("browser.page.right") { [weak router] call in
             guard let router else { throw ControlRouter.stopped }
             let agent = Self.optionalString(call, "agent") ?? "agent"
@@ -85,6 +86,7 @@ extension BrowserPageService {
             let usable = Set(candidates.filter { Self.isAgentProfile($0.browserProfileID) }.map(\.id))
             if let own = await leases.openedTab(of: agent, among: usable) {
                 if let holder = await leases.acquire(own, for: agent) { throw held(holder, own) }
+                await engine.claimAgentTab(own, agent: agent)
                 return answer(own, created: false, navigated: false)
             }
             // A tab it already drives stays its own, even once another tab is shown.
@@ -106,6 +108,10 @@ extension BrowserPageService {
             let own = await leases.ownTab(of: agent, among: candidates.map(\.id))
             let opened = try await Self.openRightTab(Self.openPlace(column: column, topology: topology, own: own), url: url, call: call, router: router)
             if let holder = await leases.acquire(opened, for: agent, opened: true) { throw held(holder, opened) }
+            // The daemon keeps it as the agent's own: `browser list` names the agent, and it closes after
+            // 30 minutes unused (frontend-browser-tab-agent-v1). Only the tabs it opened in the agent
+            // profile, never the person's tab it reads or was handed.
+            await engine.claimAgentTab(opened, agent: agent)
             return answer(opened, created: true, navigated: url != nil)
         }.claimingProgress().withLimit { _, _ in Self.rightOpenLimit }
     }

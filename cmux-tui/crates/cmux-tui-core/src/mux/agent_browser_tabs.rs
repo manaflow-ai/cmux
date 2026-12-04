@@ -180,6 +180,21 @@ impl Mux {
         self.wake_idle_close_reaper();
     }
 
+    /// `agent` uses the browser tab on `surface` as its own (the app's
+    /// `browser right` tab): a tab it already owns is touched, so its idle
+    /// period restarts and the page it opened stays its reuse key; any other
+    /// tab becomes its own at `url`.
+    pub(crate) fn claim_agent_browser_tab(&self, surface: SurfaceId, agent: &str, url: &str) {
+        let mut tabs = self.agent_tabs();
+        if tabs.agent_of(surface) == Some(agent) {
+            tabs.touch(surface, Instant::now());
+            return;
+        }
+        tabs.record(surface, agent, url, Instant::now());
+        drop(tabs);
+        self.wake_idle_close_reaper();
+    }
+
     /// The live tab `agent` already has for `url`, its idle period restarted.
     pub(crate) fn reuse_agent_browser_tab(&self, agent: &str, url: &str) -> Option<SurfaceId> {
         let mut tabs = self.agent_tabs();

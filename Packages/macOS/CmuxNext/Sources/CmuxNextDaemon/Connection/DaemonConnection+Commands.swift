@@ -284,6 +284,12 @@ extension DaemonConnection {
         try await request(SetFrontendBrowserTabProfileRequest(surface: surface, profileID: profileID))
     }
 
+    /// Tab `surface` is `agent`'s own browser tab, used now (`frontend-browser-tab-agent-v1`).
+    @discardableResult
+    public func claimAgentBrowserTab(_ surface: SurfaceID, agent: String) async throws -> ClaimAgentBrowserTabRequest.Response {
+        try await request(ClaimAgentBrowserTabRequest(surface: surface, agent: agent))
+    }
+
     public func renameTab(_ surface: SurfaceID, to name: String) async throws { _ = try await request(RenameTabRequest(surface: surface, name: name)) }
     public func renamePane(_ pane: PaneID, to name: String) async throws { _ = try await request(RenamePaneRequest(pane: pane, name: name)) }
     public func renameScreen(_ screen: ScreenID, to name: String) async throws { _ = try await request(RenameScreenRequest(screen: screen, name: name)) }

@@ -131,3 +131,64 @@ fn cmux_next_update_frontend_browser_tab_moves_the_engine() {
     .unwrap();
     assert_eq!(again["changed"], false);
 }
+
+/// `frontend-browser-tab-agent-v1`: `update-frontend-browser-tab {agent}`
+/// makes the tab that agent's own (the app's `browser right` tab); a bad
+/// name writes nothing, a tab without it stays the person's, and a second
+/// claim keeps the page the agent opened as its reuse key.
+#[test]
+fn cmux_next_update_frontend_browser_tab_claims_an_agent_tab() {
+    let mux = test_mux();
+    assert!(advertised_capabilities(false).contains(&FRONTEND_BROWSER_TAB_AGENT_CAPABILITY));
+    let terminal = mux.new_workspace(None, None).unwrap().id;
+    let pane = mux.with_state(|state| state.pane_of(terminal)).unwrap();
+    let open = |url: &str| {
+        run_json_command(
+            &mux,
+            json!({"cmd":"new-frontend-browser-tab","pane": pane,"url":url,"engine":"webkit"}),
+        )
+        .unwrap()["surface"]
+            .as_u64()
+            .unwrap()
+    };
+    let agents = open("https://example.com/a");
+    let persons = open("https://example.com/p");
+
+    let error = run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":agents,"agent":""}),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("agent must be"), "{error}");
+    assert_eq!(mux.agent_of_browser_tab(agents), None);
+
+    let claimed = run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":agents,"agent":"lane-7"}),
+    )
+    .unwrap();
+    assert_eq!(claimed["agent"], "lane-7");
+    assert_eq!(mux.agent_of_browser_tab(agents).as_deref(), Some("lane-7"));
+    assert_eq!(mux.agent_of_browser_tab(persons), None);
+    let untouched = run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":persons,"title":"Mine"}),
+    )
+    .unwrap();
+    assert!(untouched["agent"].is_null());
+
+    // The agent navigates, then uses the tab again: it is still found by
+    // the page it opened.
+    run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":agents,"url":"https://example.com/b"}),
+    )
+    .unwrap();
+    run_json_command(
+        &mux,
+        json!({"cmd":"update-frontend-browser-tab","surface":agents,"agent":"lane-7"}),
+    )
+    .unwrap();
+    assert_eq!(mux.reuse_agent_browser_tab("lane-7", "https://example.com/a"), Some(agents));
+    assert_eq!(mux.reuse_agent_browser_tab("lane-8", "https://example.com/a"), None);
+}

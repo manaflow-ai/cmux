@@ -1,5 +1,6 @@
 import CmuxNextBrowser
 import CmuxNextControl
+import CmuxNextDaemon
 import CmuxNextSettings
 
 /// `browser.page.*` (CmuxNextControl/Browser) for the app's browser tabs.
@@ -42,5 +43,16 @@ nonisolated struct AppBrowserPageEngine: BrowserPageEngine {
 
     func announce(_ input: BrowserPageAgentInput, tabID: String) async {
         await MainActor.run { services.browserHost?.pageInputCursor.publish(input, tabID: tabID) }
+    }
+
+    func claimAgentTab(_ tabID: String, agent: String) async {
+        await MainActor.run {
+            guard let (tab, _) = services.locateTabOnAnyMachine(tabID) else { return }
+            let daemon = services.machines.daemon(forTab: tab)
+            // An older daemon keeps no agent tabs: the tab stays as it was.
+            guard daemon.supports(DaemonCapability.frontendBrowserTabAgent.rawValue) else { return }
+            let surface = tab.surface
+            daemon.send("claim-agent-browser-tab") { try await $0.claimAgentBrowserTab(surface, agent: agent) }
+        }
     }
 }

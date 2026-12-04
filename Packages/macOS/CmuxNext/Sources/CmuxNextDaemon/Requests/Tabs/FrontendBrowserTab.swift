@@ -107,6 +107,26 @@ public struct SetFrontendBrowserTabProfileRequest: DaemonRequest {
     }
 }
 
+/// Makes a frontend-rendered browser tab an agent's own (`frontend-browser-tab-agent-v1`): the
+/// daemon names the agent in `browser list` (`extra.agent`) and closes the tab after 30 minutes
+/// unused; a tab it already owns has its idle period restarted. The app sends it for the tab
+/// `cmux browser right --agent NAME` opened in the agent profile, never for the person's tabs.
+public struct ClaimAgentBrowserTabRequest: DaemonRequest {
+    public struct Response: Decodable, Sendable, Equatable {
+        public var surface: SurfaceID
+        public var agent: String?
+    }
+    public static let command = "update-frontend-browser-tab"
+    public static let requiredCapability: String? = DaemonCapability.frontendBrowserTabAgent.rawValue
+    public var surface: SurfaceID
+    public var agent: String
+
+    public init(surface: SurfaceID, agent: String) {
+        self.surface = surface
+        self.agent = agent
+    }
+}
+
 /// Moves a frontend-rendered browser tab to another engine in place
 /// (`frontend-browser-tab-engine-v1`): the tab keeps its surface, id, position,
 /// URL and profile; `tab-changed` carries the new `browser_engine`, and the app
