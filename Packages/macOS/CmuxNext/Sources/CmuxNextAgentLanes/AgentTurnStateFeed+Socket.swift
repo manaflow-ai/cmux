@@ -59,7 +59,7 @@ extension AgentTurnStateFeed {
             let found = check(socket)
             MainDelivery().run { self?.socketChecked(found) }
         }
-        source.setCancelHandler { close(fd) }
+        source.setCancelHandler { @Sendable in close(fd) } // on `socketChecks`, never the main actor's
         directoryWatch = source
         watchedDirectory = directory
         source.resume()
