@@ -91,15 +91,18 @@ import Foundation
             return .tabGroupCollapsed(id, collapsed: !collapsed)
         case .setRowHeights(let column, let heights):
             return setRowHeights(heights, of: column, in: store)
-        case .createTab(let paneHandle, let provisional):
+        case .createTab(let paneHandle, let provisional, let place):
             // A New Terminal Tab on a pending split's stand-in shows in the daemon's pane once that took it over.
             ProvisionalSplit.rememberStandInTarget(paneHandle, in: store)
             guard let shown = ProvisionalSplit.shownPane(paneHandle, in: store), let pane = store.panesByHandle[shown],
                   store.tabsBySurface[provisional.surface] == nil else { return nil }
             // The restore of a lift puts back the record that the lift took out: the stand-in keeps its one record.
             let tab = pane.takeLiftedTab(provisional.surface) ?? TabModel(provisional)
-            pane.insertTab(tab, at: pane.tabs.count)
+            let landing = TabCreatePlacement.land(place, in: pane, store: store)
+            if tab.tabGroup != landing.group { tab.tabGroup = landing.group }
+            pane.insertTab(tab, at: landing.index)
             store.index.insert(tab, in: pane)
+            if landing.index + 1 < pane.tabs.count { store.index.noteTabOrderChanged() }
             return .createdTab(surface: provisional.surface, pane: shown)
         case .createWorkspace(let provisional, let index):
             return ProvisionalWorkspaceOverlay.apply(provisional, index: index, to: store)

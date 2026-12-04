@@ -37,7 +37,7 @@ struct PaneBrowserTabOpener {
     /// refused or closed first; `then` is not called. Only when ``opensInSplit`` holds.
     func open(url: URL?, engine requested: String?, inherited: String?, adopting child: (any BrowserTab)?, // perf-hot: 10ms new-tab (the key's turn of every new browser tab)
               background: Bool, profile: String?, notice: String?, opener: SurfaceID?,
-              placementOwner: Bool = false, split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)?) -> Bool {
+              placementOwner: Bool = false, split: BrowserTabSplitRequest? = nil, place: TabPlace? = nil, then: (@MainActor (SurfaceID) -> Void)?) -> Bool {
         let services = controller.services
         var target = url
         // chrome://history and chrome://bookmarks open cmux's pages; chrome://settings opens Settings
@@ -120,7 +120,7 @@ struct PaneBrowserTabOpener {
             if !beside, standInApplies(child: child, opener: opener, background: background,
                                         placementOwner: placementOwner) {
                 openStandIn(choice, address: url?.absoluteString ?? newTabAddress, focusesAddressBar: url == nil,
-                            profile: profile, notice: notice, then: then)
+                            profile: profile, notice: notice, place: place, then: then)
                 return true
             }
             let linkOpener = services.linkOpener
@@ -133,7 +133,7 @@ struct PaneBrowserTabOpener {
                     let surface = try await pageRequests.openers.open(opener, foreground: !background, in: model,
                                                                       browserTabs: browserTabs) { after in
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
-                                                   activate: !background && !beside, after: after)
+                                                   activate: !background && !beside, after: after, place: opener == nil ? place : nil)
                     }
                     // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
                     // opened in the background only until it lands) shows where it lands, as any shown tab.
@@ -257,13 +257,13 @@ extension PaneBrowserTabOpener {
     /// reply the stand-in's page and chrome move to the daemon's tab (`TabContentCache.moveBrowser`),
     /// which keeps its cell, selection and view. A blank tab's omnibar takes the keyboard in the key's turn too, on the stand-in, and the keys typed after the key go into it (an omnibar that edits ends the creation hold).
     private func openStandIn(_ choice: BrowserEngineChoice, address: String, focusesAddressBar: Bool, profile: String?, notice: String?, // perf-hot: 10ms new-tab (the stand-in shows in the key's turn)
-                             then: (@MainActor (SurfaceID) -> Void)?) {
+                             place: TabPlace? = nil, then: (@MainActor (SurfaceID) -> Void)?) {
         let controller = controller, services = controller.services, cache = services.cache, model = controller.pane
         let command = NewBrowserTabCommand(pane: model.handle, url: address, engine: choice.engine.rawValue,
-                                           profile: cache.browserTabs.resolveProfile(model, profile))
+                                           profile: cache.browserTabs.resolveProfile(model, profile), place: place)
         let intent = controller.workspace?.beginFocusIntent(), window = controller.view.window
         let pending = BenchSpans.measure("browserTab.intend") {
-            command.intendNow(on: controller.daemon) { try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice) }
+            command.intendNow(on: controller.daemon) { try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice, place: place, transaction: $0) }
         }
         let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, typesIntoTab: false)
         controller.selectWhenReported(surface: pending.surface)

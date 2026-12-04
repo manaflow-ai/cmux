@@ -34,7 +34,7 @@ extension NewTabPage {
     /// shows takes the keyboard instead. Otherwise (Cmd-T) a new tab opens, also from a New Tab
     /// page (Leo 2026-10-10).
     static func open(in pane: PaneController, seed: AgentPaneSeedSource?, reusingShown: Bool = false,
-                     then: (@MainActor (String) -> Void)? = nil) {
+                     place: TabPlace? = nil, then: (@MainActor (String) -> Void)? = nil) {
         let start = ContinuousClock.now
         let services = pane.services
         // `tabs.nativeNewTabPage` on: the native page instead (an alternative; the web page stays the default).
@@ -82,7 +82,7 @@ extension NewTabPage {
             ? BenchSpans.measure("newTab.take", { services.newTabSpares.take(for: pane.view.window, size: NewTabSparePool.newTabContentSize(in: pane), still: { [weak strip = pane.view.stripView] in strip?.whenStill($0) }) })
             : nil
         // The tab shows at once (a store intent); the store's tab replaces it when it answers.
-        guard BenchSpans.measure("newTab.open", { pane.openAgentTab(seed: seed, newTab: (page, handler), spare: spare?.view, then: { [weak services] key in if let services { Self.recordCloudOrigin(key, cloud: cloud, services: services) }; then?(key) }) }) else {
+        guard BenchSpans.measure("newTab.open", { pane.openAgentTab(seed: seed, newTab: (page, handler), spare: spare?.view, place: place, then: { [weak services] key in if let services { Self.recordCloudOrigin(key, cloud: cloud, services: services) }; then?(key) }) }) else {
             openingPanes.remove(openingKey)
             services.keyRouter.newTabInputCoordinator.cancel(in: pane.view.window)
             return
@@ -165,6 +165,7 @@ extension NewTabPage {
             return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: closesPage)
         }
         if !keep, !request.inPlace, !request.navigatesInPlace, Self.opensBeside(key, in: pane, kind: request.kind) { return Self.openBeside(key, with: request, cwd: cwd, from: pane) }
+        let place = keep ? nil : NewTabSlot.resolveReplacing(key, onMachine: pane.daemon.machineID, services: services)
         let closePage = keep ? close : NewTabSlot.placing(replacing: key, onMachine: pane.daemon.machineID, services: services, then: close) ?? close // the page's slot
         switch request.kind {
         case .terminal where !request.run:
@@ -172,16 +173,16 @@ extension NewTabPage {
             // terminal is made follow it in order (NewTabTypeAhead).
             let typeAhead = services.newTabTypeAhead
             if typeAhead.latest(key).isEmpty, !request.text.isEmpty { typeAhead.update(key, text: request.text) }
-            pane.newTerminalTab(cwd: cwd, typingAhead: key, then: closePage)
+            pane.newTerminalTab(cwd: cwd, typingAhead: key, place: place, then: closePage)
         case .terminal:
             guard let command = command(request.text) else { return }
-            pane.newTerminalTab(cwd: cwd, typing: command, then: closePage)
+            pane.newTerminalTab(cwd: cwd, typing: command, place: place, then: closePage)
         case .browser:
             let url = browserURL(request, services: services)
             let engine = BrowserEngineTag.engine(for: url)
             // A session-local browser tab is made and selected right away.
             if services.cache.browserTabs.isAvailable(in: pane.pane) {
-                pane.newBrowserTab(url: url, engine: engine, profile: profile, then: closePage)
+                pane.newBrowserTab(url: url, engine: engine, profile: profile, place: place, then: closePage)
             } else {
                 // A refused tab (a Chromium page without Chromium) keeps the page.
                 if pane.newBrowserTab(url: url, engine: engine, profile: profile), !keep { pane.close([StripTabID(key)]) }

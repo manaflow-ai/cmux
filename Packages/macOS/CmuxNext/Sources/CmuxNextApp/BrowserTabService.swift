@@ -30,7 +30,9 @@ final class BrowserTabService {
     /// `split` it opens in a new pane split from `pane` in one daemon commit
     /// (`frontend-browser-tab-split-v1`). Returns the new surface.
     var create: @MainActor (_ daemon: DaemonService, _ pane: PaneID, _ url: String, _ engine: BrowserEngineTag, _ profile: String?,
-                            _ activate: Bool, _ after: SurfaceID?, _ split: ConversationTabSplit?) async throws -> SurfaceID
+                            _ activate: Bool, _ after: SurfaceID?, _ split: ConversationTabSplit?) async throws -> SurfaceID { didSet { createWithPlace = nil } }
+    var createWithPlace: (@MainActor (_ daemon: DaemonService, _ pane: PaneID, _ url: String, _ engine: BrowserEngineTag, _ profile: String?,
+                                      _ activate: Bool, _ after: SurfaceID?, _ place: TabPlace?, _ transaction: ClientTransactionID?, _ split: ConversationTabSplit?) async throws -> SurfaceID)?
     /// The daemon that owns `pane` (the App: `MachineRegistry.daemon(forPane:)`).
     var daemonForPane: @MainActor (PaneModel) -> DaemonService
     /// The daemon that owns `tab` (the App: `MachineRegistry.daemon(forTab:)`).
@@ -137,17 +139,16 @@ final class BrowserTabService {
         daemonForPane = { [local] _ in local }
         daemonForTab = { [local] _ in local }
         daemons = { [local] in [local] }
-        create = { daemon, pane, url, engine, profile, activate, after, split in
-            // An older daemon without the capability would ignore the field: send it only when served.
+        let sendCreate: @MainActor (DaemonService, PaneID, String, BrowserEngineTag, String?, Bool, SurfaceID?, TabPlace?, ClientTransactionID?, ConversationTabSplit?) async throws -> SurfaceID = {
+            daemon, pane, url, engine, profile, activate, after, place, transaction, split in
             let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue)
             let slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
-            // Through the funnel: the action scope waits for the tab's echo
-            // before it maps `created` to public ids.
-            return try await daemon.perform(NewFrontendBrowserTabRequest.command) { connection in
-                try await connection.newFrontendBrowserTab(url: url, engine: engine, in: pane, profileID: profile,
-                                                           activate: background ? false : nil, after: slot, split: split).surface
+            return try await daemon.perform(NewFrontendBrowserTabRequest.command) {
+                try await $0.newFrontendBrowserTab(url: url, engine: engine, in: pane, profileID: profile, activate: background ? false : nil, after: slot, place: place, transaction: transaction, split: split).surface
             }
         }
+        create = { try await sendCreate($0, $1, $2, $3, $4, $5, $6, nil, nil, $7) }
+        createWithPlace = sendCreate
         settled = { daemon in
             guard let connection = daemon.connection else { return }
             await daemon.appliedThroughReply(on: connection, after: "new browser tab")
@@ -291,7 +292,8 @@ final class BrowserTabService {
     /// `split` the tab opens in a new pane split from `pane` instead
     /// (`frontend-browser-tab-split-v1`, ``PaneBrowserTabSplit``).
     func open(_ choice: BrowserEngineChoice, in pane: PaneModel, url: String, incognito: Bool? = nil, profile explicit: String? = nil,
-              notice: String? = nil, activate: Bool = true, after: SurfaceID? = nil, split: ConversationTabSplit? = nil) async throws -> SurfaceID {
+              notice: String? = nil, activate: Bool = true, after: SurfaceID? = nil, place: TabPlace? = nil,
+              transaction: ClientTransactionID? = nil, split: ConversationTabSplit? = nil) async throws -> SurfaceID {
         let daemon = daemonForPane(pane)
         let offTheRecord = incognito ?? isIncognitoPane(pane)
         let profile = offTheRecord ? nil : resolveProfile(pane, explicit)
@@ -300,7 +302,7 @@ final class BrowserTabService {
         let shown = notice ?? (runsHere ? RemoteStrings.browserRunsOnThisMac(
             machineName(daemon), route: localhostRoute(daemon, pane, choice.engine == .cef ? .cef : .webkit)) : nil)
         return try await open(choice, in: pane.handle, on: daemon, url: url, offTheRecord: offTheRecord, profile: profile,
-                              notice: shown, activate: activate, after: after, split: split)
+                              notice: shown, activate: activate, after: after, place: place, transaction: transaction, split: split)
     }
 
     /// `open` for a pane of `daemon` that the caller just created (the pane
@@ -315,11 +317,14 @@ final class BrowserTabService {
     }
 
     private func open(_ choice: BrowserEngineChoice, in pane: PaneID, on daemon: DaemonService, url: String, offTheRecord: Bool,
-                      profile: String?, notice: String?, activate: Bool, after: SurfaceID?, split: ConversationTabSplit?) async throws -> SurfaceID {
+                      profile: String?, notice: String?, activate: Bool, after: SurfaceID?, place: TabPlace? = nil,
+                      transaction: ClientTransactionID? = nil, split: ConversationTabSplit?) async throws -> SurfaceID {
         guard BrowserAvailability(enabled: browserEnabled()).allows(url) else { throw ActionFailure(message: MiscHandlerStrings.browserOff) }
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
         defer { ended?() }
-        let surface = try await create(daemon, try await daemon.store.daemonTarget(pane), offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split) // rule b: a stand-in pane id never leaves for the daemon, as terminal creates
+        let target = try await daemon.store.daemonTarget(pane), wireURL = offTheRecord ? Self.incognitoPlaceholderURL : url
+        let surface = try await createWithPlace?(daemon, target, wireURL, choice.engine, profile, activate, after, place, transaction, split)
+            ?? create(daemon, target, wireURL, choice.engine, profile, activate, after, split)
         let key = key(daemon, surface)
         if offTheRecord { incognitoURLs[key] = url; if let tab = daemon.store.tab(surface: surface) { await onIncognitoStartURLStored(tab.id) } }
         // The tab's page may exist already (the store echoed the tab before
