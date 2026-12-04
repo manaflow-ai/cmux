@@ -3,6 +3,7 @@ import CmuxNextBrowser
 @testable import CmuxNextFavicons
 import CmuxNextTabs
 import Foundation
+import ImageIO
 import Testing
 
 /// Keeping an origin's icon costs the disk at most one write per window, whatever the render rate
@@ -44,7 +45,7 @@ import Testing
         #expect(keeper.diskWrites == 1, "one write for the burst, not one per flip")
         let written = try #require(Self.files(in: directory).first)
         let image = try #require(CGImageSourceCreateWithURL(written as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        #expect(OriginFaviconKeeper.png(image) == OriginFaviconKeeper.png(merged.cgImage), "the newest icon is the one on disk")
+        #expect(PersistedFavicons.png(image) == PersistedFavicons.png(merged.cgImage), "the newest icon is the one on disk")
     }
 
     @Test func anIconAlreadyOnDiskIsNotWrittenAgain() async {

@@ -6,7 +6,6 @@ import CryptoKit
 public import Foundation
 import ImageIO
 public import Observation
-import UniformTypeIdentifiers
 
 /// The last good favicon of each site origin (`https://host[:port]`) per browser profile, in memory and on disk, so
 /// a browser tab never goes back to the globe once its site's icon was known (Leo 2026-11-22: "why do the favicons
@@ -38,9 +37,9 @@ public final class OriginFaviconKeeper {
     /// Runs when a disk read lands an icon (the store moves its own ``TabFaviconStore/revision``).
     @ObservationIgnored var onLoaded: @MainActor () -> Void
     /// Writes the icons: one serial queue, the newest icon per origin once per ``persistWindow``, an
-    /// icon whose bytes are already on disk not again (``PersistedIcons``).
+    /// icon whose bytes are already on disk not again (``PersistedFavicons``).
     @ObservationIgnored private let writer: CoalescingFileWriter
-    @ObservationIgnored private let persisted = PersistedIcons()
+    @ObservationIgnored private let persisted = PersistedFavicons()
 
     /// How long a kept icon waits for a newer one of its origin before it is written. Two tabs of
     /// one site with different icons (GitHub's PR pages: open, merged, checks running) each keep
@@ -113,15 +112,6 @@ public final class OriginFaviconKeeper {
             .appending(path: name + ".png", directoryHint: .notDirectory)
     }
 
-    nonisolated static func png(_ image: CGImage) -> Data? {
-        guard let data = CFDataCreateMutable(nil, 0),
-              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-        else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
-    }
-
     private nonisolated static func read(_ file: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -160,39 +150,5 @@ extension OriginFaviconKeeper {
         case .committed, .finished: return true
         case .idle, .provisional, .failed: return false
         }
-    }
-}
-
-/// What the keeper's writer last put in each icon file, and the folders it made, so an icon whose
-/// bytes are already there is not written again and a folder is made once. The writer's queue only
-/// (the lock keeps it `Sendable`).
-private final class PersistedIcons: Sendable {
-    private struct State {
-        var digests: [String: SHA256.Digest] = [:]
-        var folders: Set<String> = []
-    }
-
-    /// Unchanged bytes: the writer keeps the file as it is.
-    struct Unchanged: Error {}
-
-    private let state = Mutex(State())
-
-    /// The PNG to write to `file`; throws ``Unchanged`` when the file already holds these bytes, or
-    /// when the image does not encode or its folder cannot be made.
-    func png(of image: CGImage, for file: URL) throws -> Data {
-        guard let data = OriginFaviconKeeper.png(image) else { throw Unchanged() }
-        let digest = SHA256.hash(data: data)
-        let path = file.path
-        let folder = file.deletingLastPathComponent().path
-        let (unchanged, needsFolder) = state.withLock { ($0.digests[path] == digest, !$0.folders.contains(folder)) }
-        if unchanged { throw Unchanged() }
-        if needsFolder {
-            try FileManager.checked.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        }
-        state.withLock { state in
-            state.folders.insert(folder)
-            state.digests[path] = digest
-        }
-        return data
     }
 }
