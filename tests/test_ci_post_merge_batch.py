@@ -622,6 +622,24 @@ class RateLimitTest(unittest.TestCase):
                 pmb.list_runs = saved
             self.assertIn("suites= drill ", out.read_text())
 
+    def test_plan_keeps_a_base_when_one_jobs_read_fails(self) -> None:
+        # Run 46725375268: one HTTP 502 on an earlier run's jobs sent the plan to its fallback with an empty base,
+        # and every gallery-health red state failed. The run list was read, so the newest batch head stays the base.
+        runs = [{"id": 9, "display_title": "batch tick", "status": "completed", "head_sha": "b" * 40},
+                {"id": 8, "display_title": "probe x", "status": "completed", "head_sha": "c" * 40}]
+
+        def jobs(*_a, **_k):
+            raise RuntimeError("gh api GET repos/o/r/actions/runs/9/jobs: gh: Server Error (HTTP 502)")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pmb, "list_runs", return_value=runs), \
+                mock.patch.object(pmb, "run_jobs", side_effect=jobs):
+            out = Path(tmp) / "out"
+            pmb.main(["plan", "--github-output", str(out), "--summary", str(Path(tmp) / "s"), "--sha", "a" * 40])
+            text = out.read_text()
+        self.assertIn("suites= drill ", text)
+        self.assertIn(f"base={'b' * 40}\n", text)
+        self.assertEqual(pmb.fallback_base("b" * 40, runs), "")
+
     def test_a_probe_is_judged_against_its_known_good_commit(self) -> None:
         # A bisect probe's suite judges its reds against `good` (gallery-health's `base`): a standing red
         # there too is not the probed merge's, so the bisect hunts only the red that is new.
@@ -1236,7 +1254,10 @@ class EarlyJudgeTest(unittest.TestCase):
         run = next(st for st in job["steps"] if st.get("id") == "judge")["run"]
         self.assertIn('--suites "$POST_MERGE_EARLY_SUITES"', run)
         self.assertIn("inputs.mode != 'probe'", job["if"])
-        self.assertIn("vars.POST_MERGE_EARLY_JUDGE != '0'", job["if"])
+        # Off unless the variable is '1': the bare `vars.POST_MERGE_EARLY_JUDGE != '0'` it shipped with (#71327)
+        # read the unset variable as 0, so it never ran; this keeps that, opt-in, without the bare-zero read
+        # (tests/test_ci_ios_fast_verdict.py test_no_new_switch_reads_unset_as_zero).
+        self.assertIn("format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1'", job["if"])
         self.assertIn("!cancelled()", job["if"])
 
     def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:
@@ -2069,6 +2090,50 @@ class ListRunsLookbackTest(unittest.TestCase):
         calls: list = []
         self.assertEqual(len(pmb.list_runs("o/r", "feat", api=self.runs_api("p" * 250, calls))), 100)
         self.assertEqual(len(calls), 1)
+
+
+class RunJobsPagingTest(unittest.TestCase):
+    """A run's jobs are read JOBS_PAGE a page; a page GitHub keeps answering with a 5xx is read in halves (2026-12-03:
+    every tick failed on batch run 47012618671's 135 jobs at per_page=100, so no batch started for a day)."""
+
+    def jobs_api(self, count: int, calls: list, fails_from: int | None = None, error: str = "gh: Server Error (HTTP 502)"):
+        jobs = [{"id": i, "name": f"job {i}"} for i in range(count)]
+
+        def api(path, **_kw):
+            calls.append(path)
+            size = int(path.split("per_page=")[1].split("&")[0])
+            page = int(path.rpartition("&page=")[2])
+            if fails_from is not None and size >= fails_from:
+                raise RuntimeError(f"gh api GET {path}: {error}")
+            return {"jobs": jobs[(page - 1) * size: page * size]}
+        return api
+
+    def test_reads_every_job_a_page_at_a_time(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(f"per_page={pmb.JOBS_PAGE}&" in c for c in calls))
+
+    def test_a_page_that_keeps_failing_is_read_in_halves(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 47012618671, api=self.jobs_api(135, calls, fails_from=pmb.JOBS_PAGE))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE // 2}&", calls[-1])
+
+    def test_a_refusal_that_is_not_transient_is_raised(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+            pmb.run_jobs("o/r", 7, api=self.jobs_api(135, [], fails_from=1, error="gh: Not Found (HTTP 404)"))
+
+    def test_no_page_size_reads_it_gives_the_error(self) -> None:
+        calls: list = []
+        with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+            pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls, fails_from=1))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE_MIN}&", calls[-1])
+
+    def test_stops_at_the_cap(self) -> None:
+        calls: list = []
+        self.assertEqual(len(pmb.run_jobs("o/r", 7, api=self.jobs_api(2000, calls))), pmb.JOBS_MAX)
 
 
 class SameRedTest(unittest.TestCase):

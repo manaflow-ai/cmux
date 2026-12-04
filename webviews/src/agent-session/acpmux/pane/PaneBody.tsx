@@ -113,7 +113,6 @@ import { openOfferChat } from "../rows/rowActions";
 import { VirtualTranscript } from "../VirtualTranscript";
 import { SpareRehearsal } from "../spareRehearsal";
 import { LiveTreePill } from "../header/LiveTreePill";
-import { readFolderStatus } from "./hostBindings";
 import { chatMenuHasRows } from "./chatMenu";
 import { NewTabComposerChips } from "./ComposerChips";
 import type { AcpmuxSnapshot, paneHeader } from "../model";
@@ -211,7 +210,6 @@ export type PaneBodyDeps = NewTabShown &
     reviewing: boolean;
     inspectorOpen: boolean;
     summaryCard: ReturnType<typeof useSummaryCard>;
-    previewBeside: boolean;
     jumpPlaceArm: "center" | "end" | "start" | "corner";
     composerPlaceArm: ComposerPlace;
     trayHandle: TrayHandleSide;
@@ -348,7 +346,6 @@ export type PaneBodyDeps = NewTabShown &
     setReplaying: React.Dispatch<React.SetStateAction<string | undefined>>;
     folds: Folds;
     minimapVisible: boolean;
-    columnEndReserve: number;
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
@@ -558,7 +555,6 @@ export function drawPaneBody({
   reviewing,
   inspectorOpen,
   summaryCard,
-  previewBeside,
   jumpPlaceArm,
   composerPlaceArm,
   trayHandle,
@@ -669,7 +665,6 @@ export function drawPaneBody({
   setReplaying,
   folds,
   minimapVisible,
-  columnEndReserve,
   noDismissRegistry,
   toggleActivity,
   showsChatView,
@@ -910,7 +905,6 @@ export function drawPaneBody({
                 : undefined
           }
           data-summary={summaryCard.column ? "inline" : "popover"}
-          data-cu-preview={previewBeside ? "" : undefined}
           // The jump stack's place and side (jumpPlace.css): the whole stack moves together.
           data-jump-place={jumpPlaceArm}
           data-jump-side={jumpSide(jumpPlaceArm, trayHandle)}
@@ -1384,8 +1378,6 @@ export function drawPaneBody({
                   // A replay draws under its chat's view too (conversation/viewFolds.ts), as the live transcript.
                   expanded={folds}
                   showMinimap={minimapVisible}
-                  // It draws in the same .acpmux-main, so its column ends where the live one's does.
-                  endReserve={columnEndReserve}
                   minimapBeside={chatMinimapBeside}
                   registry={noDismissRegistry}
                   onToggleActivity={toggleActivity}
@@ -1487,32 +1479,7 @@ export function drawPaneBody({
                       tabTools={!quick}
                       menuHasRows={chatMenuHasRows(quick, snapshot.sessionId)}
                       pullRequestChip={!readOnlySubagent}
-                      // A new chat's picked folder too: New Worktree names its branch before the first prompt.
-                      folder={localCwd ?? (remoteChat ? undefined : startFolder)}
-                      readStatus={readFolderStatus}
-                      statusKey={snapshot.isWorking}
                       working={snapshot.isWorking === true}
-                      // Apply brings a worktree chat's work to its main checkout (cx-lyqio.4); a new chat has none yet.
-                      onApplyWorktree={
-                        snapshot.sessionId && localCwd
-                          ? (key: string) =>
-                              callNative("git.worktree.apply", {
-                                session_id: snapshot.sessionId,
-                                idempotency_key: key,
-                              })
-                          : undefined
-                      }
-                      // Remove cleans the worktree up (cx-lyqio.5); discard only on "Remove anyway".
-                      onRemoveWorktree={
-                        snapshot.sessionId && localCwd
-                          ? (key: string, discard: boolean) =>
-                              callNative("git.worktree.remove", {
-                                session_id: snapshot.sessionId,
-                                idempotency_key: key,
-                                ...(discard ? { discard: true } : {}),
-                              })
-                          : undefined
-                      }
                       // Fix checks and Address review: Rust reads the displayed chat's PR, then the prompt goes to that chat.
                       onPullRequestAction={
                         localCwd && snapshot.sessionId
