@@ -27,9 +27,15 @@ protocol ChatBenchProbe: AnyObject {
     var benchPosition: CGFloat { get }
     /// A finger, a coast or a bounce moves the transcript now (frames the drift meter skips).
     var benchIsUserMoving: Bool { get }
+    /// The view the transcript draws in (default: ``benchScrollView``): of the transcripts attached,
+    /// the bench measures the one whose view covers the window's centre (a pager keeps neighbour
+    /// chats loaded beside the one on screen).
+    var benchView: UIView? { get }
 }
 
 extension ChatBenchProbe {
+    var benchView: UIView? { benchScrollView }
+
     func benchScroll(by dy: CGFloat) -> CGFloat {
         guard let scroll = benchScrollView else { return 0 }
         let top = -scroll.adjustedContentInset.top
@@ -57,16 +63,31 @@ extension ChatBenchProbe {
 /// when it comes back on screen); the latest attached one is measured.
 @MainActor
 enum ChatBench {
-    private final class Box { weak var probe: (any ChatBenchProbe)? }
-    private static let box = Box()
+    private final class Weak { weak var probe: (any ChatBenchProbe)? }
+    private static var attached: [Weak] = []
 
-    /// The engine on screen now, if it attached and is still alive.
-    static var probe: (any ChatBenchProbe)? { box.probe }
+    /// The transcript on screen now: of those attached and alive, the one whose view (in a window,
+    /// shown) covers the window's centre, else the latest attached.
+    static var probe: (any ChatBenchProbe)? {
+        attached.removeAll { $0.probe == nil }
+        let live = attached.compactMap(\.probe)
+        for probe in live.reversed() {
+            guard let view = probe.benchView, let window = view.window, !view.isHidden, view.alpha > 0.01 else { continue }
+            let frame = ChatBenchRows.drawnFrame(view, in: window)
+            if frame.contains(CGPoint(x: window.bounds.midX, y: window.bounds.midY)) { return probe }
+        }
+        return live.last
+    }
 
-    static func attach(_ probe: any ChatBenchProbe) { box.probe = probe }
+    static func attach(_ probe: any ChatBenchProbe) {
+        attached.removeAll { $0.probe == nil || $0.probe === probe }
+        let entry = Weak()
+        entry.probe = probe
+        attached.append(entry)
+    }
 
     static func detach(_ probe: any ChatBenchProbe) {
-        if box.probe === probe { box.probe = nil }
+        attached.removeAll { $0.probe == nil || $0.probe === probe }
     }
 
     private final class ChatBox {

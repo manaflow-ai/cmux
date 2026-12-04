@@ -51,12 +51,13 @@ final class ChatEngineBenchUITests: XCTestCase {
             app.terminate()
             try? FileManager.default.removeItem(atPath: out)
         }
-        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 120), "the bench chat opens (engine \(engine))\n\(app.debugDescription)")
+        let composer = waitForComposer(app)
+        XCTAssertNotNil(composer, "the bench chat opens (engine \(engine))\n\(app.debugDescription)")
         // The open phase ends by itself a second after the rows settle (8 s at most).
         pause(9)
         shot(app, "\(engine)-1-open")
-        let fieldPoint = center(field.frame)
+        // A chat with turns shows the collapsed "Reply to" capsule; a tap expands and focuses it.
+        let fieldPoint = center((composer ?? app.windows.firstMatch).frame)
 
         // Streaming, followed at the bottom; then the reader drags up and holds still.
         signal("stream")
@@ -183,8 +184,7 @@ final class ChatEngineBenchUITests: XCTestCase {
         ]
         for (name, arguments) in variants {
             let app = launch(engine, out: nil, arguments: arguments)
-            let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 120), "the bench chat opens (engine \(engine), \(name))")
+            XCTAssertNotNil(waitForComposer(app), "the bench chat opens (engine \(engine), \(name))")
             pause(6)
             shot(app, "looks-\(engine)-\(name)-1-newest")
             fling(app, towardOlder: true)
@@ -219,6 +219,21 @@ final class ChatEngineBenchUITests: XCTestCase {
                                 "-devswitch.chat.engine", engine] + arguments
         app.launch()
         return app
+    }
+
+    /// The chat's composer once the chat is open: its field, or the collapsed "Reply to" capsule a
+    /// chat with turns shows until tapped.
+    @MainActor
+    private func waitForComposer(_ app: XCUIApplication, timeout: TimeInterval = 120) -> XCUIElement? {
+        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+        let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if capsule.exists, capsule.isHittable { return capsule }
+            if field.exists, field.isHittable { return field }
+            pause(0.5)
+        }
+        return nil
     }
 
     /// Names a recorder phase (`ChatBenchRecorder`): a Darwin notification, since the app runs in its

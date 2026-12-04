@@ -402,16 +402,23 @@ public final class ChatBenchRecorder {
 
     // MARK: Geometry
 
+    /// The composer: its text field, or the collapsed "Reply to" capsule a chat with turns shows
+    /// until the composer is tapped (`ChatComposer.collapsedTarget`).
     private func composerField(in win: UIWindow) -> UIView? {
-        if let field, field.window === win { return field }
-        func find(_ view: UIView) -> UIView? {
-            if view.accessibilityIdentifier == ChatComposerField.accessibilityIdentifier, !view.isHidden { return view }
-            for sub in view.subviews { if let found = find(sub) { return found } }
-            return nil
+        if let field, field.window === win, !field.isHidden, field.alpha > 0.01,
+           field.accessibilityIdentifier == ChatComposerField.accessibilityIdentifier { return field }
+        var found: [String: UIView] = [:]
+        func walk(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            if let id = view.accessibilityIdentifier, Self.composerIDs.contains(id), found[id] == nil { found[id] = view }
+            for sub in view.subviews { walk(sub) }
         }
-        field = find(win)
+        walk(win)
+        field = found[ChatComposerField.accessibilityIdentifier] ?? found["agentChat.composer.collapsed"]
         return field
     }
+
+    private static let composerIDs: Set<String> = [ChatComposerField.accessibilityIdentifier, "agentChat.composer.collapsed"]
 
     /// The transcript's visible band: under the navigation bar, above the composer.
     private static func viewport(_ win: UIWindow, composerTop: CGFloat?) -> CGRect {

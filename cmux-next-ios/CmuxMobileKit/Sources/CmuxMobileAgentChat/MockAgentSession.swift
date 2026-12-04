@@ -193,7 +193,7 @@ public final class MockAgentSession: AgentSessionSource {
         emit(.update(.usage(used: history ? 48_000 : 0, size: 200_000)))
         guard history else { return }
         // The chat engines bench: its long paged transcript instead of the demo history.
-        if ChatBenchSettings.shared.enabled {
+        if ChatBenchSettings.shared.enabled, ChatBenchFixture.isBenchChat(summary.id) {
             replayBenchHistory()
             return
         }
@@ -284,7 +284,7 @@ public final class MockAgentSession: AgentSessionSource {
         running = Task { [weak self] in
             guard let self else { return }
             do {
-                if ChatBenchSettings.shared.enabled {
+                if ChatBenchSettings.shared.enabled, ChatBenchFixture.isBenchChat(self.summary.id) {
                     try await self.benchStream(turnID: turnID)
                 } else if ListStressSettings.shared.holdsTurn {
                     // The rig's running chat: the turn stays open, with no output, until stopped.

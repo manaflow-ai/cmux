@@ -49,6 +49,12 @@ public struct ChatBenchSettings: Sendable {
 /// table answer; the rest answer in a few sentences of varied length.
 @MainActor
 enum ChatBenchFixture {
+    /// The list rig's chat tab (`ListStressRig`, screen `chat`): only it gets the bench transcript, so
+    /// the neighbour chats the tab pager keeps loaded stay small and every engine pays the same.
+    static let benchTabID = "t-codex-stress"
+
+    nonisolated static func isBenchChat(_ sessionID: String) -> Bool { sessionID.hasPrefix(benchTabID) }
+
     /// The prompt the recorder sends for the streamed turn.
     static let streamPrompt = "Walk me through the dialer change, with the code"
 
