@@ -207,6 +207,12 @@
       "title" : "Chat Interface Font Family",
       "type" : "string"
     },
+    "agentPane.display.framesPreview" : {
+      "default" : false,
+      "description" : "A floating window over the chat with a live picture of what the agent's turn changes.",
+      "title" : "Floating Turn Preview",
+      "type" : "boolean"
+    },
     "agentPane.display.fullWidth" : {
       "default" : false,
       "description" : "The chat fills the whole pane instead of the text width.",
@@ -5531,6 +5537,12 @@
       "default" : false,
       "description" : "Browse, install and update apps for cmux. Still being shaped.",
       "title" : "Show App Store",
+      "type" : "boolean"
+    },
+    "labs.autoCloud" : {
+      "default" : false,
+      "description" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
+      "title" : "AutoCloud",
       "type" : "boolean"
     },
     "labs.automations" : {
