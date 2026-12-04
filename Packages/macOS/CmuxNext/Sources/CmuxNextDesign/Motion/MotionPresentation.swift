@@ -4,7 +4,8 @@ public import CmuxNextDesignTokens
 
 /// Presentation-layer sampling and proportional fade retargeting for interruptible animations.
 @MainActor
-public enum MotionPresentation {
+public struct MotionPresentation {
+    public init() {}
     /// Returns the live starting value of an active, non-repeating, non-additive `CABasicAnimation`
     /// on `keyPath` when `layer.presentation()` is still `nil` (before the first render-server commit
     /// or on a headless layer), avoiding a jump to the model `toValue`.
