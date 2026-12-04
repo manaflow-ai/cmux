@@ -29,7 +29,8 @@ public nonisolated indirect enum SplitNode: Hashable, Sendable {
     }
 
     /// Each leaf's close sibling: the first pane of the other side of the split that holds the leaf (the daemon's
-    /// `sibling_of`, close-focus.md). A tree that is one leaf has none.
+    /// `sibling_of`, close-focus.md). A tree that is one leaf has none. For a column with rows the daemon reads the
+    /// column's compat chain (`LayoutColumn.root`), not a row's tree: pass that.
     public var closeSiblings: [PaneID: PaneID] {
         guard case let .split(_, _, _, a, b) = self else { return [:] }
         var result = a.closeSiblings.merging(b.closeSiblings) { first, _ in first }
@@ -38,9 +39,10 @@ public nonisolated indirect enum SplitNode: Hashable, Sendable {
         return result
     }
 
-    /// ``closeSiblings`` of every tree of one column (its rows), by pane id: what the focus topology carries.
-    public static func closeSiblingIDs(of trees: [SplitNode]) -> [String: String] {
-        trees.reduce(into: [:]) { result, tree in for (pane, other) in tree.closeSiblings { result[pane.rawValue] = other.rawValue } }
+    /// ``closeSiblings`` of one column's tree (for a column with rows, its compat chain), by pane id: what the focus
+    /// topology carries.
+    public static func closeSiblingIDs(of tree: SplitNode) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: tree.closeSiblings.map { ($0.key.rawValue, $0.value.rawValue) })
     }
 
     /// Every split id in the tree, depth first.

@@ -26,7 +26,8 @@ extension PaneController {
         // built topology, the perf gate's split budget); its tabs the store shows in another pane (moves of
         // this turn) go there, with the store's kind. A background close updates it too: a later close of
         // the focused pane, before this one's echo, must not pick this hidden pane.
-        if held.contains(pane: paneKey) { workspace.focus.send(.topology(held.removing(pane: paneKey) { tab in store.tab(idOrResource: tab.id).flatMap { model in
+        // The siblings are the shown layout's, which no longer has this pane (and the daemon's tree will not).
+        if held.contains(pane: paneKey) { workspace.focus.send(.topology(held.removing(pane: paneKey, siblings: workspace.shownCloseSiblings) { tab in store.tab(idOrResource: tab.id).flatMap { model in
             store.pane(holding: model).flatMap { $0 === pane ? nil : workspace.pane(for: $0.handle)?.paneKey }.map { (pane: $0, tab: FocusTopology.Tab(id: tab.id, surface: tab.surface, kind: .of(model))) } } })) }
         // The layout (ring, camera) shows the reducer's pane in this frame, with or without the window's applier, whatever it had.
         if let pane = workspace.focus.state.pane, pane != paneKey { workspace.layoutModel.focus(LayoutPaneID(pane), notify: false) }

@@ -65,14 +65,23 @@ extension WorkspaceContentController {
                 ?? (tabs.isEmpty ? nil : tabs[min(max(model.defaultTabIndex, 0), tabs.count - 1)].id)
             panes.append(FocusTopology.Pane(id: id.rawValue, tabs: tabs, selected: selected))
         }
-        let screens = layoutModel.screens.map { screen -> [FocusTopology.Column] in
-            switch screen.layout {
-            case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: [root]))]
-            case .columns: // each pane's close sibling inside its column's trees (close-focus.md, the pane rule's second step)
-                screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: $0.trees)) }
-            }
+        return FocusTopology(workspace: workspace.id, panes: panes, screens: layoutModel.screens.map(Self.focusColumns))
+    }
+
+    /// `screen`'s columns for the focus topology, each pane with its close sibling (close-focus.md, the pane rule's
+    /// second step): the daemon's `close_sibling` reads a column's `root`, for a column with rows the compat chain
+    /// (rows folded into vertical splits), so the siblings come from `root`, not from each row's tree.
+    static func focusColumns(of screen: LayoutScreen) -> [FocusTopology.Column] {
+        switch screen.layout {
+        case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: root))]
+        case .columns:
+            screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue), siblings: SplitNode.closeSiblingIDs(of: $0.root)) }
         }
-        return FocusTopology(workspace: workspace.id, panes: panes, screens: screens)
+    }
+
+    /// Each shown column's close siblings by column id, from the layout as it shows now (a pending close's pane taken out).
+    var shownCloseSiblings: [String: [String: String]] {
+        Dictionary(layoutModel.screens.flatMap(Self.focusColumns).map { ($0.id, $0.siblings) }) { first, _ in first }
     }
 
     /// The shown workspace's focus history, newest first (focus.md 4a).
