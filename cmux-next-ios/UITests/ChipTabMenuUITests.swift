@@ -38,7 +38,7 @@ final class ChipTabMenuUITests: XCTestCase {
         let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
-        let strip = app.descendants(matching: .any)["tabs.strip"]
+        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         pause(1.5)
 
@@ -49,15 +49,20 @@ final class ChipTabMenuUITests: XCTestCase {
             }
             pause(kind == "browser" ? 3 : 1.2)
             shot(app, "\(a)-\(kind)-1-page")
-            let chip = app.buttons["tabs.strip.chip.\(id)"]
+            let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
             XCTAssertTrue(chip.isSelected, "\(a) \(kind): \(id) is the active chip")
             // The chip sits in the middle of the screen once active.
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
             // The tab's menu: Close Tab (every kind's menu ends with it) in a native menu.
             let close = app.buttons["Close Tab"].firstMatch
-            XCTAssertTrue(close.waitForExistence(timeout: 4), "\(a) \(kind): the tab's menu opened\n\(app.debugDescription)")
-            // Never the address field: no text field took the keyboard.
-            XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field")
+            let opened = close.waitForExistence(timeout: 4)
+            // The strip's trace says whether the tap ran and how the menu came up ("menu native" or "menu fallback").
+            print("CMUX_CHIP_MENU \(a) \(kind): after tap strip=\(strip.value as? String ?? "-")")
+            XCTAssertTrue(opened, "\(a) \(kind): the tab's menu opened (strip: \(strip.value as? String ?? "-"))\n\(app.debugDescription)")
+            // Never the address field.
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field (keyboard)")
+            XCTAssertFalse(app.textFields.matching(NSPredicate(format: "value CONTAINS[c] 'developer.apple.com'")).firstMatch.exists,
+                           "\(a) \(kind): the tap opened no address field")
             print("CMUX_CHIP_MENU \(a) \(kind): menu=\(close.exists) keyboard=\(app.keyboards.firstMatch.exists) strip=\(strip.value as? String ?? "-")")
             pause(0.6)
             shot(app, "\(a)-\(kind)-2-menu")
@@ -69,10 +74,13 @@ final class ChipTabMenuUITests: XCTestCase {
 
         // The web page's own search field (bottom) still opens the address editor.
         if select(app, "t-strip-docs") {
-            let search = app.descendants(matching: .any)["browser.bottomSearch"]
-            if search.waitForExistence(timeout: 5) {
+            let search = app.descendants(matching: .any)["browser.bottomSearch"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5), "\(a): the web page's bottom search field\n\(app.debugDescription)")
+            if search.exists {
                 search.tap()
-                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(a): the bottom search field edits the address")
+                // The address field opens with the page's URL (a simulator with a hardware keyboard shows no software one).
+                let field = app.textFields.matching(NSPredicate(format: "value CONTAINS[c] 'developer.apple.com'")).firstMatch
+                XCTAssertTrue(field.waitForExistence(timeout: 5), "\(a): the bottom search field edits the address\n\(app.debugDescription)")
                 pause(0.8)
                 shot(app, "\(a)-browser-3-bottom-search")
             }
@@ -82,10 +90,10 @@ final class ChipTabMenuUITests: XCTestCase {
     /// Makes `id` the active tab with a tap on its chip (a neighbor's tap pages to it), up to six pages.
     @MainActor
     private func select(_ app: XCUIApplication, _ id: String) -> Bool {
-        let chip = app.buttons["tabs.strip.chip.\(id)"]
+        let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
         for _ in 0..<6 {
             if chip.exists, chip.isSelected { return true }
-            let strip = app.descendants(matching: .any)["tabs.strip"]
+            let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
             let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
             let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
             let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
