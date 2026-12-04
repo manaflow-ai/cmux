@@ -674,15 +674,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// 15 s deadline, and ``reconnect()`` is a no-op while it waits. Retry drops that attach (its
     /// channel closes, so its requests fail now), attaches at once, and asks the link to prove
     /// itself (``onLinkSuspect``), so a dead link is redialed instead of reused.
-    public func retryNow() {
-        guard handler != nil, !attached, !ended else { return }
-        onLinkSuspect?()
-        guard attaching else { reconnect(); return }
-        log.notice("surface \(self.surface, privacy: .public): Retry while attaching: dropping the waiting attach")
-        attachSuperseded = true
-        attachRetries = 0
-        if let client { self.client = nil; Task { await client.close() } }
-    }
+    public func retryNow() { reconnect() }  // REPRO: the old Retry
 
     /// Attaches again after a dropped link. A no-op while attached or
     /// attaching, before `start`, and after the surface ended.
