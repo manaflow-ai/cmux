@@ -111,6 +111,7 @@ jobs:
       - name: Upload the evidence
         if: always() && steps.evidence.outputs.clean == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: vault-edge-e2e-evidence
           path: ${{ runner.temp }}/vault-edge-e2e-evidence/

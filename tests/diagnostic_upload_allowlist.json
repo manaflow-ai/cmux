@@ -1,0 +1,825 @@
+{
+ "comment": "Failure-path upload-artifact steps tests/test_ci_diagnostic_upload_never_fails_job.py lets fail their job, because something consumes the artifact. Entries only leave this list: a diagnostic upload sets continue-on-error: true.",
+ "allow": [
+  {
+   "step": ".github/workflows/accounts-nightly-probe.yml::probe::accounts-nightly-probe-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/acpmux-harness-parity-nightly.yml::parity-fleet::acpmux-harness-parity",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/app-ffi-release.yml::macos-cross-shadow::macos-cross-parity-app-ffi",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/auto-journey.yml::journey::auto-journey",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/auto-journey.yml::nightly-journal-recovery::auto-journal-nightly-recovery",
+   "reason": "named outside this workflow (.github/workflows/ci-guards.yml, scripts/cmux-next/auto-journal-nightly-recovery.test.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/auto-resume-nightly-notarization.yml::poll::cmux-${{ needs.preflight.outputs.channel }}-notarization-poll-${{ needs.preflight.outputs.short_sha }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/auto-resume-nightly-notarization.yml::wait-and-staple::cmux-${{ needs.preflight.outputs.channel }}-outer-notarization-recovery-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/auto-resume-nightly-notarization.yml::wait-and-staple::cmux-${{ needs.preflight.outputs.channel }}-outer-notarization-metadata-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/auto-resume-nightly-notarization.yml::staple-outer::cmux-${{ needs.preflight.outputs.channel }}-stapled-app-notarization-recovery-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/auto-resume-nightly-notarization.yml::staple-outer::cmux-${{ needs.preflight.outputs.channel }}-stapled-app-notarization-metadata-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cas-replay.yml::w1::cas-replay-w1",
+   "reason": "named outside this workflow (.github/workflows/cmux-cas-replay.yml, scripts/cas/web_ota_replay.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cas-replay.yml::b1::cas-replay-b1",
+   "reason": "named outside this workflow (scripts/cas/derived_data_replay.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cas-replay.yml::u2::cas-replay-u2",
+   "reason": "named outside this workflow (scripts/cas/mac_update_replay.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cas-replay.yml::a1::cas-replay-a1",
+   "reason": "named outside this workflow (scripts/cas/acpmux_update_replay.py), read by name"
+  },
+  {
+   "step": ".github/workflows/chat-move-nightly-readback.yml::readback-fleet::chat-move-nightly-readback",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/chat-size-ladder.yml::ladder::chat-size-ladder-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/post-merge-batch.json, .github/post-merge-checks.json), read by name"
+  },
+  {
+   "step": ".github/workflows/chief-evals.yml::evals::chief-evals",
+   "reason": "named outside this workflow (.github/github-token-budget.json, .github/post-merge-checks.json), read by name"
+  },
+  {
+   "step": ".github/workflows/ci-queue-janitor.yml::sweep::macos-pool-load",
+   "reason": "named outside this workflow (scripts/ci/e2e_runner_pool.py, scripts/ci/next_macos_cascade.py), read by name"
+  },
+  {
+   "step": ".github/workflows/ci-web.yml::web-typecheck::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/cmux-next-fast-gates.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/ci-web.yml::web-typecheck::ci-oops-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/scripts/cmux-tui-clippy-changed.py, .github/workflows/ci-guards.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/ci-web.yml::web-tests::web-test-junit-shard${{ steps.shard.outputs.index }}-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-pipeline-linux-batch.yml, .github/workflows/pr-pipeline.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/ci-web.yml::agent-pane-real-acpmux::agent-pane-real-acpmux-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/pr-pipeline.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/ci-web.yml::react-apps-check-shard::react-apps-head-results-shard${{ matrix.shard }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cloud-chat-proof.yml::flow::flow-${{ inputs.flow }}",
+   "reason": "named outside this workflow (.github/AGENTS.md, .github/CLAUDE.md), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-chat-proof.yml::proof-staging::github-main-path",
+   "reason": "named outside this workflow (scripts/cmux-next/classic-ids-baseline.tsv, scripts/cmux-next/cloud-flows.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-chat-proof.yml::proof-staging::cloud-paused-price-staging",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cloud-chief-machine.yml::check::cloud-chief-check-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (scripts/cmux-next/classic-ids-baseline.tsv, scripts/cmux-next/cloud-chief-check.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-chief-start.yml::check::cloud-chief-start-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, .github/workflows/tailnet-stable-node-move.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-chief-turn-proof.yml::proof::cloud-chief-turn-proof-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/cloud-chief-turn-proof.test.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-claude-matrix.yml::matrix::cloud-claude-matrix",
+   "reason": "named outside this workflow (.github/workflows/cloud-composer-journey.yml, .github/workflows/cloud-harness-matrix.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-composer-journey.yml::journey::cloud-composer-journey-${{ env.BACKEND }}",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-devbox-image-rebake.yml::rebake::devbox-rebake-${{ github.run_id }}",
+   "reason": "named outside this workflow (web/scripts/devbox-image-common.ts, web/scripts/devbox-rebake.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-fork-placement.yml::measure::cloud-fork-placement-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/cloud-fork-placement.test.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-harness-matrix.yml::matrix::cloud-harness-matrix",
+   "reason": "named outside this workflow (.github/cloud-harness-matrix/request, .github/post-merge-checks.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-journey-pr.yml::journey::cloud-journey-pr-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}",
+   "reason": "named outside this workflow (.github/actions/zig-global-cache/action.yml, .github/github-token-budget.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-journey-prod.yml::journey::cloud-journey-prod-${{ matrix.agent }}-${{ matrix.model }}",
+   "reason": "named outside this workflow (.github/actions/zig-global-cache/action.yml, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-journey-teammate.yml::walk::cloud-journey-teammate-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/workflows/ci-guards.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-mvp-nightly-readback.yml::readback-fleet::cloud-mvp-nightly-readback",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-probes.yml::probes::cloud-machine-count-probe-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/cloud-machine-count-probe/request, scripts/ci/detect_ci_change_areas.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-probes.yml::probes::cloud-surge-proof-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/cloud-surge-proof/request, scripts/ci/detect_ci_change_areas.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-resume-matrix.yml::machine::resume-matrix-${{ matrix.pause }}-${{ matrix.shard }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cloud-resume-matrix.yml::machine-day::resume-matrix-${{ matrix.pause }}-${{ matrix.shard }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cloud-staging-test-sweep.yml::sweep::cloud-staging-test-sweep-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/cloud-staging-test-sweep/request, .github/post-merge-checks.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-vm-dogfood.yml::journey::cloud-vm-dogfood-${{ inputs.target }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cloud-vm-image-bake.yml::bake::cmux-vm-image-${{ inputs.mode }}-${{ github.run_id }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cloud-vm-image-graduate.yml::graduate::cloud-vm-image-graduate-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, scripts/ci/detect_ci_change_areas.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-vm-image-roll.yml::promote::cloud-vm-image-roll-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/workflows/cloud-vm-image-bake.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-vm-image-roll.yml::qcow2::cloud-vm-image-qcow2-${{ needs.bake.outputs.revision }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-vmd-host-artifacts.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cloud-wake-echo.yml::wake-echo::wake-echo",
+   "reason": "named outside this workflow (scripts/ci/cancel_superseded_pr_runs.py, scripts/ci/pr-trigger-paths.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-duress.yml::duress::duress-scenarios",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-next-agent-conn-chaos.yml::chaos-fleet::agent-conn-chaos-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-batch.yml::regen-linux::next-batch-regen-linux",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-next-batch.yml::build::next-batch-build",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-next-car-guards.yml::linux::car-guards-${{ needs.plan.outputs.car }}-portable",
+   "reason": "named outside this workflow (.github/checkout-lean.json, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-car-guards.yml::mac::car-guards-${{ needs.plan.outputs.car }}-mac",
+   "reason": "named outside this workflow (.github/checkout-lean.json, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-crash-notice.yml::notice::cmux-next-crash-notice",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-degenerate-lab.yml::run::degenerate-lab-run-${{ matrix.name }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cmux-next-fast-gates.yml::fast-gates::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/ci-web.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-guards.yml::ci-guard-group::guard-verdicts-${{ github.sha }}",
+   "reason": "named outside this workflow (scripts/ci/guard_base_verdicts.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-ios-energy-nightly.yml::bench::cmux-next-ios-energy",
+   "reason": "named outside this workflow (.github/runners.json, .github/single-host-fallbacks.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-ios-keyboard-motion.yml::bench::cmux-next-ios-keyboard-motion",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-ios-kit.yml::kit-tests::instant-perf-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-terminal.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-iphone-clips.yml::record::cmux-next-iphone-clips",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cmux-next-media.yml::tour::cmux-next-media",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cmux-next-perf-budgets.yml::blacksmith-mac::tipguard-blacksmith-${{ inputs.tip_sha }}-${{ github.run_id }}",
+   "reason": "named outside this workflow (scripts/measure/tests/pane-overflow-blacksmith.test.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-perf-budgets.yml::measure::perf-cron-part-${{ github.run_id }}",
+   "reason": "named outside this workflow (scripts/cmux-next/tests/test_perf_cron.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-perf-budgets.yml::linux::perf-cron-linux-${{ github.run_id }}-${{ matrix.part }}",
+   "reason": "named outside this workflow (scripts/cmux-next/perf-cron.py, scripts/cmux-next/tests/test_perf_cron.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/ci-web.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::web-test-junit-shard1-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/pr-pipeline.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::web-test-junit-shard2-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/pr-pipeline.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::web-test-junit-shard3-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/pr-pipeline.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml::linux::web-test-junit-shard4-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/pr-pipeline.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-scale-fixture.yml::measure-fleet::scale-fixture-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-source-archive.yml::archive::ghosttykit-link-sets",
+   "reason": "named outside this workflow (scripts/cmux-next/notices/ios_notices.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-source-archive.yml::archive::${{ inputs.artifact || 'cmux-next-source-archive-dry-run' }}",
+   "reason": "not classified: consumed until shown otherwise"
+  },
+  {
+   "step": ".github/workflows/cmux-next-split-table.yml::measure-fleet::split-table-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/actionlint.yaml, .github/runners.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next-web-perf.yml::measure::web-perf-measurement-${{ github.run_id }}-${{ env.HEAD_SHA }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cmux-next-web-perf.yml::stress-measure::stress-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::fast-tier::cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/pr-pipeline.yml, scripts/ci/rebuild_mirror.py), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::fast-tier-cargo::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/ci-web.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::swift-test::cmux-next-generated-patch",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-autofix.yml, scripts/ci/cmux-next-steps/daemon-test-give-the-generated-files-verdict.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::swift-test::swift-test-crash-reports-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (scripts/cmux-next/swift-test-with-hang-sampler.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::daemon-test::cmux-next-generated-patch",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-autofix.yml, scripts/ci/cmux-next-steps/daemon-test-give-the-generated-files-verdict.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-next.yml::cmux-scheme-compile::${{ steps.dogfood-artifact.outputs.artifact_name }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-rd-windows.yml::host::cmux-rd-windows-x86_64-${{ github.sha }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-tui-artifacts.yml::macos-cross-shadow::macos-cross-parity",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-tui-artifacts.yml::macos-cross-shadow::macos-cross-binaries",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/cmux-tui-spec.yml::clippy::panic-clippy-pr-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-tui.yml::lint::rustfmt-${{ matrix.os }}-${{ github.sha }}",
+   "reason": "named outside this workflow (.github/actions/setup-cmux-tui-rust/tests/test_toolchain_self_heal.py, .github/post-merge-batch.json), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-tui.yml::lint::panic-clippy-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/scripts/test_cmux_tui_clippy_changed.py, .github/workflows/cmux-next-fast-gates.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/cmux-tui.yml::optchat-chief::optchat-chief-lock-${{ inputs.commit }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vm-clients.yml::rust::cmux-vm-client-generated",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vm-clients.yml::sdk::cmux-vm-sdk-generated",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vm-cloud.yml::check::cmux-vm-cloud-contract-generated",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vm.yml::check::cmux-vm-openapi",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vm.yml::migrate-production::cmux-vm-migrate-production-receipts",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vm.yml::migrate-staging::cmux-vm-migrate-staging-receipts",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/cmux-vmd-host-artifacts.yml::publish::cmux-vmd-host-manifest",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/customize-prompts-cold-model.yml::prompts::customize-prompts-cold-model",
+   "reason": "named outside this workflow (scripts/ci/workflow_twins_known_drift.tsv, scripts/cmux-next/ext-recipe-cold-model.py), read by name"
+  },
+  {
+   "step": ".github/workflows/executor-journey.yml::journey::executor-journey-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/executor-journey-guest.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/fast-checks.yml::checks::fast-checks-output",
+   "reason": "named outside this workflow (scripts/ci/web-perf-bootstrap.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/fast-checks.yml::checks-mac::fast-checks-output",
+   "reason": "named outside this workflow (scripts/ci/web-perf-bootstrap.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/first-user-journey-ios.yml::journey::first-user-journey-ios",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/first-user-journey-web.yml::journey::first-user-journey-web",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-quality-report.yml, scripts/cmux-next/tests/test_quality_report.py), read by name"
+  },
+  {
+   "step": ".github/workflows/gallery-advisory.yml::capture::gallery-advisory-${{ github.event.pull_request.number || 0 }}-${{ github.event.pull_request.head.sha || github.sha }}",
+   "reason": "not classified: consumed until shown otherwise"
+  },
+  {
+   "step": ".github/workflows/ios-appstore-upload.yml::upload::cmux-app-testflight-upload",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-appstore-upload.yml::upload::cmux-app-testflight-${{ github.sha }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-asc-subscription-records.yml::records::subscription-records-${{ inputs.mode }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-internal-nightly.yml::archive::cnx-ios-internal-archive-failed-${{ github.run_id }}",
+   "reason": "named outside this workflow (scripts/ci/ios_internal_wait_handoff.py), read by name"
+  },
+  {
+   "step": ".github/workflows/ios-internal-nightly.yml::notes::cnx-ios-internal-notes-failed-${{ github.run_id }}",
+   "reason": "named outside this workflow (scripts/ci/ios_internal_wait_handoff.py), read by name"
+  },
+  {
+   "step": ".github/workflows/ios-internal-nightly.yml::upload::cmux-mobile-internal-${{ github.run_id }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/ios-launch-tti-hosted.yml::measure::launch-tti-${{ matrix.leg }}",
+   "reason": "named outside this workflow (.github/runners.json, .github/standalone-files.json), read by name"
+  },
+  {
+   "step": ".github/workflows/ios-reliability-matrix.yml::report::matrix-results",
+   "reason": "named outside this workflow (scripts/fuzz/macos-matrix/MATRIX.md, scripts/fuzz/macos-matrix/RESULTS.md), read by name"
+  },
+  {
+   "step": ".github/workflows/ios-screenshots.yml::screenshots::ios-appstore-raw-captures",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-screenshots.yml::screenshots::ios-appstore-screenshots",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-sim-linux-build.yml::shots-fleet::ios-sim-mac-shots",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/ios-sim-screenshot-loop.yml::loop::ios-sim-screenshots",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-streamed-validate.yml::validate::ios-streamed-validation",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-testflight.yml::upload::cmux-beta-testflight-${{ github.sha }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-testflight.yml::upload::ios-testflight-candidate-${{ github.run_id }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-testflight.yml::upload::ios-testflight-archive-log-${{ needs.decide.outputs.variant }}-${{ github.run_id }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/ios-testflight.yml::upload::ios-dsyms-${{ needs.decide.outputs.variant }}-${{ steps.upload.outputs.final_build_number }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/macos-cross-parity.yml::linux-build::macos-cross-parity",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/macos-cross-parity.yml::linux-build::macos-cross-binaries",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/migrate-journey-pr.yml::migrate::migrate-journey-pr-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, .github/workflows/rust-workspaces.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/mobile-old-phones.yml::dial::old-phones-${{ matrix.api }}",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, .github/workflows/mobile-worker-dev-deploy.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/nightly-interaction-latency.yml::benches-fleet::nightly-interaction-latency",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/nightly-interaction-latency.yml::benches::nightly-interaction-latency",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/nightly-next-launch-smoke.yml::smoke::launch-smoke-${{ env.BUILD }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly-next-tick.yml::request::nightly-next-train-dispatch-${{ github.run_id }}",
+   "reason": "named outside this workflow (scripts/ci/nightly_next_train_dispatch.py), read by name"
+  },
+  {
+   "step": ".github/workflows/nightly-next-train.yml::drive::nightly-next-train-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/checkout-lean.json, .github/github-token-budget.json), read by name"
+  },
+  {
+   "step": ".github/workflows/nightly-next-update-e2e.yml::update::update-e2e-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/runners.json, .github/warm-sources.json), read by name"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-ghostty-cli-helper::cmux-nightly-ghostty-cli-helper#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-ghostty-cli-helper::cmux-next-source-archive#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-ghostty-cli-helper::cmux-next-license-trees#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-inputs::cmux-nightly-web-bundles#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-inputs::cmux-nightly-notices#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-nightly-unsigned-app#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-nightly-remote-daemon#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-nightly-ghostty-cli-helper#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-next-license-trees#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-next-source-archive#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-nightly-unsigned-resume-receipt#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-app::cmux-nightly-unsigned-app#4",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-remote-daemon::cmux-nightly-remote-daemon#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::prepare-nightly-variant-primary::cmux-${{ needs.decide.outputs.channel }}-prepared-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::prepare-nightly-variant::cmux-${{ needs.decide.outputs.channel }}-prepared-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cef-runtime-pack#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::language-packs#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-nightly-variant-${{ matrix.variant }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-sign-notarize-nightly::cmux-notary-test-receipt-${{ needs.decide.outputs.import_variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::verify-final-dmg-nightly::cmux-nightly-tested-${{ matrix.variant }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::recover-nightly-next-notarization::cmux-nightly-recovered-variant-arm64#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::verify-recovered-nightly-next::cmux-nightly-recovered-tested-arm64#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::republish-nightly-next::cmux-nightly-republished-variant-arm64#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::republish-nightly-next::cmux-nightly-republished-tested-arm64#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::republish-nightly-next::cef-runtime-pack#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::republish-nightly-next::language-packs#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::visual-gate-nightly::nightly-next-visual-gate-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::publish-nightly::cmux-nightly-${{ steps.source.outputs.build_short_sha }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::publish-nightly::nightly-next-github-${{ github.run_id }}-${{ github.run_attempt }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-nightly-deltas::cmux-nightly-prebuilt-deltas-${{ matrix.variant }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::generate-nightly-deltas::cmux-nightly-deltas-${{ matrix.variant }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::cmux-nightly-prepared-app-shadow-${{ github.run_id }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::nightly-next-github-${{ github.run_id }}-${{ github.run_attempt }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && 'cmux-nightly-feed-files-arm64' || 'cmux-nightly-variant-arm64' }}#2",
+   "reason": "not classified: consumed until shown otherwise"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::cmux-nightly-tested-arm64#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::cmux-nightly-remote-daemon#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-one::cmux-next-source-archive#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-variant-from-r2::cmux-nightly-variant-arm64#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::nightly-next-hedge-verdict::nightly-next-hedge-rows",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::build-live-code-variant::live-code-${{ needs.nightly-next-one.outputs.build }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::dispatch-published-in::nightly-published-build-${{ github.run_attempt }}#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/nightly.yml::sign-release-notes::release-notes#2",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/pause-ab.yml::ab::pause-ab-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/pause-ab.test.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::linux::fixit-compile-${{ github.job }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/nightly-step-coverage.json, .github/workflows/ci-web.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::linux::web-test-junit-shard1-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-pipeline-linux-batch.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::linux::web-test-junit-shard2-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-pipeline-linux-batch.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::linux::web-test-junit-shard3-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-pipeline-linux-batch.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::linux::web-test-junit-shard4-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next-pr-pipeline-linux-batch.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::web-browser::agent-pane-real-acpmux-attempt${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/ci-web.yml), read by name"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::web-browser::react-apps-check-attempt${{ github.run_attempt }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/pr-pipeline.yml::mac::cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/workflows/cmux-next.yml, scripts/ci/rebuild_mirror.py), read by name"
+  },
+  {
+   "step": ".github/workflows/punch-pair-staging.yml::pair::punch-pair-staging",
+   "reason": "named outside this workflow (scripts/measure/punch-pair-staging.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/reload-build.yml::build::reload-${{ inputs.tag }}-${{ inputs.platform }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/repro-capsule-journey.yml::replay::repro-capsule-journey-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/measure/ci140-head-minutes), read by name"
+  },
+  {
+   "step": ".github/workflows/resume-nightly-notarization.yml::resume::cmux-${{ inputs.channel }}-outer-notarization-recovery-${{ inputs.variant }}-${{ github.run_id }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/rfd0135-gates.yml::gates::rfd0135-gate-${{ matrix.gate }}-${{ github.run_id }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/runnable-link.yml::measure::runnable-link-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/cloud-journey.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/screen-share-remote-commands-timing.yml::viewer::remote-commands-timing",
+   "reason": "named outside this workflow (.github/workflows/machine-vault-e2e.yml, scripts/measure/remote-commands-timing-hold.sh), read by name"
+  },
+  {
+   "step": ".github/workflows/screen-stream-eval.yml::eval::screen-stream-eval",
+   "reason": "named outside this workflow (.github/runners.json, .github/single-host-fallbacks.json), read by name"
+  },
+  {
+   "step": ".github/workflows/shotdiff.yml::shotdiff::shotdiff-self-check",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/storage-maintenance.yml::r2-census-binaries::r2-census-binaries",
+   "reason": "named outside this workflow (scripts/ci/workflow_twins_known_drift.tsv), read by name"
+  },
+  {
+   "step": ".github/workflows/storage-maintenance.yml::r2-census-cef::r2-census-cef",
+   "reason": "named outside this workflow (scripts/ci/workflow_twins_known_drift.tsv), read by name"
+  },
+  {
+   "step": ".github/workflows/storage-maintenance.yml::r2-census-ci-cache::r2-census-ci-cache",
+   "reason": "named outside this workflow (scripts/ci/workflow_twins_known_drift.tsv), read by name"
+  },
+  {
+   "step": ".github/workflows/swift-linux-packages.yml::swift-linux-packages::linux-fallback-${{ matrix.group }}",
+   "reason": "downloaded by a later job in this workflow, which needs it"
+  },
+  {
+   "step": ".github/workflows/tailnet-stable-node-move.yml::move::tailnet-stable-node-move-${{ github.run_id }}-${{ github.run_attempt }}",
+   "reason": "named outside this workflow (.github/warm-sources.json, scripts/cmux-next/tailnet-move-vms.ts), read by name"
+  },
+  {
+   "step": ".github/workflows/vault-e2e.yml::proof::vault-e2e-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/github-token-budget.json, .github/post-merge-batch.json), read by name"
+  },
+  {
+   "step": ".github/workflows/vm-hassle.yml::hassle::vm-hassle",
+   "reason": "named outside this workflow (.github/workflows/zero-to-going.yml, scripts/cmux-next/classic-ids-baseline.tsv), read by name"
+  },
+  {
+   "step": ".github/workflows/vm-image-rootfs-export.yml::export::vm-image-rootfs-export-${{ inputs.tag }}",
+   "reason": "a handoff or shipped payload (app, archive, generated source, candidate or receipt a later run reads), not a diagnostic"
+  },
+  {
+   "step": ".github/workflows/web-bundle-matrix.yml::matrix::web-bundle-matrix-${{ github.run_id }}",
+   "reason": "named outside this workflow (.github/post-merge-checks.json, scripts/ci/fast_gate_webviews_checks.py), read by name"
+  },
+  {
+   "step": ".github/workflows/zero-to-going.yml::measure::zero-to-going",
+   "reason": "named outside this workflow (scripts/cmux-next/cloud-journey-first-text.test.ts, scripts/cmux-next/zero-to-going.ts), read by name"
+  }
+ ]
+}

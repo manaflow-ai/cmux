@@ -384,6 +384,7 @@ jobs:
       - name: Upload the evidence
         if: always() && steps.evidence.outputs.clean == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: machine-vault-e2e-evidence
           path: ${{ runner.temp }}/machine-vault-e2e-evidence/evidence.json
@@ -952,6 +953,7 @@ jobs:
       - name: Upload the evidence
         if: always() && steps.evidence.outputs.clean == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: machine-join-e2e-evidence
           path: |

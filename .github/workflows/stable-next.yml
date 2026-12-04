@@ -684,6 +684,7 @@ jobs:
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: stable-next-smoke-macos27
           path: ${{ runner.temp }}/launch-smoke
@@ -735,6 +736,7 @@ jobs:
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: stable-next-smoke-macos26
           path: ${{ runner.temp }}/launch-smoke

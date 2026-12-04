@@ -2566,6 +2566,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_upload_artifact_retention.py
 
+      - name: Validate diagnostic uploads never fail their job
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_diagnostic_upload_never_fails_job.py
+
       - name: Validate the PR media pruner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_prune_pr_media.py

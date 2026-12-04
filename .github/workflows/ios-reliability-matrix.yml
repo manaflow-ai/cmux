@@ -270,6 +270,7 @@ jobs:
             echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         if: always()
         with:
           name: matrix-rust-log
@@ -414,6 +415,7 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/matrix/tick.log" || true
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         if: always()
         with:
           name: matrix-ios-log
@@ -421,6 +423,7 @@ jobs:
           retention-days: 3  # retention-class: report
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         with:
           name: matrix-tick-log

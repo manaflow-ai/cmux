@@ -315,6 +315,7 @@ jobs:
         # missing report as "not measured", so the frames job stays green on it.
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: tab-switch-${{ github.event.pull_request.number || 'push' }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tab-switch
