@@ -184,50 +184,53 @@ final class PagedTabLandingUITests: XCTestCase {
     /// the new tab before it exists on the Mac.
     private static let createDelay: TimeInterval = 6
 
-    /// The Mac refuses the new tab (`-cmux-mobile-mock-tab-fail`): the tab says so on itself with
-    /// Try Again; Try Again asks again and the Mac's tab takes over.
+    /// The Mac refuses a new terminal (`-cmux-mobile-mock-tab-fail`). Nothing is drawn over it: no
+    /// card, alert or toast (Aziz, I37). The terminal opened here closes, and the tab it was picked
+    /// over shows again. A refused chat keeps its page: NewChatRefusedUITests.
     @MainActor
-    func testNewTabNowRetryDark() throws { try newTabNowRetry(appearance: "dark") }
+    func testNewTabNowRefusedTerminalDark() throws { try newTabNowRefusedTerminal(appearance: "dark") }
 
     @MainActor
-    func testNewTabNowRetryLight() throws { try newTabNowRetry(appearance: "light") }
+    func testNewTabNowRefusedTerminalLight() throws { try newTabNowRefusedTerminal(appearance: "light") }
 
     @MainActor
-    private func newTabNowRetry(appearance a: String) throws {
-        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "1", "-cmux-mobile-mock-tab-fail", "The Mac is busy."])
+    private func newTabNowRefusedTerminal(appearance a: String) throws {
+        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "2", "-cmux-mobile-mock-tab-fail", "The Mac is busy."])
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15))
         pause(1.5)
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
         let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
         XCTAssertTrue(rollToMenu(app, center: center, menu: menu), "menu")
+        // The tab the terminal is picked over (the flings to the menu page through the tabs).
+        let before = activeID(app)
         app.buttons["tabs.newTabMenu.terminal"].tap()
-        let failure = app.descendants(matching: .any)["newTabNow.failure"]
-        let failed = failure.waitForExistence(timeout: 4)
-        let local = activeID(app)
-        dismissKeyboard(app)
-        shot(app, "\(a)-newtab-failed")
-        record("CMUX_NEWTAB_NOW_FAIL appearance=\(a) failed=\(failed) active=\(local ?? "none")")
-        XCTAssertTrue(failed, "the refused tab says so\n\(app.debugDescription)")
-        let reason = app.staticTexts["newTabNow.reason"].label
-        record("CMUX_NEWTAB_NOW_REASON \(reason)")
-        XCTAssertTrue(reason.contains("busy"), "the tab gives the Mac's reason: \(reason)")
-        XCTAssertTrue(app.buttons["newTabNow.retry"].label.contains("Try Again"), "Try Again is labelled")
-        XCTAssertTrue(local?.hasPrefix("pending-") ?? false, "the refused tab stays, as opened here")
-        let retry = app.buttons["newTabNow.retry"]
-        XCTAssertTrue(retry.exists, "Try Again")
-        retry.tap()
-        var bound = false
+        var local: String?
         let start = Date()
-        while !bound, Date().timeIntervalSince(start) < 5 {
-            bound = activeID(app).map { !$0.hasPrefix("pending-") } ?? false
-            if !bound { pause(0.1) }
+        while local == nil, Date().timeIntervalSince(start) < 1.5 {
+            local = activeID(app).flatMap { $0.hasPrefix("pending-") ? $0 : nil }
+            if local == nil { pause(0.05) }
+        }
+        // Closed: its chip is gone and a tab the Mac has shows.
+        var closed = false
+        while !closed, Date().timeIntervalSince(start) < 8 {
+            let chipGone = local.map { !app.buttons["tabs.strip.chip.\($0)"].exists } ?? false
+            closed = chipGone && (activeID(app).map { !$0.hasPrefix("pending-") } ?? false)
+            if !closed { pause(0.1) }
         }
         pause(0.8)
-        record("CMUX_NEWTAB_NOW_RETRY appearance=\(a) bound=\(bound) active=\(activeID(app) ?? "none") failureGone=\(!failure.exists)")
-        shot(app, "\(a)-newtab-retried")
-        XCTAssertTrue(bound, "Try Again made the Mac's tab")
-        XCTAssertFalse(failure.exists, "the failure went with it")
+        dismissKeyboard(app)
+        shot(app, "\(a)-newtab-refused-terminal")
+        let card = app.descendants(matching: .any)["newTabNow.failure"]
+        let reasons = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "busy")).count
+        record("CMUX_NEWTAB_NOW_REFUSED appearance=\(a) local=\(local ?? "none") closed=\(closed) back=\(activeID(app) ?? "none") "
+            + "card=\(card.exists) alerts=\(app.alerts.count) reasonTexts=\(reasons)")
+        XCTAssertNotNil(local, "the terminal opened at once, before the Mac answered")
+        XCTAssertTrue(closed, "the refused terminal closed\n\(app.debugDescription)")
+        if let before { XCTAssertEqual(activeID(app), before, "the tab it was picked over shows again") }
+        XCTAssertFalse(card.exists, "no card")
+        XCTAssertEqual(app.alerts.count, 0, "no alert")
+        XCTAssertEqual(reasons, 0, "no toast with the Mac's reason")
     }
 
     /// Flings past the last tab until the New Tab chip's menu shows.
