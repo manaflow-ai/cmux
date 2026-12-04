@@ -32,8 +32,9 @@ feat-cmux-next, we must do PRs properly and have dev builds for me to dogfood."
   need the hosted verification green).
 - Push your branch and open a PR into base `feat-cmux-next` on manaflow-ai/cmux. Never push to feat-cmux-next
   itself (`git push origin HEAD:feat-cmux-next`, `safe-push.sh` with no branch and `landq submit` are refused).
-- Every same-repo PR head gets a dev build automatically; the PR's "Dev build" comment holds its install link and
-  follows each push. Put the PR link and that link in your final reply.
+- A PR head Lawrence's agents push gets a dev build automatically (anyone else's when Lawrence re-runs its CI);
+  the PR's "Dev build" comment holds its install command and follows each push. Put the PR link and that command
+  in your final reply.
 - Do not merge. Lawrence merges after he dogfoods the dev build.
 - Report the landed commit SHAs in your final reply.
 

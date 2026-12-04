@@ -3828,8 +3828,8 @@ PR_ONLY_REMOTE_RE = re.compile(r"github\.com[:/]manaflow-ai/cmux(\.git)?/?$", re
 PR_ONLY_MESSAGE = """prepush-gate: push refused. feat-cmux-next takes changes only through pull requests (Lawrence, 2026-12-03).
   1. Push your own branch:  git push -u <remote> HEAD:refs/heads/<your-branch>
   2. Open the PR:           gh pr create --repo manaflow-ai/cmux --base feat-cmux-next --fill
-  3. Every same-repo PR head gets a dev build automatically; its install link is the PR's "Dev build" comment.
-     Put the PR link and that link in your report.
+  3. A PR head Lawrence's agents push gets a dev build automatically; its install command is the PR's
+     "Dev build" comment. Put the PR link and that command in your report.
   4. Do not merge your PR yourself unless your owner's rules say you may: Lawrence's agents never merge; he merges
      after he dogfoods the dev build. Rules: CLAUDE.md "CI, review and merge"."""
 
