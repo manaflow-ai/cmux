@@ -1,29 +1,26 @@
 import UIKit
 import XCTest
 
-/// Settings > Appearance's Light / Dark / System cards in every style of the DEV switch
-/// `settings.appearanceCards` (I39, Aziz 2026-12-03: "they copy Claude verbatim. Come up with several
-/// options ... unique to us"). For each style, in the real Settings screen on mock data: Light chosen on
-/// a light phone, Dark on a dark phone, System on each, and the same at the largest accessibility text
-/// size; the chosen card carries the selected trait. `testSelectingCards` taps through the cards of each
-/// style and marks `APPEARANCECARDS clip=STYLE event=start|end t=EPOCH` (printed and attached), so a
-/// `video` run's recording cuts into one clip per style
+/// Settings > Appearance's Light / Dark / System cards (I39, Aziz picked "Workspace" on 2026-12-04: each
+/// card a cmux window on the Mac, the chosen one the key window). In the real Settings screen on mock
+/// data: Light chosen on a light phone, Dark on a dark phone, System on each, and the same at the largest
+/// accessibility text size; the chosen card carries the selected trait. `testSelectingCards` taps through
+/// the cards on a dark phone and marks `APPEARANCECARDS clip=workspace event=start|end t=EPOCH` (printed
+/// and attached), so a `video` run's recording cuts into one clip
 /// (`cmux-next-ios-sim.sh test ui=AppearanceCardsUITests video`).
 final class AppearanceCardsUITests: XCTestCase {
-    private static let styles = ["current", "prompt", "workspace", "chevron", "type", "glass"]
     private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
     override func setUp() { continueAfterFailure = true }
 
     @MainActor
-    private func launch(style: String, selection: String, look: XCUIDevice.Appearance, extra: [String] = []) -> XCUIApplication {
+    private func launch(selection: String, look: XCUIDevice.Appearance, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         XCUIDevice.shared.appearance = look
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", selection,
-                                "-devswitch.settings.appearanceCards", style,
                                 // Settings, scrolled to the Appearance section (DemoDriver).
                                 "-cmux-mobile-demo", "settings-middle"] + extra
         app.launch()
@@ -31,12 +28,12 @@ final class AppearanceCardsUITests: XCTestCase {
         return app
     }
 
-    /// The style's cards, on screen and settled; nil (with a failure) when they never show.
+    /// The cards, on screen and settled; nil (with a failure) when they never show.
     @MainActor
-    private func cards(_ app: XCUIApplication, style: String) -> XCUIElement? {
-        let cards = app.descendants(matching: .any)["settings.appearance.cards.\(style)"].firstMatch
+    private func cards(_ app: XCUIApplication) -> XCUIElement? {
+        let cards = app.descendants(matching: .any)["settings.appearance.cards"].firstMatch
         guard cards.waitForExistence(timeout: 30) else {
-            XCTFail("\(style): no cards\n\(app.debugDescription)")
+            XCTFail("no appearance cards\n\(app.debugDescription)")
             return nil
         }
         let light = app.buttons["settings.appearance.card.light"]
@@ -47,67 +44,60 @@ final class AppearanceCardsUITests: XCTestCase {
         return cards
     }
 
-    // Each style is its own test, so a launch that loses XCTest's connection (seen once on a fleet
-    // 16e, 2026-12-04) costs that style's captures, not every later one.
-    @MainActor func testCaptureCurrent() { capture("current") }
-    @MainActor func testCapturePrompt() { capture("prompt") }
-    @MainActor func testCaptureWorkspace() { capture("workspace") }
-    @MainActor func testCaptureChevron() { capture("chevron") }
-    @MainActor func testCaptureType() { capture("type") }
-    @MainActor func testCaptureGlass() { capture("glass") }
+    /// Each look chosen, at the default and the largest text size, on a light and a dark phone.
+    /// One test per text size, so a launch that loses XCTest's connection (seen once on a fleet 16e,
+    /// 2026-12-04) costs half the captures, not all of them.
+    @MainActor func testCaptureDefaultText() {
+        capture([("light", .light, "light"), ("dark", .dark, "dark"),
+                 ("system", .light, "system-on-light"), ("system", .dark, "system-on-dark")], extra: [])
+    }
 
-    /// One style: each look chosen, at the default and the largest text size, in light and dark.
+    @MainActor func testCaptureLargestText() {
+        capture([("light", .light, "ax-light"), ("dark", .dark, "ax-dark"),
+                 ("system", .light, "ax-system-on-light"), ("system", .dark, "ax-system-on-dark")], extra: Self.largestText)
+    }
+
     @MainActor
-    private func capture(_ style: String) {
-        let cases: [(selection: String, look: XCUIDevice.Appearance, extra: [String], name: String)] = [
-            ("light", .light, [], "light"),
-            ("dark", .dark, [], "dark"),
-            ("system", .light, [], "system-on-light"),
-            ("system", .dark, [], "system-on-dark"),
-            ("light", .light, Self.largestText, "ax-light"),
-            ("dark", .dark, Self.largestText, "ax-dark"),
-        ]
+    private func capture(_ cases: [(selection: String, look: XCUIDevice.Appearance, name: String)], extra: [String]) {
         for item in cases {
-            let app = launch(style: style, selection: item.selection, look: item.look, extra: item.extra)
-            guard let cards = cards(app, style: style) else { app.terminate(); continue }
+            let app = launch(selection: item.selection, look: item.look, extra: extra)
+            guard let cards = cards(app) else { app.terminate(); continue }
             for mode in ["light", "dark", "system"] {
                 let card = app.buttons["settings.appearance.card.\(mode)"]
-                XCTAssertTrue(card.exists, "\(style) \(item.name): no \(mode) card")
-                XCTAssertEqual(card.isSelected, mode == item.selection, "\(style) \(item.name): \(mode) card's selected trait")
+                XCTAssertTrue(card.exists, "\(item.name): no \(mode) card")
+                XCTAssertEqual(card.isSelected, mode == item.selection, "\(item.name): \(mode) card's selected trait")
             }
-            attach(cards, in: app, name: "cards~\(style)~\(item.name)")
+            attach(cards, in: app, name: "cards~workspace~\(item.name)")
             app.terminate()
         }
     }
 
-    /// Each style, one clip: Light chosen on a dark phone, then Dark, System and Light again, each tap
-    /// moving the selection and the app's look with it.
+    /// One clip: Light chosen on a dark phone, then Dark, System and Light again, each tap moving the
+    /// selection and the app's look with it.
     @MainActor
     func testSelectingCards() {
-        for style in Self.styles {
-            let app = launch(style: style, selection: "light", look: .dark)
-            guard cards(app, style: style) != nil else { app.terminate(); continue }
-            mark(style, "start")
-            Self.pause(0.8)
-            for mode in ["dark", "system", "light"] {
-                let card = app.buttons["settings.appearance.card.\(mode)"]
-                card.tap()
-                Self.pause(1.4)
-                XCTAssertTrue(card.isSelected, "\(style): \(mode) is selected after its tap")
-            }
-            mark(style, "end")
-            app.terminate()
+        let app = launch(selection: "light", look: .dark)
+        guard cards(app) != nil else { app.terminate(); return }
+        mark("start")
+        Self.pause(0.8)
+        for mode in ["dark", "system", "light"] {
+            let card = app.buttons["settings.appearance.card.\(mode)"]
+            card.tap()
+            Self.pause(1.4)
+            XCTAssertTrue(card.isSelected, "\(mode) is selected after its tap")
         }
+        mark("end")
+        app.terminate()
     }
 
     /// A clip's edge: printed, and kept as a `clip~STYLE~EVENT` attachment, whose timestamp the
     /// exported attachments' manifest carries when the run's console log is not in the evidence.
     @MainActor
-    private func mark(_ style: String, _ event: String) {
-        let line = "APPEARANCECARDS clip=\(style) event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+    private func mark(_ event: String) {
+        let line = "APPEARANCECARDS clip=workspace event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
         print(line)
         let note = XCTAttachment(string: line)
-        note.name = "clip~\(style)~\(event)"
+        note.name = "clip~workspace~\(event)"
         note.lifetime = .keepAlways
         add(note)
     }
