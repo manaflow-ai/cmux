@@ -603,7 +603,7 @@ jobs:
         if: inputs.share
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s xvfb dbus-user-session x11-apps imagemagick >/dev/null 2>&1; then echo "xvfb dbus-user-session x11-apps imagemagick: already installed"; else sudo apt-get install -y xvfb dbus-user-session x11-apps imagemagick; fi
+          if dpkg -s xvfb dbus-user-session x11-apps imagemagick >/dev/null 2>&1; then echo "xvfb dbus-user-session x11-apps imagemagick: already installed"; else sudo apt-get update && sudo apt-get install -y xvfb dbus-user-session x11-apps imagemagick; fi
 
       - name: Build cmux-rd
         id: cmuxrd
