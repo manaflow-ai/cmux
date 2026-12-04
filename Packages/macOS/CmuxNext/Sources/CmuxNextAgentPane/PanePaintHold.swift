@@ -17,11 +17,15 @@ public protocol PaneFirstPaintGated: AnyObject {
     /// last frame) under it until it paints, and says true. False: it has none (a brand-new chat), and the hold keeps
     /// what it showed for it, as long as before (``PanePaintHold/limit``), rather than show a clear or empty frame.
     func standInUntilPainted() -> Bool
+    /// It shows a picture of itself now, before any limit (a New Tab page over the last New Tab page's picture): a pane
+    /// switching to it holds nothing, so its tab's cell and the picture show in the switch's own frame.
+    var standsInAtOnce: Bool { get }
 }
 
 extension PaneFirstPaintGated {
     public var neverPainted: Bool { awaitsFirstPaint }
     public func standInUntilPainted() -> Bool { false }
+    public var standsInAtOnce: Bool { false }
 }
 
 /// Content that draws in a window of its own over its view (a Chromium page). A hold's alpha does not hide such a
@@ -116,8 +120,8 @@ public final class PanePaintHold {
     /// Whether `view` replacing `hosted` waits for its first frame. Content
     /// that hid itself when withdrawn (an internal page) has nothing to keep.
     public static func holds(_ view: NSView?, replacing hosted: NSView?) -> Bool {
-        guard let hosted, let view, hosted !== view, !hosted.isHidden else { return false }
-        return (view as? PaneFirstPaintGated)?.awaitsFirstPaint == true
+        guard let hosted, let view, hosted !== view, !hosted.isHidden, let gated = view as? PaneFirstPaintGated else { return false }
+        return gated.awaitsFirstPaint && !gated.standsInAtOnce
     }
 
     /// `incoming` (moved above `outgoing` in `host`) stays invisible until it
@@ -361,6 +365,11 @@ extension AgentPaneView {
     public func standInUntilPainted() -> Bool {
         model.hasPainted || drawsLastPage?() == true
     }
+    /// A New Tab page that never painted, with the last New Tab page's picture (its own clear areas clear, Chromium's too)
+    /// under it in its pane now: the picture is that page, so the pane shows it at once, with the tab's cell, and the page
+    /// replaces it at its first frame (``holdChromiumPageUntilPainted(rebuilt:)``). A chat's picture is an older moment of
+    /// it: a chat keeps the hold, and its picture shows only at the hold's limit.
+    public var standsInAtOnce: Bool { model.newTab != nil && !model.hasPainted && drawsLastPage?() == true }
 }
 
 /// A container whose ``PanePaintHold`` may keep a view it swapped out on screen until the incoming view paints (the

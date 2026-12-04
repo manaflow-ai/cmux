@@ -61,4 +61,18 @@ struct PanePaintHoldUnpaintedChromiumTests {
         view.layoutSubtreeIfNeeded()
         #expect(view.page?.chromiumShows == true, "the page is hidden to Chromium after the hold showed it")
     }
+
+    /// A cold New Tab page whose pane draws the last New Tab page's picture under it: the pane holds nothing, so the tab's
+    /// cell and the picture show in the switch's frame (no tab before it kept until the page's first frame).
+    @Test func aNewTabPageOverItsPictureShowsAtOnceAndOneWithoutKeepsTheHold() throws {
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)), source: .bundled(URL(fileURLWithPath: "/dev/null")), pageHost: true, testRoot: true))
+        defer { view.close() }
+        let outgoing = NSView()
+        try #require(!view.model.hasPainted && view.awaitsFirstPaint, "setup: the page painted")
+        #expect(PanePaintHold.holds(view, replacing: outgoing), "a New Tab page with no picture shows a clear pane at once")
+        view.drawsLastPage = { true }
+        #expect(!PanePaintHold.holds(view, replacing: outgoing), "a New Tab page over its picture keeps the tab before it until its first frame: its cell and picture wait")
+        view.model.markPainted()
+        #expect(!view.standsInAtOnce, "a page that painted stands in for nothing")
+    }
 }
