@@ -33,6 +33,27 @@ fn the_context_names_every_id_and_the_guide() {
     assert_eq!(super::output(None), json!({}));
 }
 
+/// A Codex or Claude started in a cmux terminal gets the `cmux` MCP server
+/// but no cmux skills, so the context is where it learns that computer use
+/// is cmux's own; without it Codex reached for its bundled driver first.
+#[test]
+fn the_context_routes_computer_use_to_cmux() {
+    let with_cli = text(&Place { cli: Some("/x/cmux".into()), ..whole_place() });
+    for needle in [
+        "cmux Computer Use",
+        "cu_* tools of the `cmux` MCP server",
+        "`cu.click({...})`",
+        "`cmux.docs(\"cu\")`",
+        "`\"$CMUX_TUI_CLI\" computer-use call TOOL --args JSON`",
+        "Prefer it over any other computer-use driver",
+        "never use osascript",
+    ] {
+        assert!(with_cli.contains(needle), "{needle}: {with_cli}");
+    }
+    let alone = text(&Place { cli: None, ..whole_place() });
+    assert!(alone.contains("`cmux computer-use call TOOL --args JSON`"), "{alone}");
+}
+
 #[test]
 fn a_place_the_session_does_not_know_still_names_the_terminal() {
     let text = text(&Place { terminal: "term_9".into(), ..Place::default() });
