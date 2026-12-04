@@ -236,11 +236,22 @@ import UIKit
                         let path = host.list.shownItemIDs(inSection: "recent").firstIndex(of: WorkspacesListModel.rowID(id))
                             .map { IndexPath(item: $0, section: 0) }
                         let laid = path.flatMap { host.view.layoutAttributesForItem(at: $0)?.frame.minY }.map { $0 - host.view.contentOffset.y }
-                        let model = host.list.drawnCell(of: WorkspacesListModel.rowID(id)).map { $0.layer.frame.minY - host.view.layer.bounds.minY }
-                        measure.first = String(format: "tick=%ld frame=%ld id=%@ drawn=%.1f want=%.1f laid=%.1f model=%.1f rowsDelta=%ld anchored=%ld unsettled=%ld slid=%ld leaving=%ld",
-                                               tick, frame, id, Double(drawn), Double(first - scrolled), Double(laid ?? .nan), Double(model ?? .nan),
+                        let cell = host.list.drawnCell(of: WorkspacesListModel.rowID(id))
+                        let model = cell.map { $0.layer.frame.minY - host.view.layer.bounds.minY }
+                        // The cell's own index path, as UIKit has it, against the row's; the layout's
+                        // answer for the screen's rect against its answer for the one item; the
+                        // cell's animations; and what the settle pass found.
+                        let cellPath = cell.flatMap { host.view.indexPath(for: $0) }
+                        let inRect = path.flatMap { want in
+                            host.view.collectionViewLayout.layoutAttributesForElements(in: host.view.bounds)?
+                                .first { $0.representedElementCategory == .cell && $0.indexPath == want }?.frame.minY
+                        }.map { $0 - host.view.contentOffset.y }
+                        let keys = (cell?.layer.animationKeys() ?? []).joined(separator: "+")
+                        measure.first = String(format: "tick=%ld frame=%ld id=%@ drawn=%.1f want=%.1f laid=%.1f inRect=%.1f model=%.1f path=%ld cellPath=%ld rowsDelta=%ld anchored=%ld unsettled=%ld slid=%ld leaving=%ld settled=%ld keys=[%@] firstSettled=[%@]",
+                                               tick, frame, id, Double(drawn), Double(first - scrolled), Double(laid ?? .nan), Double(inRect ?? .nan),
+                                               Double(model ?? .nan), path?.item ?? -1, cellPath?.item ?? -1,
                                                ids.count - rowsBefore, host.list.anchoredApplyCount, host.list.unsettledRestoreCount,
-                                               host.list.liveSlidRows, host.list.liveLeavingRows)
+                                               host.list.liveSlidRows, host.list.liveLeavingRows, host.list.settledCells, keys, host.list.firstSettledCell)
                     }
                     measure.maxDrift = max(measure.maxDrift, drift)
                     measure.driftSum += drift
@@ -266,8 +277,8 @@ import UIKit
     @Test(arguments: Scene.allCases)
     func changesAboveTheScreenLeaveTheRowsOnScreenInPlace(_ scene: Scene) throws {
         let (measure, list) = try play(scene, live: true, compensation: .screenSpace)
-        print("P1B-LIVE scene=\(scene) comp=screenSpace live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount) reduceMotion=\(list.reduceMotionStructureCount) slid=\(list.liveSlidRows) fadedIn=\(list.liveFadedInRows) leaving=\(list.liveLeavingRows)")
-        #expect(measure.maxDrift <= 0.5, "the rows on screen drifted \(measure.maxDrift) pt (\(scene)): \(measure)")
+        print("P1B-LIVE scene=\(scene) comp=screenSpace live=on \(measure) animated=\(list.liveAnimatedCount) unanimated=\(list.unanimatedStructureCount) reduceMotion=\(list.reduceMotionStructureCount) slid=\(list.liveSlidRows) fadedIn=\(list.liveFadedInRows) leaving=\(list.liveLeavingRows) settled=\(list.settledCells) firstSettled=[\(list.firstSettledCell)]")
+        #expect(measure.maxDrift <= 0.5, "the rows on screen drifted \(measure.maxDrift) pt (\(scene)): \(measure) settled=\(list.settledCells) firstSettled=[\(list.firstSettledCell)]")
         #expect(measure.staleFrames == 0, "\(measure.staleFrames) frames showed an order older than the model (\(scene))")
         #expect(list.unanimatedStructureCount == 0, "\(list.unanimatedStructureCount) structure changes applied without animation")
         #expect(list.liveAnimatedCount > 0)

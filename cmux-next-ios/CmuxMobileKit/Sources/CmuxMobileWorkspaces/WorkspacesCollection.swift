@@ -396,6 +396,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var liveSlidRows = 0
     private(set) var liveFadedInRows = 0
     private(set) var liveLeavingRows = 0
+    /// Cells `settleShownCells` found off their row's laid-out frame after a live apply, and the
+    /// first one (tests).
+    private(set) var settledCells = 0
+    private(set) var firstSettledCell = ""
     /// Copies of leaving rows still in the list, and when each one's animation ends (each goes then).
     private var leavingCopies: [(view: UIView, ends: CFTimeInterval)] = []
     /// Copies of leaving rows still in the list (tests).
@@ -833,6 +837,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             if let anchor { restore(anchor, excluding: travelled) }
             collectionView.layoutIfNeeded()
         }
+        settleShownCells()
         let offsetAfter = collectionView.contentOffset.y
         // The rows on screen now, top first, and how far each was from its new place on screen.
         var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
@@ -843,7 +848,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         for (index, row) in after.enumerated() {
             if let delta = row.delta {
-                if abs(delta) > 0.5 { slide(row.cell.layer, from: delta) }
+                if abs(delta) > 0.5 { slide(row.cell.layer, from: delta, why: "moved") }
                 continue
             }
             if old.indexOfItem(row.id) == nil || travelled.contains(row.id) {
@@ -853,7 +858,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // Past an edge: it moves with the nearest row that was on screen (above it, else below);
             // when that row kept its place, the finger brought this one on, and it just shows.
             let beside = after[..<index].last(where: { $0.delta != nil })?.delta ?? after[(index + 1)...].first(where: { $0.delta != nil })?.delta
-            if let beside, abs(beside) > 0.5 { slide(row.cell.layer, from: beside) }
+            if let beside, abs(beside) > 0.5 { slide(row.cell.layer, from: beside, why: "beside") }
         }
         let still = Set(after.map(\.id))
         for (id, copy) in copies where !still.contains(id) {
@@ -869,6 +874,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             }
             liveLeavingRows += 1
             leavingCopies.append((copy, CACurrentMediaTime() + Self.structureDuration))
+            // A backstop for the completion below (a copy left in the list would show a row as it
+            // was): a run-loop timer in the common modes, not the main dispatch queue, as `watchForRest`.
+            let sweep = Timer(timeInterval: Self.structureDuration + 0.05, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sweepLeavingCopies() }
+            }
+            RunLoop.main.add(sweep, forMode: .common)
             UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                 copy.frame = target
                 if gone { copy.alpha = 0 }
@@ -885,15 +896,39 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// Takes out the copies whose animation should have ended by now, when its completion has not
-    /// come (the next apply or scroll): none outlives its animation by more than a frame of either.
+    /// come (a timer just after each animation's end, the next apply, a scroll).
     private func sweepLeavingCopies(now: CFTimeInterval = CACurrentMediaTime()) {
         guard !leavingCopies.isEmpty else { return }
         for copy in leavingCopies where copy.ends <= now { copy.view.removeFromSuperview() }
         leavingCopies.removeAll { $0.ends <= now }
     }
 
-    /// Draws `layer` `delta` pt below its place on screen, and slides it there.
-    private func slide(_ layer: CALayer, from delta: CGFloat) {
+    /// Puts each cell on screen at the frame the layout gives its row. After the unanimated apply
+    /// and the offset that keeps the row being read in place, UIKit can leave a cell where its row
+    /// was in the content before the apply (the kit's coasting case: a cell 104 pt below its row's
+    /// place, the height of the two rows that went above it), while the layout and the offset have
+    /// moved on; the screen then shows every row a few rows off. Counted (tests).
+    private func settleShownCells() {
+        guard let collectionView else { return }
+        UIView.performWithoutAnimation {
+            for indexPath in collectionView.indexPathsForVisibleItems {
+                guard let cell = collectionView.cellForItem(at: indexPath),
+                      let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
+                      abs(cell.frame.minY - frame.minY) > 0.25 || abs(cell.frame.height - frame.height) > 0.25 else { continue }
+                settledCells += 1
+                if firstSettledCell.isEmpty {
+                    firstSettledCell = String(format: "item=%ld cell=%.1f+%.1f laid=%.1f+%.1f offset=%.1f",
+                                              indexPath.item, Double(cell.frame.minY), Double(cell.frame.height),
+                                              Double(frame.minY), Double(frame.height), Double(collectionView.contentOffset.y))
+                }
+                cell.frame = frame
+            }
+        }
+    }
+
+    /// Draws `layer` `delta` pt below its place on screen, and slides it there. `why` ends the
+    /// animation's key (`live.slide.N.why`), so the reader watch says which rule slid a row.
+    private func slide(_ layer: CALayer, from delta: CGFloat, why: String) {
         let move = CABasicAnimation(keyPath: "position.y")
         move.isAdditive = true
         move.fromValue = delta
@@ -901,7 +936,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         move.duration = Self.structureDuration
         move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         liveAnimationSerial += 1
-        layer.add(move, forKey: WorkspacesListCell.liveAnimationPrefix + "slide.\(liveAnimationSerial)")
+        layer.add(move, forKey: WorkspacesListCell.liveAnimationPrefix + "slide.\(liveAnimationSerial).\(why)")
         liveSlidRows += 1
     }
 
