@@ -533,8 +533,11 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertIn("await-job", step["run"])
         self.assertIn(MATRIX_JOB, step["run"])
         self.assertNotIn("continue-on-error", step)
-        self.assertEqual(step["if"], "needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT",
-                         "it runs whenever this job may publish")
+        # cmux#73956 and the daily matrix (Leo: "we can just put those like in daily or so instead of e ery nightly
+        # run"): signing waits on the matrix only when vars.MACOS_MATRIX_BLOCKS is set, and a not-due skip is no hold.
+        self.assertEqual(step["if"], "needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT && "
+                         "vars.MACOS_MATRIX_BLOCKS", "it runs whenever this job may publish and the matrix blocks")
+        self.assertIn("--daily", step["run"])
         self.assertLess(names.index(HANDOFF), wait)
         self.assertLess(wait, names.index("Refuse stray processes before the Sparkle key"))
         publish = [i for i, n in enumerate(names) if n and (n.startswith("Publish ") or n == "Upload nightly-next appcasts to R2")]
@@ -555,10 +558,16 @@ class MatrixJobWiringTest(unittest.TestCase):
                  "github.event_name": "push", "needs.build-sign-notarize-nightly.result": "success",
                  "needs.verify-signed-nightly.result": "success", "needs.verify-final-dmg-nightly.result": "success"}
 
-        def publishes(track: str, result: str, verdict: str) -> bool:
+        def publishes(track: str, result: str, verdict: str, blocks: str = "1") -> bool:
             return bool(evaluate(publish["if"], {**built, "needs.decide.outputs.track": track,
                                                  f"needs.{MATRIX_JOB}.result": result,
-                                                 f"needs.{MATRIX_JOB}.outputs.verdict": verdict}))
+                                                 f"needs.{MATRIX_JOB}.outputs.verdict": verdict,
+                                                 "vars.MACOS_MATRIX_BLOCKS": blocks}))
+
+        # By default (vars.MACOS_MATRIX_BLOCKS unset, cmux#73956) the matrix never holds a publish: it runs daily.
+        for result, verdict in (("failure", "fail"), ("skipped", ""), ("", "")):
+            self.assertTrue(publishes("nightly-next", result, verdict, blocks=""), (result, verdict))
+        # With it set, the wiring below holds: only a pass publishes.
 
         self.assertTrue(publishes("nightly-next", "success", "pass"))
         self.assertFalse(publishes("nightly-next", "failure", "fail"))
