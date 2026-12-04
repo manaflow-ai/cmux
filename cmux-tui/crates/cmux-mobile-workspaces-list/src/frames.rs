@@ -12,8 +12,8 @@
 //!   never shows.
 //! - **Two lanes.** `structure` is the animated batch (inserts, deletes,
 //!   moves). `values` are the rows that stayed but changed in place: they
-//!   redraw at once, unanimated. A row the batch inserts is never in
-//!   `values` (it draws fresh).
+//!   redraw at once, unanimated. A row the batch inserts (itself, or with
+//!   its section) is never in `values`: it draws fresh.
 //! - **No holds.** Taking a frame is O(1) plus the changed rows: no sort,
 //!   group or diff on the main thread; the batch was worked out when the
 //!   change arrived, on the thread that delivered it.
@@ -193,6 +193,13 @@ impl Frames {
                 continue;
             }
             let Some(&at) = target.index.get(&key) else { continue };
+            // A row the batch inserts (out of a deleted section, or into an
+            // inserted one with its section) gets a fresh cell already.
+            if structure.inserted_sections.contains(&at.section)
+                || structure.inserted_items.contains(&at)
+            {
+                continue;
+            }
             values.push(ValueChange { at, key, height_changed: touched.height_changed });
         }
         values.sort_unstable_by_key(|v| v.at);

@@ -337,7 +337,7 @@ pub fn replay(
             match placed.get(&IndexPath::new(n, i)) {
                 Some(&key) => rows.push(key),
                 None => {
-                    rows.push(stable.next().ok_or(format!("section {n}: too few stable rows"))?)
+                    rows.push(stable.next().ok_or(format!("section {n}: too few stable rows"))?);
                 }
             }
         }

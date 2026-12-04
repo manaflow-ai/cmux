@@ -15,7 +15,7 @@ use cmux_layout_reducer::sidebar_doc::{
     Body, Doc, Item, Op, PINNED_SECTION_ID, Section, Target, WorkspaceRef, machine_section_id,
     order_key, workspace_item_id,
 };
-use cmux_mobile_workspaces_list::diff::replay;
+use cmux_mobile_workspaces_list::diff::{IndexPath, replay};
 use cmux_mobile_workspaces_list::frames::Frame;
 use cmux_mobile_workspaces_list::order::natural_cmp;
 use cmux_mobile_workspaces_list::plan::{Plan, RowKey, RowKind};
@@ -584,16 +584,28 @@ impl Screen {
         assert_eq!(shown, frame.target.plan.keys(), "the batch reaches the target");
         let old: HashSet<RowKey> = self.plan.index().into_keys().collect();
         let redraw: HashSet<RowKey> = frame.values.iter().map(|v| v.key).collect();
+        let s = &frame.structure;
+        // UIKit gives a fresh cell to every row the batch inserts, itself or
+        // with its section; every other cell stays as it was unless the
+        // value lane names it.
+        let inserted = |at: IndexPath| {
+            s.inserted_sections.contains(&at.section) || s.inserted_items.contains(&at)
+        };
         for change in &frame.values {
             assert_eq!(
                 frame.target.plan.row(change.at).map(|r| r.key),
                 Some(change.key),
                 "value lane path"
             );
+            assert!(
+                !inserted(change.at),
+                "a row the batch inserts draws fresh, never in the value lane: {change:?}"
+            );
         }
-        for section in &frame.target.plan.sections {
-            for row in &section.rows {
-                if old.contains(&row.key) && !redraw.contains(&row.key) {
+        for (si, section) in frame.target.plan.sections.iter().enumerate() {
+            for (ii, row) in section.rows.iter().enumerate() {
+                let fresh = inserted(IndexPath::new(si, ii)) || !old.contains(&row.key);
+                if !fresh && !redraw.contains(&row.key) {
                     continue;
                 }
                 self.draw(store, row.key, &row.kind);

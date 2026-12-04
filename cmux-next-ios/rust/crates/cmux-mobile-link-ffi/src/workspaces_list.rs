@@ -60,8 +60,9 @@
 //!    `UIView.performWithoutAnimation`, or configure the visible cell in
 //!    place. When `height_changed`, invalidate that item's layout so it
 //!    measures again. A row the batch moves and whose value changed is in
-//!    both (a move does not redraw a cell); a row the batch inserts is never
-//!    listed here (it configures fresh).
+//!    both (a move does not redraw a cell); a row the batch inserts, itself
+//!    or with its section (a row going into a new Needs You section), is
+//!    never listed here: it configures fresh.
 //! 4. Keep the viewport: before applying, note the first fully visible row's
 //!    key and its offset from the top; after, scroll so that row sits at the
 //!    same offset (unless the person is at the top, where the list stays at

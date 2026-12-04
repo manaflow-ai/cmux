@@ -176,19 +176,15 @@ fn frames_apply_as_swift_applies_them() {
         texts(&store),
         ["title NeedsYou", "k1", "title Workspaces", "k3", "Group (2)", "  k4", "  k5"]
     );
-    // The rows that stayed and changed, moved or not, at their new paths:
-    // k1 (moved into Needs You, so the batch moves it and the value lane
-    // redraws it) and k5 (in place, a new shape).
-    assert_eq!(frame.values.len(), 2, "{:?}", frame.values);
-    let payloads: Vec<(Vec<u8>, bool)> = frame
-        .values
-        .iter()
-        .map(|change| {
-            assert_eq!(shown[change.at.section as usize].1[change.at.item as usize], change.key);
-            (store.value(change.key).unwrap().payload, change.height_changed)
-        })
-        .collect();
-    assert_eq!(payloads, [(vec![1], false), (vec![2], true)]);
+    // k1 went to the Needs You section the batch inserts: it gets a fresh
+    // cell, so the value lane leaves it out. k5 stayed and took a new shape:
+    // the value lane redraws it in place, at its new path.
+    assert_eq!(frame.structure.inserted_sections, vec![0]);
+    let k5 = frame.values.iter().map(|change| {
+        assert_eq!(shown[change.at.section as usize].1[change.at.item as usize], change.key);
+        (store.value(change.key).unwrap().payload, change.height_changed)
+    });
+    assert_eq!(k5.collect::<Vec<_>>(), [(vec![2], true)], "{:?}", frame.values);
 }
 
 #[test]
