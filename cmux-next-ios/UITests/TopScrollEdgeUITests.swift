@@ -82,8 +82,9 @@ final class TopScrollEdgeUITests: XCTestCase {
             }
         }
 
-        // A web page on the phone: its top, then mid-page.
-        if openTab(app, "Swift docs") {
+        // A web page on the phone: its top, then mid-page. Its card shows the loaded page's title
+        // ("SwiftUI | Apple Developer Documentation") once it has one, "Swift docs" before.
+        if openTab(app, "Swift") {
             pause(8)
             shot(app, "\(a)-web-1-top")
             app.swipeUp()
@@ -214,10 +215,14 @@ final class TopScrollEdgeUITests: XCTestCase {
         return !grid.exists
     }
 
+    /// The key row's keyboard key, tapped at its center. Its `isHittable` was false while it showed
+    /// at its place in the key row (2026-12-04, iPhone 17 Pro, 17 Pro Max and 16e), so a lookup
+    /// filtered on it found nothing.
     @MainActor
-    private func keyboardToggle(_ app: XCUIApplication) -> XCUIElement? {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["terminal.key.keyboard", "terminal.keyboardToggle"]))
-            .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+    private func keyboardToggle(_ app: XCUIApplication) -> XCUICoordinate? {
+        let key = app.buttons["terminal.key.keyboard"]
+        guard key.waitForExistence(timeout: 5), !key.frame.isEmpty else { return nil }
+        return key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     }
 
     @MainActor
@@ -227,16 +232,22 @@ final class TopScrollEdgeUITests: XCTestCase {
     }
 
     /// The pixels above the content, under the status bar: the screen's own background, black in dark
-    /// and white in light (the band this replaced was the Mac theme's chat color, #1e1e2e here).
+    /// and white in light (the band this replaced was the Mac theme's chat color, #1e1e2e here). A
+    /// drawn band covers the whole width; the system's soft edge over a scrolled list lets words show
+    /// through faintly with the ground between them (iPhone 16e: a row's text sat under the status
+    /// bar and a median of three points landed on it, #151614). So the row is read at nine points
+    /// and its darkest (dark) or lightest (light) point must be the ground.
     @MainActor
     private func assertTopEdge(_ app: XCUIApplication, dark: Bool, _ label: String) {
         let pixels = Pixels(app.screenshot(), points: app.frame.size)
-        let edge = pixels.median(y: 4, xs: [0.3, 0.5, 0.7].map { $0 * app.frame.width })
-        print("CMUX_TOP_EDGE \(label): edge=\(edge.hex)")
+        let row = stride(from: 0.1, through: 0.9, by: 0.1).map { pixels.at(x: $0 * app.frame.width, y: 4) }
+        print("CMUX_TOP_EDGE \(label): row=\(row.map(\.hex).joined(separator: " "))")
         if dark {
-            XCTAssertLessThan(edge.brightest, 0.06, "\(label): black above the content (\(edge.hex)), not a grey band")
+            let ground = row.min { $0.brightest < $1.brightest }!
+            XCTAssertLessThan(ground.brightest, 0.06, "\(label): black above the content (\(ground.hex)), not a grey band")
         } else {
-            XCTAssertGreaterThan(min(edge.r, edge.g, edge.b), 0.85, "\(label): the light ground above the content (\(edge.hex)), not a dark band")
+            let ground = row.max { min($0.r, $0.g, $0.b) < min($1.r, $1.g, $1.b) }!
+            XCTAssertGreaterThan(min(ground.r, ground.g, ground.b), 0.85, "\(label): the light ground above the content (\(ground.hex)), not a dark band")
         }
     }
 
