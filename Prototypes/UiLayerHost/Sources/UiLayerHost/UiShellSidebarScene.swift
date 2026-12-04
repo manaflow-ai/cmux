@@ -16,8 +16,15 @@ final class UiShellSidebarWindow {
     func show(expanded: Bool = false, updatedCard: Bool = false) {
         let model = Self.model(expanded: expanded)
         if updatedCard {
-            model.updatedCard = SidebarUpdatedCard(title: "cmux Updated!", whatsNewTitle: "See What's New",
-                                                   dismissLabel: "Dismiss")
+            // Screenshot only (CMUX-1240, never landed): the memory card as AppServices.memoryAsk builds it.
+            var card = SidebarNoticeCard(id: "memory-pressure.shot", symbol: "memorychip", title: "Memory is running low",
+                                         detail: "Programs you\u{2019}re running in cmux are using 2.4 GB. cmux itself is using 1.1 GB.",
+                                         lines: ["perl in api-server (1.5 GB)", "python3 in ios-app (802 MB)"],
+                                         actions: [SidebarNoticeCard.Action(id: "stop", title: "Quit perl", prominent: true),
+                                                   SidebarNoticeCard.Action(id: "show", title: "Show")],
+                                         dismissLabel: "Dismiss")
+            card.awaitsAnswer = true
+            model.noticeCard = card
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 720),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -53,8 +60,8 @@ final class UiShellSidebarWindow {
         let pins = SidebarLayoutDocument.pinnedSection(items: [LayoutItem(id: pin, ref: .workspace(pinned.rawValue))])
         let local = SidebarSection(kind: .machine(SidebarMachine(id: .local, name: "This Mac", kind: .local)), nodes: [
             .workspace(row(selected.rawValue, "Selected workspace", color: .purple)),
-            .workspace(row("ui-idle", "Idle workspace")),
-            .workspace(row("ui-busy", "Agent working", activity: .working)),
+            .workspace(row("ui-idle", "api-server")),
+            .workspace(row("ui-busy", "ios-app", activity: .working)),
             .workspace(row("ui-unread", "Unread reply", unread: .dot)),
             .workspace(row("ui-needs-you", "Agent needs you", activity: .waiting)),
             .workspace(row("ui-error", "Build failed", activity: .error)),
