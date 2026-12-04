@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47332217401",
+  "recorded_at": "2026-12-04T12:23:46Z",
+  "reason": "cmux-tui 4e86950ece27 changes the image's cmux-tui (pinned 96bddf1045e6)",
+  "dry_run": false,
+  "cmux_tui": "4e86950ece27c57c47eff6d9e5c03d6e307f2ec3",
+  "fixes": [
+    {
+      "sha": "e12a07208100681b34c16b0d64abe0cd2e0a3609",
+      "mergedAt": "2026-12-04T03:44:02-08:00",
+      "subject": "Cloud start: every fix toward 2 s in one PR (#73990) (#74364)"
+    },
+    {
+      "sha": "fb3f9122a2af675749a10896b0e88091022d68be",
+      "mergedAt": "2026-12-04T03:39:01-08:00",
+      "subject": "iOS Workspaces list: the list plan in Rust (value lane, structure lane, disk) (#74349)"
+    },
+    {
+      "sha": "6ea893b9a435df32d8010cde621b9d06b40e9ce6",
+      "mergedAt": "2026-12-04T03:09:45-08:00",
+      "subject": "acpmux: Gemini CLI picker names labelled rows and skips deprecated leads; agy updates via its installer manifest (#74420)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T12:23:46Z",
+    "snapshot_id": "sh-af26fcc94cbb4c95b9bb7b47187f1317",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47332217401): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b1a7a21e38b4fa945cba9eb6b893e22e1829aaeb",
+    "image": "cloud-native-auto-4e86950e-47332217401-1",
+    "revision": "ci-47332217401-1",
+    "at": "2026-12-04T12:23:46Z"
+  },
+  "rolled_back": false
+}
