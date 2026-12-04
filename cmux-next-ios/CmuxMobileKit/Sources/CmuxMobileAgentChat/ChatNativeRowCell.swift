@@ -604,8 +604,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         code = layout.code
         capped = layout.capped
         showAllAction = action
-        let metrics = UIImage.SymbolConfiguration(pointSize: 13)
-        glyph.image = UIImage(systemName: layout.symbol, withConfiguration: metrics)
+        glyph.image = UIImage(systemName: layout.symbol, withConfiguration: Self.headerSymbol)
         title.attributedText = layout.title
         setCopied(false)
         body.attributedText = layout.body
@@ -666,7 +665,11 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         showAll.backgroundColor = background
     }
 
-    private static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
+    /// The header's glyphs, the language's and the copy button's: one size. The copy glyph was 15 pt and stood
+    /// out of the "</> Swift" line (Aziz, 2026-12-04: "the copy button could benefit from being smaller"). Its
+    /// 44 pt target stays.
+    static let headerSymbol = UIImage.SymbolConfiguration(pointSize: 13)
+    static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: headerSymbol)
 
     /// The code a hold selects from (`ChatNativeRowCell.selectableLabels`).
     var codeLabel: UILabel { body }
@@ -689,6 +692,11 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
             self?.copiedReset = nil
         }
     }
+
+    #if DEBUG
+    /// The copy glyph's image, for tests.
+    var copyGlyphImage: UIImage? { copyGlyph.image }
+    #endif
 
     @objc private func showAllTapped() { showAllAction() }
 }
