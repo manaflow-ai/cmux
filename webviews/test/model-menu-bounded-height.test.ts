@@ -120,7 +120,10 @@ await requireBrowserLane("model-menu-bounded-height.test.ts", async () => {
       // scrolls as one block. Scrolled to its end, its last child shows.
       const cardScrolls = card.scrollHeight > card.clientHeight + 1;
       card.scrollTop = card.scrollHeight;
-      const accountList = card.querySelector<HTMLElement>(".acpmux-cols-card-list:has(> .acpmux-cols-caption)")!;
+      // The accounts, not the Harness section above them (a group of its own since #72133).
+      const accountList = card.querySelector<HTMLElement>(
+        ".acpmux-cols-card-list:not([role=group]):has(> .acpmux-cols-caption)",
+      )!;
       const accounts = [...accountList.querySelectorAll<HTMLElement>("[role=button]")];
       const names = accounts.map((row) => row.querySelector(".acpmux-cols-name")?.textContent ?? "");
       const scrollEnd = (list: HTMLElement, rows: HTMLElement[]) => {
@@ -239,7 +242,8 @@ await requireBrowserLane("model-menu-bounded-height.test.ts", async () => {
         expect(layout.account.current).toBe("Claude account 1");
         expect(layout.account.names.filter((name) => name.startsWith("Claude account "))).toHaveLength(47);
         expect(layout.account.lastRow).toContain("Claude account 48");
-        expect(layout.account.scrolls, "the long account list scrolls inside the card").toBe(true);
+        // The card scrolls as one block (#65826), never the list inside it.
+        expect(layout.account.cardScrolls, "the long account list scrolls inside the card").toBe(true);
         expect(layout.footerPresent, "the update footer is present").toBe(true);
         expectBounded(layout);
         await page.close();
