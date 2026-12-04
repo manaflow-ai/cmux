@@ -1022,6 +1022,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             heldHeight += max(0, distanceToNewest - distanceBefore)
         }
         loaded = true
+        // An `.up` list at its newest row: the measure follows the lowest row (``referenceRow()``,
+        // which ``readingSample()`` leaves to it), and no pass reads it again while the slide runs, so
+        // the next update's restore kept the row an older pass read instead. Rows that sized between
+        // the two moved the row measured by their growth (stress run 47297433279, up-medium-inserts:
+        // `r+400`, then the lowest row moved 170 pt, the 74 and 96 pt rows above the kept one). The
+        // restore keeps the row the measure follows.
+        if direction == .up, followsNewest, used != nil { takePassReading() }
         // The state this update leaves is what the next frame draws: measure it once, here.
         sampleShift(from: "update")
         if arrivals > 0 {
