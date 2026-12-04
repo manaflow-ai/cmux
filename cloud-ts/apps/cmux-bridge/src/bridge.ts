@@ -76,6 +76,9 @@ const MODES: { id: PermissionMode; name: string; description: string }[] = [
   { id: "plan", name: "Plan", description: "Plans without changing anything" },
   { id: "bypassPermissions", name: "Bypass Permissions", description: "Never asks" },
 ];
+/** Claude Code's Auto, which its adapter lists beside the four above: what a Cloud chat with no mode picked starts in
+ * (the composer's Mode chip says so). Listed while no machine has reported Claude's own modes, so cmux can set it. */
+const CLAUDE_AUTO = { id: "auto", name: "Auto", description: "Runs what looks safe, asks for the rest" };
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 // Every harness id the protocol names (apps/machine/src/agents/registry.ts has the entries).
 const AGENTS = Object.keys({
@@ -336,7 +339,11 @@ export class Bridge {
     const model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
     if (model && !has(model)) models.push({ id: model, name: picked ?? model });
 
-    const modes = o?.modes?.length ? o.modes.map((m) => ({ id: m.id, name: m.name, ...(m.description ? { description: m.description } : {}) })) : MODES;
+    const modes = o?.modes?.length
+      ? o.modes.map((m) => ({ id: m.id, name: m.name, ...(m.description ? { description: m.description } : {}) }))
+      : s.agent === "claude"
+        ? [...MODES.slice(0, -1), CLAUDE_AUTO, ...MODES.slice(-1)]
+        : MODES;
     // The chat's pick is a composer mode or the harness's own id; the picker shows the harness's.
     const mode = [started ? o?.mode : undefined, o?.modeAliases?.[s.mode], s.mode, o?.mode].find((id) => id && modes.some((m) => m.id === id)) ?? modes[0]!.id;
 
