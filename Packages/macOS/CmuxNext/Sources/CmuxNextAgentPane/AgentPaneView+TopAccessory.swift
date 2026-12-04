@@ -13,6 +13,12 @@ public import CmuxNextDesignTokens
     private weak var pane: AgentPaneView?
     /// The bar the App put over the page, shown or not.
     public private(set) var view: NSView?
+    /// A bar the App made ahead for this page at an idle moment (a parked spare's), in no view tree, so it is not drawn
+    /// and takes no room: the page's first ``set(_:height:focus:)`` shows it. It dies with the page, and leaves at once
+    /// when the page stops being a New Tab page before it showed (it became a chat).
+    public var ahead: NSView? {
+        didSet { if ahead != nil, view == nil { pane?.model.onNewTabChange = { [weak self] in self?.dropAheadUnlessNewTab() } } } // ``set`` replaces it
+    }
     private var height: () -> CGFloat = { 0 }
     /// Focus Location Bar (Cmd-L) on the page while the bar shows: the bar's field takes the keyboard.
     private var focusField: (@MainActor () -> Void)?
@@ -25,11 +31,16 @@ public import CmuxNextDesignTokens
         focusField = focus
         guard let pane else { return }
         if view !== bar { view?.removeFromSuperview() }
+        ahead = nil // taken (it is `bar`), or of no use once the page has a bar
         view = bar
         self.height = height
         if let bar, bar.superview !== pane { pane.addSubview(bar) }
         pane.model.onNewTabChange = { [weak self] in self?.update() }
         update()
+    }
+
+    private func dropAheadUnlessNewTab() {
+        if view == nil, pane?.model.newTab == nil { ahead = nil }
     }
 
     /// Cmd-L: the shown bar's field takes the keyboard; false without a bar that shows and takes it.
