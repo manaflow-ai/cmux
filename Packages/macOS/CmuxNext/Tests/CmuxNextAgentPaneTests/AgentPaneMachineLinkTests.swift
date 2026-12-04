@@ -16,6 +16,54 @@ struct AgentPaneMachineLinkTests {
         #expect(AgentPaneMachineLink.event(nil).value == .null, "a chat on this Mac has no machine dot")
     }
 
+    /// The page tells a link that ended from one on its way, says why, and when the app tries again (cmux#74023).
+    @Test func theEventCarriesStatusDetailAndRetryTime() {
+        let state = AgentPaneMachineLink.State(machine: "vm_1", link: "offline", words: "Failed", status: "failed",
+                                               detail: "The machine's connection isn't ready yet (parked_timeout).",
+                                               retryAt: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(AgentPaneMachineLink.event(state).value == [
+            "machine": "vm_1", "link": "offline", "words": "Failed", "status": "failed",
+            "detail": "The machine's connection isn't ready yet (parked_timeout).", "retryAt": .number(1_800_000_000_000),
+        ])
+        #expect(state.ended)
+        #expect(!AgentPaneMachineLink.State(machine: "vm_1", link: "offline", words: "Offline", status: "offline").ended,
+                "an offline link the app still redials is not one it ended")
+        #expect(!AgentPaneMachineLink.State(machine: "vm_1", link: "paused", words: "Paused", status: "paused").ended)
+    }
+
+    /// cmux#74023: a shown chat's ended Cloud link was never dialed again, so the chat read "Reconnecting…" for hours.
+    /// Each ended link gets one retry at a time, on a growing jittered backoff that a link coming up starts over;
+    /// a link back or no longer shown cancels its retry.
+    @Test func anEndedLinkRetriesOnABackoffUntilItComesUp() {
+        #expect(EndedLinkRetry.delay(attempt: 0, jitter: 0.5) == .seconds(5))
+        #expect(EndedLinkRetry.delay(attempt: 1, jitter: 0.5) == .seconds(10))
+        #expect(EndedLinkRetry.delay(attempt: 9, jitter: 0.5) == .seconds(60), "at most a minute")
+        #expect(EndedLinkRetry.delay(attempt: 0, jitter: 0) == .seconds(4))
+        #expect(EndedLinkRetry.delay(attempt: 0, jitter: 1) == .seconds(6))
+
+        let ended = AgentPaneMachineLink.State(machine: "vm_1", link: "offline", words: "", status: "disconnected")
+        let now = Date(timeIntervalSince1970: 1_000)
+        var schedule = EndedLinkRetry.Schedule()
+        var plan = schedule.reconcile([ended], now: now, jitter: { 0.5 })
+        #expect(plan.scheduled.map(\.0) == ["vm_1"] && plan.scheduled.map(\.1) == [.seconds(5)])
+        #expect(schedule.stamped(ended).retryAt == now.addingTimeInterval(5))
+        #expect(schedule.reconcile([ended, ended], now: now, jitter: { 0.5 }).scheduled.isEmpty, "one retry per machine")
+
+        schedule.fired("vm_1")
+        plan = schedule.reconcile([ended], now: now, jitter: { 0.5 })
+        #expect(plan.scheduled.map(\.1) == [.seconds(10)], "the next one waits longer")
+
+        let connecting = AgentPaneMachineLink.State(machine: "vm_1", link: "connected", words: "", status: "connecting")
+        plan = schedule.reconcile([connecting], now: now, jitter: { 0.5 })
+        #expect(plan.cancelled == ["vm_1"] && plan.scheduled.isEmpty, "a link on its way cancels the retry")
+        #expect(schedule.stamped(connecting).retryAt == nil)
+
+        _ = schedule.reconcile([AgentPaneMachineLink.State(machine: "vm_1", link: "connected", words: "", status: "connected")], now: now)
+        plan = schedule.reconcile([ended], now: now, jitter: { 0.5 })
+        #expect(plan.scheduled.map(\.1) == [.seconds(5)], "a link that came up starts the backoff over")
+        #expect(schedule.reconcile([], now: now).cancelled == ["vm_1"], "a machine no chat shows is not retried")
+    }
+
     private struct Down: Error {}
 
     private actor Calls {

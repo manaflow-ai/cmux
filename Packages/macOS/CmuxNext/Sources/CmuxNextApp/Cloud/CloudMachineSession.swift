@@ -411,6 +411,19 @@ final class CloudMachineSession {
         }
     }
 
+    /// A shown chat's automatic retry of an ended link (`AgentPaneMachineLink`'s `EndedLinkRetry`, cmux#74023): the record
+    /// is read first (the idle auto-pause may have parked the machine behind the app), then a machine that still reads live
+    /// connects again. Unlike ``retry()`` it never resumes a paused machine: only a person's send or click wakes one.
+    func retryEndedLink() {
+        guard linkEnded != nil, !appConnecting, daemon.connection == nil, !disconnected else { return }
+        // task-owner: one list read before the redial; the redial itself is synchronous
+        Task {
+            await refreshIfMaybePaused()
+            guard linkEnded != nil, !appConnecting, machine.status.isLive, !machine.shownStatus.isChanging else { return }
+            connect()
+        }
+    }
+
     /// The link a wait brought up holds: a live daemon and no failed resume (``linkUp(within:)`` also ends on one).
     func linkHeld() -> Bool { resumeFailure == nil && daemon.connection != nil }
 

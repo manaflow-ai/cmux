@@ -17,14 +17,34 @@ public final class AgentPaneMachineLink {
         public var machine: String
         public var link: String
         public var words: String
+        /// The machine's status under the link word (`SidebarMachine.Status`, `failed`, `disconnected`,
+        /// `resuming`, …): the page tells a link on its way from one that ended (cmux#74023).
+        public var status: String?
+        /// Why the link ended, in the app's words (a Cloud machine's stage failure); nil while it is up or on its way.
+        public var detail: String?
+        /// When the app next connects an ended link on its own (``EndedLinkRetry``); nil when none is due.
+        public var retryAt: Date?
 
-        public init(machine: String, link: String, words: String) {
+        public init(machine: String, link: String, words: String, status: String? = nil, detail: String? = nil, retryAt: Date? = nil) {
             self.machine = machine
             self.link = link
             self.words = words
+            self.status = status
+            self.detail = detail
+            self.retryAt = retryAt
         }
 
-        var json: CmuxNextSettings.JSONValue { ["machine": .string(machine), "link": .string(link), "words": .string(words)] }
+        var json: CmuxNextSettings.JSONValue {
+            var object: [String: CmuxNextSettings.JSONValue] = ["machine": .string(machine), "link": .string(link), "words": .string(words)]
+            if let status { object["status"] = .string(status) }
+            if let detail { object["detail"] = .string(detail) }
+            // Epoch ms, as the page reads it (machineLink.ts `retryAt`).
+            if let retryAt { object["retryAt"] = .number((retryAt.timeIntervalSince1970 * 1000).rounded()) }
+            return .object(object)
+        }
+
+        /// The app ended this link and connects it again only when asked (a click, a use, ``EndedLinkRetry``).
+        var ended: Bool { link == "offline" && status.map(EndedLinkRetry.endedStatuses.contains) == true }
     }
 
     /// What a chat that needs a machine finds its link doing.
@@ -48,8 +68,13 @@ public final class AgentPaneMachineLink {
     public var use: @MainActor @Sendable (String) -> Use = { _ in .stuck }
     /// Runs the machine header's own Reconnect on machine `id`.
     public var reconnect: @MainActor (String) -> Void = { _ in }
+    /// Connects machine `id`'s ended link again without waking a paused machine (a Cloud machine's
+    /// ``EndedLinkRetry``); the App wires it, and a machine it does not retry ignores it.
+    public var retryEnded: @MainActor (String) -> Void = { _ in }
     /// How long a chat waits for its machine to come back before its call fails as it did.
     public var budget: Duration = .seconds(45)
+    /// The ended links' retries (``EndedLinkRetry``): each one due, and how many ran since the link was last up.
+    private var retries = EndedLinkRetry.Schedule()
     /// Each remote chat's link states and live paints, as app events for `cmux events`.
     public let events = RemoteChatEvents()
 
@@ -91,7 +116,12 @@ public final class AgentPaneMachineLink {
     private func restart() {
         observation?.cancel()
         observation = nil
-        guard views.count > 0 else { return }
+        guard views.count > 0 else {
+            // No chat shows a machine any more: no ended link is retried for it.
+            for timer in retries.timers.values { timer.cancel() }
+            retries = EndedLinkRetry.Schedule(attempts: retries.attempts)
+            return
+        }
         // task-owner: the App's tab store (app lifetime); event-driven (Observation on the
         // machines' link state). Cancelled when it is restarted (a page joins or is forgotten,
         // `state` is set) and not restarted once no page is left (``forget(_:)``);
@@ -102,13 +132,38 @@ public final class AgentPaneMachineLink {
                 guard let self else { return [] }
                 return views.allObjects.map { ($0, state($0)) }
             }
-            for await pages in reads {
-                guard let self, !pages.isEmpty else { return }
+            for await read in reads {
+                guard let self, !read.isEmpty else { return }
+                // A shown chat's ended link connects again on its own, on a backoff (cmux#74023).
+                reconcileRetries(read.compactMap { $0.1 })
+                let schedule = retries
+                let pages = read.map { page in (page.0, page.1.map { schedule.stamped($0) }) }
                 for (view, state) in pages where last[ObjectIdentifier(view)] != .some(state) {
                     // Pushed again after a restart too: the value is the whole state, so a repeat changes nothing.
                     last[ObjectIdentifier(view)] = .some(state)
                     send(state, to: view)
                 }
+            }
+        }
+    }
+
+    // MARK: - Retry an ended link
+
+    /// Schedules a retry for each shown machine whose link ended, cancels the ones whose link is
+    /// back or no longer shown, and forgets the backoff of a link that came up.
+    private func reconcileRetries(_ states: [State]) {
+        let plan = retries.reconcile(states, now: Date())
+        for machine in plan.cancelled { retries.timers.removeValue(forKey: machine)?.cancel() }
+        for (machine, delay) in plan.scheduled {
+            // task-owner: one retry timer per ended machine link; cancelled when the link comes back,
+            // its last page goes or the observation restarts with another plan.
+            retries.timers[machine] = Task { [weak self] in
+                // wakeup-allow: a backoff timer for an ended link a shown chat needs (EndedLinkRetry)
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                retries.fired(machine)
+                retryEnded(machine)
+                restart() // pushes the state without its retry time
             }
         }
     }
@@ -183,6 +238,80 @@ public final class AgentPaneMachineLink {
             }
             defer { group.cancelAll() }
             return await group.next() ?? false
+        }
+    }
+}
+
+/// The backoff by which the app connects an ended machine link again while a chat shows it (cmux#74023:
+/// a Cloud chat said "Reconnecting to cloud-chats-11…" for hours while its link had ended and nothing
+/// redialed). A link the app ended (`failed`, `disconnected`) waits 5 s, then twice as long each time,
+/// at most a minute, with ±20 % jitter so chats on many machines do not dial at once. A link that
+/// comes up starts the backoff over. Nothing asks the person to retry (scripts/cmux-next/check-retry-prompts.py).
+public nonisolated enum EndedLinkRetry {
+    /// The statuses of a link the app ended and connects again only when asked.
+    public static let endedStatuses: Set<String> = ["failed", "disconnected"]
+    static let firstMs = 5_000
+    static let capMs = 60_000
+
+    /// The wait before retry number `attempt` (0 first), `jitter` in 0...1 spreading it ±20 %.
+    public static func delay(attempt: Int, jitter: Double) -> Duration {
+        .milliseconds(delayMs(attempt: attempt, jitter: jitter))
+    }
+
+    static func delayMs(attempt: Int, jitter: Double) -> Int {
+        let base = min(firstMs << min(max(attempt, 0), 10), capMs)
+        let permille = 800 + Int((400 * min(max(jitter, 0), 1)).rounded())
+        return base * permille / 1_000
+    }
+
+    /// What ``Schedule/reconcile(_:now:jitter:)`` changes: the timers to cancel and the waits to start.
+    struct Plan: Equatable {
+        var cancelled: [String] = []
+        var scheduled: [(String, Duration)] = []
+        static func == (a: Plan, b: Plan) -> Bool {
+            a.cancelled == b.cancelled && a.scheduled.map(\.0) == b.scheduled.map(\.0) && a.scheduled.map(\.1) == b.scheduled.map(\.1)
+        }
+    }
+
+    /// Each machine's next retry and its count since the link was last up (main actor only).
+    struct Schedule {
+        var due: [String: Date] = [:]
+        var attempts: [String: Int] = [:]
+        var timers: [String: Task<Void, Never>] = [:]
+
+        /// The retries the shown `states` call for at `now`: a new one for each ended link with none
+        /// due, none for a link back or gone; a link that is up forgets its count.
+        mutating func reconcile(_ states: [AgentPaneMachineLink.State], now: Date, jitter: () -> Double = { Double.random(in: 0...1) }) -> Plan {
+            var plan = Plan()
+            var ended = Set<String>()
+            for state in states {
+                if state.ended { ended.insert(state.machine) }
+                if state.status == "connected" { attempts[state.machine] = nil }
+            }
+            for machine in due.keys.sorted() where !ended.contains(machine) {
+                due[machine] = nil
+                plan.cancelled.append(machine)
+            }
+            for machine in ended.sorted() where due[machine] == nil {
+                let ms = EndedLinkRetry.delayMs(attempt: attempts[machine] ?? 0, jitter: jitter())
+                due[machine] = now.addingTimeInterval(TimeInterval(ms) / 1_000)
+                plan.scheduled.append((machine, .milliseconds(ms)))
+            }
+            return plan
+        }
+
+        /// Machine `machine`'s retry ran: the next one waits longer.
+        mutating func fired(_ machine: String) {
+            due[machine] = nil
+            timers[machine] = nil
+            attempts[machine, default: 0] += 1
+        }
+
+        /// `state` with its next retry's time, when one is due.
+        func stamped(_ state: AgentPaneMachineLink.State) -> AgentPaneMachineLink.State {
+            var state = state
+            if state.ended { state.retryAt = due[state.machine] }
+            return state
         }
     }
 }

@@ -27,10 +27,13 @@ extension SidebarBridge {
     }
 
     /// Machine `machineID`'s link for an agent pane's composer strip: the header's same word; a link on its way reads connected.
+    /// `status` is the header's own status and `detail` a Cloud machine's failure, so the chat's live line tells a link that
+    /// ended from one on its way and says why (cmux#74023).
     static func paneLink(_ machineID: String, in machines: MachineRegistry) -> AgentPaneMachineLink.State? {
         machineHeader(machineID, in: machines).map {
             let status: SidebarMachine.Status = SidebarPlaceholderGrace.isOnItsWay($0.status) ? .connected : $0.status
-            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words)
+            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words,
+                                              status: $0.status.rawValue, detail: machines.session(machineID)?.stage.failure)
         }
     }
 
