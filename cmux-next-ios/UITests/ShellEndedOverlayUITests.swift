@@ -52,6 +52,34 @@ final class ShellEndedOverlayUITests: XCTestCase {
         }
     }
 
+    /// The same line at the largest text size, and in landscape: "Process exited" and Restart
+    /// Shell Here stay on screen and Restart stays tappable (it wraps; it never runs off the
+    /// edge), still with no card.
+    @MainActor func testProcessExitedFitsAtTheLargestTextSizeAndInLandscape() {
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let app = launch("shell-ended", dark: dark,
+                             extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            XCTAssertTrue(app.buttons["terminal.key.control"].firstMatch.waitForExistence(timeout: 20), "the terminal page opened")
+            let restart = app.buttons["terminal.restartShell"].firstMatch
+            XCTAssertTrue(restart.waitForExistence(timeout: 15), "\(mode) AX5: Restart Shell Here by the composer")
+            for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                let shape = orientation == .portrait ? "portrait" : "landscape"
+                XCUIDevice.shared.orientation = orientation
+                Thread.sleep(forTimeInterval: 1)
+                let window = app.windows.firstMatch.frame
+                XCTAssertTrue(app.staticTexts["Process exited"].firstMatch.exists, "\(mode) AX5 \(shape): in the Mac's words")
+                XCTAssertTrue(window.contains(restart.frame), "\(mode) AX5 \(shape): Restart Shell Here is on screen "
+                              + "(\(restart.frame) in \(window))")
+                XCTAssertTrue(restart.isHittable, "\(mode) AX5 \(shape): Restart Shell Here can be tapped")
+                XCTAssertFalse(app.staticTexts["The shell ended."].firstMatch.exists, "\(mode) AX5 \(shape): no card")
+                attach(app, "ended-\(mode)-ax5-\(shape)")
+            }
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+    }
+
     /// Aziz (2026-12-03): "I never want to see it or anything that looks similar to it". An agent
     /// chat whose tab closes on the Mac goes back, as the Mac's tab goes: no "Tab closed" card in
     /// its place, in light and dark.
@@ -100,13 +128,13 @@ final class ShellEndedOverlayUITests: XCTestCase {
         return Double(lumas.filter { abs($0 - median) > 60 }.count) / Double(lumas.count)
     }
 
-    @MainActor private func launch(_ demo: String, dark: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(_ demo: String, dark: Bool = false, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
-                                "-cmux-mobile-demo", demo]
+                                "-cmux-mobile-demo", demo] + extra
         app.launch()
         return app
     }
