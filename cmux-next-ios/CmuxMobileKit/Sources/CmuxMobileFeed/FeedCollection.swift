@@ -431,6 +431,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     fold.apply(layout)
                     return fold
                 }
+                FeedListController.probeCount("cell")
                 let row = (tableView.dequeueReusableCell(withIdentifier: FeedRowCell.reuseID) as? FeedRowCell)
                     ?? self?.takeSpare(for: id, at: indexPath) ?? self?.newRowCell() ?? FeedRowCell(style: .default, reuseIdentifier: FeedRowCell.reuseID)
                 guard let self, let layout = self.layout(for: id) else { return row }
@@ -812,6 +813,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         lastCommitAt = CACurrentMediaTime()
         #endif
         let probing = insertingHead
+        if probing { Self.probeCounts = [:]; Self.probeCounting = true }
+        defer { if probing { Self.probeCounting = false } }
         var probeT = CACurrentMediaTime()
         func probeMark(_ what: String) {
             guard probing else { return }
@@ -933,12 +936,20 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 if ahead != 0 { moveAhead(ahead) }
                 moveForChangesAbove(shift)
                 keptAnchor = anchor
+                if probing {
+                    // The diff alone, on copies (no table): what the data source spends before UIKit's update.
+                    let t = CACurrentMediaTime()
+                    let was = dataSource.snapshot()
+                    let diff = snapshot.itemIdentifiers.difference(from: was.itemIdentifiers)
+                    trace(String(format: "PROBE commit diff-only %.0f ms changes=%ld", (CACurrentMediaTime() - t) * 1000, diff.count))
+                    probeT = CACurrentMediaTime()
+                }
                 if reloads {
                     dataSource.applySnapshotUsingReloadData(snapshot)
                 } else {
                     dataSource.apply(snapshot, animatingDifferences: false)
                 }
-                probeMark("dataSource.apply \(reloads ? "reload" : "update")")
+                probeMark("dataSource.apply \(reloads ? "reload" : "update") " + Self.probeCounts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
                 // A shown row has a new height: the table reads the heights again.
                 if heightChanged { collectionView.performBatchUpdates(nil) { [weak self] _ in self?.restoreAfterUpdate() } }
                 probeMark("heights batch \(heightChanged)")
@@ -1529,6 +1540,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// (rows arriving there show there). After the list placed its rows itself (an apply's restore, a
     /// resize, a jump), the pass keeps them where the list put them.
     func keepReader(during layout: () -> Void) {
+        Self.probeCount("layoutPass")
         let interval = Self.signposter.beginInterval("FeedLayout")
         defer { Self.signposter.endInterval("FeedLayout", interval) }
         #if DEBUG
@@ -2131,7 +2143,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     // MARK: Cells
 
     /// Exact heights: the header's measured height, each row's from its layout.
+    static var probeCounts: [String: Int] = [:]
+    static var probeCounting = false
+    static func probeCount(_ what: String) { if probeCounting { probeCounts[what, default: 0] += 1 } }
+
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        Self.probeCount("height")
         guard indexPath.section != 0 else { return headerHeight + topSpacer }
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return 1 }
         return shownHeights[id] ?? 1
@@ -2143,6 +2160,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// measured now, off screen, by the renderer's one measurer, so a row comes in at its own height and its
     /// web view's paint does not move it (or the rows after it).
     func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+        Self.probeCount("prefetch")
         guard let dataSource else { return }
         let ids = indexPaths.filter { $0.section != 0 }.compactMap { dataSource.itemIdentifier(for: $0) }
         measureAhead(ids.compactMap { id in shownKeys[id].flatMap { layouts.cached($0) } })
@@ -2234,6 +2252,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        Self.probeCount("didEnd")
         shownCells[ObjectIdentifier(cell)] = nil
         // Off screen now: its web view goes back at once, not when the table next reuses the cell. The whole Feed
         // leaving its window is not a row leaving the screen: its rows keep theirs (`syncWebBodies`). A row animating
@@ -2363,6 +2382,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     #endif
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        Self.probeCount("willDisplay")
         // Only a row on or near the screen: an accessibility walk (XCTest's snapshot, VoiceOver) is handed a
         // prepared cell for every row, off screen too, announced here and never ended (didEndDisplaying), and the
         // record kept them all (#72334: a 5,000-row snapshot timed out). The row's rect is geometry and ends nothing.
@@ -2552,6 +2572,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     // MARK: Scrolling
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        Self.probeCount("didScroll")
         #if DEBUG
         FeedShiftProbe.shared.scrolled(scrollView)
         #endif
