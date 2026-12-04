@@ -1,7 +1,3 @@
-#if canImport(CoreGraphics)
-import CoreGraphics
-#endif
-
 /// When a banner shows what the agent said (its last message), named like macOS's own Show
 /// Previews: `notifications.showPreviews` in cmux.json. Shared by the settings that store it, the
 /// daemon notification that carries the message and the app that posts the banner.
@@ -13,11 +9,11 @@ public enum NotificationPreviews: String, Hashable, Sendable, CaseIterable, Coda
     /// Never: the banner says where and what state, not what was said.
     case never
 
-    #if canImport(CoreGraphics)
-    /// Whether the login session's screen is locked now, as the window server reports it.
+    #if os(macOS)
+    /// Whether the login session's screen is locked now: ``ScreenLockWatch``'s kept value, read from the window
+    /// server only until the watch's first read lands (a banner must not show a preview on a locked screen).
     public static var screenIsLocked: Bool {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        ScreenLockWatch.shared.locked ?? ScreenLockWatch.readSession() ?? false
     }
     #endif
 }

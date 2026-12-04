@@ -1,7 +1,7 @@
 import CmuxNextAgentPane
+import CmuxNextCompat
 public import CmuxNextWindowRules
 import CmuxUpdater
-import CoreGraphics
 public import Foundation
 
 /// Update When Idle (`updates.installWhenIdle`, on by default in NIGHTLY, off in release; Leo, 2026-11-19: "when
@@ -72,12 +72,12 @@ public final class UpdateIdleGate {
         return rules.updateIdleDecision(facts)
     }
 
-    /// Whether this login session's screen is locked (`CGSSessionScreenIsLocked` in the current session's
-    /// dictionary, what host_presence.py reads through `ioreg`); nil when the session cannot be read, which is
-    /// never evidence of away. An unlocked session omits the key: false.
-    nonisolated static func screenLocked() -> Bool? {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return nil }
-        return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    /// Whether this login session's screen is locked (`CGSSessionScreenIsLocked`, what host_presence.py reads
+    /// through `ioreg`), as ``ScreenLockWatch`` keeps it from the system's lock announcements; nil until its first
+    /// read lands, which is never evidence of away. Asked once a second while an update waits, so it never asks
+    /// the window server here: that round trip stalled the main thread 340-670 ms (Sentry, 2026-12-03).
+    nonisolated static func screenLocked(_ watch: ScreenLockWatch = .shared) -> Bool? {
+        watch.locked
     }
 
     /// This Mac's unsent drafts (acpmux's composers and the New Chat page's), nil when unknown (the rule then
