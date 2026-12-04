@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""Real Shift-drags of links out of a cmux browser page (Lawrence 2026-12-03: "if i drag a chrome link, i want to
+be able to hold shift to then open it as a split. and show a liquid glass toast ... idk if this will interfere with
+any websites tho?").
+
+  nx-remote --needs input --input-reason "real CGEvent link drags with Shift out of a cmux browser page" \
+    --input-minutes 20 --app-from-fleet cmux --tag T --ref SHA -- \
+    python3 scripts/cmux-next/link-shift-drag-live.py --app "$NX_APP" --out "$NX_ARTIFACTS/drag"
+
+Launches the tagged app (automation socket, no activation), and per case makes a fresh workspace with a browser pane
+that shows a local test page and a terminal pane beside it, then drags with real CGEvents at the HID tap (the page
+starts a native drag session from its own link, as a person's drag does). The test page logs every drag event it sees
+(dragstart, drag, dragenter, dragover, dragleave, drop, dragend, with shiftKey and the target id) into the DOM, read
+back with `browser.page.eval`. Per case it records: the page's event log, the layout's drop highlight and the drag
+hint (`debug.link_drag`, new builds) while the pointer holds, a window snapshot then, and the panes and browser tabs
+after the drop. Writes OUT/result.json, OUT/<case>-hold.png. `--clip` records the screen (screencapture -v) of the
+cases named in `--clip-cases`.
+
+Exit 0 when every case's expectation holds (`--expect after`), or always 0 with `--expect none` (a before run that
+only records what today's build does).
+"""
+import argparse, ctypes, ctypes.util, http.server, json, os, socket, subprocess, sys, threading, time, uuid
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--app", required=True)
+parser.add_argument("--out", required=True)
+parser.add_argument("--only", default="", help="comma-separated case names (default: all)")
+parser.add_argument("--expect", default="after", choices=["after", "none"])
+parser.add_argument("--clip", action="store_true")
+parser.add_argument("--clip-cases", default="shift-terminal-right-edge,shift-window-right-edge")
+opts = parser.parse_args()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_launch import require_no_person_mac  # noqa: E402
+require_no_person_mac("link-shift-drag-live")  # it posts real input (CGEventPost): never on a person's Mac
+from tag_teardown import TagTeardown  # noqa: E402
+os.makedirs(opts.out, exist_ok=True)
+
+APP = opts.app
+TAG = os.environ.get("NX_APP_TAG") or os.path.basename(APP).removesuffix(".app").split(" ")[-1]
+SOCK = f"/tmp/cmux-debug-{TAG}.sock"
+HOME = os.environ["HOME"]
+CUA = os.path.expanduser("~/.local/bin/cua-driver")
+APP_FRAME = (40, 40, 1300, 820)
+R = {"tag": TAG, "cases": {}, "setup": {}, "failures": []}
+
+
+def say(*parts):
+    print(*parts, flush=True)
+
+
+def save():
+    with open(os.path.join(opts.out, "result.json"), "w") as f:
+        json.dump(R, f, indent=1, default=str)
+
+
+def rpc(method, params=None, timeout=30):
+    try:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(timeout); c.connect(SOCK)
+        c.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            ch = c.recv(1 << 22)
+            if not ch:
+                break
+            buf += ch
+        c.close()
+        reply = json.loads(buf)
+        return reply.get("result") if reply.get("ok", True) and "result" in reply else reply
+    except (OSError, ValueError) as error:
+        return {"error": str(error)}
+
+
+def until(fn, seconds, step=0.2):
+    end = time.time() + seconds
+    value = fn()
+    while not value and time.time() < end:
+        time.sleep(step)  # harness wait for another process, not app code
+        value = fn()
+    return value
+
+
+def cua(tool, args, timeout=60):
+    try:
+        p = subprocess.run([CUA, "call", tool, json.dumps(args)], capture_output=True, text=True, timeout=timeout)
+        return json.loads(p.stdout)
+    except (subprocess.TimeoutExpired, ValueError) as error:
+        return {"error": str(error)}
+
+
+# --- the test page ---
+PAGE = """<!doctype html><html><head><title>drag probe</title><style>
+body{font:15px -apple-system;margin:0;padding:24px;background:#fff;color:#111}
+a,div,img,span{display:block;margin:14px 0}
+#zone{height:110px;border:2px dashed #888;display:flex;align-items:center;justify-content:center}
+#custom,#lib{width:220px;padding:10px;background:#ddeeff}
+pre#log{display:none}
+</style></head><body>
+<a id="link" href="/target?case=link">Plain link: drag me</a>
+<a id="blocked" href="/target?case=blocked">Link whose dragstart is cancelled</a>
+<div id="custom" draggable="true">Draggable div with custom data</div>
+<div id="lib">Pointer-events drag library card</div>
+<img id="pic" width="120" height="60" alt="pic" draggable="true" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect width='120' height='60' fill='%23c33'/></svg>">
+<span id="text">some plain words to select</span>
+<span id="urltext">https://example.com/selected-url</span>
+<div id="zone">page drop zone (handles drops)</div>
+<pre id="log"></pre>
+<script>
+const log = document.getElementById('log');
+const rec = (e) => {
+  const t = e.target && e.target.id ? e.target.id : (e.target && e.target.nodeName) || '';
+  const types = e.dataTransfer ? Array.from(e.dataTransfer.types || []).join('|') : '';
+  log.textContent += JSON.stringify({t: e.type, s: e.shiftKey, id: t, ty: types, x: e.clientX, y: e.clientY}) + '\\n';
+};
+for (const name of ['dragstart','dragend','dragenter','dragleave','drop','drag','dragover']) window.addEventListener(name, rec, true);
+window.addEventListener('mousemove', (e) => { document.body.dataset.mx = e.clientX; document.body.dataset.my = e.clientY; document.body.dataset.sx = e.screenX; document.body.dataset.sy = e.screenY; }, true);
+document.getElementById('blocked').addEventListener('dragstart', (e) => e.preventDefault());
+document.getElementById('custom').addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-probe', 'card-7'); e.dataTransfer.setData('text/plain', 'card-7'); });
+const zone = document.getElementById('zone');
+zone.addEventListener('dragover', (e) => e.preventDefault());
+zone.addEventListener('drop', (e) => { e.preventDefault(); zone.dataset.dropped = (zone.dataset.dropped || '') + e.dataTransfer.getData('text/uri-list') + ';'; });
+const lib = document.getElementById('lib'); let held = null;
+lib.addEventListener('pointerdown', (e) => { held = [e.clientX, e.clientY]; lib.setPointerCapture(e.pointerId); e.preventDefault(); });
+lib.addEventListener('pointermove', (e) => { if (held) lib.style.transform = `translate(${e.clientX - held[0]}px, ${e.clientY - held[1]}px)`; });
+lib.addEventListener('pointerup', () => { held = null; lib.dataset.moved = lib.style.transform; lib.style.transform = ''; });
+</script></body></html>"""
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = (PAGE if self.path.startswith("/page") else f"<!doctype html><title>target {self.path}</title><p>{self.path}</p>").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.HTTPServer.server_bind = lambda s: (http.server.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", "127.0.0.1"), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{server.server_address[1]}"
+
+# --- CoreGraphics input (the SSH session has the Accessibility grant) ---
+cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+
+
+class P(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, P, ctypes.c_uint32]
+cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+cg.CFRelease.argtypes = [ctypes.c_void_p]
+cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
+SHIFT_FLAG, SHIFT_KEY, ESC_KEY = 0x20000, 56, 53
+FLAGS = [0]
+
+
+def mouse(kind, x, y):
+    e = cg.CGEventCreateMouseEvent(None, kind, P(x, y), 0)
+    if kind in (1, 2, 6):
+        cg.CGEventSetIntegerValueField(e, 1, 1)  # kCGMouseEventClickState: a single press
+    if FLAGS[0]:
+        cg.CGEventSetFlags(e, FLAGS[0])
+    cg.CGEventPost(0, e)
+    cg.CFRelease(e)
+
+
+def key_event(code, down, flags):
+    e = cg.CGEventCreateKeyboardEvent(None, code, down)
+    cg.CGEventSetFlags(e, flags)
+    cg.CGEventPost(0, e)
+    cg.CFRelease(e)
+
+
+def shift(down):
+    FLAGS[0] = SHIFT_FLAG if down else 0
+    key_event(SHIFT_KEY, down, FLAGS[0])
+    time.sleep(0.06)  # sleep-ok: a person's key press is an event stream with this interval
+
+
+def escape():
+    key_event(ESC_KEY, True, FLAGS[0]); time.sleep(0.04)  # sleep-ok: real key press duration
+    key_event(ESC_KEY, False, FLAGS[0]); time.sleep(0.1)  # sleep-ok: gap after the key
+
+
+def glide(a, b, steps, dt=0.02):
+    for i in range(1, steps + 1):
+        t = i / steps
+        mouse(6, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); time.sleep(dt)  # sleep-ok: real drag cadence
+
+
+def jiggle(p, n=6):
+    for i in range(n):
+        mouse(6, p[0] + (i % 2), p[1]); time.sleep(0.06)  # sleep-ok: small moves while held: draggingUpdated
+
+
+def press_drag(src, waypoints, during=None, release=True):
+    """Real drag: rest, press and hold on `src`, a few small moves (the page starts its drag session), then each
+    waypoint (point, action) in turn; `during` runs at the last waypoint (the hold snapshot), then the release."""
+    mouse(5, *src); time.sleep(0.15)  # sleep-ok: pointer rests on the source before the press
+    mouse(1, *src); time.sleep(0.25)  # sleep-ok: press and hold: the gesture itself
+    for i in range(1, 6):
+        mouse(6, src[0] + i * 2, src[1] + i); time.sleep(0.03)  # sleep-ok: past the drag slop, real cadence
+    at = (src[0] + 10, src[1] + 5)
+    for point, action in waypoints:
+        glide(at, point, 24)
+        at = point
+        if action:
+            action()
+        jiggle(at)
+    held = during() if during else None
+    jiggle(at, 3)
+    if release:
+        mouse(2, *at)
+    time.sleep(0.4)  # sleep-ok: the drop's work lands before the next read (read below with until())
+    if FLAGS[0]:
+        shift(False)
+    mouse(5, at[0] + 3, at[1] + 3)  # a move after the drop, as a person's hand does
+    return held
+
+
+# --- app state ---
+def window_bounds():
+    found = cua("list_windows", {})
+    rows = found.get("windows") or (found.get("structuredContent") or {}).get("windows") or []
+    mine = [w for w in rows if (w.get("app_name") or "").endswith(TAG) and w.get("is_on_screen") and (w.get("bounds") or {}).get("width", 0) > 400]
+    return mine[0]["bounds"] if mine else None
+
+
+def panes():
+    reply = rpc("debug.pane_chrome") or {}
+    windows = reply.get("windows") or []
+    return windows[0].get("panes") or [] if windows else []
+
+
+def tabs():
+    return rpc("browser.page.tabs", {"all": True}).get("tabs") or []
+
+
+def page_eval(tab, script):
+    return (rpc("browser.page.eval", {"tab": tab, "script": script}, timeout=20) or {}).get("value")
+
+
+def shot(name):
+    return rpc("debug.window_snapshot", {"kind": "main", "path": os.path.join(opts.out, f"{name}.png")}, timeout=20)
+
+
+def hold_state():
+    return {"highlight": rpc("debug.drop_highlight", {"report": True}), "hint": rpc("debug.link_drag")}
+
+
+def setup_case():
+    """A fresh workspace: the test page in a browser pane and a terminal pane to its right."""
+    made = rpc("action.run", {"action": "newWorkspace", "wait": True, "focus": True, "origin": "script",
+                              "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
+    opened = rpc("browser.open_split", {"url": BASE + "/page", "focus": True, "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 40)
+    tab = opened.get("tab_id") if isinstance(opened, dict) else None
+    until(lambda: page_eval(tab, "document.readyState") == "complete" and page_eval(tab, "!!document.getElementById('link')"), 30)
+    split = rpc("action.run", {"action": "splitRight", "wait": True, "focus": False, "origin": "script",
+                               "idempotency_key": f"mutation_{uuid.uuid4().hex}"}, 60)
+    until(lambda: len(panes()) >= 2, 15)
+    time.sleep(0.6)  # sleep-ok: the split's spring lands (pane frames read next)
+    return {"workspace": made, "opened": opened, "split": split, "tab": tab}
+
+
+def geometry(tab):
+    """Screen points (top-left origin) of the page's elements and of the panes, by calibration: the real pointer
+    moves over the page and the page reports clientX/Y there."""
+    b = window_bounds()
+    ps = panes()
+    if not b or not ps:
+        return None
+    to_screen = lambda r: {"x": b["x"] + r["x"], "y": b["y"] + r["y"], "w": r["width"], "h": r["height"]}
+    cells = [dict(p, cellS=to_screen(p["cell"]), borderS=to_screen(p["border"]), stripS=to_screen(p["strip"])) for p in ps]
+    cells.sort(key=lambda p: p["cellS"]["x"])
+    # Calibrate: move over the left pane's border middle and read clientX/Y.
+    left = cells[0]["borderS"]
+    probe = (left["x"] + left["w"] * 0.5, left["y"] + left["h"] * 0.6)
+    mouse(5, *probe); time.sleep(0.15); mouse(5, probe[0] + 1, probe[1]); time.sleep(0.2)  # sleep-ok: real moves
+    mx = page_eval(tab, "[+document.body.dataset.mx, +document.body.dataset.my]")
+    if not mx or mx[0] is None:
+        return None
+    off = (probe[0] + 1 - mx[0], probe[1] - mx[1])
+    rects = page_eval(tab, "Object.fromEntries(['link','blocked','custom','lib','pic','text','urltext','zone'].map(i => {"
+                           "const r = document.getElementById(i).getBoundingClientRect(); return [i, [r.left + 8, r.top + r.height / 2, r.width]]; }))") or {}
+    el = {k: (v[0] + off[0], v[1] + off[1]) for k, v in rects.items()}
+    return {"bounds": b, "panes": cells, "off": off, "el": el}
+
+
+def reset_log(tab):
+    page_eval(tab, "document.getElementById('log').textContent = ''; document.getElementById('zone').dataset.dropped = ''; 1")
+
+
+def page_log(tab):
+    text = page_eval(tab, "document.getElementById('log').textContent") or ""
+    rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    # One row per change of (event, shift, target): the drag and dragover repeats vary with timing only.
+    sig = []
+    for r in rows:
+        key = (r["t"], r["s"], r["id"])
+        if not sig or sig[-1] != key:
+            sig.append(key)
+    return {"count": len(rows), "signature": [list(k) for k in sig],
+            "zone_dropped": page_eval(tab, "document.getElementById('zone').dataset.dropped || ''"),
+            "lib_moved": page_eval(tab, "document.getElementById('lib').dataset.moved || ''")}
+
+
+def select(tab, element):
+    page_eval(tab, f"(() => {{ const r = document.createRange(); r.selectNodeContents(document.getElementById('{element}'));"
+                   " const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); }})()")
+
+
+# --- cases ---
+def edge(pane, side, inset=6):
+    c = pane["borderS"]
+    mid_y = c["y"] + c["h"] * 0.55
+    return {"left": (c["x"] + inset, mid_y), "right": (c["x"] + c["w"] - inset, mid_y),
+            "top": (c["x"] + c["w"] / 2, c["y"] + inset + 40), "bottom": (c["x"] + c["w"] / 2, c["y"] + c["h"] - inset),
+            "center": (c["x"] + c["w"] / 2, mid_y)}[side]
+
+
+def run_case(name, plan, expect):
+    say("case", name)
+    case = {"plan": plan, "expect": expect}
+    R["cases"][name] = case
+    try:
+        s = setup_case()
+        tab = s["tab"]
+        case["setup"] = {k: s[k] for k in ("tab",)}
+        g = until(lambda: geometry(tab), 20, 0.5)
+        if not g:
+            case["error"] = "no geometry"
+            return
+        case["panes_before"] = len(g["panes"])
+        tabs_before = {t.get("id") for t in tabs()}
+        page_pane, term_pane = g["panes"][0], g["panes"][-1]
+        src = g["el"][plan.get("source", "link")]
+        if plan.get("select"):
+            select(tab, plan["select"])
+        reset_log(tab)
+        if plan.get("select"):
+            select(tab, plan["select"])
+        to = {"terminal": term_pane, "page": page_pane}[plan.get("pane", "terminal")]
+        dest = plan.get("point") and plan["point"](g) or (edge(to, plan.get("side", "right")) if plan.get("side") != "zone" else g["el"]["zone"])
+        mid = (src[0] + 60, src[1] + 40)
+        waypoints = [(mid, None)]
+        if plan.get("shift") == "before-dest":
+            waypoints.append((dest, lambda: shift(True)))
+        elif plan.get("shift") == "press-release":
+            waypoints += [(dest, lambda: shift(True)), (dest, lambda: case.setdefault("mid", hold_state()) and shift(False))]
+        else:
+            waypoints.append((dest, None))
+        if plan.get("shift") == "from-start":
+            shift(True)
+        clip = None
+        if opts.clip and name in opts.clip_cases.split(","):
+            clip = subprocess.Popen(["screencapture", "-x", "-v", "-V", "6", os.path.join(opts.out, f"{name}.mov")],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.8)  # sleep-ok: the recorder's first frame lands before the gesture
+
+        def during():
+            state = hold_state()
+            state["shot"] = shot(f"{name}-hold")
+            if plan.get("escape"):
+                escape()
+            return state
+
+        case["hold"] = press_drag(src, waypoints, during=during)
+        if clip:
+            clip.wait(20)
+        until(lambda: len(panes()) != case["panes_before"] or None, 3)
+        case["panes_after"] = len(panes())
+        case["new_tabs"] = [{"id": t.get("id"), "url": t.get("url")} for t in tabs() if t.get("id") not in tabs_before]
+        case["page"] = page_log(tab)
+        case["after_hint"] = rpc("debug.link_drag")
+        shot(f"{name}-after")
+        if FLAGS[0]:
+            shift(False)
+        ok, why = expect(case)
+        case["ok"], case["why"] = ok, why
+        if not ok and opts.expect == "after":
+            R["failures"].append(name)
+        say(("PASS " if ok else "FAIL ") + name, why, json.dumps({k: case.get(k) for k in ("panes_before", "panes_after", "new_tabs")})[:400])
+    except Exception as error:  # noqa: BLE001 (one case's failure must not stop the others)
+        case["error"] = repr(error)
+        R["failures"].append(name)
+    finally:
+        if FLAGS[0]:
+            shift(False)
+        save()
+
+
+opened_link = lambda c: any("/target?case=link" in (t.get("url") or "") for t in c.get("new_tabs") or [])
+opened_url = lambda part: (lambda c: any(part in (t.get("url") or "") for t in c.get("new_tabs") or []))
+nothing_opened = lambda c: not c.get("new_tabs") and c.get("panes_after") == c.get("panes_before")
+hint_said = lambda c: "Shift" in json.dumps(((c.get("hold") or {}).get("hint") or {}))
+
+
+def page_saw_shift_drop(c):
+    return any(k[0] == "drop" for k in (c.get("page") or {}).get("signature", [])) and "link" in (c.get("page") or {}).get("zone_dropped", "")
+
+
+CASES = {
+    # Without Shift: as today. The hint shows (a link drag), nothing new opens over the terminal's edge.
+    "noshift-terminal-right-edge": ({"side": "right"}, lambda c: (hint_said(c) and (c["panes_after"] == c["panes_before"]), "hint shown, no split without Shift")),
+    "noshift-page-zone": ({"pane": "page", "side": "zone"}, lambda c: (page_saw_shift_drop(c) and nothing_opened(c), "the page's own drop zone takes the drop")),
+    # With Shift: the layout's targets.
+    "shift-terminal-right-edge": ({"side": "right", "shift": "before-dest"}, lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "split right of the terminal with the link")),
+    "shift-page-left-edge": ({"pane": "page", "side": "left", "shift": "before-dest"}, lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "split left of the page with the link")),
+    "shift-window-right-edge": ({"point": lambda g: (g["panes"][-1]["cellS"]["x"] + g["panes"][-1]["cellS"]["w"] + 3, g["panes"][-1]["cellS"]["y"] + g["panes"][-1]["cellS"]["h"] * 0.5), "shift": "before-dest"},
+                                lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"] + 1, "new column at the window's right edge")),
+    "shift-terminal-tab-bar": ({"point": lambda g: (g["panes"][-1]["stripS"]["x"] + g["panes"][-1]["stripS"]["w"] * 0.6, g["panes"][-1]["stripS"]["y"] + g["panes"][-1]["stripS"]["h"] / 2), "shift": "before-dest"},
+                               lambda c: (opened_link(c) and c["panes_after"] == c["panes_before"], "new tab in the terminal's pane")),
+    "shift-page-zone": ({"pane": "page", "side": "zone", "shift": "before-dest"}, lambda c: (page_saw_shift_drop(c) and nothing_opened(c), "the page keeps its own drop zone with Shift")),
+    "shift-press-release": ({"side": "right", "shift": "press-release"}, lambda c: (nothing_opened(c), "Shift released before the drop: nothing opens")),
+    "shift-escape": ({"side": "right", "shift": "before-dest", "escape": True}, lambda c: (nothing_opened(c), "Escape cancels")),
+    # The page's own drags never get our targets.
+    "shift-custom-data": ({"source": "custom", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "custom page data: no hint, no target")),
+    "shift-dragstart-cancelled": ({"source": "blocked", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "a cancelled dragstart starts no drag")),
+    "shift-pointer-library": ({"source": "lib", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "a pointer-events card: no native drag")),
+    "shift-image": ({"source": "pic", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "an image is not a link")),
+    "shift-text-selection": ({"source": "text", "select": "text", "side": "right", "shift": "before-dest"}, lambda c: (nothing_opened(c) and not hint_said(c), "plain text is not a link")),
+    "shift-url-selection": ({"source": "urltext", "select": "urltext", "side": "right", "shift": "before-dest"}, lambda c: (opened_url("example.com/selected-url")(c), "a selection that is exactly one URL opens")),
+}
+
+cases = [c for c in opts.only.split(",") if c] or list(CASES)
+if os.path.exists(SOCK):
+    os.unlink(SOCK)
+config = os.path.join(opts.out, "cmux.json")
+with open(config, "w") as f:
+    f.write("{}\n")
+env = {"HOME": HOME, "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "SHELL": "/bin/zsh",
+       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
+       "CMUX_NEXT_TEST_WINDOW_SCREEN": "0", "CMUX_NEXT_TEST_WINDOW_FRAME": ",".join(map(str, APP_FRAME)),
+       "CMUX_NEXT_CONFIG_FILE": config, "CMUX_DEV_BACKEND_MODE": "local", "ACPMUX_AGENT_LAUNCH": "deny", "NX_REMOTE": "1"}
+teardown = TagTeardown(APP)
+teardown.install()
+proc = subprocess.Popen([os.path.join(APP, "Contents/MacOS/cmux DEV")], env=env, cwd=opts.out, stdin=subprocess.DEVNULL,
+                        stdout=open(os.path.join(opts.out, "app.log"), "a"), stderr=subprocess.STDOUT, start_new_session=True)
+code = 1
+try:
+    R["setup"]["up"] = bool(until(lambda: os.path.exists(SOCK) and "error" not in (rpc("debug.focus") or {"error": 1}), 180, 0.5))
+    rpc("debug.appearance", {"mode": "light"})
+    R["setup"]["base"] = BASE
+    for name in cases:
+        plan, expect = CASES[name]
+        run_case(name, plan, expect)
+    code = 1 if (R["failures"] and opts.expect == "after") else 0
+finally:
+    save()
+    try:
+        rpc("action.run", {"id": "quitEndSessions"})
+        proc.wait(30)
+    except Exception:  # noqa: BLE001
+        pass
+    teardown.end()
+    server.shutdown()
+    say(json.dumps({"failures": R["failures"], "cases": {k: {"ok": v.get("ok"), "why": v.get("why"), "error": v.get("error")} for k, v in R["cases"].items()}}))
+sys.exit(code)
