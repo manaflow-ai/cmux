@@ -1,0 +1,168 @@
+import XCTest
+
+/// Capture vehicle (never merge): the lists that moved to PagedList and back, captured the same way
+/// on every ref (pre-PagedList, PagedList, native again), light and dark, for the look comparison.
+/// Attachments are `uistate~~lists-native~~<id>~~<look>`; a scene a ref can't reach is a `uimiss`.
+final class NativeListsCaptureUITests: UIStateCaptureCase {
+    typealias C = UIStateCaptureCase
+    private static let g = "lists-native"
+    private static let workspaces = ["-cmux-mobile-tab", "workspaces"]
+
+    // MARK: Agent Chats (Search Agent Chats over the mock workspace; CaptureMockAgentChats.swift)
+
+    @MainActor
+    private static func openPageMenuItem(_ app: XCUIApplication, _ title: String) -> String? {
+        C.steps([
+            { C.tap(app.buttons["workspace.row.ws-cmux"].firstMatch, "workspace row ws-cmux") },
+            { pause(2); return nil },
+            { C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") },
+            { menuItem(app, title) },
+        ])
+    }
+
+    /// Taps a menu row by its title's start, scrolling the open menu up to reach it.
+    @MainActor
+    private static func menuItem(_ app: XCUIApplication, _ title: String) -> String? {
+        let item = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        guard item.waitForExistence(timeout: 6) else { return "no menu item \(title)" }
+        for _ in 0..<6 where !item.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+            pause(0.5)
+        }
+        guard item.isHittable else { return "menu item \(title) is not hittable" }
+        item.tap()
+        return nil
+    }
+
+    @MainActor
+    private static func agentChatsShown(_ app: XCUIApplication) -> String? {
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'agentChats.row.'")).firstMatch
+        return row.waitForExistence(timeout: 15) ? nil : "no Agent Chats rows"
+    }
+
+    @MainActor
+    func testAgentChats() {
+        capture([
+            Scene(group: Self.g, id: "agentchats-top", args: Self.workspaces) { app in
+                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) }, { pause(1.5); return nil }])
+            },
+            Scene(group: Self.g, id: "agentchats-bottom", args: Self.workspaces) { app in
+                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") }, { Self.agentChatsShown(app) },
+                         { C.scrollDown(app, times: 6) }, { pause(2); return nil }])
+            },
+            Scene(group: Self.g, id: "agentchats-empty", args: Self.workspaces, env: ["CMUX_CAPTURE_AGENT_CHATS": "0"]) { app in
+                C.steps([{ Self.openPageMenuItem(app, "Search Agent Chats") },
+                         { C.wait(C.label(app, contains: "No Agent Chats"), "empty state") }])
+            },
+        ])
+    }
+
+    // MARK: Subagents (the list rig)
+
+    private static func rig(_ count: Int) -> [String: String] {
+        ["CMUX_MOBILE_LIST_SCREEN": "subagents", "CMUX_MOBILE_LIST_COUNT": "\(count)",
+         "CMUX_MOBILE_LIST_PASSES": "0", "CMUX_MOBILE_LIST_SETTLE": "0"]
+    }
+
+    @MainActor
+    func testSubagents() {
+        let opened: @MainActor (XCUIApplication) -> String? = { app in
+            app.navigationBars["Subagents"].waitForExistence(timeout: 40) ? nil : "the Subagents list did not open"
+        }
+        capture([
+            Scene(group: Self.g, id: "subagents-list", args: ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"],
+                  env: Self.rig(30), settle: 4) { app in C.steps([{ opened(app) }, { pause(1); return nil }]) },
+            Scene(group: Self.g, id: "subagents-scrolled", args: ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"],
+                  env: Self.rig(30), settle: 4) { app in C.steps([{ opened(app) }, { C.scrollDown(app, times: 2) }, { pause(1.5); return nil }]) },
+            Scene(group: Self.g, id: "subagents-empty", args: ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"],
+                  env: Self.rig(0), settle: 4) { app in
+                app.staticTexts["No subagents"].waitForExistence(timeout: 40) ? nil : "no empty state"
+            },
+        ])
+    }
+
+    // MARK: New Task's Drafts
+
+    @MainActor
+    private static func openDrafts(_ app: XCUIApplication) -> String? {
+        C.steps([
+            { C.tap(C.any(app, "workspaces.newTask"), "New Task button") },
+            { C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
+            {
+                let next = app.buttons["Continue"].firstMatch
+                if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
+                return nil
+            },
+            { C.tap(C.any(app, "taskComposer.drafts"), "Drafts") },
+            { pause(1.5); return nil },
+        ])
+    }
+
+    @MainActor
+    func testDrafts() {
+        let list = Self.workspaces + ["-cmux-mobile-fresh-task-setup"]
+        capture([
+            Scene(group: Self.g, id: "drafts-list", args: list, env: ["CMUX_MOBILE_TASK_DRAFTS": "4"]) { app in
+                C.steps([{ Self.openDrafts(app) },
+                         { app.buttons.matching(identifier: "taskComposer.draftRow").firstMatch.waitForExistence(timeout: 8) ? nil : "no drafts listed" }])
+            },
+            Scene(group: Self.g, id: "drafts-empty", args: list) { app in
+                C.steps([{ Self.openDrafts(app) }, { C.wait(C.any(app, "taskComposer.drafts.empty"), "empty Drafts", timeout: 8) }])
+            },
+        ])
+    }
+
+    // MARK: Move Tab to Workspace…
+
+    @MainActor
+    func testMoveTab() {
+        capture([
+            Scene(group: Self.g, id: "movetab-sheet", args: Self.workspaces) { app in
+                C.steps([
+                    { Self.openPageMenuItem(app, "Move Tab to Workspace") },
+                    {
+                        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'move-to.'")).firstMatch
+                        return row.waitForExistence(timeout: 10) ? nil : "no Move Tab rows"
+                    },
+                    { pause(1); return nil },
+                ])
+            },
+        ])
+    }
+
+    // MARK: Galleries (PagedList-era refs and later; a pre-PagedList ref misses them)
+
+    @MainActor
+    func testCloudChats() {
+        let rows: @MainActor (XCUIApplication) -> String? = { app in
+            C.any(app, "cloudChats.row.cc-0").waitForExistence(timeout: 20) ? nil : "no Cloud chat rows"
+        }
+        capture([
+            Scene(group: Self.g, id: "cloudchats-list", args: ["-cmux-mobile-paged-screen", "cloudchats:fast", "-cmux-mobile-paged-lab-clean"]) { app in
+                C.steps([{ rows(app) }, { pause(1); return nil }])
+            },
+            Scene(group: Self.g, id: "cloudchats-end", args: ["-cmux-mobile-paged-screen", "cloudchats:end", "-cmux-mobile-paged-lab-clean"]) { app in
+                C.steps([{ rows(app) }, { C.scrollDown(app, times: 14) }, { pause(2); return nil }])
+            },
+            Scene(group: Self.g, id: "cloudchats-empty", args: ["-cmux-mobile-paged-screen", "cloudchats:empty", "-cmux-mobile-paged-lab-clean"]) { app in
+                C.wait(C.label(app, contains: "No chats"), "empty state")
+            },
+        ])
+    }
+
+    @MainActor
+    func testAgentChatsGallery() {
+        let rows: @MainActor (XCUIApplication) -> String? = { app in
+            C.any(app, "agentChats.row.chat-0").waitForExistence(timeout: 20) ? nil : "no gallery chat rows"
+        }
+        capture([
+            Scene(group: Self.g, id: "agentchats-gallery", args: ["-cmux-mobile-paged-lab", "agentchats:pages", "-cmux-mobile-paged-lab-clean"]) { app in
+                C.steps([{ rows(app) }, { pause(1); return nil }])
+            },
+            Scene(group: Self.g, id: "agentchats-gallery-bottom", args: ["-cmux-mobile-paged-lab", "agentchats:pages", "-cmux-mobile-paged-lab-clean"]) { app in
+                C.steps([{ rows(app) }, { C.scrollDown(app, times: 6) }, { pause(2); return nil }])
+            },
+        ])
+    }
+}
