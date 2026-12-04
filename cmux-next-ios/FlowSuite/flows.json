@@ -565,6 +565,22 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
       ]
+    },
+    {
+      "id": "new-tab-terminal-transition",
+      "title": "New Tab > New Terminal slides the new page in once, in one direction, on the 240 ms step, with no jump, pop, swap or empty frame of its page, terminal or key row; the New Tab menu shows every row's whole title at every text size",
+      "source": ["pr:73955"],
+      "kit": ["CmuxMobileTerminalTests/ComposerDraftCarryTests"],
+      "ui": ["NewTabTransitionUITests"],
+      "paths": [
+        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTheme.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel+Draft.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift",
+        "cmux-next-ios/UITests/NewTabTransitionUITests.swift"
+      ]
     }
   ]
 }
