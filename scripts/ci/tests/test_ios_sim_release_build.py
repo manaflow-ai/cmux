@@ -346,8 +346,11 @@ class ReleaseBuildTests(unittest.TestCase):
 FAKE_XCRUN = r"""#!/usr/bin/env bash
 # simctl [--set SET] spawn UDID defaults write|read ... / notifyutil: records the call, answers the read.
 # FIXTURE_READ_BACK holds one answer per line: the Nth read gets line N, every read past the last gets the last.
+# FIXTURE_WRITE_FAILS=N: the first N writes exit 7.
 printf '%s\n' "$*" >>"$FIXTURE_CALLS"
 case "$*" in
+  *"defaults write com.apple.Accessibility ReduceMotionEnabled -bool true")
+    [ "$(grep -c 'defaults write com.apple.Accessibility' "$FIXTURE_CALLS")" -gt "${FIXTURE_WRITE_FAILS:-0}" ] || exit 7 ;;
   *"defaults read com.apple.Accessibility ReduceMotionEnabled")
     n="$(grep -c 'defaults read com.apple.Accessibility ReduceMotionEnabled' "$FIXTURE_CALLS")"
     lines="$(printf '%s\n' "$FIXTURE_READ_BACK" | wc -l | tr -d ' ')"
@@ -375,9 +378,9 @@ class ReduceMotionTests(unittest.TestCase):
         self.calls = self.dir / "calls"
         self.lib = SCRIPT.parent / "lib/ios-sim-reduce-motion.sh"
 
-    def bash(self, body, read_back="1"):
+    def bash(self, body, read_back="1", write_fails=0):
         env = {**os.environ, "PATH": f"{self.dir}:{os.environ['PATH']}", "FIXTURE_CALLS": str(self.calls),
-               "FIXTURE_READ_BACK": read_back}
+               "FIXTURE_READ_BACK": read_back, "FIXTURE_WRITE_FAILS": str(write_fails)}
         return subprocess.run(["bash", "-c", f"set -euo pipefail; source {shlex.quote(str(self.lib))}; {body}"],
                               env=env, capture_output=True, text=True, timeout=30)
 
@@ -411,11 +414,29 @@ class ReduceMotionTests(unittest.TestCase):
         self.assertEqual(len(self.calls_of(self.READ)), 3)
         self.assertEqual(self.calls_of("sleep 2"), ["sleep 2", "sleep 2"])
         self.assertIn("read back 1 on attempt 3 of 10", p.stderr)
+        # Each attempt that misses says what it read.
+        self.assertIn("attempt 1 of 10: ReduceMotionEnabled read back '0'", p.stderr)
+        self.assertIn("attempt 2 of 10: ReduceMotionEnabled read back '0'", p.stderr)
+        self.assertNotIn("attempt 3 of 10: ReduceMotionEnabled read back", p.stderr)
         # Each pause is followed by a fresh write, never by a bare re-read.
         calls = self.calls.read_text().splitlines()
         for i, call in enumerate(calls):
             if call.startswith("sleep "):
                 self.assertTrue(calls[i + 1].endswith(self.WRITE), calls)
+
+    def test_a_failed_write_is_tried_again_and_named_when_it_never_works(self):
+        # Two failed writes, then one that sticks: the read after the third write gives 1. A write that always
+        # fails is never read back; the failure names its exit status.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      write_fails=2)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 1))
+        self.assertIn("read back 1 on attempt 3 of 10", p.stderr)
+        self.calls.unlink()
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', write_fails=99)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (10, 0))
+        self.assertIn("last value: 'defaults write exited 7'", p.stderr)
 
     def test_a_read_back_other_than_1_fails_after_10_attempts(self):
         for read_back in ("0", "", "The domain/default pair does not exist"):
@@ -423,7 +444,7 @@ class ReduceMotionTests(unittest.TestCase):
                 self.calls.unlink(missing_ok=True)
                 p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', read_back)
                 self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
-                self.assertIn(f"failed with {read_back}", p.stdout)
+                self.assertIn(f"failed with {read_back}\n", p.stdout)
                 self.assertEqual(len(self.calls_of(self.WRITE)), 10)
                 self.assertEqual(len(self.calls_of(self.READ)), 10)
                 self.assertEqual(len(self.calls_of("sleep 2")), 9)

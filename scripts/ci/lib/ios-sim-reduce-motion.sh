@@ -33,6 +33,8 @@ sim_reduce_motion() {
       printf '%s\n' "$value"
       return 0
     fi
+    printf "sim_reduce_motion: attempt %s of %s: ReduceMotionEnabled read back '%s'\n" \
+      "$attempt" "$sim_reduce_motion_attempts" "$value" >&2
   done
   printf "sim_reduce_motion: ReduceMotionEnabled never read back 1 in %s: %s attempts (write, then read back), %s s apart; last value: '%s'\n" \
     "$udid" "$attempt" "$sim_reduce_motion_pause" "$value" >&2
