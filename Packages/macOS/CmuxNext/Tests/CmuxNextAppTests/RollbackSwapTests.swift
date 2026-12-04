@@ -161,6 +161,34 @@ import Testing
             == ["--env", "CFFIXED_USER_HOME=/tmp/h"])
     }
 
+    /// Restart cmux UI reopens the same instance: the launch's own knobs (its socket, settings file, kept switches) go
+    /// with it, sorted after the home. Never a secret (a socket token would sit in `open`'s and the helper's argv, which
+    /// any local user reads), the launch-marks pipe, a value the bundle sets itself, or a file the launch strip set for
+    /// this build (the next launch works out its own). And a knob is not a custom home: the updater's custom-home
+    /// reopen (`launchHomeOptions`) still reads the home alone.
+    @Test func theReopenKeepsTheLaunchKnobsButNoSecret() {
+        let account = "/Users/ci"
+        let environment = [
+            "HOME": account, "PATH": "/usr/bin",
+            "CMUX_NEXT_SOCKET_PATH": "/tmp/run/control.sock", "CMUX_NEXT_CONFIG_FILE": "/tmp/run/cmux.json",
+            "CMUX_DISABLE_AUTO_UPDATE": "1", "NX_REMOTE": "1", "CMUX_TRACE": "inherited, not a knob",
+            "CMUX_NEXT_CUA_SOCKET_AUTH_TOKEN": "s3cret", "CMUX_NEXT_CUA_SOCKET_HOST_AUTH_TOKEN": "s3cret",
+            "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY": "s3cret", "CMUX_NEXT_LAUNCH_MARKS_FD": "9",
+            "CMUX_NEXT_CLOUD_SECRETS_FILE": "/tmp/run/secrets.json", "CMUX_NEXT_KEYS_AUDIT_FILE": "/tmp/build/keys.log",
+            "CMUX_NEXT_SOCKET_MODE": "bundled",
+        ]
+        let options = RelaunchHome.openArguments(environment: environment, accountHome: account,
+                                                 bundled: ["CMUX_NEXT_SOCKET_MODE": "bundled"],
+                                                 own: ["CMUX_NEXT_KEYS_AUDIT_FILE": "/tmp/build/keys.log"])
+        #expect(options == ["--env", "CMUX_DISABLE_AUTO_UPDATE=1", "--env", "CMUX_NEXT_CLOUD_SECRETS_FILE=/tmp/run/secrets.json",
+                            "--env", "CMUX_NEXT_CONFIG_FILE=/tmp/run/cmux.json", "--env", "CMUX_NEXT_SOCKET_PATH=/tmp/run/control.sock",
+                            "--env", "NX_REMOTE=1"])
+        #expect(!options.joined().contains("s3cret"))
+        #expect(RelaunchHome.homeArguments(environment: environment, accountHome: account).isEmpty)
+        #expect(RelaunchHome.homeArguments(environment: environment.merging(["HOME": "/tmp/h"]) { $1 }, accountHome: account)
+            == ["--env", "HOME=/tmp/h"])
+    }
+
     /// Both reopens rest on macOS's own `open --env`, so a change there would quietly bring the
     /// app back in the account's home: `open`'s usage lists the flag.
     @Test func openListsTheEnvOption() throws {

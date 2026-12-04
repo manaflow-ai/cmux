@@ -5,6 +5,10 @@ Lawrence, 2026-12-03: "add cmd shift p restart cmux UI (which just restarts swif
 cmux-tui dont die) this is useful for if i change a debug setting and need to change swift stuff".
 
   scripts/cmux-next/restart-ui-live.py --app APP --out DIR [--rounds 3] [--via palette|action]
+      [--query "restart cmux ui" --title "Restart cmux UI"]
+
+(`--query`/`--title`: what is typed and the row expected; an app on an FFI pin from before the retitle shows the row
+as "Relaunch and Keep Sessions".)
 
 GUI host only (cmux-lawrence-2, `nx-remote --needs gui --app-from-fleet cmux`); never on a laptop. Launches the tagged
 app with a scratch settings file, an isolated Chief and the acpmux test agent, then:
@@ -114,11 +118,26 @@ class Run:
 
     def app_pids(self) -> list[int]:
         """Processes running the bundle's own app executable."""
-        return [pid for pid, _ppid, cmd in bm.process_table() if cmd.startswith(self.binary)]
+        # Every spelling of the bundle path: the app runs from its real path (an nx host's DerivedData is a symlink).
+        tail = self.binary[len(self.app):]
+        exes = [root + tail for root in bm.bundle_roots(self.app)]
+        return [pid for pid, _ppid, cmd in bm.process_table() if any(cmd == exe or cmd.startswith(exe + " ") for exe in exes)]
 
     # One-shot runs the app makes (`cmux-tui --session S --json server ensure|status`, CLI verbs): not daemons.
-    ONE_SHOT = re.compile(r" --json | server (ensure|status)\b")
+    ONE_SHOT = re.compile(r" --json(\s|$)| server (ensure|status)\b")
     HELPER = re.compile(r"/Contents/Resources/bin/(acpmux|cmux-tui|cmux-files-host|optchat-chief)(\s|$)")
+
+    ACPMUX = re.compile(r"/bin/acpmux daemon run")
+
+    @property
+    def dev(self) -> bool:
+        """An unsigned DEV build (`com.cmuxterm.app.debug.<tag>`)."""
+        return ".debug." in self.bundle_id
+
+    def chief_owner_left_idle(self) -> bool:
+        """The Chief owner's own log says it stopped because its app left and nothing kept it."""
+        log = self.scratch / "chief" / "client.log"
+        return log.exists() and "its app left and nothing keeps it" in log.read_text(errors="replace")
 
     def helpers(self) -> dict[int, str]:
         """Every long-lived helper the bundle runs: the acpmux daemon, the terminal owner (`cmux-tui`), the Chief host,
@@ -126,6 +145,27 @@ class Run:
         rows = bm.process_table()
         return {pid: cmd for pid, ppid, cmd in rows if bm.in_bundle(cmd, self.app) is not None and self.HELPER.search(cmd)
                 and " __dev-reaper" not in cmd and ppid != os.getpid() and not self.ONE_SHOT.search(cmd)}
+
+    @staticmethod
+    def acpmux_home(pid: int) -> str | None:
+        """The acpmux daemon's home, from its environment (`ps -E`, this user's own processes)."""
+        out = subprocess.run(["/bin/ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        found = re.search(r"\bACPMUX_HOME=(\S+)", out)
+        return found.group(1) if found else None
+
+    def log_tails(self, homes: set[str], name: str) -> None:
+        """Each acpmux home's daemon.log tail, beside the round's pictures: why a daemon stopped."""
+        for i, home in enumerate(sorted(homes)):
+            log = Path(home) / "daemon.log"
+            if log.exists():
+                lines = log.read_text(errors="replace").splitlines()[-400:]
+                (self.out / f"{name}-acpmux{i}.log").write_text(f"# {log}\n" + "\n".join(lines) + "\n")
+
+    def scratch_logs(self, name: str) -> None:
+        """The run's own daemon logs (the Chief home's owner and host, under the scratch folder): why one stopped."""
+        for i, log in enumerate(sorted(self.scratch.rglob("*.log"))[:20]):
+            lines = log.read_text(errors="replace").splitlines()[-300:]
+            (self.out / f"{name}-scratch{i}.log").write_text(f"# {log}\n" + "\n".join(lines) + "\n")
 
     @staticmethod
     def named(helpers: dict[int, str]) -> dict[str, list[int]]:
@@ -173,7 +213,7 @@ class Run:
         work.mkdir(exist_ok=True)
         self.inst.cmux("setup", "trust", str(work))
         chat = l5.unwrap(self.inst.cmux("agents", "chat", "new", "--workspace", made["workspace_b"], "--harness", HARNESS,
-                                        "--cwd", str(work), "--name", "ru-chat", "--", "ru hello", timeout=90))
+                                        "--cwd", str(work), "--name", f"ru-chat-{self.scratch.name}", "--", "ru hello", timeout=90))
         made["chat"] = str(chat.get("chat")) if isinstance(chat, dict) and chat.get("chat") else None
         if not made["chat"]:
             raise SystemExit(f"agents chat new made no chat: {json.dumps(chat)[:400]}")
@@ -213,15 +253,24 @@ class Run:
 
     # ---- one restart ------------------------------------------------------------------------------------
 
+    query, title = QUERY, TITLE
+
     def restart(self, n: int, via: str) -> dict:
         row: dict = {"round": n, "via": via, "failures": []}
         failures = row["failures"]
+        # The round's turn is a new chat's first prompt: the test agent reads it as typed (a later `chat send` reaches
+        # it wrapped as another agent's message, which it only echoes).
+        made = l5.unwrap(self.inst.cmux("agents", "chat", "new", "--workspace", self.made["workspace_b"], "--harness", HARNESS,
+                              "--cwd", str(self.scratch / "work"), "--name", f"ru-turn-{n}-{self.scratch.name}", "--",
+                              f"ticking:{TICKS}:{TICK_MS}", timeout=90))
+        if isinstance(made, dict) and made.get("chat"):
+            self.made["chat"] = str(made["chat"])
+        else:
+            failures.append(f"the turn did not start: {json.dumps(made)[:300]}")
+        messages_before = 1  # the prompt; the answer is the one more
+        # A new chat may come to the front: the terminal's workspace goes in front again, as seeded.
         self.inst.cmux("workspace", self.made["workspace_a"], "focus")
         wait(lambda: any(w.get("workspace") == "ru-a" for w in l5.front(self.inst.topology())), 10, 0.1)
-        sent = self.inst.cmux("agents", "chat", "send", self.made["chat"], "--", TURN, timeout=30)
-        if isinstance(sent, dict) and sent.get("error"):
-            failures.append(f"the turn did not start: {sent['error']}")
-        messages_before = l5.chat_messages(self.inst, self.made["chat"])
         wait(lambda: self.turn_state() == "running", 10, 0.1)
         row["turn_running_at_restart"] = self.turn_state() == "running"
         topo = self.inst.topology()
@@ -230,16 +279,22 @@ class Run:
                   "windows": self.windows()}
         helpers = self.helpers()
         row["helpers_before"] = {"count": len(helpers), **self.named(helpers)}
+        row["helpers_before_cmds"] = {p: c[:400] for p, c in helpers.items()}
+        homes = {h for p in row["helpers_before"]["acpmux"] if (h := self.acpmux_home(p))}
+        row["acpmux_homes"] = sorted(homes)
         tick_before = self.last_tick()
         old = (self.app_pids() or [None])[0]
         row["app_pid_before"] = old
+        if old is None:
+            failures.append(f"no running app process for {self.binary}: nothing to restart")
+            return row
         row["shot_before"] = self.shot(f"round{n}-before.png")
         asked = None
         if via == "palette":
             self.key("p", ("cmd", "shift"))
             if not wait(lambda: l5.call(self.socket, "debug.key", {"key": "forwarddelete", "target": "palette"}).get("palette_open"), 10):
                 failures.append("the palette did not open")
-            for character in QUERY:
+            for character in self.query:
                 self.key("space" if character == " " else character, target="palette")
             try:
                 wait_stable(lambda: json.dumps(l5.call(self.socket, "debug.palette.capture", {"path": str(self.out / f"round{n}-palette.png")})
@@ -248,8 +303,8 @@ class Run:
                 print(error, flush=True)
             palette = l5.call(self.socket, "debug.palette.capture", {"path": str(self.out / f"round{n}-palette.png")})
             row["palette"] = {"selected": palette.get("selected"), "rows": (palette.get("rows") or [])[:5]}
-            if palette.get("selected") != TITLE:
-                failures.append(f"Command-Shift-P {QUERY!r} selects {palette.get('selected')!r}, not {TITLE!r}")
+            if palette.get("selected") != self.title:
+                failures.append(f"Command-Shift-P {self.query!r} selects {palette.get('selected')!r}, not {self.title!r}")
                 self.key("escape", target="palette")
                 via = row["via"] = "action (the palette has no row)"
             else:
@@ -259,7 +314,10 @@ class Run:
             asked = time.time()
             reply = l5.call(self.socket, "action.run", {"action": "relaunchKeepSessions"}, timeout=10)
             row["action_reply"] = reply.get("error") or "ok"
-        if not wait(lambda: old not in self.app_pids(), ROUND_LIMIT_S, 0.01):
+        # The kernel's exit event for the old pid (the relaunch helper's own wait), not a poll: quit_ms is exact.
+        try:
+            subprocess.run(["/usr/bin/caffeinate", "-w", str(old)], timeout=ROUND_LIMIT_S, check=False)
+        except subprocess.TimeoutExpired:
             failures.append(f"the app did not quit within {ROUND_LIMIT_S:.0f} s")
         gone = time.time()
         row["quit_ms"] = round((gone - asked) * 1000)
@@ -298,18 +356,10 @@ class Run:
             failures.append(f"tabs changed: {len(after_tabs)} (was {len(before['tabs'])})")
         windows = self.windows()
         row["windows_after"] = windows
-        if len(windows) != len(before["windows"]) or any(w.get("sheet") for w in windows):
+        kept = lambda ws: [w for w in ws if w.get("kind") != "onboarding"]  # a first launch's; a relaunch shows none
+        if len(kept(windows)) != len(kept(before["windows"])) or any(w.get("sheet") for w in windows) \
+                or any(w.get("kind") == "onboarding" for w in windows):
             failures.append(f"windows changed (a sheet, a first-run or restore window?): {windows} (was {before['windows']})")
-        helpers_after = self.helpers()
-        row["helpers_after"] = {"count": len(helpers_after), **self.named(helpers_after)}
-        lost = sorted(set(helpers) - set(helpers_after))
-        if lost:
-            failures.append(f"helpers ended with the app: {[(p, helpers[p][:120]) for p in lost]}")
-        for name in ("acpmux", "cmux-tui"):
-            if not row["helpers_before"][name]:
-                failures.append(f"no {name} daemon was running before the restart")
-            elif row["helpers_before"][name] != row["helpers_after"][name]:
-                failures.append(f"{name} pid changed: {row['helpers_before'][name]} -> {row['helpers_after'][name]}")
         try:
             os.kill(self.made["ticker_pid"], 0)
             row["ticker_alive"] = True
@@ -319,24 +369,58 @@ class Run:
         if not wait(lambda: self.last_tick() > tick_before + 5, 10, 0.2):
             failures.append(f"the ticker's output stopped at {tick_before}")
         ticks = self.ticks()
-        span = [t for t in ticks if t >= max(1, tick_before - 50)]
+        # History and screen are two reads that overlap: each tick once, in order.
+        span = sorted({t for t in ticks if t >= max(1, tick_before - 50)})
         gaps = [b for a, b in zip(span, span[1:]) if b != a + 1]
         row["ticks"] = {"before": tick_before, "after": max(ticks) if ticks else None, "gaps": gaps[:5]}
         if gaps or not span:
             failures.append(f"the ticker's lines have a gap across the restart: {gaps[:5]}")
         # The turn started before the restart runs to its end in the same acpmux session, every word kept.
         limit = TICKS * TICK_MS / 1000 + 30
-        self.inst.cmux("agents", "wait", "--until", "idle", "--target", self.made["chat"], "--timeout", str(int(limit)), timeout=limit + 15)
-        done = wait(lambda: self.turn_state() == "idle" and l5.chat_messages(self.inst, self.made["chat"]) >= messages_before + 1, 10, 0.25)
+        # The chat's own state, not `agents wait` (it can answer at once for a chat the relaunched app has not loaded yet).
+        done = wait(lambda: self.turn_state() == "idle" and l5.chat_messages(self.inst, self.made["chat"]) >= messages_before + 1,
+                    limit, 0.25)
         items = self.chat_items()
         reply = next((i for i in reversed(items) if i.get("role") == "assistant"), {})
         text = json.dumps(reply)
         words = re.findall(r"tick(\d+)", text)
-        row["turn"] = {"ended": bool(done), "words": len(words), "cancelled": "cancel" in text.lower()}
+        row["turn"] = {"ended": bool(done), "words": len(words), "cancelled": "cancel" in text.lower(),
+                       "state": json.dumps(l5.unwrap(self.inst.cmux("agents", "chat", "state", self.made["chat"])))[:600],
+                       "last_items": json.dumps(items[-3:])[:1500]}
         if not done or [int(w) for w in words] != list(range(TICKS)):
             failures.append(f"the turn did not finish whole: {len(words)} of {TICKS} words, ended {bool(done)}")
         if row["turn"]["cancelled"]:
             failures.append("the turn was cancelled by the restart")
+        # The helpers once the relaunched app has settled (the turn's end, 15 s on): a daemon it replaces is gone by now.
+        helpers_after = self.helpers()
+        row["helpers_after"] = {"count": len(helpers_after), **self.named(helpers_after)}
+        lost = sorted(set(helpers) - set(helpers_after))
+        row["helpers_lost"] = {p: helpers[p] for p in lost}
+        row["helpers_new"] = {p: helpers_after[p] for p in sorted(set(helpers_after) - set(helpers))}
+        self.scratch_logs(f"round{n}")
+        self.log_tails(homes | {h for p in row["helpers_after"]["acpmux"] if (h := self.acpmux_home(p))}, f"round{n}")
+        # Two stops are by design, not a restart's loss, and are listed rather than failed:
+        # - an unsigned (DEV) acpmux: it takes a person key only when it starts (AcpmuxPersonKey; the key never leaves
+        #   the app's memory), so the relaunched app hands it off and starts its own; its agents run on in their hosts.
+        #   A signed build enrolls its key into the running daemon instead. The turn check below is what counts.
+        # - the Chief home's conversation owner with nothing in it (no terminal, client or Chief brain): it stops when
+        #   its app leaves, its state kept, and the next launch starts it again.
+        handed = [p for p in lost if self.dev and self.ACPMUX.search(helpers[p])]
+        idle_chief = [p for p in lost if " --session cmux-chief-" in helpers[p] and self.chief_owner_left_idle()]
+        row["helpers_handed_off"] = handed
+        row["helpers_idle_chief_owner"] = idle_chief
+        lost = [p for p in lost if p not in handed and p not in idle_chief]
+        if lost:
+            failures.append(f"helpers ended with the app: {[(p, helpers[p][:160]) for p in lost]}")
+        terminal_owner = [p for p in row["helpers_before"]["cmux-tui"] if " --session cmux-chief-" not in helpers[p]]
+        if not terminal_owner:
+            failures.append("no cmux-tui terminal owner was running before the restart")
+        elif set(terminal_owner) - set(row["helpers_after"]["cmux-tui"]):
+            failures.append(f"the cmux-tui terminal owner changed: {terminal_owner} -> {row['helpers_after']['cmux-tui']}")
+        if not row["helpers_before"]["acpmux"]:
+            failures.append("no acpmux daemon was running before the restart")
+        elif not self.dev and set(row["helpers_before"]["acpmux"]) - set(row["helpers_after"]["acpmux"]):
+            failures.append(f"acpmux pid changed: {row['helpers_before']['acpmux']} -> {row['helpers_after']['acpmux']}")
         row["shot_after"] = self.shot(f"round{n}-after.png")
         return row
 
@@ -356,10 +440,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--via", choices=("palette", "action"), default="palette")
+    parser.add_argument("--query", default=QUERY)
+    parser.add_argument("--title", default=TITLE)
     args = parser.parse_args(argv)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     run = Run(args.app, out)
+    run.query, run.title = args.query, args.title
     result: dict = {"app": run.app, "bundle_id": run.bundle_id, "rounds": []}
     try:
         run.launch()

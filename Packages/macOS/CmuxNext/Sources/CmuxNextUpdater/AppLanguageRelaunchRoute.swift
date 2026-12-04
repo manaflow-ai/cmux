@@ -14,15 +14,10 @@ public final class AppLanguageRelaunchRoute: PageProvider {
         self.relaunch = relaunch
     }
 
-    /// The relaunch a rollback takes: the updater's relaunch hook records the quit as keeping every
-    /// session, then a helper reopens `app` once this process exits.
-    public convenience init(updater: UpdaterService, app: URL) {
-        self.init {
-            updater.willRelaunch?()
-            UpdateDropBack.relaunchAfterExit(app) {
-                updater.log.append("language: the relaunch helper did not start; quit cmux to use the new language")
-            }
-        }
+    /// The one relaunch that keeps every session (Restart cmux UI, ``UpdaterService/relaunchKeepingSessions()``): the
+    /// helpers stay, a refused quit ends the reopen and brings the windows back.
+    public convenience init(updater: UpdaterService) {
+        self.init { [weak updater] in updater?.relaunchKeepingSessions() }
     }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {

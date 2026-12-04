@@ -25,7 +25,9 @@ import Testing
             relaunchers.append(file.lastPathComponent)
             if !text.contains("RelaunchHome.openArguments") { missing.append(file.lastPathComponent) }
         }
-        #expect(relaunchers.count >= 3, "the scan found its relaunch helpers: \(relaunchers)")
+        // RollbackSwap's helper (the rollback, Restart to Update for an installed build, Restart cmux UI) and
+        // UpdateRelaunchBehind's (an automatic install's reopen).
+        #expect(relaunchers.count >= 2, "the scan found its relaunch helpers: \(relaunchers)")
         #expect(missing.isEmpty, "relaunch paths that skip RelaunchHome.openArguments: \(missing)")
     }
 }

@@ -34,6 +34,6 @@ struct DevBuildReaperTests {
         #expect(arguments == ["-c", #"set -m; "$@" >>"$0" 2>&1 </dev/null &"#, "/tmp/r.log",
                               "/Users/me/dev-builds/t/cmux DEV t.app/Contents/Resources/bin/cmux-tui",
                               "__dev-reaper", "--app-pid", "4242", "--bundle", "/Users/me/dev-builds/t/cmux DEV t.app",
-                              "--bundle-id", "com.cmuxterm.app.debug.t"])
+                              "--bundle-id", "com.cmuxterm.app.debug.t", "--relaunch-marker", reaper.relaunchMarker])
     }
 }

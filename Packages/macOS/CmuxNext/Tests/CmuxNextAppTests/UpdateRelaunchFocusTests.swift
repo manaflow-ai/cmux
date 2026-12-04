@@ -263,19 +263,6 @@ import Testing
         #expect(reopened == 0)
     }
 
-    /// The installed-build relaunch (`cmux app relaunch`) passes the home to `open` too.
-    @Test func installedBuildRelaunchKeepsACustomHome() throws {
-        let bundle = URL(fileURLWithPath: "/Applications/cmux NEXT.app")
-        let options = RelaunchHome.openArguments(environment: ["HOME": "/private/tmp/d h", "CFFIXED_USER_HOME": "/private/tmp/d h"],
-                                                 accountHome: "/Users/ci")
-        let arguments = InstalledBuildRelaunch.arguments(bundle: bundle, pid: 0, openOptions: options)
-        let script = arguments[2].replacingOccurrences(of: "exec /usr/bin/open", with: #"exec /usr/bin/printf '%s\n' /usr/bin/open"#)
-        // A pid no process holds: the helper goes straight to open.
-        let argv = [arguments[0], arguments[1], script, arguments[3], "999999", arguments[5]] + arguments.dropFirst(6)
-        #expect(try RelaunchHomeShell.run(argv) == ["/usr/bin/open", "--env", "HOME=/private/tmp/d h",
-                                                    "--env", "CFFIXED_USER_HOME=/private/tmp/d h", bundle.path])
-    }
-
     /// Runs the helper's steps after the installer's exit, with `printf` in place of
     /// `/usr/bin/open`; returns the argv `open` would get, one element per line.
     private static func openArgv(_ arguments: [String]) throws -> [String] {

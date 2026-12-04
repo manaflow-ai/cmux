@@ -317,11 +317,14 @@ pub static ACTIONS: &[Action] = &[
     // Leo, 2026-11-22: "approved ways to simply do the update and restart button's flow should be
     // available". Quits with Keep Sessions and opens the bundle installed now (a newer nightly
     // replaced under a running app included); `--if-newer` refuses when it is the running build.
+    // Lawrence, 2026-12-03: "restart cmux UI (which just restarts swift portion, but ensures acpmux
+    // and cmux-tui dont die)": the palette row is Restart cmux UI; the daemons, terminals and agents
+    // keep running and the relaunched app reattaches to them.
     Action {
         id: "relaunchKeepSessions",
         group: GROUP,
-        title: t("ActionCatalog", "action.relaunchKeepSessions", "Relaunch and Keep Sessions"),
-        keywords: &["restart", "reopen", "update", "installed", "build", "nightly"],
+        title: t("ActionCatalog", "action.relaunchKeepSessions", "Restart cmux UI"),
+        keywords: &["relaunch and keep sessions", "relaunch", "reopen", "reload", "refresh", "keep sessions", "app", "update", "installed", "build", "nightly", "debug"],
         category: "window",
         symbol: "arrow.clockwise",
         surfaces: PALETTE,
