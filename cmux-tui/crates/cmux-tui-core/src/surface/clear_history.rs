@@ -63,15 +63,16 @@ impl Surface {
         // the new stream.
         #[cfg(any(unix, windows))]
         {
-            let pending = match &*pty.runtime.lock().unwrap() {
-                PtyRuntime::Hosted(host) => Some(host.begin_clear_history(fallback_key)?),
-                PtyRuntime::ExitedHosted => {
-                    return Err(ClearHistoryFailure::known_not_delivered(anyhow::anyhow!(
-                        "terminal host has exited"
-                    )));
-                }
-                PtyRuntime::Local { .. } => None,
-            };
+            let pending =
+                match &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    PtyRuntime::Hosted(host) => Some(host.begin_clear_history(fallback_key)?),
+                    PtyRuntime::ExitedHosted => {
+                        return Err(ClearHistoryFailure::known_not_delivered(anyhow::anyhow!(
+                            "terminal host has exited"
+                        )));
+                    }
+                    PtyRuntime::Local { .. } => None,
+                };
             match pending {
                 Some(Some(pending)) => return pending.wait(),
                 Some(None) => {
@@ -88,7 +89,7 @@ impl Surface {
         let mut observed_progress = pty.stream_progress.revision();
         let mut stream_wait = None;
         loop {
-            let mut term = pty.term.lock().unwrap();
+            let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let before = terminal_scroll_position(&term);
             let scroll_changed = match apply_clear_history_transition(&mut term, fallback_key)
                 .map_err(ClearHistoryFailure::known_not_delivered)?
@@ -113,7 +114,8 @@ impl Surface {
                     continue;
                 }
                 ClearHistoryTransition::EncodedFallback(encoded) => {
-                    let mut runtime = pty.runtime.lock().unwrap();
+                    let mut runtime =
+                        pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let PtyRuntime::Local { writer, master, .. } = &mut *runtime else {
                         unreachable!("a local PTY runtime cannot become hosted")
                     };
@@ -127,7 +129,10 @@ impl Surface {
                 }
                 ClearHistoryTransition::Noop => return Ok(()),
                 ClearHistoryTransition::Cleared(clear) => {
-                    pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
+                    pty.mouse_encoders
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .sync_from_terminal(&term);
                     pty.broadcast_attach_output(&clear);
                     pty.stream_progress.notify();
                     let after = terminal_scroll_position(&term);
@@ -154,10 +159,11 @@ impl Surface {
             }
             #[cfg(unix)]
             {
-                let holder = match &*pty.runtime.lock().unwrap() {
-                    PtyRuntime::Local { holder, .. } => holder.clone(),
-                    _ => None,
-                };
+                let holder =
+                    match &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                        PtyRuntime::Local { holder, .. } => holder.clone(),
+                        _ => None,
+                    };
                 if let Some(holder) = holder {
                     holder.resnapshot();
                 }

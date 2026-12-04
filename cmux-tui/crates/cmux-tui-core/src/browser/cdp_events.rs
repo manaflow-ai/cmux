@@ -63,7 +63,9 @@ pub(super) fn handle_target_created(
     if created.target_type != "page" {
         return;
     }
-    let Some(session) = browser.session.lock().unwrap().clone() else {
+    let Some(session) =
+        browser.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    else {
         if let Some(runtime) = runtime.upgrade() {
             let _ = runtime.client.close_target_detached(&created.target_id);
         }

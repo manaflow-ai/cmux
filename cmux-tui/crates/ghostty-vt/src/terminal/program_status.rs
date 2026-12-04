@@ -9,6 +9,7 @@
 //! Both arrive through one callback so their order is the stream order.
 
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::{Callbacks, sys};
 
@@ -95,6 +96,9 @@ fn owned(text: &sys::GhosttyString) -> String {
 }
 
 fn deliver(userdata: *mut c_void, event: ProgramStatusEvent) {
+    if userdata.is_null() {
+        return;
+    }
     let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
     if let Some(f) = callbacks.on_program_status.as_mut() {
         f(event);
@@ -106,36 +110,41 @@ pub(super) unsafe extern "C" fn program_status_trampoline(
     userdata: *mut c_void,
     report: *const sys::GhosttyTerminalProgramStatus,
 ) {
-    let report = unsafe { &*report };
-    let state = match report.state {
-        sys::GHOSTTY_PROGRAM_STATUS_STATE_IDLE => ProgramStatusState::Idle,
-        sys::GHOSTTY_PROGRAM_STATUS_STATE_WORKING => ProgramStatusState::Working,
-        sys::GHOSTTY_PROGRAM_STATUS_STATE_DONE => ProgramStatusState::Done,
-        sys::GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED => ProgramStatusState::Blocked,
-        sys::GHOSTTY_PROGRAM_STATUS_STATE_ERROR => ProgramStatusState::Error,
-        sys::GHOSTTY_PROGRAM_STATUS_STATE_CLEAR => ProgramStatusState::Clear,
-        // A state this build does not know is not a report it can keep.
-        _ => return,
-    };
-    let kind = match report.kind {
-        sys::GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION => Some(ProgramStatusKind::Permission),
-        sys::GHOSTTY_PROGRAM_STATUS_KIND_QUESTION => Some(ProgramStatusKind::Question),
-        sys::GHOSTTY_PROGRAM_STATUS_KIND_AUTH => Some(ProgramStatusKind::Auth),
-        _ => None,
-    };
-    let progress = u8::try_from(report.progress).ok().filter(|value| *value <= 100);
-    deliver(
-        userdata,
-        ProgramStatusEvent::Report(ProgramStatusReport {
-            state,
-            kind,
-            progress,
-            id: owned(&report.id),
-            app: owned(&report.app),
-            title: owned(&report.title),
-            message: owned(&report.message),
-        }),
-    );
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() || report.is_null() {
+            return;
+        }
+        let report = unsafe { &*report };
+        let state = match report.state {
+            sys::GHOSTTY_PROGRAM_STATUS_STATE_IDLE => ProgramStatusState::Idle,
+            sys::GHOSTTY_PROGRAM_STATUS_STATE_WORKING => ProgramStatusState::Working,
+            sys::GHOSTTY_PROGRAM_STATUS_STATE_DONE => ProgramStatusState::Done,
+            sys::GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED => ProgramStatusState::Blocked,
+            sys::GHOSTTY_PROGRAM_STATUS_STATE_ERROR => ProgramStatusState::Error,
+            sys::GHOSTTY_PROGRAM_STATUS_STATE_CLEAR => ProgramStatusState::Clear,
+            // A state this build does not know is not a report it can keep.
+            _ => return,
+        };
+        let kind = match report.kind {
+            sys::GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION => Some(ProgramStatusKind::Permission),
+            sys::GHOSTTY_PROGRAM_STATUS_KIND_QUESTION => Some(ProgramStatusKind::Question),
+            sys::GHOSTTY_PROGRAM_STATUS_KIND_AUTH => Some(ProgramStatusKind::Auth),
+            _ => None,
+        };
+        let progress = u8::try_from(report.progress).ok().filter(|value| *value <= 100);
+        deliver(
+            userdata,
+            ProgramStatusEvent::Report(ProgramStatusReport {
+                state,
+                kind,
+                progress,
+                id: owned(&report.id),
+                app: owned(&report.app),
+                title: owned(&report.title),
+                message: owned(&report.message),
+            }),
+        );
+    }));
 }
 
 pub(super) unsafe extern "C" fn semantic_prompt_trampoline(
@@ -143,10 +152,15 @@ pub(super) unsafe extern "C" fn semantic_prompt_trampoline(
     userdata: *mut c_void,
     event: *const sys::GhosttyTerminalSemanticPrompt,
 ) {
-    let event = unsafe { &*event };
-    if event.kind == sys::GHOSTTY_SEMANTIC_PROMPT_PROMPT_START
-        && event.prompt_kind == sys::GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY
-    {
-        deliver(userdata, ProgramStatusEvent::PromptStart);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() || event.is_null() {
+            return;
+        }
+        let event = unsafe { &*event };
+        if event.kind == sys::GHOSTTY_SEMANTIC_PROMPT_PROMPT_START
+            && event.prompt_kind == sys::GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY
+        {
+            deliver(userdata, ProgramStatusEvent::PromptStart);
+        }
+    }));
 }

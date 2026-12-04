@@ -62,7 +62,7 @@ pub(super) struct FrontendJournalQueue {
 impl FrontendJournalQueue {
     pub(super) fn push(&self, session: Session, event: FrontendJournalEvent) {
         let slot = FrontendJournalSlot::for_event(&event).index();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.stopping {
             return;
         }
@@ -79,7 +79,7 @@ impl FrontendJournalQueue {
     }
 
     pub(super) fn take(&self) -> Option<PendingFrontendJournalEvent> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if state.stopping {
                 return None;
@@ -113,7 +113,7 @@ impl FrontendJournalQueue {
 
     pub(super) fn retry(&self, mut pending: PendingFrontendJournalEvent) {
         let slot = pending.slot();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.stopping || state.pending[slot.index()].is_some() {
             return;
         }
@@ -124,7 +124,7 @@ impl FrontendJournalQueue {
     }
 
     pub(super) fn stop(&self) {
-        self.state.lock().unwrap().stopping = true;
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stopping = true;
         self.changed.notify_one();
     }
 

@@ -64,6 +64,18 @@ pub(crate) fn request(
     Ok(envelope.to_string())
 }
 
+/// Formats a daemon [`crate::resource::ResourceError`] directly as the ABI error body without
+/// wrapping it in a synthetic `{ "ok": false, "error": ... }` envelope.
+#[cfg_attr(not(unix), allow(dead_code))] // only app and script routing (unix) call it
+pub(crate) fn error_answer(error: crate::resource::ResourceError) -> Value {
+    json!({
+        "code": error.code,
+        "message": error.message,
+        "details": error.details,
+        "retryable": error.retryable,
+    })
+}
+
 /// Response envelope to the ABI body: reads answer `{value}`, mutations
 /// already answer a `MutationResult` (`{value, revision, replayed, …}`).
 pub(crate) fn answer(op: &str, response: Value) -> Result<Value, Value> {

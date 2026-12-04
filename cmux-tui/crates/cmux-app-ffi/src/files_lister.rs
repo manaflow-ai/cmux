@@ -24,6 +24,7 @@ use serde::de::IgnoredAny;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{BufRead, BufReader, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ChildStdout;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -299,24 +300,29 @@ pub unsafe extern "C" fn cmux_files_lister_new(
     argv: *const *const c_char,
     argc: usize,
 ) -> *mut CmuxFilesLister {
-    if argv.is_null() || argc == 0 {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: `argc` readable pointers per the contract.
-    let raw = unsafe { std::slice::from_raw_parts(argv, argc) };
-    let mut args = Vec::with_capacity(argc);
-    for &arg in raw {
-        if arg.is_null() {
+    catch_unwind(AssertUnwindSafe(|| {
+        const MAX_ARGC: usize = 4096;
+        let max_slice_len = (isize::MAX as usize) / size_of::<*const c_char>();
+        if argv.is_null() || argc == 0 || argc > max_slice_len || argc > MAX_ARGC {
             return std::ptr::null_mut();
         }
-        // SAFETY: NUL-terminated per the contract.
-        let Ok(text) = unsafe { CStr::from_ptr(arg) }.to_str() else {
-            return std::ptr::null_mut();
-        };
-        args.push(text.to_owned());
-    }
-    let inner = Arc::new(Inner { argv: args, state: Mutex::new(State::default()) });
-    Box::into_raw(Box::new(CmuxFilesLister { inner }))
+        // SAFETY: `argc` is bounded and non-zero, and `argv` is non-null with `argc` readable pointers per the contract.
+        let raw = unsafe { std::slice::from_raw_parts(argv, argc) };
+        let mut args = Vec::with_capacity(argc);
+        for &arg in raw {
+            if arg.is_null() {
+                return std::ptr::null_mut();
+            }
+            // SAFETY: NUL-terminated per the contract.
+            let Ok(text) = unsafe { CStr::from_ptr(arg) }.to_str() else {
+                return std::ptr::null_mut();
+            };
+            args.push(text.to_owned());
+        }
+        let inner = Arc::new(Inner { argv: args, state: Mutex::new(State::default()) });
+        Box::into_raw(Box::new(CmuxFilesLister { inner }))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Sends `op` (`list` or `entry`) for `path` (both NUL-terminated), starting
@@ -337,18 +343,23 @@ pub unsafe extern "C" fn cmux_files_lister_request(
     callback: CmuxFilesListerCallback,
     context: *mut c_void,
 ) -> u64 {
-    // SAFETY: null or live per the contract.
-    let (Some(lister), Some(callback)) = (unsafe { lister.as_ref() }, callback) else { return 0 };
-    if op.is_null() || path.is_null() {
-        return 0;
-    }
-    // SAFETY: NUL-terminated per the contract.
-    let (Ok(op), Ok(path)) =
-        (unsafe { CStr::from_ptr(op) }.to_str(), unsafe { CStr::from_ptr(path) }.to_str())
-    else {
-        return 0;
-    };
-    lister.inner.request(op, path, Waiter { callback, context }).unwrap_or(0)
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or live per the contract.
+        let (Some(lister), Some(callback)) = (unsafe { lister.as_ref() }, callback) else {
+            return 0;
+        };
+        if op.is_null() || path.is_null() {
+            return 0;
+        }
+        // SAFETY: NUL-terminated per the contract.
+        let (Ok(op), Ok(path)) =
+            (unsafe { CStr::from_ptr(op) }.to_str(), unsafe { CStr::from_ptr(path) }.to_str())
+        else {
+            return 0;
+        };
+        lister.inner.request(op, path, Waiter { callback, context }).unwrap_or(0)
+    }))
+    .unwrap_or(0)
 }
 
 /// Gives request `id` no reply now: its callback runs on this thread before
@@ -359,8 +370,11 @@ pub unsafe extern "C" fn cmux_files_lister_request(
 /// `lister` is null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_files_lister_cancel(lister: *const CmuxFilesLister, id: u64) -> bool {
-    // SAFETY: null or live per the contract.
-    unsafe { lister.as_ref() }.is_some_and(|l| l.inner.cancel(id))
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: null or live per the contract.
+        unsafe { lister.as_ref() }.is_some_and(|l| l.inner.cancel(id))
+    }))
+    .unwrap_or(false)
 }
 
 /// Frees a lister: every request it had not answered gets no reply (on this
@@ -371,12 +385,14 @@ pub unsafe extern "C" fn cmux_files_lister_cancel(lister: *const CmuxFilesLister
 /// `lister` is null or live, and not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_files_lister_free(lister: *mut CmuxFilesLister) {
-    if lister.is_null() {
-        return;
-    }
-    // SAFETY: from `cmux_files_lister_new`, freed once.
-    let lister = unsafe { Box::from_raw(lister) };
-    lister.inner.close();
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if lister.is_null() {
+            return;
+        }
+        // SAFETY: from `cmux_files_lister_new`, freed once.
+        let lister = unsafe { Box::from_raw(lister) };
+        lister.inner.close();
+    }));
 }
 
 #[cfg(test)]

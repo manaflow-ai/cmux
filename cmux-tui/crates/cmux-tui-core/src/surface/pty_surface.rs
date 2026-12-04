@@ -58,7 +58,7 @@ impl PtySurface {
         let scrollbar = term.scrollbar()?;
         let bottom = scrollbar.total.saturating_sub(scrollbar.len);
         let screen = term.active_screen();
-        let mut viewport = self.viewport.lock().unwrap();
+        let mut viewport = self.viewport.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let had_anchor = viewport.anchor(screen).is_some();
         let resolved = viewport
             .anchor(screen)
@@ -87,7 +87,7 @@ impl PtySurface {
         let bottom = scrollbar.total.saturating_sub(scrollbar.len);
         let target = offset.min(bottom);
         let screen = term.active_screen();
-        let mut viewport = self.viewport.lock().unwrap();
+        let mut viewport = self.viewport.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let anchor = viewport.anchor_mut(screen);
         if target == bottom {
             *anchor = None;
@@ -132,7 +132,7 @@ impl PtySurface {
     pub(super) fn broadcast_attach_output(&self, bytes: &[u8]) -> bool {
         cmux_flow_trace::hop_on_traced("daemon.output.attach", self.flow_terminal_id());
         self.snapshot_position.add_output(bytes);
-        let mut taps = self.taps.lock().unwrap();
+        let mut taps = self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if taps.is_empty() {
             return false;
         }
@@ -158,7 +158,7 @@ impl PtySurface {
     /// Viewers without pending-sequence support reconnect from a fresh
     /// snapshot rather than receive a replay that ends inside a sequence.
     pub(super) fn cancel_taps_without_pending_support(&self) {
-        self.taps.lock().unwrap().retain(|tap| {
+        self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tap| {
             let keep = tap.lifecycle.resumes_pending_sequence();
             if !keep {
                 tap.lifecycle.cancel();
@@ -175,7 +175,7 @@ impl PtySurface {
     ) {
         self.taps
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|tap| tap.is_snapshot() || tap.try_send(windows.frame_for(tap, &frame)));
     }
 
@@ -237,7 +237,7 @@ impl PtySurface {
     /// Disconnect replay viewers (they reattach from fresh state); snapshot
     /// viewers stay and resync by snapshot.
     pub(super) fn cancel_replay_taps(&self) {
-        self.taps.lock().unwrap().retain(|tap| {
+        self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tap| {
             let snapshot = tap.is_snapshot();
             if !snapshot {
                 tap.lifecycle.cancel();
@@ -250,7 +250,7 @@ impl PtySurface {
     /// generation and send every snapshot viewer a snapshot.
     pub(super) fn resync_snapshot_taps(&self) {
         self.snapshot_position.bump_generation();
-        for tap in &*self.taps.lock().unwrap() {
+        for tap in &*self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             tap.resync_snapshot();
         }
     }
@@ -258,7 +258,7 @@ impl PtySurface {
     pub(super) fn broadcast_attach_frame(&self, frame: AttachFrame) {
         self.snapshot_position.observe_frame(&frame);
         let is_output = matches!(frame, AttachFrame::OutputWithColors { .. });
-        let mut taps = self.taps.lock().unwrap();
+        let mut taps = self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         send_to_each(&mut taps, frame);
         let sent_output = is_output && !taps.is_empty();
         drop(taps);
@@ -272,7 +272,7 @@ impl PtySurface {
     /// this replay would leave mirrors on a different Kitty scene.
     pub(super) fn resynchronize_attach_taps_locked(&self, term: &mut Terminal) {
         {
-            let mut taps = self.taps.lock().unwrap();
+            let mut taps = self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             taps.retain(|tap| !tap.lifecycle.is_canceled());
             if !taps.iter().any(|tap| !tap.is_snapshot()) {
                 drop(taps);
@@ -292,7 +292,7 @@ impl PtySurface {
         let colors = Box::new(self.terminal_colors_locked(term, defaults));
         self.attach_colors_pending.store(false, Ordering::Release);
         self.attach_colors_force_pending.store(false, Ordering::Release);
-        *self.last_attach_colors.lock().unwrap() =
+        *self.last_attach_colors.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(Box::new(TerminalColors::from_pty_output(term, defaults)));
         if !replay.pending_sequence.is_empty() {
             self.cancel_taps_without_pending_support();
@@ -323,7 +323,7 @@ impl PtySurface {
         }
         let force = self.attach_colors_force_pending.swap(false, Ordering::AcqRel);
         {
-            let mut taps = self.taps.lock().unwrap();
+            let mut taps = self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             taps.retain(|tap| !tap.lifecycle.is_canceled());
             if taps.is_empty() {
                 return false;
@@ -331,7 +331,8 @@ impl PtySurface {
         }
 
         let live_colors = TerminalColors::from_pty_output(term, defaults);
-        let mut last = self.last_attach_colors.lock().unwrap();
+        let mut last =
+            self.last_attach_colors.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !force && last.as_deref() == Some(&live_colors) {
             return false;
         }
@@ -374,7 +375,7 @@ impl PtySurface {
         &self,
         update: impl FnOnce(&mut Terminal) -> R,
     ) -> R {
-        let mut term = self.term.lock().unwrap();
+        let mut term = self.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = update(&mut term);
         self.stream_progress.notify();
         result
@@ -386,7 +387,7 @@ impl PtySurface {
     /// and the frame worker holds only a weak reference. Building here keeps
     /// the final render frame ordered after the byte taps and before detach.
     pub(super) fn publish_final_frame(&self) {
-        let mut term = self.term.lock().unwrap();
+        let mut term = self.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let generation = self.drop_exited_modes(&mut term);
         let _ = self.build_producer_frame(term, generation);
         // The last output's scroll position, before the surface goes.
@@ -398,7 +399,7 @@ impl PtySurface {
     /// Preserve the last hosted frame, then end every live attachment while
     /// retaining the exited surface as a stable, snapshot-renderable tab.
     pub(super) fn finish_hosted_exit(&self) {
-        let mut term = self.term.lock().unwrap();
+        let mut term = self.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Attach takes the same terminal lock. The caller that changes `dead`
         // owns finalization; a prior host-loss owner must keep its state and
         // reject an incomplete replay.
@@ -407,8 +408,8 @@ impl PtySurface {
         }
         let generation = self.drop_exited_modes(&mut term);
         let _ = self.build_frame_locked(&mut term, generation, true);
-        self.taps.lock().unwrap().clear();
-        self.render.lock().unwrap().taps.clear();
+        self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.render.lock().unwrap_or_else(std::sync::PoisonError::into_inner).taps.clear();
         // Publish Exited only after the final frame is built and both stream
         // sets are closed. An attacher that acquires `term` next can then
         // observe a live terminal or a complete, inert final snapshot.
@@ -426,7 +427,10 @@ impl PtySurface {
         let exit_reset = crate::prompt_mode_reset::exit_reset(term);
         let reset = term.vt_write_with_normalized(&exit_reset);
         self.broadcast_attach_output(&reset);
-        self.mouse_encoders.lock().unwrap().sync_from_terminal(term);
+        self.mouse_encoders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sync_from_terminal(term);
         let generation = self.render_generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.stream_progress.notify();
         generation
@@ -518,11 +522,11 @@ impl PtySurface {
         #[cfg(test)]
         self.run_geometry_test_hook(PtyGeometryTestStep::ResizeStarted);
         let (cols, rows) = (cols.max(1), rows.max(1));
-        let mut geometry = self.geometry.lock().unwrap();
+        let mut geometry = self.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let next = PtyGeometry { cols, rows, ..*geometry };
         #[cfg(any(unix, windows))]
         {
-            let runtime = self.runtime.lock().unwrap();
+            let runtime = self.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let PtyRuntime::Hosted(host) = &*runtime {
                 // Do not speculatively reflow the mirror. The host orders
                 // either a compact smart-renderer marker or a legacy
@@ -558,14 +562,14 @@ impl PtySurface {
         self.run_geometry_test_hook(PtyGeometryTestStep::CellPixelStarted);
         let requested = (width_px.max(1), height_px.max(1));
         {
-            let geometry = self.geometry.lock().unwrap();
+            let geometry = self.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if (geometry.cell_width, geometry.cell_height) == requested {
                 return Ok(false);
             }
         }
         #[cfg(any(unix, windows))]
         {
-            let runtime = self.runtime.lock().unwrap();
+            let runtime = self.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match &*runtime {
                 PtyRuntime::Hosted(host) => {
                     let accepted = match deadline {
@@ -581,10 +585,13 @@ impl PtySurface {
                     // The host publishes Resized+Colors before its targeted
                     // acknowledgement. The reader therefore installs the
                     // canonical parser and metrics before this wait returns.
-                    let geometry = self.geometry.lock().unwrap();
+                    let geometry =
+                        self.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if (geometry.cell_width, geometry.cell_height) != requested {
                         drop(geometry);
-                        if let PtyRuntime::Hosted(host) = &*self.runtime.lock().unwrap() {
+                        if let PtyRuntime::Hosted(host) =
+                            &*self.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                        {
                             host.disconnect();
                         }
                         anyhow::bail!(
@@ -598,7 +605,7 @@ impl PtySurface {
                 PtyRuntime::Local { .. } => {}
             }
         }
-        let mut geometry = self.geometry.lock().unwrap();
+        let mut geometry = self.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let next = PtyGeometry { cell_width: requested.0, cell_height: requested.1, ..*geometry };
         // As in `resize`, the caller may hold `Mux::state`.
         Ok(self.commit_geometry(&mut geometry, next, false)?.changed)
@@ -671,11 +678,12 @@ impl PtySurface {
         if let Some(output) = local_output.as_mut() {
             output.drain(self)?;
         }
-        let mut term = self.term.lock().unwrap();
+        let mut term = self.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Reflow can move the viewport: the live bottom's offset follows the
         // row count, and a scrolled-back viewport keeps its rows.
         let position_before = terminal_scroll_position(&term);
-        let runtime = (!hosted_mirror).then(|| self.runtime.lock().unwrap());
+        let runtime = (!hosted_mirror)
+            .then(|| self.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         let master = match runtime.as_deref() {
             Some(PtyRuntime::Local { master, .. }) => master.as_deref(),
             #[cfg(any(unix, windows))]
@@ -687,7 +695,7 @@ impl PtySurface {
         // Replay viewers need a replay of the new grid; snapshot viewers get
         // a snapshot from their worker and never block or cancel a resize.
         let mut has_attach_taps = {
-            let mut taps = self.taps.lock().unwrap();
+            let mut taps = self.taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             taps.retain(|tap| !tap.lifecycle.is_canceled());
             taps.iter().any(|tap| !tap.is_snapshot())
         };
@@ -802,7 +810,11 @@ impl PtySurface {
                 let live_colors = TerminalColors::from_pty_output(&term, defaults);
                 self.attach_colors_pending.store(false, Ordering::Release);
                 self.attach_colors_force_pending.store(false, Ordering::Release);
-                *self.last_attach_colors.lock().unwrap() = Some(Box::new(live_colors));
+                *self
+                    .last_attach_colors
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some(Box::new(live_colors));
             }
             if !replay.pending_sequence.is_empty() {
                 self.cancel_taps_without_pending_support();

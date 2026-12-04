@@ -68,8 +68,8 @@ async fn main() -> anyhow::Result<()> {
                 let (path, relayed) = Path::bind(sock, relay, ticket.as_bytes()).await?;
                 if let Some(file) = flag(&args, "--addr-file") {
                     let tmp = format!("{file}.tmp");
-                    std::fs::write(&tmp, relayed.to_string())?;
-                    std::fs::rename(&tmp, file)?;
+                    tokio::fs::write(&tmp, relayed.to_string()).await?;
+                    tokio::fs::rename(&tmp, file).await?;
                 }
                 eprintln!("hop-bench phone: bound, relayed {relayed}");
                 path

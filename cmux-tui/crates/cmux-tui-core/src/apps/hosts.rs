@@ -63,7 +63,7 @@ impl Supervisor {
         }
         let preview = context.get("preview").and_then(Value::as_bool) == Some(true);
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let package = inner
                 .catalog
                 .packages
@@ -198,7 +198,7 @@ impl Supervisor {
 
     pub fn unmount(&self, client: u64, mount_id: &str) -> Result<Value, ApiError> {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let key = MountKey { client, mount_id: mount_id.to_string() };
             if !inner.mounts.contains_key(&key) {
                 return Err(ApiError::new("apps.mount.unknown", "no such mount"));
@@ -231,7 +231,7 @@ impl Supervisor {
         mut payload: Value,
         user: bool,
     ) -> Result<Value, ApiError> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = MountKey { client, mount_id: mount_id.to_string() };
         let mount = inner
             .mounts
@@ -471,7 +471,7 @@ impl Supervisor {
     }
 
     fn idle_fired(&self, key: &HostKey, generation: u64) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A host that became resident after its timer was armed (an
         // `onEvent` app that subscribed) is kept: the timer only ends.
         let busy =
@@ -573,7 +573,7 @@ impl Supervisor {
 
     pub(super) fn on_host_message(&self, key: &HostKey, generation: u64, message: FromHost) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if inner.hosts.get(key).is_none_or(|h| h.generation != generation) {
                 return;
             }
@@ -759,7 +759,7 @@ impl Supervisor {
 
     pub(super) fn on_host_exit(&self, key: &HostKey, generation: u64, exit: Exit) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(host) = inner.hosts.get_mut(key).filter(|h| h.generation == generation) else {
                 return;
             };
@@ -843,7 +843,7 @@ impl Supervisor {
 
     fn restart_fired(&self, key: &HostKey, generation: u64) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(host) = inner.hosts.get(key) else { return };
             if host.generation != generation || host.state != HostState::Waiting {
                 return;
@@ -900,7 +900,7 @@ impl Supervisor {
         if stream == super::subscriptions::INVENTORY_STREAM {
             return;
         }
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.signals_pushed_locked(&inner, stream);
         Self::publish_stream_locked(&inner, stream, body);
     }

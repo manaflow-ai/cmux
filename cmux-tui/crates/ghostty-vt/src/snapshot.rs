@@ -12,6 +12,7 @@
 //! so a READY snapshot costs the active screens, not the scrollback.
 
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use crate::terminal::Terminal;
@@ -186,17 +187,23 @@ unsafe extern "C" fn snapshot_sink_write(
     data: *const u8,
     len: usize,
 ) -> bool {
-    let sink = unsafe { &mut *(userdata as *mut SnapshotSink) };
-    if len > 0 {
-        sink.bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(data, len) });
-    }
-    if !sink.stop_after_ready {
-        return true;
-    }
-    sink.advance();
-    // Returning false stops the encoder once READY is complete. The encoder
-    // then reports GHOSTTY_IO_ERROR, which `encode_raw` treats as success.
-    sink.ready_end.is_none()
+    catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() || (len > 0 && data.is_null()) {
+            return false;
+        }
+        let sink = unsafe { &mut *(userdata as *mut SnapshotSink) };
+        if len > 0 {
+            sink.bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(data, len) });
+        }
+        if !sink.stop_after_ready {
+            return true;
+        }
+        sink.advance();
+        // Returning false stops the encoder once READY is complete. The encoder
+        // then reports GHOSTTY_IO_ERROR, which `encode_raw` treats as success.
+        sink.ready_end.is_none()
+    }))
+    .unwrap_or(false)
 }
 
 fn encode_raw(raw: sys::GhosttyTerminal, phase: SnapshotPhase) -> Result<Vec<u8>> {

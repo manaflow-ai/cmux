@@ -614,17 +614,20 @@ pub unsafe extern "C" fn cmux_sidebar_face_rows(
     strings: *const u8,
     strings_len: usize,
 ) -> *const CReply {
-    if faces.is_null() || request.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle, used by one thread; a readable request.
-    let (faces, request) = unsafe { (&mut *faces, &*request) };
-    // SAFETY: as this function's contract says.
-    let decoded = unsafe { decode(request, strings, strings_len) };
-    match decoded {
-        Ok((request, strings)) => faces.rows(&request, strings),
-        Err(Invalid) => faces.fail(),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if faces.is_null() || request.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: a live handle, used by one thread; a readable request.
+        let (faces, request) = unsafe { (&mut *faces, &*request) };
+        // SAFETY: as this function's contract says.
+        let decoded = unsafe { decode(request, strings, strings_len) };
+        match decoded {
+            Ok((request, strings)) => faces.rows(&request, strings),
+            Err(Invalid) => faces.fail(),
+        }
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// The daemon's next default workspace name (`workspace-N`). `names` holds
@@ -645,17 +648,22 @@ pub unsafe extern "C" fn cmux_sidebar_face_default_name(
     strings: *const u8,
     strings_len: usize,
 ) -> *const CText {
-    if faces.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle, used by one thread.
-    let faces = unsafe { &mut *faces };
-    // SAFETY: the caller's arrays hold their counts.
-    let names = unsafe { slice(names, count) };
-    // SAFETY: the caller's buffer holds `strings_len` bytes.
-    let strings = unsafe { bytes(strings, strings_len) };
-    match (names, strings) {
-        (Ok(names), Some(strings)) => faces.default_name(names, existing_count as usize, strings),
-        _ => faces.default_name(&[], 1, &[]),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if faces.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: a live handle, used by one thread.
+        let faces = unsafe { &mut *faces };
+        // SAFETY: the caller's arrays hold their counts.
+        let names = unsafe { slice(names, count) };
+        // SAFETY: the caller's buffer holds `strings_len` bytes.
+        let strings = unsafe { bytes(strings, strings_len) };
+        match (names, strings) {
+            (Ok(names), Some(strings)) => {
+                faces.default_name(names, existing_count as usize, strings)
+            }
+            _ => faces.default_name(&[], 1, &[]),
+        }
+    }))
+    .unwrap_or(std::ptr::null())
 }

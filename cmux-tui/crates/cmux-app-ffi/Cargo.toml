@@ -19,6 +19,13 @@ members = ["../cmux-background-ready", "../cmux-launch-record", "../cmux-launch-
 [lib]
 crate-type = ["staticlib"]
 
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+
 [dependencies]
 # The no-I/O agent list client (src/ffi.rs); the app owns the socket.
 acpmux-client = { path = "../acpmux-client" }

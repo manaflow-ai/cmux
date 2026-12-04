@@ -627,7 +627,7 @@ impl Hub {
             session
                 .stderr_tail
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
                 .rev()
                 .find(|l| super::exit_reason::explains_exit(l))

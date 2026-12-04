@@ -162,12 +162,17 @@ pub unsafe extern "C" fn cmux_pane_drop_screen_new(
     request: *const u8,
     request_len: usize,
 ) -> *mut PaneDropScreen {
-    // SAFETY: forwarded from this function's contract.
-    let Some(bytes) = (unsafe { input(request, request_len) }) else { return std::ptr::null_mut() };
-    match serde_json::from_slice::<Screen>(bytes) {
-        Ok(screen) => Box::into_raw(Box::new(PaneDropScreen { screen })),
-        Err(_) => std::ptr::null_mut(),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: forwarded from this function's contract.
+        let Some(bytes) = (unsafe { input(request, request_len) }) else {
+            return std::ptr::null_mut();
+        };
+        match serde_json::from_slice::<Screen>(bytes) {
+            Ok(screen) => Box::into_raw(Box::new(PaneDropScreen { screen })),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety

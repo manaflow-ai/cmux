@@ -29,7 +29,7 @@ pub struct TimerId(Instant, u64);
 impl Timers {
     pub fn schedule(&self, after: Duration, job: impl FnOnce() + Send + 'static) -> TimerId {
         let (lock, wake) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.next_id += 1;
         let key = (Instant::now() + after, state.next_id);
         state.jobs.insert(key, Box::new(job));
@@ -46,14 +46,14 @@ impl Timers {
 
     pub fn cancel(&self, id: TimerId) {
         let (lock, wake) = &*self.shared;
-        lock.lock().unwrap().jobs.remove(&(id.0, id.1));
+        lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner).jobs.remove(&(id.0, id.1));
         wake.notify_one();
     }
 
     /// Ends the thread; pending jobs never run.
     pub fn stop(&self) {
         let (lock, wake) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.stopped = true;
         state.jobs.clear();
         wake.notify_one();
@@ -62,7 +62,7 @@ impl Timers {
 
 fn run(shared: &(Mutex<State>, Condvar)) {
     let (lock, wake) = shared;
-    let mut state = lock.lock().unwrap();
+    let mut state = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     loop {
         if state.stopped {
             return;
@@ -73,7 +73,7 @@ fn run(shared: &(Mutex<State>, Condvar)) {
                 let job = state.jobs.remove(&key).expect("due job");
                 drop(state);
                 job();
-                state = lock.lock().unwrap();
+                state = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             Some(key) => state = wake.wait_timeout(state, key.0 - now).unwrap().0,
             None => state = wake.wait(state).unwrap(),

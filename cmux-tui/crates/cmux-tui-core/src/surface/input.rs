@@ -61,7 +61,7 @@ impl Surface {
             return result;
         }
         // Marked after the runtime lock, and only for bytes that reached the PTY.
-        let mut runtime = pty.runtime.lock().unwrap();
+        let mut runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (result, wrote) = match &mut *runtime {
             PtyRuntime::Local { writer, master, .. } => {
                 let master = master.as_deref().map(|master| master as &dyn MasterPty);
@@ -193,7 +193,8 @@ impl Surface {
             // Read the revision before the send: an install after it wakes
             // the wait below, so no reconnect is missed.
             let observed = pty.stream_progress.revision();
-            let sent = match &*pty.runtime.lock().unwrap() {
+            let sent = match &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
                 PtyRuntime::Hosted(host) => host.send(kind, bytes),
                 // Keep-on-exit: the final screen drops input (see
                 // write_bytes). Input that already failed to reach the host
@@ -239,7 +240,7 @@ impl Surface {
                 "browser surface does not accept PTY bytes",
             )));
         };
-        let mut runtime = pty.runtime.lock().unwrap();
+        let mut runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match &mut *runtime {
             PtyRuntime::Local { writer, .. } => writer
                 .write_all(bytes)
@@ -319,10 +320,10 @@ impl Surface {
         let mut pacer = pty.paste_pacer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         pacer.settle(&mut || Self::local_unread_input(pty), &mut crate::paste_pacing::SystemClock);
         let bracketed = {
-            let term = pty.term.lock().unwrap();
+            let term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             term.mode(2004, false)
         };
-        let mut runtime = pty.runtime.lock().unwrap();
+        let mut runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let PtyRuntime::Local { writer, master, .. } = &mut *runtime else {
             unreachable!("hosted paste returned above")
         };

@@ -398,7 +398,8 @@ impl PtyInputDispatcher {
 
     pub fn activate_session_generation(&mut self, session_generation: u64) {
         self.sender.session_generation = session_generation;
-        let mut state = self.sender.queue.state.lock().unwrap();
+        let mut state =
+            self.sender.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.active_session_generation = session_generation;
         state.failed_lanes.retain(|lane| lane.session_generation == session_generation);
         state.retired_in_flight_lanes.retain(|lane| lane.session_generation == session_generation);
@@ -415,7 +416,8 @@ impl PtyInputDispatcher {
     /// half-open remote session cannot hang terminal restoration forever.
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut state = self.sender.queue.state.lock().unwrap();
+        let mut state =
+            self.sender.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.closed = true;
         self.sender.queue.changed.notify_all();
         while (!state.events.is_empty()
@@ -486,7 +488,7 @@ impl PtyInputSender {
         mut event: PtyInputEvent,
     ) -> (PtyInputEnqueueResult, Option<u64>) {
         event.session_generation = self.session_generation;
-        let mut state = self.queue.state.lock().unwrap();
+        let mut state = self.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed {
             return (PtyInputEnqueueResult::Saturated, None);
         }
@@ -548,14 +550,14 @@ impl PtyInputSender {
     }
 
     pub fn cancel_release_reservation(&self, reservation_id: u64) {
-        let mut state = self.queue.state.lock().unwrap();
+        let mut state = self.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.release_reservations.cancel(reservation_id);
         self.queue.changed.notify_all();
     }
 
     pub fn retire_surface(&self, surface_id: SurfaceId) {
         let lane = PtyInputLane { session_generation: self.session_generation, surface_id };
-        let mut state = self.queue.state.lock().unwrap();
+        let mut state = self.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.failed_lanes.remove(&lane);
         let is_in_flight = state.in_flight.is_some_and(|input| input.lane == Some(lane))
             || state.in_flight_surface_operations.contains_key(&lane);
@@ -709,7 +711,8 @@ impl PtyInputSender {
 
 impl Drop for PtyInputDispatcher {
     fn drop(&mut self) {
-        let mut state = self.sender.queue.state.lock().unwrap();
+        let mut state =
+            self.sender.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.closed = true;
         if !state.shutdown_release_drain {
             state.events.clear();
@@ -828,29 +831,46 @@ fn enqueue_bounded_with_evictions(
     if consumes_reservation {
         projected_bytes = projected_bytes.saturating_sub(RESERVED_RELEASE_BYTES);
     }
-    while projected > capacity || projected_bytes > max_bytes {
-        let Some(index) = events.iter().position(|queued| queued.kind == PtyInputKind::Motion)
-        else {
+    if projected > capacity || projected_bytes > max_bytes {
+        let initial_len = events.len();
+        let mut evicted_before_replaced = 0usize;
+        for original_index in 0..initial_len {
+            let Some(queued) = events.pop_front() else {
+                break;
+            };
+            if (projected > capacity || projected_bytes > max_bytes)
+                && queued.kind == PtyInputKind::Motion
+            {
+                if let Some((replace_index, _)) = replaced.as_ref()
+                    && original_index < *replace_index
+                {
+                    evicted_before_replaced += 1;
+                }
+                let removed_len = queued.queued_byte_len();
+                *queued_bytes = queued_bytes.saturating_sub(removed_len);
+                projected = projected.saturating_sub(1);
+                projected_bytes = projected_bytes.saturating_sub(removed_len);
+                evicted.push(PtyOperationFailure {
+                    session_generation: queued.session_generation,
+                    surface_id: Some(queued.surface_id),
+                    kind: Some(PtyInputKind::Motion),
+                    reservation_id: queued.reservation_id,
+                    label: queued.label,
+                    error: "evicted from the bounded PTY queue before delivery".to_string(),
+                    lane_failed: false,
+                    delivery: PtyOperationDelivery::KnownNotDelivered,
+                });
+            } else {
+                events.push_back(queued);
+            }
+        }
+        if projected > capacity || projected_bytes > max_bytes {
             if let Some((index, previous)) = replaced.take() {
                 *queued_bytes += previous.queued_byte_len();
-                events.insert(index, previous);
+                events.insert(index.saturating_sub(evicted_before_replaced), previous);
             }
             return BoundedEnqueueOutcome { accepted: false, evicted, superseded: None };
-        };
-        let removed = events.remove(index).unwrap();
-        *queued_bytes = queued_bytes.saturating_sub(removed.queued_byte_len());
-        projected -= 1;
-        projected_bytes = projected_bytes.saturating_sub(removed.queued_byte_len());
-        evicted.push(PtyOperationFailure {
-            session_generation: removed.session_generation,
-            surface_id: Some(removed.surface_id),
-            kind: Some(PtyInputKind::Motion),
-            reservation_id: removed.reservation_id,
-            label: removed.label,
-            error: "evicted from the bounded PTY queue before delivery".to_string(),
-            lane_failed: false,
-            delivery: PtyOperationDelivery::KnownNotDelivered,
-        });
+        }
     }
 
     if event.kind == PtyInputKind::Press {
@@ -881,7 +901,7 @@ fn enqueue_bounded_with_evictions(
 fn worker(queue: Arc<SharedQueue>, on_failure: Arc<dyn Fn(PtyOperationFailure) + Send + Sync>) {
     loop {
         let event = {
-            let mut state = queue.state.lock().unwrap();
+            let mut state = queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             loop {
                 if let Some(event) = dequeue_ready_event(&mut state) {
                     break event;
@@ -960,11 +980,16 @@ fn spawn_surface_operation(
     let worker_queue = queue.clone();
     let worker_failure = on_failure.clone();
     let spawn = std::thread::Builder::new().name("mux-surface-operation".into()).spawn(move || {
-        let event = worker_pending.lock().unwrap().take().unwrap();
+        let event = worker_pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap();
         process_event(worker_queue, worker_failure, event);
     });
     if let Err(error) = spawn {
-        let event = pending.lock().unwrap().take().unwrap();
+        let event =
+            pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap();
         fail_surface_operation_spawn(queue, on_failure, event, error);
     }
 }
@@ -987,7 +1012,7 @@ fn fail_surface_operation_spawn(
         lane_failed: false,
         delivery: PtyOperationDelivery::KnownNotDelivered,
     });
-    let mut state = queue.state.lock().unwrap();
+    let mut state = queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     state.in_flight_surface_operations.remove(&lane);
     state.retired_in_flight_lanes.remove(&lane);
     queue.changed.notify_all();
@@ -1097,7 +1122,7 @@ fn process_event(
             },
         })
     });
-    let mut state = queue.state.lock().unwrap();
+    let mut state = queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired_lane =
         ordering_lane.is_some_and(|lane| state.retired_in_flight_lanes.remove(&lane));
     let mut canceled = Vec::new();
@@ -1174,7 +1199,7 @@ fn process_event(
     for failure in canceled {
         on_failure(failure);
     }
-    let mut state = queue.state.lock().unwrap();
+    let mut state = queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(lane) = concurrent_surface.then_some(ordering_lane).flatten() {
         state.in_flight_surface_operations.remove(&lane);
     } else {

@@ -840,7 +840,12 @@ impl Hub {
             None => rx.await.unwrap_or_else(|_| json!({"outcome":"cancelled"})),
         };
         // An ancestor's answer: written under its fence (`subsession_answer.rs`).
-        if let Some(fence) = self.answer_fences.lock().unwrap().remove(&permission_id) {
+        if let Some(fence) = self
+            .answer_fences
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&permission_id)
+        {
             keep_answer_fence(fence);
         }
         // Who answered for the person (`hub/person.rs` answered_by): audit
@@ -1133,7 +1138,10 @@ impl Hub {
             // (`ANSWER_FENCE`), here under the prompt's lock, where it won, so a losing answer
             // never takes it away (review 81 of #23322).
             if let Some(fence) = answerer.fence {
-                self.answer_fences.lock().unwrap().insert(permission_id.to_owned(), fence.clone());
+                self.answer_fences
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(permission_id.to_owned(), fence.clone());
             }
             // A person's answer names them beside any device (`author.rs`), after the person
             // rule above, which it never satisfies.
@@ -1189,7 +1197,10 @@ impl Hub {
         // tell the caller instead of acknowledging an answer that was never delivered.
         if pending.reply.send(outcome).is_err() {
             if let Some(fence) = answerer.fence {
-                self.answer_fences.lock().unwrap().remove(permission_id);
+                self.answer_fences
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(permission_id);
                 fence.cut();
             }
             return Err(RpcError::not_found(

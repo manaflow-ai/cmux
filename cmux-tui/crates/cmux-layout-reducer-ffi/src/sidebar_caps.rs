@@ -4,8 +4,9 @@
 //! indices to draw and the tail row ("Show N more", "Show less"); the work is
 //! the rows drawn, never the hidden ones.
 
-use crate::{ERR_BUFFER, ERR_NULL, OK};
+use crate::{ERR_BUFFER, ERR_NULL, ERR_PANIC, OK};
 use cmux_layout_reducer::sidebar_caps::{self, Active, ProjectCaps, Tail};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 
 /// One active member (`CmuxSidebarActive`): its index and its `flag` bits.
@@ -91,36 +92,39 @@ pub unsafe extern "C" fn cmux_sidebar_project_rows(
     out_capacity: usize,
     tail: *mut CmuxSidebarProjectTail,
 ) -> i32 {
-    if caps.is_null() || tail.is_null() {
-        return ERR_NULL;
-    }
-    let Some(active) = (unsafe { actives(active, active_len) }) else { return ERR_NULL };
-    // SAFETY: checked non-null; the caller owns it for this call.
-    let c = unsafe { *caps };
-    let caps = ProjectCaps {
-        cap: c.cap,
-        revealed: c.revealed,
-        floats: c.floats != 0,
-        include_working: c.include_working != 0,
-    };
-    let projected = sidebar_caps::project_rows(count, &active, &caps);
-    let (kind, hidden, next) = match projected.tail {
-        Tail::None => (TAIL_NONE, 0, 0),
-        Tail::ShowMore { hidden, next } => (TAIL_SHOW_MORE, hidden, next),
-        Tail::ShowLess => (TAIL_SHOW_LESS, 0, 0),
-    };
-    let answer = CmuxSidebarProjectTail {
-        kind,
-        reserved: [0; 3],
-        hidden,
-        next,
-        floated: projected.floated,
-        rows: projected.rows.len() as u32,
-        revealed_after_press: sidebar_caps::after_press(projected.tail, &caps),
-    };
-    // SAFETY: checked non-null and writable.
-    unsafe { *tail = answer };
-    unsafe { write(&projected.rows, out, out_capacity) }
+    catch_unwind(AssertUnwindSafe(|| {
+        if caps.is_null() || tail.is_null() {
+            return ERR_NULL;
+        }
+        let Some(active) = (unsafe { actives(active, active_len) }) else { return ERR_NULL };
+        // SAFETY: checked non-null; the caller owns it for this call.
+        let c = unsafe { *caps };
+        let caps = ProjectCaps {
+            cap: c.cap,
+            revealed: c.revealed,
+            floats: c.floats != 0,
+            include_working: c.include_working != 0,
+        };
+        let projected = sidebar_caps::project_rows(count, &active, &caps);
+        let (kind, hidden, next) = match projected.tail {
+            Tail::None => (TAIL_NONE, 0, 0),
+            Tail::ShowMore { hidden, next } => (TAIL_SHOW_MORE, hidden, next),
+            Tail::ShowLess => (TAIL_SHOW_LESS, 0, 0),
+        };
+        let answer = CmuxSidebarProjectTail {
+            kind,
+            reserved: [0; 3],
+            hidden,
+            next,
+            floated: projected.floated,
+            rows: projected.rows.len() as u32,
+            revealed_after_press: sidebar_caps::after_press(projected.tail, &caps),
+        };
+        // SAFETY: checked non-null and writable.
+        unsafe { *tail = answer };
+        unsafe { write(&projected.rows, out, out_capacity) }
+    }))
+    .unwrap_or(ERR_PANIC)
 }
 
 /// The "Needs you" section's rows (drawn places) into `out`, at most `limit`
@@ -141,15 +145,18 @@ pub unsafe extern "C" fn cmux_sidebar_needs_you(
     out_len: *mut usize,
     more: *mut u32,
 ) -> i32 {
-    if out_len.is_null() || more.is_null() {
-        return ERR_NULL;
-    }
-    let Some(rows) = (unsafe { actives(rows, rows_len) }) else { return ERR_NULL };
-    let answer = sidebar_caps::needs_you(&rows, include_working != 0, limit);
-    // SAFETY: checked non-null and writable.
-    unsafe {
-        *out_len = answer.rows.len();
-        *more = answer.more;
-    }
-    unsafe { write(&answer.rows, out, out_capacity) }
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_len.is_null() || more.is_null() {
+            return ERR_NULL;
+        }
+        let Some(rows) = (unsafe { actives(rows, rows_len) }) else { return ERR_NULL };
+        let answer = sidebar_caps::needs_you(&rows, include_working != 0, limit);
+        // SAFETY: checked non-null and writable.
+        unsafe {
+            *out_len = answer.rows.len();
+            *more = answer.more;
+        }
+        unsafe { write(&answer.rows, out, out_capacity) }
+    }))
+    .unwrap_or(ERR_PANIC)
 }

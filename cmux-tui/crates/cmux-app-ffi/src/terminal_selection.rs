@@ -11,6 +11,8 @@
 //! Per pointer event, in process, no allocation and no JSON. These functions
 //! only check pointers; none panics on any input.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use cmux_motion::terminal_selection::CmuxTerminalSelection;
 
 /// Whether a left press with `keys` needs to know if the program has the
@@ -24,8 +26,11 @@ pub unsafe extern "C" fn cmux_terminal_selection_press_asks_capture(
     state: *const CmuxTerminalSelection,
     keys: u32,
 ) -> bool {
-    // SAFETY: `state` is null or readable per the contract above.
-    unsafe { state.as_ref() }.is_some_and(|s| s.press_asks_capture(keys))
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `state` is null or readable per the contract above.
+        unsafe { state.as_ref() }.is_some_and(|s| s.press_asks_capture(keys))
+    }))
+    .unwrap_or(false)
 }
 
 /// A left press with `keys`; `captured` is whether the program has the mouse.
@@ -40,11 +45,14 @@ pub unsafe extern "C" fn cmux_terminal_selection_press(
     keys: u32,
     captured: bool,
 ) -> u32 {
-    // SAFETY: `state` is null or writable per the contract above.
-    match unsafe { state.as_mut() } {
-        Some(s) => s.press(keys, captured),
-        None => keys,
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `state` is null or writable per the contract above.
+        match unsafe { state.as_mut() } {
+            Some(s) => s.press(keys, captured),
+            None => keys,
+        }
+    }))
+    .unwrap_or(keys)
 }
 
 /// The keys Ghostty gets with a drag or the release of the press held now
@@ -57,8 +65,11 @@ pub unsafe extern "C" fn cmux_terminal_selection_following(
     state: *const CmuxTerminalSelection,
     keys: u32,
 ) -> u32 {
-    // SAFETY: `state` is null or readable per the contract above.
-    unsafe { state.as_ref() }.map_or(keys, |s| s.following(keys))
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `state` is null or readable per the contract above.
+        unsafe { state.as_ref() }.map_or(keys, |s| s.following(keys))
+    }))
+    .unwrap_or(keys)
 }
 
 /// A drag of the left press. True once per terminal, when the app shows the
@@ -70,8 +81,11 @@ pub unsafe extern "C" fn cmux_terminal_selection_following(
 pub unsafe extern "C" fn cmux_terminal_selection_dragged(
     state: *mut CmuxTerminalSelection,
 ) -> bool {
-    // SAFETY: `state` is null or writable per the contract above.
-    unsafe { state.as_mut() }.is_some_and(|s| s.dragged())
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `state` is null or writable per the contract above.
+        unsafe { state.as_mut() }.is_some_and(|s| s.dragged())
+    }))
+    .unwrap_or(false)
 }
 
 /// The left button's release, after its keys went out. Does nothing for a
@@ -81,10 +95,12 @@ pub unsafe extern "C" fn cmux_terminal_selection_dragged(
 /// `state` is null or points to a writable `CmuxTerminalSelection`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_terminal_selection_released(state: *mut CmuxTerminalSelection) {
-    // SAFETY: `state` is null or writable per the contract above.
-    if let Some(s) = unsafe { state.as_mut() } {
-        s.released();
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `state` is null or writable per the contract above.
+        if let Some(s) = unsafe { state.as_mut() } {
+            s.released();
+        }
+    }));
 }
 
 #[cfg(test)]

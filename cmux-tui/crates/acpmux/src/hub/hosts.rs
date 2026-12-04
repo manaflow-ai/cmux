@@ -1083,26 +1083,27 @@ impl Hub {
                     session
                         .awaiting_reply
                         .store(work.turn_persons && !work.turn_trigger, Ordering::SeqCst);
-                    *session.turn.lock().unwrap() = Some(TurnInfo {
-                        trigger: work.turn_trigger,
-                        started_at,
-                        client,
-                        masked_preview: super::auto_resume::shown_line(&line),
-                        prompt_preview: prompt,
-                        turn_id: turn_id.clone(),
-                        prompt_id: prompt_id.clone(),
-                        turn_seq,
-                        // Who prompted (`turn_started`); an older record without it is Web.
-                        control,
-                        doing: work.doing.clone(),
-                        // A restart keeps no provenance of the turn: its History line stays.
-                        notice: false,
-                        // As logged (`turn_started` `persons`); an older record's takes notices.
-                        persons: work.turn_persons,
-                        accepted: true,
-                        // The paired device that sent it, as logged (`turn_started` `device`).
-                        device: work.turn_device.clone().filter(|_| control == Control::Web),
-                    });
+                    *session.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(TurnInfo {
+                            trigger: work.turn_trigger,
+                            started_at,
+                            client,
+                            masked_preview: super::auto_resume::shown_line(&line),
+                            prompt_preview: prompt,
+                            turn_id: turn_id.clone(),
+                            prompt_id: prompt_id.clone(),
+                            turn_seq,
+                            // Who prompted (`turn_started`); an older record without it is Web.
+                            control,
+                            doing: work.doing.clone(),
+                            // A restart keeps no provenance of the turn: its History line stays.
+                            notice: false,
+                            // As logged (`turn_started` `persons`); an older record's takes notices.
+                            persons: work.turn_persons,
+                            accepted: true,
+                            // The paired device that sent it, as logged (`turn_started` `device`).
+                            device: work.turn_device.clone().filter(|_| control == Control::Web),
+                        });
                     if work.turn_trigger {
                         self.restore_trigger_background(session, &turn_id);
                     }

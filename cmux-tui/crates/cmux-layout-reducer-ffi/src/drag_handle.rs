@@ -90,10 +90,11 @@ pub unsafe extern "C" fn cmux_sidebar_drag_new(
     request: *const u8,
     request_len: usize,
 ) -> *mut Drag {
-    match parse(request, request_len) {
+    catch_unwind(AssertUnwindSafe(|| match parse(request, request_len) {
         Some(request) => Box::into_raw(Box::new(Drag { request, last: Last::default() })),
         None => std::ptr::null_mut(),
-    }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -156,7 +157,7 @@ pub unsafe extern "C" fn cmux_sidebar_tab_drag_new(
     request: *const u8,
     request_len: usize,
 ) -> *mut TabDrag {
-    match parse(request, request_len) {
+    catch_unwind(AssertUnwindSafe(|| match parse(request, request_len) {
         Some(request) => Box::into_raw(Box::new(TabDrag {
             request,
             drop: Last::default(),
@@ -164,7 +165,8 @@ pub unsafe extern "C" fn cmux_sidebar_tab_drag_new(
             refusal: Last::default(),
         })),
         None => std::ptr::null_mut(),
-    }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -254,13 +256,16 @@ pub unsafe extern "C" fn cmux_sidebar_base_y(
     gap_height: f64,
     base_y: *mut f64,
 ) -> u8 {
-    let Some(y) = sidebar_drop::base_y(display_y, gap(has_gap, gap_y), gap_height) else {
-        return 0;
-    };
-    if base_y.is_null() {
-        return 0;
-    }
-    // SAFETY: checked non-null; writable by the caller's contract.
-    unsafe { *base_y = y };
-    1
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(y) = sidebar_drop::base_y(display_y, gap(has_gap, gap_y), gap_height) else {
+            return 0;
+        };
+        if base_y.is_null() {
+            return 0;
+        }
+        // SAFETY: checked non-null; writable by the caller's contract.
+        unsafe { *base_y = y };
+        1
+    }))
+    .unwrap_or(0)
 }

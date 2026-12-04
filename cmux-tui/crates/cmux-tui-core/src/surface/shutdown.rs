@@ -14,7 +14,8 @@ impl Surface {
         // in place: taking it and putting it back let a concurrent caller
         // see an empty slot and return while the handle was restored later.
         let reaper = {
-            let mut slot = pty.reaper_thread.lock().unwrap();
+            let mut slot =
+                pty.reaper_thread.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot
                 .as_ref()
                 .is_some_and(|reaper| reaper.thread().id() == std::thread::current().id())
@@ -31,7 +32,8 @@ impl Surface {
                     eprintln!("cmux-tui: child reaper thread panicked during shutdown");
                 }
             } else {
-                *pty.reaper_thread.lock().unwrap() = Some(reaper);
+                *pty.reaper_thread.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some(reaper);
                 eprintln!(
                     "cmux-tui: child reaper did not stop before the shared shutdown deadline"
                 );
@@ -39,13 +41,18 @@ impl Surface {
         }
         // A holder terminal's reader runs its reaper's work as its tail, so
         // this can run on the reader thread itself: never join it there.
-        let reader = pty.reader_thread.lock().unwrap().take().filter(|reader| {
-            let own = reader.thread().id() == std::thread::current().id();
-            if own {
-                eprintln!("cmux-tui: terminal reader skipped self-join during shutdown");
-            }
-            !own
-        });
+        let reader = pty
+            .reader_thread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .filter(|reader| {
+                let own = reader.thread().id() == std::thread::current().id();
+                if own {
+                    eprintln!("cmux-tui: terminal reader skipped self-join during shutdown");
+                }
+                !own
+            });
         if reader.is_none()
             && pty.reader_detached.load(Ordering::Acquire)
             && !pty.reader_completion.wait_until(deadline)
@@ -156,7 +163,8 @@ impl Surface {
                 pty.input_port.reconnect_ended();
                 pty.cancel_host_fence_wait();
                 {
-                    let mut runtime = pty.runtime.lock().unwrap();
+                    let mut runtime =
+                        pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     match &mut *runtime {
                         PtyRuntime::Local { killer, .. } => {
                             let _ = killer.kill();
@@ -194,7 +202,9 @@ impl Surface {
         match self {
             #[cfg(any(unix, windows))]
             Surface::Pty(pty) => {
-                if let PtyRuntime::Hosted(host) = &*pty.runtime.lock().unwrap() {
+                if let PtyRuntime::Hosted(host) =
+                    &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                {
                     pty.owner_detaching.store(true, Ordering::Release);
                     // A port writer waiting for a reconnect fails its frame now (#35082 review 2). The port lock is a
                     // leaf (no holder of it waits for another lock), so it is safe under the runtime lock.
@@ -203,13 +213,16 @@ impl Surface {
                     host.disconnect();
                     return;
                 }
-                if matches!(&*pty.runtime.lock().unwrap(), PtyRuntime::ExitedHosted) {
+                if matches!(
+                    &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                    PtyRuntime::ExitedHosted
+                ) {
                     return;
                 }
                 // The holder keeps the shell; the next daemon re-attaches.
                 #[cfg(unix)]
                 if let PtyRuntime::Local { holder: Some(holder), .. } =
-                    &*pty.runtime.lock().unwrap()
+                    &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
                 {
                     pty.owner_detaching.store(true, Ordering::Release);
                     // A port writer waiting for a reconnect fails its frame now (#35082 review 2). The port lock is a
@@ -234,7 +247,7 @@ impl Surface {
         }
         #[cfg(any(unix, windows))]
         if let Some(pty) = self.as_pty() {
-            let runtime = pty.runtime.lock().unwrap();
+            let runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let PtyRuntime::Hosted(host) = &*runtime {
                 pty.owner_detaching.store(true, Ordering::Release);
                 // A port writer waiting for a reconnect fails its frame now (#35082 review 2). The port lock is a
@@ -269,7 +282,8 @@ impl Surface {
     pub(crate) fn persist_host_workspace(&self, workspace_key: &str) -> anyhow::Result<()> {
         #[cfg(any(unix, windows))]
         if let Some(pty) = self.as_pty()
-            && let PtyRuntime::Hosted(host) = &mut *pty.runtime.lock().unwrap()
+            && let PtyRuntime::Hosted(host) =
+                &mut *pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             return host.persist_workspace(workspace_key);
         }
@@ -283,7 +297,7 @@ impl Surface {
         #[cfg(any(unix, windows))]
         {
             let Some(pty) = self.as_pty() else { return Ok(false) };
-            let mut runtime = pty.runtime.lock().unwrap();
+            let mut runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let PtyRuntime::Hosted(host) = &mut *runtime else { return Ok(false) };
             host.activate_launched_host().map_err(anyhow::Error::new)
         }

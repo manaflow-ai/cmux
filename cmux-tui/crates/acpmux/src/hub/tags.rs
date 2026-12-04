@@ -45,7 +45,7 @@ impl Hub {
         ttl_seconds: Option<u64>,
     ) -> Result<bool, RpcError> {
         {
-            let mut m = session.meta.lock().unwrap();
+            let mut m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some((set, remove)) = change(&m) else {
                 return Ok(false);
             };

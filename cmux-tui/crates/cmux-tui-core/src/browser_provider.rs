@@ -108,7 +108,7 @@ impl BrowserProviderRegistry {
         client: u64,
         registration: BrowserProviderRegistration,
     ) -> anyhow::Result<BrowserProviderSnapshot> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (other_client, existing) in &state.registrations {
             if *other_client == client {
                 continue;
@@ -134,7 +134,7 @@ impl BrowserProviderRegistry {
     }
 
     pub(crate) fn unregister(&self, client: u64) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.registrations.remove(&client).is_none() {
             return false;
         }
@@ -144,11 +144,14 @@ impl BrowserProviderRegistry {
     }
 
     pub(crate) fn snapshot(&self) -> Option<BrowserProviderSnapshot> {
-        Self::snapshot_locked(&self.state.lock().unwrap())
+        Self::snapshot_locked(&self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     pub(crate) fn target(&self, tab_id: &TabPublicId) -> Option<BrowserProviderTargetLease> {
-        Self::target_locked(&self.state.lock().unwrap(), tab_id)
+        Self::target_locked(
+            &self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            tab_id,
+        )
     }
 
     pub(crate) fn wait_for_target(
@@ -156,7 +159,7 @@ impl BrowserProviderRegistry {
         tab_id: &TabPublicId,
         canceled: impl Fn() -> bool,
     ) -> Option<BrowserProviderTargetLease> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if let Some(lease) = Self::target_locked(&state, tab_id) {
                 return Some(lease);
@@ -164,7 +167,10 @@ impl BrowserProviderRegistry {
             if canceled() {
                 return None;
             }
-            let (next, _) = self.changed.wait_timeout(state, Duration::from_millis(250)).unwrap();
+            let (next, _) = self
+                .changed
+                .wait_timeout(state, Duration::from_millis(250))
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = next;
         }
     }
@@ -176,7 +182,7 @@ impl BrowserProviderRegistry {
         timeout: Duration,
     ) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if state.revision != revision {
                 return true;
@@ -188,7 +194,10 @@ impl BrowserProviderRegistry {
             if remaining.is_zero() {
                 return true;
             }
-            let (next, wait) = self.changed.wait_timeout(state, remaining).unwrap();
+            let (next, wait) = self
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = next;
             if wait.timed_out() {
                 return true;

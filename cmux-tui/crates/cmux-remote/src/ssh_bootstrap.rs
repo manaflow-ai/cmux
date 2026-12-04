@@ -842,8 +842,8 @@ impl SshBootstrapper {
         command.arg(posix_shell_command(remote_command));
         match encoding {
             UploadEncoding::Raw => {
-                let source = std::fs::File::open(source).map_err(BootstrapError::Io)?;
-                command.stdin(Stdio::from(source));
+                let source = tokio::fs::File::open(source).await.map_err(BootstrapError::Io)?;
+                command.stdin(Stdio::from(source.into_std().await));
                 self.run_child_with_timeout(command, self.config.timeout, None).await
             }
             UploadEncoding::Gzip => {

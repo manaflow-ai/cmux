@@ -12,9 +12,12 @@ impl Surface {
     /// readers signal progress only after applying actual output bytes.
     pub fn with_terminal<R>(&self, f: impl FnOnce(&mut Terminal) -> R) -> Option<R> {
         let pty = self.as_pty()?;
-        let mut term = pty.term.lock().unwrap();
+        let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = f(&mut term);
-        pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
+        pty.mouse_encoders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sync_from_terminal(&term);
         Some(result)
     }
 
@@ -55,24 +58,33 @@ impl Surface {
         // One request at a time per surface: the acknowledgement is awaited
         // without the runtime lock, which the reconnecting reader needs
         // before it can read the new stream.
-        let _request = pty.kitty_limits_request.lock().unwrap();
+        let _request =
+            pty.kitty_limits_request.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         #[cfg(any(unix, windows))]
         let next = {
-            let pending = match &*pty.runtime.lock().unwrap() {
-                PtyRuntime::Hosted(host) => {
-                    if *pty.kitty_graphics_limits.lock().unwrap() == requested {
-                        return Ok(());
+            let pending =
+                match &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    PtyRuntime::Hosted(host) => {
+                        if *pty
+                            .kitty_graphics_limits
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            == requested
+                        {
+                            return Ok(());
+                        }
+                        Some(host.begin_kitty_graphics_limits(requested, deadline)?)
                     }
-                    Some(host.begin_kitty_graphics_limits(requested, deadline)?)
-                }
-                PtyRuntime::ExitedHosted | PtyRuntime::Local { .. } => None,
-            };
+                    PtyRuntime::ExitedHosted | PtyRuntime::Local { .. } => None,
+                };
             match pending {
                 Some(Some(pending)) => {
                     pending.wait()?;
                     // The host committed them; a smart host's resync reopens the
                     // mirror later, so a repeat request compares against this.
-                    *pty.kitty_graphics_limits.lock().unwrap() = requested;
+                    *pty.kitty_graphics_limits
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = requested;
                     return Ok(());
                 }
                 // Older hosts cannot carry Kitty sidecar state. Keep the
@@ -84,8 +96,9 @@ impl Surface {
         #[cfg(not(any(unix, windows)))]
         let next = requested;
         let graphics_changed = {
-            let mut term = pty.term.lock().unwrap();
-            let mut limits = pty.kitty_graphics_limits.lock().unwrap();
+            let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut limits =
+                pty.kitty_graphics_limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if *limits == next {
                 return Ok(());
             }
@@ -93,7 +106,8 @@ impl Surface {
             *limits = next;
             pty.resynchronize_attach_taps_locked(&mut term);
             if graphics_changed {
-                let mut render = pty.render.lock().unwrap();
+                let mut render =
+                    pty.render.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 render.state.clear_kitty_graphics_cache();
                 render.latest = None;
                 render.initial_graphics = None;
@@ -138,7 +152,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             anyhow::bail!("browser surface does not have a VT terminal");
         };
-        let mut term = pty.term.lock().unwrap();
+        let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let text = match text {
             ScreenText::Rows => term.active_text()?,
             ScreenText::Unwrapped => term.active_text_unwrapped()?,
@@ -221,7 +235,7 @@ impl Surface {
         let Some(pty) = self.as_pty() else {
             anyhow::bail!("browser surface does not have a VT terminal");
         };
-        Ok(f(&mut pty.term.lock().unwrap()))
+        Ok(f(&mut pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner)))
     }
 
     /// [`Self::try_with_terminal`] for a reader that only looks: a parked

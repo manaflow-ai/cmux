@@ -59,3 +59,11 @@ fn proto_writes_the_golden_bytes_and_the_host_reads_them() {
         vec![(FRAME_CONTROL, br#"{"t":"stop"}"#.to_vec()), (FRAME_DATAGRAM, vec![7, 7, 7])]
     );
 }
+
+#[test]
+fn write_frame_rejects_payload_over_max_frame() {
+    let (mut tx, _rx) = pair();
+    let oversized = vec![0u8; MAX_FRAME + 1];
+    let err = write_frame(&mut tx, FRAME_DATAGRAM, &oversized).expect_err("oversized");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+}

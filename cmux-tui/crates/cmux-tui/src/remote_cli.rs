@@ -1170,14 +1170,17 @@ fn client_relay_options(
                 if !is_relay_route(&endpoint) {
                     return Err(anyhow!(messages.relay_shorthand_requires_relay_route(&display)));
                 }
+                let slot = slots
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| anyhow!(messages.relay_credential_pair_required))?;
+                let credential = credentials
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| anyhow!(messages.relay_credential_pair_required))?;
                 Ok(BTreeMap::from([(
                     endpoint.to_string(),
-                    RelayClientOptions {
-                        slot: slots.into_iter().next().unwrap(),
-                        credentials: client_relay_credential(
-                            credentials.into_iter().next().unwrap(),
-                        )?,
-                    },
+                    RelayClientOptions { slot, credentials: client_relay_credential(credential)? },
                 )]))
             }
             _ => Err(anyhow!(messages.multiple_relay_credentials_require_routes)),

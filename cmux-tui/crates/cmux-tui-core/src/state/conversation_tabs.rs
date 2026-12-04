@@ -125,7 +125,8 @@ impl Mux {
             });
             let write =
                 |tx: &rusqlite::Transaction<'_>| write_conversation_tab(tx, &id, &record, key);
-            let mut registry = self.workspace_registry.lock().unwrap();
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             registry.put_frontend_browser(browser_id.as_str(), &frontend, Some(&write))?;
             self.reload_presentation(&registry)?;
         }
@@ -169,7 +170,10 @@ impl Mux {
             Err(error) => {
                 // A keyed creation keeps its record, so a retry resumes it.
                 if key.is_none() {
-                    let mut registry = self.workspace_registry.lock().unwrap();
+                    let mut registry = self
+                        .workspace_registry
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
                         let _ = self.reload_presentation(&registry);
                     }

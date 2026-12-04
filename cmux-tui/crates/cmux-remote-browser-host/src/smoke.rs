@@ -11,6 +11,7 @@
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -113,185 +114,256 @@ fn write_png(
     w: usize,
     h: usize,
 ) -> Result<(), String> {
-    let mut rgba = Vec::with_capacity(w * h * 4);
+    if w == 0 || h == 0 || base.is_null() {
+        return Err("empty or null surface".to_string());
+    }
+    let width_u32 = u32::try_from(w).map_err(|_| "image dimensions overflow".to_string())?;
+    let height_u32 = u32::try_from(h).map_err(|_| "image dimensions overflow".to_string())?;
+    let row_bytes = w.checked_mul(4).ok_or_else(|| "row size overflow".to_string())?;
+    if stride < row_bytes {
+        return Err("surface stride smaller than row".to_string());
+    }
+    let total = row_bytes
+        .checked_mul(h)
+        .filter(|&n| n <= isize::MAX as usize)
+        .ok_or_else(|| "image size overflow".to_string())?;
+    let _span = (h - 1)
+        .checked_mul(stride)
+        .and_then(|o| o.checked_add(row_bytes))
+        .filter(|&n| n <= isize::MAX as usize)
+        .ok_or_else(|| "surface stride overflow".to_string())?;
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(total).map_err(|_| "image buffer out of memory".to_string())?;
     for y in 0..h {
-        // SAFETY: the surface is locked and holds h rows of `stride` bytes.
-        let row = unsafe { std::slice::from_raw_parts(base.add(y * stride), w * 4) };
+        // SAFETY: the surface is locked, holds `h` rows of `stride` bytes, and
+        // `(h - 1) * stride + row_bytes <= isize::MAX` was validated above.
+        let row = unsafe { std::slice::from_raw_parts(base.add(y * stride), row_bytes) };
         for px in row.chunks_exact(4) {
             rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
         }
     }
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width_u32, height_u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().and_then(|mut wr| wr.write_image_data(&rgba)).map_err(|e| e.to_string())
 }
 
-unsafe extern "C" fn on_ready(_: *mut c_void) {
-    let url = CString::new(PAGE).unwrap_or_default();
-    // SAFETY: plain values; on the UI thread.
-    unsafe {
-        rb_shim_set_screen(1200, 800, 2.0);
-        rb_shim_open_tab(1, url.as_ptr(), 1200, 800);
-        rb_shim_post_delayed(watchdog, std::ptr::null_mut(), WATCHDOG_MS);
+struct FrameLeaseGuard(i64);
+
+impl Drop for FrameLeaseGuard {
+    fn drop(&mut self) {
+        // SAFETY: the lease came from `on_frame` and is released once on exit or unwind.
+        unsafe { rb_shim_frame_release(self.0) };
     }
+}
+
+struct SurfaceLockGuard(*mut c_void);
+
+impl Drop for SurfaceLockGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was locked with `LOCK_READ_ONLY` and stays valid until the enclosing
+        // `FrameLeaseGuard` releases the frame lease.
+        unsafe {
+            IOSurfaceUnlock(self.0, LOCK_READ_ONLY, std::ptr::null_mut());
+        }
+    }
+}
+
+unsafe extern "C" fn on_ready(_: *mut c_void) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let url = CString::new(PAGE).unwrap_or_default();
+        // SAFETY: plain values; on the UI thread.
+        unsafe {
+            rb_shim_set_screen(1200, 800, 2.0);
+            rb_shim_open_tab(1, url.as_ptr(), 1200, 800);
+            rb_shim_post_delayed(watchdog, std::ptr::null_mut(), WATCHDOG_MS);
+        }
+    }));
 }
 
 /// Ends a smoke that stalled (no title, no capture) with what it has.
 unsafe extern "C" fn watchdog(_: *mut c_void) {
-    if with(|s| s.finished).unwrap_or(true) {
-        return;
-    }
-    with(|s| {
-        s.error.get_or_insert_with(|| format!("watchdog: not finished after {WATCHDOG_MS} ms"));
-    });
-    // SAFETY: on the UI thread.
-    unsafe { finish(std::ptr::null_mut()) }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if with(|s| s.finished).unwrap_or(true) {
+            return;
+        }
+        with(|s| {
+            s.error.get_or_insert_with(|| format!("watchdog: not finished after {WATCHDOG_MS} ms"));
+        });
+        // SAFETY: on the UI thread.
+        unsafe { finish(std::ptr::null_mut()) }
+    }));
 }
 
 unsafe extern "C" fn on_tab_created(_: *mut c_void, _request: c_int, browser: c_int) {
-    with(|s| s.browser = Some(browser));
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        with(|s| s.browser = Some(browser));
+    }));
 }
 
 /// The page sets its title to `ready` when its script has run; the capture
 /// starts then (as in the fork's embedder test), when the tab has its view.
 unsafe extern "C" fn on_title(_: *mut c_void, browser: c_int, title: *const c_char) {
-    // SAFETY: the shim passes a NUL-terminated string for the call.
-    let title = unsafe { std::ffi::CStr::from_ptr(title) }.to_string_lossy();
-    if title != "ready" || with(|s| s.capture_started).unwrap_or(true) {
-        return;
-    }
-    // SAFETY: plain values; on the UI thread.
-    let started = unsafe { rb_shim_capture(browser, 1, 0) } == 1;
-    with(|s| {
-        s.capture_started = true;
-        if !started {
-            s.error = Some("rb_shim_capture returned 0".to_string());
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if title.is_null() {
+            return;
         }
-    });
-    // Let the first frames land and the page settle, then measure idle.
-    // SAFETY: plain values.
-    unsafe { rb_shim_post_delayed(start_idle, std::ptr::null_mut(), 2000) }
+        // SAFETY: the shim passes a NUL-terminated string for the call.
+        let title = unsafe { std::ffi::CStr::from_ptr(title) }.to_string_lossy();
+        if title != "ready" || with(|s| s.capture_started).unwrap_or(true) {
+            return;
+        }
+        // SAFETY: plain values; on the UI thread.
+        let started = unsafe { rb_shim_capture(browser, 1, 0) } == 1;
+        with(|s| {
+            s.capture_started = true;
+            if !started {
+                s.error = Some("rb_shim_capture returned 0".to_string());
+            }
+        });
+        // Let the first frames land and the page settle, then measure idle.
+        // SAFETY: plain values.
+        unsafe { rb_shim_post_delayed(start_idle, std::ptr::null_mut(), 2000) }
+    }));
 }
 
 unsafe extern "C" fn on_frame(_: *mut c_void, _browser: c_int, f: *const RbFrame) {
-    // SAFETY: the shim passes a valid frame for the call's duration.
-    let f = unsafe { &*f };
-    let now = Instant::now();
-    with(|s| {
-        let index = s.frames;
-        s.frames += 1;
-        let covers_box = f.has_update_rect != 0
-            && f.update_x <= 200
-            && f.update_y <= 200
-            && f.update_x + f.update_width >= 232
-            && f.update_y + f.update_height >= 232;
-        if covers_box && let Some(sent) = s.key_sent_at.take() {
-            s.latencies_ms.push(now.duration_since(sent).as_secs_f64() * 1000.0);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if f.is_null() {
+            return;
         }
-        if let Some(file) = s.jsonl.as_mut() {
-            let _ = writeln!(
-                file,
-                "{{\"index\":{index},\"counter\":{},\"coded\":[{},{}],\"update\":[{},{},{},{}],\"gpu\":{}}}",
-                f.capture_counter,
-                f.coded_width,
-                f.coded_height,
-                f.update_x,
-                f.update_y,
-                f.update_width,
-                f.update_height,
-                !f.io_surface.is_null()
-            );
-        }
-        if index < PNG_FRAMES && !f.io_surface.is_null() {
-            // SAFETY: the surface stays valid until the lease is released below.
-            unsafe {
-                IOSurfaceLock(f.io_surface, LOCK_READ_ONLY, std::ptr::null_mut());
-                let base = IOSurfaceGetBaseAddress(f.io_surface) as *const u8;
-                let stride = IOSurfaceGetBytesPerRow(f.io_surface);
-                let path = s.out.join(format!("frame-{index:03}.png"));
-                if let Err(e) = write_png(
-                    &path,
-                    base,
-                    stride,
-                    usize::try_from(f.coded_width).unwrap_or(0),
-                    usize::try_from(f.coded_height).unwrap_or(0),
-                ) {
-                    s.error = Some(format!("png: {e}"));
-                }
-                IOSurfaceUnlock(f.io_surface, LOCK_READ_ONLY, std::ptr::null_mut());
+        // SAFETY: the shim passes a valid frame for the call's duration.
+        let f = unsafe { &*f };
+        let _lease_guard = FrameLeaseGuard(f.lease);
+        let now = Instant::now();
+        with(|s| {
+            let index = s.frames;
+            s.frames += 1;
+            let covers_box = f.has_update_rect != 0
+                && f.update_x <= 200
+                && f.update_y <= 200
+                && f.update_x + f.update_width >= 232
+                && f.update_y + f.update_height >= 232;
+            if covers_box && let Some(sent) = s.key_sent_at.take() {
+                s.latencies_ms.push(now.duration_since(sent).as_secs_f64() * 1000.0);
             }
-        }
-    });
-    // SAFETY: the lease came from this callback.
-    unsafe { rb_shim_frame_release(f.lease) }
+            if let Some(file) = s.jsonl.as_mut() {
+                let _ = writeln!(
+                    file,
+                    "{{\"index\":{index},\"counter\":{},\"coded\":[{},{}],\"update\":[{},{},{},{}],\"gpu\":{}}}",
+                    f.capture_counter,
+                    f.coded_width,
+                    f.coded_height,
+                    f.update_x,
+                    f.update_y,
+                    f.update_width,
+                    f.update_height,
+                    !f.io_surface.is_null()
+                );
+            }
+            if index < PNG_FRAMES && !f.io_surface.is_null() {
+                // SAFETY: the surface stays valid until `_lease_guard` releases the lease.
+                let lock_rc =
+                    unsafe { IOSurfaceLock(f.io_surface, LOCK_READ_ONLY, std::ptr::null_mut()) };
+                if lock_rc != 0 {
+                    s.error = Some(format!("png: IOSurfaceLock failed ({lock_rc})"));
+                } else {
+                    let _surface_guard = SurfaceLockGuard(f.io_surface);
+                    // SAFETY: the surface is locked for read-only access until `_surface_guard`
+                    // drops.
+                    let (base, stride) = unsafe {
+                        (
+                            IOSurfaceGetBaseAddress(f.io_surface) as *const u8,
+                            IOSurfaceGetBytesPerRow(f.io_surface),
+                        )
+                    };
+                    let path = s.out.join(format!("frame-{index:03}.png"));
+                    if let Err(e) = write_png(
+                        &path,
+                        base,
+                        stride,
+                        usize::try_from(f.coded_width).unwrap_or(0),
+                        usize::try_from(f.coded_height).unwrap_or(0),
+                    ) {
+                        s.error = Some(format!("png: {e}"));
+                    }
+                }
+            }
+        });
+    }));
 }
 
 unsafe extern "C" fn start_idle(_: *mut c_void) {
-    let cpu = tree_cpu_seconds();
-    with(|s| {
-        s.idle_start_frames = s.frames;
-        s.idle_start_cpu = cpu;
-    });
-    // SAFETY: plain values.
-    unsafe { rb_shim_post_delayed(end_idle, std::ptr::null_mut(), IDLE_WINDOW_MS) }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let cpu = tree_cpu_seconds();
+        with(|s| {
+            s.idle_start_frames = s.frames;
+            s.idle_start_cpu = cpu;
+        });
+        // SAFETY: plain values.
+        unsafe { rb_shim_post_delayed(end_idle, std::ptr::null_mut(), IDLE_WINDOW_MS) }
+    }));
 }
 
 unsafe extern "C" fn end_idle(_: *mut c_void) {
-    let cpu = tree_cpu_seconds();
-    with(|s| {
-        s.idle_frames = Some(s.frames - s.idle_start_frames);
-        s.idle_cpu_s = Some(cpu - s.idle_start_cpu);
-    });
-    // SAFETY: plain values.
-    unsafe { rb_shim_post_delayed(send_key, std::ptr::null_mut(), 0) }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let cpu = tree_cpu_seconds();
+        with(|s| {
+            s.idle_frames = Some(s.frames - s.idle_start_frames);
+            s.idle_cpu_s = Some(cpu - s.idle_start_cpu);
+        });
+        // SAFETY: plain values.
+        unsafe { rb_shim_post_delayed(send_key, std::ptr::null_mut(), 0) }
+    }));
 }
 
 unsafe extern "C" fn send_key(_: *mut c_void) {
-    let Some((browser, sent)) = with(|s| (s.browser, s.keys_sent)) else { return };
-    let Some(browser) = browser else { return };
-    if sent >= KEYS {
-        // SAFETY: plain values.
-        unsafe { rb_shim_post_delayed(finish, std::ptr::null_mut(), 500) };
-        return;
-    }
-    let code = CString::new("KeyA").unwrap_or_default();
-    let key = CString::new("a").unwrap_or_default();
-    let empty = CString::default();
-    with(|s| {
-        s.key_sent_at = Some(Instant::now());
-        s.keys_sent += 1;
-    });
-    // SAFETY: the strings outlive the calls; no edit commands.
-    unsafe {
-        let none: *const *const c_char = std::ptr::null();
-        rb_shim_send_key(
-            browser,
-            1,
-            code.as_ptr(),
-            key.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            0,
-            none,
-            none,
-            0,
-        );
-        rb_shim_send_key(
-            browser,
-            0,
-            code.as_ptr(),
-            key.as_ptr(),
-            empty.as_ptr(),
-            empty.as_ptr(),
-            0,
-            none,
-            none,
-            0,
-        );
-        rb_shim_post_delayed(send_key, std::ptr::null_mut(), KEY_SPACING_MS);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some((browser, sent)) = with(|s| (s.browser, s.keys_sent)) else { return };
+        let Some(browser) = browser else { return };
+        if sent >= KEYS {
+            // SAFETY: plain values.
+            unsafe { rb_shim_post_delayed(finish, std::ptr::null_mut(), 500) };
+            return;
+        }
+        let code = CString::new("KeyA").unwrap_or_default();
+        let key = CString::new("a").unwrap_or_default();
+        let empty = CString::default();
+        with(|s| {
+            s.key_sent_at = Some(Instant::now());
+            s.keys_sent += 1;
+        });
+        // SAFETY: the strings outlive the calls; no edit commands.
+        unsafe {
+            let none: *const *const c_char = std::ptr::null();
+            rb_shim_send_key(
+                browser,
+                1,
+                code.as_ptr(),
+                key.as_ptr(),
+                empty.as_ptr(),
+                empty.as_ptr(),
+                0,
+                none,
+                none,
+                0,
+            );
+            rb_shim_send_key(
+                browser,
+                0,
+                code.as_ptr(),
+                key.as_ptr(),
+                empty.as_ptr(),
+                empty.as_ptr(),
+                0,
+                none,
+                none,
+                0,
+            );
+            rb_shim_post_delayed(send_key, std::ptr::null_mut(), KEY_SPACING_MS);
+        }
+    }));
 }
 
 /// A JSON number with one decimal, or `null` (JSON has no NaN).
@@ -305,32 +377,34 @@ fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
 }
 
 unsafe extern "C" fn finish(_: *mut c_void) {
-    if with(|s| std::mem::replace(&mut s.finished, true)).unwrap_or(true) {
-        return;
-    }
-    with(|s| {
-        let mut l = s.latencies_ms.clone();
-        l.sort_by(f64::total_cmp);
-        let result = format!(
-            "{{\"frames\":{},\"idle_window_ms\":{IDLE_WINDOW_MS},\"idle_frames\":{},\"idle_cpu_seconds\":{},\
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if with(|s| std::mem::replace(&mut s.finished, true)).unwrap_or(true) {
+            return;
+        }
+        with(|s| {
+            let mut l = s.latencies_ms.clone();
+            l.sort_by(f64::total_cmp);
+            let result = format!(
+                "{{\"frames\":{},\"idle_window_ms\":{IDLE_WINDOW_MS},\"idle_frames\":{},\"idle_cpu_seconds\":{},\
 \"keys\":{},\"key_to_capture_ms\":{{\"count\":{},\"p50\":{},\"p95\":{},\"max\":{}}},\"error\":{}}}\n",
-            s.frames,
-            s.idle_frames.map_or("null".to_string(), |v| v.to_string()),
-            s.idle_cpu_s
-                .filter(|v| v.is_finite())
-                .map_or("null".to_string(), |v| format!("{v:.3}")),
-            s.keys_sent,
-            l.len(),
-            num(percentile(&l, 0.5)),
-            num(percentile(&l, 0.95)),
-            num(l.last().copied()),
-            s.error.as_ref().map_or("null".to_string(), |e| format!("{e:?}")),
-        );
-        let _ = std::fs::write(s.out.join("result.json"), &result);
-        print!("{result}");
-    });
-    // SAFETY: on the UI thread.
-    unsafe { rb_shim_quit() }
+                s.frames,
+                s.idle_frames.map_or("null".to_string(), |v| v.to_string()),
+                s.idle_cpu_s
+                    .filter(|v| v.is_finite())
+                    .map_or("null".to_string(), |v| format!("{v:.3}")),
+                s.keys_sent,
+                l.len(),
+                num(percentile(&l, 0.5)),
+                num(percentile(&l, 0.95)),
+                num(l.last().copied()),
+                s.error.as_ref().map_or("null".to_string(), |e| format!("{e:?}")),
+            );
+            let _ = std::fs::write(s.out.join("result.json"), &result);
+            print!("{result}");
+        });
+        // SAFETY: on the UI thread.
+        unsafe { rb_shim_quit() }
+    }));
 }
 
 /// Runs the smoke into `out` and returns the process exit code.

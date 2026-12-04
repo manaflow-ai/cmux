@@ -433,7 +433,7 @@ impl Surface {
         };
         let Some(pty) = self.as_pty() else { return };
         let owns_response = {
-            let runtime = pty.runtime.lock().unwrap();
+            let runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             matches!(
                 &*runtime,
                 PtyRuntime::Hosted(host)
@@ -447,15 +447,17 @@ impl Surface {
         if frame.kind != MessageKind::CellPixelSizeAck
             || frame.payload.as_slice() != expected_payload
         {
-            if let PtyRuntime::Hosted(host) = &*pty.runtime.lock().unwrap() {
+            if let PtyRuntime::Hosted(host) =
+                &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
                 host.disconnect();
             }
             return;
         }
 
-        let mut geometry = pty.geometry.lock().unwrap();
+        let mut geometry = pty.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let still_owns_response = {
-            let runtime = pty.runtime.lock().unwrap();
+            let runtime = pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             matches!(
                 &*runtime,
                 PtyRuntime::Hosted(host)
@@ -479,7 +481,9 @@ impl Surface {
                 }
             }
             Err(_) => {
-                if let PtyRuntime::Hosted(host) = &*pty.runtime.lock().unwrap() {
+                if let PtyRuntime::Hosted(host) =
+                    &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                {
                     host.disconnect();
                 }
             }
@@ -495,14 +499,17 @@ impl Surface {
     ) {
         let mut scroll_changed = None;
         let generation = {
-            let mut term = pty.term.lock().unwrap();
+            let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let before = terminal_scroll_position(&term);
             let normalized = term.vt_write_with_normalized(replay);
             let output = match normalized {
                 Cow::Borrowed(_) => replay.to_vec(),
                 Cow::Owned(normalized) => normalized,
             };
-            pty.mouse_encoders.lock().unwrap().sync_from_terminal(&term);
+            pty.mouse_encoders
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sync_from_terminal(&term);
             pty.broadcast_attach_output(&output);
             let after = terminal_scroll_position(&term);
             if before != after {

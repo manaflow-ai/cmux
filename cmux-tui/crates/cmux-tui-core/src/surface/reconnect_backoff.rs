@@ -81,7 +81,9 @@ impl TerminalHostReconnectBackoff {
             }
             pty.host_connection_state
                 .store(TerminalHostConnectionState::Failed as u8, Ordering::Release);
-            if let PtyRuntime::Hosted(host) = &*pty.runtime.lock().unwrap() {
+            if let PtyRuntime::Hosted(host) =
+                &*pty.runtime.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            {
                 host.disconnect();
             }
             // Input waiting out the reconnect (surface/input.rs) fails now.

@@ -193,7 +193,7 @@ pub struct RenderAttachFrameReceiver {
 
 impl RenderAttachFrameReceiver {
     pub fn recv(&self) -> Result<RenderAttachFrame, RecvError> {
-        let mut queue = self.state.queue.lock().unwrap();
+        let mut queue = self.state.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if let Some(event) = queue.pop() {
                 return Ok(event);
@@ -207,7 +207,7 @@ impl RenderAttachFrameReceiver {
 
     pub fn recv_timeout(&self, timeout: Duration) -> Result<RenderAttachFrame, RecvTimeoutError> {
         let started = Instant::now();
-        let mut queue = self.state.queue.lock().unwrap();
+        let mut queue = self.state.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if let Some(event) = queue.pop() {
                 return Ok(event);
@@ -243,7 +243,7 @@ impl RenderAttachFrameReceiver {
         &self,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
     ) -> Result<RenderAttachFrame, RecvTimeoutError> {
-        let mut queue = self.state.queue.lock().unwrap();
+        let mut queue = self.state.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if let Some(event) = queue.pop() {
                 return Ok(event);
@@ -259,7 +259,7 @@ impl RenderAttachFrameReceiver {
     }
 
     pub fn try_recv(&self) -> Result<RenderAttachFrame, TryRecvError> {
-        let mut queue = self.state.queue.lock().unwrap();
+        let mut queue = self.state.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(event) = queue.pop() {
             Ok(event)
         } else if queue.sender_alive {

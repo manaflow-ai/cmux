@@ -2,6 +2,7 @@
 //! the window is made, one disposition per input event while it is up, and whether each held one
 //! is replayed at the swap.
 use std::ffi::{CStr, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use crate::plan::{prior_state, saved_windows};
@@ -114,52 +115,61 @@ pub unsafe extern "C" fn cmux_launch_shell_plan(
     now: *const CmuxLaunchShellNow,
     out: *mut CmuxLaunchShellPlan,
 ) -> bool {
-    if out.is_null() {
-        return false;
-    }
-    // Cleared before any other check, so every failed call leaves a plan that makes no window,
-    // even when the caller reuses one that did.
-    let o = unsafe { &mut *out };
-    *o = CmuxLaunchShellPlan::default();
-    if now.is_null() {
-        return false;
-    }
-    let now = unsafe { &*now };
-    let (Some(build), Some(support_dir), Some(record_path), Some(image_dir)) = (
-        unsafe { c_str(now.build) },
-        unsafe { c_str(now.support_dir) },
-        unsafe { c_str(record_path) },
-        unsafe { c_str(image_dir) },
-    ) else {
-        return false;
-    };
-    let displays: Vec<Display> = if now.displays.is_null() || now.display_count == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(now.displays, now.display_count) }
-            .iter()
-            .map(|d| Display {
-                frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
-                scale: d.scale,
-            })
-            .collect()
-    };
-    // One small file read, the same reader the launch snapshot's check uses.
-    let registry_id =
-        match (unsafe { c_str(now.app_support) }, unsafe { c_str(now.daemon_session) }) {
-            (Some(app_support), Some(session)) => {
-                cmux_window_rules::launch::current_registry_id(Path::new(app_support), session)
-            }
-            _ => None,
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() {
+            return false;
+        }
+        // Cleared before any other check, so every failed call leaves a plan that makes no window,
+        // even when the caller reuses one that did.
+        let o = unsafe { &mut *out };
+        *o = CmuxLaunchShellPlan::default();
+        if now.is_null() {
+            return false;
+        }
+        let now = unsafe { &*now };
+        let (Some(build), Some(support_dir), Some(record_path), Some(image_dir)) = (
+            unsafe { c_str(now.build) },
+            unsafe { c_str(now.support_dir) },
+            unsafe { c_str(record_path) },
+            unsafe { c_str(image_dir) },
+        ) else {
+            return false;
         };
-    let now = Now {
-        build,
-        appearance: Appearance::from_u8(now.appearance),
-        displays: &displays,
-        registry_id: registry_id.as_deref(),
-    };
-    fill(o, record_path, image_dir, support_dir, &now);
-    true
+        let displays: Vec<Display> = if now.displays.is_null() || now.display_count == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(now.displays, now.display_count) }
+                .iter()
+                .map(|d| Display {
+                    frame: Frame { x: d.x, y: d.y, width: d.width, height: d.height },
+                    scale: d.scale,
+                })
+                .collect()
+        };
+        // One small file read, the same reader the launch snapshot's check uses.
+        let registry_id =
+            match (unsafe { c_str(now.app_support) }, unsafe { c_str(now.daemon_session) }) {
+                (Some(app_support), Some(session)) => {
+                    cmux_window_rules::launch::current_registry_id(Path::new(app_support), session)
+                }
+                _ => None,
+            };
+        let now = Now {
+            build,
+            appearance: Appearance::from_u8(now.appearance),
+            displays: &displays,
+            registry_id: registry_id.as_deref(),
+        };
+        fill(o, record_path, image_dir, support_dir, &now);
+        true
+    }))
+    .unwrap_or_else(|_| {
+        if !out.is_null() {
+            // SAFETY: caller passed a writable `out` pointer.
+            unsafe { *out = CmuxLaunchShellPlan::default() };
+        }
+        false
+    })
 }
 
 fn fill(
@@ -199,7 +209,8 @@ fn fill(
 /// 0 pass to AppKit, 1 hold, 2 hold and swap now.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_launch_shell_input_disposition(kind: u8, held: usize) -> u8 {
-    input_disposition(InputKind::from_u8(kind), held) as u8
+    catch_unwind(AssertUnwindSafe(|| input_disposition(InputKind::from_u8(kind), held) as u8))
+        .unwrap_or(0)
 }
 
 /// Whether a held event of `kind` is replayed to the real window at the swap: keys always;
@@ -207,7 +218,10 @@ pub extern "C" fn cmux_launch_shell_input_disposition(kind: u8, held: usize) -> 
 /// the same place (`mismatch` false).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_launch_shell_replays(kind: u8, showed_image: bool, mismatch: bool) -> bool {
-    crate::replays(InputKind::from_u8(kind), showed_image, mismatch)
+    catch_unwind(AssertUnwindSafe(|| {
+        crate::replays(InputKind::from_u8(kind), showed_image, mismatch)
+    }))
+    .unwrap_or(false)
 }
 
 /// A rectangle in screen points (AppKit's coordinates).
@@ -253,9 +267,17 @@ pub unsafe extern "C" fn cmux_launch_shell_restored_frame(
     saved: isize,
     display_gone: bool,
 ) -> CmuxLaunchShellRect {
-    let saved = usize::try_from(saved).ok();
-    crate::placement::restored_frame(&frame.into(), &screens(visible, count), saved, display_gone)
+    catch_unwind(AssertUnwindSafe(|| {
+        let saved = usize::try_from(saved).ok();
+        crate::placement::restored_frame(
+            &frame.into(),
+            &screens(visible, count),
+            saved,
+            display_gone,
+        )
         .into()
+    }))
+    .unwrap_or(frame)
 }
 
 /// `crate::placement::keeps_shown_frame`: a launch window already on screen at `shown` stays
@@ -270,7 +292,10 @@ pub unsafe extern "C" fn cmux_launch_shell_keeps_shown_frame(
     visible: *const CmuxLaunchShellRect,
     count: usize,
 ) -> bool {
-    crate::placement::keeps_shown_frame(&shown.into(), &target.into(), &screens(visible, count))
+    catch_unwind(AssertUnwindSafe(|| {
+        crate::placement::keeps_shown_frame(&shown.into(), &target.into(), &screens(visible, count))
+    }))
+    .unwrap_or(false)
 }
 
 /// `crate::placement::can_grab_title_bar`: the title bar of `frame` shows enough of itself on
@@ -280,7 +305,10 @@ pub extern "C" fn cmux_launch_shell_can_grab_title_bar(
     frame: CmuxLaunchShellRect,
     visible: CmuxLaunchShellRect,
 ) -> bool {
-    crate::placement::can_grab_title_bar(&frame.into(), &visible.into())
+    catch_unwind(AssertUnwindSafe(|| {
+        crate::placement::can_grab_title_bar(&frame.into(), &visible.into())
+    }))
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

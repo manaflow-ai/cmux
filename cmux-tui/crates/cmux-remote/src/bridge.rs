@@ -322,10 +322,10 @@ pub(crate) async fn await_opened(stream: &ServiceStream) -> Result<OpenedStream,
             buffered.push_back(chunk);
         }
     }
-    Ok(OpenedStream {
-        features: features.expect("three observed markers include one feature set"),
-        buffered,
-    })
+    let features = features.ok_or_else(|| {
+        BridgeError::Rejected("mux stream opened without advertising features".into())
+    })?;
+    Ok(OpenedStream { features, buffered })
 }
 
 fn decode_opened(payload: &[u8], expected: Service) -> Result<ServiceOpenFeatures, BridgeError> {

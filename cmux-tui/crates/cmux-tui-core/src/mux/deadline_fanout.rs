@@ -143,11 +143,15 @@ pub(super) struct DeadlineCompletion<R> {
 
 impl<R> DeadlinePending<R> {
     pub(super) fn try_take(&self) -> Option<R> {
-        self.result.lock().unwrap().take().map(|completion| completion.value)
+        self.result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .map(|completion| completion.value)
     }
 
     pub(super) fn try_take_before(&self, deadline: Instant) -> Option<R> {
-        let mut result = self.result.lock().unwrap();
+        let mut result = self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if result.as_ref().is_some_and(|completion| completion.completed_at <= deadline) {
             result.take().map(|completion| completion.value)
         } else {
@@ -193,7 +197,7 @@ where
         let job_result = result.clone();
         let job = Box::new(move || {
             let value = operation(&item, deadline);
-            *job_result.lock().unwrap() =
+            *job_result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some(DeadlineCompletion { completed_at: Instant::now(), value });
             let _ = sender.send(index);
         });

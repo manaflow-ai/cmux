@@ -609,7 +609,7 @@ impl Mux {
             },
         )?;
         if group.is_some() {
-            let registry = self.workspace_registry.lock().unwrap();
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
             self.reload_presentation(&registry)?;
         }
         if let Some(surface_handle) = self.surface(surface) {

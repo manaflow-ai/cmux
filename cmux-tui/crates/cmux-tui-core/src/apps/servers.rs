@@ -337,7 +337,9 @@ impl ServerProcess {
                 }
             }
             // Stdout closed (or a bad line): end the process, then reap it.
-            if let Some(pid) = reaper.lock().unwrap().take() {
+            if let Some(pid) =
+                reaper.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+            {
                 // SAFETY: signalling our own child by pid; it is not reaped yet.
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
             }
@@ -415,7 +417,7 @@ impl ServerProcess {
             let _ = self.queue.try_send(Outgoing::Close);
             return;
         }
-        if let Some(pid) = *self.pid.lock().unwrap() {
+        if let Some(pid) = *self.pid.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             // SAFETY: the pid is ours and not reaped (the reader takes it first).
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
@@ -641,7 +643,8 @@ impl Supervisor {
             move |message| {
                 if let Some(me) = me_log.upgrade() {
                     let outs = {
-                        let mut inner = me.inner.lock().unwrap();
+                        let mut inner =
+                            me.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         me.log_locked(&mut inner, &app_log, "info", message)
                     };
                     me.emit(outs);
@@ -748,7 +751,7 @@ impl Supervisor {
     /// At supervisor start: the `always` servers of enabled apps.
     pub(super) fn start_always_servers(&self) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let apps: Vec<String> = inner.catalog.packages.keys().cloned().collect();
             let mut outs = Vec::new();
             for app in apps {
@@ -761,7 +764,7 @@ impl Supervisor {
 
     pub(super) fn server_line(&self, app: &str, generation: u64, value: Value) {
         let outs = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if inner.servers.get(app).is_none_or(|s| s.generation != generation) {
                 return;
             }
@@ -853,7 +856,7 @@ impl Supervisor {
         server.idle = Some(self.timers.schedule(after, move || {
             let Some(me) = me.upgrade() else { return };
             let outs = {
-                let mut inner = me.inner.lock().unwrap();
+                let mut inner = me.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match inner.servers.get_mut(&app_id) {
                     Some(server)
                         if server.generation == generation && server.pending.is_empty() =>
@@ -872,7 +875,7 @@ impl Supervisor {
     pub(super) fn server_exit(&self, app: &str, generation: u64, exit: Exit) {
         // The path is read under the lock; the folder goes after it is released.
         let (outs, gone) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if inner.servers.get(app).is_none_or(|s| s.generation != generation) {
                 return;
             }
@@ -993,7 +996,7 @@ impl Supervisor {
         crashes.restart = Some(self.timers.schedule(delay, move || {
             let Some(me) = me.upgrade() else { return };
             let outs = {
-                let mut inner = me.inner.lock().unwrap();
+                let mut inner = me.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(crashes) = inner.server_crashes.get_mut(&app_id) {
                     crashes.restart = None;
                 }

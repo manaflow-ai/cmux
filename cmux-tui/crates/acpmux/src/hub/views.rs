@@ -1242,7 +1242,11 @@ impl Hub {
         v.set("totals", json!(m.totals));
         // The sub-session limits in force and where each comes from (`subsessions.rs`).
         v.set("subsessionLimits", self.subsession_limits_value(&m));
-        let mut pending = session.permissions.lock().unwrap().pending_records();
+        let mut pending = session
+            .permissions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending_records();
         for p in &mut pending {
             p["personInstance"] = Value::String(self.person.instance().to_owned());
         }

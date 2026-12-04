@@ -1,8 +1,8 @@
 //! The catalog scope a resource kind or public id kind names, for selector
 //! and not-found error details.
 
-pub(super) fn canonical_resource_scope(kind: &str) -> &'static str {
-    match kind.trim_end_matches('s') {
+pub(super) fn canonical_resource_scope(kind: &str) -> Option<&'static str> {
+    let scope = match kind.trim_end_matches('s') {
         "machine" | "MachinePublicId" => "machine",
         "session" | "SessionPublicId" => "session",
         "client" | "ClientPublicId" => "client",
@@ -29,6 +29,7 @@ pub(super) fn canonical_resource_scope(kind: &str) -> &'static str {
         "screen_group" => "screen_group",
         "closed" => "closed",
         "conversation" => "conversation",
-        other => panic!("unknown catalog resource scope {other:?}"),
-    }
+        _ => return None,
+    };
+    Some(scope)
 }

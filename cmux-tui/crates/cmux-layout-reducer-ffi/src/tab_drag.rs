@@ -7,6 +7,7 @@
 //! `TabDragOutcome` in the NEXT app; keep the match explicit when that enum
 //! grows.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 
 pub const DROP_REVEAL_NONE: u8 = 0;
@@ -78,11 +79,14 @@ pub extern "C" fn cmux_tab_move_wire_index(
     has_current_index: u8,
     current_index: i64,
 ) -> i64 {
-    if has_current_index != 0 && final_index > current_index {
-        final_index.saturating_add(1)
-    } else {
-        final_index.max(0)
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if has_current_index != 0 && final_index > current_index {
+            final_index.saturating_add(1)
+        } else {
+            final_index.max(0)
+        }
+    }))
+    .unwrap_or(0)
 }
 
 /// Convert a strip display index to the destination pane's daemon index.
@@ -106,21 +110,24 @@ pub unsafe extern "C" fn cmux_tab_move_pane_final_index(
     pane: *const u32,
     pane_len: usize,
 ) -> i64 {
-    let Some(display) = (unsafe { ids(display, display_len) }) else { return -1 };
-    let Some(pane) = (unsafe { ids(pane, pane_len) }) else { return -1 };
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(display) = (unsafe { ids(display, display_len) }) else { return -1 };
+        let Some(pane) = (unsafe { ids(pane, pane_len) }) else { return -1 };
 
-    let mut shown: Vec<u32> = display.iter().copied().filter(|id| *id != moving).collect();
-    let insertion = clamp_index(display_index, shown.len());
-    shown.insert(insertion, moving);
-    let others: Vec<u32> = pane.iter().copied().filter(|id| *id != moving).collect();
+        let mut shown: Vec<u32> = display.iter().copied().filter(|id| *id != moving).collect();
+        let insertion = clamp_index(display_index, shown.len());
+        shown.insert(insertion, moving);
+        let others: Vec<u32> = pane.iter().copied().filter(|id| *id != moving).collect();
 
-    let moving_index = shown.iter().position(|id| *id == moving).unwrap_or(shown.len());
-    for candidate in shown.iter().skip(moving_index.saturating_add(1)) {
-        if let Some(index) = others.iter().position(|id| id == candidate) {
-            return as_i64(index);
+        let moving_index = shown.iter().position(|id| *id == moving).unwrap_or(shown.len());
+        for candidate in shown.iter().skip(moving_index.saturating_add(1)) {
+            if let Some(index) = others.iter().position(|id| id == candidate) {
+                return as_i64(index);
+            }
         }
-    }
-    as_i64(others.len())
+        as_i64(others.len())
+    }))
+    .unwrap_or(-1)
 }
 
 /// Convert a strip display index to the position inside a tab group.
@@ -140,11 +147,14 @@ pub unsafe extern "C" fn cmux_tab_move_group_index(
     moving: u32,
     display_index: i64,
 ) -> i64 {
-    let Some(display) = (unsafe { ids(display, display_len) }) else { return -1 };
-    let Some(members) = (unsafe { ids(members, members_len) }) else { return -1 };
-    let shown: Vec<u32> = display.iter().copied().filter(|id| *id != moving).collect();
-    let prefix_len = clamp_index(display_index, shown.len());
-    as_i64(shown[..prefix_len].iter().filter(|id| members.contains(id)).count())
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(display) = (unsafe { ids(display, display_len) }) else { return -1 };
+        let Some(members) = (unsafe { ids(members, members_len) }) else { return -1 };
+        let shown: Vec<u32> = display.iter().copied().filter(|id| *id != moving).collect();
+        let prefix_len = clamp_index(display_index, shown.len());
+        as_i64(shown[..prefix_len].iter().filter(|id| members.contains(id)).count())
+    }))
+    .unwrap_or(-1)
 }
 
 /// Decide the client-side reveal after a tab move.
@@ -165,84 +175,94 @@ pub extern "C" fn cmux_drop_reveal_decide(
     no_activate: u8,
     landing_on_active_space: u8,
 ) -> u8 {
-    if landed == 0 || files_away != 0 || (user_initiated == 0 && focus_requested == 0) {
-        return DROP_REVEAL_NONE;
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if landed == 0 || files_away != 0 || (user_initiated == 0 && focus_requested == 0) {
+            return DROP_REVEAL_NONE;
+        }
 
-    let (shows_workspace, new_window) = match outcome {
-        OUTCOME_CANCEL
-        | OUTCOME_MOVE_WINDOW
-        | OUTCOME_MOVE_WORKSPACE_TO_NEW_WINDOW
-        | OUTCOME_MOVE_WORKSPACE => return DROP_REVEAL_NONE,
-        OUTCOME_STRIP | OUTCOME_NEW_SPLIT | OUTCOME_NEW_COLUMN | OUTCOME_NEW_DOCK => (false, false),
-        OUTCOME_NEW_WORKSPACE | OUTCOME_WORKSPACE => (true, false),
-        OUTCOME_TEAR_OFF => (true, true),
-        _ => return DROP_REVEAL_NONE,
-    };
+        let (shows_workspace, new_window) = match outcome {
+            OUTCOME_CANCEL
+            | OUTCOME_MOVE_WINDOW
+            | OUTCOME_MOVE_WORKSPACE_TO_NEW_WINDOW
+            | OUTCOME_MOVE_WORKSPACE => return DROP_REVEAL_NONE,
+            OUTCOME_STRIP | OUTCOME_NEW_SPLIT | OUTCOME_NEW_COLUMN | OUTCOME_NEW_DOCK => {
+                (false, false)
+            }
+            OUTCOME_NEW_WORKSPACE | OUTCOME_WORKSPACE => (true, false),
+            OUTCOME_TEAR_OFF => (true, true),
+            _ => return DROP_REVEAL_NONE,
+        };
 
-    let keyable = app_active != 0 && no_activate == 0 && landing_on_active_space != 0;
-    let mut flags = DROP_REVEAL_FOCUSES_TAB;
-    if shows_workspace {
-        flags |= DROP_REVEAL_SHOWS_WORKSPACE;
-    }
-    if (new_window || crosses_windows != 0) && keyable {
-        flags |= DROP_REVEAL_MAKES_KEY;
-    }
-    flags
+        let keyable = app_active != 0 && no_activate == 0 && landing_on_active_space != 0;
+        let mut flags = DROP_REVEAL_FOCUSES_TAB;
+        if shows_workspace {
+            flags |= DROP_REVEAL_SHOWS_WORKSPACE;
+        }
+        if (new_window || crosses_windows != 0) && keyable {
+            flags |= DROP_REVEAL_MAKES_KEY;
+        }
+        flags
+    }))
+    .unwrap_or(DROP_REVEAL_NONE)
 }
 
 /// Map the layout's pane drop zone to the drag edge, with center represented
 /// by `EDGE_NONE` because it is a join rather than a split edge.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_pane_drop_zone_edge(zone: u8) -> u8 {
-    match zone {
+    catch_unwind(AssertUnwindSafe(|| match zone {
         ZONE_LEFT => EDGE_LEFT,
         ZONE_RIGHT => EDGE_RIGHT,
         ZONE_TOP => EDGE_TOP,
         ZONE_BOTTOM => EDGE_BOTTOM,
         _ => EDGE_NONE,
-    }
+    }))
+    .unwrap_or(EDGE_NONE)
 }
 
 /// Map the drag edge to the daemon's pane edge.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_tab_drop_edge_pane_edge(edge: u8) -> u8 {
-    match edge {
+    catch_unwind(AssertUnwindSafe(|| match edge {
         EDGE_LEFT | EDGE_RIGHT | EDGE_TOP | EDGE_BOTTOM => edge,
         _ => EDGE_NONE,
-    }
+    }))
+    .unwrap_or(EDGE_NONE)
 }
 
 /// Return the edge on the far side of a pane split.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_pane_edge_opposite(edge: u8) -> u8 {
-    match edge {
+    catch_unwind(AssertUnwindSafe(|| match edge {
         EDGE_LEFT => EDGE_RIGHT,
         EDGE_RIGHT => EDGE_LEFT,
         EDGE_TOP => EDGE_BOTTOM,
         EDGE_BOTTOM => EDGE_TOP,
         _ => EDGE_NONE,
-    }
+    }))
+    .unwrap_or(EDGE_NONE)
 }
 
 /// Map a pane edge back to the layout's drop zone.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_pane_edge_drop_zone(edge: u8) -> u8 {
-    match edge {
+    catch_unwind(AssertUnwindSafe(|| match edge {
         EDGE_LEFT => ZONE_LEFT,
         EDGE_RIGHT => ZONE_RIGHT,
         EDGE_TOP => ZONE_TOP,
         EDGE_BOTTOM => ZONE_BOTTOM,
         _ => ZONE_NONE,
-    }
+    }))
+    .unwrap_or(ZONE_NONE)
 }
 
 /// Return the axis divided by a split at this pane edge.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_pane_edge_split_axis(edge: u8) -> u8 {
-    match edge {
+    catch_unwind(AssertUnwindSafe(|| match edge {
         EDGE_LEFT | EDGE_RIGHT => AXIS_HORIZONTAL,
         EDGE_TOP | EDGE_BOTTOM => AXIS_VERTICAL,
         _ => AXIS_NONE,
-    }
+    }))
+    .unwrap_or(AXIS_NONE)
 }

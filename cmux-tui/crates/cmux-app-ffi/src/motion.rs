@@ -6,6 +6,8 @@
 //! physics and the rules live once, in cmux-motion. Every function is pure
 //! (no globals, no allocation) and never panics on any input.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use cmux_motion::{
     AnimationSwitches, LIGHT_DOMINANT_COUNT, LightField, MotionFade, MotionKind, MotionPolicy,
     MotionSpeed, MotionSpring, MotionTween, SpringParameters, TabStripGeometry, TweenCurve,
@@ -86,13 +88,16 @@ pub extern "C" fn cmux_motion_ffi_abi_version() -> u32 {
 /// `out` is null or points to a writable `CmuxMotionSpring`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_motion_spring_base(token: u8, out: *mut CmuxMotionSpring) -> bool {
-    let Some(token) = MotionSpring::ALL.get(usize::from(token)) else { return false };
-    if out.is_null() {
-        return false;
-    }
-    // SAFETY: `out` is non-null and writable per the contract above.
-    unsafe { out.write(token.base().into()) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(token) = MotionSpring::ALL.get(usize::from(token)) else { return false };
+        if out.is_null() {
+            return false;
+        }
+        // SAFETY: `out` is non-null and writable per the contract above.
+        unsafe { out.write(token.base().into()) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// Resolves `base` (a token's speed-`fast` tuning, possibly a host
@@ -103,9 +108,12 @@ pub extern "C" fn cmux_motion_resolve(
     base: CmuxMotionSpring,
     policy: CmuxMotionPolicy,
 ) -> CmuxMotionSpring {
-    let p = self::policy(&policy);
-    let s = SpringParameters::from(base);
-    if p.speed == MotionSpeed::Off { s.into() } else { s.scaled(p.speed.time_scale()).into() }
+    catch_unwind(AssertUnwindSafe(|| {
+        let p = self::policy(&policy);
+        let s = SpringParameters::from(base);
+        if p.speed == MotionSpeed::Off { s.into() } else { s.scaled(p.speed.time_scale()).into() }
+    }))
+    .unwrap_or(base)
 }
 
 /// Advances `state` by `dt` seconds on `spring` in closed form (exact at
@@ -122,26 +130,35 @@ pub unsafe extern "C" fn cmux_motion_step(
     spring: CmuxMotionSpring,
     epsilon: f64,
 ) -> bool {
-    if state.is_null() {
-        return false;
-    }
-    // SAFETY: `state` is non-null, valid and writable per the contract above.
-    let s = unsafe { &mut *state };
-    advance_spring(&mut s.value, &mut s.velocity, s.target, dt, spring.into(), epsilon)
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return false;
+        }
+        // SAFETY: `state` is non-null, valid and writable per the contract above.
+        let s = unsafe { &mut *state };
+        advance_spring(&mut s.value, &mut s.velocity, s.target, dt, spring.into(), epsilon)
+    }))
+    .unwrap_or(false)
 }
 
 /// True when kind `kind` (0 paneAnimations, 1 newTab, 2 newWorkspace) animates
 /// under `policy`: movement animates and its switch is on.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_animates(kind: u8, policy: CmuxMotionPolicy) -> bool {
-    MotionKind::ALL.get(usize::from(kind)).is_some_and(|k| self::policy(&policy).animates(*k))
+    catch_unwind(AssertUnwindSafe(|| {
+        MotionKind::ALL.get(usize::from(kind)).is_some_and(|k| self::policy(&policy).animates(*k))
+    }))
+    .unwrap_or(false)
 }
 
 /// Seconds of fade token `fade` (`MotionFade` order) under `policy`; 0
 /// applies at once (also for an unknown token).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_fade_seconds(fade: u8, policy: CmuxMotionPolicy) -> f64 {
-    MotionFade::ALL.get(usize::from(fade)).map_or(0., |f| self::policy(&policy).fade(*f))
+    catch_unwind(AssertUnwindSafe(|| {
+        MotionFade::ALL.get(usize::from(fade)).map_or(0., |f| self::policy(&policy).fade(*f))
+    }))
+    .unwrap_or(0.)
 }
 
 /// `TweenParameters`: seconds and curve (0 easeOutQuad).
@@ -222,14 +239,17 @@ impl From<TweenValue> for CmuxMotionTweenState {
 /// `out` is null or points to a writable `CmuxMotionTween`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_motion_tween_base(token: u8, out: *mut CmuxMotionTween) -> bool {
-    let Some(token) = MotionTween::ALL.get(usize::from(token)) else { return false };
-    if out.is_null() {
-        return false;
-    }
-    let p = token.base();
-    // SAFETY: `out` is non-null and writable per the contract above.
-    unsafe { out.write(CmuxMotionTween { duration: p.duration, curve: p.curve as u8 }) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(token) = MotionTween::ALL.get(usize::from(token)) else { return false };
+        if out.is_null() {
+            return false;
+        }
+        let p = token.base();
+        // SAFETY: `out` is non-null and writable per the contract above.
+        unsafe { out.write(CmuxMotionTween { duration: p.duration, curve: p.curve as u8 }) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// Seconds of tween token `token` under `policy`: 0 under speed off,
@@ -237,7 +257,10 @@ pub unsafe extern "C" fn cmux_motion_tween_base(token: u8, out: *mut CmuxMotionT
 /// newTab); 0 for an unknown token.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_tween_seconds(token: u8, policy: CmuxMotionPolicy) -> f64 {
-    MotionTween::ALL.get(usize::from(token)).map_or(0., |t| self::policy(&policy).tween(*t))
+    catch_unwind(AssertUnwindSafe(|| {
+        MotionTween::ALL.get(usize::from(token)).map_or(0., |t| self::policy(&policy).tween(*t))
+    }))
+    .unwrap_or(0.)
 }
 
 /// Points `state` at `target`: the same target changes nothing (returns
@@ -253,15 +276,18 @@ pub unsafe extern "C" fn cmux_motion_tween_retarget(
     target: f64,
     duration: f64,
 ) -> bool {
-    if state.is_null() {
-        return false;
-    }
-    // SAFETY: `state` is non-null, valid and writable per the contract above.
-    let s = unsafe { &mut *state };
-    let mut t = TweenValue::from(*s);
-    let changed = t.retarget(target, duration);
-    *s = t.into();
-    changed
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return false;
+        }
+        // SAFETY: `state` is non-null, valid and writable per the contract above.
+        let s = unsafe { &mut *state };
+        let mut t = TweenValue::from(*s);
+        let changed = t.retarget(target, duration);
+        *s = t.into();
+        changed
+    }))
+    .unwrap_or(false)
 }
 
 /// Advances `state` by `dt` seconds (capped at 0.1 s) on `curve` (0
@@ -276,42 +302,47 @@ pub unsafe extern "C" fn cmux_motion_tween_step(
     dt: f64,
     curve: u8,
 ) -> bool {
-    if state.is_null() {
-        return false;
-    }
-    // SAFETY: `state` is non-null, valid and writable per the contract above.
-    let s = unsafe { &mut *state };
-    let mut t = TweenValue::from(*s);
-    let moving = t.step(dt, self::curve(curve));
-    *s = t.into();
-    moving
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() {
+            return false;
+        }
+        // SAFETY: `state` is non-null, valid and writable per the contract above.
+        let s = unsafe { &mut *state };
+        let mut t = TweenValue::from(*s);
+        let moving = t.step(dt, self::curve(curve));
+        *s = t.into();
+        moving
+    }))
+    .unwrap_or(false)
 }
 
 /// Progress of `curve` (0 easeOutQuad, 1 easeOut, 2 easeInOut, 3 linear) at
 /// time fraction `t` (clamped to 0..=1).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_ease(curve: u8, t: f64) -> f64 {
-    self::curve(curve).progress_f64(t)
+    catch_unwind(AssertUnwindSafe(|| self::curve(curve).progress_f64(t))).unwrap_or(0.)
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)` at time fraction `t` (clamped to 0..=1;
 /// x1 and x2 clamped to 0..=1).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
-    cmux_motion::cubic_bezier_progress(t, x1, y1, x2, y2)
+    catch_unwind(AssertUnwindSafe(|| cmux_motion::cubic_bezier_progress(t, x1, y1, x2, y2)))
+        .unwrap_or(0.)
 }
 
 /// A spring from rest toward 1 at `time` seconds, with no overshoot: held at
 /// its running maximum, so it never decreases (0..=1).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_spring_progress_monotone(spring: CmuxMotionSpring, time: f64) -> f64 {
-    cmux_motion::spring_progress_monotone(time, spring.into())
+    catch_unwind(AssertUnwindSafe(|| cmux_motion::spring_progress_monotone(time, spring.into())))
+        .unwrap_or(0.)
 }
 
 /// Seconds until a spring from rest first comes within 0.5% of its target (at most 5).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_spring_arrival(spring: CmuxMotionSpring) -> f64 {
-    cmux_motion::spring_arrival(spring.into())
+    catch_unwind(AssertUnwindSafe(|| cmux_motion::spring_arrival(spring.into()))).unwrap_or(0.)
 }
 
 /// `from` mixed `t` of the way to `to` in `space` (0 OKLab, 1 sRGB; any other
@@ -330,17 +361,20 @@ pub unsafe extern "C" fn cmux_motion_mix_rgba(
     space: u8,
     out: *mut f64,
 ) -> bool {
-    if from.is_null() || to.is_null() || out.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and sized per the contract above.
-    let (a, b) = unsafe { (*(from as *const [f64; 4]), *(to as *const [f64; 4])) };
-    let space =
-        if space == 1 { cmux_motion::ColorSpace::Srgb } else { cmux_motion::ColorSpace::Oklab };
-    let mixed = cmux_motion::mix_rgba(a, b, t, space);
-    // SAFETY: `out` is non-null and points to 4 writable doubles per the contract.
-    unsafe { *(out as *mut [f64; 4]) = mixed };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if from.is_null() || to.is_null() || out.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and sized per the contract above.
+        let (a, b) = unsafe { (*(from as *const [f64; 4]), *(to as *const [f64; 4])) };
+        let space =
+            if space == 1 { cmux_motion::ColorSpace::Srgb } else { cmux_motion::ColorSpace::Oklab };
+        let mixed = cmux_motion::mix_rgba(a, b, t, space);
+        // SAFETY: `out` is non-null and points to 4 writable doubles per the contract.
+        unsafe { *(out as *mut [f64; 4]) = mixed };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// The tab strip geometry for `density` (0 compact, 1 comfortable) from the
@@ -354,29 +388,32 @@ pub unsafe extern "C" fn cmux_motion_tab_strip_geometry(
     density: u8,
     out: *mut CmuxMotionTabStripGeometry,
 ) -> bool {
-    let g = match density {
-        0 => TabStripGeometry::COMPACT,
-        1 => TabStripGeometry::COMFORTABLE,
-        _ => return false,
-    };
-    if out.is_null() {
-        return false;
-    }
-    let c = CmuxMotionTabStripGeometry {
-        max_width: g.max_width,
-        open_start_width: g.open_start_width,
-        close_end_width: g.close_end_width,
-        min_active_width: g.min_active_width,
-        min_inactive_width: g.min_inactive_width,
-        pinned_width: g.pinned_width,
-        reorder_threshold: g.reorder_threshold,
-        closing_mode_below_pad: g.closing_mode_below_pad,
-        closing_mode_trailing_pad: g.closing_mode_trailing_pad,
-        closing_mode_exit_delay: g.closing_mode_exit_delay,
-    };
-    // SAFETY: `out` is non-null and writable per the contract above.
-    unsafe { out.write(c) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        let g = match density {
+            0 => TabStripGeometry::COMPACT,
+            1 => TabStripGeometry::COMFORTABLE,
+            _ => return false,
+        };
+        if out.is_null() {
+            return false;
+        }
+        let c = CmuxMotionTabStripGeometry {
+            max_width: g.max_width,
+            open_start_width: g.open_start_width,
+            close_end_width: g.close_end_width,
+            min_active_width: g.min_active_width,
+            min_inactive_width: g.min_inactive_width,
+            pinned_width: g.pinned_width,
+            reorder_threshold: g.reorder_threshold,
+            closing_mode_below_pad: g.closing_mode_below_pad,
+            closing_mode_trailing_pad: g.closing_mode_trailing_pad,
+            closing_mode_exit_delay: g.closing_mode_exit_delay,
+        };
+        // SAFETY: `out` is non-null and writable per the contract above.
+        unsafe { out.write(c) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// A wallpaper's light field (cmux-motion `LightField`, `appearance.wallpaperLighting`):
@@ -470,18 +507,22 @@ pub unsafe extern "C" fn cmux_motion_light_field(
     bytes_per_row: u32,
     out: *mut CmuxLightField,
 ) -> bool {
-    if pixels.is_null() || out.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and `len` readable bytes per the contract above.
-    let bytes = unsafe { std::slice::from_raw_parts(pixels, len) };
-    let Some(field) = light_field(bytes, width as usize, height as usize, bytes_per_row as usize)
-    else {
-        return false;
-    };
-    // SAFETY: `out` is non-null and writable per the contract.
-    unsafe { out.write(field.into()) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if pixels.is_null() || out.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and `len` readable bytes per the contract above.
+        let bytes = unsafe { std::slice::from_raw_parts(pixels, len) };
+        let Some(field) =
+            light_field(bytes, width as usize, height as usize, bytes_per_row as usize)
+        else {
+            return false;
+        };
+        // SAFETY: `out` is non-null and writable per the contract.
+        unsafe { out.write(field.into()) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// Where `field`'s key light falls on a `width` by `height` container that a
@@ -500,15 +541,18 @@ pub unsafe extern "C" fn cmux_motion_light_point(
     height: f64,
     out_xy: *mut f64,
 ) -> bool {
-    if field.is_null() || out_xy.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and readable per the contract.
-    let field: LightField = unsafe { &*field }.into();
-    let (x, y) = light_point(&field, picture_aspect, width, height);
-    // SAFETY: `out_xy` is non-null and points to 2 writable doubles.
-    unsafe { *(out_xy as *mut [f64; 2]) = [x, y] };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if field.is_null() || out_xy.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and readable per the contract.
+        let field: LightField = unsafe { &*field }.into();
+        let (x, y) = light_point(&field, picture_aspect, width, height);
+        // SAFETY: `out_xy` is non-null and points to 2 writable doubles.
+        unsafe { *(out_xy as *mut [f64; 2]) = [x, y] };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// The rim light of `rect` (x, y, width, height) in a container `diagonal`
@@ -529,25 +573,29 @@ pub unsafe extern "C" fn cmux_motion_light_rim(
     diagonal: f64,
     out: *mut CmuxLightRim,
 ) -> bool {
-    if field.is_null() || rect.is_null() || out.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and sized per the contract.
-    let (field, r): (LightField, [f64; 4]) =
-        unsafe { ((&*field).into(), *(rect as *const [f64; 4])) };
-    let Some(rim) = light_rim(&field, light_x, light_y, r[0], r[1], r[2], r[3], diagonal) else {
-        return false;
-    };
-    let c = CmuxLightRim {
-        center_x: rim.center_x,
-        center_y: rim.center_y,
-        radius_x: rim.radius_x,
-        radius_y: rim.radius_y,
-        alpha: rim.alpha,
-    };
-    // SAFETY: `out` is non-null and writable per the contract.
-    unsafe { out.write(c) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if field.is_null() || rect.is_null() || out.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and sized per the contract.
+        let (field, r): (LightField, [f64; 4]) =
+            unsafe { ((&*field).into(), *(rect as *const [f64; 4])) };
+        let Some(rim) = light_rim(&field, light_x, light_y, r[0], r[1], r[2], r[3], diagonal)
+        else {
+            return false;
+        };
+        let c = CmuxLightRim {
+            center_x: rim.center_x,
+            center_y: rim.center_y,
+            radius_x: rim.radius_x,
+            radius_y: rim.radius_y,
+            alpha: rim.alpha,
+        };
+        // SAFETY: `out` is non-null and writable per the contract.
+        unsafe { out.write(c) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// cmux-motion `LightStyle`: what a page's glass draws from the light.
@@ -578,25 +626,29 @@ pub unsafe extern "C" fn cmux_motion_light_style(
     diagonal: f64,
     out: *mut CmuxLightStyle,
 ) -> bool {
-    if field.is_null() || rect.is_null() || out.is_null() {
-        return false;
-    }
-    // SAFETY: non-null and sized per the contract.
-    let (field, r): (LightField, [f64; 4]) =
-        unsafe { ((&*field).into(), *(rect as *const [f64; 4])) };
-    let Some(s) = light_style(&field, light_x, light_y, r[0], r[1], r[2], r[3], diagonal) else {
-        return false;
-    };
-    let c = CmuxLightStyle {
-        dx: s.dx,
-        dy: s.dy,
-        rim_alpha: s.rim_alpha,
-        bloom_alpha: s.bloom_alpha,
-        tint_share: s.tint_share,
-    };
-    // SAFETY: `out` is non-null and writable per the contract.
-    unsafe { out.write(c) };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if field.is_null() || rect.is_null() || out.is_null() {
+            return false;
+        }
+        // SAFETY: non-null and sized per the contract.
+        let (field, r): (LightField, [f64; 4]) =
+            unsafe { ((&*field).into(), *(rect as *const [f64; 4])) };
+        let Some(s) = light_style(&field, light_x, light_y, r[0], r[1], r[2], r[3], diagonal)
+        else {
+            return false;
+        };
+        let c = CmuxLightStyle {
+            dx: s.dx,
+            dy: s.dy,
+            rim_alpha: s.rim_alpha,
+            bloom_alpha: s.bloom_alpha,
+            tint_share: s.tint_share,
+        };
+        // SAFETY: `out` is non-null and writable per the contract.
+        unsafe { out.write(c) };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

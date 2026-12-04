@@ -9,6 +9,7 @@
 //! reads are then ignored, as before.
 
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use super::{Callbacks, Terminal, sys};
@@ -42,33 +43,38 @@ pub(super) unsafe extern "C" fn clipboard_read_trampoline(
     userdata: *mut c_void,
     read: *const sys::GhosttyClipboardRead,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
-    let read = unsafe { &*read };
-    // Only OSC 52 reads carry a token; anything else (Kitty OSC 5522) is
-    // refused by returning without a reply. (libghostty-vt 1.0 froze this
-    // struct with no size field; ghostty-next's token is always there.)
-    if read.token == 0 {
-        return;
-    }
-    let Some(f) = callbacks.on_clipboard_read.as_mut() else { return };
-    let location = match read.location {
-        sys::GHOSTTY_CLIPBOARD_LOCATION_PRIMARY => ClipboardLocation::Primary,
-        sys::GHOSTTY_CLIPBOARD_LOCATION_SELECTION => ClipboardLocation::Selection,
-        _ => ClipboardLocation::Standard,
-    };
-    let reply = sys::GhosttyClipboardReadReply {
-        size: size_of::<sys::GhosttyClipboardReadReply>(),
-        result: sys::GHOSTTY_CLIPBOARD_READ_RESULT_DEFERRED,
-        contents: ptr::null(),
-        contents_len: 0,
-        available: ptr::null(),
-        available_len: 0,
-        remember: false,
-    };
-    if let Some(answer) = read.reply {
-        unsafe { answer(read, &reply) };
-    }
-    f(ClipboardReadRequest { token: read.token, location });
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() || read.is_null() {
+            return;
+        }
+        let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+        let read = unsafe { &*read };
+        // Only OSC 52 reads carry a token; anything else (Kitty OSC 5522) is
+        // refused by returning without a reply. (libghostty-vt 1.0 froze this
+        // struct with no size field; ghostty-next's token is always there.)
+        if read.token == 0 {
+            return;
+        }
+        let Some(f) = callbacks.on_clipboard_read.as_mut() else { return };
+        let location = match read.location {
+            sys::GHOSTTY_CLIPBOARD_LOCATION_PRIMARY => ClipboardLocation::Primary,
+            sys::GHOSTTY_CLIPBOARD_LOCATION_SELECTION => ClipboardLocation::Selection,
+            _ => ClipboardLocation::Standard,
+        };
+        let reply = sys::GhosttyClipboardReadReply {
+            size: size_of::<sys::GhosttyClipboardReadReply>(),
+            result: sys::GHOSTTY_CLIPBOARD_READ_RESULT_DEFERRED,
+            contents: ptr::null(),
+            contents_len: 0,
+            available: ptr::null(),
+            available_len: 0,
+            remember: false,
+        };
+        if let Some(answer) = read.reply {
+            unsafe { answer(read, &reply) };
+        }
+        f(ClipboardReadRequest { token: read.token, location });
+    }));
 }
 
 impl Terminal {

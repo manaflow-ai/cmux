@@ -189,7 +189,8 @@ impl SurfaceHandle {
         match self {
             SurfaceHandle::Local(surface, _) => surface.render_view_frame(rs),
             SurfaceHandle::Remote(surface, _) if surface.kind == SurfaceKind::Pty => {
-                let mut term = surface.term.lock().unwrap();
+                let mut term =
+                    surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 rs.update(&mut term)?;
                 let palette_colors = std::array::from_fn(|idx| rs.palette_color(idx as u8));
                 let palette_overridden =
@@ -241,7 +242,8 @@ impl SurfaceHandle {
         match self {
             SurfaceHandle::Local(surface, _) => surface.with_terminal(f),
             SurfaceHandle::Remote(surface, _) if surface.kind == SurfaceKind::Pty => {
-                let mut terminal = surface.term.lock().unwrap();
+                let mut terminal =
+                    surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let result = f(&mut terminal);
                 surface.sync_mouse_encoders(&terminal);
                 Some(result)
@@ -397,7 +399,8 @@ impl SurfaceHandle {
                 Some(before != after)
             }
             SurfaceHandle::Remote(surface, _) if surface.kind == SurfaceKind::Pty => {
-                let mut term = surface.term.lock().unwrap();
+                let mut term =
+                    surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let before = term.scrollbar().map(|sb| sb.offset).unwrap_or(0);
                 term.scroll_delta(delta);
                 let after = term.scrollbar().map(|sb| sb.offset).unwrap_or(0);
@@ -420,7 +423,8 @@ impl SurfaceHandle {
                 surface.view_scroll_delta_if_scrollbar(expected, delta).ok().flatten()
             }
             SurfaceHandle::Remote(surface, _) if surface.kind == SurfaceKind::Pty => {
-                let mut term = surface.term.lock().unwrap();
+                let mut term =
+                    surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let before = term.scrollbar();
                 if before != Some(expected) {
                     return None;
@@ -440,7 +444,8 @@ impl SurfaceHandle {
         match self {
             SurfaceHandle::Local(surface, _) => surface.view_scroll_to_bottom().ok(),
             SurfaceHandle::Remote(surface, _) if surface.kind == SurfaceKind::Pty => {
-                let mut term = surface.term.lock().unwrap();
+                let mut term =
+                    surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let before = term.scrollbar().map(|sb| sb.offset).unwrap_or(0);
                 term.scroll_to_bottom();
                 let after = term.scrollbar().map(|sb| sb.offset).unwrap_or(0);
@@ -457,7 +462,7 @@ impl SurfaceHandle {
         match self {
             SurfaceHandle::Local(surface, _) => surface.view_scrollbar(),
             SurfaceHandle::Remote(surface, _) if surface.kind == SurfaceKind::Pty => {
-                surface.term.lock().unwrap().scrollbar()
+                surface.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner).scrollbar()
             }
             SurfaceHandle::Remote(_, _) | SurfaceHandle::RemoteBrowserUnsupported => None,
         }

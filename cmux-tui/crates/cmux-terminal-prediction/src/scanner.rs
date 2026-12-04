@@ -5,6 +5,8 @@
 //! sent: does it confirm what the user typed, leave the grid alone, or move the
 //! cursor somewhere a prediction cannot follow?
 
+use std::collections::VecDeque;
+
 /// The classification of remote output that prediction depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputSignal {
@@ -113,7 +115,7 @@ pub struct TerminalOutputScanner {
     is_on_alternate_screen: bool,
     is_screen_known: bool,
     /// XTPUSHSGR's stack, as far as conceal goes (bounded like xterm's).
-    pushed_concealed: Vec<bool>,
+    pushed_concealed: VecDeque<bool>,
     sgr: SgrScan,
     modes: ModeScan,
 }
@@ -279,7 +281,7 @@ impl TerminalOutputScanner {
             saved_concealed: [false; 2],
             is_on_alternate_screen: false,
             is_screen_known: true,
-            pushed_concealed: Vec::new(),
+            pushed_concealed: VecDeque::new(),
             sgr: SgrScan::default(),
             modes: ModeScan::default(),
         }
@@ -407,12 +409,12 @@ impl TerminalOutputScanner {
         match final_byte {
             b'{' | b'p' => {
                 if self.pushed_concealed.len() == MAXIMUM_PUSHED_SGR {
-                    self.pushed_concealed.remove(0);
+                    self.pushed_concealed.pop_front();
                 }
-                self.pushed_concealed.push(self.is_concealed);
+                self.pushed_concealed.push_back(self.is_concealed);
             }
             b'}' | b'q' => {
-                if let Some(pushed) = self.pushed_concealed.pop() {
+                if let Some(pushed) = self.pushed_concealed.pop_back() {
                     self.is_concealed |= pushed;
                 }
             }

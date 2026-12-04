@@ -223,8 +223,11 @@ pub async fn shim_main(program: &str, args: &[String]) -> anyhow::Result<i32> {
     }
     #[cfg(not(unix))]
     {
-        let status =
-            std::process::Command::new(program).args(args).env(ROUTED_ENV, "here").status()?;
+        let status = tokio::process::Command::new(program)
+            .args(args)
+            .env(ROUTED_ENV, "here")
+            .status()
+            .await?;
         Ok(status.code().unwrap_or(1))
     }
 }

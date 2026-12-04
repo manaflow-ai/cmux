@@ -49,6 +49,14 @@ pub fn sources_from(root: &Path, dirs: &[PathBuf]) -> Vec<(String, String)> {
         .collect()
 }
 
+static TOKEN: std::sync::LazyLock<Result<regex::Regex, regex::Error>> = std::sync::LazyLock::new(
+    || {
+        regex::Regex::new(
+            r#"method::(?:MUX_SESSIONS|MUX_WATCH|SESSION_LIST)\b|"(?:_acpmux/sessions|_acpmux/watch|session/list)""#,
+        )
+    },
+);
+
 /// The uses in `files` (`(path, text)`), outside the directories `skip` names, that `named`
 /// does not hold, one line each.
 pub fn unnamed_v1_list_uses(
@@ -56,10 +64,7 @@ pub fn unnamed_v1_list_uses(
     named: &[Named<'_>],
     skip: &[&str],
 ) -> io::Result<Vec<String>> {
-    let token = regex::Regex::new(
-        r#"method::(?:MUX_SESSIONS|MUX_WATCH|SESSION_LIST)\b|"(?:_acpmux/sessions|_acpmux/watch|session/list)""#,
-    )
-    .map_err(io::Error::other)?;
+    let token = TOKEN.as_ref().map_err(|e| io::Error::other(e.to_string()))?;
     let mut found: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (rel, text) in files {
         if skip.iter().any(|dir| rel.starts_with(dir)) {

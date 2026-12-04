@@ -196,7 +196,8 @@ impl ThreadOutput {
     /// overflows. The callback is invoked at most once and never while the
     /// source mutex is held.
     fn set_overflow_handler(&self, handler: Arc<dyn Fn() + Send + Sync>) {
-        *self.overflow_handler.lock().expect("overflow handler lock") = Some(handler);
+        *self.overflow_handler.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(handler);
     }
 
     /// Bind overflow cleanup without extending the control owner's lifetime.
@@ -232,7 +233,8 @@ impl ThreadOutput {
     fn drain(&self) {
         loop {
             let next = {
-                let mut state = self.state.lock().expect("source lock");
+                let mut state =
+                    self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(chunk) = state.backlog.pop_front() {
                     state.backlog_bytes = state.backlog_bytes.saturating_sub(chunk.len());
                     (Some(chunk), None, state.on_data.clone(), state.on_exit.clone())
@@ -259,7 +261,7 @@ impl ThreadOutput {
             return;
         }
         let (should_drain, overflowed) = {
-            let mut state = self.state.lock().expect("source lock");
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.exited || state.overflowed {
                 return;
             }
@@ -276,8 +278,11 @@ impl ThreadOutput {
             (Self::start_delivery(&mut state), overflowed)
         };
         if overflowed
-            && let Some(handler) =
-                self.overflow_handler.lock().expect("overflow handler lock").clone()
+            && let Some(handler) = self
+                .overflow_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
         {
             handler();
         }
@@ -288,7 +293,7 @@ impl ThreadOutput {
 
     fn push_exit(&self, code: i64) {
         let should_drain = {
-            let mut state = self.state.lock().expect("source lock");
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.exited {
                 return;
             }
@@ -305,7 +310,7 @@ impl ThreadOutput {
 impl PtyOutput for ThreadOutput {
     fn subscribe(&self, on_data: DataSink, on_exit: ExitSink) {
         let should_drain = {
-            let mut state = self.state.lock().expect("source lock");
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.on_data = Some(Arc::clone(&on_data));
             state.on_exit = Some(Arc::clone(&on_exit));
             Self::start_delivery(&mut state)
@@ -407,7 +412,7 @@ impl ProcessOutputCompletion {
 
     fn child_exited(self: &Arc<Self>, code: i64) {
         let should_watch = {
-            let mut state = self.state.lock().expect("process output completion lock");
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.child_exit.is_some() {
                 return;
             }
@@ -424,7 +429,7 @@ impl ProcessOutputCompletion {
 
     fn reader_finished(&self) {
         {
-            let mut state = self.state.lock().expect("process output completion lock");
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.readers_remaining == 0 {
                 return;
             }
@@ -437,11 +442,13 @@ impl ProcessOutputCompletion {
     fn wait_for_readers(self: Arc<Self>) {
         let grace = self.post_exit_grace.expect("bounded completion grace");
         let deadline = Instant::now() + grace;
-        let mut state = self.state.lock().expect("process output completion lock");
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         while state.readers_remaining != 0 && state.child_exit.is_some() {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
-            let (next, timeout) =
-                self.wake.wait_timeout(state, remaining).expect("process output completion lock");
+            let (next, timeout) = self
+                .wake
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = next;
             if timeout.timed_out() {
                 break;
@@ -470,7 +477,7 @@ impl ProcessOutputCompletion {
 
     fn emit_if_ready(&self) {
         let code = {
-            let mut state = self.state.lock().expect("process output completion lock");
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (state.readers_remaining == 0).then(|| state.child_exit.take()).flatten()
         };
         if let Some(code) = code {

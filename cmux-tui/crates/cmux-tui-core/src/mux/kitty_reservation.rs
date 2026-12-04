@@ -26,7 +26,7 @@ impl Mux {
         slot: SurfaceId,
     ) -> KittyImageSurfaceExpectation {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget = self.kitty_image_budget.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(old) = old_runtime {
                 Self::remove_kitty_image_entry(&mut budget, old);
             }
@@ -48,7 +48,7 @@ impl Mux {
         count: usize,
     ) -> KittyImageWaveExpectation {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget = self.kitty_image_budget.lock().unwrap_or_else(PoisonError::into_inner);
             budget.expected_in_wave = budget.expected_in_wave.saturating_add(count);
             Self::rebalance_kitty_image_budget_owners(&mut budget);
         }
@@ -114,7 +114,7 @@ impl Mux {
         wave: usize,
     ) {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget = self.kitty_image_budget.lock().unwrap_or_else(PoisonError::into_inner);
             let named = surface.is_some_and(|surface| budget.expected.remove(&surface));
             let unnamed = budget.expected_in_wave.min(wave);
             if !named && unnamed == 0 {
@@ -134,7 +134,7 @@ impl Mux {
         surface: SurfaceId,
     ) -> anyhow::Result<KittyImageBudgetReservation> {
         {
-            let mut budget = self.kitty_image_budget.lock().unwrap();
+            let mut budget = self.kitty_image_budget.lock().unwrap_or_else(PoisonError::into_inner);
             Self::prune_dead_kitty_image_surfaces(&mut budget);
             anyhow::ensure!(
                 !budget.entries.contains_key(&surface),
@@ -167,7 +167,8 @@ impl Mux {
         let deadline = Instant::now() + KITTY_RESERVATION_WAIT;
         let initial_limits =
             loop {
-                let mut budget = self.kitty_image_budget.lock().unwrap();
+                let mut budget =
+                    self.kitty_image_budget.lock().unwrap_or_else(PoisonError::into_inner);
                 if !budget.blocked_surfaces.is_empty() {
                     let entry = budget.entries.get_mut(&surface).ok_or_else(|| {
                         anyhow::anyhow!("Kitty image budget reservation disappeared")

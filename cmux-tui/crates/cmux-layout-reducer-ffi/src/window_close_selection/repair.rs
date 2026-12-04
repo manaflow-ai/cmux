@@ -60,10 +60,13 @@ pub unsafe extern "C" fn cmux_window_close_selection_kept(
     preferred: *const u32,
     preferred_count: usize,
 ) -> u32 {
-    // SAFETY: the caller's contract.
-    let arrays = unsafe { (slice(members, member_count), slice(preferred, preferred_count)) };
-    let (Some(members), Some(preferred)) = arrays else { return NONE };
-    kept(id(current).as_ref(), members, preferred).unwrap_or(NONE)
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller's contract.
+        let arrays = unsafe { (slice(members, member_count), slice(preferred, preferred_count)) };
+        let (Some(members), Some(preferred)) = arrays else { return NONE };
+        kept(id(current).as_ref(), members, preferred).unwrap_or(NONE)
+    }))
+    .unwrap_or(NONE)
 }
 
 /// The row orders of `close`, split.
@@ -107,26 +110,29 @@ pub unsafe extern "C" fn cmux_window_close_selection_pick(
     handle: *mut WindowCloseSelection,
     close: *const CmuxWindowClosePick,
 ) -> u32 {
-    // SAFETY: the caller's contract.
-    let Some(close) = (unsafe { close.as_ref() }) else { return NONE };
-    // SAFETY: the caller's contract.
-    let arrays = unsafe {
-        (
-            slice(close.previous, close.previous_count),
-            slice(close.members, close.member_count),
-            orders(close),
-        )
-    };
-    let (Some(previous), Some(members), Some(orders)) = arrays else { return NONE };
-    let shown = id(close.shown);
-    let pick = |state: &State<u32, u32>| {
-        state.pick(shown.as_ref(), previous, members, &orders).unwrap_or(NONE)
-    };
-    if handle.is_null() {
-        return catch_unwind(AssertUnwindSafe(|| pick(&State::new()))).unwrap_or(NONE);
-    }
-    // SAFETY: the caller's contract.
-    unsafe { with(handle, NONE, |state| pick(state)) }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller's contract.
+        let Some(close) = (unsafe { close.as_ref() }) else { return NONE };
+        // SAFETY: the caller's contract.
+        let arrays = unsafe {
+            (
+                slice(close.previous, close.previous_count),
+                slice(close.members, close.member_count),
+                orders(close),
+            )
+        };
+        let (Some(previous), Some(members), Some(orders)) = arrays else { return NONE };
+        let shown = id(close.shown);
+        let pick = |state: &State<u32, u32>| {
+            state.pick(shown.as_ref(), previous, members, &orders).unwrap_or(NONE)
+        };
+        if handle.is_null() {
+            return pick(&State::new());
+        }
+        // SAFETY: the caller's contract.
+        unsafe { with(handle, NONE, |state| pick(state)) }
+    }))
+    .unwrap_or(NONE)
 }
 
 /// A selection repair starts: call it when `repair.pick` differs from

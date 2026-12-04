@@ -129,7 +129,9 @@ impl BrowserSurface {
     ) -> BrowserWorkerResult {
         if !self.may_need_screencast_capture(reservation_id, frame_epoch, navigation_epoch) {
             self.cancel_screencast_capture(reservation_id);
-            if let Some(session) = self.session.lock().unwrap().clone() {
+            if let Some(session) =
+                self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+            {
                 let _ = session.runtime.client.cancel_timestampless_screencast_capture(
                     session_id,
                     reservation_id,
@@ -143,7 +145,9 @@ impl BrowserSurface {
             Ok(session) => session,
             Err(error) => {
                 self.cancel_screencast_capture(reservation_id);
-                if let Some(session) = self.session.lock().unwrap().clone() {
+                if let Some(session) =
+                    self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+                {
                     let _ = session.runtime.client.cancel_timestampless_screencast_capture(
                         session_id,
                         reservation_id,

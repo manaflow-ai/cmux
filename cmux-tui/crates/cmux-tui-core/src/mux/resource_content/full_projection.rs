@@ -95,37 +95,42 @@ impl Mux {
         result: Value,
     ) -> anyhow::Result<ResourceEffectProjection> {
         let (before, scope) = (input.before, input.scope);
-        let before_browsers = before
-            .browsers
-            .iter()
-            .map(|browser| (browser.public_id.clone(), browser.clone()))
-            .collect::<HashMap<_, _>>();
-        let before_tabs = before
-            .tabs
-            .iter()
-            .map(|tab| (tab.public_id.clone(), tab.clone()))
-            .collect::<HashMap<_, _>>();
-        let before_pane_ordinals = before
-            .panes
-            .iter()
-            .map(|pane| (pane.public_id.clone(), pane.creation_ordinal))
-            .collect::<HashMap<_, _>>();
-        let before_panes =
-            before.panes.iter().map(|pane| (&pane.public_id, pane)).collect::<HashMap<_, _>>();
+        let mut before_browsers = HashMap::with_capacity(before.browsers.len());
+        for browser in &before.browsers {
+            before_browsers.insert(&browser.public_id, browser);
+        }
+        let mut before_tabs = HashMap::with_capacity(before.tabs.len());
+        for tab in &before.tabs {
+            before_tabs.insert(&tab.public_id, tab);
+        }
+        let mut before_panes = HashMap::with_capacity(before.panes.len());
+        for pane in &before.panes {
+            before_panes.insert(&pane.public_id, pane);
+        }
         // Rows every published screen value is built from, skipped tabs too.
-        let (mut screen_panes, mut screen_tabs) = (Vec::new(), Vec::new());
+        let (mut screen_panes, mut screen_tabs) =
+            (Vec::with_capacity(before.panes.len()), Vec::with_capacity(before.tabs.len()));
         // Scoped walks emit a terminal at its first changed placement, and
         // keep the public keys of rows they hold unchanged live.
         let mut emitted_terminals = HashSet::new();
         let mut unchanged_keys = HashSet::<(String, String)>::new();
-        let mut live_workspaces = HashSet::new();
-        let mut live_screens = HashSet::new();
-        let mut live_panes = HashSet::new();
-        let mut live_tabs = HashSet::new();
-        let mut live_terminals = HashSet::new();
-        let mut live_browsers = HashSet::new();
-        let mut changes = Vec::new();
-        let mut public = Vec::new();
+        let mut live_workspaces = HashSet::with_capacity(before.active_screens.len());
+        let mut live_screens = HashSet::with_capacity(before.screens.len());
+        let mut live_panes = HashSet::with_capacity(before.panes.len());
+        let mut live_tabs = HashSet::with_capacity(before.tabs.len());
+        let mut live_terminals =
+            HashSet::with_capacity(before.tabs.len().saturating_sub(before.browsers.len()));
+        let mut live_browsers = HashSet::with_capacity(before.browsers.len());
+        let row_estimate = if scope.is_none() {
+            before.active_screens.len()
+                + before.screens.len()
+                + before.panes.len()
+                + before.tabs.len()
+        } else {
+            0
+        };
+        let mut changes = Vec::with_capacity(row_estimate);
+        let mut public = Vec::with_capacity(row_estimate);
         let mut screens = PublishedScreens::default();
 
         // A scoped walk whose rows state no workspace outside the scope (`Added` at the live count)
@@ -235,8 +240,9 @@ impl Mux {
                         .tabs
                         .get(pane.active_tab)
                         .and_then(|slot| state.resource_indexes.tab_ids.get(slot).cloned());
+                    let before_pane = before_panes.get(&pane.public_id).copied();
                     let creation_ordinal =
-                        before_pane_ordinals.get(&pane.public_id).copied().unwrap_or(pane.id);
+                        before_pane.map_or(pane.id, |before_pane| before_pane.creation_ordinal);
                     let pane_row = RegistryPane {
                         public_id: pane.public_id.clone(),
                         screen_id: screen.public_id.clone(),
@@ -244,7 +250,6 @@ impl Mux {
                         active_tab,
                         creation_ordinal,
                     };
-                    let before_pane = before_panes.get(&pane.public_id).copied();
                     if input.active_terminal_hosts.is_none() || before_pane != Some(&pane_row) {
                         changes.push(ResourceChange::UpsertPane(pane_row.clone()));
                     }
@@ -270,7 +275,7 @@ impl Mux {
                             tab_resource_identity(state, *surface_slot).with_context(|| {
                                 format!("pane surface {surface_slot} has no resource identity")
                             })?;
-                        let before_tab = before_tabs.get(&identity.tab_id);
+                        let before_tab = before_tabs.get(&identity.tab_id).copied();
                         live_tabs.insert(identity.tab_id.clone());
                         tab_order.push(identity.tab_id.clone());
                         let terminal_change_at = changes.len();
@@ -306,22 +311,21 @@ impl Mux {
                                 // so the durable row is the fallback rather
                                 // than a hard requirement.
                                 live_browsers.insert(browser_id.clone());
-                                let durable = before_browsers.get(browser_id).cloned();
+                                let durable = before_browsers.get(browser_id).copied();
                                 let url = surface
                                     .and_then(|surface| surface.browser_url())
-                                    .or_else(|| durable.as_ref().map(|browser| browser.url.clone()))
+                                    .or_else(|| durable.map(|browser| browser.url.clone()))
                                     .or_else(|| before_tab.and_then(|tab| tab.browser_url.clone()))
                                     .unwrap_or_else(|| "about:blank".to_string());
                                 let (cols, rows) = match surface {
                                     Some(surface) => surface.size(),
                                     None => durable
-                                        .as_ref()
                                         .map(|browser| (browser.cols, browser.rows))
                                         .unwrap_or((1, 1)),
                                 };
                                 let live_status =
                                     surface.and_then(|surface| surface.browser_status());
-                                let mut browser = durable.unwrap_or_else(|| {
+                                let mut browser = durable.cloned().unwrap_or_else(|| {
                                     RegistryBrowser::recreate(
                                         browser_id.clone(),
                                         url.clone(),
@@ -412,7 +416,7 @@ impl Mux {
                             }
                             ContentPublicId::Terminal(_) => {}
                             ContentPublicId::Browser(id) => {
-                                let durable = before_browsers.get(id);
+                                let durable = before_browsers.get(id).copied();
                                 let (cols, rows) = match surface {
                                     Some(surface) => surface.size(),
                                     None => durable
@@ -436,17 +440,13 @@ impl Mux {
                                     .and_then(|surface| surface.browser_source())
                                     .map(|source| source.as_str())
                                     .or_else(|| {
-                                        before_browsers.get(id).map(|browser| {
-                                            match browser.source {
-                                                RegistryBrowserSource::External => "external",
-                                                RegistryBrowserSource::Launched => "launched",
-                                                RegistryBrowserSource::Unknown => {
-                                                    match browser.launch {
-                                                        RegistryBrowserLaunch::Create => "external",
-                                                        RegistryBrowserLaunch::Adopted => {
-                                                            "external"
-                                                        }
-                                                    }
+                                        durable.map(|browser| match browser.source {
+                                            RegistryBrowserSource::External => "external",
+                                            RegistryBrowserSource::Launched => "launched",
+                                            RegistryBrowserSource::Unknown => {
+                                                match browser.launch {
+                                                    RegistryBrowserLaunch::Create => "external",
+                                                    RegistryBrowserLaunch::Adopted => "external",
                                                 }
                                             }
                                         })
@@ -584,7 +584,7 @@ impl Mux {
         }
 
         screens.publish(&mut public, &screen_panes, &screen_tabs)?;
-        let mut deltas = Vec::new();
+        let mut deltas = Vec::with_capacity(public.len());
         let live_keys = public
             .iter()
             .map(|(kind, id, _)| ((*kind).to_string(), id.clone()))

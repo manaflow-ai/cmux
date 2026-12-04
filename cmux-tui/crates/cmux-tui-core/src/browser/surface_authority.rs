@@ -26,7 +26,7 @@ impl BrowserSurface {
         frame_epoch: u64,
         navigation_epoch: u64,
     ) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.screencast_capture_context_matches(&state, frame_epoch, navigation_epoch)
             || state.pending_screencast_capture.is_some_and(|reservation| {
                 reservation.frame_epoch == frame_epoch
@@ -50,7 +50,7 @@ impl BrowserSurface {
         frame_epoch: u64,
         navigation_epoch: u64,
     ) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.screencast_capture_context_matches(&state, frame_epoch, navigation_epoch)
             && state.pending_screencast_capture
                 == Some(ScreencastCaptureReservation {
@@ -62,7 +62,7 @@ impl BrowserSurface {
     }
 
     pub(super) fn cancel_screencast_capture(&self, reservation_id: u64) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state
             .pending_screencast_capture
             .is_some_and(|reservation| reservation.id == reservation_id)
@@ -72,7 +72,7 @@ impl BrowserSurface {
     }
 
     pub(super) fn needs_same_document_paint(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.pending_document_epoch.is_none() && state.pending_same_document_navigation
     }
 
@@ -80,7 +80,7 @@ impl BrowserSurface {
         &self,
         same_document_navigation_epoch: u64,
     ) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if same_document_navigation_epoch != self.frame_epoch.latest_same_document_navigation()
             || state.pending_document_epoch.is_some()
             || !state.pending_same_document_navigation
@@ -92,7 +92,7 @@ impl BrowserSurface {
     }
 
     pub(super) fn observe_same_document_frame_epoch(&self, frame_epoch: u64) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if frame_epoch <= state.handled_same_document_navigation_epoch
             || frame_epoch != self.frame_epoch.latest_same_document_navigation()
             || state.pending_document_epoch.is_some()
@@ -140,7 +140,7 @@ impl BrowserSurface {
         frame_epoch: u64,
         frame: BrowserFrame,
     ) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.pending_document_epoch != Some(navigation_epoch)
             || state.handled_navigation_epoch != navigation_epoch
             || self.frame_epoch.latest_navigation() != navigation_epoch
@@ -180,7 +180,7 @@ impl BrowserSurface {
     }
 
     pub(super) fn accept_same_document_paint(&self, frame_epoch: u64, frame: BrowserFrame) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.pending_document_epoch.is_some()
             || !state.pending_same_document_navigation
             || state.handled_same_document_navigation_epoch
@@ -221,7 +221,7 @@ impl BrowserSurface {
         navigation_epoch: u64,
         frame: BrowserFrame,
     ) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let reservation =
             ScreencastCaptureReservation { id: reservation_id, frame_epoch, navigation_epoch };
         let reserved = state.pending_screencast_capture == Some(reservation);
@@ -257,7 +257,7 @@ impl BrowserSurface {
         navigation_epoch: u64,
         error: &anyhow::Error,
     ) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let reserved = state.pending_screencast_capture
             == Some(ScreencastCaptureReservation {
                 id: reservation_id,
@@ -291,7 +291,7 @@ impl BrowserSurface {
     }
 
     pub(super) fn fail_document_authority(&self, navigation_epoch: u64, error: &anyhow::Error) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.pending_document_epoch != Some(navigation_epoch) {
             return;
         }
@@ -314,7 +314,7 @@ impl BrowserSurface {
     }
 
     pub(super) fn fail_same_document_authority(&self, error: &anyhow::Error) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.pending_document_epoch.is_some() || !state.pending_same_document_navigation {
             return;
         }

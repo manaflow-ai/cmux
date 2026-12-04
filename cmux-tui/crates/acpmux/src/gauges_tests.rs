@@ -300,7 +300,7 @@ fn idle_canary(
     // unparks a worker under this hook wakes this one's resting watch, and a quiet runtime then
     // reads 9 looks (spec inventory run 47021425691). One idle canary runs at a time.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let ring: &'static WorkerLag = Box::leak(Box::default());
     // As the daemon's runtime (`cli/entry.rs`): a worker that unparks tells the canary's watch.
     let runtime = tokio::runtime::Builder::new_multi_thread()

@@ -112,7 +112,11 @@ impl Hub {
                 });
             }
             // An ancestor's answer: written under its fence (`subsession_answer.rs`).
-            let fence = hub.answer_fences.lock().unwrap().remove(&permission_id);
+            let fence = hub
+                .answer_fences
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&permission_id);
             let asked = Some(asked);
             let answer = Ok(permission_answer(outcome));
             let _ = c.respond_fenced(agent_request_id.clone(), answer, fence.as_ref()).await;

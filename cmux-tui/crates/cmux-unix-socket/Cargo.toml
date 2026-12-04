@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "Unix socket path rules for cmux: the sun_path length check with a clear error, and short socket directories for tests"
 
+[lints]
+workspace = true
+
 [features]
 # `short_test_dir`, for dev-dependencies only.
 test-support = ["dep:tempfile"]

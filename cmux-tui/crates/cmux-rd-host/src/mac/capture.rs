@@ -909,6 +909,9 @@ extern "C" fn shareable_content_done(
     content: Id,
     error: Id,
 ) {
+    if block.is_null() {
+        return;
+    }
     let answer = if content.is_null() {
         Err(sys::error_text(error))
     } else {
@@ -1080,7 +1083,7 @@ extern "C" fn did_output(
             return;
         }
         let info = cf::CFArrayGetValueAtIndex(attachments, 0);
-        if number(info, sck::SCStreamFrameInfoStatus()) != Some(FRAME_COMPLETE) {
+        if info.is_null() || number(info, sck::SCStreamFrameInfoStatus()) != Some(FRAME_COMPLETE) {
             return;
         }
         let buffer = cm::CMSampleBufferGetImageBuffer(sample);
@@ -1220,12 +1223,18 @@ fn output_class() -> Res<Class> {
 type StartAnswer = Result<(), String>;
 
 extern "C" fn capture_started(block: *mut Block<SyncSender<StartAnswer>>, error: Id) {
+    if block.is_null() {
+        return;
+    }
     let answer = if error.is_null() { Ok(()) } else { Err(sys::error_text(error)) };
     // SAFETY: the block this handler was built with (leaked, never freed).
     let _ = unsafe { &(*block).context }.send(answer);
 }
 
 extern "C" fn capture_stopped(block: *mut Block<SyncSender<()>>, _error: Id) {
+    if block.is_null() {
+        return;
+    }
     // SAFETY: the block this handler was built with (leaked, never freed).
     let _ = unsafe { &(*block).context }.send(());
 }

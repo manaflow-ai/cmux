@@ -428,11 +428,13 @@ pub(super) fn build_problems(text: &str, dir: &Path) -> Vec<Problem> {
 /// The first `file.ext:line[:column]` in `text` (js, ts, mjs, json), and
 /// where it ends in `text`.
 pub(super) fn position(text: &str) -> Option<(String, u64, Option<u64>, usize)> {
-    let pattern = regex::Regex::new(
-        r"((?:[A-Za-z]:)?[A-Za-z0-9_./@~-]*\.(?:m?[jt]sx?|json)):(\d+)(?::(\d+))?",
-    )
-    .ok()?;
-    let captures = pattern.captures(text)?;
+    static PATTERN: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"((?:[A-Za-z]:)?[A-Za-z0-9_./@~-]*\.(?:m?[jt]sx?|json)):(\d+)(?::(\d+))?",
+        )
+        .ok()
+    });
+    let captures = PATTERN.as_ref()?.captures(text)?;
     let file = captures.get(1)?.as_str().to_string();
     let line = captures.get(2)?.as_str().parse().ok()?;
     let column = captures.get(3).and_then(|c| c.as_str().parse().ok());

@@ -97,7 +97,7 @@ where
     #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
     let _ = exit_with;
     let (lock, wake) = &HEADLESS_WAKE;
-    let mut generation = lock.lock().unwrap();
+    let mut generation = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     while !(shutdown_requested() || mux.daemon_shutdown_requested() || remote_runtime_finished()) {
         generation = wake.wait(generation).unwrap();
     }
@@ -270,7 +270,7 @@ static HEADLESS_WAKE: (std::sync::Mutex<u64>, std::sync::Condvar) =
 
 pub(crate) fn wake_headless() {
     let (lock, wake) = &HEADLESS_WAKE;
-    let mut generation = lock.lock().unwrap();
+    let mut generation = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *generation = generation.wrapping_add(1);
     wake.notify_all();
 }

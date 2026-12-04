@@ -1382,7 +1382,7 @@ fn workspace_schema_startup_error(
     let separate_session = format!("{session}-separate");
     let separate_command =
         format!("{}cmux --session {}", shell_prompt(), shell_quote(&separate_session));
-    anyhow::anyhow!(format!(
+    anyhow::anyhow!(
         "{}\n{}: {}\n{}\n{}\n{}\n  {}",
         messages.schema_too_new(session, &version_string()),
         messages.session_socket,
@@ -1391,7 +1391,7 @@ fn workspace_schema_startup_error(
         messages.saved_state_requires_newer,
         messages.start_separate_session,
         separate_command,
-    ))
+    )
 }
 
 fn absent_socket_schema_recovery(

@@ -867,13 +867,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                             crate::config::home().join("bundles").join(format!("{peer}-{file}"))
                         }
                     };
-                    crate::home_fs::create_dirs(local.parent().unwrap())?;
+                    if let Some(parent) = local.parent() {
+                        crate::home_fs::create_dirs(parent)?;
+                    }
                     let argv = crate::cli::hosts::scp_fetch_argv(
                         &url,
                         &remote_path,
                         &local.to_string_lossy(),
                     )?;
-                    let status = std::process::Command::new("scp").args(argv).status()?;
+                    let status = tokio::process::Command::new("scp").args(argv).status().await?;
                     if status.success() {
                         out["remotePath"] = json!(remote_path);
                         out["path"] = json!(local);
@@ -1299,7 +1301,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             // browser prints the link it was given, token and all.
             if !no_open {
                 let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                if let Err(e) = std::process::Command::new(opener)
+                if let Err(e) = tokio::process::Command::new(opener)
                     .arg(&url)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())

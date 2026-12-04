@@ -64,7 +64,7 @@ impl ExitSettleTimer {
     }
 
     fn take_due(&self, now_ms: u64) -> Vec<(String, u32)> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let due = state
             .deadlines
             .iter()
@@ -84,7 +84,7 @@ impl ExitSettleTimer {
     /// nothing: the next owner's start settles it, so it must not keep this
     /// owner forever.
     pub(super) fn pending(&self) -> usize {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.worker_running { state.deadlines.len() } else { 0 }
     }
 
@@ -93,7 +93,7 @@ impl ExitSettleTimer {
     }
 
     fn stop_worker(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.deadlines.clear();
         state.worker_running = false;
     }
@@ -101,7 +101,8 @@ impl ExitSettleTimer {
     fn run_worker(self: Arc<Self>, mux: Weak<Mux>) {
         loop {
             let next = {
-                let mut state = self.state.lock().unwrap();
+                let mut state =
+                    self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 match Self::earliest(&state) {
                     Some(next) => next,
                     None => {
@@ -126,7 +127,7 @@ impl ExitSettleTimer {
             }
             // Hold no owner reference while waiting.
             drop(owner);
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // An earlier deadline scheduled meanwhile restarts the loop.
             if Self::earliest(&state) == Some(next) {
                 let _ = self.changed.wait_timeout(state, Duration::from_millis(next - now_ms));
@@ -144,7 +145,7 @@ impl Mux {
 
     fn schedule_exit_settle_attempt(&self, terminal_id: &str, scheduled: Deadline) {
         let timer = &self.exit_settles;
-        let mut state = timer.state.lock().unwrap();
+        let mut state = timer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let deadline = state.deadlines.entry(terminal_id.to_string()).or_insert(scheduled);
         deadline.until_ms = deadline.until_ms.min(scheduled.until_ms);
         deadline.failures = deadline.failures.max(scheduled.failures);
@@ -164,7 +165,8 @@ impl Mux {
             .name("terminal-exit-settle".to_string())
             .spawn(move || worker.run_worker(mux))
         {
-            timer.state.lock().unwrap().worker_running = false;
+            timer.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).worker_running =
+                false;
             eprintln!("cmux-tui: could not start the terminal exit settle worker: {error:#}");
         }
     }
@@ -175,7 +177,8 @@ impl Mux {
     /// dead meanwhile (the safe side of invariant 3). Nothing runs once the
     /// owner shuts down; the next owner settles the receipts.
     pub(super) fn run_due_exit_settles(&self) {
-        let _running = self.exit_settles.running.lock().unwrap();
+        let _running =
+            self.exit_settles.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let now_ms = self.session_shutdown.now_ms();
         let due = self.exit_settles.take_due(now_ms);
         if due.is_empty() {

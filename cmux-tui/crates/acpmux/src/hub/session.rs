@@ -883,7 +883,7 @@ impl Session {
     }
 
     pub fn meta(&self) -> SessionMeta {
-        self.meta.lock().unwrap().clone()
+        self.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
     /// Its metadata as it is now, shared instead of copied (`meta_cell.rs`): what a row reads.
     pub(crate) fn meta_shared(&self) -> Arc<SessionMeta> {
@@ -908,18 +908,23 @@ impl Session {
         read(&self.meta.lock().unwrap_or_else(|e| e.into_inner()))
     }
     pub fn turn(&self) -> Option<TurnInfo> {
-        self.turn.lock().unwrap().clone()
+        self.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
     /// Ends its turn's row: the call it sleeps on, if any, is kept as [`Session::last_wchan`].
     pub(super) fn clear_turn(&self) {
-        let ended = self.turn.lock().unwrap().take();
+        let ended = self.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         if let Some(t) = ended {
             *self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()) = t.doing.wchan_row();
         }
     }
     /// What it sleeps on, or slept on when its last turn ended (idea 18's `wchan`).
     pub(super) fn death_wchan(&self) -> Option<crate::protocol::session::Wchan> {
-        let live = self.turn.lock().unwrap().as_ref().and_then(|t| t.doing.wchan_row());
+        let live = self
+            .turn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(|t| t.doing.wchan_row());
         live.or_else(|| self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
     /// Whether a prompt holds the turn lock for its turn (`turn_claimed`).
@@ -930,7 +935,7 @@ impl Session {
         self.queued.load(Ordering::SeqCst)
     }
     pub fn queue(&self) -> Vec<QueuedPrompt> {
-        self.queue.lock().unwrap().clone()
+        self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
     pub async fn wait_queue_moved(&self) {
         self.queue_moved.notified().await;
@@ -1190,7 +1195,7 @@ impl Session {
     pub fn pending_permissions(&self) -> Vec<(String, Value)> {
         self.permissions
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending
             .iter()
             .map(|(k, v)| (k.clone(), v.request.clone()))
@@ -1209,7 +1214,7 @@ impl Session {
         !self.permissions.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
     }
     pub(super) fn status(&self) -> SessionStatus {
-        self.meta.lock().unwrap().status
+        self.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status
     }
 }
 /// How many prompt ids' kept messages a session remembers (`Session::kept_messages`).

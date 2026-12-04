@@ -384,6 +384,9 @@ type ShotAnswer = Result<usize, String>;
 /// `SCScreenshotManager`'s completion handler: the CGImage (retained here, released by the
 /// caller) or the error's text.
 extern "C" fn screenshot_done(block: *mut Block<SyncSender<ShotAnswer>>, image: Id, error: Id) {
+    if block.is_null() {
+        return;
+    }
     let answer = if image.is_null() {
         Err(if error.is_null() { "no picture".to_string() } else { sys::error_text(error) })
     } else {

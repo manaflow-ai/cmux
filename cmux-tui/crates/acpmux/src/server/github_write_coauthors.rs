@@ -456,8 +456,10 @@ pub(super) async fn rewrite(call: &mut Call) {
         return;
     }
     let Some(plan) = plan(&call.args) else { return };
-    let text =
-        caller_env(call, "ACPMUX_BOT_COAUTHORS_FILE").and_then(|p| std::fs::read_to_string(p).ok());
+    let text = match caller_env(call, "ACPMUX_BOT_COAUTHORS_FILE") {
+        Some(path) => tokio::fs::read_to_string(path).await.ok(),
+        None => None,
+    };
     let people = load(text.as_deref());
     if people.is_empty() {
         return;

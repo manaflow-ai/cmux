@@ -319,6 +319,9 @@ fn stop_manager((manager, delegate): (Id, Id)) {
 
 /// The run loop source: the queued commands, on the location thread.
 extern "C" fn perform(info: *mut c_void) {
+    if info.is_null() {
+        return;
+    }
     // SAFETY: `info` is the `Runner` on the location thread's frame, alive while its run loop runs
     // (this callback only runs inside CFRunLoopRun there).
     let runner = unsafe { &*info.cast::<Runner>() };

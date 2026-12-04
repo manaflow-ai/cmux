@@ -123,15 +123,15 @@ pub struct Pop {
 impl Pop {
     pub async fn bind(config: PopConfig) -> std::io::Result<Self> {
         let control = Arc::new(UdpSocket::bind(config.bind).await?);
-        Self::with_control(config, control)
+        Self::with_control(config, control).await
     }
 
-    fn with_control(config: PopConfig, control: Arc<UdpSocket>) -> std::io::Result<Self> {
+    async fn with_control(config: PopConfig, control: Arc<UdpSocket>) -> std::io::Result<Self> {
         Ok(Self {
             control,
             #[cfg(unix)]
             handoff: match &config.handoff_socket {
-                Some(path) => Some(listen(path)?),
+                Some(path) => Some(listen(path).await?),
                 None => None,
             },
             config,
@@ -156,7 +156,8 @@ impl Pop {
             .map_err(std::io::Error::other)??;
         let control = Arc::new(UdpSocket::from_std(udp_from(control)?)?);
         let listen_at = config.handoff_socket.clone();
-        let mut pop = Self::with_control(PopConfig { handoff_socket: None, ..config }, control)?;
+        let mut pop =
+            Self::with_control(PopConfig { handoff_socket: None, ..config }, control).await?;
         for (state, relayed) in allocations {
             match udp_from(relayed).and_then(UdpSocket::from_std) {
                 Ok(relayed) => pop.adopt(state, relayed),
@@ -166,7 +167,7 @@ impl Pop {
         // Listen for the next successor only once every session is served
         // here, and serve them whether or not that works.
         if let Some(path) = listen_at {
-            match listen(&path) {
+            match listen(&path).await {
                 Ok(listener) => pop.handoff = Some(listener),
                 Err(e) => eprintln!(
                     "cmux-hop-relay: no handoff socket at {}: {e}; the next upgrade restarts",
@@ -291,7 +292,7 @@ impl Pop {
         let started = Instant::now();
         if let Some(path) = &self.config.handoff_socket {
             // The successor binds this path for its own successor.
-            let _ = std::fs::remove_file(path);
+            let _ = tokio::fs::remove_file(path).await;
         }
         let senders: Vec<_> = {
             let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
@@ -410,13 +411,13 @@ impl Pop {
 /// Binds the handoff listener at `path`, replacing a socket file no PoP
 /// answers on (a predecessor that crashed), never a live one.
 #[cfg(unix)]
-fn listen(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
+async fn listen(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
     match tokio::net::UnixListener::bind(path) {
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            if tokio::net::UnixStream::connect(path).await.is_ok() {
                 return Err(e);
             }
-            std::fs::remove_file(path)?;
+            tokio::fs::remove_file(path).await?;
             tokio::net::UnixListener::bind(path)
         }
         other => other,

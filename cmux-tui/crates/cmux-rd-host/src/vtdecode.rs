@@ -241,7 +241,7 @@ extern "C" fn on_output(
     _pts: CMTime,
     _duration: CMTime,
 ) {
-    if status != 0 || image.is_null() {
+    if status != 0 || image.is_null() || refcon.is_null() {
         return;
     }
     // SAFETY: `refcon` is the decoder's boxed slot, alive as long as the session; the image is
@@ -344,10 +344,14 @@ impl VtDecoder {
     /// Decodes one access unit; `None` when it gave no picture (no session yet, or skipped).
     pub fn decode(&mut self, au: &[u8]) -> Res<Option<Picture>> {
         let units = nal_units(au);
-        let sps = units.iter().find(|u| u[0] & 0x1f == 7);
-        let pps = units.iter().find(|u| u[0] & 0x1f == 8);
+        let sps = units.iter().copied().find(|u| u.first().is_some_and(|&b| b & 0x1f == 7));
+        let pps = units.iter().copied().find(|u| u.first().is_some_and(|&b| b & 0x1f == 8));
         if let (Some(sps), Some(pps)) = (sps, pps) {
-            if self.parameter_sets != [sps.to_vec(), pps.to_vec()] {
+            let same_parameter_sets = match self.parameter_sets.as_slice() {
+                [cur_sps, cur_pps] => cur_sps.as_slice() == sps && cur_pps.as_slice() == pps,
+                _ => false,
+            };
+            if !same_parameter_sets {
                 self.open(sps, pps)?;
             }
         }
@@ -356,8 +360,12 @@ impl VtDecoder {
         }
         // Length-prefixed (AVCC) picture data: every unit but parameter sets and delimiters.
         let mut avcc = Vec::with_capacity(au.len() + 16);
-        for unit in units.iter().filter(|u| !matches!(u[0] & 0x1f, 7..=9)) {
-            avcc.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+        for unit in
+            units.iter().copied().filter(|u| u.first().is_some_and(|&b| !matches!(b & 0x1f, 7..=9)))
+        {
+            let len = u32::try_from(unit.len())
+                .map_err(|_| format!("H.264 NAL unit too large: {} bytes", unit.len()))?;
+            avcc.extend_from_slice(&len.to_be_bytes());
             avcc.extend_from_slice(unit);
         }
         if avcc.is_empty() {

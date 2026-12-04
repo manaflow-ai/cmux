@@ -6,6 +6,8 @@
 //! The app holds a `CmuxTabDragGhostMotion` by value and passes it by
 //! pointer every display frame: scalars only, no allocation, no JSON.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use cmux_layout_reducer::tab_drag_ghost::{
     self as ghost, GhostLayout, GhostMotion, LifecycleEvent, Phase, Point, Rect, Spring,
     SpringParameters, WindowCandidate,
@@ -224,14 +226,17 @@ pub extern "C" fn cmux_tab_drag_ghost_motion_new(
     rect_spring: CmuxTabDragSpringParameters,
     morph_spring: CmuxTabDragSpringParameters,
 ) -> CmuxTabDragGhostMotion {
-    let m = GhostMotion::new(
-        rect.into(),
-        cardness,
-        reduce_motion != 0,
-        rect_spring.into(),
-        morph_spring.into(),
-    );
-    CmuxTabDragGhostMotion::from(&m)
+    catch_unwind(AssertUnwindSafe(|| {
+        let m = GhostMotion::new(
+            rect.into(),
+            cardness,
+            reduce_motion != 0,
+            rect_spring.into(),
+            morph_spring.into(),
+        );
+        CmuxTabDragGhostMotion::from(&m)
+    }))
+    .unwrap_or_default()
 }
 
 /// Moves the target (`TabDragGhostMotion.setTarget`).
@@ -249,12 +254,14 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_set_target(
     jump: u8,
     velocity: CmuxTabDragPoint,
 ) {
-    // SAFETY: forwarded contract.
-    unsafe {
-        with_motion(state, |m| {
-            m.set_target(rect.into(), cardness, opacity, scale, jump != 0, velocity.into());
-        })
-    };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: forwarded contract.
+        unsafe {
+            with_motion(state, |m| {
+                m.set_target(rect.into(), cardness, opacity, scale, jump != 0, velocity.into());
+            })
+        };
+    }));
 }
 
 /// `hasPreview`'s setter.
@@ -266,8 +273,10 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_set_has_preview(
     state: *mut CmuxTabDragGhostMotion,
     has_preview: u8,
 ) {
-    // SAFETY: forwarded contract.
-    unsafe { with_motion(state, |m| m.set_has_preview(has_preview != 0)) };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: forwarded contract.
+        unsafe { with_motion(state, |m| m.set_has_preview(has_preview != 0)) };
+    }));
 }
 
 /// Advances by `dt` seconds; 1 while anything still moves (0 for a
@@ -280,8 +289,11 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_step(
     state: *mut CmuxTabDragGhostMotion,
     dt: f64,
 ) -> u8 {
-    // SAFETY: forwarded contract.
-    u8::from(unsafe { with_motion(state, |m| m.step(dt)) }.unwrap_or(false))
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: forwarded contract.
+        u8::from(unsafe { with_motion(state, |m| m.step(dt)) }.unwrap_or(false))
+    }))
+    .unwrap_or(0)
 }
 
 /// Jumps every spring to its target.
@@ -290,8 +302,10 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_step(
 /// `state` is null or points to a valid, writable `CmuxTabDragGhostMotion`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_snap(state: *mut CmuxTabDragGhostMotion) {
-    // SAFETY: forwarded contract.
-    unsafe { with_motion(state, GhostMotion::snap) };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: forwarded contract.
+        unsafe { with_motion(state, GhostMotion::snap) };
+    }));
 }
 
 /// The presented rect, cardness, opacity and scale, and whether every spring
@@ -300,14 +314,17 @@ pub unsafe extern "C" fn cmux_tab_drag_ghost_motion_snap(state: *mut CmuxTabDrag
 pub extern "C" fn cmux_tab_drag_ghost_motion_presented(
     state: CmuxTabDragGhostMotion,
 ) -> CmuxTabDragGhostPresented {
-    let m = GhostMotion::from(&state);
-    CmuxTabDragGhostPresented {
-        rect: m.presented_rect().into(),
-        cardness: m.presented_cardness(),
-        opacity: m.presented_opacity(),
-        scale: m.presented_scale(),
-        settled: u8::from(m.is_settled()),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let m = GhostMotion::from(&state);
+        CmuxTabDragGhostPresented {
+            rect: m.presented_rect().into(),
+            cardness: m.presented_cardness(),
+            opacity: m.presented_opacity(),
+            scale: m.presented_scale(),
+            settled: u8::from(m.is_settled()),
+        }
+    }))
+    .unwrap_or_default()
 }
 
 /// `TabDragGhostLayout(motion:cardSize:inset:grabOffset:tabSize:)`.
@@ -319,8 +336,17 @@ pub extern "C" fn cmux_tab_drag_ghost_layout(
     grab_offset: CmuxTabDragPoint,
     tab_size: CmuxTabDragPoint,
 ) -> CmuxTabDragGhostLayout {
-    let m = GhostMotion::from(&state);
-    layout_out(GhostLayout::new(&m, card_size.into(), inset, grab_offset.into(), tab_size.into()))
+    catch_unwind(AssertUnwindSafe(|| {
+        let m = GhostMotion::from(&state);
+        layout_out(GhostLayout::new(
+            &m,
+            card_size.into(),
+            inset,
+            grab_offset.into(),
+            tab_size.into(),
+        ))
+    }))
+    .unwrap_or_default()
 }
 
 fn layout_out(l: GhostLayout) -> CmuxTabDragGhostLayout {
@@ -350,7 +376,10 @@ pub extern "C" fn cmux_tab_drag_ghost_grab_point(
     grab_offset: CmuxTabDragPoint,
     tab_size: CmuxTabDragPoint,
 ) -> CmuxTabDragPoint {
-    ghost::grab_point(tab.into(), grab_offset.into(), tab_size.into()).into()
+    catch_unwind(AssertUnwindSafe(|| {
+        ghost::grab_point(tab.into(), grab_offset.into(), tab_size.into()).into()
+    }))
+    .unwrap_or_default()
 }
 
 /// `point` after `layout`'s scale about its pivot.
@@ -359,7 +388,8 @@ pub extern "C" fn cmux_tab_drag_ghost_on_screen_point(
     layout: CmuxTabDragGhostLayout,
     point: CmuxTabDragPoint,
 ) -> CmuxTabDragPoint {
-    layout_in(layout).on_screen_point(point.into()).into()
+    catch_unwind(AssertUnwindSafe(|| layout_in(layout).on_screen_point(point.into()).into()))
+        .unwrap_or_default()
 }
 
 /// `rect` after `layout`'s scale about its pivot.
@@ -368,7 +398,8 @@ pub extern "C" fn cmux_tab_drag_ghost_on_screen_rect(
     layout: CmuxTabDragGhostLayout,
     rect: CmuxTabDragRect,
 ) -> CmuxTabDragRect {
-    layout_in(layout).on_screen_rect(rect.into()).into()
+    catch_unwind(AssertUnwindSafe(|| layout_in(layout).on_screen_rect(rect.into()).into()))
+        .unwrap_or_default()
 }
 
 /// The index of the frontmost visible content window containing `point`
@@ -383,21 +414,24 @@ pub unsafe extern "C" fn cmux_tab_drag_window_pick(
     candidates: *const CmuxTabDragWindowCandidate,
     count: usize,
 ) -> i64 {
-    if candidates.is_null() || count == 0 {
-        return -1;
-    }
-    // SAFETY: `count` readable candidates per the contract above.
-    let raw = unsafe { std::slice::from_raw_parts(candidates, count) };
-    raw.iter()
-        .position(|c| {
-            let c = WindowCandidate {
-                frame: c.frame.into(),
-                is_content: c.is_content != 0,
-                is_visible: c.is_visible != 0,
-            };
-            ghost::frontmost_window(point.into(), &[c]).is_some()
-        })
-        .map_or(-1, |i| i64::try_from(i).unwrap_or(-1))
+    catch_unwind(AssertUnwindSafe(|| {
+        if candidates.is_null() || count == 0 {
+            return -1;
+        }
+        // SAFETY: `count` readable candidates per the contract above.
+        let raw = unsafe { std::slice::from_raw_parts(candidates, count) };
+        raw.iter()
+            .position(|c| {
+                let c = WindowCandidate {
+                    frame: c.frame.into(),
+                    is_content: c.is_content != 0,
+                    is_visible: c.is_visible != 0,
+                };
+                ghost::frontmost_window(point.into(), &[c]).is_some()
+            })
+            .map_or(-1, |i| i64::try_from(i).unwrap_or(-1))
+    }))
+    .unwrap_or(-1)
 }
 
 /// One `TabDragLifecycle` event on `phase` (dragging 0, committing 1,
@@ -412,18 +446,23 @@ pub extern "C" fn cmux_tab_drag_lifecycle_step(
     ok: u8,
 ) -> CmuxTabDragLifecycleStep {
     let unchanged = CmuxTabDragLifecycleStep { phase, ..Default::default() };
-    let Some(p) = Phase::from_u8(phase) else { return unchanged };
-    let e = match event {
-        TAB_DRAG_LIFECYCLE_CANCEL => LifecycleEvent::Cancel,
-        TAB_DRAG_LIFECYCLE_BEGIN_COMMIT => LifecycleEvent::BeginCommit,
-        TAB_DRAG_LIFECYCLE_SETTLE => LifecycleEvent::Settle { current: current != 0, ok: ok != 0 },
-        _ => return unchanged,
-    };
-    let s = ghost::lifecycle_step(p, e);
-    CmuxTabDragLifecycleStep {
-        phase: s.phase as u8,
-        begins_commit: u8::from(s.begins_commit),
-        restore: u8::from(s.restore),
-        release: u8::from(s.release),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(p) = Phase::from_u8(phase) else { return unchanged };
+        let e = match event {
+            TAB_DRAG_LIFECYCLE_CANCEL => LifecycleEvent::Cancel,
+            TAB_DRAG_LIFECYCLE_BEGIN_COMMIT => LifecycleEvent::BeginCommit,
+            TAB_DRAG_LIFECYCLE_SETTLE => {
+                LifecycleEvent::Settle { current: current != 0, ok: ok != 0 }
+            }
+            _ => return unchanged,
+        };
+        let s = ghost::lifecycle_step(p, e);
+        CmuxTabDragLifecycleStep {
+            phase: s.phase as u8,
+            begins_commit: u8::from(s.begins_commit),
+            restore: u8::from(s.restore),
+            release: u8::from(s.release),
+        }
+    }))
+    .unwrap_or(unchanged)
 }

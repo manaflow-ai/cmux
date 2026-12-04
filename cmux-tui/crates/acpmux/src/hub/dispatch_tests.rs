@@ -36,7 +36,12 @@ fn durable_brief_failed_persistence_does_not_publish_the_effect_identity() {
 
 #[test]
 fn brief_identity_keeps_non_claude_harness_pair() {
-    let briefs = Briefs { rows: StdMutex::new(BTreeMap::new()), path: None, load_failed: false };
+    let briefs = Briefs {
+        rows: StdMutex::new(BTreeMap::new()),
+        io: StdMutex::new(()),
+        path: None,
+        load_failed: false,
+    };
     let row = briefs.put(json!({
         "title": "opencode to pi",
         "harness": "pi",

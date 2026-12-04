@@ -3,6 +3,8 @@
 //! scroll, focus) and reads the QoS the policy gives a class of work right now, so the Swift side keeps no table
 //! of its own. No allocation; never panics on any input.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use cmux_interactivity::{InteractionKind, WorkClass};
 
 /// Bumped on any change to a function in the header.
@@ -18,15 +20,17 @@ pub extern "C" fn cmux_interactivity_abi_version() -> u32 {
 /// store): call it on every event of the gesture; the kind stays active for 300-500 ms after the last call.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_interactivity_note(kind: u32) {
-    if let Some(kind) = InteractionKind::from_raw(kind) {
-        cmux_interactivity::note(kind);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(kind) = InteractionKind::from_raw(kind) {
+            cmux_interactivity::note(kind);
+        }
+    }));
 }
 
 /// Whether the person is interacting now (a noted kind is within its decay).
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_interactivity_is_interacting() -> bool {
-    cmux_interactivity::is_interacting()
+    catch_unwind(AssertUnwindSafe(cmux_interactivity::is_interacting)).unwrap_or(false)
 }
 
 /// The QoS for a class of work right now, as a macOS `qos_class_t` raw value (0x21 user-interactive, 0x19
@@ -34,8 +38,12 @@ pub extern "C" fn cmux_interactivity_is_interacting() -> bool {
 /// 1 frame, 2 focused pane, 3 visible pane, 4 background pane, 5 agent output parse, 6 index, 7 sync, 8 maintenance.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_interactivity_qos(class: u32) -> i32 {
-    WorkClass::from_raw(class)
-        .map_or(-1, |class| i32::try_from(cmux_interactivity::qos_for(class).raw()).unwrap_or(-1))
+    catch_unwind(AssertUnwindSafe(|| {
+        WorkClass::from_raw(class).map_or(-1, |class| {
+            i32::try_from(cmux_interactivity::qos_for(class).raw()).unwrap_or(-1)
+        })
+    }))
+    .unwrap_or(-1)
 }
 
 #[cfg(test)]

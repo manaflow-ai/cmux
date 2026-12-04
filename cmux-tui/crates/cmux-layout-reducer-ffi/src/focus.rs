@@ -398,11 +398,14 @@ pub unsafe extern "C" fn cmux_focus_set_topology(
 /// `focus` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_focus_current(focus: *mut Focus) -> *const CmuxFocusReply {
-    if focus.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle used by one thread.
-    unsafe { &mut *focus }.current()
+    catch_unwind(AssertUnwindSafe(|| {
+        if focus.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: a live handle used by one thread.
+        unsafe { &mut *focus }.current()
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// `layout.closeFocus`: 0 previous neighbor, 1 most recent.
@@ -412,13 +415,18 @@ pub unsafe extern "C" fn cmux_focus_current(focus: *mut Focus) -> *const CmuxFoc
 /// `focus` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_focus_set_close_focus(focus: *mut Focus, policy: u8) {
-    if focus.is_null() {
-        return;
-    }
-    let policy =
-        if policy == 1 { CloseFocusPolicy::MostRecent } else { CloseFocusPolicy::PreviousNeighbor };
-    // SAFETY: a live handle used by one thread.
-    unsafe { &mut *focus }.set_close_focus(policy);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if focus.is_null() {
+            return;
+        }
+        let policy = if policy == 1 {
+            CloseFocusPolicy::MostRecent
+        } else {
+            CloseFocusPolicy::PreviousNeighbor
+        };
+        // SAFETY: a live handle used by one thread.
+        unsafe { &mut *focus }.set_close_focus(policy);
+    }));
 }
 
 /// 1 when `event` moves focus or selection on purpose (`FocusEvent::changes_view`),
@@ -458,20 +466,23 @@ pub unsafe extern "C" fn cmux_focus_recent_panes(
     workspace_len: usize,
     has_workspace: u8,
 ) -> *const CmuxFocusStrings {
-    if focus.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle used by one thread.
-    let focus = unsafe { &mut *focus };
-    let workspace = if has_workspace == 0 {
-        None
-    } else {
-        match unsafe { bytes(workspace, workspace_len) }.map(std::str::from_utf8) {
-            Some(Ok(text)) => Some(text.to_owned()),
-            _ => return std::ptr::null(),
+    catch_unwind(AssertUnwindSafe(|| {
+        if focus.is_null() {
+            return std::ptr::null();
         }
-    };
-    focus.recent_panes(workspace.as_deref())
+        // SAFETY: a live handle used by one thread.
+        let focus = unsafe { &mut *focus };
+        let workspace = if has_workspace == 0 {
+            None
+        } else {
+            match unsafe { bytes(workspace, workspace_len) }.map(std::str::from_utf8) {
+                Some(Ok(text)) => Some(text.to_owned()),
+                _ => return std::ptr::null(),
+            }
+        };
+        focus.recent_panes(workspace.as_deref())
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// The last focused pane of each workspace, as workspace, pane pairs.
@@ -482,11 +493,14 @@ pub unsafe extern "C" fn cmux_focus_recent_panes(
 /// `focus` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_focus_remembered(focus: *mut Focus) -> *const CmuxFocusStrings {
-    if focus.is_null() {
-        return std::ptr::null();
-    }
-    // SAFETY: a live handle used by one thread.
-    unsafe { &mut *focus }.remembered()
+    catch_unwind(AssertUnwindSafe(|| {
+        if focus.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: a live handle used by one thread.
+        unsafe { &mut *focus }.remembered()
+    }))
+    .unwrap_or(std::ptr::null())
 }
 
 /// The focused pane moved from `from` (`has_from` 0: no pane had it) to the
@@ -529,11 +543,13 @@ pub unsafe extern "C" fn cmux_focus_pane_moved(
 /// `focus` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_focus_frame_presented(focus: *mut Focus, serial: u64, time: f64) {
-    if focus.is_null() {
-        return;
-    }
-    // SAFETY: a live handle used by one thread.
-    unsafe { &mut *focus }.frame_presented(serial, time);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if focus.is_null() {
+            return;
+        }
+        // SAFETY: a live handle used by one thread.
+        unsafe { &mut *focus }.frame_presented(serial, time);
+    }));
 }
 
 /// The press at `time` (`is_key` 1: a key-down; `is_repeat` 1: an
@@ -594,12 +610,15 @@ pub unsafe extern "C" fn cmux_focus_aims_at_emptied_pane(
 /// `focus` is null or a live handle used by one thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_focus_export_json(focus: *mut Focus) -> *mut c_char {
-    if focus.is_null() {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: a live handle used by one thread.
-    let text = unsafe { &*focus }.state().export().to_string();
-    CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
+    catch_unwind(AssertUnwindSafe(|| {
+        if focus.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: a live handle used by one thread.
+        let text = unsafe { &*focus }.state().export().to_string();
+        CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Replaces the state with an exported one (journal replay). 0 when it

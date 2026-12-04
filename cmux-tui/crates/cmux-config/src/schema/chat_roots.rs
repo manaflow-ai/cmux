@@ -25,12 +25,24 @@ struct Protected {
     roots: Vec<Entry>,
 }
 
-fn protected() -> &'static Protected {
-    static LIST: OnceLock<Protected> = OnceLock::new();
-    LIST.get_or_init(|| {
-        serde_json::from_str(PROTECTED)
-            .unwrap_or(Protected { in_home: Vec::new(), roots: Vec::new() })
+fn protected() -> Option<&'static Protected> {
+    static LIST: OnceLock<Option<Protected>> = OnceLock::new();
+    LIST.get_or_init(|| match serde_json::from_str::<Protected>(PROTECTED) {
+        Ok(list) if !list.in_home.is_empty() && !list.roots.is_empty() => Some(list),
+        Ok(_) => {
+            eprintln!(
+                "cmux-config: embedded protected-folders.json is missing entries; failing closed"
+            );
+            None
+        }
+        Err(error) => {
+            eprintln!(
+                "cmux-config: failed to parse embedded protected-folders.json ({error}); failing closed"
+            );
+            None
+        }
     })
+    .as_ref()
 }
 
 /// Whether `path` may be a chat root for a user whose home is `home`.
@@ -102,7 +114,9 @@ fn guarded(path: &str, last: bool, homes: &[String]) -> bool {
         return true;
     }
     let under = |root: &str| folded == root || folded.starts_with(&format!("{root}/"));
-    let list = protected();
+    let Some(list) = protected() else {
+        return true;
+    };
     if list.roots.iter().any(|entry| under(&fold(&entry.path))) {
         return true;
     }

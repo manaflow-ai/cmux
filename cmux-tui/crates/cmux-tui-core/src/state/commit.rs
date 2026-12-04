@@ -77,7 +77,8 @@ impl Mux {
         apply: impl FnOnce(&Transaction<'_>, &State) -> anyhow::Result<StateChanges>,
         refresh: impl FnOnce(&crate::workspace_registry::WorkspaceRegistry) -> anyhow::Result<()>,
     ) -> anyhow::Result<StateCommit> {
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let unchanged = std::cell::Cell::new(false);
         let commit = {
             // The session lock covers only `apply`, which reads the session
@@ -176,7 +177,10 @@ impl Mux {
         &self,
         write: impl FnOnce(&Transaction<'_>) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        self.workspace_registry.lock().unwrap().write_meta(write)
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .write_meta(write)
     }
 
     /// Read the registry under its lock.
@@ -185,7 +189,10 @@ impl Mux {
         &self,
         read: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        self.workspace_registry.lock().unwrap().read_state(read)
+        self.workspace_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read_state(read)
     }
 
     /// Run one icon asset operation on the workspace registry. A poisoned

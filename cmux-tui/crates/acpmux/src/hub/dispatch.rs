@@ -6,6 +6,9 @@ use std::sync::Mutex as StdMutex;
 #[derive(Default)]
 pub(crate) struct Briefs {
     rows: StdMutex<BTreeMap<String, Value>>,
+    /// Serializes ledger mutations and disk persistence so `rows` is never held across I/O
+    /// without losing concurrent updates. Lock order: always `io` before `rows`.
+    io: StdMutex<()>,
     path: Option<std::path::PathBuf>,
     load_failed: bool,
 }
@@ -20,20 +23,27 @@ impl Briefs {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .ok_or_else(|| anyhow::anyhow!("durable brief needs an id"))?;
-        let mut rows = self.rows.lock().unwrap_or_else(|error| error.into_inner());
-        let mut next = rows.clone();
-        next.insert(id.to_owned(), row.clone());
+        let _io = self.io.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(path) = &self.path {
+            let mut next =
+                self.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            next.insert(id.to_owned(), row.clone());
+            let bytes = serde_json::to_vec(&next)?;
             if let Some(parent) = path.parent() {
                 crate::config::private_state_dir(parent)?;
             }
-            crate::config::write_atomic(path, &serde_json::to_vec(&next)?)?;
+            crate::config::write_atomic(path, &bytes)?;
             #[cfg(unix)]
             if let Some(parent) = path.parent() {
                 std::fs::File::open(parent)?.sync_all()?;
             }
+            *self.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+        } else {
+            self.rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.to_owned(), row.clone());
         }
-        *rows = next;
         Ok(row)
     }
     /// The ledger saved at `path` (`Store::briefs_path`), or one in memory only.
@@ -53,7 +63,7 @@ impl Briefs {
                 (BTreeMap::new(), true)
             }
         };
-        Self { rows: StdMutex::new(rows), path: Some(path), load_failed }
+        Self { rows: StdMutex::new(rows), io: StdMutex::new(()), path: Some(path), load_failed }
     }
 
     pub(crate) fn load_failed(&self) -> bool {
@@ -61,6 +71,7 @@ impl Briefs {
     }
 
     pub(crate) fn claim(&self, id: &str, key: Option<&str>) -> Option<Value> {
+        let _io = self.io.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(row) = Self::taken(&rows, id, key) {
             return Some(row);
@@ -70,7 +81,11 @@ impl Briefs {
             row.set("idempotencyKey", json!(key));
         }
         rows.insert(id.to_owned(), row);
-        self.save(&rows);
+        let snapshot = self.path.is_some().then(|| rows.clone());
+        drop(rows);
+        if let Some(snapshot) = snapshot {
+            self.save(&snapshot);
+        }
         None
     }
 
@@ -112,6 +127,7 @@ impl Briefs {
             .map(str::to_owned)
             .unwrap_or_else(|| format!("brief-{}", uuid::Uuid::now_v7()));
         row.set("briefId", json!(id));
+        let _io = self.io.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         // Advisory imports (including another peer's colliding brief ID) may
         // never downgrade or replace a scoped durable dispatch reservation.
@@ -121,7 +137,11 @@ impl Briefs {
             return previous.clone();
         }
         rows.insert(id, row.clone());
-        self.save(&rows);
+        let snapshot = self.path.is_some().then(|| rows.clone());
+        drop(rows);
+        if let Some(snapshot) = snapshot {
+            self.save(&snapshot);
+        }
         row
     }
 
@@ -130,21 +150,31 @@ impl Briefs {
     }
 
     pub(crate) fn update(&self, id: &str, patch: impl FnOnce(&mut Value)) -> Option<Value> {
+        let _io = self.io.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         let row = rows.get_mut(id)?;
         patch(row);
         let updated = row.clone();
-        self.save(&rows);
+        let snapshot = self.path.is_some().then(|| rows.clone());
+        drop(rows);
+        if let Some(snapshot) = snapshot {
+            self.save(&snapshot);
+        }
         Some(updated)
     }
 
     pub(crate) fn release(&self, id: &str) {
+        let _io = self.io.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         if rows.get(id).and_then(|row| row.get("status")).and_then(Value::as_str)
             == Some("starting")
         {
             rows.remove(id);
-            self.save(&rows);
+            let snapshot = self.path.is_some().then(|| rows.clone());
+            drop(rows);
+            if let Some(snapshot) = snapshot {
+                self.save(&snapshot);
+            }
         }
     }
 

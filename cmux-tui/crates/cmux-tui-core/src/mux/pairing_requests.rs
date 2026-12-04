@@ -34,7 +34,7 @@ impl Mux {
             "pairing_request_id":pairing_id,
             "decision":decision,
         });
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(replay) =
             registry.replay_resource_patch(mutation, "pairing_request.resolve", &fingerprint)?
         {

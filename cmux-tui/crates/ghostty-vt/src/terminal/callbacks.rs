@@ -2,6 +2,7 @@
 //! that libghostty-vt calls during `vt_write`.
 
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::OnceLock;
 
@@ -64,28 +65,44 @@ unsafe extern "C" fn write_pty_trampoline(
     data: *const u8,
     len: usize,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
-    if let Some(f) = callbacks.on_pty_write.as_mut() {
-        let bytes = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
-        f(bytes);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() || (len > 0 && data.is_null()) {
+            return;
+        }
+        let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+        if let Some(f) = callbacks.on_pty_write.as_mut() {
+            let bytes =
+                if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
+            f(bytes);
+        }
+    }));
 }
 
 unsafe extern "C" fn title_changed_trampoline(
     _terminal: sys::GhosttyTerminal,
     userdata: *mut c_void,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
-    if let Some(f) = callbacks.on_title_changed.as_mut() {
-        f();
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+        if let Some(f) = callbacks.on_title_changed.as_mut() {
+            f();
+        }
+    }));
 }
 
 unsafe extern "C" fn bell_trampoline(_terminal: sys::GhosttyTerminal, userdata: *mut c_void) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
-    if let Some(f) = callbacks.on_bell.as_mut() {
-        f();
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+        if let Some(f) = callbacks.on_bell.as_mut() {
+            f();
+        }
+    }));
 }
 
 /// Answers XTWINOPS size queries (CSI 14/16/18 t) and in-band size reports
@@ -95,9 +112,15 @@ unsafe extern "C" fn size_trampoline(
     userdata: *mut c_void,
     out_size: *mut sys::GhosttySizeReportSize,
 ) -> bool {
-    let hooks = unsafe { &*(userdata as *const Hooks) };
-    unsafe { *out_size = hooks.size };
-    true
+    catch_unwind(AssertUnwindSafe(|| {
+        if userdata.is_null() || out_size.is_null() {
+            return false;
+        }
+        let hooks = unsafe { &*(userdata as *const Hooks) };
+        unsafe { *out_size = hooks.size };
+        true
+    }))
+    .unwrap_or(false)
 }
 
 /// What XTVERSION reports: `ghostty <version>`, as Ghostty does, with the
@@ -124,8 +147,11 @@ unsafe extern "C" fn xtversion_trampoline(
     _terminal: sys::GhosttyTerminal,
     _userdata: *mut c_void,
 ) -> sys::GhosttyString {
-    let version = xtversion();
-    sys::GhosttyString { ptr: version.as_ptr(), len: version.len() }
+    catch_unwind(AssertUnwindSafe(|| {
+        let version = xtversion();
+        sys::GhosttyString { ptr: version.as_ptr(), len: version.len() }
+    }))
+    .unwrap_or(sys::GhosttyString { ptr: ptr::null(), len: 0 })
 }
 
 /// Points libghostty at `hooks` (heap-pinned by the terminal) and
