@@ -294,6 +294,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var lastSize: (columns: Int, rows: Int)?
     private var attached = false
     private var attaching = false
+    /// The person's Retry dropped the attach in flight (``retryNow()``): it ends without
+    /// retrying, and a fresh one starts as it does.
+    private var attachSuperseded = false
     /// The daemon said the surface is gone (`detached`): never reattach.
     private var ended = false
     /// Attached to the surface now.
@@ -665,6 +668,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         inputUnansweredSince = nil
     }
 
+    /// The person's Retry (the composer line's, a page menu's): attach now. Aziz, 2026-12-04: a tab
+    /// said "Connecting to <Mac>… · Retry" and a tap changed nothing. An attach waiting on a link
+    /// that stopped carrying data (its path roamed and died) hears no reply until each request's
+    /// 15 s deadline, and ``reconnect()`` is a no-op while it waits. Retry drops that attach (its
+    /// channel closes, so its requests fail now), attaches at once, and asks the link to prove
+    /// itself (``onLinkSuspect``), so a dead link is redialed instead of reused.
+    public func retryNow() {
+        guard handler != nil, !attached, !ended else { return }
+        onLinkSuspect?()
+        guard attaching else { reconnect(); return }
+        log.notice("surface \(self.surface, privacy: .public): Retry while attaching: dropping the waiting attach")
+        attachSuperseded = true
+        attachRetries = 0
+        if let client { self.client = nil; Task { await client.close() } }
+    }
+
     /// Attaches again after a dropped link. A no-op while attached or
     /// attaching, before `start`, and after the surface ended.
     public func reconnect() {
@@ -809,10 +828,18 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         autoReattach?.cancel()
         autoReattach = nil
         attaching = true
-        defer { attaching = false }
+        defer {
+            attaching = false
+            // Retry dropped this attach (``retryNow()``): the next one starts now.
+            if attachSuperseded {
+                attachSuperseded = false
+                if handler != nil, !attached, !ended { Task { await attach() } }
+            }
+        }
         do {
             let client = try await open()
             guard handler != nil else { return }
+            guard !attachSuperseded else { Task { await client.close() }; return }
             self.client = client
             await client.start()
             // A reattach (or a retry) first asks where the terminal is: a Mac
@@ -1051,6 +1078,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             heldEvents = nil
             lastError = Self.diagnostic(error)
             log.error("attach surface \(self.surface): \(String(describing: error), privacy: .public)")
+            // Dropped by Retry: no backoff and no "Can't reach"; the next attach starts as this ends.
+            if attachSuperseded { return }
+            // A reply that never came: the link may carry nothing now. It proves itself before
+            // the retries below reuse it.
+            if (error as? LinkError)?.code == DaemonClient.replyTimeout { onLinkSuspect?() }
             if let old = replacing {
                 // A failed fetch of older rows: the old attach no longer
                 // feeds the screen, so this is a dropped link, retried below.
