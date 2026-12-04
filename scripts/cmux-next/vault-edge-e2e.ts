@@ -162,6 +162,27 @@ export interface Evidence {
 /** (a): a root scan that read every file (rc 0/1/123 with no unreadable file) and found no hit anywhere. */
 export const scanPasses = (s: ScanAnswer) => s.uid === 0 && s.unread === 0 && (s.files_rc === 0 || s.files_rc === 1 || s.files_rc === 123) && s.file_hits.length === 0 && s.proc_hits.length === 0 && s.procs > 0
 
+/** Machine IDs bound to `workspace` from GET /v1/workspaces/{ws}/machine and/or GET /v1/machines. */
+export function findWorkspaceMachines(workspace: string, wsLookup: unknown, listed: unknown): string[] {
+  const ids = new Set<string>()
+  const add = (id: unknown) => {
+    if (typeof id === "string" && id.trim()) ids.add(id.trim())
+  }
+  if (wsLookup && typeof wsLookup === "object") {
+    const o = wsLookup as { machine?: { id?: unknown }; id?: unknown }
+    add(o.machine?.id ?? o.id)
+  }
+  const rows = Array.isArray(listed) ? listed : Array.isArray((listed as { machines?: unknown })?.machines) ? (listed as { machines: unknown[] }).machines : []
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue
+    const r = row as { id?: unknown; machine?: { id?: unknown }; workspace?: unknown; status?: unknown; state?: unknown }
+    if (r.workspace !== workspace) continue
+    if (r.status === "deleted" || r.state === "deleted") continue
+    add(r.id ?? r.machine?.id)
+  }
+  return [...ids]
+}
+
 interface Options { backend: BackendName; out: string; runId: string }
 export function parseCli(argv: string[]): Options {
   const { values } = parseArgs({ args: argv, options: { backend: { type: "string", default: "dev" }, out: { type: "string" }, "run-id": { type: "string" } } })
@@ -281,8 +302,15 @@ export async function main(opts: Options): Promise<number> {
     return a as EchoAnswer
   }
   const workspace = `vault-edge-e2e-${opts.runId}`
+  let ensureAttempted = false
   const ensure = async (environment: string) => {
+    ensureAttempted = true
     const r = await platform("POST", `/v1/workspaces/${workspace}/machine`, { clientKey: workspace, environment }, 180_000)
+    if (typeof r.json?.machine?.id === "string" && r.json.machine.id) {
+      machine = r.json.machine.id
+      if (typeof r.json?.team === "string" && r.json.team) team = r.json.team
+      evidence.machine = machine
+    }
     if (r.status !== 200 || typeof r.json?.machine?.id !== "string") throw new Failed(`workspace ensure: ${codeOf(r)}`)
     // The answer does not name the cloud environment it applied; a grant that failed is named (platform#2329).
     const errs = Array.isArray(r.json?.secretErrors) ? r.json.secretErrors : []
@@ -396,16 +424,33 @@ export async function main(opts: Options): Promise<number> {
     failed = true
     if (!(e instanceof Failed)) say(`error: ${redact(String((e as Error)?.message ?? e), secrets).slice(0, 300)}`)
   } finally {
-    if (machine) {
-      const del = await platform("DELETE", `/v1/machines/${machine}`).catch(() => null)
-      let ok = !!del && ((del.status >= 200 && del.status < 300) || del.status === 404)
-      if (!ok) {
-        // /v1/ops takes the Stack access token with origin cli, as op() sends it.
-        ok = !!stack && (await op("cloud.machine.delete", { machine }).then(() => true, () => false))
+    const machinesToDelete: string[] = machine ? [machine] : []
+    if (!machine && ensureAttempted && stack) {
+      // ensure() may have timed out or errored after creating a machine on the backend; look it up by workspace.
+      const wsLookup = await platform("GET", `/v1/workspaces/${workspace}/machine`).catch(() => null)
+      if (typeof wsLookup?.json?.team === "string" && wsLookup.json.team && !team) team = wsLookup.json.team
+      const listed = wsLookup?.status === 200 && wsLookup?.json?.machine?.id ? null : await platform("GET", "/v1/machines").catch(() => null)
+      const found = findWorkspaceMachines(workspace, wsLookup?.status === 200 ? wsLookup.json : null, listed?.status === 200 ? listed.json : null)
+      for (const id of found) machinesToDelete.push(id)
+      if (found.length > 0) {
+        machine = found[0]
+        evidence.machine = machine
       }
-      evidence.cleanup.machine = ok
-      say(ok ? `cleanup: machine ${machine} deleted` : `cleanup: could not delete machine ${machine} (${del ? codeOf(del) : "no answer"})`)
-      if (!ok) failed = true
+    }
+    if (machinesToDelete.length > 0) {
+      let allDeleted = true
+      for (const id of machinesToDelete) {
+        const del = await platform("DELETE", `/v1/machines/${id}`).catch(() => null)
+        let ok = !!del && ((del.status >= 200 && del.status < 300) || del.status === 404)
+        if (!ok) {
+          // /v1/ops takes the Stack access token with origin cli, as op() sends it.
+          ok = !!stack && (await op("cloud.machine.delete", { machine: id }).then(() => true, () => false))
+        }
+        say(ok ? `cleanup: machine ${id} deleted` : `cleanup: could not delete machine ${id} (${del ? codeOf(del) : "no answer"})`)
+        if (!ok) allDeleted = false
+      }
+      evidence.cleanup.machine = allDeleted
+      if (!allDeleted) failed = true
     }
     for (const id of environments) {
       const r = await platform("DELETE", `/v1/cloud-environments/${id}`).catch(() => null)
