@@ -6,17 +6,28 @@
 ## The public app (com.cmux.app) uses review-notes-asc.txt. Billing is off in every build
 ## (BillingGate.billingEnabled = false), so these notes promise no plan or purchase
 ## (app_review_gate.py iap.review-notes, lane internal-submission).
-cmux for iPhone is how you reach the terminals, browsers and coding agents on your Mac. You do not need a Mac, a VPN or any network setup to review it: the demo account comes with a simulated Mac whose terminals run commands on the iPhone.
+cmux for iPhone reaches the terminals, browsers and coding agents on your Mac. No Mac, VPN or network setup is needed to review it: the demo account has a simulated Mac that runs on the iPhone.
 
 Prior review resolutions:
-- Guideline 2.5.2 (submission 99c2f5b0-5940-41d4-a02b-fd222d2eeeca): the app downloads and executes no code. Agents run on the user's Mac or in cmux Cloud.
-- System VPN API (submission 40f744df-e0fc-4782-9dac-aa0c79281b9f): the binary contains no packet tunnel extension and no Network Extension or VPN entitlement.
+- Guideline 2.5.2 (submission 99c2f5b0-5940-41d4-a02b-fd222d2eeeca): the app downloads and executes no code. Agents run on the user's Mac.
+- System VPN API (submission 40f744df-e0fc-4782-9dac-aa0c79281b9f): no packet tunnel extension or VPN entitlement.
 - Guideline 1.5: the Support URL is https://cmux.com/support.
+
+Submission a334b604-3956-4911-bd57-ee9eba14753b:
+- 2.1(b), 3.1.2(c): this version sells nothing: no plans screen, no StoreKit, no subscription submitted. Every localization's description links the Terms of Use.
+- 5.1.1(v): account deletion is in the app (steps below); a screen recording on a physical iPhone is attached.
+
+Delete your account (please try it last):
+1. Sign in with the demo account (below).
+2. Tap "Settings" in the tab bar.
+3. Tap "Delete Account": the red row at the top of Settings, right under the row showing the account's email. No scrolling needed.
+4. On "Delete your cmux account?", tap "Delete Account". The account and its data are deleted and the app returns to the sign-in screen.
+cmux 1.0.0 is iPhone-only. On iPad it runs in iPhone compatibility mode; the steps are the same.
 
 Sign in (there is no password):
 1. Launch cmux INTERNAL and tap "Continue with email". On "What's your email?", enter {{DEMO_ACCOUNT_EMAIL}} and tap "Continue".
-2. The app emails a one-time code. Open this public inbox in Safari: {{MAILINATOR_PUBLIC_INBOX_URL}} (no sign-in needed). The newest email holds the code.
-3. Type the code on "Check your email". It submits on the last character. If no code arrives within two minutes, tap "Resend code".
+2. Open the public inbox {{MAILINATOR_PUBLIC_INBOX_URL}} in Safari; the newest email holds the one-time code.
+3. Type the code on "Check your email". If none arrives in two minutes, tap "Resend code".
 
 First launch:
 - If "Choose a space" appears, tap "Personal".
@@ -24,31 +35,30 @@ First launch:
 - On "See what needs you, as it happens", tap "Turn on notifications" or "Not now". Either works.
 
 ## REVIEW DEMO STEPS: START. The review path: the demo account's simulated Mac (terminals and
-## browser tabs on the iPhone), with no Mac and no Cloud credits.
+## browser tabs on the iPhone), with no Mac.
 Review path (no Mac needed):
-The demo account has a simulated Mac named MacBook Pro, run on the iPhone. It is not a real computer, and no other account has it.
+The demo account's simulated Mac, MacBook Pro, is not a real computer; no other account has it.
 1. Open the Workspaces tab. It lists the MacBook Pro's three workspaces: website, api-server and notes.
-2. Tap website. Its terminal opens and shows recent commands. Type a command in the message box (ls -la, git status, echo hi or htop) and tap send; the terminal answers. q quits htop.
+2. Tap website. Its terminal opens and shows recent commands. Type a command (ls -la, git status or echo hi) in the message box and tap send; the terminal answers.
 3. Tap Tabs (bottom right), then the cmux tab. The page opens in the app.
 ## REVIEW DEMO STEPS: END
 
-Chief (optional): Home lists Chief, labeled Main · Cloud, a cmux Cloud agent. The first message asks "Chief Uses AI": its replies come from third-party AI models (Anthropic and OpenAI), so the app asks before anything is shared (Guideline 5.1.2(i)); tap "Agree and Send". Chief's info page turns sharing off again and has "Report a Response…" (Guideline 1.2). If Home shows "Chief Is Off", tap "Turn On". Without Cloud credits Chief says so in the conversation.
+Chief (optional): Home lists Chief. For the demo account it is the MacBook Pro's Chief: send a message and it answers with a written reply. It sends nothing off the iPhone, so it asks nothing first. For other accounts Chief runs on their Mac; its first message asks "Chief Uses AI": replies come from third-party AI models (Anthropic and OpenAI) (5.1.2(i)); tap "Agree and Send". Chief's info page (tap Chief's name at the top) turns "Share Messages with AI" off again and has "Report a Response…" (1.2).
 
 Other screens:
-- Home: swipe a conversation left for "Read" and "Pin"; touch and hold it for "Mark as Read". "New Message" (top right): pick a Chief or teammate under "To:" and send.
-- For other accounts, the Workspaces and Feed tabs show the workspaces and alerts of a Mac signed in to the same account. With no Mac they offer "Connect your Mac".
-- Account deletion: Settings, the account row at the top opens "Account", then "Delete Account". After "Delete your cmux account?" the account and its data are deleted and the app signs out. Please try it last.
+- Home: swipe a conversation left for "Read" and "Pin". "New Message" (top right): pick a Chief under "To:" and send.
+- For other accounts, the Workspaces tab shows the workspaces and alerts of a Mac signed in to the same account. With no Mac it offers "Connect your Mac".
 
 Permissions, each optional and asked only when first used:
 - Notifications: during setup or the first message to Chief.
-- Microphone: calls and audio messages.
+- Microphone: audio messages.
 - Speech Recognition: voice notes and dictation to text.
 - Camera: a photo for a message, or a Mac's pairing code.
 - Photos: attaching and saving images.
 - Face ID: only when "Require Face ID" is on in Settings.
 - Local Network: a direct link to the user's own Mac on the same network.
 
-Background audio (UIBackgroundModes audio): an audio message or call with Chief keeps recording while the iPhone is locked. To see it, start an audio message to Chief, lock the iPhone a few seconds, unlock and send: it includes what was said while locked.
+Background audio (UIBackgroundModes audio): an audio message to Chief keeps recording while the iPhone is locked.
 
 Purchases:
 - This version sells nothing: it offers no purchase, no subscription and no external purchase link.

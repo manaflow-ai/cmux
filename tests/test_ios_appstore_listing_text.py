@@ -61,10 +61,12 @@ NOT_SHIPPED = re.compile(
     r"|/[^/]*(Mock|Demo|Gallery|Stress|Fixture|FloodBench|DevMenu)[^/]*\.swift$"
 )
 
-# The locales of the production App Store record (the classic app's listing had
-# these 14). A locale missing here is deleted by `asc metadata apply --allow-deletes`.
+# The locales of the production App Store record: these 12. pt-BR and zh-Hans cannot be
+# added: App Store Connect says another developer's app uses the name "cmux" there (checked
+# 2026-12-03), so those storefronts show en-US (Aziz: leave them out). A locale missing here
+# is deleted by `asc metadata apply --allow-deletes`.
 PRODUCTION_LOCALES = (
-    "de-DE", "en-US", "es-ES", "fr-FR", "it", "ja", "ko", "nl-NL", "pl", "pt-BR", "ru", "tr", "zh-Hans", "zh-Hant",
+    "de-DE", "en-US", "es-ES", "fr-FR", "it", "ja", "ko", "nl-NL", "pl", "ru", "tr", "zh-Hant",
 )
 
 # Screens and settings of the classic iOS app (and of the earlier rewrite in ios/)

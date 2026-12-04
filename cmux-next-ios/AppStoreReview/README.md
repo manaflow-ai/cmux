@@ -41,10 +41,13 @@ commands take `--dry-run`. Environment:
 
 ## Locales and version
 
-The listing covers the 14 locales the com.cmux.app record had (whether cmux
+The listing covers the 12 locales the com.cmux.app record has (whether cmux
 INTERNAL, 6791408425, has the same locales is not verified): de-DE, en-US, es-ES,
-fr-FR, it, ja, ko, nl-NL, pl, pt-BR, ru, tr, zh-Hans, zh-Hant. `asc metadata
-apply --allow-deletes` deletes a locale that is missing here.
+fr-FR, it, ja, ko, nl-NL, pl, ru, tr, zh-Hant. `asc metadata apply
+--allow-deletes` deletes a locale that is missing here. pt-BR and zh-Hans are
+left out: App Store Connect refuses to add them because another developer's app
+uses the name "cmux" in those locales (2026-12-03), so those storefronts show the
+en-US listing.
 
 `metadata/version/` holds one directory, named for the AppStore configuration's
 `MARKETING_VERSION` (not the base one the INTERNAL lane uses; the INTERNAL
@@ -70,4 +73,4 @@ run in `cmux-next-guards.yml`. They fail when:
 The app has string catalogs for de, es, fr, ja, ko, zh-Hans and zh-Hant, and most
 screen names are not in them yet, so screens show in English on every device.
 The translated listings describe features, not exact screen names, and the it,
-nl-NL, pl, pt-BR, ru and tr listings say the app is in English.
+nl-NL, pl, ru and tr listings say the app is in English.
