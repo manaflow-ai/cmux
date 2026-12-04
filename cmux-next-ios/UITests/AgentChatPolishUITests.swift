@@ -34,12 +34,16 @@ final class AgentChatPolishUITests: XCTestCase {
         for (size, category) in [("default", nil), ("ax5", Self.ax5)] as [(String, String?)] {
             for look in ["light", "dark"] {
                 let app = launch("answer-code", look: look, category: category)
-                let copy = app.buttons["Copy code"].firstMatch
-                XCTAssertTrue(copy.waitForExistence(timeout: 10), "\(size) \(look): no code card copy button")
+                XCTAssertTrue(copyButtons(app).firstMatch.waitForExistence(timeout: 10), "\(size) \(look): no code card copy button")
                 Thread.sleep(forTimeInterval: 0.6)
-                // The fixture has several code cards: the tapped one is back when no button says Copied and
-                // the count of Copy code buttons is what it was.
-                let cards = app.buttons.matching(identifier: "Copy code").count
+                // The fixture has several code cards, the first scrolled under the header: tap one on screen.
+                guard let copy = visibleCopy(app) else {
+                    XCTFail("\(size) \(look): no code card copy button on screen")
+                    return
+                }
+                // The tapped one is back when no button says Copied and the count of Copy code buttons is
+                // what it was.
+                let cards = copyButtons(app).count
                 shot(app, "polish__code-copy__\(size)__\(look)__rest")
                 attach(copy.screenshot(), "polish__code-copy__\(size)__\(look)__glyph-rest")
                 print("CMUX_POLISH_PRESS copy \(size) \(look) \(String(format: "%.3f", Date().timeIntervalSince1970))")
@@ -50,7 +54,7 @@ final class AgentChatPolishUITests: XCTestCase {
                 attach(copied.screenshot(), "polish__code-copy__\(size)__\(look)__glyph-copied")
                 let back = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: copied)
                 wait(for: [back], timeout: 4)
-                XCTAssertEqual(app.buttons.matching(identifier: "Copy code").count, cards, "\(size) \(look): the copy glyph never came back")
+                XCTAssertEqual(copyButtons(app).count, cards, "\(size) \(look): the copy glyph never came back")
                 app.terminate()
             }
         }
@@ -84,6 +88,23 @@ final class AgentChatPolishUITests: XCTestCase {
         hold(open, "thought-open default")
         shot(app, "polish__press__thought-open__default__closed")
         app.terminate()
+    }
+
+    @MainActor
+    private func copyButtons(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "label == %@", "Copy code"))
+    }
+
+    /// The lowest code card copy button a tap reaches (the newest card, above the composer), scrolling
+    /// the transcript back a little when none is on screen.
+    @MainActor
+    private func visibleCopy(_ app: XCUIApplication) -> XCUIElement? {
+        for _ in 0..<3 {
+            if let copy = copyButtons(app).allElementsBoundByIndex.last(where: \.isHittable) { return copy }
+            app.swipeDown()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        return nil
     }
 
     @MainActor
