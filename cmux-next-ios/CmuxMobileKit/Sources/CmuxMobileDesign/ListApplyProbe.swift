@@ -40,5 +40,32 @@ public final class ListApplyProbe {
 
     /// Set by the rig: one slow apply's details (the list, its ms and what it did).
     public var onSlowApply: (@MainActor (_ line: String) -> Void)?
+
+    // MARK: The volatility bench (verify/volatility/)
+
+    /// Set by the volatility bench: each apply pass's main-thread time, in ms.
+    public var onApplyTime: (@MainActor (_ list: String, _ ms: Double) -> Void)?
+    /// Set by the volatility bench: a structure change (rows came, went or moved) the list showed,
+    /// whether it animated, and whether rows came or went (`membership`) or only moved.
+    public var onStructure: (@MainActor (_ list: String, _ animated: Bool, _ membership: Bool) -> Void)?
+    /// Set by the volatility bench: a reorder held back while the list moves (shown later, at rest).
+    public var onHeld: (@MainActor (_ list: String) -> Void)?
+    /// Set by the volatility bench: rows on screen redrawn in place with a new value, and whether
+    /// the redraw ran inside a UIKit animation.
+    public var onValues: (@MainActor (_ list: String, _ ids: [String], _ animated: Bool) -> Void)?
+
+    /// One row cell on screen and the value it was last filled with (nil: none yet, a placeholder).
+    public struct ShownRow {
+        public var id: String
+        public var value: AnyHashable?
+        public init(id: String, value: AnyHashable?) {
+            self.id = id
+            self.value = value
+        }
+    }
+
+    /// Set by each list that supports the volatility bench: the row cells on screen now, with
+    /// the value each shows (the bench compares it with the store's).
+    public var shownRows: [String: @MainActor () -> [ShownRow]] = [:]
 }
 #endif
