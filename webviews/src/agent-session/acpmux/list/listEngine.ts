@@ -71,6 +71,10 @@ const HOLD_WAIT_MS = 5_000;
 /// A scroll event this near the offset the engine wrote is that write's own, in px. At the px itself
 /// it is the reader's step while their input holds (`readOffset`).
 const OWN_WRITE = 1;
+/// Where a scroller stops holding each px, in px. A browser keeps the offset in a float of 24 bits:
+/// from 2^23 px (Chromium) or 2^24 px (WebKit) it holds every second px, and the write of a px
+/// between reads back a px off. That px is the write's own there, whatever input holds.
+const EACH_PX_MAX = 2 ** 23;
 /// How far over a followed view's written offset the scroller must stand for a pass that hears of no
 /// scroll to take it as the reader's move: the end's dead band, as a scroll event reads it.
 const UNSEEN_MOVE = FOLLOW_BOTTOM_DEADBAND_PX;
@@ -345,6 +349,12 @@ export class ListEngine {
   /// A glide in flight (`land`): the view lies `gap * left` px from where the mode puts it, the row's
   /// place or the end. `left` runs from 1 to 0 on the curve, so a landing that moves is followed.
   private glide: { gap: number; left: number; start: number; ms: number; curve: CubicBezier } | undefined;
+  /// Where a glide in flight is, when the last write drew it at the whole px over that place.
+  private glideAt: number | undefined;
+  /// The mounted window is catching up with a view the reader moved far (`after`).
+  private far = false;
+  /// A glide stopped in flight: its own place `at`, and the whole px `drawn` the view was left at.
+  private stopped: { at: number; drawn: number } | undefined;
   private glideFrame: number | undefined;
   /// A row the view goes to once a commit hands over a frame that holds it (`aimRow`).
   private aim: { id: string; under: number; within: number; wanted: () => boolean } | undefined;
@@ -827,7 +837,10 @@ export class ListEngine {
     // A scroll of the reader's own whose event is still to come is theirs first.
     this.readOffset(node);
     const { input, layout, room } = this.current;
-    const from = this.offset;
+    // A glide this input stopped in flight: the way goes on from the glide's own place (`stopGlide`).
+    const stopped = this.stopped;
+    this.stopped = undefined;
+    const from = stopped && stopped.drawn === this.expected ? stopped.at : this.offset;
     const max = Math.max(0, layout.totalHeight - input.viewHeight);
     const to = Math.max(Math.min(max, this.floorOf(this.current)), Math.min(max, from + delta));
     this.movedAt = this.clock.now();
@@ -1119,6 +1132,7 @@ export class ListEngine {
   /// rendered before the frame paints, and each later frame eases the rest.
   private land(from: number, glide: ListGlide | undefined) {
     this.dropGlide();
+    this.stopped = undefined;
     // The view goes elsewhere: the rows it had mounted before they were let go are not grown back to.
     if (!this.released) this.back = undefined;
     const current = this.current;
@@ -1163,12 +1177,16 @@ export class ListEngine {
     if (this.glideFrame !== undefined) this.clock.cancelFrame(this.glideFrame);
     this.glideFrame = undefined;
     this.glide = undefined;
+    this.glideAt = undefined;
   }
 
   /// Ends a glide where the view is now (the reader's input, a row they open): that place is theirs.
   private stopGlide() {
     const current = this.current;
     if (!this.glide || !current) return;
+    // The view stays at the whole px the glide was drawn at (`write`). The glide's own place is
+    // kept for the input that stopped it: a wheel's next notch adds to the way from there (`moveBy`).
+    this.stopped = this.glideAt === undefined ? undefined : { at: this.glideAt, drawn: this.expected };
     this.dropGlide();
     const total = current.layout.totalHeight + this.shift;
     this.settleMode(this.expected, Math.max(0, total - current.input.viewHeight));
@@ -1823,7 +1841,10 @@ export class ListEngine {
     // trackpad, the last px of a wheel's eased scroll). Read as the write's own, the reader's place
     // stayed a px from the row drawn there, and the next write (a page above, the place found again
     // after a reconnect) moved that row by the px. Nearer, or with no input, it is the write's own.
-    const step = off > OWN_WRITE - 0.01 && off <= OWN_WRITE && userScrollIntent(node).isHeld();
+    // So is the px in a chat too tall for the scroller to hold each one (`EACH_PX_MAX`): read as a
+    // step, a glide to the end stopped at its first odd offset and the view no longer followed.
+    const step =
+      off > OWN_WRITE - 0.01 && off <= OWN_WRITE && this.expected < EACH_PX_MAX && userScrollIntent(node).isHeld();
     if (off <= OWN_WRITE && !step) return false;
     const view = node.clientHeight;
     // A scroller with no box reads 0 before its size report says so: no reader moved it.
@@ -2138,7 +2159,18 @@ export class ListEngine {
     // The scrollbar's thumb in the reader's hand owns the offset (listOlderRoom.ts): the view is where
     // the thumb has it, and the reader's place is the row drawn there now.
     const dragging = this.olderTrack.dragged !== undefined;
-    const exact = dragging ? this.offset : this.targetTop(layout, input, current.room, current.older.room);
+    let exact = dragging ? this.offset : this.targetTop(layout, input, current.room, current.older.room);
+    // A glide in flight goes by whole px, the offsets it wrote before: a part of a px on its way shows
+    // nothing, and it moved the thread's shift (and with it the spacer's end) in every frame, so each
+    // frame of a wheel's glide laid the mounted rows out again. Where it lands is exact.
+    this.glideAt = undefined;
+    if (this.glide && !dragging) {
+      const snapped = Math.ceil(exact - 0.001);
+      if (snapped <= Math.max(0, layout.totalHeight - input.viewHeight)) {
+        this.glideAt = exact;
+        exact = snapped;
+      }
+    }
     const { geometry } = layout;
     if (dragging && !this.pinned) this.anchor = anchorAt(geometry, input.rows, exact - current.room.above);
     const hold = this.hold;
@@ -2231,12 +2263,21 @@ export class ListEngine {
     const most = Math.max(STEP_ROWS, Math.ceil((STEP_VIEWPORTS * input.viewHeight) / mean));
     // Rows that are back grow from the frame after the one that shows them (`takeBack`).
     const held = this.stepped || this.returning !== undefined;
-    const step = held ? 0 : Math.min(most, Math.max(STEP_ROWS, Math.ceil(Math.abs(this.delta) / mean) + 1));
     const mounted = this.window;
     // The view moves (the reader's scroll, a glide): the rows mounted before a let-go are its past.
     if (this.delta !== 0) this.back = undefined;
     const back = this.back?.window;
     const view = top - room.above;
+    // The reader moved the view far and reads on slowly: the history over the new place is more than
+    // a frame's most rows away. It comes by that most a frame until it is all there, so the frames of
+    // the slow read render once, not two rows in each of them (test/transcript-scroll-frame-commits.test.tsx).
+    const wanted = windowFor(layout.geometry, view, input.viewHeight, mounted, this.delta, Infinity, back);
+    const lacks = Math.max(mounted.first - wanted.first, wanted.last - mounted.last);
+    if (lacks <= 0) this.far = false;
+    else if (lacks > most && this.movedWithin(USER_SCROLL_INTENT_MS)) this.far = true;
+    const far = this.far;
+    const slow = Math.max(STEP_ROWS, Math.ceil(Math.abs(this.delta) / mean) + 1);
+    const step = held ? 0 : far ? most : Math.min(most, slow);
     this.window = windowFor(layout.geometry, view, input.viewHeight, mounted, this.delta, step, back);
     const whole = windowFor(layout.geometry, view, input.viewHeight, this.window, this.delta, Infinity, back);
     // The frame that takes the next step also ends this one's, so a view at rest steps on its first move.
@@ -2440,6 +2481,11 @@ export class ListEngine {
       this.growFrame = undefined;
       this.stepped = false;
       if (!this.current || !this.drawn) return;
+      // Until the window holds the history of a view at rest, a step with no input before it (a
+      // scrollbar's thumb moved on after a pause) lands past the mounted rows: the offset is read
+      // before each of these frames paints too, so that step is drawn with its own rows
+      // (test/transcript-scroll-no-blank.test.ts "drag", the first frame of a later round).
+      this.guardFrames();
       this.growing = true;
       try {
         this.after(this.offset, false, false);

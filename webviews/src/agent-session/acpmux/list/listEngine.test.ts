@@ -1196,6 +1196,28 @@ describe("a glide", () => {
     expect(rig.scroller.scrollTop).toBe(580);
   });
 
+  test("in flight it goes by whole px: no frame of it moves the thread or the spacer's end", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.engine.scrollToRow("row-10", 0, 0, GLIDE);
+    rig.render();
+    const thread = rig.scroller.thread.style.top;
+    const spacer = rig.scroller.spacer.style.height;
+    const tops: number[] = [];
+    // 2 px a ms on a straight line: a frame of 7.3 ms asks for a part of a px.
+    for (let frame = 0; frame < 20; frame += 1) {
+      rig.advance(7.3);
+      tops.push(rig.scroller.scrollTop);
+      expect(rig.scroller.thread.style.top).toBe(thread);
+      expect(rig.scroller.spacer.style.height).toBe(spacer);
+    }
+    expect(new Set(tops).size).toBe(20);
+    expect(tops.every((top) => Number.isInteger(top))).toBe(true);
+    for (let frame = 0; frame < 10; frame += 1) rig.advance(7.3);
+    expect(rig.scroller.scrollTop).toBe(580);
+    expect(rig.screenY("row-10")).toBe(16);
+  });
+
   test("lands on its row though rows above it measure on the way", () => {
     const rig = makeRig({ rows: makeRows(100) });
     rig.setHeight("row-8", 150);
@@ -1842,6 +1864,29 @@ describe("a scroll of one px", () => {
     expect(rig.engine.following).toBe(true);
   });
 
+  test("in a chat too tall for the scroller to hold each px it is the write's own: a glide to the end lands", () => {
+    // 150,000 rows of 58 px: over 2^23 px, where a browser's scroller holds every second px.
+    const rig = makeRig({ rows: makeRows(150_000) });
+    rig.render();
+    rig.scroller.coarse = 2;
+    const end = rig.scroller.scrollTop;
+    // The reader's wheel holds their input for the second the glide runs in.
+    rig.scroll(-2000);
+    expect(rig.engine.pin(GLIDE)).toBe(true);
+    rig.render();
+    const seen: number[] = [];
+    // A straight line of 2 px a ms: each frame of 12.5 ms asks for an odd offset or an even one.
+    for (let frame = 0; frame < 20; frame += 1) {
+      rig.advance(12.5);
+      rig.engine.scrolled();
+      seen.push(rig.scroller.scrollTop);
+    }
+    expect(seen.some((top) => top < end - 2)).toBe(true);
+    expect(rig.engine.following).toBe(true);
+    expect(Math.abs(rig.scroller.scrollTop - end)).toBeLessThanOrEqual(1);
+    expect(rig.frame.behind).toBe(false);
+  });
+
   test("up from the end it is the reader's nudge: the view rests there, and goes back once their hand is still", () => {
     const rig = makeRig({ rows: makeRows(100) });
     rig.render();
@@ -2215,7 +2260,7 @@ describe("the offset read before each frame paints (the frame guard)", () => {
   test("at rest it asks for no frame: a first step of three viewports up lands on the history the window holds", () => {
     const rig = makeRig({ rows: makeRows(400) });
     rig.render();
-    for (let frame = 0; frame < 24; frame += 1) rig.advance(16);
+    for (let frame = 0; frame < 48; frame += 1) rig.advance(16);
     expect(rig.pendingFrames).toBe(0);
     const renders = rig.renders;
     // A thumb dragged after a pause: no input comes before its first step, and no scroll event yet.
@@ -2227,7 +2272,7 @@ describe("the offset read before each frame paints (the frame guard)", () => {
   test("the reader's input starts it before any scroll event", () => {
     const rig = makeRig({ rows: makeRows(400) });
     rig.render();
-    for (let frame = 0; frame < 24; frame += 1) rig.advance(16);
+    for (let frame = 0; frame < 48; frame += 1) rig.advance(16);
     expect(rig.pendingFrames).toBe(0);
     // A press on the scrollbar, then the thumb's first step in a frame callback.
     rig.scroller.dispatch("pointerdown", { clientX: 10, clientY: 300, pointerType: "mouse" });
@@ -2235,6 +2280,18 @@ describe("the offset read before each frame paints (the frame guard)", () => {
     rig.scroller.readerScroll(-2400);
     rig.advance(16);
     expect(covered(rig)).toBe(true);
+  });
+
+  test("while the window still grows to its history, the offset is read before each frame paints", () => {
+    const rig = makeRig({ rows: makeRows(400) });
+    rig.render();
+    rig.advance(16);
+    // The window's next step and the guard's read, with no input and no scroll event: a step that
+    // comes now (a thumb moved on after a pause) is drawn with its own rows.
+    expect(rig.pendingFrames).toBe(2);
+    // Grown and still: it asks for no frame.
+    for (let frame = 0; frame < 60; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
   });
 
   test("it ends once the offset has stood still, and the next scroll event starts it again", () => {
@@ -2254,7 +2311,8 @@ describe("the offset read before each frame paints (the frame guard)", () => {
     const framesAfterWheel = (shown: boolean) => {
       const rig = makeRig({ rows: makeRows(400) });
       rig.render();
-      for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
+      // The window grows to its history, then the guard reads on for 250 ms.
+      for (let frame = 0; frame < 48; frame += 1) rig.advance(16);
       if (!shown) rig.show(false);
       for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
       expect(rig.pendingFrames).toBe(0);

@@ -80,6 +80,8 @@ class FakeScroller extends FakeNode {
   /// A DOM without layout (a test's JSDOM): the content reads no height, and an offset stays as set.
   layoutless = false;
   writes = 0;
+  /// The px the offset is held in: 2 for a chat too tall for a browser's scroller to hold each px.
+  coarse = 1;
   private top = 0;
   private view = 400;
   get clientHeight() {
@@ -104,7 +106,7 @@ class FakeScroller extends FakeNode {
   set scrollTop(value: number) {
     if (this.hidden) return;
     this.writes += 1;
-    this.top = value;
+    this.top = Math.round(value / this.coarse) * this.coarse;
   }
   /// The reader's own scroll: the offset moves and the scroll event follows.
   readerScroll(delta: number) {

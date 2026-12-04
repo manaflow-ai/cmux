@@ -120,7 +120,11 @@ export function watchDockMotion(
     if (!growth) return 0;
     if (growth.field.isConnected && growth.field.getAnimations().length > 0)
       return growth.to - growth.field.getBoundingClientRect().height;
+    const left = !growth.field.isConnected;
     growth = undefined;
+    // A rise the reader holds outlives the field's growth: it stays where it is drawn until they are
+    // back at the latest row or their scroll is quiet (a fold here moved the rows under their wheel).
+    if (held && !left) return 0;
     // A motion cut short (Reduce Motion turned on, the chat left) lands the rows with the field.
     release(false);
     rise?.cancel();

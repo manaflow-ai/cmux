@@ -1136,6 +1136,24 @@ for (const list of ["shipped", "anchored"] as const) {
         }
       });
 
+      test("a held rise stays where it is drawn when the field's growth ends", async () => {
+        const chat = await mount("rise-held-rest", { card: 88 }, { rows: history });
+        const plays = playsOnThread();
+        try {
+          await act(async () => fieldGrows(chat.stack.field, 62));
+          await chat.wheelBy(-600);
+          const before = chat.tops();
+          // The field lands, and the stack reports its height once more.
+          fieldRests(chat.stack.field);
+          await chat.stack.set({ card: 110 });
+          expect(plays.calls).toEqual(["pause"]);
+          expect(moved(before, chat.tops())).toEqual([]);
+        } finally {
+          plays.stop();
+          await chat.unmount();
+        }
+      });
+
       test("a held rise goes once the reader's scroll is quiet up in the chat: it is not played on under them", async () => {
         const chat = await mount("rise-quiet", { card: 88 }, { rows: history });
         const plays = playsOnThread();
