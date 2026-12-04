@@ -11,8 +11,8 @@ import XCTest
 /// answers with it. It never touches any other account. The DEBUG app sends the deletion to the
 /// development web origin (`CmuxMobileAuthModel.developmentAccountOrigin`).
 ///
-/// Run on the fleet: `scripts/ci/cmux-next-ios-sim.sh test ui=AccountDeletionLiveUITests video`
-/// (`device=ipad-11` for App Review's iPad Air 11-inch, in compatibility mode).
+/// Run on the fleet, on a standard iPhone (the first App Store version is iPhone-only):
+/// `scripts/ci/cmux-next-ios-sim.sh test ui=AccountDeletionLiveUITests video device=iPhone,17,Pro,Max`.
 final class AccountDeletionLiveUITests: XCTestCase {
     private static let stackAPI = URL(string: "https://api.stack-auth.com/api/v1")!
     // The development Stack project and its publishable client key: public values, the same ones
@@ -204,10 +204,8 @@ final class AccountDeletionLiveUITests: XCTestCase {
 
     @MainActor
     private func capture(_ name: String, _ app: XCUIApplication) {
-        let environment = ProcessInfo.processInfo.environment
-        let device = (environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "").hasPrefix("iPad") ? "ipad" : "iphone"
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "account-deletion-live-\(device)-\(name)"
+        shot.name = "account-deletion-live-\(name)"
         shot.lifetime = .keepAlways
         add(shot)
     }
