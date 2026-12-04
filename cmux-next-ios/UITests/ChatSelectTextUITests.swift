@@ -69,6 +69,18 @@ final class ChatSelectTextUITests: XCTestCase {
             // The rich turn asks to run a command once; allowed, it goes on to its answer and code.
             let allow = app.buttons["Allow once"].firstMatch
             if allow.waitForExistence(timeout: 45) { allow.tap() }
+            // Then it asks two things (the card pages: a tap answers the first; the second is
+            // multi-select, then Answer) and writes the answer with the code.
+            let webRTC = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'WebRTC'")).firstMatch
+            if webRTC.waitForExistence(timeout: 45) {
+                webRTC.tap()
+                let connection = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Settings → Connection")).firstMatch
+                XCTAssertTrue(connection.waitForExistence(timeout: 10), "the question's second page\n\(app.debugDescription)")
+                connection.tap()
+                let answer = app.buttons["Answer"].firstMatch
+                XCTAssertTrue(answer.waitForExistence(timeout: 5), "the question's Answer\n\(app.debugDescription)")
+                answer.tap()
+            }
             let stop = app.buttons["Stop"].firstMatch
             let ended = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: stop)
             XCTAssertEqual(XCTWaiter.wait(for: [ended], timeout: 90), .completed, "the turn ends\n\(app.debugDescription)")
