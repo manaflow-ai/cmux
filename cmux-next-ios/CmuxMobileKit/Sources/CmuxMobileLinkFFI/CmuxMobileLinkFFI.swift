@@ -1429,6 +1429,14 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func receivedAgoMs()  -> UInt64
     
     /**
+     * What the link travels on right now, for Settings → Connection and the terminal's debug
+     * overlay: the path as a person names it, the candidate types at each end, the round trip,
+     * recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+     * poll it once a second while it is on screen.
+     */
+    func report()  -> LinkReport
+    
+    /**
      * The latest WireGuard roam of this link (`network_changed`,
      * `roam_reasserted`, `roam_first_packet`, `roam_direct` or `roam_turn`,
      * ...), in milliseconds since the network changed; empty before any.
@@ -1756,6 +1764,20 @@ open func probe(timeoutMs: UInt32)async throws  -> UInt32?  {
 open func receivedAgoMs() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_received_ago_ms(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * What the link travels on right now, for Settings → Connection and the terminal's debug
+     * overlay: the path as a person names it, the candidate types at each end, the round trip,
+     * recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+     * poll it once a second while it is on screen.
+     */
+open func report() -> LinkReport  {
+    return try!  FfiConverterTypeLinkReport_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_report(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -3040,6 +3062,119 @@ public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) ->
 
 
 /**
+ * One snapshot of a link (`LinkHandle::report`).
+ */
+public struct LinkReport: Equatable, Hashable {
+    public var transport: Transport
+    public var path: LinkPathLabel
+    public var localCandidate: LinkCandidateKind?
+    public var remoteCandidate: LinkCandidateKind?
+    public var rttMillis: UInt32?
+    public var rttP50Millis: UInt32?
+    public var bytesSent: UInt64
+    public var bytesReceived: UInt64
+    /**
+     * Bytes per second over the last five whole seconds.
+     */
+    public var sendBytesPerSecond: UInt64
+    public var receiveBytesPerSecond: UInt64
+    /**
+     * Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+     */
+    public var echoMillis: UInt32?
+    public var echoP50Millis: UInt32?
+    public var echoSamples: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(transport: Transport, path: LinkPathLabel, localCandidate: LinkCandidateKind?, remoteCandidate: LinkCandidateKind?, rttMillis: UInt32?, rttP50Millis: UInt32?, bytesSent: UInt64, bytesReceived: UInt64, 
+        /**
+         * Bytes per second over the last five whole seconds.
+         */sendBytesPerSecond: UInt64, receiveBytesPerSecond: UInt64, 
+        /**
+         * Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+         */echoMillis: UInt32?, echoP50Millis: UInt32?, echoSamples: UInt64) {
+        self.transport = transport
+        self.path = path
+        self.localCandidate = localCandidate
+        self.remoteCandidate = remoteCandidate
+        self.rttMillis = rttMillis
+        self.rttP50Millis = rttP50Millis
+        self.bytesSent = bytesSent
+        self.bytesReceived = bytesReceived
+        self.sendBytesPerSecond = sendBytesPerSecond
+        self.receiveBytesPerSecond = receiveBytesPerSecond
+        self.echoMillis = echoMillis
+        self.echoP50Millis = echoP50Millis
+        self.echoSamples = echoSamples
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkReport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkReport {
+        return
+            try LinkReport(
+                transport: FfiConverterTypeTransport.read(from: &buf), 
+                path: FfiConverterTypeLinkPathLabel.read(from: &buf), 
+                localCandidate: FfiConverterOptionTypeLinkCandidateKind.read(from: &buf), 
+                remoteCandidate: FfiConverterOptionTypeLinkCandidateKind.read(from: &buf), 
+                rttMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                rttP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                bytesSent: FfiConverterUInt64.read(from: &buf), 
+                bytesReceived: FfiConverterUInt64.read(from: &buf), 
+                sendBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                receiveBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                echoMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                echoP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                echoSamples: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkReport, into buf: inout [UInt8]) {
+        FfiConverterTypeTransport.write(value.transport, into: &buf)
+        FfiConverterTypeLinkPathLabel.write(value.path, into: &buf)
+        FfiConverterOptionTypeLinkCandidateKind.write(value.localCandidate, into: &buf)
+        FfiConverterOptionTypeLinkCandidateKind.write(value.remoteCandidate, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.bytesSent, into: &buf)
+        FfiConverterUInt64.write(value.bytesReceived, into: &buf)
+        FfiConverterUInt64.write(value.sendBytesPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.receiveBytesPerSecond, into: &buf)
+        FfiConverterOptionUInt32.write(value.echoMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.echoP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.echoSamples, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkReport_lift(_ buf: RustBuffer) throws -> LinkReport {
+    return try FfiConverterTypeLinkReport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkReport_lower(_ value: LinkReport) -> RustBuffer {
+    return FfiConverterTypeLinkReport.lower(value)
+}
+
+
+/**
  * One cell to draw. `standing`: 0 speculative (underlined), 1 confirmed
  * (plain, held until its frame), 2 erased (the cell's background only).
  */
@@ -3835,6 +3970,97 @@ public func FfiConverterTypeCmuxMobileError_lower(_ value: CmuxMobileError) -> R
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * The kind of address at one end of the route, in ICE's terms.
+ */
+
+public enum LinkCandidateKind: Equatable, Hashable {
+    
+    case host
+    case serverReflexive
+    case peerReflexive
+    case relay
+    case tailnet
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LinkCandidateKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkCandidateKind: FfiConverterRustBuffer {
+    typealias SwiftType = LinkCandidateKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkCandidateKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .host
+        
+        case 2: return .serverReflexive
+        
+        case 3: return .peerReflexive
+        
+        case 4: return .relay
+        
+        case 5: return .tailnet
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LinkCandidateKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .host:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .serverReflexive:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .peerReflexive:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .relay:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .tailnet:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCandidateKind_lift(_ buf: RustBuffer) throws -> LinkCandidateKind {
+    return try FfiConverterTypeLinkCandidateKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkCandidateKind_lower(_ value: LinkCandidateKind) -> RustBuffer {
+    return FfiConverterTypeLinkCandidateKind.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Link state events, in order: `Connecting`, then `Connected` (or
  * `Disconnected` when the dial fails), then any number of `PathChanged`,
  * `Rtt` and `Media`, then one `Disconnected`.
@@ -4141,6 +4367,120 @@ public func FfiConverterTypeLinkPath_lift(_ buf: RustBuffer) throws -> LinkPath 
 #endif
 public func FfiConverterTypeLinkPath_lower(_ value: LinkPath) -> RustBuffer {
     return FfiConverterTypeLinkPath.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * The path as a person names it (`cmux_mobile_link::link_report::PathLabel`).
+ */
+
+public enum LinkPathLabel: Equatable, Hashable {
+    
+    /**
+     * Peer to peer on this network.
+     */
+    case directLan
+    /**
+     * Peer to peer across the internet.
+     */
+    case directInternet
+    /**
+     * Peer to peer over a tailnet address.
+     */
+    case directTailnet
+    case turn
+    case turnTls
+    case httpsRelay
+    case noPath
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LinkPathLabel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkPathLabel: FfiConverterRustBuffer {
+    typealias SwiftType = LinkPathLabel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkPathLabel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .directLan
+        
+        case 2: return .directInternet
+        
+        case 3: return .directTailnet
+        
+        case 4: return .turn
+        
+        case 5: return .turnTls
+        
+        case 6: return .httpsRelay
+        
+        case 7: return .noPath
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LinkPathLabel, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .directLan:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .directInternet:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .directTailnet:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .turn:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .turnTls:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .httpsRelay:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .noPath:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkPathLabel_lift(_ buf: RustBuffer) throws -> LinkPathLabel {
+    return try FfiConverterTypeLinkPathLabel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkPathLabel_lower(_ value: LinkPathLabel) -> RustBuffer {
+    return FfiConverterTypeLinkPathLabel.lower(value)
 }
 
 
@@ -4857,6 +5197,30 @@ fileprivate struct FfiConverterOptionTypePredictionLayout: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeLinkCandidateKind: FfiConverterRustBuffer {
+    typealias SwiftType = LinkCandidateKind?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLinkCandidateKind.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLinkCandidateKind.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeTailnetFailure: FfiConverterRustBuffer {
     typealias SwiftType = TailnetFailure?
 
@@ -5555,6 +5919,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_received_ago_ms() != 55134) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_report() != 56406) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_roam_timings() != 26202) {

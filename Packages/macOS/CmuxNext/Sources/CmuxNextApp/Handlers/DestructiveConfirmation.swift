@@ -17,7 +17,7 @@ import os
 ///
 /// Closes never ask for themselves (Lawrence 2026-10-07: they run at once
 /// and an undo toast offers them back; bulk closes, `WorkspaceBulkClose`).
-/// Closing a workspace (its handler asks, WorkspaceCloseFlow), a group's workspaces or a space asks only while one of its terminals runs a
+/// Closing a pinned workspace always asks (no "Don't ask again"). Closing a workspace (its handler asks, WorkspaceCloseFlow), a group's workspaces or a space asks only while one of its terminals runs a
 /// foreground program (`process-info`) and `app.warnBeforeClosingTab` is
 /// on; a tab group follows the tab close rule (`TabCloseGuard`); those
 /// questions have "Don't ask again". Forget Machine has an undo toast and
@@ -83,10 +83,10 @@ enum DestructiveConfirmation {
         switch WindowRules().confirmation(id.rawValue, stash: StashHandlers.workspaceActions.contains(id)) {
         case .groupWorkspaces?:
             // No question of its own (an undo toast offers the workspaces back):
-            // only a foreground program in them asks, as for Close Workspace.
+            // only a pinned workspace or a foreground program in them asks, as for Close Workspace.
             guard let group = try? context.group(invocation) else { return nil }
-            return await WorkspaceBulkClose.prompt(WorkspaceGroupClose.members(of: group, context), warn: warn,
-                                                   title: ConfirmationStrings.closeGroupWorkspacesTitle(group.name.isEmpty ? ConfirmationStrings.unnamedGroup : group.name))
+            let members = WorkspaceGroupClose.members(of: group, context), name = group.name.isEmpty ? ConfirmationStrings.unnamedGroup : group.name
+            return await WorkspaceBulkClose.prompt(members, warn: warn, title: ConfirmationStrings.closeGroupWorkspacesTitle(name), pinned: WorkspaceBulkClose.pinned(members, services))
         case .stash?:
             // Save and Close of workspaces asks as their close does: only while a program runs.
             return await StashHandlers.prompt(id, invocation, context, warn: warn)
@@ -128,16 +128,6 @@ enum DestructiveConfirmation {
             return nil
         }
     }
-
-    /// Foreground programs other than the shell, one per terminal, asked
-    /// concurrently with a short deadline. A terminal that does not answer
-    /// counts as idle rather than blocking the close.
-    static func runningPrograms(in workspace: WorkspaceModel, on daemon: DaemonService) async -> [String] {
-        await runningPrograms(of: workspace.screens.flatMap(\.panes).flatMap(\.tabs), on: daemon)
-    }
-
-    /// The same for `tabs` (their live terminals only).
-    static func runningPrograms(of tabs: [TabModel], on daemon: DaemonService) async -> [String] { await daemon.runningPrograms(of: tabs).programNames }
 
     /// The targeted (or focused tab's) open tab group's tabs and their
     /// daemon, looked up without refusing.

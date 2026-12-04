@@ -179,7 +179,7 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "screen-sharing-sheet", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(app.buttons["Screen Sharing"].firstMatch, "Screen Sharing") }])
             },
-            Scene(group: g, id: "refused-tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
+            Scene(group: g, id: "tab-toast", args: Self.list + ["-cmux-mobile-toast-demo"]) { app in Self.openCmux(app) },
             Scene(group: g, id: "page-menu", args: Self.list) { app in
                 C.steps([{ Self.openCmux(app) }, { C.pause(1.5); return C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") }])
             },

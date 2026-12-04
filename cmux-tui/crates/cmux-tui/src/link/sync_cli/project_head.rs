@@ -9,35 +9,32 @@ use std::time::{Duration, Instant};
 use anyhow::bail;
 use serde_json::{Value, json};
 
-use super::super::{base, local};
+use super::super::base;
+use super::build::{self, BuiltProjection};
+use super::registry;
+use super::snapshot::Snapshot;
 use super::{
-    CarryFiles, GIVE_UP_AFTER, Listed, Offer, Rules, base_of_listing, code, dial, elapsed_ms,
-    fitted, from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
-    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
-    stamp_ready, supports,
+    CarryFiles, GIVE_UP_AFTER, Offer, code, dial, elapsed_ms, note_failure, ok, packs, print_ready,
+    projection_carry, ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads,
+    serving_identity, stamp_ready, supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,
-/// `.codex`, ...), which an agent reads as it starts. The folders it names, for the whole listing.
-pub(super) fn list_head(folder: &Path) -> anyhow::Result<(Listed, Vec<String>)> {
-    let (set, dirs) = local::listed_projection(folder, true)?;
-    let listed = from_set(folder, set, dirs.clone(), None)?;
-    Ok((listed, dirs))
+/// `.codex`, ...), which an agent reads as it starts.
+pub(super) fn list_head(folder: &Path) -> anyhow::Result<BuiltProjection> {
+    build::build(folder, true, &[], None, false)
 }
 
-/// The whole folder as the copy lists it ([`local::listed`]), the carry files too, and the head's
-/// folders, so it holds every entry the head mounted (the machine refuses an extend that drops
-/// one: `projection.extend_not_superset`).
-/// The carry files are served from their own folder for as long as the listing is: the caller
-/// keeps them.
+/// The whole folder as the copy lists it, the carry files too, and the head's folders, so it holds
+/// every entry the head mounted (`projection.extend_not_superset`).
 pub(super) fn list_full(
     folder: &Path,
-    dirs: Vec<String>,
-) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
+    dirs: &[String],
+    want_base: bool,
+) -> anyhow::Result<(BuiltProjection, Option<CarryFiles>)> {
     let carry = projection_carry(folder);
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
-    let listed = fitted(folder, set, dirs, carry.as_ref())?;
-    Ok((listed, carry))
+    let built = build::build(folder, false, dirs, carry.as_ref(), want_base)?;
+    Ok((built, carry))
 }
 
 /// The start has already consumed the server's one stdout reply.
@@ -52,73 +49,88 @@ impl std::fmt::Display for AfterHeadReady {
 
 pub(super) fn serve_head(
     socket: &Path,
+    machine: &str,
     name: &str,
     at: &str,
     folder: &Path,
     started: Instant,
 ) -> anyhow::Result<Value> {
-    let (head, dirs) = list_head(folder)?;
+    let BuiltProjection {
+        catalog: head_catalog,
+        snapshot: head_snapshot,
+        dirs: head_dirs,
+        entries: head_entries,
+        kept_count: head_kept,
+        ..
+    } = list_head(folder)?;
     let listed_ms = elapsed_ms(started);
-    let encoded = head.manifest.encode()?;
-    let encoded_ms = elapsed_ms(started);
-    let (reader, mut answer) = dial(socket, name, at, &encoded, Offer::Head, false)?;
+    let encoded_ms = listed_ms;
+    let head_bytes = head_snapshot.len();
+    let (reader, mut answer) = dial(socket, name, at, Some(&head_snapshot), Offer::Head, false)?;
+    drop(head_snapshot);
     if !ok(&answer) {
         return Ok(answer);
     }
     let packed = packs(&answer);
     let close_head = reader.get_ref().try_clone()?;
-    let _lock = hold_lock(at);
+    let slot = registry::slot_key(machine, at, name);
+    let _lock = registry::hold_lock(&slot);
     if let Some(data) = answer.get_mut("data").and_then(Value::as_object_mut) {
-        data.insert("head_entries".into(), json!(head.manifest.len()));
+        data.insert("head_entries".into(), json!(head_entries));
         data.insert("head_ms".into(), json!(elapsed_ms(started)));
     }
     let timing = ready_timing(
-        head.manifest.len(),
+        head_entries,
         listed_ms,
         encoded_ms,
-        encoded.len(),
+        head_bytes,
         elapsed_ms(started),
         answer.pointer("/data/mount_ms").and_then(Value::as_u64),
     );
-    stamp_ready(&mut answer, timing, head.manifest.kept_count());
+    stamp_ready(&mut answer, timing, head_kept);
     print_ready(&answer);
 
-    drop(encoded);
     let prepared = std::thread::scope(|scope| {
-        scope.spawn(|| serve_reads(reader, &head, packed));
+        scope.spawn(|| serve_reads(reader, &head_catalog, packed));
         let result = (|| -> anyhow::Result<_> {
-            let (full, carry) = list_full(folder, dirs)?;
-            let encoded = full.manifest.encode()?;
-            let made = (!base::kept(folder, at)).then(|| base_of_listing(folder, &full));
-            let stream = extend(socket, name, at, &encoded)?;
-            // The whole folder behind the head: what the start no longer waits for.
+            let want_base = !base::kept(folder, at);
+            let (mut full, carry) = list_full(folder, &head_dirs, want_base)?;
+            let stream = extend(socket, name, at, &full.snapshot)?;
             eprintln!(
                 "cmux link project: whole folder {}",
-                json!({"entries": full.manifest.len(), "manifest_bytes": encoded.len(),
-                       "full_ms": elapsed_ms(started)})
+                json!({
+                    "entries": full.entries,
+                    "manifest_bytes": full.snapshot.len(),
+                    "full_ms": elapsed_ms(started),
+                })
             );
-            if let Some(base) = made
-                && let Err(error) = base.and_then(|base| keep_base(folder, at, &base))
+            if let Some(base_stage) = full.base_stage.take()
+                && let Err(error) = base_stage.commit(folder, at)
             {
                 eprintln!("cmux link project: no base for Bring Back: {error:#}");
             }
-            record_listing(name, at, folder, &encoded);
-            Ok((full, carry, encoded, stream))
+            record_listing(Some(machine), name, at, folder, &full.snapshot);
+            Ok((full, carry, stream))
         })();
-        // The old dial can still be blocked reading an ask after the machine switches writers.
-        // End it on every exit before joining its reader.
         let _ = close_head.shutdown(Shutdown::Both);
         result
     });
     drop(close_head);
-    drop(head);
-    let (full, _carry, encoded, stream) = prepared.map_err(|error| {
-        // The whole folder will not come: the machine goes on with the head and tells the agent
-        // why, instead of holding the folder's sync for good (`projection-head-only-v1`).
+    drop(head_catalog);
+    let (full, _carry, stream) = prepared.map_err(|error| {
         end_at_head(socket, name, &head_only_reason(&error));
         error.context(AfterHeadReady(at.to_owned()))
     })?;
-    serve_full(socket, name, at, folder, &encoded, &full, (stream, packed));
+    serve_full(
+        socket,
+        name,
+        at,
+        folder,
+        &full.snapshot,
+        &full.catalog,
+        full.hot_newest,
+        (stream, packed),
+    );
     Ok(Value::Null)
 }
 
@@ -130,7 +142,7 @@ const REASON_CHARS: usize = 300;
 pub(super) fn head_only_reason(error: &anyhow::Error) -> String {
     let text = format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(REASON_CHARS) {
-        Some((cut, _)) => format!("{}...", &text[..cut]),
+        Some((cut, _)) => format!("{}...", text.get(..cut).unwrap_or(&text)),
         None => text,
     }
 }
@@ -141,8 +153,7 @@ pub(super) fn head_only_line(name: &str, reason: &str) -> Value {
 }
 
 /// Tells the machine that the head mount `name` will get no extend, when it serves
-/// `projection-head-only-v1`: one short dial, best effort (a machine that is away ends the head
-/// on its own once no dial comes back). A machine from before it keeps the head until an extend.
+/// `projection-head-only-v1`.
 fn end_at_head(socket: &Path, name: &str, reason: &str) {
     use cmux_tui_core::projection::PROJECTION_HEAD_ONLY_CAPABILITY;
     if !serving_identity(socket).is_some_and(|id| supports(&id, PROJECTION_HEAD_ONLY_CAPABILITY)) {
@@ -153,28 +164,25 @@ fn end_at_head(socket: &Path, name: &str, reason: &str) {
         Ok(Ok(_)) => eprintln!("cmux link project: the machine goes on with the head: {reason}"),
         Ok(Err(answer)) => eprintln!("cmux link project: the machine refused head_only: {answer}"),
         Err(error) => {
-            eprintln!("cmux link project: head_only did not reach the machine: {error:#}")
+            eprintln!("cmux link project: head_only did not reach the machine: {error:#}");
         }
     }
 }
 
-/// How long [`end_at_head`]'s dial waits for its answer.
 const HEAD_ONLY_WAIT: Duration = Duration::from_secs(10);
 
-/// Retry the same full offer if the answer was lost. A machine that restarted has no
-/// mount to extend; a folder that changed kind while being listed needs a fresh mount.
 fn extend(
     socket: &Path,
     name: &str,
     at: &str,
-    encoded: &[u8],
+    snap: &Snapshot,
 ) -> anyhow::Result<BufReader<UnixStream>> {
     let began = Instant::now();
     let mut backoff = Duration::from_millis(200);
     let mut last_error = None;
     let mut offer = Offer::Extend;
     loop {
-        let (dialed, quiet) = redial(socket, name, at, encoded, offer);
+        let (dialed, quiet) = redial(socket, name, at, Some(snap), offer);
         match dialed {
             Ok((reader, answer)) if ok(&answer) => {
                 if let Some(ms) = answer.pointer("/data/extend_ms").and_then(Value::as_u64) {

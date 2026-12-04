@@ -193,7 +193,7 @@ final class ListStressRig: NSObject {
             }
         case "feed":
             // The Feed's own seeding (`CMUX_MOBILE_FEED_STRESS=N`); this rig only scrolls, as a reference.
-            shell.tab = .feed
+            shell.showFeedForDemo()
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
             shell.tab = .home

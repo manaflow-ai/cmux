@@ -5,7 +5,7 @@ import XCTest
 final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let idleChat = ["-cmux-mobile-demo", "disclosure-chat"]
-    private static let feed = ["-cmux-mobile-tab", "feed"]
+    private static let feed = ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"]
 
     @MainActor
     private static func more(_ app: XCUIApplication) -> String? {

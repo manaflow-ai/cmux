@@ -11483,6 +11483,28 @@ sandbox, folder-profile refusal and agent tools rules do not apply, and later
 prompts and permission answers through the attach verbs are local control
 (plans/cmux-next/remote-agent-attach.md, "Remote start").
 
+`agent-session-start-app-tab-v1` (advertised beside `agent-session-start-v1`):
+`app_host` (`install:` and 1 to 128 of letters, digits or `_`, `.`, `:`, `-`)
+starts an unbound agent tab whose `host` is that app's own, as the Mac app's
+first send starts it: `session/new {cwd, mcpServers: [], _meta.acpmux:
+{harness?, model?, workspaceId}}` with no `policy` (acpmux's start level, the
+person's default permission mode), no mode table, no mode settle and no family
+rule; the `registry:` rules and the Cloud params below do not apply
+(`credentials`, `claude_machine_login`, `claude_team_route`,
+`hosted_mcp_servers`, `require_person_key` are `agent_session.bad_request`).
+`harness` defaults to the tab record's. `cwd` is optional: absent, the folder
+is the store's `workspace.agent_start.get` answer for the tab's workspace (its
+agent folder, its first terminal folder, else its agent-home folder, made
+0700); a named one goes through that answer as its seed, so the home folder is
+`agent_session.home_unconfirmed` without `home_confirmed: true`, a folder above
+home `agent_session.above_home`, and a missing one `agent_session.bad_request`,
+each with `data.cwd`. An untrusted folder is `agent_session.untrusted_folder`
+with `data.cwd` (the canonical folder): the caller asks the person, answers
+acpmux `acp.trust.set`, and starts again. A tab already bound (the app's own
+send won) is `agent_session.bound` with `data.session`, the session to attach
+to. The answer is `{surface, session, harness, conversation, timings_ms}`.
+hostd fills `app_host` for its phone; a phone never names it.
+
 `agent-session-start-keyed-reason-v1` (cx-0w0jj): a client that signs the
 person's relayed allows with a person key of its own (the app's keyed acpmux
 restart, `acp daemon start --person-key-fd`) sends `require_person_key: true`
