@@ -95,7 +95,7 @@ struct CmuxMobileApp: App {
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
-                AgentChatGalleryRoot()
+                AgentChatGalleryRoot(records: AcpmuxGalleryRecords.events)
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {

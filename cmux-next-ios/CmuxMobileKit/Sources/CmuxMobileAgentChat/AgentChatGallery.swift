@@ -25,7 +25,11 @@ public struct AgentChatGalleryRoot: View {
     let scheme: ColorScheme?
     @State private var path: [String] = []
 
-    public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+    /// `records` turns acpmux record lines into chat events (the live decoder, which this module
+    /// cannot see): with it, the gallery also replays the Mac's display-plan transcripts.
+    public init(arguments: [String] = ProcessInfo.processInfo.arguments,
+                records: ((String) -> [AgentSessionEvent])? = nil) {
+        if let records { AgentChatGalleryFixtures.macPlanRecords = records }
         func value(after flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
@@ -208,7 +212,7 @@ final class GallerySession: AgentSessionSource {
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
-        continuation.yield(.batch(scenario.harness.setup(usage: scenario.usage) + Self.startingRecently(scenario.events, scenario.runningTurn)))
+        continuation.yield(.batch(scenario.harness.setup(usage: scenario.usage) + Self.startingRecently(scenario.events + (scenario.load?() ?? []), scenario.runningTurn)))
         if !scenario.live.isEmpty {
             let steps = scenario.live
             let delay = scenario.liveDelay
@@ -342,6 +346,8 @@ struct AgentChatGalleryScenario: Identifiable {
     var harness: GalleryHarness = .claude
     var status: AgentSessionSummary.Status = .idle
     var events: [AgentSessionEvent] = []
+    /// Records read when the scenario opens, after `events` (a large transcript is not read for the index).
+    var load: (@MainActor () -> [AgentSessionEvent])?
     var live: [GalleryStep] = []
     var liveDelay = 600
     var usage = 48_000
@@ -359,7 +365,7 @@ struct AgentChatGalleryScenario: Identifiable {
     var runningTurn: String?
     var after: (@MainActor (AgentChatStore) -> Void)?
 
-    var expectsTurns: Bool { !events.isEmpty && !loadsHistory }
+    var expectsTurns: Bool { (!events.isEmpty || load != nil) && !loadsHistory }
 
     var summary: AgentSessionSummary {
         AgentSessionSummary(id: "gallery-\(id)", name: "Transport switch", harness: harness.id, agentName: harness.name,
