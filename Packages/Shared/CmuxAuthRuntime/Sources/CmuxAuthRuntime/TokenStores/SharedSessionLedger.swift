@@ -1,5 +1,5 @@
 import CryptoKit
-import Foundation
+public import Foundation
 
 /// The sessions an app adopted from somewhere else (another app, a launch credentials file), kept on disk so
 /// a later launch still knows they are not its own: a sign-out of one of them must leave the server session
