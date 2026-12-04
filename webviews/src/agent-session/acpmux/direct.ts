@@ -6,7 +6,10 @@ import {
   browserDeviceIsCurrent,
   connectBrowserDevice,
   invalidateBrowserDevice,
+  noteBrowserChatRefusal,
   prepareBrowserDevice,
+  browserSignInNeeded,
+  subscribeBrowserSignIn,
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
@@ -1369,6 +1372,8 @@ export class AcpmuxDirectClient {
   private socket?: WebSocket;
   private browserIdentity?: BrowserDeviceIdentity;
   private browserDeviceReady = false;
+  /// The browser sign-in gate's subscription (browserDevice.ts): a new sign-in reconnects now, a sign-out drops the socket.
+  private browserSignInWatch?: () => void;
   private nextRequest = 1;
   private pending = new Map<
     number | string,
@@ -2629,6 +2634,7 @@ export class AcpmuxDirectClient {
     this.workspaceRead += 1;
     this.browserWorkspaces = undefined;
     if (this.host.browserDevice) {
+      this.browserSignInWatch ??= subscribeBrowserSignIn(this.browserSignInChanged);
       if (this.host.transport !== "acpmux-websocket" || !this.host.endpoint) throw browserDeviceError();
       this.browserIdentity = prepareBrowserDevice(new URL(this.host.endpoint));
     }
@@ -2933,6 +2939,7 @@ export class AcpmuxDirectClient {
               )
                 return;
               this.openRefusal = reason;
+              if (this.host.browserDevice) noteBrowserChatRefusal(reason);
               this.resetSessionState("unlisted chat refused");
               this.emit();
             });
@@ -3966,6 +3973,18 @@ export class AcpmuxDirectClient {
       void this.open().catch(() => this.scheduleReconnect());
     }, delay);
   }
+
+  /// Signed in: a waiting reconnect runs now and enrolls. Signed out: the socket's identity is gone, so it drops.
+  private browserSignInChanged = (): void => {
+    if (this.closed) return;
+    if (browserSignInNeeded() === undefined) return this.reconnectNow();
+    const socket = this.socket;
+    if (socket && this.browserIdentity && !browserDeviceIsCurrent(this.browserIdentity) && this.browserDeviceReady) {
+      this.browserDeviceReady = false;
+      this.connectionEnded(socket, "browser signed out");
+      socket.close();
+    }
+  };
 
   /// `online` or page shown: a waiting reconnect runs now, so chats catch up after sleep.
   private reconnectNow = (): void => {
@@ -6856,6 +6875,7 @@ export class AcpmuxDirectClient {
       this.selectionGeneration += 1;
       this.resetSessionState("attach refused");
       this.openRefusal = reason;
+      if (this.host.browserDevice) noteBrowserChatRefusal(reason);
       this.emit();
       return [];
     }
@@ -18495,6 +18515,8 @@ export class AcpmuxDirectClient {
   }
   /// onclose skips a let-go socket; settle here.
   close(): void {
+    this.browserSignInWatch?.();
+    this.browserSignInWatch = undefined;
     if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
     this.promptStartTimer = undefined;
     this.raceListeners.clear();
