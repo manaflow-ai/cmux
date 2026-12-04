@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxMobileSupport
 import UIKit
 
 /// Messages header: glass back capsule (with unread count), a centered
@@ -34,7 +35,8 @@ final class ConversationHeaderView: UIView {
     /// heavy, small scale, in tertiary label color.
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.compact.forward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .heavy, scale: .small)))
     let trailingGlass = makeGlassView(cornerRadius: 22, interactive: true, clipsContent: false)
-    let trailingButton = UIButton(type: .system)
+    /// The page menu's button: the menu opens out of, and closes back into, its glass circle.
+    let trailingButton = GlassMenuButton(type: .system)
     private let avatarTapButton = UIButton(type: .custom)
     let statusLabel = UILabel()
     /// iOS 27 sizes the soft top pocket from the elements inside its
