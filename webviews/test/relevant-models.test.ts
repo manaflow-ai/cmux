@@ -2,7 +2,21 @@ import { expect, test } from "bun:test";
 import { relevantModelSections } from "../src/agent-session/acpmux/relevantModels";
 
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
-const models = Array.from({ length: 12 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }));
+// Twelve lines, one model each: a line's versions order themselves (the first test below).
+const models = [
+  "Alpha",
+  "Bravo",
+  "Charlie",
+  "Delta",
+  "Echo",
+  "Foxtrot",
+  "Golf",
+  "Hotel",
+  "India",
+  "Juliett",
+  "Kilo",
+  "Lima",
+].map((name, index) => ({ id: `model-${index}`, name }));
 
 // Lawrence 2026-12-03: "make search heuristic put bigger numbers first since usually we want models
 // with bigger numbers", then that his Claude Code tab still showed Fable 5.1 where he wants 5.2. The
