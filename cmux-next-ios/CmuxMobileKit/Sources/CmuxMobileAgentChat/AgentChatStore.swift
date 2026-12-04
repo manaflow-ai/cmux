@@ -294,6 +294,12 @@ public final class AgentChatStore {
     /// ``fullAccessOffNotice`` for a message to a chat whose mode does not ask (the Mac's
     /// fleet lanes run in Bypass permissions): what to change to send it.
     public static let fullAccessOffPromptNotice = "Not sent: this chat runs in a mode that doesn't ask before changes, and Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac, or switch the chat to a mode that asks."
+    /// What a message says when it comes back to the composer because the link to `macName` was
+    /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
+    /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
+    public static func unreachableNotSentReason(macName: String, seconds: Int) -> String {
+        "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+    }
     /// The allow option on its way (nil otherwise).
     public private(set) var approvingOptionID: String?
     /// A prompt that was not sent, for the composer to put back (then cleared).
