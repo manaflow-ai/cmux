@@ -1,0 +1,21 @@
+[package]
+name = "cmux-mobile-workspaces-list"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The iPhone Workspaces list's store and plan off the main thread: the Mac sidebar mirror per Mac, row values versioned on disk, and per frame an animated structure batch plus in-place value changes"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The sidebar document, its reducer, its view (the Mac's order) and the client mirror the Mac app runs too.
+cmux-layout-reducer.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+tempfile = "3"
