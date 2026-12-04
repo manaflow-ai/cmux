@@ -3193,14 +3193,17 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
             if live.is_self(how):
                 out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
                 break
-            fallback = live.is_fallback(how)
-            text = (live.unheld_notice if fallback else live.notice)(area, cell, files, head, branch, doc)
-            # A fallback hears of an unheld area once a UTC day, not every push into it (the coordinator flood of
-            # 2026-11-20); a holder hears of each branch once a UTC day, not each pushed head: on 2026-11-24 one
-            # branch's rebases sent its holder seven notices in 35 s and 20 branches sent 30. The notice names the
-            # branch, so the later heads are a `git log` away. A detached push (no branch) keys on its head.
+            if live.is_fallback(how):
+                # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
+                # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
+                out.append(f"owner: {area} has no live holder ({how}){gone_note(gone)}; you own this push, nobody told")
+                break
+            text = live.notice(area, cell, files, head, branch, doc)
+            # A holder hears of each branch once a UTC day, not each pushed head: on 2026-11-24 one branch's rebases
+            # sent its holder seven notices in 35 s and 20 branches sent 30. The notice names the branch, so the later
+            # heads are a `git log` away. A detached push (no branch) keys on its head.
             day = time.strftime("day %Y-%m-%d", time.gmtime())
-            key = day if fallback else (f"{branch} {day}" if branch and branch != "HEAD" else head)
+            key = f"{branch} {day}" if branch and branch != "HEAD" else head
             failed = live.notify(who, area, key, text)
             if failed and getattr(live, "is_gone", lambda _: False)(failed):
                 gone.append(who)

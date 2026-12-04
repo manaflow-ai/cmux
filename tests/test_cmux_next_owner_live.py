@@ -511,13 +511,9 @@ class Route(unittest.TestCase):
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
             lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator")
         self.assertEqual(len(lines), 1, lines)
-        self.assertIn("acpmux daemon is held by host-a/coordinator (cmux-4f gone; the coordinator)", lines[0])
-        # The coordinator stands in: one notice an area a UTC day, asking for a holder, not one per push.
-        (to, area, key, text), = sent
-        self.assertEqual((to, area), ("host-a/coordinator", "acpmux daemon"))
-        self.assertRegex(key, r"^day \d{4}-\d\d-\d\d$")
-        self.assertIn("has no live holder", text)
-        self.assertIn("cmux-tui/crates/acpmux/src/lib.rs", text)
+        self.assertIn("acpmux daemon has no live holder (cmux-4f gone; the coordinator); you own this push, nobody told", lines[0])
+        # No live holder: the coordinator standing in hears nothing, the pushing lane owns its push.
+        self.assertEqual(sent, [])
         # A session tagged with the area's name holds it too (guardrails passes the area to holder()).
         sent.clear()
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
@@ -580,9 +576,11 @@ class Route(unittest.TestCase):
 
         with mock.patch.object(live, "notify", side_effect=notify):
             lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=NONE)
-        self.assertEqual(sent, ["dead-vm/acpmux-owner", "host-a/coordinator"])
-        self.assertEqual(lines, ["owner: acpmux daemon is held by host-a/coordinator (acpmux-owner gone; the "
-                                 "coordinator) (skipped gone: dead-vm/acpmux-owner); told of this push"])
+        # The next in the chain is the coordinator standing in: no live holder, so the pushing lane owns its push
+        # and nobody else is told (the base's fallback rule).
+        self.assertEqual(sent, ["dead-vm/acpmux-owner"])
+        self.assertEqual(lines, ["owner: acpmux daemon has no live holder (acpmux-owner gone; the coordinator) "
+                                 "(skipped gone: dead-vm/acpmux-owner); you own this push, nobody told"])
         # A send that fails for another reason (a timeout) is reported, never a reason to tell someone else.
         sent.clear()
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a[0]) or "send failed (TimeoutExpired)"):
@@ -593,8 +591,8 @@ class Route(unittest.TestCase):
         sent.clear()
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a[0]) or "send failed (no session x)"):
             lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=NONE)
-        self.assertEqual(sent, ["dead-vm/acpmux-owner", "host-a/coordinator"])
-        self.assertIn("skipped gone: dead-vm/acpmux-owner, host-a/coordinator", lines[0])
+        self.assertEqual(sent, ["dead-vm/acpmux-owner"])
+        self.assertIn("skipped gone: dead-vm/acpmux-owner", lines[0])
         self.assertTrue(live.is_gone("send failed (no session matches h/x)"))
         self.assertFalse(live.is_gone("send failed (TimeoutExpired)"))
         self.assertFalse(live.is_gone(live.NO_SENDER))
