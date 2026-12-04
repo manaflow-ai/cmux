@@ -66,12 +66,13 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         "_acpmux/plan/build": ["sessionId"],
     ]
 
-    /// How long a ticket waits for its frame: a pick held while a harness starts, or a prompt held
+    /// How long a ticket waits for its frame: a pick held until its new chat opens, or a prompt held
     /// while the user answers the folder trust question.
     public var lifetime: TimeInterval {
         switch method {
         case "session/prompt", "chat.fix_from_link": return AgentPaneUserGestures.heldPromptLifetime
         case "cloud.startChat": return AgentPaneUserGestures.cloudStartTicketLifetime
+        case "session/set_mode", "session/set_config_option": return AgentPaneUserGestures.heldPickLifetime
         default: return AgentPaneUserGestures.ticketLifetime
         }
     }
