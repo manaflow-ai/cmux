@@ -4,6 +4,7 @@ import CmuxNextControl
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextTabs
 import Foundation
 
 // Input verification over the control socket (plans/cmux-next/input-spec.md):
@@ -63,7 +64,11 @@ extension AppControl {
                 return await DebugHomeAPI.handle(call.params, services: services)
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("debug.home.sidebar_fixture") { [weak services] call in .value(services.map { DebugHomeSidebarFixture.handle(call.params, services: $0) } ?? .null) },
-            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(.init(chiefs: call.params["chiefs"]?.intValue, sessions: call.params["sessions"]?.arrayValue?.compactMap(\.stringValue), tick: call.params["tick"]?.intValue, clear: call.params["clear"]?.boolValue), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) }, // DEBUG bench fixture (scripts/cmux-next/scale-fixture-bench.py)
+            .mainActor("debug.scale_fixture") { [weak services] call in
+                // `held`: that many Cloud workspace ids held as starts in the making, so the fronted chats are not
+                // empty and every tab that goes asks them (`CloudFrontedChats.gone`), as in a session with a Cloud chat.
+                for index in 0..<min(8, max(0, call.params["held"]?.intValue ?? 0)) { services?.agentTabs.frontedChats.hold("scale-fixture-held-\(index)") }
+                return .value(JSONValue(foundation: SidebarScaleFixture.handle(.init(chiefs: call.params["chiefs"]?.intValue, sessions: call.params["sessions"]?.arrayValue?.compactMap(\.stringValue), tick: call.params["tick"]?.intValue, clear: call.params["clear"]?.boolValue), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) }, // DEBUG bench fixture (scripts/cmux-next/scale-fixture-bench.py)
             // Fixture Chief subagents under the sidebar's top Chief row (captures of their rows).
             .mainActor("debug.chief.subagent_fixture") { call in .value(.number(Double((try? AgentLaneStore.chief.applyDebugChiefSubagents(json: JSONEncoder().encode(call.params))) ?? -1))) }, // main-actor-ok: DEBUG fixture params, a few rows
             .mainActor("debug.tab_drag") { [weak services] _ in .value(services.map { DebugTabDrag.report(services: $0) } ?? .null) },

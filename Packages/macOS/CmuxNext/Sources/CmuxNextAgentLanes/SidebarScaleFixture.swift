@@ -13,7 +13,9 @@ public import Foundation
 ///
 /// JSON params: `chiefs` (default 5, at most 20), `sessions` [session id] (the workspaces' chats),
 /// `tick` (flips that many fixture chats between working and idle: the rows map again, a flush as an
-/// agent's step makes), `clear` (removes them). Answers `chiefs`, `lanes`, the `owned` workspaces
+/// agent's step makes), `clear` (removes them), `held` (the app's route: that many Cloud workspace ids held as
+/// starts in the making, so every tab that goes asks the fronted chats, as in a session with a Cloud chat).
+/// Answers `chiefs`, `lanes`, the `owned` workspaces
 /// (a chat tab whose session one of these Chiefs owns, read as `SidebarLaneStatus` reads it),
 /// `workspaces` and `local_host`, so the bench knows its rows ask for avatars before it times them.
 @MainActor
