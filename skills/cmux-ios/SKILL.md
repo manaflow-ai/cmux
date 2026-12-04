@@ -41,7 +41,7 @@ refuses and `swap` is the live route.
 - Swift Testing suites: `scripts/ci/run-swift-testing-suites.sh <package>` with `--env CMUX_SWIFT_TEST_SUITES=Suite[,Suite]` ([example](../cmux-testing/references/local-vs-ci-validation.md)).
 - Name only real suites of that package. `scripts/ci/swift_suite_names_precheck.py <package> <name>...` refuses a name its tests never mention, before a build that takes 11 to 58 minutes.
 - A run that executed zero tests proves nothing; report how many ran.
-- CmuxMobileKit's tests run in `.github/workflows/cmux-next-ios-kit.yml`. They run with no label on a PR into `feat-cmux-next` that touches the kit or a package it links, and skip a tree that already passed. The Mac-to-iPhone gate is `.github/workflows/ios-e2e.yml`: its tailnet jobs skip on PRs while the repo variable `IOS_E2E_PR_TAILNET` isn't `true`, and a dispatch runs them.
+- A pull request runs no CmuxMobileKit tests ([#72470](https://github.com/manaflow-ai/cmux/pull/72470), 2026-12-02: `pr-pipeline.yml`'s `ios` job skips on `pull_request`). They run after the merge, in the post-merge batch (suite `pr-pipeline-ios`, `cmux-next-pr-pipeline-ios-batch.yml`), whose judge bisects a red to its commit; `cmux-next-ios-kit.yml` keeps only main's nightly dispatch. So before you merge a kit change, run the suites it touches yourself: `test only=TARGET/SUITE` on a fleet simulator (below), and say in the PR how many ran. The Mac-to-iPhone gate is `.github/workflows/ios-e2e.yml`: its tailnet jobs skip on PRs while the repo variable `IOS_E2E_PR_TAILNET` isn't `true`, and a dispatch runs them.
 - A Mac build proves neither an iOS compile nor an install. Report Mac, simulator and iPhone results separately.
 
 ## Prove a fix: FlowSuite
