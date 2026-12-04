@@ -16,11 +16,6 @@ struct CmuxSpinnerStill: View {
             switch style {
             case .classic:
                 Circle().inset(by: g.line / 2).trim(from: 0, to: rest.end).stroke(ink, style: stroke)
-            case .arc:
-                Circle().inset(by: g.line / 2).stroke(ink.opacity(CmuxSpinnerLayer.trackOpacity), style: stroke)
-                // The layer's path is two laps from the top; the rest frame is the first `2 * end` of a lap.
-                Circle().inset(by: g.line / 2).trim(from: 0, to: rest.end * 2).stroke(ink, style: stroke)
-                    .rotationEffect(.degrees(-90))
             case .chevron:
                 ChevronOutline(inset: g.line / 2).stroke(ink.opacity(CmuxSpinnerLayer.trackOpacity + 0.06), style: stroke)
                 ChevronOutline(inset: g.line / 2).trim(from: 0, to: rest.end * 2).stroke(ink, style: stroke)

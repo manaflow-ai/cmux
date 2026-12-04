@@ -597,7 +597,7 @@ public struct AgentChatTranscript: View {
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
             // Both placements: the controller hosts the circle at a fixed
             // size, 4 pt above the stack's top (verify/jump-button.md).
-            jump: AnyView(AgentChatJumpButton(store: store, surface: surface))
+            jump: AnyView(AgentChatJumpButton(surface: surface))
         )
         // UIKit owns the safe areas and the keyboard (the controller docks
         // the stack to the keyboard layout guide).
@@ -746,9 +746,11 @@ struct AgentChatConnectionLine: View {
     }
 }
 
-/// The jump-to-bottom circle (SPEC 6.5).
+/// The jump-to-bottom circle (SPEC 6.5): the arrow alone, whatever the agent is doing. The
+/// transcript's own working row already shows a running turn, so a spinner badge on the circle
+/// said it twice (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners as
+/// they're redundant").
 struct AgentChatJumpButton: View {
-    let store: AgentChatStore
     let surface: AgentChatSurface
     private let metrics = CmuxMobileTheme.standard.metrics
 
@@ -767,16 +769,6 @@ struct AgentChatJumpButton: View {
                         .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         // The 36 pt disc in a 44 pt target.
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
-                        .overlay(alignment: .topTrailing) {
-                            if store.isRunning {
-                                CmuxSpinner(tint: .primary, role: .thinking)
-                                    .controlSize(.mini)
-                                    .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
-                                    .background(Color.cmuxMobileBackground, in: .circle)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                         .contentShape(.circle)
                 }
                 // The interactive glass disc is the press; a wash here drew a square around it.
