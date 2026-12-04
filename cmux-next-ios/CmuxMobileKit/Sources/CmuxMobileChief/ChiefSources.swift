@@ -170,7 +170,8 @@ public final class ChiefSources {
     /// while it has none.
     public func start(userID: String, config: ChiefCloudConfig?,
                       accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
-        guard let config else {
+        // No Cloud on the iPhone for now (CloudGate): the Mac Chief only, whatever config is given.
+        guard CloudGate.enabled, let config else {
             stop()
             // This authenticated account still owns the Mac Chief even when
             // the build has no Cloud Chief service configured.

@@ -230,7 +230,8 @@ final class AgentChatPreviewModel {
             let shown = Array(turns.suffix(count))
             let built = builder.build(turns: shown, pendingPermission: store.pendingPermission,
                                       askOpen: store.pendingPermission != nil || store.pendingQuestion != nil, permissionBarHidden: false,
-                                      earlierHistory: count >= turns.count && store.hasEarlierHistory)
+                                      earlierHistory: count >= turns.count && store.hasEarlierHistory,
+                                      startLabels: store.startLabels)
             var out: [ChatRow] = []
             var height: CGFloat = 0
             var filled = false

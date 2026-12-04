@@ -93,7 +93,9 @@ final class AppReviewGateUITests: XCTestCase {
     /// (2.1(a)/(b), 2026-11-07: no way past the connect page).
     @MainActor
     func testOnboardingHasAWayForwardWithoutAMac() throws {
-        let app = launch(setupComplete: false)
+        // The mock space has an online Mac that allows the phone, so its Connect your Mac says
+        // Continue (PairMacCallToAction, #73735). The reviewer has no Mac: none in the space.
+        let app = launch(setupComplete: false, arguments: ["-cmux-mobile-setup-no-mac"])
         defer { app.terminate() }
         var seen: [String] = []
         for step in 0..<10 {
@@ -483,6 +485,7 @@ final class AppReviewGateUITests: XCTestCase {
             // checked picker row) changes nothing on purpose; its siblings are
             // what the walk judges.
             if target.isSelected { continue }
+            scrollClearOfTabBar(target, in: app)
             let before = signature(app)
             tapLikeAPerson(target, type: control.type)
             // A link that opens Safari can take several seconds on a cold
@@ -519,6 +522,24 @@ final class AppReviewGateUITests: XCTestCase {
             knob.tap()
         } else {
             target.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+    }
+
+    /// At rest the floating tab bar's glass lies over the list's last visible row; a person
+    /// scrolls that row up before tapping it (the list's bottom inset lets every row clear the
+    /// bar). The walk does the same, so a tap meant for a row's switch never lands on the bar.
+    @MainActor
+    private func scrollClearOfTabBar(_ target: XCUIElement, in app: XCUIApplication) {
+        let bar = app.tabBars.firstMatch
+        let window = surface(app)
+        // A bottom bar only: iPad's tab bar sits at the top.
+        guard bar.exists, bar.frame.minY > window.frame.midY else { return }
+        for _ in 0..<3 {
+            let overlap = target.frame.maxY - bar.frame.minY
+            guard overlap > -8 else { return }
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
     }
 

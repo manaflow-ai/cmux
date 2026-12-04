@@ -501,7 +501,8 @@ struct TaskComposerScreen: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tinted ? theme.colors.onAccent.color : theme.colors.label3.color)
                 .frame(width: 38, height: 38)
-                .glassEffect(tinted ? .regular.tint(theme.colors.accent.color).interactive() : .regular, in: .circle)
+                // A plain filled circle like every send, never Liquid Glass of its own (Aziz 2026-12-03).
+                .cmuxMobilePressBackground(tinted ? theme.colors.accent.color : Color.cmuxMobileFill, in: .circle)
                 .overlay(alignment: .topTrailing) {
                     if count > 1 {
                         Text("\(count)")
@@ -519,7 +520,7 @@ struct TaskComposerScreen: View {
                 .fixedSize()
                 .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!enabled)
         .accessibilityLabel(count > 1 ? "Start \(count)" : "Start")
         .accessibilityValue("in \(draft.launch.title)")

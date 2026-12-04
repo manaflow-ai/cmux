@@ -432,6 +432,43 @@ async fn an_upgraded_acp_binary_turns_its_model_list_stale_once() {
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per upgrade");
 }
 
+/// An `agy` older than 1.5.0 has no `agy acp`: its probe fails and records no list, so the check
+/// above had no fingerprint to compare and an update waited for the 15 min age bound (#74400).
+/// The binary that probe ran now stands in: updating it is probed again at once, once.
+#[tokio::test]
+async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy");
+    std::fs::write(&bin, b"agy-1.4.12").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": [bin, "acp"]},
+    }));
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "never probed");
+    hub.probed_binaries
+        .lock()
+        .unwrap()
+        .insert("antigravity".into(), crate::live_models::CacheKey::of(&bin).unwrap());
+    assert_eq!(hub.model_lists.acp("antigravity"), None, "the failed probe listed nothing");
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "unchanged binary");
+
+    std::fs::write(&bin, b"agy-1.5.24-with-agy-acp").unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per update");
+}
+
+/// The picker's reason for an Antigravity CLI too old for `agy acp` names its version and
+/// `agy update`, not the error its missing subcommand gave; a newer or unknown one keeps it.
+#[test]
+fn an_agy_older_than_its_acp_server_says_to_update() {
+    let hint = super::agy_too_old("antigravity", Some("1.4.12")).unwrap();
+    assert!(hint.contains("1.4.12") && hint.contains("agy update"), "{hint}");
+    assert_eq!(super::agy_too_old("antigravity", Some("1.5.0")), None);
+    assert_eq!(super::agy_too_old("antigravity", Some("1.5.24")), None);
+    assert_eq!(super::agy_too_old("antigravity", None), None);
+    assert_eq!(super::agy_too_old("gemini", Some("0.9.0")), None);
+}
+
 /// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)
 /// turns its cached model list stale immediately and claims it for one re-probe.
 #[tokio::test]

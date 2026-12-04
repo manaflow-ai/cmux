@@ -105,8 +105,8 @@ public struct ChiefConversationScreen: View {
     var focusedComposer = false
 }
 
-/// Chief's service line in the transcript's start header, replacing
-/// Messages' "iMessage / Encrypted".
+/// The transcript's start header in place of Messages' "iMessage / Encrypted":
+/// none, for Chief as for people.
 extension ConversationPresentationOptions {
     /// A conversation with people (New Message's DM or group): the Messages placeholder, no Chief header menu.
     /// No start line: the header already names the person, and naming the service says nothing new.
@@ -114,11 +114,12 @@ extension ConversationPresentationOptions {
         ConversationPresentationOptions(placeholder: String(localized: "Message"), serviceTitle: "", serviceSubtitle: "")
     }
 
+    /// No start line: the header already says Chief, and the Mac's Chief transcript has none.
     public static var chief: ConversationPresentationOptions {
         ConversationPresentationOptions(
             placeholder: String(localized: "Message Chief"),
-            serviceTitle: "Chief",
-            serviceSubtitle: String(localized: "mobile.chief.serviceSubtitle", defaultValue: "Runs your agents", bundle: .module),
+            serviceTitle: "",
+            serviceSubtitle: "",
             // The header's trailing button is Chief's page menu (Invite to cmux, the zoom).
             trailingSymbol: ChiefPageMenu.symbol,
             header: ConversationHeaderPresentation(
