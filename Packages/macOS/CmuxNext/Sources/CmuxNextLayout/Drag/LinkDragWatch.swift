@@ -85,6 +85,8 @@ public final class LinkDragWatch {
     /// Why reads answered nil, cumulative (`debug.drop_highlight` report): no button down, no drag since the press.
     public private(set) var noButton = 0
     public private(set) var noDrag = 0
+    /// The events hit tests answered "no button" under, by type and by whether the drag pasteboard had changed.
+    public private(set) var idleEvents: [String: Int] = [:]
 
     /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, ``dragButtons()``, and the
     /// modifier keys: the mouse's state and the event being handled, which posted input sets).
@@ -102,9 +104,14 @@ public final class LinkDragWatch {
     /// as classic's file drop overlay found, `WindowInputRoutingContext`), or the mouse reports a button. Posted input
     /// (the live check's CGEvents) leaves `pressedMouseButtons` at 0 mid-drag (2026-12-03 trace: 29 of 30 hit tests).
     public static func dragButtons() -> Int {
-        if let type = NSApp?.currentEvent?.type, [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(type) { return 1 }
+        if let type = NSApp?.currentEvent?.type, Self.dragEvents.contains(type) { return 1 }
         return NSEvent.pressedMouseButtons
     }
+
+    /// The events a drag's hit tests run under: its moves, and the press that started it (an in-App drag session keeps
+    /// that press as the current event). A press in the App resets the baseline first, so a click never reads live.
+    static let dragEvents: Set<NSEvent.EventType> = [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                                     .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
     /// A press in this App (`event`; nil in tests): a drag pasteboard written before it belongs to an earlier drag.
     public func pressed(_ event: NSEvent? = nil) {
@@ -123,6 +130,8 @@ public final class LinkDragWatch {
     public func liveLink() -> URL? {
         guard buttons() != 0 else {
             noButton += 1
+            let changed = board.changeCount != countAtPress
+            idleEvents["\(NSApp?.currentEvent.map { String($0.type.rawValue) } ?? "none")\(changed ? "+changed" : "")", default: 0] += 1
             return nil
         }
         let count = board.changeCount

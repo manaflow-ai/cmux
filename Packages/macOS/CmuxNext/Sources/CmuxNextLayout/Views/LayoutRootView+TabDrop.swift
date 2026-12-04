@@ -186,6 +186,7 @@ extension LayoutRootView {
     }
 
     override public func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        linkShift.dragCalls += 1
         let location = sender.draggingLocation
         if let url = linkURL(from: sender) {
             // Shift came up over a page or a terminal the layout took only for Shift: the drag goes back to it.

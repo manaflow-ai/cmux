@@ -135,7 +135,7 @@ extension LayoutRootView {
          "hint_frame": linkHint.isShowing ? NSStringFromRect(linkHint.frame) : "", "shift_captures": linkShift.captures,
          "pasteboard_reads": linkWatch.reads, "last_types": linkWatch.lastTypes, "highlight": dropHighlightShowing,
          "link_hits": linkShift.hits, "last_hit": linkShift.last, "hint_hides": linkShift.hides, "no_button": linkWatch.noButton,
-         "no_drag": linkWatch.noDrag, "answers": linkShift.takes.map { "\($0.key)=\($0.value)" }]
+         "no_drag": linkWatch.noDrag, "idle_events": linkWatch.idleEvents, "drag_calls": linkShift.dragCalls, "answers": linkShift.takes.map { "\($0.key)=\($0.value)" }]
     }
 }
 
@@ -151,4 +151,5 @@ struct LinkShiftDragState {
     var hits = 0
     var last = ""
     var hides: [String: Int] = [:]
+    var dragCalls = 0
 }
