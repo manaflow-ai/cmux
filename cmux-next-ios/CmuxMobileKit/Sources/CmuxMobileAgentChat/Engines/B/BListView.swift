@@ -85,6 +85,12 @@ final class BListView: UIScrollView {
         return CGRect(x: 0, y: bounds.minY, width: bounds.width, height: bounds.height)
     }
 
+    /// Every row that must have its pixels: what shows, what is drawn mid-animation and the held rows.
+    /// Spot draws fill this region and eviction measures from it, so a row drawn here is never dropped.
+    var guardedRect: CGRect {
+        holds.values.reduce(visibleRect.union(drawnRect)) { $0.union($1) }
+    }
+
     // MARK: Layout
 
     func syncContentSize() {
@@ -126,11 +132,10 @@ final class BListView: UIScrollView {
         let margin = max(Self.preload, bounds.height * 0.6)
         var band = index.rows(from: visible.minY - margin, to: visible.maxY + margin)
         var wanted = IndexSet(integersIn: band)
-        var guarded = visible
+        let guarded = guardedRect
         for rect in holds.values {
             let rows = index.rows(from: rect.minY, to: rect.maxY)
             wanted.insert(integersIn: rows)
-            guarded = guarded.union(rect)
             band = min(band.lowerBound, rows.lowerBound)..<max(band.upperBound, rows.upperBound)
         }
         var ids = Set<String>()

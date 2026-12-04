@@ -119,11 +119,12 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
     /// The column the rows take: the whole width, or Text and Width's cap.
     var columnWidth: CGFloat { min(columnCap ?? .greatestFiniteMagnitude, view.bounds.width) }
 
-    /// How far the row is from what shows (0 on screen).
+    /// How far the row is from what must show (0 inside `BListView.guardedRect`: on screen, drawn
+    /// mid-animation or held), the same region spot draws fill, so eviction never drops a row it drew.
     private func distance(_ id: String) -> CGFloat {
         // A row not placed yet (an older page held out until it is laid out) comes after the screen's.
         guard let top = index.top(of: id), let height = index.height(of: id) else { return 100_000 }
-        let visible = view.visibleRect
+        let visible = view.guardedRect
         if top + height < visible.minY { return visible.minY - (top + height) }
         if top > visible.maxY { return top - visible.maxY }
         return 0
@@ -150,9 +151,29 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
         return index.setHeight(height, at: row) != 0
     }
 
-    /// The controller laid out the list's frame: a new width lays the native rows out again.
+    /// The controller laid out the list's frame: a new width lays the native rows out again, a new
+    /// height sizes the pixel budget again.
     func boundsMayHaveChanged() {
         if abs(view.columnWidth - columnWidth) > 0.5 { environmentChanged() }
+        sizeRasterBudget()
+    }
+
+    private var budgetedFor: CGSize = .zero
+
+    /// Pixels for about five screens (on screen, the preload and the screen beyond it each way); rows
+    /// past the drawn band (`prepareBand`: the preload and a screen) and a quarter screen of slack drop
+    /// theirs first, so a row the band draws is never the row the budget drops. Sized from the list's
+    /// real height: the first pass can come before the frame, and a budget for a 600 pt guess is
+    /// smaller than the band it must hold (rows drawn, evicted and drawn again on every frame).
+    private func sizeRasterBudget() {
+        let width = columnWidth
+        let screen = max(view.bounds.height, 600)
+        let size = CGSize(width: width, height: screen)
+        guard width > 40, size != budgetedFor else { return }
+        budgetedFor = size
+        let scale = rows.baseRequest?.scale ?? (view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 3)
+        rows.rasterBudget = max(48 << 20, Int(width * scale * screen * scale * 4 * 5))
+        rows.keepDistance = BListView.preload + screen * 1.25
     }
 
     func setColumnCap(_ cap: CGFloat?) {
@@ -177,11 +198,8 @@ final class BTranscriptList: NSObject, BListSource, UIScrollViewDelegate {
         guard force || newEnvironment || newLook else { return }
         rows.setEnvironment(environment)
         rows.setBaseRequest(request)
-        // Pixels for about five screens (on screen, the preload and the screen beyond it each way);
-        // rows past a screen and a half drop theirs first.
-        let screen = max(view.bounds.height, 600)
-        rows.rasterBudget = max(48 << 20, Int(width * scale * screen * scale * 4 * 5))
-        rows.keepDistance = screen * 1.5
+        budgetedFor = .zero
+        sizeRasterBudget()
         reweighAll = true
         kinds = [:]
         if loaded {

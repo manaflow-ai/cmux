@@ -112,5 +112,20 @@ import UIKit
         let request = BRasterRequest(style: .dark, category: .large, scale: 2, width: 340, margin: 20)
         #expect(BRasterizer.render(drawn, height: 9, request: request, flag: flag) == nil)
     }
+
+    /// Spot draws fill the guarded region and eviction measures distance from it, so a held row (a
+    /// jump's spring, the follow animation) counts as on screen and its pixels are never dropped.
+    @Test func theGuardedRegionTakesTheScreenAndEveryHold() {
+        let view = BListView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        view.contentSize = CGSize(width: 390, height: 10_000)
+        view.contentOffset = CGPoint(x: 0, y: 2_000)
+        #expect(view.guardedRect.minY == 2_000)
+        #expect(view.guardedRect.maxY == 2_800)
+        let hold = view.hold(CGRect(x: 0, y: 5_000, width: 390, height: 300))
+        #expect(view.guardedRect.minY == 2_000)
+        #expect(view.guardedRect.maxY == 5_300)
+        view.release(hold)
+        #expect(view.guardedRect.maxY == 2_800)
+    }
 }
 #endif
