@@ -70,13 +70,19 @@ struct HomeScreen: View {
 
 struct WorkspacesScreen: View {
     let shell: ShellModel
+    /// A workspace zooms out of its row and back into it (`WorkspaceZoom`).
+    @Namespace private var workspaceZoom
+    @State private var zoomSources = WorkspaceZoomSources()
 
     var body: some View {
         list
     }
 
+    private var zoom: WorkspaceZoom { WorkspaceZoom(namespace: workspaceZoom, sources: zoomSources) }
+
     private var list: some View {
         @Bindable var shell = shell
+        let zoom = zoom
         return NavigationStack(path: $shell.workspacesPath) {
             WorkspacesList(
                 store: shell.store, creator: shell.creator, accountEmail: shell.auth.user?.email,
@@ -95,6 +101,7 @@ struct WorkspacesScreen: View {
                     shell.settingsPath = [.account]
                 },
                 terminal: shell.terminalTabs,
+                zoom: zoom,
                 filter: shell.macFilter
             ) { shell.workspacesPath.append($0) }
                 .background(theme.colors.bg.color.ignoresSafeArea())
@@ -102,6 +109,7 @@ struct WorkspacesScreen: View {
                 .navigationDestination(for: Workspace.self) { ws in
                     WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                                     openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing)
+                        .workspaceZoomTransition(zoom, id: ws.id)
                 }
                 .toolbar {
                     // WorkspacesList owns the title and the Mac chip row.
