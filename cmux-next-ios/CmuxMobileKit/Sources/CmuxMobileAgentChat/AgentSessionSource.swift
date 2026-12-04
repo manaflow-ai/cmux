@@ -310,6 +310,14 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// How to ask whether a transcript shows this chat now (`AgentChatStore.isShown`), given by
+    /// each store that reads the source: a source that reads from the Mac reads the chats on
+    /// screen first. Others ignore it.
+    func observeShown(_ isShown: @escaping @MainActor () -> Bool)
+    /// A transcript started or stopped showing this chat: the source asks again.
+    func shownChanged()
+    /// The person asked a chat that is still loading to try again (its loading state's Try Again).
+    func retryLoading()
 
     // Chat polish parity (the Mac's copy rows, Session Info, bookmarks, permissions, Event
     // Inspector and Replay Conversation). Sources without one throw `AgentFeatureUnavailable`.
@@ -339,6 +347,9 @@ extension AgentSessionSource {
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public func observeShown(_ isShown: @escaping @MainActor () -> Bool) {}
+    public func shownChanged() {}
+    public func retryLoading() {}
     public var loadsHistory: Bool { false }
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }

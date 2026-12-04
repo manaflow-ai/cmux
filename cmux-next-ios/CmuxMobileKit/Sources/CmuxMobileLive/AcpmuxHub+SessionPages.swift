@@ -22,7 +22,9 @@ extension AcpmuxHub {
     /// Rows of the watch's first page: more than any first screen shows (Feed, chat lists).
     nonisolated static let firstPageRows = 100
     /// Rows of each later page.
-    nonisolated static let laterPageRows = 500
+    /// 200, not 500: a page of 500 (about 1.3 MB) took 5 to 9 s over a loaded Mac's link
+    /// (cmux#74478), and anything asked behind it on the channel waited as long.
+    nonisolated static let laterPageRows = 200
     /// Tries of one later page before the rest stops (acpmux paces lists: `list.paced`).
     nonisolated static let pageTries = 4
 
@@ -93,6 +95,9 @@ extension AcpmuxHub {
         let capped = readsCapped
         while let page = next {
             if capped, listed.count >= AcpmuxSessionCap.newestRows { break }
+            // The chat the person opened attaches first (`AcpmuxAttachLane`).
+            await attachLane.untilShownAttached()
+            guard !Task.isCancelled, self.connection === connection else { return }
             guard let reply = await laterPage(page, on: connection, timeout: timeout) else {
                 await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
                 return

@@ -717,8 +717,16 @@ struct AgentChatEmptyState: View {
 
 /// An existing chat's history is on its way and none is kept on this phone yet: a spinner
 /// with what it waits for (the Mac's link, or its reply), in the empty state's place.
+///
+/// Never a spinner without end (cmux#74478: "Connecting to <Mac>…" for minutes): after
+/// ``slowAfter`` it says the chat is slow and offers Try Again, which reads the chat again now
+/// (or opens a fresh channel to the Mac when none is ready).
 struct AgentChatLoadingState: View {
     let store: AgentChatStore
+    @State private var slow = false
+
+    /// How long the chat loads before it says so and offers Try Again.
+    static let slowAfter: Duration = .seconds(12)
 
     static func text(_ store: AgentChatStore) -> String { store.loadingText }
 
@@ -728,10 +736,27 @@ struct AgentChatLoadingState: View {
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if slow {
+                Text("This is taking longer than usual.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Try Again") {
+                    slow = false
+                    store.retryLoading()
+                }
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("agentChat.loadingHistory.retry")
+            }
         }
         .multilineTextAlignment(.center)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: slow ? .contain : .combine)
         .accessibilityIdentifier("agentChat.loadingHistory")
+        // Restarts after each Try Again (`slow` back to false).
+        .task(id: slow) {
+            guard !slow else { return }
+            try? await Task.sleep(for: Self.slowAfter)
+            if !Task.isCancelled { slow = true }
+        }
     }
 }
 
