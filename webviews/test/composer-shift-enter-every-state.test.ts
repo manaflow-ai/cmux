@@ -240,6 +240,19 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
         });
       });
     }
+    // Ending a lost composition is ProseMirror's own timeout end, never its restart: a restart
+    // deletes a selected block (a rule) when the DOM selection matches it.
+    test(`${engine}: ending a lost composition keeps a selected block`, async () => {
+      const page = await newChat(engine);
+      await draft(page, "above\n\n---\n\nbelow");
+      const rules = () => page.locator(`${COMPOSER_EDITOR} hr`).count();
+      expect(await rules()).toBe(1);
+      await page.locator(`${COMPOSER_EDITOR} hr`).click();
+      await strandComposition(page);
+      await page.keyboard.press("Shift+ArrowDown");
+      expect(await rules()).toBe(1);
+      await page.close();
+    });
     // The field's flag (and the composer's) must end with ProseMirror's composition, or every list
     // that waits for a composition to end (emoji, /, @) stays shut.
     test(`${engine}: after a composition the field never saw end, typing still opens the emoji list`, async () => {
