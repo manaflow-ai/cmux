@@ -164,6 +164,7 @@ mod health_view;
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
+mod held_mode;
 pub mod here;
 pub(crate) mod history_delete;
 mod history_fold;
@@ -1354,6 +1355,10 @@ pub struct Hub {
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
+    /// The binary each ACP probe last ran (`probe_one_at`), for a harness it left with no list: an
+    /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
+    /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
+    pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1966,6 +1971,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
+            probed_binaries: StdMutex::new(HashMap::new()),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,

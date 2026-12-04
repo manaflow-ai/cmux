@@ -222,13 +222,11 @@ struct DevicesPage: View {
                         .tint(nil)
                 }
             }
-            .contextMenu {
-                if canRemove(device) {
-                    Button(device.kind == .mac ? "Remove Mac" : "Remove iPhone", systemImage: "trash", role: .destructive) {
-                        pendingRemoval = device
-                    }
-                }
-            }
+            // No long-press menu in Settings for v1 (UnfinishedFeature.longPressMenus); the swipe stays.
+            .modifier(DeviceRemoveMenu(shows: UnfinishedFeature.longPressMenus.isEnabled() && canRemove(device),
+                                       title: device.kind == .mac ? "Remove Mac" : "Remove iPhone") {
+                pendingRemoval = device
+            })
     }
 
     /// Whether this phone's link is on the Mac now (or dialing it).
@@ -365,3 +363,21 @@ struct DevicesPage: View {
     }
 }
 #endif
+
+/// A device row's long-press Remove (hidden for v1 with Settings' other long-press menus,
+/// UnfinishedFeature.longPressMenus): no menu at all while it is off.
+private struct DeviceRemoveMenu: ViewModifier {
+    let shows: Bool
+    let title: LocalizedStringKey
+    let remove: () -> Void
+
+    func body(content: Content) -> some View {
+        if shows {
+            content.contextMenu {
+                Button(title, systemImage: "trash", role: .destructive, action: remove)
+            }
+        } else {
+            content
+        }
+    }
+}
