@@ -140,6 +140,7 @@ import Testing
         defer { turn.close() }
         let (root, screen, layer) = (turn.root, turn.screen, turn.layer)
         #expect(turn.made.view.contentHost.waitingGround != nil, "the new pane shows the window's colour, not its terminal's ground, until its surface comes")
+        #expect(turn.made.view.contentHost.waitsForContent, "the new pane's area does not say that it waits for its terminal")
         let notes = MotionTrace.notes.map { $0.text }.filter { $0.hasPrefix("layout.commit") }
         #expect(notes.contains { $0.contains(" comes with no content") }, "no note says that the new pane comes with no content and moves: \(notes)")
 

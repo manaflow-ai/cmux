@@ -92,6 +92,10 @@ extension PaneCommitMotionTests {
         #expect(!view.paneRidesCommitMotion, "an area that shows nothing and waits for no terminal rides")
         area.waitingGround = CGColor(gray: 0.1, alpha: 1)
         #expect(view.paneRidesCommitMotion, "an area that waits for its terminal does not ride")
+        // A see-through window: the terminal paints no ground of its own, so the area waits with none.
+        area.waitingGround = nil
+        area.waitsForContent = true
+        #expect(view.paneRidesCommitMotion, "an area that waits for its terminal in a see-through window (no ground) does not ride")
         #expect(!NSView(frame: view.frame).paneRidesCommitMotion, "a view of no known kind rides")
     }
 
