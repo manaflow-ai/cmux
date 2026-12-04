@@ -1,7 +1,10 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextBridge
+import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
@@ -277,10 +280,22 @@ extension WindowController: WindowDockFrame {
     var frameMembers: [String] { services.windows.registry.members(of: state.id) }
     func frameShow(_ id: String, thisWindow: Bool) { services.windows.show(workspaceID: id, in: state, from: thisWindow ? .thisWindow : .anywhere) }
     func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
-    /// The right edge's is the Dock sidebar (cmux#74660): seeded from dock.json (``DockSidebarSeed``).
+    /// The right edge's is the Dock sidebar (cmux#74660): named Dock, seeded from dock.json (``DockSidebarSeed``).
     func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? {
         guard edge == .right else { return await frameCreateWorkspace(cwd: cwd) }
-        return await DockSidebarSeed(services: services, windowID: state.id).create(cwd: cwd)
+        let daemon = services.daemon, registry = services.registry
+        let plan = await DockSidebarSeed.plan(configDirectory: BuildStatePaths.current.configDirectory, home: NSHomeDirectory(),
+                                              browsers: daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue), work: services.work,
+                                              log: { daemon.logger.error("dock.json: \($0, privacy: .public)") })
+        if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
+        var spawn = WorkspaceSpawn(cwd: cwd, name: RefusalStrings.dockWorkspaceName)
+        if let first = DockSidebarSeed.firstTerminal(plan.panes) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
+        guard let id = try? await services.windows.createWorkspace(spawn, on: daemon, into: state.id) else { return nil }
+        let engine: BrowserEngine = if case .open(let choice) = services.cache.browserTabs.resolve(requested: nil) { choice.engine } else { .webkit }
+        if plan.panes.count > 1 || plan.panes.first.map({ if case .browser = $0.kind { true } else { false } }) == true {
+            registry.track(DockSidebarSeed.fill(plan.panes, workspace: id, daemon: daemon, engine: engine))
+        }
+        return id
     }
     func frameDockWhenReported(_ id: String, at edge: DockEdge) {
         pendingDocks[id] = edge

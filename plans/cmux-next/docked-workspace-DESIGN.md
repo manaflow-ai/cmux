@@ -257,5 +257,5 @@ the shortcut to open the right sidebar (with just the dock)".
 - Not ported: classic's per-project `.cmux/dock.json` and its trust prompt (classic's sidebar Dock read only the global
   file), `chief` controls (left out) and `"chrome": false` (pages open with their toolbar).
 - Code: `DockConfig` (CmuxNextDaemonService/WindowDock), `WindowDockFrame.frameCreateDockWorkspace(at:cwd:)`,
-  `DockSidebarSeed` (App), `DaemonConnection.newCommandPane(below:in:command:cwd:env:)`. Tests:
+  `DockSidebarSeed` (the same folder; the App's `WindowController.frameCreateDockWorkspace` makes the workspace and tracks its fill), `DaemonConnection.newCommandPane(below:in:command:cwd:env:)`. Tests:
   `DockSidebarConfigTests`.

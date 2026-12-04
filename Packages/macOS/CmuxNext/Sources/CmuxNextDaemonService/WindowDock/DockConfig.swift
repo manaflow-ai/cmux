@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// The Dock sidebar's controls (cmux#74660): `dock.json` beside the settings file, in classic cmux's format
@@ -73,11 +74,11 @@ public nonisolated struct DockConfig: Equatable, Sendable {
         configDirectory.appending(path: "dock.json", directoryHint: .notDirectory)
     }
 
-    /// Reads and checks `url`.
+    /// Reads and checks `url` (a blocking file read: call it on a blocking lane).
     public static func load(_ url: URL) -> Load {
         let data: Data
         do {
-            data = try Data(contentsOf: url)
+            data = try Data(blockingContentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return .missing
         } catch {
