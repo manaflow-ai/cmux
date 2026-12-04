@@ -250,11 +250,16 @@ async fn a_signed_out_app_tells_the_service_and_stops() {
         .unwrap();
     assert_eq!(stopped, Stopped::SignedOut);
     assert_eq!(stopped.exit_status(), EXIT_SIGNED_OUT);
-    assert_eq!(
-        backend.signed_out(),
-        vec!["mac".to_owned()],
-        "the frame reached the service before hostd stopped"
-    );
+    // hostd stopped once the frame left its socket; the fake reads it on its own task, so it may record it a
+    // moment later (the frame precedes the close on the same socket, so it always arrives).
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while backend.signed_out().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the frame reached the service");
+    assert_eq!(backend.signed_out(), vec!["mac".to_owned()]);
 }
 
 /// Signed out before any socket was up (say, while it backed off): hostd stops without connecting,
