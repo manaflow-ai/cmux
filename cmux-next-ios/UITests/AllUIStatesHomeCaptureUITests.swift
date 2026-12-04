@@ -137,8 +137,8 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
                 C.steps([{ C.tap(app.buttons["conversation.header.trailing"].firstMatch, "conversation menu") },
                          { C.tap(C.label(app, contains: "Chat Colors"), "Chat Colors item") }])
             },
-            Scene(group: g, id: "chief-call-scope-settings", args: ["-cmux-mobile-demo", "call-scope"], settle: 6),
-            Scene(group: g, id: "chief-call-live", args: ["-cmux-mobile-demo", "call-scope"], env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 6) { app in
+            Scene(group: g, id: "chief-call-scope-settings", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], settle: 6),
+            Scene(group: g, id: "chief-call-live", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 6) { app in
                 C.steps([
                     { C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief") },
                     { _ = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch.waitForExistence(timeout: 4)
@@ -147,7 +147,7 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
                       return C.wait(C.any(app, "chief.call"), "call screen", timeout: 10) },
                 ])
             },
-            Scene(group: g, id: "chief-call-no-key", args: ["-cmux-mobile-demo", "call-scope"], settle: 6) { app in
+            Scene(group: g, id: "chief-call-no-key", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], settle: 6) { app in
                 C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief")
             },
             Scene(group: g, id: "message-about-sheet", args: ["-cmux-mobile-tab", "workspaces"]) { app in

@@ -83,6 +83,18 @@ public enum DevSwitches {
         DevSwitch("features.codexTeams", title: "Launch Codex Teams", default: "off", [
             "off": "Hidden (as v1 ships)", "on": "Shown",
         ]),
+        DevSwitch("features.chiefCalls", title: "Chief Calls", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.webrtcTransport", title: "WebRTC Transport", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.matchMacTheme", title: "Match Mac Theme", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.longPressMenus", title: "Long-Press Menus", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

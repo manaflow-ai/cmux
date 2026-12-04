@@ -845,6 +845,8 @@ final class ShellModel {
     /// Call Chief from anywhere: the live call to `chief` (nil: the default
     /// Chief), or Settings → Chief Calls when this account has no OpenAI API key yet.
     func callChief(_ chief: ChiefSession? = nil) {
+        // No calls for v1 (UnfinishedFeature.chiefCalls): no call, no microphone prompt, no Settings page.
+        guard UnfinishedFeature.chiefCalls.isEnabled() else { return }
         guard !ChiefLiveCall.shared.start(chief: chief) else { return }
         openChiefCallSettings()
     }

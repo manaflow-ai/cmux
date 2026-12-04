@@ -32,7 +32,9 @@ import Testing
     }
 
     @Test func eachFeatureHasOneCatalogSwitchOffByDefault() throws {
-        #expect(UnfinishedFeature.allCases.map(\.switchName) == ["features.screenSharing", "features.claudeTeams", "features.codexTeams"])
+        #expect(UnfinishedFeature.allCases.map(\.switchName) == ["features.screenSharing", "features.claudeTeams", "features.codexTeams",
+                                                                   "features.chiefCalls", "features.webrtcTransport",
+                                                                   "features.matchMacTheme", "features.longPressMenus"])
         for feature in UnfinishedFeature.allCases {
             let entry = try #require(DevSwitches.named(feature.switchName), "\(feature) is in DevSwitches.all")
             #expect(entry.defaultValue == "off")

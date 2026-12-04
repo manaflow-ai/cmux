@@ -44,6 +44,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var deviceList = SettingsDeviceList()
     @State private var notificationPermission: NotificationPermission?
     @Environment(\.scenePhase) private var scenePhase
+    // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
+    @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var chiefCallsSwitch = ""
+    @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
+    @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
@@ -114,11 +118,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                 }
                 Section {
-                    NavigationLink(value: SettingsRoute.chiefCalls) {
-                        SettingsLabel("Chief Calls", symbol: "phone",
-                                      value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
+                    if showsChiefCalls {
+                        NavigationLink(value: SettingsRoute.chiefCalls) {
+                            SettingsLabel("Chief Calls", symbol: "phone",
+                                          value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
+                        }
+                        .accessibilityIdentifier("settings.chiefCalls.row")
                     }
-                    .accessibilityIdentifier("settings.chiefCalls.row")
                     NavigationLink(value: SettingsRoute.terminal) {
                         SettingsLabel("Terminal", symbol: "apple.terminal", value: "\(settings.terminalFontSize) pt")
                     }
@@ -134,20 +140,24 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
                     }
                     .accessibilityIdentifier("settings.compactWorkspaceList")
-                    NavigationLink(value: SettingsRoute.longPressMenus) {
-                        SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                    if showsLongPressMenus {
+                        NavigationLink(value: SettingsRoute.longPressMenus) {
+                            SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                        }
+                        .accessibilityIdentifier("settings.longPressMenus")
                     }
-                    .accessibilityIdentifier("settings.longPressMenus")
                 }
                 Section {
                     AppearanceTiles(selection: $settings.appearance)
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                     // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
                     // the app's own backgrounds stay the stock ones.
-                    Toggle(isOn: $macTheme.matchesMac) {
-                        SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
+                    if showsMatchMacTheme {
+                        Toggle(isOn: $macTheme.matchesMac) {
+                            SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
+                        }
+                        .accessibilityIdentifier("settings.matchMacTheme")
                     }
-                    .accessibilityIdentifier("settings.matchMacTheme")
                     NavigationLink(value: SettingsRoute.accentColor) {
                         SettingsLabel("Accent color", symbol: "paintpalette", value: AccentColorPage.title(accentTheme))
                     }
@@ -246,6 +256,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .onChange(of: screenSharing == nil) { _, gone in
                 if gone { path.removeAll { $0 == .screenSharing } }
             }
+            // The same for the other v1-hidden pages.
+            .onChange(of: showsChiefCalls) { _, shows in
+                if !shows { path.removeAll { $0 == .chiefCalls } }
+            }
+            .onChange(of: showsLongPressMenus) { _, shows in
+                if !shows { path.removeAll { $0 == .longPressMenus } }
+            }
             .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -255,6 +272,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         }
         .cmuxMobileNeutralControlTint()
     }
+
+    /// Settings > Chief Calls (UnfinishedFeature.chiefCalls, hidden for v1).
+    private var showsChiefCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
+    /// Appearance > Match Mac theme (UnfinishedFeature.matchMacTheme, hidden for v1).
+    private var showsMatchMacTheme: Bool { UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) }
+    /// Settings > Long-Press Menus (UnfinishedFeature.longPressMenus, hidden for v1).
+    private var showsLongPressMenus: Bool { UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) }
 
     /// The Devices page's Mac rows, counted; no value until they load.
     private var devicesValue: String? {
@@ -362,6 +386,9 @@ public enum SettingsRoute: Hashable, Sendable {
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
         // Screen Sharing's page only while the feature shows (UnfinishedFeature, hidden for v1).
         if route == .screenSharing, !UnfinishedFeature.screenSharing.isEnabled() { return nil }
+        // The other v1-hidden pages the same way.
+        if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled() { return nil }
+        if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route

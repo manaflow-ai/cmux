@@ -148,7 +148,13 @@ public enum CmuxMobileMenuCustomization {
         ]),
     ]
 
+    /// The items the menus leave out now: none while the customization does not ``applies(_:)``.
     public static func hidden(_ defaults: UserDefaults = .standard) -> Set<String> {
+        applies(defaults) ? stored(defaults) : []
+    }
+
+    /// The items the person turned off, kept while the page is hidden.
+    static func stored(_ defaults: UserDefaults) -> Set<String> {
         Set(defaults.stringArray(forKey: CmuxMobilePreferences.Key.hiddenMenuItems) ?? [])
     }
 
@@ -156,8 +162,23 @@ public enum CmuxMobileMenuCustomization {
         !hidden(defaults).contains(id)
     }
 
+    /// Whether the person's choices apply. Long-Press Menus is hidden for v1 (the model's
+    /// `UnfinishedFeature.longPressMenus`), so in Release every item shows again; a developer build
+    /// reads that feature's switch by its key (`devswitch.features.longPressMenus`; this module
+    /// does not link the model).
+    public static func applies(_ defaults: UserDefaults = .standard) -> Bool {
+        #if DEBUG
+        return defaults.string(forKey: switchKey) == "on"
+        #else
+        return false
+        #endif
+    }
+
+    /// The developer switch `applies` reads (the model's `UnfinishedFeature.longPressMenus.switchKey`).
+    public static let switchKey = "devswitch.features.longPressMenus"
+
     public static func setShown(_ shown: Bool, _ id: String, _ defaults: UserDefaults = .standard) {
-        var set = hidden(defaults)
+        var set = stored(defaults)
         if shown { set.remove(id) } else { set.insert(id) }
         if set.isEmpty {
             defaults.removeObject(forKey: CmuxMobilePreferences.Key.hiddenMenuItems)
