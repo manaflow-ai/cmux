@@ -74,9 +74,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         return await acpmux.waitUntilReady(timeout: Self.agentsWait, clock: ContinuousClock()) ? acpmux : nil
     }
 
-    /// Said only when this Mac's agents stayed away for ``agentsWait`` after a start asked for them:
-    /// what to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
-    nonisolated static let agentsAway = "Can't reach agents on this Mac right now. Make sure cmux is open on it, then try again."
+    /// The outcome of a start whose Mac's agents stayed away for ``agentsWait``
+    /// (``WorkspaceCreationError/agentsAwayText``).
+    nonisolated static let agentsAway = WorkspaceCreationError.agentsAwayText
 
     /// Recent Directories are the folders of this Mac's workspaces (and the ones used here):
     /// the new workspace's terminal changes to it with `cd`, as the person would type, since
@@ -1535,4 +1535,12 @@ extension LiveWorkspaceCreationBackend {
             throw WorkspaceCreationError(error.message)
         }
     }
+}
+
+extension WorkspaceCreationError {
+    /// What a start says when the Mac's agents stayed away for
+    /// ``LiveWorkspaceCreationBackend/agentsWait`` after it asked for them (I62): the outcome of
+    /// what the person just did, said where they did it, with what to do. Never that the Mac
+    /// "didn't answer" (`NoRawTimeoutCopyTests`), and never before the wait.
+    static let agentsAwayText = "Can't reach agents on this Mac right now. Make sure cmux is open on it, then try again."
 }
