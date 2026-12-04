@@ -1,3 +1,4 @@
+import Foundation
 import CmuxNextDaemon
 import CmuxNextSettings
 import Observation
