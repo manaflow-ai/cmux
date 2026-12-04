@@ -144,7 +144,11 @@ public final class CmuxMobileAuthModel {
         // A non-DEBUG staging build (project.yml TestFlightStaging) signs in to
         // the development Stack project: Info.plist CmuxMobileStackEnvironment.
         let stagingStack = Bundle.main.object(forInfoDictionaryKey: "CmuxMobileStackEnvironment") as? String == "development"
-        let config = AuthConfig(environment: isDebug || stagingStack ? .development : .production)
+        let config = AuthConfig(
+            environment: isDebug || stagingStack ? .development : .production,
+            overrides: Self.accountOriginOverrides(launchOverride: isDebug ? environment["CMUX_MOBILE_ACCOUNT_ORIGIN"] : nil,
+                                                   developmentStack: isDebug || stagingStack)
+        )
         let tokenStore = KeychainStackTokenStore(
             service: KeychainStackTokenStore.serviceName(bundleIdentifier: bundleIdentifier),
             legacyProjectID: config.stack.projectId
@@ -252,6 +256,28 @@ public final class CmuxMobileAuthModel {
         }
         #endif
         return primary
+    }
+
+    /// The cmux web origin a development-Stack build (DEBUG, Demo, TestFlightStaging) deletes the account
+    /// through (`DELETE <origin>/api/account`), checks it before deleting and recovers email verification
+    /// with. Staging accepts development Stack sessions. AuthConfig's own development default is
+    /// `http://localhost:3000`, which on a phone or simulator is the phone itself: before this, Delete
+    /// Account in those builds never reached a server (and the egress gate refuses localhost).
+    nonisolated static let developmentAccountOrigin = "https://cmux-staging.vercel.app"
+
+    /// AuthConfig overrides for the account origin: a DEBUG launch's `CMUX_MOBILE_ACCOUNT_ORIGIN` (a bare
+    /// http(s) origin, e.g. a tag's own web stack), else ``developmentAccountOrigin`` for a
+    /// development-Stack build, else none (production keeps `https://cmux.com`).
+    /// - Parameters:
+    ///   - launchOverride: `CMUX_MOBILE_ACCOUNT_ORIGIN`; the caller passes it only in DEBUG builds.
+    ///   - developmentStack: The build signs in to the development Stack project.
+    nonisolated static func accountOriginOverrides(launchOverride: String?, developmentStack: Bool) -> [String: String] {
+        if developmentStack, let launchOverride, let url = URL(string: launchOverride),
+           let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host() != nil,
+           url.path().isEmpty || url.path() == "/", url.query() == nil, url.fragment() == nil {
+            return ["ApiBaseURL": launchOverride]
+        }
+        return developmentStack ? ["ApiBaseURL": developmentAccountOrigin] : [:]
     }
 
     /// The `cmux-mobile-api` base URL: the `CMUX_MOBILE_API_BASE` launch override (DEBUG

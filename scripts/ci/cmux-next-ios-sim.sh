@@ -17,7 +17,8 @@
 # Any MODE that boots a simulator also takes, as further `--arg`s (see "The simulator's options"
 # below): device=NAME (an iPhone type other than the default, e.g. --arg device=iPhone,16e or
 # --arg device=iPhone,17,Pro,Max; commas stand for spaces; an unknown type exits 3 with the list;
-# device=ipad-13 is App Review's 13-inch iPad, built iPhone-only as ios-review-gate.yml's iPad leg is)
+# device=ipad-13 is App Review's 13-inch iPad, built iPhone-only as ios-review-gate.yml's iPad leg is;
+# device=ipad-11 the iPad Air 11-inch App Review used on 2026-12-03, built the same way)
 # and reducemotion=1 (Reduce Motion on, read back in the simulator and in SUMMARY.md).
 # Through the fleet controller (hq build-fleet/cmd/controller/ios_next_sim_step.go), until its
 # change for these lands, they pass only after `shots` with at least one real scene, e.g.
@@ -1015,7 +1016,7 @@ if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
   # App Review's 13-inch iPad (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
   case "$device_name" in
-    "iPad Pro 13-inch"* | "iPad Air 13-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
+    "iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
   esac
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
@@ -1071,7 +1072,7 @@ note "- host: $(hostname -s), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n
 note "- Xcode: $(xcodebuild -version | tr '\n' ' ')"
 note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
 [[ ${#family_settings[@]} -eq 0 ]] ||
-  note "- simulator: $device_name, App Review's 13-inch iPad: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
+  note "- simulator: $device_name, App Review's iPad: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
 
 # --- UI products from a ui-build step (test ui=... products=JOB) ------------
 # The build's evidence.zip, restored digest-checked by the worker: its Build/Products (the apps and the

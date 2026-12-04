@@ -218,6 +218,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         Button("Sign out", role: .destructive) { Task { await auth.signOut() } }
                         Button("Cancel", role: .cancel) {}
                     }
+                    // Account deletion one tap from the Settings tab, under Sign out (Guideline
+                    // 5.1.1(v)). App Review rejected 1.0.0 (20261124084607) on 2026-12-03 for "no
+                    // option to initiate account deletion" while it sat only behind the unlabeled
+                    // account row; the Account page keeps its own.
+                    if auth.user != nil {
+                        DeleteAccountButton(auth: auth, directory: directory,
+                                            identifier: "settings.root.deleteAccount", symbol: "person.crop.circle.badge.xmark")
+                    }
                 } footer: {
                     VersionFooter().id("bottom")
                 }

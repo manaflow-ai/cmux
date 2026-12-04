@@ -144,9 +144,9 @@
       "guideline": "5.1.1(v)",
       "title": "Account creation without in-app account deletion",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/jaywcjlove/app-rejection-fixes", "https://github.com/onmyway133/blog/issues/1069"],
-      "app_status": "Settings has Delete Account.",
+      "app_status": "Settings has Delete Account one tap from the Settings tab (under Sign out) and on the Account page.",
       "status": "gated",
-      "detectors": ["lint:account.deletion"]
+      "detectors": ["lint:account.deletion", "lint:account.deletion-settings-root", "uitest:testSettingsTabOffersDeleteAccountInOneTap"]
     },
     {
       "id": "sign-in-with-apple",

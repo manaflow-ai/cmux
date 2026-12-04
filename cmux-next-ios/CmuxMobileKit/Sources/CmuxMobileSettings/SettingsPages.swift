@@ -27,14 +27,6 @@ struct AccountPage: View {
     @State private var methods: SettingsLoad<[SignInMethod]> = .loading
     /// The account `methods` was loaded for.
     @State private var methodsUserID: String?
-    @State private var confirmsDeletion = false
-    /// Apple's subscription page while the App Store warning is up.
-    @State private var renewingSubscription: URL?
-    /// Delete Account was tapped and the pre-delete check is in flight; its
-    /// task runs from `.task(id:)`, so leaving the page cancels it.
-    @State private var checkingDeletion = false
-    @State private var deleting = false
-    @State private var deletionError: String?
     /// The sign-in glyph grows with Dynamic Type like the other row icons.
     @ScaledMetric(relativeTo: .body) private var signInGlyph: CGFloat = 18
 
@@ -93,27 +85,83 @@ struct AccountPage: View {
                 Text("Sign-in methods")
             }
             Section {
-                Button(role: .destructive) {
-                    // Set here, before the next render, so a second tap
-                    // cannot start a second check.
-                    checkingDeletion = true
-                } label: {
-                    HStack {
-                        Text("Delete Account").foregroundStyle(theme.colors.danger).cmuxMobileTextColumn()
-                        if deleting || checkingDeletion {
-                            Spacer()
-                            CmuxSpinner()
-                        }
-                    }
-                }
-                .disabled(deleting || checkingDeletion)
-                .accessibilityIdentifier("settings.deleteAccount")
+                DeleteAccountButton(auth: auth, directory: directory, identifier: "settings.deleteAccount")
             } footer: {
                 Text("Permanently deletes your account and data across all cmux apps.")
             }
         }
         .settingsPage("Account")
         .task(id: auth.user?.id) { await loadMethods() }
+    }
+
+    private func loadMethods() async {
+        // The page reloads each time it is shown again (a tab switch back to Settings): it keeps
+        // the rows it has instead of swapping them for "Loading" and back, as the Team page does.
+        // Only a first load or another account shows "Loading".
+        let userID = auth.user?.id
+        if case .loaded = methods, methodsUserID == userID {} else { methods = .loading }
+        methodsUserID = userID
+        do {
+            methods = .loaded(try await auth.signInMethods())
+        } catch is CancellationError {
+        } catch {
+            methods = .failed("Couldn't load your sign-in methods.")
+        }
+    }
+}
+
+/// Delete Account (App Store Guideline 5.1.1(v)): the row and the whole flow behind it, the
+/// pre-delete check, the confirmation or App Store warning, the deletion and its error. Settings
+/// shows it twice, at the bottom of the Settings tab beside Sign out (one tap from the tab, where
+/// App Review looks for it: the 2026-12-03 rejection) and on the Account page.
+struct DeleteAccountButton: View {
+    let auth: CmuxMobileAuthModel
+    let directory: (any SettingsDeviceDirectory)?
+    /// The accessibility identifier: `settings.deleteAccount` on the Account page,
+    /// `settings.root.deleteAccount` on the Settings tab.
+    let identifier: String
+    /// Settings' root rows carry an icon in the gutter; the Account page's row is text only.
+    var symbol: String?
+    @State private var confirmsDeletion = false
+    /// Apple's subscription page while the App Store warning is up.
+    @State private var renewingSubscription: URL?
+    /// Delete Account was tapped and the pre-delete check is in flight; its
+    /// task runs from `.task(id:)`, so leaving the page cancels it.
+    @State private var checkingDeletion = false
+    @State private var deleting = false
+    @State private var deletionError: String?
+
+    var body: some View {
+        Button(role: .destructive) {
+            // Set here, before the next render, so a second tap
+            // cannot start a second check.
+            checkingDeletion = true
+        } label: {
+            if let symbol {
+                CmuxMobileGutterRow {
+                    SettingsIcon(symbol).accessibilityHidden(true)
+                } content: {
+                    HStack {
+                        Text("Delete Account").font(theme.type.rowTitle)
+                        if deleting || checkingDeletion {
+                            Spacer()
+                            CmuxSpinner()
+                        }
+                    }
+                }
+                .foregroundStyle(theme.colors.danger)
+            } else {
+                HStack {
+                    Text("Delete Account").foregroundStyle(theme.colors.danger).cmuxMobileTextColumn()
+                    if deleting || checkingDeletion {
+                        Spacer()
+                        CmuxSpinner()
+                    }
+                }
+            }
+        }
+        .disabled(deleting || checkingDeletion)
+        .accessibilityIdentifier(identifier)
         .task(id: checkingDeletion) { if checkingDeletion { await askBeforeDeleting() } }
         // An alert, not a confirmation dialog: on iOS 26 a confirmation
         // dialog opens as a popover with no Cancel button, closed only by a
@@ -175,21 +223,6 @@ struct AccountPage: View {
             deletionError = error.message
         } catch {
             deletionError = "Your account couldn't be deleted. Try again."
-        }
-    }
-
-    private func loadMethods() async {
-        // The page reloads each time it is shown again (a tab switch back to Settings): it keeps
-        // the rows it has instead of swapping them for "Loading" and back, as the Team page does.
-        // Only a first load or another account shows "Loading".
-        let userID = auth.user?.id
-        if case .loaded = methods, methodsUserID == userID {} else { methods = .loading }
-        methodsUserID = userID
-        do {
-            methods = .loaded(try await auth.signInMethods())
-        } catch is CancellationError {
-        } catch {
-            methods = .failed("Couldn't load your sign-in methods.")
         }
     }
 }

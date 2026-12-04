@@ -252,7 +252,7 @@ final class AppReviewGateUITests: XCTestCase {
     /// tap them; Delete Account is judged on its own below.
     @MainActor
     func testSettingsHaveNoDeadControls() throws {
-        let destructive: Set<String> = ["settings.logout", "settings.deleteAccount", "settings.removeThisPhone",
+        let destructive: Set<String> = ["settings.logout", "settings.deleteAccount", "settings.root.deleteAccount", "settings.removeThisPhone",
                                         "settings.developer.mock", "Quit to apply"]
         let settings: () -> XCUIApplication = {
             let app = self.launch(arguments: ["-cmux-mobile-tab", "settings"])
@@ -302,6 +302,32 @@ final class AppReviewGateUITests: XCTestCase {
         XCTAssertTrue(ask.waitForNonExistence(timeout: 5), "the deletion dialog must close on Cancel")
         XCTAssertTrue(delete.exists, "cancelling must leave the account in place")
         gateNote("delete-account-unconfirmed", "Delete Account was not confirmed (it would delete the account); the deletion itself is unjudged")
+    }
+
+    /// Delete Account is one tap from the Settings tab, not only behind the account row: App Review
+    /// rejected 1.0.0 (20261124084607) on 2026-12-03 under 5.1.1(v) ("does not include an option to
+    /// initiate account deletion") on an iPad Air 11-inch while it sat only on the Account page. The
+    /// reviewer's walk: the Settings tab, scroll, Delete Account, which asks. The gate never confirms it.
+    @MainActor
+    func testSettingsTabOffersDeleteAccountInOneTap() throws {
+        let app = launch(arguments: ["-cmux-mobile-tab", "home"])
+        defer { app.terminate() }
+        let settingsTab = app.tabBars.buttons["Settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 30), "the tab bar must have Settings; on screen: \(onScreen(app))")
+        settingsTab.tap()
+        let delete = app.buttons["settings.root.deleteAccount"]
+        for _ in 0..<12 where !(delete.exists && delete.isHittable) { surface(app).swipeUp(velocity: .fast) }
+        XCTAssertTrue(delete.exists && delete.isHittable,
+                      "the Settings tab must offer Delete Account (5.1.1(v)); on screen: \(onScreen(app))")
+        guard delete.exists else { return }
+        capture("settings-root-delete-account", app)
+        delete.tap()
+        let ask = app.staticTexts["Delete your cmux account?"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 10), "Delete Account must ask before it deletes; on screen: \(onScreen(app))")
+        capture("settings-root-delete-account-asks", app)
+        app.alerts.firstMatch.buttons["Cancel"].tap()
+        XCTAssertTrue(ask.waitForNonExistence(timeout: 5), "the deletion dialog must close on Cancel")
+        XCTAssertTrue(delete.exists, "cancelling must leave the account in place")
     }
 
     // MARK: - Hostile conditions

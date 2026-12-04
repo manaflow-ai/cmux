@@ -489,6 +489,14 @@ class Lint:
         if not re.search(r"settings\.deleteAccount|[Dd]elete [Aa]ccount", joined):
             self.add("account.deletion", "5.1.1(v)", "blocker",
                      "no in-app account deletion found in the cmux-next-ios sources", APP_DIR)
+        # 5.1.1(v), rejected 2026-12-03: deletion only behind the unlabeled account row was not found.
+        # The Settings tab itself must carry Delete Account (DeleteAccountButton, settings.root.deleteAccount).
+        settings_root = self.root / APP_DIR / "CmuxMobileKit/Sources/CmuxMobileSettings/SettingsScreen.swift"
+        root_text = settings_root.read_text(errors="ignore") if settings_root.is_file() else ""
+        if "settings.root.deleteAccount" not in root_text or "DeleteAccountButton(" not in root_text:
+            self.add("account.deletion-settings-root", "5.1.1(v)", "blocker",
+                     "the Settings tab has no Delete Account row (settings.root.deleteAccount): App Review "
+                     "did not find deletion behind the account row (2026-12-03)", str(settings_root.relative_to(self.root)))
 
         # 4.8: a third-party sign-in requires Sign in with Apple (or an equivalent).
         third_party = re.search(r"\"Continue with (Google|GitHub)\"|signIn\(with: \.(google|github)\)", joined)
