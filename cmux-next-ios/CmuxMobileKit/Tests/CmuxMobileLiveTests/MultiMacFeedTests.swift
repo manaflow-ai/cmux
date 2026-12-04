@@ -245,7 +245,8 @@ import Testing
         await settle { session.chatsError != nil || session.acpmux.isReady }
         #expect(!session.acpmux.isReady, "the first watch was answered")
         #expect(session.chatsError != nil, "a failed chats channel is shown at once, not after the retries")
-        await settle { session.acpmux.isReady }
+        // Ready inside the rebind's `bind`; the rebind clears the shown error right after.
+        await settle { session.acpmux.isReady && session.chatsError == nil }
         #expect(session.acpmux.isReady)
         #expect(watches.asked == 2)
         #expect(session.currentLink === link)

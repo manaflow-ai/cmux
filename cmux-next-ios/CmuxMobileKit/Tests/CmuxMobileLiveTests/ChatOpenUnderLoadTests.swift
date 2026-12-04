@@ -77,7 +77,10 @@ import Testing
                 Task {
                     let clock = ContinuousClock()
                     let due = listAfter.map { clock.now.advanced(by: $0) }
-                    while !self.isClosed {
+                    // Bounded: a channel a test never closed stops sending notices into the rest
+                    // of the run (timing tests beside it share the main actor).
+                    let end = clock.now.advanced(by: .seconds(15))
+                    while !self.isClosed, clock.now < end {
                         if let due, clock.now >= due {
                             reply(#"{"sessions":[],"nextCursor":null}"#)
                             return
