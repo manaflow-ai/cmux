@@ -567,7 +567,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             deferredReorderCount += 1
             noteReorderCounts()
             watchForRest()
-            reconfigureShown(plan.reconfigure)
+            reconfigureShown(plan.reconfigure, keepingReader: true)
             return
         }
         // At rest, or the model's order is the one shown again: nothing stays held.
@@ -582,7 +582,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
         // snapshot re-solved the whole list's layout for each change.
-        reconfigureShown(plan.reconfigure)
+        reconfigureShown(plan.reconfigure, keepingReader: !animated)
     }
 
     /// Shows `sections`: the moved items alone (`moved`, a patched model's, or a few found by
@@ -749,15 +749,23 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         dataSource?.snapshot().itemIdentifiers(inSection: section) ?? []
     }
 
-    /// The changed rows on screen take their new value in place.
-    private func reconfigureShown(_ ids: [String]) {
-        guard let dataSource else { return }
+    /// The changed rows on screen take their new value in place. `keepingReader`: a row that grows
+    /// or shrinks with it (its status line comes or goes, a name wraps) leaves the row being read
+    /// where it is on screen, in the same frame; rows below it move, and rows off screen change
+    /// silently when they come on (option B of the Workspaces list rewrite, Aziz 2026-12-03). Before,
+    /// a row above the reader gaining its status line pushed the row being read down a line.
+    private func reconfigureShown(_ ids: [String], keepingReader: Bool) {
+        guard let dataSource, !ids.isEmpty else { return }
+        let anchor = keepingReader ? readingAnchor() : nil
+        var redrawn = false
         for id in ids {
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView?.cellForItem(at: indexPath) as? WorkspacesListCell else { continue }
             configure(cell, id)
             reconfigureCount += 1
+            redrawn = true
         }
+        if redrawn, let anchor { restore(anchor, excluding: []) }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
