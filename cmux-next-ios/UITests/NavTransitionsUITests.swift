@@ -16,19 +16,29 @@ final class NavTransitionsUITests: XCTestCase {
     // MARK: Workspaces list <-> workspace
 
     @MainActor
-    func testWorkspaceOpenAndBack() {
-        let app = launch(tab: "workspaces")
+    func testWorkspaceOpenAndBack() { workspaceOpenAndBack(appearance: "dark") }
+
+    /// The same in light mode (the bars' glass and the list's dimming look different there).
+    @MainActor
+    func testWorkspaceOpenAndBackLight() { workspaceOpenAndBack(appearance: "light", prefix: "light-") }
+
+    @MainActor
+    private func workspaceOpenAndBack(appearance: String, prefix: String = "") {
+        let app = launch(tab: "workspaces", appearance: appearance)
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-cmux row\n\(app.debugDescription)")
         let page = app.descendants(matching: .any)["workspace.ws-cmux"]
+        func flow(_ id: String, settle: TimeInterval = 1.8, _ input: () -> Void) { self.flow(prefix + id, settle: settle, input) }
 
         flow("ws-open-tap") { row.tap() }
         XCTAssertTrue(page.waitForExistence(timeout: 10), "the workspace opens")
+        barSidesShown(app, "after the push")
         flow("ws-back-button") { self.back(app).tap() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Back returns to the list")
 
         flow("ws-open-tap-2") { row.tap() }
         XCTAssertTrue(page.waitForExistence(timeout: 10))
+        barSidesShown(app, "after the second push")
         flow("ws-back-swipe") { self.edgeSwipe(app, to: 0.8) }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "an edge swipe returns to the list")
 
@@ -36,8 +46,8 @@ final class NavTransitionsUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         flow("ws-back-swipe-cancel") { self.edgeSwipe(app, to: 0.25, back: true) }
         XCTAssertTrue(page.exists, "a short swipe that comes back leaves the workspace up")
-        // A drag down scrolls the terminal or the agent's TUI: it never closes the page (a zoom
-        // transition's default dismissal would).
+        barSidesShown(app, "after a cancelled back swipe")
+        // A drag down scrolls the terminal or the agent's TUI: it never closes the page.
         flow("ws-drag-down-stays") {
             let window = app.windows.firstMatch
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
@@ -195,10 +205,10 @@ final class NavTransitionsUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(tab: String?, extra: [String] = []) -> XCUIApplication {
+    private func launch(tab: String?, extra: [String] = [], appearance: String = "dark") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", "dark"]
+        app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance]
         if let tab { app.launchArguments += ["-cmux-mobile-tab", tab] }
         app.launchArguments += extra
         app.launch()
@@ -215,6 +225,17 @@ final class NavTransitionsUITests: XCTestCase {
         input()
         pause(settle)
         print("NAVT flow=\(id) event=end t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+    }
+
+    /// The workspace's own Back and Tabs circles are on screen and take taps: the bar morph
+    /// (WorkspaceNavMorph) draws them only while the push or pop moves the page, and hands them
+    /// back to the page when it settles or the back swipe is cancelled.
+    @MainActor
+    private func barSidesShown(_ app: XCUIApplication, _ when: String) {
+        let back = app.buttons.matching(NSPredicate(format: "label ==[c] 'Back'")).firstMatch
+        let tabs = app.buttons["Tabs"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 3) && back.isHittable, "the workspace's Back is shown \(when)")
+        XCTAssertTrue(tabs.waitForExistence(timeout: 3) && tabs.isHittable, "the workspace's Tabs is shown \(when)")
     }
 
     /// The workspace's own Back (TabsKit's bottom-leading chevron, or the grid header's).
