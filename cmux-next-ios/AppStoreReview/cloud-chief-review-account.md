@@ -91,6 +91,15 @@ never here.
 - The account's credits read above zero (operator credits route, action `read`).
 - The owner list still names the account's team (a replaced secret drops it).
 
+## If the reviewer deleted the account
+
+Delete Account removes the account, its personal team and that team's place on the owner list in
+effect (the team id is gone). The review demo itself needs nothing: the app recognizes the demo
+address, so the next sign-in with it (a new account) shows the simulated Mac again
+(`reviewer-setup.md`, "When the reviewer deletes the demo account"). For the Cloud Chief, sign in
+once with the address (step 2) and redo steps 3 to 5 with the new personal team id, and remove the
+old team id from `CHIEF_BRAIN_CLAUDE_OWNERS_EXTRA`.
+
 ## After review
 
 Remove the team id from `CHIEF_BRAIN_CLAUDE_OWNERS_EXTRA`. Archive the account's conversations. Then
