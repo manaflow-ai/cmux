@@ -87,6 +87,8 @@ pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
+#[cfg(all(test, target_os = "linux"))]
+mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
@@ -536,7 +538,6 @@ mod turns_copy_stop_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
-// What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -587,7 +588,7 @@ pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
 /// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
 /// `retry after` names.
 pub use auto_resume::reset_hint::retry_after_ms;
-pub use bg_tasks::{BgScope, bg_owner_words};
+pub use bg_tasks::{BgListFilter, BgScope, bg_owner_words};
 pub use cloud_offload::HistoryOffloadRequest;
 pub(crate) use cold_archive::COLD_CHANGED;
 pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
