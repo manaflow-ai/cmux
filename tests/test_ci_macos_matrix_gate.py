@@ -42,6 +42,7 @@ MATRIX_JOB = "macos-matrix-nightly"
 HANDOFF = "Hand the final DMG to the macOS matrix job"
 WAIT = "Wait for the macOS matrix job's verdict"
 MARKER = "macOS matrix passed"
+INFRA_MARKER = "macOS matrix could not run"
 ARTIFACT = "macos-matrix-dmg-${{ github.run_attempt }}"
 RECOVERED_ARTIFACT = "macos-matrix-dmg-recovered-${{ github.run_attempt }}"
 VERIFY_JOBS = ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered-nightly-next")
@@ -162,7 +163,22 @@ class AwaitVerdictTest(unittest.TestCase):
                 raise reply
             return reply
 
-        return gate.await_job(fetch, MATRIX_JOB, MARKER, hold_s, clock=clock.clock, sleep=clock.sleep, interval_s=60)
+        return gate.await_job(fetch, MATRIX_JOB, MARKER, hold_s, clock=clock.clock, sleep=clock.sleep, interval_s=60,
+                              infra_marker=INFRA_MARKER)
+
+    def test_a_matrix_that_could_not_run_is_an_infra_skip_and_a_fail_still_holds(self) -> None:
+        """Chief's default (2026-12-04): no gate holds a build for a reason that is not about the app. Runs
+        47187656696..47231628853 held every nightly 7 h because a host was short of its disk floor (cannot-run);
+        a FAIL of any macOS still holds the build."""
+        infra = job(MATRIX_JOB, conclusion="failure", marker="skipped")
+        infra["steps"].append({"name": INFRA_MARKER, "conclusion": "success"})
+        ok, why = self.wait([[infra]])
+        self.assertTrue(ok, why)
+        self.assertTrue(why.startswith(gate.INFRA_SKIP), why)
+        failed = job(MATRIX_JOB, conclusion="failure", marker="skipped")
+        failed["steps"].append({"name": INFRA_MARKER, "conclusion": "skipped"})
+        ok, why = self.wait([[failed]])
+        self.assertFalse(ok, why)
 
     def test_a_pass_lets_the_build_go_on(self) -> None:
         ok, why = self.wait([[job(MATRIX_JOB, "queued", runner="")], [job(MATRIX_JOB, "in_progress")], [job(MATRIX_JOB)]])
@@ -571,6 +587,7 @@ class MatrixJobWiringTest(unittest.TestCase):
 
         self.assertTrue(publishes("nightly-next", "success", "pass"))
         self.assertFalse(publishes("nightly-next", "failure", "fail"))
+        self.assertTrue(publishes("nightly-next", "failure", "cannot-run"), "a host that could not run is no hold")
         self.assertFalse(publishes("nightly-next", "success", ""), "a job that checked nothing is not a pass")
         self.assertFalse(publishes("nightly-next", "skipped", ""), "a skipped matrix job is not a pass")
         self.assertFalse(publishes("nightly-next", "", ""), "a missing matrix job is not a pass")
@@ -587,6 +604,19 @@ class MatrixJobWiringTest(unittest.TestCase):
             run = subprocess.run(["bash", "-c", check["run"]], env={"CHECKED": checked, "SOURCE": source, "PATH": "/usr/bin:/bin"},
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, ok, (checked, source))
+
+    def test_a_cannot_run_verdict_marks_an_infra_skip_that_the_waits_read(self) -> None:
+        steps, names = self.steps(MATRIX_JOB)
+        step = steps[names.index(INFRA_MARKER)]
+        self.assertEqual(step["if"], "failure() && steps.matrix.outputs.verdict == 'cannot-run'")
+        self.assertLess(names.index(MARKER), names.index(INFRA_MARKER))
+        wait = self.steps("nightly-next-one")[0][self.steps("nightly-next-one")[1].index(WAIT)]
+        default = re.search(r'"--infra-marker", default="([^"]+)"', TOOL.read_text()).group(1)
+        self.assertTrue(INFRA_MARKER in wait["run"] or default == INFRA_MARKER, "await-job reads the step's name")
+        steps, names = self.steps("publish-nightly")
+        check = steps[names.index("Refuse a build the macOS matrix did not check")]
+        self.assertIn("vars.MACOS_MATRIX_BLOCKS", check["if"], "advisory until the switch is set")
+        self.assertIn(f"needs.{MATRIX_JOB}.outputs.verdict == 'pass'", check["if"], "only a pass names a checked build")
 
     def test_the_wait_covers_the_whole_check(self) -> None:
         """The signing job waits longer than the matrix job's check takes once it has the DMG, so a slow pass is never

@@ -184,14 +184,21 @@ def newest(jobs: Iterable[Mapping[str, Any]], name: str) -> Mapping[str, Any] | 
     return max(found, key=lambda j: j.get("id") or 0) if found else None
 
 
+INFRA_SKIP = "gate skipped: infra"
+
+
 def await_job(fetch: Callable[[], list], job_name: str, marker: str, hold_s: float, *,
               clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-              interval_s: float = 60, max_errors: int = 5, grace_s: float = MISSING_GRACE_S) -> tuple[bool, str]:
+              interval_s: float = 60, max_errors: int = 5, grace_s: float = MISSING_GRACE_S,
+              infra_marker: str = "") -> tuple[bool, str]:
     """(passed, why) for the matrix job of this run attempt, read every interval for at most hold_s.
 
-    Only a finished job with conclusion success whose `marker` step succeeded is a pass. Everything else
-    holds the build: a failure; a cancelled, skipped or timed-out job; a job missing from the run; no
-    answer within hold_s; max_errors failed reads in a row (a spent rate-limit bucket is waited out instead).
+    Only a finished job with conclusion success whose `marker` step succeeded is a pass. A finished job whose
+    `infra_marker` step succeeded (its verdict was cannot-run: no major failed, a host could not run one) lets the
+    build go on as INFRA_SKIP: no gate holds a build for a reason that is not about the app (Chief's default,
+    2026-12-04, after a host's disk floor held every nightly for 7 h). Everything else holds the build: a failure;
+    a cancelled, skipped or timed-out job; a job missing from the run; no answer within hold_s; max_errors failed
+    reads in a row (a spent rate-limit bucket is waited out instead).
     """
     start = clock()
     errors = 0
@@ -220,6 +227,9 @@ def await_job(fetch: Callable[[], list], job_name: str, marker: str, hold_s: flo
                          for s in job.get("steps") or [] if isinstance(s, Mapping))
             if conclusion == "success" and marked:
                 return True, f"{job_name} passed ({marker!r} ran)"
+            if infra_marker and any(s.get("name") == infra_marker and s.get("conclusion") == "success"
+                                    for s in job.get("steps") or [] if isinstance(s, Mapping)):
+                return True, f"{INFRA_SKIP}: {job_name} could not run a macOS on its host ({infra_marker!r} ran)"
             if conclusion == "success":
                 return False, f"{job_name} finished without a verdict on this build ({marker!r} did not run)"
             return False, f"{job_name} finished: {conclusion}"
@@ -407,6 +417,9 @@ def main(argv: list[str]) -> int:
             p.add_argument("--job", required=True)
         if command == "await-job":
             p.add_argument("--marker", required=True)
+            p.add_argument("--infra-marker", default="macOS matrix could not run",
+                           help="a step the job runs when its verdict is cannot-run; its success is an infra skip")
+            p.add_argument("--owner", default="the gate's owner in .github/nightly-publish-gates.json")
             p.add_argument("--hold-minutes", type=float, required=True)
             p.add_argument("--daily", action="store_true", help="a job skipped as not due today is no hold")
         if command == "due":
@@ -457,7 +470,7 @@ def main(argv: list[str]) -> int:
                 out.write(f"due={'true' if is_due else 'false'}\n")
     elif args.command == "await-job":
         passed, why = await_job(run_jobs(args.repo, token, args.run_id, args.attempt), args.job, args.marker,
-                                args.hold_minutes * 60)
+                                args.hold_minutes * 60, infra_marker=args.infra_marker)
         if not passed and args.daily and why.endswith("finished: skipped"):
             try:
                 is_due, due_why = due(todays_runs(args.repo, token), latest_jobs(args.repo, token), args.job,
@@ -466,6 +479,13 @@ def main(argv: list[str]) -> int:
                 is_due, due_why = True, f"today's runs could not be read ({read_failure(err)[0]})"
             if not is_due:
                 passed, why = True, f"{args.job} is not due in this run: {due_why}"
+        if passed and why.startswith(INFRA_SKIP):
+            # The owner's alert: the warning on the run, its summary, and nightly_status.py (Chief's watchdog).
+            print(f"::warning title={INFRA_SKIP}::{why}; this build publishes unchecked. Owner: {args.owner}")
+            if os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+                    out.write(f"## macOS matrix: {INFRA_SKIP}\n\n{why}. Owner: {args.owner}.\n")
+            return 0
         if passed:
             print(f"::notice title=nightly-next macOS matrix::{why}")
             return 0

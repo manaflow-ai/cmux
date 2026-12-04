@@ -63,15 +63,19 @@
    "switch": "vars.MACOS_MATRIX_BLOCKS",
    "since": "2026-12-03 (a1418, Chief's subagent)",
    "owner": "the VM pool lane (#73944)",
+   "infra": "a cannot-run verdict (no macOS failed; a host could not run one) publishes as 'gate skipped: infra' with a warning naming the owner",
    "green_runs": []
   },
   {
    "id": "macos-matrix-split",
    "job": "publish-nightly",
    "step": "Refuse a build the macOS matrix did not check",
-   "mode": "grandfathered",
+   "mode": "advisory",
+   "switch": "vars.MACOS_MATRIX_BLOCKS",
    "since": "2026-12-03 (a1418, Chief's subagent)",
-   "note": "the split publish path (unused while decide's one_job is on); it is not behind MACOS_MATRIX_BLOCKS, which #73956 put on the one-job wait only"
+   "owner": "the VM pool lane (#73944)",
+   "green_runs": [],
+   "note": "the split publish path (unused while decide's one_job is on); behind MACOS_MATRIX_BLOCKS since 2026-12-04, and only a pass names a checked build"
   }
  ]
 }
