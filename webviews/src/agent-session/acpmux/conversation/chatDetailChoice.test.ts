@@ -10,6 +10,7 @@ import {
   makeChatDetailDefault,
   resetChatDetails,
   setChatDetail,
+  toggleVerbose,
 } from "./chatDetailChoice";
 
 const scope = globalThis as Record<string, unknown>;
@@ -68,4 +69,31 @@ test("a chat without a level follows the default, read from either old setting",
   expect(chatDetailOf("a")).toBe("thinking");
   setChatDisplay({ "agentPane.display.detail": "verbose", "agentPane.display.presentation": "messages" });
   expect(chatDetailOf("a")).toBe("verbose");
+});
+
+// Show Verbose Transcript (palette). Leo, 2026-12-03: "why dont we have verbose mode for claude code/the transcript".
+test("Show Verbose Transcript puts the chat at Verbose and back at the level it had", () => {
+  setChatDetail("a", "thinking");
+  expect(toggleVerbose("a")).toBe("verbose");
+  expect(chatDetailOf("a")).toBe("verbose");
+  expect(chatDetailOf("b")).toBe("normal");
+  expect(toggleVerbose("a")).toBe("thinking");
+  expect(chatDetailOf("a")).toBe("thinking");
+});
+
+test("Show Verbose Transcript on a chat that followed the default returns it to the default", () => {
+  setChatDisplay({ "agentPane.display.detail": "messages" });
+  expect(toggleVerbose("a")).toBe("verbose");
+  expect(hasOwnChatDetail("a")).toBe(true);
+  expect(toggleVerbose("a")).toBe("messages");
+  expect(hasOwnChatDetail("a")).toBe(false);
+});
+
+test("Show Verbose Transcript on a chat already at Verbose goes to the default, Normal when the default is Verbose", () => {
+  setChatDetail("a", "verbose");
+  expect(toggleVerbose("a")).toBe("normal");
+  expect(hasOwnChatDetail("a")).toBe(false);
+  setChatDisplay({ "agentPane.display.detail": "verbose" });
+  expect(toggleVerbose("b")).toBe("normal");
+  expect(chatDetailOf("b")).toBe("normal");
 });

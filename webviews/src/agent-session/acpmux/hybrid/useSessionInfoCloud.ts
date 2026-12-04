@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
+import { gatedPlaceModes } from "../autoCloudLab";
+import { useAutoCloudLab } from "../chatDisplay";
 import { useHeaderState } from "../header/headerState";
 import { placeActions } from "../place/usePlace";
 import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
@@ -18,9 +20,12 @@ export function useSessionInfoCloud(
 ): SessionInfoCloudControl | undefined {
   const toggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const { place } = useHeaderState();
+  const lab = useAutoCloudLab();
   return useMemo(() => {
     if (!place || !session) return undefined;
-    const modes = place.modes?.length ? place.modes : undefined;
+    // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts): off, its choice is not offered.
+    const offered = place.modes?.length ? gatedPlaceModes(place.modes, lab) : [];
+    const modes = offered.length ? offered : undefined;
     if (!toggle && !modes) return undefined;
     const actions = placeActions(session, say);
     const keep = toggle ? place.keep : undefined;
@@ -41,5 +46,5 @@ export function useSessionInfoCloud(
       setLit: (on: boolean) => actions.setPriority(on ? "high" : "normal"),
       ...shared,
     };
-  }, [toggle, place, session, say]);
+  }, [toggle, lab, place, session, say]);
 }
