@@ -337,8 +337,9 @@ import UIKit
         store.nextFrame = nil
         store.apply(.batch((0..<20).flatMap { SmoothChatTests.turn($0) }))
         let list = ChatTranscriptList(store: store, surface: AgentChatSurface())
-        list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
-        list.boundsMayHaveChanged()
+        // In a window: off one, PagedList holds the reload `layOutNow` makes.
+        let window = ChatRowsGoldenTests.onScreen(list)
+        defer { window.isHidden = true }
         let items = list.layout.items
         try #require(!items.isEmpty, "no rows for \(store.turns.count) turns")
         // The oldest native rows wait for their off-main layout (only the newest are laid out at once).
