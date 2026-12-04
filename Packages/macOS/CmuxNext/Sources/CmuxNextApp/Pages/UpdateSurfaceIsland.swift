@@ -35,7 +35,10 @@ final class UpdateSurfaceIsland: SidebarSurfaceIsland {
     var onDismiss: (() -> Void)?
     var onDrag: ((SidebarCardDrag) -> Void)?
     let provider: UpdateSurfaceProvider
-    var zoom: CGFloat { ((view as? PageWebView)?.webKitView).map { $0.pageZoom * $0.magnification } ?? 1 }
+    var zoom: CGFloat {
+        guard let page = view as? PageWebView else { return 1 }
+        return page.webKitViewIfLoaded.map { $0.pageZoom * $0.magnification } ?? CGFloat(page.pageZoom)
+    }
 
     init(kind: SidebarUpdateSurfaceKind, services: AppServices?) {
         let provider = UpdateSurfaceProvider(kind: kind, services: services)

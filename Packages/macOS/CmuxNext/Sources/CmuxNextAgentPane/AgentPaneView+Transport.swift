@@ -199,9 +199,9 @@ extension AgentPaneView {
         case .keyDown:
             // A repeat (held or posted) ends the Set Up press: Send on a repeat never opens setup.
             if event.isARepeat { return model.transport.gestures.repeatedKey() }
-            guard (window.firstResponder as? NSView)?.isDescendant(of: webView) == true, showsForInput else { return }
+            guard let wk = webKitViewIfLoaded, (window.firstResponder as? NSView)?.isDescendant(of: wk) == true, showsForInput else { return }
         default:
-            guard webView.bounds.contains(webView.convert(event.locationInWindow, from: nil)), showsForInput,
+            guard let wk = webKitViewIfLoaded, wk.bounds.contains(wk.convert(event.locationInWindow, from: nil)), showsForInput,
                   ownsClick(at: event.locationInWindow, in: window) else { return }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input

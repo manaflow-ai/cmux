@@ -533,7 +533,14 @@ final class TabContentCache {
         pageRequests.services?.remoteViewPages.forget(key)
         terminals.removeValue(forKey: key)?.close(); attachAhead.drop(key)
         goneTabs.forget(key)
-        browsers.removeValue(forKey: key)?.close(); pageInstalls.forget(key)
+        if let browser = browsers.removeValue(forKey: key) {
+            if displacing {
+                AfterFrameCommit().run { browser.close() }
+            } else {
+                browser.close()
+            }
+        }
+        pageInstalls.forget(key)
         browserTabs.untrack(key)
         previews.remove(key); if displacing { lastFrames.remove(key) } // a closed tab's last frame goes with it (#32315)
         forgetPagePicture(key)
