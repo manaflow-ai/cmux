@@ -15,6 +15,7 @@ import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
 import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
+import { setControlIdentity } from "./identity.ts";
 import { startModelProxy } from "./model-proxy.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
@@ -24,6 +25,7 @@ const bootFile = process.env.CLOUD_TS_BOOT_FILE;
 let id: Identity | null = bootFile
   ? null
   : { machineId: must("CLOUD_TS_MACHINE_ID"), token: must("CLOUD_TS_MACHINE_TOKEN"), controlUrl: must("CLOUD_TS_CONTROL") };
+setControlIdentity(id);
 const home = process.env.CLOUD_TS_HOME ?? homedir();
 const chatsDir = join(home, "chats");
 mkdirSync(chatsDir, { recursive: true });
@@ -224,6 +226,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
         if (g === gen) {
           gen++;
           id = null;
+          setControlIdentity(null);
           boundRaw = "";
           connecting = false;
         }
@@ -313,6 +316,7 @@ function bind(next: Identity) {
   boundRaw = key;
   if (next.t0) bootT0 = next.t0;
   id = next;
+  setControlIdentity(next);
   dial(owns);
   void owns.then((ok) => {
     if (!ok || id !== next) return;

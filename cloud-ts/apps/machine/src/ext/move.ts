@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { controlIdentity } from "../identity.ts";
 import { join } from "node:path";
 import type { AgentKind, Ext } from "@cloud-ts/protocol";
 import type {
@@ -36,9 +37,11 @@ type ChatState = { root: string; cwd: string; agent: AgentKind; agentSessionId: 
 
 /** Chunks travel over HTTP to the control plane this machine is linked to, with its link token. */
 export function controlBlobs(): BlobIO {
-  const u = new URL(process.env.CLOUD_TS_CONTROL ?? "");
+  // From the boot file on an image's machine, where CLOUD_TS_CONTROL and the rest are not set.
+  const me = controlIdentity();
+  const u = new URL(me.controlUrl);
   const base = `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}/v1/move/machine`;
-  const q = `machine=${encodeURIComponent(process.env.CLOUD_TS_MACHINE_ID ?? "")}&token=${encodeURIComponent(process.env.CLOUD_TS_MACHINE_TOKEN ?? "")}`;
+  const q = `machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
   const check = async (r: Response) => {
     if (!r.ok) throw new Error(`chunk store answered ${r.status}`);
     return r;
