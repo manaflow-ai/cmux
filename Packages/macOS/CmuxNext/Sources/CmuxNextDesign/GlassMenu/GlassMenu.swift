@@ -340,9 +340,11 @@ public final class GlassMenu {
         if fromKeyboard { next.list.highlightFirst() } else { takeKeys() }
     }
 
-    private func closeChild() {
+    /// Closes the open submenu: at once when it closes on its own (Left, the pointer on another row), as
+    /// the system's does; with the fade when the whole chain closes (``finish(runs:alone:)``).
+    private func closeChild(animated: Bool = false) {
         guard let child else { return }
-        child.finish(runs: nil, alone: true)
+        child.finish(runs: nil, alone: true, animated: animated)
         self.child = nil
     }
 
@@ -373,13 +375,13 @@ public final class GlassMenu {
 
     /// Closes this menu and its submenus. Any dismiss of a submenu closes the whole chain unless
     /// `alone`. The root runs `item` on the next turn of the run loop, after its panels have gone.
-    private func finish(runs item: NSMenuItem?, alone: Bool = false) {
+    private func finish(runs item: NSMenuItem?, alone: Bool = false, animated: Bool = true) {
         if !alone, let parentMenu { return parentMenu.root.finish(runs: item) }
         guard !closed, !blinking || item != nil else { return }
         closed = true
-        closeChild()
+        closeChild(animated: animated)
         list.postAccessibility(list, GlassMenuListView.menuClosed, nil)
-        host.hide()
+        host.hide(animated: animated)
         holdsSelf = nil
         guard parentMenu == nil else { return }
         let done = onClose
