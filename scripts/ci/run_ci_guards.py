@@ -407,10 +407,11 @@ def default_base(head_sha: str) -> str:
     if explicit:
         return explicit
     for ref in ("upstream/main", "mf/main", "origin/main"):
-        try:
-            return git("merge-base", head_sha, ref)
-        except subprocess.CalledProcessError:
-            continue
+        # A missing remote is normal (a clone may have no upstream): try the next, quietly.
+        found = subprocess.run(["git", "merge-base", head_sha, ref], cwd=ROOT, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True)
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
     return ""
 
 
