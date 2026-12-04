@@ -6,7 +6,8 @@ import SwiftUI
 /// Filter menu, which only picks Chats or Archived. Stop All Agents sat inside Filter, under the
 /// picker, where nobody looks for a command (the Mac's is its own command, never under a filter).
 /// Built inside the screen's body, so the screen observes what they read; its DEBUG gallery
-/// (``AgentChatsScreenGallery``) draws the same items.
+/// (``AgentChatsScreenGallery``) draws the same items. Main actor: it reads the model's main-actor state.
+@MainActor
 enum AgentChatsTopBar {
     /// - Parameter confirmingStopAll: Set when Stop All Agents is chosen; the screen asks first.
     @ToolbarContentBuilder
