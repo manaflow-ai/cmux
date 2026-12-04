@@ -257,7 +257,6 @@ struct TaskComposerDraftsSheet: View {
     private var loading: some View {
         CmuxSpinner(label: Text("Loading drafts…"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .placeholderBound("drafts.loading", .milliseconds(2000))
     }
 
     private func rows(_ model: PagedListModel<SavedTaskDraft>) -> some View {

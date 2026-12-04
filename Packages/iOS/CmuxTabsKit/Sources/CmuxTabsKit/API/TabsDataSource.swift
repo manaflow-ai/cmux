@@ -56,10 +56,6 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// into view, so its card shows the screen you left, not its top rows.
     /// The zoom moves it with the scale (none full screen). Default 0.
     func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
-    /// The card's accessibility value: what its content shows that its title
-    /// does not (a card is one element, "title, tab", so nothing drawn inside
-    /// `card(for:)` reaches VoiceOver or UI tests). Default nil.
-    func cardAccessibilityValue(for id: TabsKitTab.ID) -> String?
     /// A snapshot of the tab's page at full screen size for the default card.
     func thumbnail(for id: TabsKitTab.ID) -> UIImage?
     /// The tab grid is about to appear: refresh thumbnails now (once per
@@ -122,6 +118,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
     func isContentReady(_ id: TabsKitTab.ID) -> Bool
+    /// `id` just became the active tab: return true once to open its address field (a new browser
+    /// tab opened ready to type, as Safari's is). Default false.
+    func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool
     /// A finger is on something that opens `id`: its card touched or lifted
     /// into its menu, or a toolbar swipe heading to it. Start what its live
     /// content needs (a terminal's attach) so it is ready when the tab shows.
@@ -153,6 +152,10 @@ public protocol TabsDataSource: AnyObject, Observable {
     var notice: String? { get }
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
+    /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
+    /// order: the tabs of its pane. They may include tabs `tabs` leaves out (a grid filter hides a
+    /// kind): a pane's strip shows all of the pane. Default: all of `tabs`.
+    func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab]
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -174,7 +177,6 @@ extension TabsDataSource where EditingBackground == TabsKitAddressSuggestions {
 extension TabsDataSource {
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
     public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { 0 }
-    public func cardAccessibilityValue(for id: TabsKitTab.ID) -> String? { nil }
     public func overviewWillAppear() {}
     public func overviewVisibilityChanged(_ visible: Bool) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
@@ -193,6 +195,7 @@ extension TabsDataSource {
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
+    public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
@@ -204,6 +207,7 @@ extension TabsDataSource {
     public func moveTab(_ id: TabsKitTab.ID, to index: Int) {}
     public var notice: String? { nil }
     public func clearNotice() {}
+    public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
 }
 
 extension EnvironmentValues {
@@ -212,12 +216,6 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
-    /// Columns of the tab overview grid: two on a phone, more on an unfolded foldable's wider
-    /// page (the host asks its shared layout rule, cmux-mobile-link-ffi `overview_columns`).
-    @Entry public var tabsKitOverviewColumns: Int = 2
-    /// The host moves the whole screen in a navigation transition (a swipe back): the accessory
-    /// keeps the keyboard height it last rode until this goes false, so it slides with the page.
-    @Entry public var tabsKitHoldsKeyboard: Bool = false
 }
 
 /// Where and how a tab's live page is shown.
@@ -233,7 +231,15 @@ public struct TabsKitContentContext {
     public var isZoomGestureActive: Bool
     /// The toolbar is collapsed into the pill.
     public var isToolbarCollapsed: Bool
+    /// The top bar shows the paged strip of tabs (`TabsKitToolbarStyle.pagedTabs`) instead of
+    /// the address capsule: a page with an address puts its own search field at the bottom.
+    public var showsTabStrip: Bool = false
     let onScroll: @MainActor (CGFloat) -> Void
+    var onBeginAddressEditing: @MainActor () -> Void = {}
+
+    /// Opens the address field (the active tab's URL, its suggestions and other tabs), as a tap
+    /// on the address capsule does: the strip's bottom search field calls it.
+    @MainActor public func beginAddressEditing() { onBeginAddressEditing() }
 
     init(pageSize: CGSize, safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool, isToolbarCollapsed: Bool,
          onScroll: @escaping @MainActor (CGFloat) -> Void) {
