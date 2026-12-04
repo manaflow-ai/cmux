@@ -49,9 +49,14 @@ final class ChatComposerParityUITests: XCTestCase {
         settle()
         record(app, look: look, state: prefix + "typing-keyboard")
 
-        // Typed: the draft stays, the keyboard goes down (a tap on the page).
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        // Typed: the draft stays, the keyboard goes down. A drag down the transcript into the
+        // keyboard (interactive dismissal), not a tap: a tap reaches the row under it, and on a
+        // short screen that row is the "1 file changed" card, which opens Changes.
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "\(look): the keyboard goes down")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "\(look): the draft stays in the composer, on the chat\n\(app.debugDescription)")
         settle()
         record(app, look: look, state: prefix + "typed")
     }
