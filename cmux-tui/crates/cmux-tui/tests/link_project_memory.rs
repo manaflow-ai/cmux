@@ -6,12 +6,14 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use cmux_projection::manifest::Manifest;
 use cmux_tui_core::projection::{
-    HEAD_ONLY, LineReader, PROJECTION_CAPABILITY, PROJECTION_EXTEND_CAPABILITY,
-    PROJECTION_HEAD_ONLY_CAPABILITY, SERVE,
+    LineReader, PROJECTION_CAPABILITY, PROJECTION_EXTEND_CAPABILITY, SERVE,
 };
 use serde_json::{Value, json};
 
@@ -38,22 +40,24 @@ fn answer(output: Output) -> Value {
 struct Peer {
     socket: PathBuf,
     closed: Receiver<()>,
-    limited: Receiver<String>,
+    listings: Receiver<(Value, Vec<u8>)>,
 }
 
-fn peer(root: &Path, id: &'static str, head_first: bool) -> Peer {
+fn peer(root: &Path, id: &'static str, head_first: bool, forget_mount: bool) -> Peer {
     let socket = root.join(id);
     let listener = UnixListener::bind(&socket).unwrap();
     let (close, closed) = mpsc::channel();
-    let (limit, limited) = mpsc::channel();
+    let (listing, listings) = mpsc::channel();
+    let forget_mount = Arc::new(AtomicBool::new(forget_mount));
     std::thread::spawn(move || {
         for stream in listener.incoming().map_while(Result::ok) {
             let close = close.clone();
-            let limit = limit.clone();
-            std::thread::spawn(move || handle(stream, id, head_first, close, limit));
+            let listing = listing.clone();
+            let forget = Arc::clone(&forget_mount);
+            std::thread::spawn(move || handle(stream, id, head_first, close, listing, &forget));
         }
     });
-    Peer { socket, closed, limited }
+    Peer { socket, closed, listings }
 }
 
 fn handle(
@@ -61,7 +65,8 @@ fn handle(
     id: &str,
     head_first: bool,
     close: Sender<()>,
-    limit: Sender<String>,
+    listing: Sender<(Value, Vec<u8>)>,
+    forget: &AtomicBool,
 ) {
     stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -72,31 +77,37 @@ fn handle(
     }
     let request: Value = serde_json::from_str(&first).unwrap();
     let cmd = request["cmd"].as_str().unwrap();
-    let mut ok = true;
     let data = match cmd {
         "identify" => {
             let mut capabilities = vec![PROJECTION_CAPABILITY];
             if head_first {
-                capabilities
-                    .extend([PROJECTION_EXTEND_CAPABILITY, PROJECTION_HEAD_ONLY_CAPABILITY]);
+                capabilities.push(PROJECTION_EXTEND_CAPABILITY);
             }
             json!({"session_id": id, "capabilities": capabilities})
-        }
-        HEAD_ONLY => {
-            limit.send(request["reason"].as_str().unwrap().to_owned()).unwrap();
-            json!({})
         }
         "projection.detach" => json!({"was_mounted": true}),
         SERVE => {
             let mut bytes = vec![0; request["manifest_bytes"].as_u64().unwrap() as usize];
             LineReader::new(&mut reader).read_exact(&mut bytes).unwrap();
-            ok = !head_first || request["head"] == true;
+            if bytes.is_empty() && request["redial"] == true {
+                writeln!(
+                    stream,
+                    "{}",
+                    json!({"id": request["id"], "ok": false, "error_code": "projection.unknown"})
+                )
+                .unwrap();
+                return;
+            }
+            listing.send((request.clone(), bytes)).unwrap();
             json!({})
         }
         _ => panic!("unexpected projection command {cmd}"),
     };
-    writeln!(stream, "{}", json!({"id": request["id"], "ok": ok, "data": data})).unwrap();
-    if ok && cmd == SERVE && matches!(reader.read(&mut [0]), Ok(0)) {
+    writeln!(stream, "{}", json!({"id": request["id"], "ok": true, "data": data})).unwrap();
+    if cmd == SERVE && forget.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    if cmd == SERVE && matches!(reader.read(&mut [0]), Ok(0)) {
         let _ = close.send(());
     }
 }
@@ -139,7 +150,7 @@ fn projections_at_the_same_path_on_two_machines_detach_independently() {
     let state = root.join("state");
     std::fs::create_dir(&local).unwrap();
     std::fs::write(local.join("file"), "served").unwrap();
-    let peers = [peer(root, "vm-a", false), peer(root, "vm-b", false)];
+    let peers = [peer(root, "vm-a", false, false), peer(root, "vm-b", false, false)];
     let mut helpers = Helpers::default();
     let mut names = Vec::new();
     for peer in &peers {
@@ -172,49 +183,86 @@ fn projections_at_the_same_path_on_two_machines_detach_independently() {
 }
 
 #[test]
-fn projection_rejects_a_wide_folder_before_sending_a_manifest() {
+fn wide_folder_still_projects_in_whole_and_head_first_modes() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("folder");
-    wide_folder(&folder);
-    for mode in ["--whole-folder", "--head-first"] {
-        let output = cli(&temp.path().join("state"))
-            .args(["link", "project", "serve", mode, "--socket"])
-            .arg(temp.path().join("no-link"))
-            .args(["--at", MOUNT])
-            .arg(&folder)
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(stdout.contains("too many entries to project"), "{stdout}");
-    }
-}
-
-fn wide_folder(folder: &Path) {
-    std::fs::create_dir_all(folder).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
     let suffix = "a".repeat(200);
     for i in 0..35_000 {
         std::fs::File::create(folder.join(format!("{i:05}-{suffix}"))).unwrap();
     }
+    let last = format!("34999-{suffix}");
+    let state = temp.path().join("state");
+    let mut helpers = Helpers::default();
+    for (id, head_first) in [("legacy", false), ("modern", true)] {
+        let peer = peer(temp.path(), id, head_first, false);
+        let pushed = answer(
+            cli(&state)
+                .args(["link", "seed", "push", "--socket"])
+                .arg(&peer.socket)
+                .arg(&folder)
+                .arg(MOUNT)
+                .output()
+                .unwrap(),
+        );
+        helpers.remember(&state);
+        let (first, encoded) = peer.listings.recv_timeout(Duration::from_secs(15)).unwrap();
+        let manifest = Manifest::decode(&encoded).unwrap();
+        assert_eq!(first["head"] == true, head_first);
+        assert_eq!(manifest.len(), 35_001);
+        assert!(manifest.resolve(&last).is_some());
+        if head_first {
+            let (extend, encoded) = peer.listings.recv_timeout(Duration::from_secs(15)).unwrap();
+            assert_eq!(extend["extend"], true);
+            assert_eq!(Manifest::decode(&encoded).unwrap(), manifest);
+        }
+        let name = pushed["projected"]["name"].as_str().unwrap();
+        let detached = answer(
+            cli(&state)
+                .args(["link", "project", "detach", "--socket"])
+                .arg(&peer.socket)
+                .args(["--at", MOUNT, "--name", name])
+                .arg(&folder)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(detached["server_stopped"], true, "{detached}");
+    }
 }
 
 #[test]
-fn projection_reports_when_only_the_head_fits() {
+fn a_forgotten_mount_receives_the_original_snapshot_after_redial() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("folder");
-    wide_folder(&folder.join("deep"));
-    let peer = peer(temp.path(), "vm", true);
-    let output = cli(&temp.path().join("state"))
-        .args(["link", "project", "serve", "--head-first", "--socket"])
-        .arg(&peer.socket)
-        .args(["--at", MOUNT])
-        .arg(&folder)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let ready: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(ready["ok"], true, "{stdout}");
-    let reason = peer.limited.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert!(reason.contains("too many entries to project"), "{reason}");
-    peer.closed.recv_timeout(Duration::from_secs(3)).unwrap();
+    let state = temp.path().join("state");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("file"), "before redial").unwrap();
+    let peer = peer(temp.path(), "forgetful", false, true);
+    let mut helpers = Helpers::default();
+    let pushed = answer(
+        cli(&state)
+            .args(["link", "seed", "push", "--socket"])
+            .arg(&peer.socket)
+            .arg(&folder)
+            .arg(MOUNT)
+            .output()
+            .unwrap(),
+    );
+    helpers.remember(&state);
+    let (_, before) = peer.listings.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (request, after) = peer.listings.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(request["redial"], true);
+    assert_eq!(after, before);
+    let name = pushed["projected"]["name"].as_str().unwrap();
+    let detached = answer(
+        cli(&state)
+            .args(["link", "project", "detach", "--socket"])
+            .arg(&peer.socket)
+            .args(["--at", MOUNT, "--name", name])
+            .arg(&folder)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(detached["server_stopped"], true, "{detached}");
+    peer.closed.recv_timeout(Duration::from_secs(5)).unwrap();
 }

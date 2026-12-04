@@ -323,8 +323,22 @@ impl Manifest {
 
     /// The manifest as the wire carries it (bincode, then zstd).
     pub fn encode(&self) -> anyhow::Result<Vec<u8>> {
-        let raw = bincode::serialize(self)?;
-        Ok(zstd::encode_all(raw.as_slice(), 3)?)
+        let mut bytes = Vec::new();
+        self.encode_to(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Writes the compressed wire manifest without allocating its uncompressed representation.
+    pub fn encode_to(&self, output: impl std::io::Write) -> anyhow::Result<()> {
+        let mut compressed = zstd::stream::write::Encoder::new(output, 3)?;
+        {
+            use std::io::Write as _;
+            let mut raw = std::io::BufWriter::with_capacity(64 * 1024, &mut compressed);
+            bincode::serialize_into(&mut raw, self)?;
+            raw.flush()?;
+        }
+        compressed.finish()?;
+        Ok(())
     }
 
     /// A manifest from [`Manifest::encode`]'s bytes, checked: every parent and child range is in

@@ -79,7 +79,7 @@ pub(crate) fn record(
     name: &str,
     remote: &str,
     local: &Path,
-    encoded: &[u8],
+    mut encoded: impl std::io::Read,
 ) -> anyhow::Result<()> {
     let recorded = Recorded {
         name: name.to_owned(),
@@ -91,9 +91,9 @@ pub(crate) fn record(
     let dir = records_dir()?;
     std::fs::create_dir_all(&dir)?;
     let manifest = dir.join(format!("{key}.manifest"));
-    let temp = dir.join(format!(".{key}.manifest.{}", std::process::id()));
-    std::fs::write(&temp, encoded)?;
-    std::fs::rename(&temp, &manifest)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    std::io::copy(&mut encoded, temp.as_file_mut())?;
+    temp.persist(&manifest)?;
     std::fs::write(dir.join(format!("{key}.json")), serde_json::to_vec(&recorded)?)?;
     Ok(())
 }

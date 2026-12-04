@@ -7,9 +7,7 @@ use anyhow::{Context as _, bail};
 
 #[cfg(test)]
 use super::local::Rules;
-use super::local::{
-    LocalFile, LocalSet, ProjectionBudget, Source, holdable, permissions_of, swapped,
-};
+use super::local::{LocalFile, LocalSet, Source, holdable, permissions_of, swapped};
 use super::place;
 use super::skips::{self, Why};
 
@@ -122,10 +120,9 @@ pub(super) fn walk_in(
     dir: &place::Dir,
     prefix: &str,
     enter: &dyn Fn(&str) -> bool,
-    budget: Option<&ProjectionBudget>,
     visit: &mut dyn FnMut(&str, &place::Dir, &str, place::Entry) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    for name in ProjectionBudget::names(budget, dir, prefix.len())? {
+    for name in dir.names()? {
         let Some(name) = name.to_str() else { continue };
         let relative =
             if prefix.is_empty() { name.to_string() } else { format!("{prefix}/{name}") };
@@ -135,7 +132,7 @@ pub(super) fn walk_in(
         match dir.entry(name)? {
             place::Entry::Dir if !enter(&relative) => {}
             place::Entry::Dir => match dir.child(name) {
-                Ok(Some(child)) => walk_in(&child, &relative, enter, budget, visit)?,
+                Ok(Some(child)) => walk_in(&child, &relative, enter, visit)?,
                 Ok(None) => {}
                 Err(error) if swapped(&error) => {}
                 Err(error) => return Err(error.into()),
@@ -249,22 +246,11 @@ fn add_in(
 /// in a credential folder are left out: `None`, as is one gone since it was
 /// listed, so the machine keeps its own. Any other failure fails the sync:
 /// empty bytes in its place would overwrite the machine's config.
-#[cfg(test)]
 pub(super) fn git_text(
     dir: &place::Dir,
     name: &str,
     entry: &place::Entry,
     path: &Path,
-) -> anyhow::Result<Option<Vec<u8>>> {
-    git_text_budgeted(dir, name, entry, path, None)
-}
-
-pub(super) fn git_text_budgeted(
-    dir: &place::Dir,
-    name: &str,
-    entry: &place::Entry,
-    path: &Path,
-    budget: Option<&ProjectionBudget>,
 ) -> anyhow::Result<Option<Vec<u8>>> {
     use std::io::Read as _;
     let opened = match entry {
@@ -286,21 +272,7 @@ pub(super) fn git_text_budgeted(
             return Err(std::io::Error::other("not a regular file"));
         }
         let mut bytes = Vec::new();
-        match budget {
-            None => file.read_to_end(&mut bytes).map(|_| Some(bytes)),
-            Some(budget) => {
-                let mut chunk = [0u8; 8192];
-                loop {
-                    let read = file.read(&mut chunk)?;
-                    if read == 0 {
-                        return Ok(Some(bytes));
-                    }
-                    // Raw, lossy UTF-8 conversion, sanitation and stored output can coexist.
-                    budget.charge_bytes(read.saturating_mul(4))?;
-                    bytes.extend_from_slice(chunk.get(..read).unwrap_or_default());
-                }
-            }
-        }
+        file.read_to_end(&mut bytes).map(|_| Some(bytes))
     });
     match read {
         Ok(bytes) => Ok(bytes),

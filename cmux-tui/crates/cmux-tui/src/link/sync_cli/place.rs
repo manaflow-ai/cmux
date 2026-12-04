@@ -140,14 +140,6 @@ impl Dir {
     /// handle: whatever is swapped in at its path since it was opened is
     /// never listed.
     pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
-        self.names_checked(|_| Ok(()))
-    }
-
-    /// Checks each name before collecting it, including in a single very wide directory.
-    pub(super) fn names_checked(
-        &self,
-        mut charge: impl FnMut(usize) -> io::Result<()>,
-    ) -> io::Result<Vec<OsString>> {
         let dot = c_name(".")?;
         // A descriptor of its own for the stream (`fdopendir` takes it), so
         // its offset is not this handle's.
@@ -184,7 +176,6 @@ impl Dir {
             // until the next `readdir`, and copied before it.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
             if name != b"." && name != b".." {
-                charge(name.len())?;
                 names.push(OsString::from_vec(name.to_vec()));
             }
         }

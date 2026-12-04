@@ -31,44 +31,35 @@ pub(super) struct Kept {
 
 /// Every file a repository below `folder` tracks that the plain walk `set` left out by a skip rule,
 /// with its stat. None for a repository folder (`set.git`): its listing holds every tracked file.
-pub(super) fn tracked_kept(folder: &Path, set: &LocalSet) -> anyhow::Result<Vec<Kept>> {
+pub(super) fn tracked_kept(folder: &Path, set: &LocalSet) -> Vec<Kept> {
     if set.git {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let listed = |path: &str| set.files.contains_key(path) || set.links.contains_key(path);
     let mut seen: HashSet<String> = HashSet::new();
     let mut dirs: HashSet<String> = HashSet::new();
     let mut kept = Vec::new();
     for repo in repositories(set) {
-        let result =
-            local::git_listing(&folder.join(&repo), &["ls-files", "-z", "--cached"], &mut |name| {
-                let Ok(name) = std::str::from_utf8(&name) else { return Ok(()) };
-                // A crafted index can name a file anywhere: only a plain path below its repository.
-                if !local::below(name) {
-                    return Ok(());
-                }
-                let path = if repo.is_empty() { name.to_owned() } else { format!("{repo}/{name}") };
-                if listed(&path) || !local::holdable(&path) {
-                    return Ok(());
-                }
-                if let Some(budget) = &set.projection_budget {
-                    budget.charge_entry(path.len())?;
-                }
-                if !seen.insert(path.clone()) {
-                    return Ok(());
-                }
-                let Some(why) = why_kept(folder, &path) else { return Ok(()) };
-                let Some(item) = stat_beneath(folder, &path, &mut dirs) else { return Ok(()) };
-                kept.push(Kept { item, why });
-                Ok(())
-            });
-        if let Err(error) = result
-            && local::ProjectionBudget::exhausted(&error)
-        {
-            return Err(error);
+        let Ok(names) = local::git_bytes(&folder.join(&repo), &["ls-files", "-z", "--cached"])
+        else {
+            continue;
+        };
+        for name in names.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+            let Ok(name) = std::str::from_utf8(name) else { continue };
+            // A crafted index can name a file anywhere: only a plain path below its repository.
+            if !local::below(name) {
+                continue;
+            }
+            let path = if repo.is_empty() { name.to_owned() } else { format!("{repo}/{name}") };
+            if listed(&path) || !local::holdable(&path) || !seen.insert(path.clone()) {
+                continue;
+            }
+            let Some(why) = why_kept(folder, &path) else { continue };
+            let Some(item) = stat_beneath(folder, &path, &mut dirs) else { continue };
+            kept.push(Kept { item, why });
         }
     }
-    Ok(kept)
+    kept
 }
 
 /// The repositories the walk sent, by their folder in `set` (its `.git` folder or file listed).

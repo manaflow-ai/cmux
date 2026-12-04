@@ -46,15 +46,9 @@ use anyhow::{Context as _, bail};
 use super::place;
 use super::skips::{self, Skips, Why};
 
-#[path = "projection_budget.rs"]
-mod projection_budget;
-pub(super) use projection_budget::Budget as ProjectionBudget;
-
 #[cfg(test)]
 pub(super) use super::listed::entry_in;
-#[cfg(test)]
-pub(super) use super::listed::git_text;
-pub(super) use super::listed::{add_entry, add_working, open_listed, walk_in};
+pub(super) use super::listed::{add_entry, add_working, git_text, open_listed, walk_in};
 
 /// Where one file to push comes from.
 #[derive(Clone, Debug)]
@@ -102,7 +96,6 @@ pub(super) struct LocalSet {
     pub git: bool,
     /// The copy's limits, counted as files are added ([`super::size_cap`]); none for a share.
     pub cap: Option<super::size_cap::Cap>,
-    pub(super) projection_budget: Option<ProjectionBudget>,
     /// What a first pass ([`first_pass`]) left on this Mac, for the note on the machine
     /// ([`super::left_note`]); none for a copy sent whole.
     pub left: Option<super::left_note::LeftOnMac>,
@@ -117,15 +110,7 @@ impl LocalSet {
             skips,
             git: false,
             cap: None,
-            projection_budget: None,
             left: None,
-        }
-    }
-
-    fn for_projection(folder: &Path) -> Self {
-        Self {
-            projection_budget: Some(ProjectionBudget::default()),
-            ..Self::new(Skips::new(folder))
         }
     }
 
@@ -139,11 +124,6 @@ impl LocalSet {
     ) -> anyhow::Result<()> {
         if let Some(cap) = self.cap.as_mut() {
             cap.charge(&relative, bytes)?;
-        }
-        if let Some(budget) = &self.projection_budget
-            && let Source::Bytes(bytes) = &file.source
-        {
-            budget.charge_bytes(bytes.len())?;
         }
         self.files.insert(relative, file);
         Ok(())
@@ -288,13 +268,6 @@ pub(super) fn listed(
     Ok((set, stopped))
 }
 
-/// The projection must either know the entire listing fits or explicitly leave it on the Mac.
-pub(super) fn listed_for_projection(folder: &Path) -> anyhow::Result<LocalSet> {
-    let mut set = LocalSet::for_projection(folder);
-    list_into(&mut set, folder, Rules::Copy, &|_| true)?;
-    Ok(set)
-}
-
 #[path = "local_projection.rs"]
 mod projection;
 pub(super) use projection::{harness, listed_projection};
@@ -361,7 +334,7 @@ fn list_into(
     };
     set.git = true;
     add_worktree(set, folder, rules, &[])?;
-    if rules == Rules::Copy && set.projection_budget.is_none() {
+    if rules == Rules::Copy {
         note_ignored(set, folder);
     }
     // A share of files sends no git state (`cmux link access` keeps no `.git` path), so it reads none:
@@ -385,9 +358,6 @@ fn add_worktree(
     // Each file is counted as git lists it: past the copy's limit the listing stops there.
     let mut skipped = 0;
     working_files_at(folder, pathspec, &mut skipped, &mut |path, untracked| {
-        if let Some(budget) = &set.projection_budget {
-            budget.charge_entry(path.len())?;
-        }
         if untracked
             && rules == Rules::Copy
             && let Some(heavy) = heavy_folder(folder, &path)
@@ -419,8 +389,7 @@ fn add_git_state(
 ) -> anyhow::Result<()> {
     let linked = git.own != git.common;
     let common = place::Dir::open(&git.common)?;
-    let budget = set.projection_budget.clone();
-    walk_in(&common, "", enter, budget.as_ref(), &mut |relative, dir, name, entry| {
+    walk_in(&common, "", enter, &mut |relative, dir, name, entry| {
         if linked && is_per_worktree(relative) {
             return Ok(());
         }
@@ -428,7 +397,7 @@ fn add_git_state(
     })?;
     if linked {
         let own = place::Dir::open(&git.own)?;
-        walk_in(&own, "", enter, budget.as_ref(), &mut |relative, dir, name, entry| {
+        walk_in(&own, "", enter, &mut |relative, dir, name, entry| {
             if relative == "commondir" || relative == "gitdir" {
                 return Ok(());
             }
@@ -439,7 +408,7 @@ fn add_git_state(
     // hold (a loose object or pack of the same hash is the same data).
     for borrowed in borrowed_objects(&git.common.join("objects"))? {
         let handle = place::Dir::open(&borrowed)?;
-        walk_in(&handle, "", &|_| true, budget.as_ref(), &mut |relative, dir, name, entry| {
+        walk_in(&handle, "", &|_| true, &mut |relative, dir, name, entry| {
             if borrowed_skipped(relative) {
                 return Ok(());
             }
@@ -925,7 +894,7 @@ fn checked_out_submodules(folder: &Path) -> HashSet<String> {
 /// Runs git as [`git_bytes`] does and calls `each` with every NUL-ended name
 /// it prints, as it prints it. An error from `each` stops git (killed, then
 /// reaped) and is returned.
-pub(super) fn git_listing(
+fn git_listing(
     folder: &Path,
     args: &[&str],
     each: &mut dyn FnMut(Vec<u8>) -> anyhow::Result<()>,
@@ -940,8 +909,7 @@ pub(super) fn git_listing(
     let stderr = child.stderr.take().map(|mut stderr| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = (&mut stderr).take(64 * 1024).read_to_end(&mut bytes);
-            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            let _ = stderr.read_to_end(&mut bytes);
             bytes
         })
     });
@@ -1032,7 +1000,7 @@ fn add_git(
     entry: place::Entry,
 ) -> anyhow::Result<()> {
     let target = format!(".git/{relative}");
-    match walk::git_pick(relative, path, dir, name, &entry, set.projection_budget.as_ref())? {
+    match walk::git_pick(relative, path, dir, name, &entry)? {
         walk::GitPick::Leave => Ok(()),
         walk::GitPick::Bytes(bytes) => {
             let size = bytes.len() as u64;

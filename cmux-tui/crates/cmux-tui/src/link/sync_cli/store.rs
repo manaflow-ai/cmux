@@ -666,19 +666,19 @@ pub(super) fn take_handoff(stdin: &mut dyn std::io::BufRead) -> anyhow::Result<(
     Ok(())
 }
 
-/// Splits `manifest` into pieces, uploads the ones the store lacks and registers the revision's
-/// tree as the root of `pair`, so a resume or a second session reads the listing from the store.
+/// Uploads the revision pieces the store lacks and registers the tree as the root of
+/// `pair`, so a resume or a second session reads the listing from the store.
 pub(super) fn publish(
-    manifest: &cmux_projection::manifest::Manifest,
+    split: cmux_projection::revision::Split,
     pair: &str,
 ) -> anyhow::Result<Published> {
     let config = configured().ok_or_else(|| anyhow!("no store is configured"))?;
     let client = Client::new(config)?;
-    let split = cmux_projection::revision::split(manifest)?;
+    let pieces = split.pieces.len();
     let tree = split.tree();
     let tree_sha = cmux_projection::revision::sha256_hex(&tree);
-    let mut blobs: Vec<(String, Vec<u8>)> =
-        split.pieces.iter().map(|piece| (piece.sha256.clone(), piece.bytes.clone())).collect();
+    let mut blobs: Vec<_> =
+        split.pieces.into_iter().map(|piece| (piece.sha256, piece.bytes)).collect();
     blobs.push((tree_sha.clone(), tree));
     let hashes: Vec<String> = blobs.iter().map(|(sha, _)| sha.clone()).collect();
     let missing = client.missing(&hashes)?;
@@ -687,7 +687,7 @@ pub(super) fn publish(
     client
         .runtime
         .block_on(client.json("/v1/sync/roots", json!({ "pair": pair, "tree": tree_sha })))?;
-    Ok(Published { root: split.root, sent, pieces: split.pieces.len() })
+    Ok(Published { root: split.root, sent, pieces })
 }
 
 /// What the machine fetches revision `root` with: the store's origin and a fresh read grant.

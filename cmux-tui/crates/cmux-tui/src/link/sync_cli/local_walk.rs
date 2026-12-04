@@ -23,11 +23,9 @@ use std::time::Instant;
 use anyhow::Context as _;
 use ignore::gitignore::Gitignore;
 
-use super::super::listed::git_text_budgeted;
-
 use super::{
-    LocalFile, LocalSet, ProjectionBudget, Rules, Source, Why, clean_config, git_state_path,
-    holdable, ignored_by, permissions_of, place, read_gitignore, skips, swapped, without_user_info,
+    LocalFile, LocalSet, Rules, Source, Why, clean_config, git_state_path, git_text, holdable,
+    ignored_by, permissions_of, place, read_gitignore, skips, swapped, without_user_info,
 };
 
 /// Most threads a walk lists on.
@@ -83,7 +81,6 @@ struct Walk<'a> {
     /// at this time, the walk stops listing.
     most: Option<u64>,
     until: Option<Instant>,
-    projection_budget: Option<&'a ProjectionBudget>,
     found: AtomicU64,
     stop: AtomicBool,
     timed_out: AtomicBool,
@@ -118,7 +115,6 @@ pub(super) fn walk_plain_in(
         enter,
         most,
         until,
-        projection_budget: set.projection_budget.as_ref(),
         found: AtomicU64::new(0),
         stop: AtomicBool::new(false),
         timed_out: AtomicBool::new(false),
@@ -259,8 +255,8 @@ impl Walk<'_> {
                 }
             },
         };
-        let names = ProjectionBudget::names(self.projection_budget, &handle, job.relative.len())
-            .with_context(|| format!("cannot list {}", job.path.display()))?;
+        let names =
+            handle.names().with_context(|| format!("cannot list {}", job.path.display()))?;
         if let Some(git) = job.git {
             return self.list_git(&job.path, &git, handle, names);
         }
@@ -403,23 +399,21 @@ impl Walk<'_> {
                     });
                 }
                 place::Entry::Dir => {}
-                other => {
-                    match git_pick(inside, &path, &handle, name, &other, self.projection_budget)? {
-                        GitPick::Leave => {}
-                        GitPick::Bytes(bytes) => {
-                            let size = bytes.len() as u64;
-                            let file = LocalFile {
-                                source: Source::Bytes(bytes),
-                                permissions: 0o644,
-                                id: None,
-                            };
-                            items.push(Item::File(relative.to_owned(), file, size));
-                        }
-                        GitPick::AsIs => {
-                            items.extend(self.as_is(relative, &path, &handle, name, other, meta)?);
-                        }
+                other => match git_pick(inside, &path, &handle, name, &other)? {
+                    GitPick::Leave => {}
+                    GitPick::Bytes(bytes) => {
+                        let size = bytes.len() as u64;
+                        let file = LocalFile {
+                            source: Source::Bytes(bytes),
+                            permissions: 0o644,
+                            id: None,
+                        };
+                        items.push(Item::File(relative.to_owned(), file, size));
                     }
-                }
+                    GitPick::AsIs => {
+                        items.extend(self.as_is(relative, &path, &handle, name, other, meta)?);
+                    }
+                },
             }
         }
         self.count(&items);
@@ -516,7 +510,6 @@ pub(super) fn git_pick(
     dir: &place::Dir,
     name: &str,
     entry: &place::Entry,
-    budget: Option<&ProjectionBudget>,
 ) -> anyhow::Result<GitPick> {
     let parts: Vec<&str> = relative.split('/').collect();
     if !git_state_path(relative) || relative.ends_with(".lock") {
@@ -529,7 +522,7 @@ pub(super) fn git_pick(
     // Below refs/, logs/ and objects/ names are refs and hashes, never
     // hooks or config files, so a branch called `hooks` still goes.
     let data_at = parts.iter().position(|part| matches!(*part, "refs" | "logs" | "objects"));
-    let read = || git_text_budgeted(dir, name, entry, path, budget);
+    let read = || git_text(dir, name, entry, path);
     if data_at.is_none() && matches!(name, "config" | "config.worktree") {
         let Some(bytes) = read()? else { return Ok(GitPick::Leave) };
         let text = String::from_utf8_lossy(&bytes).into_owned();

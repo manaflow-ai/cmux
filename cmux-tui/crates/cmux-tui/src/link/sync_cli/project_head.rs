@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 
 use super::super::{base, local};
 use super::{
-    CarryFiles, GIVE_UP_AFTER, Listed, Offer, base_of_listing, code, dial, elapsed_ms, fitted,
-    from_set, keep_base, note_failure, ok, packs, print_ready, projection_carry, ready_timing,
-    record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity, stamp_ready,
-    supports,
+    CarryFiles, GIVE_UP_AFTER, Listed, Offer, Snapshot, base_of_listing, code, dial, elapsed_ms,
+    fitted, from_set, keep_base, note_failure, ok, packs, print_ready, projection_carry,
+    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
+    stamp_ready, supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,
@@ -34,7 +34,7 @@ pub(super) fn list_full(
     folder: &Path,
     dirs: Vec<String>,
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
-    let set = local::listed_for_projection(folder)?;
+    let set = local::listed(folder, local::Rules::Copy, None)?.0;
     let carry = projection_carry(folder);
     let listed = fitted(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
@@ -60,9 +60,9 @@ pub(super) fn serve_head(
 ) -> anyhow::Result<Value> {
     let (head, dirs) = list_head(folder)?;
     let listed_ms = elapsed_ms(started);
-    let encoded = head.manifest.encode()?;
+    let encoded = Snapshot::new(&head.manifest)?;
     let encoded_ms = elapsed_ms(started);
-    let (reader, mut answer) = dial(socket, name, at, &encoded, Offer::Head, false)?;
+    let (reader, mut answer) = dial(socket, name, at, Some(&encoded), Offer::Head, false)?;
     if !ok(&answer) {
         return Ok(answer);
     }
@@ -84,11 +84,13 @@ pub(super) fn serve_head(
     print_ready(&answer);
 
     drop(encoded);
+    let Listed { index, manifest, links } = head;
+    drop((manifest, links));
     let prepared = std::thread::scope(|scope| {
-        scope.spawn(|| serve_reads(reader, &head, packed));
+        scope.spawn(|| serve_reads(reader, &index, packed));
         let result = (|| -> anyhow::Result<_> {
             let (full, carry) = list_full(folder, dirs)?;
-            let encoded = full.manifest.encode()?;
+            let encoded = Snapshot::new(&full.manifest)?;
             let made = (!base::kept(folder, at)).then(|| base_of_listing(folder, &full));
             let stream = extend(socket, name, at, &encoded)?;
             // The whole folder behind the head: what the start no longer waits for.
@@ -111,15 +113,14 @@ pub(super) fn serve_head(
         result
     });
     drop(close_head);
-    drop(head);
+    drop(index);
     let (full, _carry, encoded, stream) = prepared.map_err(|error| {
         // The whole folder will not come: the machine goes on with the head and tells the agent
         // why, instead of holding the folder's sync for good (`projection-head-only-v1`).
         end_at_head(socket, name, &head_only_reason(&error));
         error.context(AfterHeadReady(at.to_owned()))
     })?;
-    drop(encoded);
-    serve_full(socket, name, at, folder, &full, (stream, packed));
+    serve_full(socket, name, at, folder, full, &encoded, (stream, packed));
     Ok(Value::Null)
 }
 
@@ -129,9 +130,6 @@ const REASON_CHARS: usize = 300;
 /// Why the whole folder will not come, for the agent: the error's chain on one line, cut at
 /// [`REASON_CHARS`].
 pub(super) fn head_only_reason(error: &anyhow::Error) -> String {
-    if local::ProjectionBudget::exhausted(error) {
-        return crate::localization::projection_listing_limit().to_owned();
-    }
     let text = format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(REASON_CHARS) {
         Some((cut, _)) => format!("{}...", &text[..cut]),
@@ -171,14 +169,14 @@ fn extend(
     socket: &Path,
     name: &str,
     at: &str,
-    encoded: &[u8],
+    encoded: &Snapshot,
 ) -> anyhow::Result<BufReader<UnixStream>> {
     let began = Instant::now();
     let mut backoff = Duration::from_millis(200);
     let mut last_error = None;
     let mut offer = Offer::Extend;
     loop {
-        let (dialed, quiet) = redial(socket, name, at, encoded, offer);
+        let (dialed, quiet) = redial(socket, name, at, Some(encoded), offer);
         match dialed {
             Ok((reader, answer)) if ok(&answer) => {
                 if let Some(ms) = answer.pointer("/data/extend_ms").and_then(Value::as_u64) {

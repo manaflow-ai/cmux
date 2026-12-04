@@ -398,8 +398,9 @@ fn dial_uses_the_line_carrier_for_manifest_bytes() {
         writer.flush().unwrap();
     });
 
+    let manifest = Snapshot::write(|file| Ok(file.write_all(&manifest)?)).unwrap();
     let (reader, answer) =
-        dial(&socket, "chat-test", "/workspace", &manifest, Offer::Full, false).unwrap();
+        dial(&socket, "chat-test", "/workspace", Some(&manifest), Offer::Full, false).unwrap();
     assert!(ok(&answer));
     drop(reader);
     server.join().unwrap();
@@ -613,7 +614,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
 
     // No quiet socket (an older carrier serve, or a daemon's own socket): the main one.
     assert_eq!(quiet_socket(&socket), None);
-    let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(ok(&dialed.unwrap().1));
     assert!(!quiet, "no quiet socket: the main one, as before");
     assert_eq!(main.load(Ordering::SeqCst), 1);
@@ -622,7 +623,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
     let quiet_path = dir.path().join("carrier.sock.quiet");
     std::fs::write(&quiet_path, "").unwrap();
     assert_eq!(quiet_socket(&socket), None);
-    let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(ok(&dialed.unwrap().1) && !quiet);
     assert_eq!(main.load(Ordering::SeqCst), 2);
     std::fs::remove_file(&quiet_path).unwrap();
@@ -637,7 +638,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(quiet_socket(&socket), Some(quiet_path.clone()));
-    let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(ok(&dialed.unwrap().1) && !quiet);
     assert_eq!(main.load(Ordering::SeqCst), 3);
     std::fs::remove_file(&quiet_path).unwrap();
@@ -645,7 +646,7 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
     // A live quiet socket: every redial goes there and none to the main one.
     let hushed = answering(&quiet_path);
     for n in 1..=2 {
-        let (dialed, quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+        let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
         assert!(ok(&dialed.unwrap().1));
         assert!(quiet, "the quiet socket is preferred");
         assert_eq!(hushed.load(Ordering::SeqCst), n);
@@ -665,7 +666,7 @@ fn a_quiet_refusal_is_a_failed_dial_and_the_redial_waits_half_a_second_flat() {
             drop(stream);
         }
     });
-    let (dialed, went_quiet) = redial(&socket, "p1", "/w", &[], Offer::Attach);
+    let (dialed, went_quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
     assert!(went_quiet);
     let error = format!("{:#}", dialed.expect_err("an unanswered dial fails"));
     assert!(error.contains("without answering"), "{error}");
@@ -705,7 +706,7 @@ fn the_ready_line_splits_the_gate_into_listing_encoding_and_mount() {
 fn an_empty_or_non_git_folder_is_projected_not_skipped() {
     let empty = tempfile::tempdir().unwrap();
     let listed = list(&std::fs::canonicalize(empty.path()).unwrap()).unwrap();
-    assert!(listed.served.iter().all(Option::is_none), "no file to serve");
+    assert_eq!(listed.whole(0).status, wire::REFUSED, "no file to serve");
     assert_eq!(listed.manifest.len(), 1, "the folder itself and nothing in it");
     let encoded = listed.manifest.encode().unwrap();
     assert!(!encoded.is_empty(), "zero manifest bytes would ask the machine for a resume");

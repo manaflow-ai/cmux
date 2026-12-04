@@ -8,8 +8,8 @@ use std::path::Path;
 use anyhow::{Context as _, bail};
 
 use super::{
-    GitDirs, LocalSet, ProjectionBudget, Rules, add_git_state, add_worktree, git_command,
-    git_state_path, holdable, place, plain_ignores, skips, walk_plain_in,
+    GitDirs, LocalSet, Rules, Skips, add_git_state, add_worktree, git_command, git_state_path,
+    holdable, note_ignored, place, plain_ignores, skips, walk_plain_in,
 };
 
 /// Whether `path` is in a harness folder (`.claude`, ...), which a head lists whole.
@@ -24,11 +24,11 @@ pub(in super::super) fn listed_projection(
     folder: &Path,
     head_only: bool,
 ) -> anyhow::Result<(LocalSet, Vec<String>)> {
-    let mut set = LocalSet::for_projection(folder);
+    let mut set = LocalSet::new(Skips::new(folder));
     let dirs;
     if let Some(git) = GitDirs::of(folder)? {
         set.git = true;
-        let (paths, root_dirs) = worktree_root(folder, set.projection_budget.as_ref())?;
+        let (paths, root_dirs) = worktree_root(folder)?;
         dirs = root_dirs;
         if head_only {
             // Limit argv size even for a very wide root. An empty pathspec means
@@ -39,6 +39,7 @@ pub(in super::super) fn listed_projection(
             }
         } else {
             add_worktree(&mut set, folder, Rules::Copy, &[])?;
+            note_ignored(&mut set, folder);
         }
         add_git_state(&mut set, &git, &git_state_path)?;
     } else {
@@ -70,14 +71,11 @@ pub(in super::super) fn listed_projection(
 
 /// Literal pathspecs for the head's working files and directory names for both passes.
 /// Git supplies the tracked/untracked distinction and ignore rules under each harness.
-fn worktree_root(
-    folder: &Path,
-    budget: Option<&ProjectionBudget>,
-) -> anyhow::Result<(Vec<String>, Vec<String>)> {
+fn worktree_root(folder: &Path) -> anyhow::Result<(Vec<String>, Vec<String>)> {
     let root = place::Dir::open(folder)?;
     let mut paths = Vec::new();
     let mut dirs = Vec::new();
-    for name in ProjectionBudget::names(budget, &root, 0)? {
+    for name in root.names()? {
         let Some(name) = name.to_str().filter(|name| *name != ".git" && holdable(name)) else {
             continue;
         };
