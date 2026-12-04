@@ -301,6 +301,10 @@ Known limits:
   window keeps its tab, and its chat shows beside it and follows it. The next switch closes it.
 - The look a terminal keeps is in memory. After an app relaunch a hand-off's terminal reads as its agent names
   it, until the next switch.
+- After the person agrees to stop background work, the chat's tab closes at once. acpmux can still hold the
+  release with no turn open (a queued prompt, a rate limit or capacity wait, an agent request in flight). The
+  terminal then waits with the chat's look. If it does not hold the conversation after 60 s, the chat's tab
+  comes back beside it. Nothing is cut and nothing is lost. A follow-up reads those holds as a turn.
 - A hand-off's terminal whose agent quit, and in which the person then started a new agent that has named no
   session yet, still names the old conversation. Switch to Chat there shows the chat beside the terminal for
   Claude Code and Codex. For Antigravity it ends that new agent (it has no turn yet).
