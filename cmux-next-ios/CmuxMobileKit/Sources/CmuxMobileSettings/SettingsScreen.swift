@@ -314,6 +314,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                     .padding(.vertical, 4)
                 }
+                // Account deletion one tap from the Settings tab, right under the account row, on
+                // screen without scrolling (Guideline 5.1.1(v)). App Review rejected 1.0.0
+                // (20261124084607) on 2026-12-03 for "no option to initiate account deletion" while
+                // it sat only behind the unlabeled account row; the Account page keeps its own.
+                DeleteAccountButton(auth: auth, directory: directory,
+                                    identifier: "settings.root.deleteAccount", symbol: "person.crop.circle.badge.xmark")
+            } header: {
+                Text("Account")
             }
         }
     }
