@@ -21,19 +21,26 @@ const answer = (picker: Partial<CloudV2Picker>) => ({
 });
 const me = { host: "github.com", user: "octocat", active: true };
 
-/// The picker's host with a bridge that answers each ask from `answers` (a function of the asked value).
-function rig(answers: (value: string) => unknown, on = true) {
+/// The picker's host with a bridge that tells a chat in no folder `tells()` (each `_meta` in turn; an Error: the
+/// chat never starts) and answers each ask from `asks` (refused when there is none: no press to spend).
+function rig(tells: () => unknown[] | Error, on = true, answers?: (value: string) => unknown) {
   const asks: string[] = [];
   const hosted: string[] = [];
+  let reads = 0;
   let clock = 1_000_000;
   const call = cloudV2GitHubCall(
     {
       on: () => on,
+      told: async (heard) => {
+        reads += 1;
+        const said = tells();
+        if (said instanceof Error) throw said;
+        for (const one of said) if (heard((one as { _meta?: unknown })._meta)) return;
+      },
       ask: async (value) => {
         asks.push(value);
-        const reply = answers(value);
-        if (reply instanceof Error) throw reply;
-        return reply;
+        if (!answers) throw new Error("permission.person_required");
+        return answers(value);
       },
     },
     async (method) => {
@@ -44,28 +51,29 @@ function rig(answers: (value: string) => unknown, on = true) {
     },
     () => clock,
   );
-  return { call, asks, hosted, tick: (ms: number) => void (clock += ms) };
+  return { call, asks, hosted, reads: () => reads, tick: (ms: number) => void (clock += ms) };
 }
 
 test("off: every call is the app's own, and the bridge is never asked", async () => {
-  const r = rig(() => answer({ accounts: [me] }), false);
+  const r = rig(() => [answer({ accounts: [me] })], false);
   expect(await r.call("github.status", {})).toEqual({ state: "not_connected", repos_scope: null });
   await r.call("github.repos.list", { query: null });
   await r.call("github.connect", {});
-  expect(r.asks).toEqual([]);
+  expect([r.reads(), r.asks]).toEqual([0, []]);
   expect(r.hosted).toEqual(["github.status", "github.repos.list", "github.connect"]);
 });
 
-test("this Mac's gh login is the connection: ready with the account's name, and one ask serves status and list", async () => {
-  const r = rig(() => answer({ accounts: [me], repos: [repo("octocat/a", true), repo("octocat/b")], truncated: true }));
+test("this Mac's gh login is the connection: ready with the account's name, one read serves status and list, no press spent", async () => {
+  const r = rig(() => [
+    answer({ accounts: [me], repos: [repo("octocat/a", true), repo("octocat/b")], truncated: true }),
+  ]);
   const status = await r.call("github.status", {});
   expect(status).toEqual({ state: "ready", repos_scope: "all", own_login: true, account: "octocat" });
   expect(await r.call("github.repos.list", { query: null })).toEqual({
     repos: [repo("octocat/a", true), repo("octocat/b")],
     truncated: true,
   });
-  expect(r.asks).toEqual(["picker"]);
-  expect(r.hosted).toEqual([]);
+  expect([r.reads(), r.asks, r.hosted]).toEqual([1, [], []]);
   // The menu's row says who, in the picker's own words.
   const state = {
     status: githubStatusFromReply(status),
@@ -79,26 +87,61 @@ test("this Mac's gh login is the connection: ready with the account's name, and 
   expect(githubRowStatus(state as GitHubPickerState, translate)).toBe(
     `${translate("composer.envConnected")} · octocat`,
   );
-  // Past its freshness the next open asks again.
+  // Past its freshness the next open reads again.
   r.tick(CLOUD_V2_PICKER_FRESH_MS + 1);
   await r.call("github.status", {});
-  expect(r.asks).toEqual(["picker", "picker"]);
+  expect(r.reads()).toBe(2);
 });
 
-test("a search is the bridge's, by its words", async () => {
-  const r = rig((value) =>
-    answer({ accounts: [me], repos: value === "picker" ? [repo("octocat/a")] : [repo("octocat/deep")] }),
-  );
-  await r.call("github.status", {});
-  expect(await r.call("github.repos.list", { query: " deep " })).toEqual({
+test("what the bridge kept is drawn at once, and the newer answer that follows serves the next read", async () => {
+  const kept = answer({ accounts: [me], repos: [repo("octocat/old")], pending: true } as Partial<CloudV2Picker>);
+  const r = rig(() => [kept, answer({ accounts: [me], repos: [repo("octocat/old"), repo("octocat/new")] })]);
+  expect(await r.call("github.repos.list", { query: null })).toEqual({
+    repos: [repo("octocat/old")],
+    truncated: false,
+  });
+  await Promise.resolve();
+  expect(await r.call("github.repos.list", { query: null })).toEqual({
+    repos: [repo("octocat/old"), repo("octocat/new")],
+    truncated: false,
+  });
+  expect(r.reads()).toBe(1);
+  // Nothing kept yet: the menu waits for the read rather than saying there is no repository.
+  const first = rig(() => [
+    answer({ accounts: [me], pending: true } as Partial<CloudV2Picker>),
+    answer({ accounts: [me], repos: [repo("octocat/a")] }),
+  ]);
+  expect(await first.call("github.repos.list", { query: null })).toEqual({
+    repos: [repo("octocat/a")],
+    truncated: false,
+  });
+});
+
+test("a search is the words over the list; past it the bridge reads on only with a press to spend", async () => {
+  const list = () => [answer({ accounts: [me], repos: [repo("octocat/a"), repo("octocat/web")], truncated: true })];
+  const r = rig(list, true, () => answer({ accounts: [me], repos: [repo("octocat/deep")] }));
+  expect(await r.call("github.repos.list", { query: " WEB " })).toEqual({
+    repos: [repo("octocat/web")],
+    truncated: true,
+  });
+  expect(r.asks).toEqual([]);
+  expect(await r.call("github.repos.list", { query: "deep" })).toEqual({
     repos: [repo("octocat/deep")],
     truncated: false,
   });
-  expect(r.asks).toEqual(["picker", "picker:deep"]);
+  expect(r.asks).toEqual(["picker:deep"]);
+  // No press: the search is what the list answers, and no error.
+  const pressless = rig(list);
+  expect(await pressless.call("github.repos.list", { query: "deep" })).toEqual({ repos: [], truncated: true });
+  expect(pressless.asks).toEqual(["picker:deep"]);
+  // The whole list was read: nothing to ask.
+  const whole = rig(() => [answer({ accounts: [me], repos: [repo("octocat/a")] })]);
+  expect(await whole.call("github.repos.list", { query: "deep" })).toEqual({ repos: [], truncated: false });
+  expect(whole.asks).toEqual([]);
 });
 
 test("no gh account, or the login not carried: not connected, saying what to do; Connect says the same", async () => {
-  const none = rig(() => answer({}));
+  const none = rig(() => [answer({})]);
   expect(await none.call("github.status", {})).toEqual({
     state: "not_connected",
     repos_scope: null,
@@ -112,7 +155,7 @@ test("no gh account, or the login not carried: not connected, saying what to do;
   });
   expect(none.hosted).toEqual([]);
 
-  const off = rig(() => answer({ accounts: [me], carried: false }));
+  const off = rig(() => [answer({ accounts: [me], carried: false })]);
   expect(await off.call("github.status", {})).toMatchObject({
     state: "not_connected",
     message: translate("cloudV2.github.notCarried"),
@@ -123,33 +166,34 @@ test("no gh account, or the login not carried: not connected, saying what to do;
 });
 
 test("Connect with an account reads again and opens nothing", async () => {
-  const r = rig(() => answer({ accounts: [me], repos: [repo("octocat/a")] }));
+  const r = rig(() => [answer({ accounts: [me], repos: [repo("octocat/a")] })]);
   await r.call("github.status", {});
   expect(await r.call("github.connect", { add_account: true })).toEqual({ opened: false });
-  expect(r.asks).toEqual(["picker", "picker"]);
+  expect([r.reads(), r.asks]).toEqual([2, []]);
 });
 
-test("a bridge that never answers leaves the app's own picker; one that stops answering keeps what was read", async () => {
+test("a bridge that tells nothing leaves the app's own picker; one that stops telling keeps what was read", async () => {
   const never = rig(() => new Error("refused"));
   expect(await never.call("github.status", {})).toEqual({ state: "not_connected", repos_scope: null });
-  // Not asked again at once: each ask is a session of the bridge.
+  // Not read again at once: each read is a chat of the bridge.
   await never.call("github.repos.list", { query: null });
-  expect(never.asks).toEqual(["picker"]);
+  expect(never.reads()).toBe(1);
   expect(never.hosted).toEqual(["github.status", "github.repos.list"]);
   never.tick(CLOUD_V2_PICKER_RETRY_MS + 1);
   await never.call("github.status", {});
-  expect(never.asks).toEqual(["picker", "picker"]);
-  // An answer with no picker (an older bridge) is no answer.
-  const old = rig(() => ({ configOptions: [] }));
+  expect(never.reads()).toBe(2);
+  // A chat that is told no picker (an older bridge) is no answer.
+  const old = rig(() => [{ _meta: { "cmux.cloud": { backend: "v2" } } }]);
   await old.call("github.status", {});
   expect(old.hosted).toEqual(["github.status"]);
 
   let down = false;
   const r = rig(() =>
-    down ? new Error("gone") : answer({ accounts: [me], repos: [repo("octocat/a"), repo("octocat/web")] }),
+    down ? new Error("gone") : [answer({ accounts: [me], repos: [repo("octocat/a"), repo("octocat/web")] })],
   );
   await r.call("github.status", {});
   down = true;
+  r.tick(CLOUD_V2_PICKER_FRESH_MS + 1);
   expect(await r.call("github.repos.list", { query: "web" })).toEqual({
     repos: [repo("octocat/web")],
     truncated: false,
@@ -158,11 +202,11 @@ test("a bridge that never answers leaves the app's own picker; one that stops an
 });
 
 test("GitHub's refusal with nothing read is the list's error, a rate limit by its code", async () => {
-  const limited = rig(() => answer({ accounts: [me], error: "API rate limit exceeded" }));
+  const limited = rig(() => [answer({ accounts: [me], error: "API rate limit exceeded" })]);
   await expect(limited.call("github.repos.list", { query: null })).rejects.toMatchObject({
     code: "github.rate_limited",
   });
-  const failed = rig(() => answer({ accounts: [me], error: "gh: could not reach github.com" }));
+  const failed = rig(() => [answer({ accounts: [me], error: "gh: could not reach github.com" })]);
   await expect(failed.call("github.repos.list", { query: null })).rejects.toMatchObject({ code: "github.unavailable" });
 });
 
@@ -178,12 +222,12 @@ test("the answer is read from _meta only, and a malformed one is none", () => {
 });
 
 test("through the picker's own store: the menu lists the bridge's repositories as connected", async () => {
-  const r = rig(() => answer({ accounts: [me], repos: [repo("octocat/a", true)] }));
+  const r = rig(() => [answer({ accounts: [me], repos: [repo("octocat/a", true)] })]);
   const picker = createGitHubPicker(r.call);
   picker.open();
   for (let i = 0; i < 20 && !picker.snapshot().repos; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   const state = picker.snapshot();
   expect(state.status).toMatchObject({ state: "ready", ownLogin: true, account: "octocat" });
   expect(state.repos?.map((entry) => entry.fullName)).toEqual(["octocat/a"]);
-  expect(r.asks).toEqual(["picker"]);
+  expect([r.reads(), r.asks]).toEqual([1, []]);
 });

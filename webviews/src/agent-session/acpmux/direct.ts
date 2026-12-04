@@ -16757,6 +16757,29 @@ export class AcpmuxDirectClient {
     if (!sessionId) return undefined;
     return this.request("session/set_config_option", { sessionId, configId, value });
   }
+  /// What Cloud v2's bridge tells a chat in no folder unasked (cloudV2GitHub.ts: the repository picker): a session
+  /// of `harness` nobody sees is started, each `_meta` of its `session_info_update`s goes to `heard` until it
+  /// answers true or `waitMs` is over, and the session is ended. Read from the journal: needs no gesture.
+  async cloudV2Told(harness: string, heard: (meta: unknown) => boolean, waitMs = 12_000): Promise<void> {
+    const made = await this.request("session/new", newSessionParams({}, harness, true));
+    const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
+    // l10n-allow: never shown.
+    if (!sessionId) throw new Error("no session");
+    try {
+      for (const end = Date.now() + waitMs; Date.now() < end && !this.closed;) {
+        const page = await this.typed("_acpmux/events", {
+          sessionId,
+          beforeSeq: Number.MAX_SAFE_INTEGER,
+          limit: 4,
+          kinds: [SESSION_INFO_KIND],
+        });
+        if (records(page?.events).some((event) => heard(sessionUpdate(event)?._meta))) return;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } finally {
+      this.discard(sessionId);
+    }
+  }
   /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
   /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
   /// first: the session's start would spend the press it rides on.

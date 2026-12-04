@@ -5043,6 +5043,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudV2GitHubCall(
         {
           on: () => cloudV2On(catalogRef.current),
+          told: (heard) => directClient.current?.cloudV2Told(CLOUD_V2_HARNESS, heard) ?? Promise.reject(new Error("")), // l10n-allow: never shown.
           ask: (value) =>
             directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.github, value) ??
             Promise.reject(new Error("")), // l10n-allow: never shown.
