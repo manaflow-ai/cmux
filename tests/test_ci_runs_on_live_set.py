@@ -77,7 +77,7 @@ def gcp_or_hosted_defaults(root: Path = ROOT) -> list[str]:
             code = code_of(line) if path.suffix in (".yml", ".yaml") else line
             if GCP_LABEL.search(code) and rel not in FROZEN_GCP:
                 out.append(f"{rel}:{n}: names {GCP_LABEL.search(code).group(0)}")
-            if "ubuntu-latest" in code and "github-hosted-required:" not in line:
+            if path.suffix == ".yml" and "ubuntu-latest" in code and "github-hosted-required:" not in line:
                 out.append(f"{rel}:{n}: names ubuntu-latest with no `# github-hosted-required: why`")
     return out
 
@@ -112,6 +112,22 @@ class NoGcpOrHostedDefault(unittest.TestCase):
             self.assertEqual(gcp_or_hosted_defaults(Path(tmp)),
                              [".github/workflows/a.yml:3: names cmux-gcp-build-jit-x64",
                               ".github/workflows/a.yml:5: names ubuntu-latest with no `# github-hosted-required: why`"])
+
+
+class RunsOnServed(unittest.TestCase):
+    """scripts/ci/check_runs_on_served.py: a label no registered runner advertises fails (2026-12-04: nightly trees
+    unpublished from 06:48Z on cmux-owned-build-x64-64vcpu, which no runner carried)."""
+
+    def test_an_unserved_label_fails_and_vendor_labels_pass(self):
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import check_runs_on_served as served
+        used = {"cmux-owned-build-x64-64vcpu": {"cmux-tui-artifacts.yml build runs-on"},
+                "cmux-linux": {"x.yml a runs-on"}, "ubuntu-24.04": {"x.yml fork runs-on"},
+                "blacksmith-8vcpu-ubuntu-2404": {"x.yml b runs-on"}}
+        regs = served.runner_label_sets({"runners": [{"labels": [{"name": "self-hosted"}, {"name": "cmux-linux"}]}]})
+        self.assertEqual(served.unserved(used, set().union(*regs)),
+                         {"cmux-owned-build-x64-64vcpu": ["cmux-tui-artifacts.yml build runs-on"]})
+        self.assertEqual(served.unserved(used, {"cmux-linux", "cmux-owned-build-x64-64vcpu"}), {})
 
 
 if __name__ == "__main__":

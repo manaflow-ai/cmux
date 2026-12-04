@@ -191,16 +191,16 @@ TRUSTED_RUNNER_EXPRESSION = (
     + "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
 )
 # The pull-request and issue bots hold write tokens and may be started by an outsider's event, so they lead with the
-# PR control label (cmux-owned-ci-x64: one-job JIT VMs, deleted after the job, no persistent runner
+# PR control label (cmux-gcp-pr-control-jit-x64: one-job JIT VMs, deleted after the job, no persistent runner
 # registers it) after the fork branch, behind their own switch; the repair workflows lead with the repair label the
 # same way (main's copies, tests/test_ci_write_token_jit_label.py). Either operand turns off with its variable and
 # leaves the trusted selector after it unchanged, so it can only ever add that one literal label.
-PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-owned-ci-x64' || "
-REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-owned-ci-x64' || "
+PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || "
+REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || "
 # The required merge gates (backend-migrations.yml) run on the reserved gate label alone, a literal no variable moves:
 # one-job GCP JIT VMs, deleted after the job. #70102 dropped its CI_GATE_SKIP_FLEET switch and the fallback after it
 # (goal linux-pickers-gone: no variable picks a Linux runner; #68244 had already retired that fallback's Blacksmith label).
-GATE_LABEL = "cmux-owned-ci-x64"
+GATE_LABEL = "cmux-gcp-gate-jit-x64"
 TRUSTED_GATE_EXPRESSION = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{GATE_LABEL}' }}}}"
 # The selector frozen to the label it resolved to (scripts/ci/one_linux_label.py freeze_line, 2026-11-24: CI_TRUSTED_RUNNER
 # held blacksmith-4vcpu-ubuntu-2404 and both skip switches '1'): one listed ephemeral label as a literal, which no
@@ -229,7 +229,7 @@ def trusted_runner_line(workflow: str, line: str) -> bool:
 # fork branch (tests/test_ci_write_token_jit_label.py; #67653 wrote the switch out): a VM made for that one job and
 # deleted after it, which no persistent runner carries and no variable moves. Outsider-triggered jobs only; a
 # merge-gating job still takes trusted_runner_line.
-OUTSIDER_JIT_LABELS = ("cmux-owned-ci-x64", "cmux-owned-ci-x64")
+OUTSIDER_JIT_LABELS = ("cmux-gcp-secret-jit-x64", "cmux-gcp-pr-control-jit-x64")
 OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
     re.escape(f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}")
     for label in OUTSIDER_JIT_LABELS) + r")\s*(?:#.*)?$")
@@ -1903,9 +1903,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertNotEqual(outsider_runner_errors("x.yml", legacy), [])
         self.assertEqual(outsider_runner_errors("language-boundaries.yml", legacy), [])
         # A one-job JIT literal after the fork branch passes; a persistent label or a missing fork branch does not.
-        jit = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}"
+        jit = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"
         self.assertEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {jit} # ephemeral-required\n"), [])
-        for variant in (jit.replace("cmux-owned-ci-x64", "cmux-linux"),
+        for variant in (jit.replace("cmux-gcp-secret-jit-x64", "cmux-linux"),
                         jit.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "")):
             with self.subTest(variant=variant):
                 self.assertNotEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {variant}\n"), [])

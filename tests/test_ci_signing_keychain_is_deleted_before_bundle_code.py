@@ -192,7 +192,7 @@ EPHEMERAL_LABEL = signing_runner_variables.EPHEMERAL_LABEL
 # nothing in manaflow-ai (Leo, 2026-11-21 00:14Z: "the ci must flow"), so the nightly's secret-holding Linux jobs
 # take it on every attempt. Admitted as a runs-on literal only: an ephemeral-only variable still holds only
 # blacksmith-* or ubuntu-* (signing_runner_variables.allowed_value), and a persistent runner or a mini never matches.
-JIT_EPHEMERAL_LABELS = frozenset({"cmux-owned-build-x64"})
+JIT_EPHEMERAL_LABELS = frozenset({"cmux-gcp-nightly-jit-x64"})
 
 
 def ephemeral_literal(label: str | None) -> bool:
@@ -1180,13 +1180,13 @@ def check_literal_selectors(failures: list[str]) -> None:
         "${{ vars.LINUX_RUNNER == 'blacksmith-16vcpu-ubuntu-2404' && 'glaeda-std-xcode-26.6' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         "${{ vars.X == 'glaeda-std-xcode-26.6' && 'glaeda-std-xcode-26.6' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         # The nightly's hosted switch, routed to the one-job JIT VM: dropped.
-        "${{ vars.X == 'ubuntu-24.04' && 'cmux-owned-build-x64' || 'glaeda-trusted-next-signing' }}":
+        "${{ vars.X == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || 'glaeda-trusted-next-signing' }}":
             "${{ 'glaeda-trusted-next-signing' }}",
         # A JIT label behind a persistent runner's name, or a persistent label behind an ephemeral one: kept.
-        "${{ vars.X == 'glaeda-std-xcode-26.6' && 'cmux-owned-build-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
+        "${{ vars.X == 'glaeda-std-xcode-26.6' && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         "${{ vars.X == 'ubuntu-24.04' && 'glaeda-std-xcode-26.6' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         # Any other cmux-gcp label (outside JIT_EPHEMERAL_LABELS) is not admitted as ephemeral.
-        "${{ vars.X == 'cmux-owned-build-x64' && 'cmux-owned-build-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
+        "${{ vars.X == 'cmux-gcp-nightly-x64' && 'cmux-gcp-nightly-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
     }
     for runs_on, expected in cases.items():
         if strip_literal_selectors(runs_on) != (runs_on if expected is None else expected):

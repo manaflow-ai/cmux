@@ -1758,6 +1758,7 @@ jobs:
         run: |
           python3 tests/test_ci_runs_on_values.py
           python3 tests/test_ci_runs_on_live_set.py
+          GH_TOKEN="${{ github.token }}" python3 scripts/ci/check_runs_on_served.py --advisory
           python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory
 
       - name: Validate the INTERNAL iOS builder What to Test notes

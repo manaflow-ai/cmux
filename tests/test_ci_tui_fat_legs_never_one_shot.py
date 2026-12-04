@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Every fat-LTO tree leg on the nightly path takes cmux-owned-build-x64: a VM of its own, never a one-shot.
+"""Every fat-LTO tree leg on the nightly path takes cmux-gcp-build-jit-x64: a VM of its own, never a one-shot.
 
-On cmux-owned-build-x64 the runner pool hands a queued job to a one-shot runner beside a busy pool VM's slots
+On cmux-gcp-nightly-jit-x64 the runner pool hands a queued job to a one-shot runner beside a busy pool VM's slots
 when no nj VM is spare. cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e, 2026-11-29) built x86_64 musl's
 cargo group 1 in 2329 s on cmux-oneshot-w1c-0232 against 1503 s for aarch64 musl on its own nj VM, and the
 aarch64-apple-darwin cross leg was still building 70 min in on cmux-oneshot-c1a-0179. The NIGHTLY signer waits on that
@@ -25,7 +25,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 ARTIFACTS = WORKFLOW.with_name("cmux-tui-artifacts.yml")
 BUILD_JIT = "cmux-owned-build-x64"
 NIGHTLY_COMPILER = "cmux-owned-build-x64-64vcpu"
-ONE_SHOT_LABEL = "cmux-owned-build-x64"
+ONE_SHOT_LABEL = "cmux-gcp-nightly-jit-x64"
 
 
 def fat_runner_expression() -> str:

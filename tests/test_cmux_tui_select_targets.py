@@ -69,7 +69,7 @@ class SelectTargets(unittest.TestCase):
             for event, fork in (("push", "false"), ("pull_request", "false"), ("pull_request", "true")):
                 for ref in ("refs/heads/feat-cmux-next", "refs/heads/other"):
                     for nightly in ("true", "false"):
-                        for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-owned-build-x64"), ("fat", "x")):
+                        for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-gcp-highmem-jit-x64"), ("fat", "x")):
                             linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
                             fat = (label or "cmux-owned-build-x64") if owner == "manaflow-ai" and (
                                 nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
@@ -100,8 +100,8 @@ class SelectTargets(unittest.TestCase):
         given = re.search(r"\n      linux_fat_runner: (.*)\n", text).group(1)
         self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
         self.assertIn('LINUX_FAT_RUNNER_LABEL="$fat_label"', text)
-        legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-owned-build-x64")
-        self.assertEqual(legs[0]["runner"], "cmux-owned-build-x64")
+        legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-gcp-highmem-jit-x64")
+        self.assertEqual(legs[0]["runner"], "cmux-gcp-highmem-jit-x64")
 
     def test_given_runner_env_wins(self):
         legs = matrix(**CHANNEL_ENV, LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="")

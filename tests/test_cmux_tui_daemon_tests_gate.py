@@ -90,7 +90,7 @@ class DaemonTestsGateTests(unittest.TestCase):
             if context["github.repository_owner"] != "manaflow-ai":
                 expected = "ubuntu-24.04"
             elif nightly:
-                expected = "cmux-owned-build-x64"
+                expected = "cmux-gcp-nightly-jit-x64"
             else:
                 expected = "cmux-linux"
             self.assertEqual(route(runs_on, context), expected, context)

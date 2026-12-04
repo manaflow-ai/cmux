@@ -5,7 +5,7 @@ The verdict of a PR head waits on four control jobs (push-head-preflight, path_r
 macos-placement), three deep, before its first test. Each took a shared RUNNER_POOLS Linux pool,
 so each re-entered the PR queue: on 2026-11-20 the slowest open heads sat 4 to 25 h on macOS placement
 (blacksmith-16vcpu-ubuntu-2404, 3,628 queued) or push head preflight (blacksmith-32vcpu-ubuntu-2404)
-(cmuxterm-hq goals/pr-verdict-fast.md). cmux-owned-ci-x64 is served only by cmuxterm-hq's runner pool,
+(cmuxterm-hq goals/pr-verdict-fast.md). cmux-gcp-pr-control-jit-x64 is served only by cmuxterm-hq's runner pool,
 one-job JIT VMs with a warm floor (runner_pool.py PR_CONTROL_JIT_LABEL). A feat-cmux-next push's control jobs take it
 too (#48261). Attempt 2 of a PR takes the old pools, the way out if those runners are down.
 
@@ -26,7 +26,7 @@ import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
 LABEL = "cmux-linux"
-JIT_LABEL = "cmux-owned-ci-x64"
+JIT_LABEL = "cmux-gcp-pr-control-jit-x64"
 ARM = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
        f"github.run_attempt == 1 && '{LABEL}'")
 FORK = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "

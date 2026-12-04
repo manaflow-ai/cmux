@@ -222,7 +222,7 @@ class Workflow(unittest.TestCase):
         # The repair JIT label (#48727: a one-job GCP VM, deleted after the job) or, with its switch
         # off, a Blacksmith VM that runs one job and is destroyed; no variable can move the write
         # token to a reused mini.
-        self.assertEqual(workflow_jobs.runs_on_cells(job), ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}"])
+        self.assertEqual(workflow_jobs.runs_on_cells(job), ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"])
         mint = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/create-github-app-token"))
         self.assertEqual(mint["with"].get("permission-contents"), "write")
         self.assertNotIn("permission-pull-requests", mint["with"])

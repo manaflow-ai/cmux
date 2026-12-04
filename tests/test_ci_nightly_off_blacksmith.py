@@ -45,12 +45,12 @@ CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24
 # for it, tests/test_ci_nightly_labels_reserved.py) and cmux-linux on a rerun or loop retry.
 NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
                        "published-build")
-NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-owned-build-x64' || 'cmux-linux' }}"
+NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-owned-build-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 
 # A runs-on term that can put a nightly job on our own fleet: the owned nightly slot or side lane, the cmux-linux
 # pool, or a picker's owned output (pick-nightly-build-runner, pick-nightly-sign-runner).
@@ -137,9 +137,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
             # A job holding the CI pool tokens retries on the nightly-only minis, never the shared cmux-linux pool.
             retry_pool = "glaeda-nightly-only-m4pro" if name in NIGHTLY_PINNED_CREDENTIALED_JOBS else "cmux-linux"
             for event, attempt, retry, expected in (
-                ("push", 1, "", "cmux-owned-build-x64"),
-                ("schedule", 1, "", "cmux-owned-build-x64"),
-                ("workflow_dispatch", 1, "", "cmux-owned-build-x64"),
+                ("push", 1, "", "cmux-gcp-nightly-x64"),
+                ("schedule", 1, "", "cmux-gcp-nightly-x64"),
+                ("workflow_dispatch", 1, "", "cmux-gcp-nightly-x64"),
                 ("push", 2, "", retry_pool),
                 ("workflow_dispatch", 1, "1", retry_pool),
                 ("workflow_dispatch", 1, "2", retry_pool),
@@ -315,7 +315,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 for label in labels:
                     self.assertIsInstance(label, str, f"{name} can take an unread label {label!r}")
                     # The nightly's reserved label (RFD 0021) is our own GCP pool, never Blacksmith.
-                    pinned = {"cmux-owned-build-x64"} if name in NIGHTLY_PINNED_JOBS else set()
+                    pinned = {"cmux-gcp-nightly-x64"} if name in NIGHTLY_PINNED_JOBS else set()
                     self.assertTrue(label in {"ubuntu-24.04", "cmux-linux"} | owned | one_mini | pinned,
                                     f"{name} can take {label!r}")
                 held = workflow_jobs.secret_names(jobs[name])

@@ -82,7 +82,7 @@ class DedicatedMini(unittest.TestCase):
                 with self.subTest(job=job, changes=changes):
                     gcp = first and job == "resolve-nightly-cmux-tui-client"
                     self.assertEqual(selected(job, context(**changes)),
-                                     "cmux-owned-build-x64" if gcp else LABEL)
+                                     "cmux-gcp-nightly-x64" if gcp else LABEL)
         for job in RESERVED_CONTROLS + LINUX_CONTROLS:
             with self.subTest(job=job, fork=True):
                 self.assertEqual(selected(job, context(**{"github.repository": "other/cmux",

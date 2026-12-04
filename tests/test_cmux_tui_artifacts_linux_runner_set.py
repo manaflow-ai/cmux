@@ -59,17 +59,17 @@ HOSTED = "ubuntu-24.04"
 DARWIN_CROSS_JOB = "macos-cross-shadow"
 DARWIN_CROSS = "darwin-cross-pool"
 # The darwin cross build lane (cmuxterm-hq build-fleet/swift-linux-builder/lane-build-runners).
-DARWIN_CROSS_HOST = "cmux-owned-build-x64"
+DARWIN_CROSS_HOST = "cmux-gcp-lane-build-x64"
 # The remaining nightly publication jobs take this label on their first attempt.
-NIGHTLY = "cmux-owned-build-x64"
+NIGHTLY = "cmux-gcp-nightly-x64"
 NIGHTLY_COMPILER = "cmux-owned-build-x64-64vcpu"
 # The JIT-only nightly label (#47905): one job per VM, holding the nightly's App keys; it serves nightly runs only,
 # so no job of this workflow takes it (#48109; cmux-next.yml's push control jobs left it too:
 # tests/test_cmux_next_push_roots_on_nightly_jit.py).
-NIGHTLY_JIT = "cmux-owned-build-x64"
+NIGHTLY_JIT = "cmux-gcp-nightly-jit-x64"
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
-LANE_BUILD = "cmux-owned-build-x64"
+LANE_BUILD = "cmux-gcp-lane-build-x64"
 LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests"}
 # The one-label tail scripts/ci/one_linux_label.py writes (Leo, 2026-11-20: "Just send it somewhere"): after its fork
 # branch, every own-branch run takes cmux-linux.
@@ -86,12 +86,12 @@ NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
-NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-build-x64' || "
+NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
 # cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
 # target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
 # #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
 DAEMON_TESTS_ARM = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
-                    "|| github.ref == 'refs/heads/feat-cmux-next') && 'cmux-owned-build-x64' || ")
+                    "|| github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || ")
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 # The short jobs that sat queued on 2026-10-30; each must stay in the set.
 SHORT_JOBS = (
@@ -184,7 +184,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         jobs = yaml.safe_load(package.read_text())["jobs"]
         targets = next(step for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
         # plan-build and package take the nightly's label on attempt 1 when a nightly-path caller says so (RFD 0021).
-        pin = "inputs.nightly_runner && github.run_attempt == 1 && 'cmux-owned-build-x64' || "
+        pin = "inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || "
         for expr, arm in ((jobs["plan-build"]["runs-on"], pin), (jobs["package"]["runs-on"], pin),
                           (targets["env"]["LINUX_RUNNER"], "")):
             with self.subTest(expression=expr):
@@ -297,7 +297,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                         if owned:
                             self.assertEqual(labels, {owned})
                         else:
-                            self.assertFalse(labels & {"cmux-owned-build-x64", NIGHTLY}, labels)
+                            self.assertFalse(labels & {"cmux-gcp-lane-build-x64", NIGHTLY}, labels)
 
     def test_a_fork_keeps_github_hosted_ubuntu(self) -> None:
         for name, runs_on in linux_routes():
@@ -306,7 +306,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
 
 
 # The routes that can name an owned self-hosted Linux label whose runner user has no sudo:
-# cmux-owned-build-x64, the build-lane runners on the GCP agent lanes (cmuxterm-hq
+# cmux-gcp-lane-build-x64, the build-lane runners on the GCP agent lanes (cmuxterm-hq
 # build-fleet/swift-linux-builder/lane-build-runners). LINUX_BUILD_RUNNER and LINUX_RUNNER_DARWIN_CROSS name it,
 # and a matrix runner carries it in the workflows that read those variables.
 OWNED_ROUTE = re.compile(
@@ -337,7 +337,7 @@ def owned_routable_jobs() -> list[tuple[str, str, dict]]:
 class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
     """A job that can land on an owned runner never asks sudo for a password.
 
-    On 2026-11-18 LINUX_BUILD_RUNNER named cmux-owned-build-x64 and every musl leg of run 44363923089
+    On 2026-11-18 LINUX_BUILD_RUNNER named cmux-gcp-lane-build-x64 and every musl leg of run 44363923089
     died in its first step, `sudo apt-get install ... musl-tools`, with "sudo: a password is required": that
     label's runner user has no sudo. Such a job installs packages through scripts/ci/apt-ensure.sh (nothing
     to do when the image has them; `sudo -n` otherwise, failing at once with the packages to provision), and
@@ -369,7 +369,7 @@ class OwnedRunnerNeedsNoPasswordTest(unittest.TestCase):
         self.assertTrue(APT_INSTALL.search("sudo apt-get -o DPkg::Lock::Timeout=300 install -y zsh"))
         self.assertIsNone(APT_INSTALL.search("bash scripts/ci/apt-ensure.sh musl-tools"))
         self.assertTrue(OWNED_ROUTE.search("${{ needs.route.outputs.runner }}"))
-        self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-owned-build-x64' || vars.LINUX_RUNNER"))
+        self.assertTrue(OWNED_ROUTE.search("github.run_attempt == 1 && 'cmux-gcp-lane-build-x64' || vars.LINUX_RUNNER"))
 
 
 if __name__ == "__main__":

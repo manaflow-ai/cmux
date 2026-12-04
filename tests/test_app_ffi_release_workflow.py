@@ -2021,7 +2021,7 @@ class PortableUnitTests(unittest.TestCase):
         for attempt in (1, 3):
             runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
                                                         "run_attempt": attempt}})
-            self.assertIn(runner, ("cmux-linux", "cmux-owned-build-x64"))
+            self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
         self.assertFalse(job.get("continue-on-error", False))
         # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
         suites = {(step.get("working-directory"), line.strip())

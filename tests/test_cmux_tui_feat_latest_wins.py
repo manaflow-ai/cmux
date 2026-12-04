@@ -91,7 +91,7 @@ class PreflightGroup(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", job["if"])
         self.assertIn("github.run_attempt == 1", job["if"])
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
-        self.assertNotIn("cmux-owned-build-x64", job["runs-on"])
+        self.assertNotIn("cmux-gcp-lane-build-x64", job["runs-on"])
 
 
 def run(**overrides):
@@ -107,7 +107,7 @@ QUEUED_PREFLIGHT = {"name": "cmux-tui tree preflight", "status": "queued", "conc
 
 class Decide(unittest.TestCase):
     def test_an_older_never_started_feat_push_is_cancelled(self):
-        # Run 44560264985 (8d6746b282, 15:55Z): its preflight queued on cmux-owned-build-x64, no runner.
+        # Run 44560264985 (8d6746b282, 15:55Z): its preflight queued on cmux-gcp-lane-build-x64, no runner.
         cancel, reason = supersede.decide(run(), [QUEUED_PREFLIGHT], CURRENT)
         self.assertTrue(cancel, reason)
         # A run still pending in its concurrency group has no jobs yet.

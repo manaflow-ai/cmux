@@ -120,7 +120,7 @@ class RunnerSetTests(unittest.TestCase):
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
                         # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-owned-build-x64' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-fleet-linux-x64' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertIn(POOL, runs_on)
@@ -139,9 +139,9 @@ class RunnerSetTests(unittest.TestCase):
         # a fork takes ubuntu-24.04 (#68244), any other run CI_TRUSTED_RUNNER; not the PR control JIT label, which backed up.
         job = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))["jobs"]["advisory"]
         runs_on = runs_on_text(job, "pr-checks.yml#advisory")
-        self.assertNotIn("cmux-owned-ci-x64", runs_on)
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-owned-ci-x64 since #68244).
-        self.assertTrue(runs_on.endswith("'cmux-owned-ci-x64' }}"), runs_on)
+        self.assertNotIn("cmux-gcp-pr-control-jit-x64", runs_on)
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-gcp-secret-jit-x64 since #68244).
+        self.assertTrue(runs_on.endswith("'cmux-gcp-secret-jit-x64' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)
@@ -153,7 +153,7 @@ class RunnerSetTests(unittest.TestCase):
         job = yaml.safe_load((WORKFLOWS / "pr-red-checks-comment.yml").read_text(encoding="utf-8"))["jobs"]["comment"]
         runs_on = runs_on_text(job, "pr-red-checks-comment.yml#comment")
         # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
-        self.assertTrue(runs_on.endswith("'cmux-owned-ci-x64' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("'cmux-gcp-secret-jit-x64' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)

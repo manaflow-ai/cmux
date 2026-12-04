@@ -2,7 +2,7 @@
 """Every runner label a cmux job can be routed to has a declared provider, and no provider we run sits on Blacksmith.
 
 2026-11-19, twice in one day, jobs were routed to a label nobody served. First HQ's RUNNER_POOLS was hand-set to
-cmux-owned-build-x64 while no runner carried it. Then, at feat-cmux-next ae733ab0, 168 jobs waited on
+cmux-gcp-lane-x64 while no runner carried it. Then, at feat-cmux-next ae733ab0, 168 jobs waited on
 cmux-fleet-linux-x64 from 05:27Z with "no runner carries this label". The one thing that boots that label's runners,
 HQ's gha-runners reconciler, ran on the starved blacksmith-2vcpu-ubuntu-2404 pool, so the repair waited on the pool it
 repairs (cmuxterm-hq docs/handbook/repair-path-on-the-pool-it-repairs.md).
@@ -222,7 +222,7 @@ class LabelHasProvider(unittest.TestCase):
 
     def test_the_scan_reads_each_source(self):
         # The labels of 2026-11-19 and one of each source, so a scan that silently reads nothing fails here.
-        for label, source in (("cmux-fleet-linux-x64", "scripts/ci/"), ("cmux-owned-build-x64", "runs-on"),
+        for label, source in (("cmux-fleet-linux-x64", "scripts/ci/"), ("cmux-gcp-lane-build-x64", "runs-on"),
                               ("blacksmith-4vcpu-ubuntu-2404", ".github/runners.json"),
                               ("glaeda-side-std-xcode-26.6", "runs-on")):
             self.assertIn(label, self.labels)
@@ -230,8 +230,8 @@ class LabelHasProvider(unittest.TestCase):
         self.assertEqual(providers_of("cmux-fleet-linux-x64", self.data["providers"]), ["gha-runners"])
 
     def test_an_unserved_label_fails(self):
-        labels = {**self.labels, "cmux-owned-build-x64": {"fixture.yml job runs-on"}}
-        self.assertIn("cmux-owned-build-x64", unprovided(labels, self.data))
+        labels = {**self.labels, "cmux-gcp-lane-x64": {"fixture.yml job runs-on"}}
+        self.assertIn("cmux-gcp-lane-x64", unprovided(labels, self.data))
         both = {"providers": {"a": {"kind": "vendor", "serves": ["x-*"]}, "b": {"kind": "vendor", "serves": ["x-1"]}}}
         self.assertIn("2 providers", unprovided({"x-1": {"f"}}, both)["x-1"])
 

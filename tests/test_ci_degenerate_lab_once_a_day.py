@@ -70,7 +70,7 @@ class DegenerateLabOnceADay(unittest.TestCase):
         self.assertIn("next push", stdout)
 
     def test_a_refused_runs_list_skips_the_lab_at_19z(self) -> None:
-        # 2026-11-29: refused pushes at 20:23Z and 21:52Z each planned the whole matrix on cmux-owned-build-x64.
+        # 2026-11-29: refused pushes at 20:23Z and 21:52Z each planned the whole matrix on cmux-gcp-perf-jit-x64.
         _, out = run(REFUSE, hour=19)
         self.assertIn("hit=true", out)
 

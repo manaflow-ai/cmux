@@ -85,7 +85,7 @@ class Values(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(f"pool `{pool}`", found[0])
         # Blacksmith and owned labels whose names carry an image name are not hosted.
-        for label in ("blacksmith-2vcpu-ubuntu-2404", "cmux-owned-build-x64", "blacksmith-4vcpu-windows-2025"):
+        for label in ("blacksmith-2vcpu-ubuntu-2404", "cmux-gcp-lane-x64", "blacksmith-4vcpu-windows-2025"):
             with self.subTest(label=label):
                 self.assertEqual(check.problems(env(CMUX_CI_RUNNER_VARIABLES=f"LINUX_RUNNER={label}\n")), [])
 

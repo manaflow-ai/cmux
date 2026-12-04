@@ -2506,7 +2506,7 @@ class Workflow(unittest.TestCase):
         # from GitHub-hosted: a GitHub billing block must not stop the rescue.
         self.assertEqual(
             workflow_jobs.runs_on_cells(self.doc["jobs"]["rescue"]),
-            ['${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || \'cmux-owned-ci-x64\' }}'],
+            ['${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || \'cmux-gcp-queue-jit-x64\' }}'],
         )
 
     def test_marker_steps_never_fail_the_changes_job(self):
