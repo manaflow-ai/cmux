@@ -77,10 +77,12 @@ jobs:
           persist-credentials: false
 
       - name: Require an ephemeral runner
-        # Blacksmith and our one-job PR-control JIT VMs report self-hosted; their
+        # Blacksmith, our one-job PR-control JIT VMs and the owned one-job
+        # elastic runners (<box>-el-w<n>: one ephemeral registration per job,
+        # which now serve cmux-gcp-pr-control-jit-x64) report self-hosted; their
         # runner names identify them. A persistent pool runner (cmux-runner-pool-*)
-        # still fails here.
-        if: runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-')
+        # and a persistent owned Mac (glaeda) still fail here.
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-') && !contains(runner.name, '-el-w')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
           echo "::error::Web complexity requires a GitHub-hosted, Blacksmith or one-job PR-control JIT runner"
