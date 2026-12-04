@@ -170,13 +170,25 @@ struct PageHiddenPushesTests {
         let (themes, scales, envelopes) = (document.themeScripts().count, document.scaleScripts().count, document.envelopes().count)
         #expect(themes > 0 && scales == 1)
         let userScripts = page.webView.configuration.userContentController.userScripts.map(\.source)
+        #if DEBUG
+        // One line per theme build through `applyTheme`: who asked, then the calls under it. A step whose count
+        // passes its lines had a build outside `applyTheme` (the document-start theme, a navigation).
+        page.themePlacement.onBuild = { caller in
+            print("THEME-BUILD \(caller) <- " + Thread.callStackSymbols.dropFirst(3).prefix(3).joined(separator: " <- "))
+        }
+        defer { page.themePlacement.onBuild = nil }
+        #endif
 
-        for _ in 0..<2 {
+        for trip in 0..<2 {
             let builds = page.themeScripts.builds
+            print("THEME-BUILD-STEP trip \(trip) leave")
             page.removeFromSuperview()
+            print("THEME-BUILD-STEP trip \(trip) leave built \(page.themeScripts.builds - builds)")
             #expect(page.shownPushes.hidden && page.router.holdsPushes)
             #expect(page.themeScripts.builds == builds, "a page leaving its window built its theme")
+            print("THEME-BUILD-STEP trip \(trip) join")
             content.addSubview(page)
+            print("THEME-BUILD-STEP trip \(trip) join built \(page.themeScripts.builds - builds)")
             #expect(!page.shownPushes.hidden && !page.router.holdsPushes)
             // Once, where the move ran it twice (the window move and the superview move); an appearance change may add one.
             #expect(page.themeScripts.builds - builds <= 1, "one move built the theme \(page.themeScripts.builds - builds) times")

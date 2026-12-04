@@ -132,10 +132,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     let themeScripts = WebThemeScriptMemo()
     /// The theme script installed at document start (``refreshDocumentStartTheme(script:)``).
     var documentStartTheme: String?
-    /// Its superview changes in this move: ``viewDidMoveToSuperview()`` applies the theme, once, after the window move.
-    private var superviewMoves = false
-    /// The appearance the theme was last built in, in a window (``viewDidChangeEffectiveAppearance()``).
-    private var themedAppearance: NSAppearance.Name?
+    /// The window, scope and appearance the theme was last built in (``applyThemeAfterMove()``).
+    let themePlacement = PageThemePlacement()
     /// Runs after each zoom change (the interface scale, the additional zoom): a host that sizes the
     /// page in points from its CSS px reports takes them again.
     public var onZoomChange: (() -> Void)?
@@ -795,7 +793,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
-        if !superviewMoves { applyTheme() } // else viewDidMoveToSuperview applies it: one theme build per move
+        themeFollower.rebind(); applyThemeAfterMove() // one build per move, in whichever move callback AppKit sends first
         windowDidChangeChrome()
         if shouldFocusOnAttach, window != nil {
             shouldFocusOnAttach = false
@@ -830,34 +828,27 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         retryHeldCrashIfShown()
     }
 
-    /// AppKit calls this on each move into or out of a window, also with the same appearance: the move applies the
-    /// theme itself (``viewDidMoveToSuperview()``), before or after this call, and a page in no window takes its theme
-    /// when it joins one. Only an appearance in a window that the theme was not built in builds it here.
+    /// An appearance in a window that the theme was not built in builds it (``applyThemeAfterMove()``); one that a
+    /// move brings builds once with that move.
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        guard window != nil, effectiveAppearance.name != themedAppearance else { return }
-        applyTheme()
-    }
-
-    public override func viewWillMove(toSuperview newSuperview: NSView?) {
-        super.viewWillMove(toSuperview: newSuperview)
-        superviewMoves = true
+        applyThemeAfterMove()
     }
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        superviewMoves = false
         shownPushes.noteVisibility()
-        themeFollower.rebind(); if superview != nil { applyTheme() }
+        themeFollower.rebind(); applyThemeAfterMove() // a move inside its window can change its scope
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
     }
 
-    func applyTheme(force: Bool = false) {
+    /// `caller`: who asked for the build (``PageThemePlacement/built(by:page:)``, which tests read).
+    func applyTheme(force: Bool = false, caller: StaticString = #function) {
         themeFollower.rebind(); let script = themeScripts.applyScript(currentTheme()) // encoded only when the theme changed
-        if window != nil { themedAppearance = effectiveAppearance.name }
+        themePlacement.built(by: caller, page: self)
         refreshDocumentStartTheme(script: script)
         guard loaded else { return }
         if force || script != appliedTheme {
