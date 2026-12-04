@@ -1126,7 +1126,8 @@ def connect_timeline_leg(simctl, udid, bundle_id, phone_env, phone_log, runs, ou
 # pairs keys with echoes. A measurement run asks for it with trailers on the commit under test:
 #   Pair-E2E-Terminal-Bench: direct,turn,https      (profiles below; the other legs are skipped)
 #   Pair-E2E-Terminal-Bench-Runs: 3                 (runs per profile, 1-10; default 1)
-#   Pair-E2E-Terminal-Bench-Video: 1                (record the phone during each run; off: no encoder load)
+#   Pair-E2E-Terminal-Bench-Video: 1                (record the phone during each profile's first run only, so
+#                                                    the later runs' numbers carry no encoder load)
 TERMBENCH_PROFILES = {
     "direct": [],
     "turn": ["-" + "cmuxMobile.dev.relayOnly", "YES"],
@@ -1386,7 +1387,7 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
             if result_path and os.path.exists(result_path):
                 os.remove(result_path)
             rec, clip = None, None
-            if video:
+            if video and run == 1:
                 clip = os.path.join(out, f"termbench-{profile}-{run}.mp4")
                 rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", clip],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
