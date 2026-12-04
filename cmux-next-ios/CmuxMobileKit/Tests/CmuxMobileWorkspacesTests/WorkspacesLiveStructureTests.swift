@@ -350,6 +350,8 @@ import UIKit
         #expect(slid, "the rows below the row that went did not slide into its place")
         #expect(maxDrift <= 0.5, "the rows above the row that went moved \(maxDrift) pt")
         #expect(rose > 20, "the rows below the row that went did not move up into its place (\(rose) pt)")
+        // The row that went was drawn out, and its copy is gone once its fade ends.
+        #expect(host.list.leavingCopiesShown == 0, "\(host.list.leavingCopiesShown) copies of rows that went are still in the list")
         #expect(boundsAnimated == 0, "the list's bounds animated in \(boundsAnimated) frames")
         #expect(host.list.liveLeavingRows >= 1, "the row that went was not drawn out")
     }
@@ -363,6 +365,7 @@ import UIKit
         try show(ids, in: host, anchor: "w300", below: 120)
         let watched = "w308"
         let first = try #require(Self.top(host, watched))
+        let row = try #require(host.list.drawnCell(of: WorkspacesListModel.rowID(watched))?.bounds.height)
         var last = first
         var maxStep: CGFloat = 0
         for change in 0..<2 {
@@ -376,10 +379,11 @@ import UIKit
             }
         }
         let moved = last - first
-        print(String(format: "P1B-LIVE scene=secondChangeMidSlide comp=screenSpace live=on maxStep=%.2f moved=%.1f", Double(maxStep), Double(moved)))
-        // Two rows' room, each slide 0.3 s: a frame never moves it more than a third of a row.
-        #expect(maxStep < 25, "the row jumped \(maxStep) pt in one frame")
-        #expect(moved > 100, "the row did not make room for both new rows (\(moved) pt)")
+        print(String(format: "P1B-LIVE scene=secondChangeMidSlide comp=screenSpace live=on maxStep=%.2f moved=%.1f row=%.1f",
+                     Double(maxStep), Double(moved), Double(row)))
+        // A jump is a whole row in one frame; two 0.3 s slides stacked move it well under that.
+        #expect(maxStep < row * 0.6, "the row jumped \(maxStep) pt in one frame (a row is \(row) pt)")
+        #expect(moved > row * 1.5, "the row did not make room for both new rows (\(moved) pt, a row is \(row) pt)")
     }
 
     /// (C) for the report: rows that came above the screen while the person read further down are

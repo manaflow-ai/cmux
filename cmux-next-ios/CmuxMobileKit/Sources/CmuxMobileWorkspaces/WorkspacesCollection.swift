@@ -396,6 +396,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private(set) var liveSlidRows = 0
     private(set) var liveFadedInRows = 0
     private(set) var liveLeavingRows = 0
+    /// Copies of leaving rows still in the list (each goes when its animation ends; tests).
+    private(set) var leavingCopiesShown = 0
     /// Keys of the `screenSpace` animations: each one its own key, so one that starts while another
     /// runs adds to it (it retargets from where the row is drawn) instead of replacing it.
     private var liveAnimationSerial = 0
@@ -852,11 +854,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 target.origin.y += min(max(frame.minY - copy.frame.minY, -limit), limit)
             }
             liveLeavingRows += 1
+            leavingCopiesShown += 1
             UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
                 copy.frame = target
                 if gone { copy.alpha = 0 }
-            } completion: { _ in
+            } completion: { [weak self] _ in
                 copy.removeFromSuperview()
+                self?.leavingCopiesShown -= 1
             }
         }
     }
