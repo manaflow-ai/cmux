@@ -3278,6 +3278,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     let sidebarMetadata = WorkspaceSidebarMetadataModel(
         limitProvider: WorkspaceSidebarLogEntryLimitProvider()
     )
+    /// Derived by the tmux mirror, separately from reported and persisted status metadata.
+    @Published var remoteTmuxReconnectingStatus: SidebarStatusEntry?
     var statusEntries: [String: SidebarStatusEntry] {
         get { sidebarMetadata.statusEntries }
         set { sidebarMetadata.statusEntries = newValue }
@@ -6894,8 +6896,8 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         statusEntries.removeAll()
         agentStatusEntriesByPanelId.removeAll()
         resetProgramStatus()
-        // Rows that mirror state owned elsewhere come back while that state holds.
-        refreshDerivedStatusEntries()
+        // The failed-wake row mirrors banners that are still up.
+        refreshAgentWakeFailureStatusEntry()
         clearAllAgentPIDs(refreshPorts: false)
         clearAllAgentLifecycleStates()
         agentListeningPorts.removeAll()

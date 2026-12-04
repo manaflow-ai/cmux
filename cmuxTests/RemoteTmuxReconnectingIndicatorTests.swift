@@ -14,6 +14,10 @@ import Testing
 @Suite struct RemoteTmuxReconnectingIndicatorTests {
     private let key = Workspace.remoteTmuxReconnectingStatusKey
 
+    private func visibleEntry(in workspace: Workspace) -> SidebarStatusEntry? {
+        workspace.sidebarStatusEntriesInDisplayOrder().first { $0.key == key }
+    }
+
     /// The delay counts from when the reconnect began, not from when the presentation task first
     /// runs: a main actor busy when the row was scheduled must not push it later by that long.
     @Test(.timeLimit(.minutes(1))) func aPresentationThatStartsLateStillShowsAtTheDelay() async throws {
@@ -34,7 +38,7 @@ import Testing
             presentation.cancel()
         }
 
-        #expect(workspace.statusEntries[key] != nil, "the row waited out the delay again after the task started")
+        #expect(visibleEntry(in: workspace) != nil, "the row waited out the delay again after the task started")
         indicator.clear(workspace: workspace)
     }
 
@@ -44,13 +48,13 @@ import Testing
 
         indicator.connectionStateChanged(.reconnecting, reconnectingSince: nil, workspace: workspace)
         let presentation = try #require(indicator.pendingPresentation)
-        #expect(workspace.statusEntries[key] == nil)
+        #expect(visibleEntry(in: workspace) == nil)
 
         indicator.connectionStateChanged(.connected, reconnectingSince: nil, workspace: workspace)
         await presentation.value
 
         #expect(indicator.pendingPresentation == nil)
-        #expect(workspace.statusEntries[key] == nil)
+        #expect(visibleEntry(in: workspace) == nil)
     }
 
     @Test func aLongReconnectShowsReconnectingUntilTheConnectionIsBack() async throws {
@@ -60,7 +64,7 @@ import Testing
         indicator.connectionStateChanged(.reconnecting, reconnectingSince: nil, workspace: workspace)
         await indicator.pendingPresentation?.value
 
-        let entry = try #require(workspace.statusEntries[key])
+        let entry = try #require(visibleEntry(in: workspace))
         #expect(!entry.value.isEmpty)
         #expect(entry.icon == "arrow.triangle.2.circlepath")
         #expect(!workspace.sessionSnapshot(includeScrollback: false).statusEntries.contains { $0.key == key })
@@ -68,10 +72,10 @@ import Testing
         // Each failed attempt reports reconnecting again; the row keeps its one entry.
         indicator.connectionStateChanged(.reconnecting, reconnectingSince: nil, workspace: workspace)
         #expect(indicator.pendingPresentation == nil)
-        #expect(workspace.statusEntries[key] == entry)
+        #expect(visibleEntry(in: workspace) == entry)
 
         indicator.connectionStateChanged(.connected, reconnectingSince: nil, workspace: workspace)
-        #expect(workspace.statusEntries[key] == nil)
+        #expect(visibleEntry(in: workspace) == nil)
     }
 
     @Test func aSessionThatEndsWhileReconnectingDropsTheEntry() async throws {
@@ -80,10 +84,10 @@ import Testing
 
         indicator.connectionStateChanged(.reconnecting, reconnectingSince: nil, workspace: workspace)
         await indicator.pendingPresentation?.value
-        #expect(workspace.statusEntries[key] != nil)
+        #expect(visibleEntry(in: workspace) != nil)
 
         indicator.connectionStateChanged(.ended, reconnectingSince: nil, workspace: workspace)
-        #expect(workspace.statusEntries[key] == nil)
+        #expect(visibleEntry(in: workspace) == nil)
     }
 
     /// The delay counts from when the connection began reconnecting, not from when the indicator
@@ -97,7 +101,7 @@ import Testing
         )
         await indicator.pendingPresentation?.value
 
-        #expect(workspace.statusEntries[key] != nil)
+        #expect(visibleEntry(in: workspace) != nil)
     }
 
     /// A mirror can attach to a source that is already reconnecting, such as a session opened
@@ -128,9 +132,8 @@ import Testing
     }
 
     /// While the connection reconnects, it alone decides the row. A report through the status API
-    /// can neither replace nor clear it. A sidebar reset removes every row, and this one comes back
-    /// with the delay still counted from when the reconnect began, so a drop already past the delay
-    /// shows it again at once instead of waiting the delay out a second time. Detaching removes it.
+    /// can neither replace nor clear it. PID cleanup and sidebar reset remove reported metadata
+    /// while leaving the already-visible reconnect row in place. Detaching removes it.
     @Test func theRowFollowsTheConnectionThroughStatusWritesResetsAndDetach() async throws {
         let manager = TabManager(autoWelcomeIfNeeded: false)
         let workspace = try #require(manager.selectedWorkspace)
@@ -150,19 +153,25 @@ import Testing
             workspace.teardownAllPanels()
         }
         await mirror.reconnectingIndicator.pendingPresentation?.value
-        let entry = try #require(workspace.statusEntries[key])
+        let entry = try #require(visibleEntry(in: workspace))
 
         workspace.setStatusEntry(SidebarStatusEntry(key: key, value: "Connected"), key: key, panelId: nil)
-        #expect(workspace.statusEntries[key] == entry, "a report replaced the Reconnecting row")
+        #expect(visibleEntry(in: workspace) == entry, "a report replaced the Reconnecting row")
         workspace.clearStatusEntry(key: key, panelId: nil)
-        #expect(workspace.statusEntries[key] == entry, "a report cleared the Reconnecting row")
+        #expect(visibleEntry(in: workspace) == entry, "a report cleared the Reconnecting row")
 
+        _ = workspace.clearAgentPID(key: key, clearStatus: true, refreshPorts: false)
+        #expect(visibleEntry(in: workspace) == entry, "PID cleanup cleared the Reconnecting row")
+
+        let reportKey = "reconnect-test-report"
+        workspace.setStatusEntry(SidebarStatusEntry(key: reportKey, value: "Report"), key: reportKey, panelId: nil)
+        #expect(workspace.statusEntries[reportKey] != nil)
         workspace.resetSidebarContext(reason: "test")
-        #expect(workspace.statusEntries[key] == nil)
-        await mirror.reconnectingIndicator.pendingPresentation?.value
-        #expect(workspace.statusEntries[key] != nil, "the row did not come back after a reset")
+        #expect(workspace.statusEntries[reportKey] == nil)
+        #expect(visibleEntry(in: workspace) == entry, "a reset cleared the Reconnecting row")
+        #expect(mirror.reconnectingIndicator.pendingPresentation == nil)
 
         mirror.detachObserver()
-        #expect(workspace.statusEntries[key] == nil)
+        #expect(visibleEntry(in: workspace) == nil)
     }
 }

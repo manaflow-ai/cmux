@@ -7,12 +7,17 @@ extension Workspace {
     /// whichever pane wrote last or the focused one.
     func sidebarStatusEntriesVisibleForDisplay() -> [SidebarStatusEntry] {
         let visibleStructuredStatusKeys = visibleStructuredAgentStatusKeysByPanel()
-        return statusEntries.values.compactMap { entry in
-            guard shouldDisplaySidebarStatusEntry(entry, visibleStructuredStatusKeys: visibleStructuredStatusKeys) else {
+        var entries = statusEntries.values.compactMap { entry -> SidebarStatusEntry? in
+            guard entry.key != Self.remoteTmuxReconnectingStatusKey,
+                  shouldDisplaySidebarStatusEntry(entry, visibleStructuredStatusKeys: visibleStructuredStatusKeys) else {
                 return nil
             }
             return mostUrgentPanelStatusEntry(forKey: entry.key) ?? entry
         }
+        if let remoteTmuxReconnectingStatus {
+            entries.append(remoteTmuxReconnectingStatus)
+        }
+        return entries
     }
 
     /// Keys with at least one live pane waiting on the person; the row sorts
