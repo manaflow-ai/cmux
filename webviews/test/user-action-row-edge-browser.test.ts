@@ -4,7 +4,8 @@
 // prompt whose turn still ran, Edit's and Fork's places were invisible boxes at the row's end, so the
 // age and Copy the person saw stopped two buttons short of the bubble's edge. Now no control of the
 // row is invisible, and the last one's glyph ends on the bubble's edge, short and wrapping, at every
-// pane width, with an attachment, and before and after the turn ends, without the row changing width.
+// pane width, with an attachment, and before and after the turn ends, without the row changing width; a
+// waiting steer's Send now ends there too.
 // Real Chromium on the harness (test/browser/user-action-row-edge.harness.tsx).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -46,15 +47,22 @@ await requireBrowserLane("user-action-row-edge-browser.test.ts", async () => {
         const rows = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLElement>(".cv-user[data-case]")].map((row) => {
             const bubble = row.querySelector(".cv-user__bubble")!.getBoundingClientRect();
-            const controls = [...row.querySelectorAll(".cv-user__actions .cv-row-slots__actions > *")];
-            const last = controls.at(-1)!;
-            const glyph = last.querySelector("svg")?.getBoundingClientRect();
+            // The end slot's controls; a hidden item is a control's description (aria-describedby), not drawn.
+            const controls = [...row.querySelectorAll(".cv-user__actions .cv-row-slots__actions > :not([hidden])")];
+            // The last control's ink: Send now's words on a waiting steer, else the last glyph.
+            const sendNow = row.querySelector(".cv-user__send-now");
+            const words = sendNow && document.createRange();
+            words?.selectNodeContents(sendNow!);
+            const glyph = words
+              ? words.getBoundingClientRect()
+              : [...row.querySelectorAll(".cv-user__actions .cv-iconbtn > svg")].at(-1)?.getBoundingClientRect();
             return {
               name: row.dataset.case!,
               bubbleRight: bubble.right,
               lastGlyphRight: glyph?.right ?? null,
               labels: controls.map((control) => control.getAttribute("aria-label")),
-              hidden: controls
+              // A waiting steer keeps its hover group's room while it fades (opacity), never an invisible box.
+              hidden: [...row.querySelectorAll(".cv-user__actions .cv-iconbtn")]
                 .filter((control) => getComputedStyle(control).visibility !== "visible")
                 .map((control) => control.className),
               rowRight: row.querySelector(".cv-user__actions")!.getBoundingClientRect().right,
@@ -71,6 +79,7 @@ await requireBrowserLane("user-action-row-edge-browser.test.ts", async () => {
           "running-attachment",
           "latest-only-fork",
           "no-actions",
+          "queued",
         ]);
         for (const row of rows) {
           // No invisible placeholder anywhere in the row: what holds a place is drawn.
