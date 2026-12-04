@@ -105,9 +105,13 @@ struct KeyBarScrollerKey: View {
         Group {
             if key == .paste {
                 // The system paste control: no "Allow Paste" prompt (Codex QA F14).
+                // Its glass is a key-shaped sibling behind it, not a glass
+                // effect around it: wrapped in the glass's own layers, the
+                // control (drawn by iOS itself) came out as a black slab on a
+                // phone. Its size is the key's, never its own larger one.
                 PasteKeyCap(model: model)
                     .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
-                    .keyGlass(armed: false)
+                    .background { KeyGlassCap() }
             } else {
                 KeyCap(key: key, model: model)
             }
@@ -248,6 +252,16 @@ extension View {
     }
 }
 
+/// A key's glass with nothing in it: the cap behind Paste's system control.
+struct KeyGlassCap: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
+            .fill(.clear)
+            .keyGlass(armed: false)
+            .allowsHitTesting(false)
+    }
+}
+
 /// The key row's Paste: a `UIPasteControl` that pastes into the terminal
 /// surface. A tap on it is the explicit paste gesture iOS trusts, so it never
 /// raises the "Allow Paste" prompt (Codex QA F14).
@@ -258,13 +272,26 @@ struct PasteKeyCap: UIViewRepresentable {
         let configuration = UIPasteControl.Configuration()
         configuration.displayMode = .iconOnly
         configuration.cornerStyle = .medium
-        // The glass behind it is drawn by SwiftUI (`keyGlass`), like every other key.
+        // The glass behind it is the key's (`KeyGlassCap`), like every other key's.
         configuration.baseBackgroundColor = .clear
+        // The glyph keys' tint (`KeyCap`: `.primary`).
         configuration.baseForegroundColor = .label
         let control = UIPasteControl(configuration: configuration)
         control.target = model.controller?.surface
         control.accessibilityIdentifier = "terminal.key.paste"
+        // The key's frame wins over the control's own size.
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            control.setContentCompressionResistancePriority(.defaultLow, for: axis)
+            control.setContentHuggingPriority(.defaultLow, for: axis)
+        }
         return control
+    }
+
+    /// A key's size, whatever the control asks for: on a phone its own size
+    /// was taller than the row (the slab over the row's glass).
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPasteControl, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? TerminalDockMetrics.minKeyWidth,
+               height: proposal.height ?? TerminalDockMetrics.keyRowHeight)
     }
 
     func updateUIView(_ control: UIPasteControl, context: Context) {
