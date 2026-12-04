@@ -75,6 +75,28 @@ describe("windowFor", () => {
     expect(windowFor(shorter, 4550, 400, { first: 64, last: 100 }, 0, 0)).toEqual({ first: 64, last: 99 });
   });
 
+  test("rows mounted before a let-go are grown back to a step at a time, and kept though they lie far out", () => {
+    // View [2000, 2400): the rows it needs at once are 36 to 52, its margin is rows 28 to 60, and rows
+    // 20 to 68 are kept. Rows 2 to 69 were mounted before.
+    const back = { first: 2, last: 70 };
+    let mounted = windowFor(flat, 2000, 400, undefined, 0, 0, back);
+    expect(mounted).toEqual({ first: 36, last: 53 });
+    mounted = windowFor(flat, 2000, 400, mounted, 0, 3, back);
+    expect(mounted).toEqual({ first: 33, last: 56 });
+    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3, back);
+    expect(mounted).toEqual(back);
+    expect(windowFor(flat, 2000, 400, mounted, 0, 3, back)).toBe(mounted);
+    // With no rows to grow back to, the ones far out are let go again.
+    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
+    expect(mounted).toEqual({ first: 20, last: 69 });
+  });
+
+  test("rows mounted before a let-go that lie inside the margin change nothing", () => {
+    expect(windowFor(flat, 2000, 400, undefined, 0, Infinity, { first: 40, last: 50 })).toEqual(
+      windowFor(flat, 2000, 400),
+    );
+  });
+
   test("a mounted window past the rows' end is drawn again", () => {
     expect(windowFor(geometryFromHeights(new Float64Array(10).fill(50)), 0, 400, { first: 0, last: 30 })).toEqual({
       first: 0,

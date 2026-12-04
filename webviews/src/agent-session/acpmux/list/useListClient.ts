@@ -92,6 +92,9 @@ export type ListClientProps = {
   focusComposer: (() => void) | undefined;
   /// The list's scroller, for the send's word to the composer's prompt (conversation/sendMorph.ts).
   scroller?: React.RefObject<HTMLElement | null>;
+  /// The page is hidden and the list let its rows go (transcript/useHiddenRelease.ts): no row is on
+  /// screen, so none is told as seen.
+  released?: boolean;
 };
 
 /**
@@ -101,7 +104,8 @@ export type ListClientProps = {
  *
  * `viewed` is for the engine's `placed` event, `nearEnd` for its `nearEnd`, and `toLatest` is Jump to
  * latest: to the end of the chat, read first when the rows end before it. Its `glide` is the ride
- * there over rows the list holds; rows read first are cut to.
+ * there over rows the list holds; rows read first are cut to. `keepFrom` tells the row to keep from
+ * now, for a list that let its rows go: no frame comes to tell it in.
  */
 export function useListClient(engine: ListView, props: ListClientProps) {
   const { sessionId, following, canLoadNewer, onSeenRows, onKeepFrom, onReturnToLatest, sends } = props;
@@ -117,9 +121,10 @@ export function useListClient(engine: ListView, props: ListClientProps) {
   const frame = useRef(0);
   const report = useCallback(() => {
     frame.current = 0;
-    const { onSeenRows: tellSeen, onKeepFrom: tellKept } = now.current;
+    const { onSeenRows: tellSeen, onKeepFrom: tellKept, released } = now.current;
     const shown = tellSeen || tellKept ? engine.onScreen() : undefined;
-    if (tellSeen) {
+    // A list that let its rows go shows none: the rows its view holds then are not seen.
+    if (tellSeen && !released) {
       const rows = seen.next(shown);
       if (rows) tellSeen(rows);
     }
@@ -128,6 +133,15 @@ export function useListClient(engine: ListView, props: ListClientProps) {
       if (from) tellKept(from.row?.id ?? null, from.row?.at);
     }
   }, [engine, seen, kept]);
+  /// The row to keep from, told now: the oldest row of the view as the engine keeps it. A hidden page
+  /// runs no frame, and a reply that streams into it moves the view all the same: told a frame late
+  /// (on return), the client would hold every record down from the row the view had as it hid.
+  const keepFrom = useCallback(() => {
+    const tellKept = now.current.onKeepFrom;
+    if (!tellKept) return;
+    const from = kept.next(engine.onScreen(), engine.following);
+    if (from) tellKept(from.row?.id ?? null, from.row?.at);
+  }, [engine, kept]);
   const viewed = useCallback(() => {
     const { onSeenRows: tellSeen, onKeepFrom: tellKept } = now.current;
     if ((!tellSeen && !tellKept) || frame.current !== 0) return;
@@ -204,5 +218,5 @@ export function useListClient(engine: ListView, props: ListClientProps) {
     toLatest(false);
   }, [engine, sessionId, sends, toLatest]);
 
-  return { viewed, nearEnd, toLatest };
+  return { viewed, nearEnd, toLatest, keepFrom };
 }

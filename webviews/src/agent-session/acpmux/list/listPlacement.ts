@@ -149,6 +149,8 @@ export const rowsAcross = (geometry: LayoutGeometry, from: number, to: number): 
  * `delta` px per scroll event) by at most `step` rows a side per call, so one frame never draws a
  * whole viewport of text. Rows within half a viewport of the view mount at once. Rows far outside
  * are let go as slowly. The default step is no limit: the whole wanted window.
+ * `back`: the rows a list that let its rows go had mounted (`ListInput.released`). The window grows
+ * back to them and keeps them, so the list shown again mounts what it did before.
  */
 export function windowFor(
   geometry: LayoutGeometry,
@@ -157,6 +159,7 @@ export function windowFor(
   mounted?: RowWindow,
   delta = 0,
   step = Infinity,
+  back?: RowWindow,
 ): RowWindow {
   // No rows or no view: the same window object while nothing is mounted, so a caller sees no change.
   if (geometry.count === 0 || height <= 0)
@@ -175,12 +178,16 @@ export function windowFor(
   const apart = !had || had.last <= must.first || had.first >= must.last;
   let first = apart ? must.first : Math.min(had.first, must.first);
   let last = apart ? must.last : Math.max(had.last, must.last);
-  if (first > want.first) first = Math.max(want.first, first - step);
-  if (last < want.last) last = Math.min(want.last, last + step);
+  const low = Math.min(want.first, back?.first ?? want.first);
+  const high = Math.max(want.last, Math.min(geometry.count, back?.last ?? want.last));
+  if (first > low) first = Math.max(low, first - step);
+  if (last < high) last = Math.min(high, last + step);
   const far = WINDOW_MARGIN + WINDOW_KEEP;
   const keep = rowsAcross(geometry, top - far * height - up, top + (1 + far) * height + down);
-  if (first < keep.first) first = Math.min(keep.first, first + step);
-  if (last > keep.last) last = Math.max(keep.last, last - step);
+  const from = Math.min(keep.first, low);
+  const to = Math.max(keep.last, high);
+  if (first < from) first = Math.min(from, first + step);
+  if (last > to) last = Math.max(to, last - step);
   return mounted && mounted.first === first && mounted.last === last ? mounted : { first, last };
 }
 

@@ -204,6 +204,33 @@ test("the client hears the rows on screen and the row to keep from once a frame,
   expect(page.calls.kept).toEqual(["a", null]);
 });
 
+test("a list that let its rows go tells no row as seen, and tells the row to keep from at once, with no frame", async () => {
+  const page = mount();
+  await page.draw();
+  page.frame();
+  expect(page.calls.seen).toEqual([["a", "b"]]);
+  expect(page.calls.kept).toEqual(["a"]);
+  await page.update({ released: true });
+  // A reply streams into the hidden page: the view the engine keeps follows it.
+  page.engine.shown = { first: 1, last: 3, rows, sessionId: "chat" };
+  page.hook.keepFrom();
+  expect(page.calls.kept).toEqual(["a", "b"]);
+  // The same row again tells nothing, and a frame that runs all the same (a listener changed) tells no seen row.
+  page.hook.keepFrom();
+  page.hook.viewed();
+  page.frame();
+  expect(page.calls.kept).toEqual(["a", "b"]);
+  expect(page.calls.seen).toEqual([["a", "b"]]);
+  // The rows are back: the rows on screen are told in the next frame.
+  await page.update({ released: false });
+  page.hook.viewed();
+  page.frame();
+  expect(page.calls.seen).toEqual([
+    ["a", "b"],
+    ["b", "c"],
+  ]);
+});
+
 test("newer history is asked for only while the rows end before the latest message", async () => {
   const page = mount();
   await page.draw();

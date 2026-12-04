@@ -37,6 +37,7 @@ import { drawRowFrames } from "../transcript/rowFrames";
 import { mountedIndexOf } from "../transcript/rowIndex";
 import { type TranscriptReferences } from "../transcript/references";
 import { type TranscriptShellDeps, drawTranscriptShell } from "../transcript/transcriptShell";
+import { useHiddenRelease } from "../transcript/useHiddenRelease";
 import { useLiveRows } from "../transcript/useLiveRows";
 import type { VirtualTranscriptProps } from "../VirtualTranscript";
 import { ListEngine } from "./listEngine";
@@ -136,6 +137,9 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   const scroller = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   const [engine] = useState(() => new ListEngine());
+  // A hidden page's chat lets its rows go, and takes them back in the `visibilitychange` that shows it
+  // (transcript/useHiddenRelease.ts): the engine keeps the layout and the reader's place meanwhile.
+  const released = useHiddenRelease(scroller);
 
   // The view: the scroller's box, the bottom stack's reach, the column the look gives the rows.
   const box = useListBox(scroller);
@@ -186,6 +190,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         revision,
         openAt,
         look,
+        released,
       }),
     [
       engine,
@@ -205,6 +210,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       revision,
       openAt,
       look,
+      released,
     ],
   );
 
@@ -217,7 +223,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   useEffect(() => () => engine.destroy(), [engine]);
   const minimapPlaced = useRef<((top?: number) => void) | undefined>(undefined);
   // The client's side of the view (useListClient.ts): what it hears of the view, and the way to the latest message.
-  const { viewed, nearEnd, toLatest } = useListClient(engine, {
+  const { viewed, nearEnd, toLatest, keepFrom } = useListClient(engine, {
     sessionId,
     following: frame.pinned,
     canLoadNewer,
@@ -228,6 +234,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     sends,
     focusComposer,
     scroller,
+    released,
   });
   /// The folds' hook for a pass's placement (useListFolds.tsx), as the minimap's above.
   const foldsPlaced = useRef<(() => void) | undefined>(undefined);
@@ -247,7 +254,9 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   }, [engine, onLoadOlder, onAnchor, viewed, nearEnd]);
   useLayoutEffect(() => {
     engine.adopt(frame);
-  }, [engine, frame]);
+    // Rows let go paint no frame: the client hears the row to keep from in the commit.
+    if (frame.input.released) keepFrom();
+  }, [engine, frame, keepFrom]);
   // WEB-SWAP: the chat reopens at the place it told (`onAnchor`), so a web update's reload waits
   // only for a place still to be told (pages/shared/webSwap.ts).
   useEffect(

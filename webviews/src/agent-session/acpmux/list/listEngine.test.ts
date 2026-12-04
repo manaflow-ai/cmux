@@ -1666,3 +1666,368 @@ describe("the reader starts up from the end slowly", () => {
     expect(rig.scroller.scrollTop).toBe(END - 3);
   });
 });
+
+// A hidden page's chat lets its rows go (transcript/useHiddenRelease.ts): a frame planned with
+// `released` mounts none, and the first frame without it brings back the rows its view needs.
+describe("a hidden page's rows are let go (released)", () => {
+  const settle = (rig: ReturnType<typeof makeRig>, frames = 60) => {
+    for (let frame = 0; frame < frames; frame += 1) rig.advance(16);
+  };
+  /// A chat at its end, following, with rows 97 to 99 drawn taller than estimated.
+  const following = () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows });
+    for (const id of ["row-97", "row-98", "row-99"]) rig.setHeight(id, 120);
+    rig.render();
+    settle(rig);
+    return { rig, rows };
+  };
+  /// A reader 1000 px up from the end, with row 80 (over the view) and row 82 (in it) drawn taller.
+  const scrolledUp = () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows });
+    rig.setHeight("row-80", 90);
+    rig.setHeight("row-82", 130);
+    rig.render();
+    rig.scroll(-1000);
+    settle(rig);
+    return { rig, rows };
+  };
+  /// The row at the view's top and where it is drawn.
+  const topRow = (rig: ReturnType<typeof makeRig>) => {
+    const shown = rig.engine.onScreen()!;
+    const id = shown.rows[shown.first]!.id;
+    return { id, y: rig.screenY(id) };
+  };
+  const spacer = (rig: ReturnType<typeof makeRig>) => rig.scroller.spacer.style.height;
+
+  test("no row is mounted, the content keeps its height and the scroller its offset, and nothing is written", () => {
+    const { rig } = following();
+    const before = { top: rig.scroller.scrollTop, height: spacer(rig), total: rig.frame.layout.totalHeight };
+    const writes = rig.scroller.writes;
+    rig.update({ released: true });
+    expect(rig.mountedIds()).toEqual([]);
+    expect(rig.frame.window).toEqual({ first: 0, last: 0 });
+    expect(rig.frame.ranges.every((range) => range.last === range.first)).toBe(true);
+    // The drawn heights outlive the rows: the layout is the one the rows were drawn in.
+    expect(rig.frame.layout.totalHeight).toBe(before.total);
+    expect(spacer(rig)).toBe(before.height);
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(rig.scroller.writes).toBe(writes);
+    expect(rig.engine.following).toBe(true);
+    settle(rig, 5);
+    expect(rig.mountedIds()).toEqual([]);
+    expect(rig.pendingFrames).toBe(0);
+  });
+
+  test("following: the first frame back draws only the rows near the view, at the same place", () => {
+    const { rig } = following();
+    const before = { ids: rig.mountedIds(), top: rig.scroller.scrollTop, y: rig.screenY("row-99") };
+    rig.update({ released: true });
+    rig.update({ released: false });
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(rig.screenY("row-99")).toBe(before.y);
+    expect(rig.engine.following).toBe(true);
+    // The view [5625, 6025) and half a viewport over it: rows from 93 on, of the rows mounted before.
+    const first = rig.mountedIds();
+    expect(first.length).toBeLessThan(before.ids.length);
+    expect(first).toEqual(["row-93", "row-94", "row-95", "row-96", "row-97", "row-98", "row-99"]);
+    // That frame paints as it is, with no pass of its own: the window grows from the frame after it.
+    const placed = rig.events.placed.length;
+    rig.advance(16);
+    expect(rig.mountedIds()).toEqual(first);
+    expect(rig.events.placed.length).toBe(placed);
+    let most = 0;
+    for (let frame = 0; frame < 30; frame += 1) {
+      const had = rig.mountedIds().length;
+      rig.advance(16);
+      most = Math.max(most, rig.mountedIds().length - had);
+    }
+    expect(most).toBeLessThanOrEqual(2);
+    // The rows mounted before the page hid are mounted again, and the view did not move.
+    expect(rig.mountedIds().sort()).toEqual([...before.ids].sort());
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(rig.screenY("row-99")).toBe(before.y);
+  });
+
+  test("scrolled up: the first frame back has the same top row at the same offset, and the same scroll offset", () => {
+    const { rig } = scrolledUp();
+    const before = {
+      ids: rig.mountedIds(),
+      window: rig.frame.window,
+      top: rig.scroller.scrollTop,
+      row: topRow(rig),
+      place: rig.engine.place(),
+    };
+    expect(before.place).not.toBeNull();
+    const writes = rig.scroller.writes;
+    rig.update({ released: true });
+    expect(rig.mountedIds()).toEqual([]);
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(rig.scroller.writes).toBe(writes);
+    expect(rig.engine.place()).toEqual(before.place);
+    rig.update({ released: false });
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(topRow(rig)).toEqual(before.row);
+    expect(rig.engine.place()).toEqual(before.place);
+    expect(rig.engine.following).toBe(false);
+    expect(rig.frame.behind).toBe(true);
+    expect(rig.mountedIds().length).toBeLessThan(before.ids.length);
+    const shown = rig.engine.onScreen()!;
+    for (let index = shown.first; index < shown.last; index += 1)
+      expect(rig.screenY(shown.rows[index]!.id)).toBeDefined();
+    settle(rig);
+    // Also the rows the scroll here had left mounted past the margin: the window is the one from before.
+    expect(rig.frame.window).toEqual(before.window);
+    expect(rig.mountedIds().sort()).toEqual([...before.ids].sort());
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(topRow(rig)).toEqual(before.row);
+    const renders = rig.renders;
+    settle(rig, 10);
+    expect(rig.renders).toBe(renders);
+  });
+
+  test("rows that arrive while they are let go: a view that follows shows the end in its first frame back", () => {
+    const { rig, rows } = following();
+    const writes = rig.scroller.writes;
+    rig.update({ released: true });
+    const longer = [...rows, ...makeRows(5, 100)];
+    rig.update({ rows: longer, released: true });
+    expect(rig.mountedIds()).toEqual([]);
+    expect(rig.scroller.writes).toBe(writes);
+    // The view is kept at the end for what the owner reads of it: the last row is in it.
+    expect(rig.engine.onScreen()!.last).toBe(105);
+    expect(rig.engine.following).toBe(true);
+    rig.update({ released: false });
+    // Rows 97 to 99 keep their 120 px: the end lies 3 x 70 px under the one of 105 estimated rows.
+    expect(rig.scroller.scrollTop).toBe(END + 5 * 58 + 3 * 70);
+    expect(rig.screenY("row-104")).toBe(400 - 7 - 50);
+    expect(rig.engine.following).toBe(true);
+    expect(rig.frame.behind).toBe(false);
+  });
+
+  test("rows that arrive while they are let go: a reader's place stays", () => {
+    const { rig, rows } = scrolledUp();
+    const before = { top: rig.scroller.scrollTop, row: topRow(rig), place: rig.engine.place() };
+    rig.update({ released: true });
+    rig.update({ rows: [...rows, ...makeRows(5, 100)], released: true });
+    expect(rig.engine.place()).toEqual(before.place);
+    rig.update({ released: false });
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(topRow(rig)).toEqual(before.row);
+    expect(rig.engine.place()).toEqual(before.place);
+    expect(rig.engine.following).toBe(false);
+  });
+
+  test("a view that went elsewhere while they were let go starts its window anew", () => {
+    const { rig, rows } = following();
+    rig.update({ released: true });
+    // 60 rows arrive: the end is far under the rows that were mounted.
+    rig.update({ rows: [...rows, ...makeRows(60, 100)], released: true });
+    rig.update({ released: false });
+    settle(rig);
+    expect(rig.mountedIds()).toContain("row-159");
+    expect(rig.mountedIds()).not.toContain("row-99");
+  });
+
+  test("the reader's scroll after the return ends the growth back: the window is the view's own", () => {
+    const { rig } = scrolledUp();
+    const before = rig.frame.window;
+    rig.update({ released: true });
+    rig.update({ released: false });
+    rig.scroll(-30);
+    settle(rig);
+    // The margin of the view, with none of the rows the first scroll had left mounted past it.
+    expect(rig.frame.window.first).toBeGreaterThan(before.first);
+  });
+
+  test("a jump after the return ends the growth back too", () => {
+    const { rig } = scrolledUp();
+    rig.update({ released: true });
+    rig.update({ released: false });
+    rig.engine.scrollToRow("row-40");
+    rig.render();
+    settle(rig);
+    expect(rig.mountedIds()).toContain("row-40");
+    // Rows 88 to 93 were mounted before the page hid, 48 rows under this view.
+    expect(rig.mountedIds()).not.toContain("row-90");
+  });
+
+  test("rows that arrive after the return end the growth back: the view that follows them lets go as ever", () => {
+    const { rig, rows } = following();
+    const before = rig.frame.window;
+    rig.update({ released: true });
+    rig.update({ released: false });
+    settle(rig);
+    expect(rig.frame.window).toEqual(before);
+    rig.update({ rows: [...rows, ...makeRows(40, 100)] });
+    settle(rig);
+    expect(rig.mountedIds()).toContain("row-139");
+    expect(rig.mountedIds()).not.toContain(rows[before.first]!.id);
+  });
+
+  test("the owner is told nothing and asked for nothing, and is asked again on the return", () => {
+    const rows = makeRows(20);
+    const rig = makeRig({ rows, loadsOlder: true });
+    rig.render();
+    // The open's ask for older history waits for its first frame: the page hides before it.
+    expect(rig.events.nearTop).toEqual([]);
+    const placed = rig.events.placed.length;
+    rig.update({ released: true });
+    rig.update({ rows: [...rows, ...makeRows(2, 20)], released: true });
+    settle(rig, 5);
+    rig.advance(600);
+    expect(rig.events.nearTop).toEqual([]);
+    expect(rig.events.placed.length).toBe(placed);
+    expect(rig.engine.nearFirstRow(100)).toBe(false);
+    rig.update({ released: false });
+    expect(rig.events.nearTop).toHaveLength(1);
+    expect(rig.events.placed.length).toBeGreaterThan(placed);
+    expect(rig.engine.nearFirstRow(100)).toBe(true);
+  });
+
+  test("a read of older history that ends while they are let go is asked again on the return, not before", async () => {
+    const rows = makeRows(20);
+    const rig = makeRig({ rows, loadsOlder: true });
+    let landed!: () => void;
+    rig.older.read = () => new Promise<void>((resolve) => (landed = resolve));
+    rig.render();
+    settle(rig, 3);
+    expect(rig.events.nearTop).toHaveLength(1);
+    rig.update({ released: true });
+    // The read brought no page: its next ask waits for the rows.
+    landed();
+    await Promise.resolve();
+    await Promise.resolve();
+    rig.advance(600);
+    rig.advance(600);
+    expect(rig.events.nearTop).toHaveLength(1);
+    rig.update({ released: false });
+    expect(rig.events.nearTop).toHaveLength(2);
+  });
+
+  test("newer history is not asked for while they are let go, nor is a read that ends then asked again", async () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows });
+    let landed!: () => void;
+    rig.newer.read = () => new Promise<void>((resolve) => (landed = resolve));
+    rig.render();
+    rig.scroll(-4000);
+    settle(rig, 30);
+    // The client lets the newest 40 rows go: the view is near the last held row, and its read is out.
+    rig.update({ rows: rows.slice(0, 60), loadsNewer: true });
+    expect(rig.events.nearEnd).toBe(1);
+    rig.update({ released: true });
+    landed();
+    await Promise.resolve();
+    await Promise.resolve();
+    rig.advance(600);
+    rig.advance(600);
+    expect(rig.events.nearEnd).toBe(1);
+    rig.update({ released: false });
+    expect(rig.events.nearEnd).toBe(2);
+  });
+
+  test("a row kept mounted outside the window is let go too, and is back with the rows", () => {
+    const { rig } = following();
+    rig.engine.keep(["row-10"]);
+    rig.render();
+    expect(rig.mountedIds()).toContain("row-10");
+    rig.update({ released: true });
+    expect(rig.mountedIds()).toEqual([]);
+    rig.update({ released: false });
+    expect(rig.mountedIds()).toContain("row-10");
+  });
+
+  test("a held row is held no more, and a jump cuts: the view is where the mode puts it on the return", () => {
+    const { rig } = scrolledUp();
+    // A hold that waits for the reader's change to be drawn asks the page in every pass.
+    let asked = 0;
+    rig.engine.holdRow("row-84", undefined, undefined, { drawn: () => (asked += 1) < 0 });
+    rig.update({ released: true });
+    expect(rig.engine.holding).toBe(false);
+    expect(asked).toBe(0);
+    expect(rig.engine.moveBy(-100)).toBe(0);
+    // Jump to latest with its glide: no frame paints one.
+    const writes = rig.scroller.writes;
+    rig.engine.pin({ viewports: 1, ms: () => 200, curve: [0.2, 0, 0, 1] });
+    expect(rig.pendingFrames).toBe(0);
+    expect(rig.scroller.writes).toBe(writes);
+    expect(rig.engine.following).toBe(true);
+    rig.update({ released: false });
+    expect(rig.scroller.scrollTop).toBe(rig.frame.layout.totalHeight - 400);
+    expect(rig.screenY("row-99")).toBe(400 - 7 - 50);
+  });
+
+  test("a pane with no box while its rows are let go keeps the place through both", () => {
+    const { rig } = scrolledUp();
+    const before = { top: rig.scroller.scrollTop, row: topRow(rig) };
+    rig.update({ released: true });
+    rig.show(false);
+    // The rows come back before the box does: nothing can be placed yet.
+    rig.update({ released: false });
+    rig.show(true);
+    expect(rig.scroller.scrollTop).toBe(before.top);
+    expect(topRow(rig)).toEqual(before.row);
+    expect(rig.engine.following).toBe(false);
+  });
+
+  test("a pane that lost its box first, and has it again before the rows are back, keeps the place", () => {
+    const { rig, rows } = following();
+    rig.show(false);
+    rig.update({ released: true });
+    rig.update({ rows: [...rows, ...makeRows(5, 100)], released: true });
+    rig.show(true);
+    expect(rig.mountedIds()).toEqual([]);
+    rig.update({ released: false });
+    expect(rig.scroller.scrollTop).toBe(END + 5 * 58 + 3 * 70);
+    expect(rig.screenY("row-104")).toBe(400 - 7 - 50);
+    expect(rig.engine.following).toBe(true);
+  });
+
+  test("another chat while they are let go mounts none, and opens at its own end on the return", () => {
+    const { rig } = scrolledUp();
+    const before = rig.frame.window;
+    rig.update({ released: true });
+    // Its rows have the ids of the last chat's (row ids are a chat's own).
+    rig.update({ rows: makeRows(100), sessionId: "other", released: true });
+    expect(rig.mountedIds()).toEqual([]);
+    rig.update({ released: false });
+    expect(rig.engine.following).toBe(true);
+    expect(rig.screenY("row-99")).toBe(400 - 7 - 50);
+    settle(rig);
+    // None of the last chat's window is grown back to.
+    expect(rig.frame.window.first).toBeGreaterThan(before.first);
+  });
+
+  test("hidden in the middle of a scroll: the view rests, and the rows mounted then are back with no lead", () => {
+    const rows = makeRows(200);
+    const rig = makeRig({ rows });
+    rig.render();
+    settle(rig);
+    rig.scroll(-3000);
+    // Three frames into the scroll's growth, before the view counts as resting.
+    for (let frame = 0; frame < 3; frame += 1) rig.advance(16);
+    const before = { window: rig.frame.window, top: rig.scroller.scrollTop };
+    rig.update({ released: true });
+    rig.update({ released: false });
+    settle(rig);
+    expect(rig.frame.window).toEqual(before.window);
+    expect(rig.scroller.scrollTop).toBe(before.top);
+  });
+
+  test("hidden in the middle of a glide to the end: the view is at the end on the return", () => {
+    const { rig } = scrolledUp();
+    rig.engine.pin({ viewports: 4, ms: () => 200, curve: [0.2, 0, 0, 1] });
+    rig.render();
+    rig.advance(16);
+    expect(rig.scroller.scrollTop).toBeLessThan(rig.frame.layout.totalHeight - 400);
+    rig.update({ released: true });
+    rig.update({ released: false });
+    expect(rig.scroller.scrollTop).toBe(rig.frame.layout.totalHeight - 400);
+    expect(rig.screenY("row-99")).toBe(400 - 7 - 50);
+    const top = rig.scroller.scrollTop;
+    settle(rig, 5);
+    expect(rig.scroller.scrollTop).toBe(top);
+  });
+});
