@@ -643,8 +643,9 @@ impl Hub {
             self.check_resumed(&session, a, agent).await?;
             // The adopted chat shows its past at once: Claude Code's resume replays nothing, and a
             // Codex session/load's history is logged as `.replay` records no client shows, so both
-            // replay their own transcript (OpenCode's store is a database: not replayed).
-            if matches!(store_family.as_str(), "claude" | "codex")
+            // replay their own transcript (a store acpmux cannot read as turns showed what its
+            // agent replayed on the load: `load_history.rs`).
+            if crate::adopt::reads_transcript(&store_family)
                 && let Some(file) = adopted_file.clone()
             {
                 self.replay_adopted(&session, &store_family, file).await;

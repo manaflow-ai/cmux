@@ -61,7 +61,14 @@ pub(super) async fn create(
             "_meta": {"acpmux": summary},
         }));
     }
-    let adopt = crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
+    let mut adopt =
+        crate::adopt::AdoptRequest::from_meta(meta).map_err(RpcError::invalid_params)?;
+    // A remote connection ends no process on this machine (`hub/terminal_owner.rs`).
+    if conn.origin.web_class()
+        && let Some(adopt) = adopt.as_mut()
+    {
+        adopt.ends_terminal = None;
+    }
     let adopting = adopt.is_some();
     let pick = |key: &str| {
         meta.and_then(|m| m.get(key))
