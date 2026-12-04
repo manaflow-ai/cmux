@@ -146,7 +146,8 @@ final class ActionWakesSession {
                                              frames: frames, far: far)
             await session.settle()
             try #require(store.workspaces.count == others + 1, "fixture: \(store.workspaces.count) workspaces, not \(others + 1)")
-            try #require(session.content.panes.count == 3, "fixture: the window shows \(session.content.panes.count) of the acted workspace's 3 panes")
+            let shown = try session.content.panes.count
+            try #require(shown == 3, "fixture: the window shows \(shown) of the acted workspace's 3 panes")
             return try await body(session)
         }
     }
