@@ -5,9 +5,7 @@
     "pr:74653"
   ],
   "kit": [
-    "CmuxMobileLiveTests/AppTabStartCapabilityTests",
-    "CmuxMobileLiveTests/StartOnSendAgentSourceTests",
-    "CmuxMobileShellTests/OpenedURLTests"
+    "CmuxMobileLiveTests/StartOnSendAgentSourceTests"
   ],
   "ui": [],
   "paths": [

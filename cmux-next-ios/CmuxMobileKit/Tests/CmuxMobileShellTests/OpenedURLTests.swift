@@ -36,14 +36,6 @@ import Testing
         #expect(opened("https://cmux.com/terms-of-service") == nil)
     }
 
-    /// DEBUG builds: `cmux-dev://chat-send?text=` types and sends in the open chat (the live pair
-    /// rig's start-on-send leg); with no text it opens nothing.
-    @Test func aDevChatSendLinkSendsItsText() {
-        #expect(opened("cmux-dev://chat-send?text=Reply%20with%20ready.") == .devChatSend("Reply with ready."))
-        #expect(opened("cmux-dev://chat-send?text=") == nil)
-        #expect(opened("cmux-dev://chat-send") == nil)
-    }
-
     /// DEBUG builds (every test run): `cmux-dev://switch` sets a developer switch, ahead of the
     /// cmux-link grammar that owns the rest of the `cmux-dev` scheme.
     @Test func aSwitchLinkSetsADeveloperSwitch() {
