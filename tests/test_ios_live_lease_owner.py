@@ -8,6 +8,7 @@ host.sh run from a scratch repo whose commit is in the fake host's fleet mirror,
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -166,13 +167,66 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
 
     def test_preview_host_gets_warm_counts(self) -> None:
-        # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.
+        # A preview host (here: IOS_LIVE_HOSTS names one) keeps two slots warm, one start per 30 min: every slot every
+        # 10 min was six cold builds at once on aws-m4pro-1 (2026-12-04). The pool keeps its one; the env still overrides.
         env = dict(IOS_LIVE_HOSTS="cmux10s-mac-mini", IOS_LIVE_SLOTS_PER_HOST="")
+        conf = lambda: (self.host_home / "ios-live" / "host.conf").read_text().split()  # noqa: E731
         self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
-        conf = (self.host_home / "ios-live" / "host.conf").read_text().split()
-        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600", "min_free_gib=40"])
+        self.assertEqual(conf(), ["slots=6", "warm_slots=2", "warm_every=1800", "min_free_gib=40"])
+        self.ok("a", "lease", "take", IOS_LIVE_WARM_SLOTS="4", IOS_LIVE_WARM_EVERY="900", **env)
+        self.assertEqual(conf(), ["slots=6", "warm_slots=4", "warm_every=900", "min_free_gib=40"])
+        self.ok("a", "lease", "take", **dict(env, IOS_LIVE_SLOTS_PER_HOST="1"))  # one slot: one warm
+        self.assertEqual(conf(), ["slots=1", "warm_slots=1", "warm_every=1800", "min_free_gib=40"])
         self.ok("b", "lease", "take", IOS_LIVE_PREVIEW_HOSTS="0", **env)
-        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3", "min_free_gib=40"])
+        self.assertEqual(conf(), ["slots=3", "min_free_gib=40"])
+
+    def test_test_runs_on_iphone_17_pro_and_says_so_first(self) -> None:
+        # cmux10s-mac-mini, 2026-12-04: its newest runtime (iOS 27.2 for iPhone19,4) lists only the two-display iPhone
+        # Duo, and a run with no device= took it. host.sh now names iPhone 17 Pro, which takes the newest runtime that
+        # has one, and `ios-live test` prints the device as its first line.
+        listing = {"runtimes": [
+            {"identifier": "rt.iOS-27-2-iPhone19-4", "name": "iOS 27.2", "version": "27.2", "buildversion": "24B91016s",
+             "platform": "iOS", "isAvailable": True,
+             "supportedDeviceTypes": [{"name": "iPhone Duo", "identifier": "dt.iPhone-Duo"}]},
+            {"identifier": "rt.iOS-27-2", "name": "iOS 27.2", "version": "27.2", "buildversion": "24B8117",
+             "platform": "iOS", "isAvailable": True,
+             "supportedDeviceTypes": [{"name": "iPhone 17 Pro", "identifier": "dt.iPhone-17-Pro"},
+                                      {"name": "iPhone 17", "identifier": "dt.iPhone-17"}]}], "devicetypes": []}
+        listing_file = self.tmp / "simctl.json"
+        listing_file.write_text(json.dumps(listing))
+        xcrun = self.tmp / "bin" / "xcrun"
+        xcrun.write_text('#!/usr/bin/env bash\n[[ "$1 $2 $3" == "simctl list -j" ]] || exit 1\ncat "$FAKE_SIMCTL"\n')
+        xcrun.chmod(0o755)
+        runtime_py = ROOT / "scripts" / "ci" / "ios_sim_runtime.py"
+        # The bug, on this listing: no device named is the Duo.
+        picked = subprocess.run([sys.executable, "-I", str(runtime_py), "--with-name"], input=listing_file.read_text(),
+                                capture_output=True, text=True, check=True).stdout.split(None, 2)[2].strip()
+        self.assertEqual(picked, "iPhone Duo")
+        env = dict(FAKE_SIMCTL=str(listing_file), IOS_LIVE_TEST_POLL="0.2")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "fakehost/1")
+        # host.sh resolves the device with the slot checkout's ios_sim_runtime.py.
+        ci = self.host_home / "ios-live" / "slots" / "1" / "src" / "scripts" / "ci"
+        ci.mkdir(parents=True)
+        shutil.copy(runtime_py, ci / "ios_sim_runtime.py")
+        sha = subprocess.run(["git", "-C", str(self.client.parents[2]), "rev-parse", "HEAD"], capture_output=True,
+                             text=True, check=True).stdout.strip()
+        tests = self.host_home / "ios-live" / "slots" / "1" / "tests"
+
+        def run(*args: str) -> tuple[list[str], str]:
+            r = self.call("a", "test", "--ref", sha, *args, **env)
+            lines = r.stdout.splitlines()
+            run_id = lines[1].split()[2]
+            return lines, (tests / run_id / "args").read_text()
+
+        lines, args = run("test")
+        self.assertEqual(lines[0], "ios-live: device iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)")
+        self.assertEqual(args.split(), ["test", "device=iPhone\\,17\\,Pro"])
+        lines, args = run("test", "device=iPhone,Duo")
+        self.assertEqual(lines[0], "ios-live: device iPhone Duo, iOS 27.2 (24B91016s)")
+        self.assertEqual(args.split(), ["test", "device=iPhone\\,Duo"])
+        lines, args = run("shots", "appstore=iphone-6.9")
+        self.assertEqual(lines[0], "ios-live: device the 6.9-inch iPhone the appstore= scene takes")
+        self.assertNotIn("device=", args)
 
 
 if __name__ == "__main__":
