@@ -97,6 +97,10 @@ public enum DevSwitches {
         DevSwitch("chat.gallery", title: "Agent Chat Gallery", default: "off", [
             "off": "Off", "on": "On (opens at launch)",
         ]),
+        // Settings > Developer > Stress: seed, drive and clear N workspaces of replayed Codex chats (`StressMockFleet`).
+        DevSwitch("stress.mockAgents", title: "Mock Agent Stress", default: "off", [
+            "off": "Off", "on": "On",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
