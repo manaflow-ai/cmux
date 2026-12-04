@@ -75,15 +75,24 @@ the strip's scroll function (column-scroll.md).
   when it was the last (`WindowRegistryStore.repairSelection` with the window manager's
   `WindowCloseSelection`). A row's group or section is not read.
 - A rejected close (the tab or pane comes back) does not move focus back.
-- Zoom: Toggle Pane Zoom shows one pane of a screen alone and hides the others, floating panes
-  too (`LayoutMapping.map` drops them while zoomed); it closes none. The app sends a zoomed
-  screen's hidden panes as one column flagged `reserved = 1`, id `<first column id>#hidden`
-  (`LayoutMapping.hiddenByZoom`, `FocusMachine`), only when the linked reducer reports the
-  capability (`cmux_focus_topology_features` bit 0); else it sends what it sent before. The reducer keeps them in the focus history, never focuses them, and leaves
-  them out of its recent-panes list. So Cmd-W on a zoomed pane goes to the pane used last, as with
-  no zoom. A zoomed pane's close sends no predicted topology (`LayoutModel.closableScreen`): the
-  daemon's unzoomed echo decides. Known limit: under `previousNeighbor`, a close during a zoom
-  still picks from the zoomed topology.
+- Zoom: Toggle Pane Zoom shows one pane of a screen alone and hides the screen's other panes,
+  floating panes too while the screen is zoomed; it closes none. The topology lists the hidden
+  panes per screen (`Topology.hidden`; in the C topology a column with `reserved = 1`). The focus
+  history keeps a hidden pane, so after the unzoom the history has the order the keys made. A
+  hidden pane is never a focus target (no focus request, tab selection or fallback reaches it) and
+  is never in the recent list (`cmux_focus_recent_panes`: the shown workspace's list, and by name
+  the list of a workspace the window left while it was zoomed). When the focused pane closes on a
+  zoomed screen, the successor is on that same screen while it has a pane left (C2/C3; the new
+  screen is found through all its panes, shown and hidden), then the pane rule as written above
+  picks among that screen's panes (`close_focus::pane_or_sibling`). Limit: the zoomed topology has
+  only the zoomed pane's column, so under `previousNeighbor` a close during a zoom still uses that
+  topology: it sees no neighbor column and enters the rest of the screen at its most recently
+  focused pane, else its first. The app sends a zoomed screen's hidden panes as one flagged column,
+  id `<first column id>#hidden` (`LayoutMapping.hiddenByZoom`, `FocusMachine`), only when the
+  linked library reports `CMUX_FOCUS_TOPOLOGY_HIDDEN_COLUMNS` in `cmux_focus_topology_features()`;
+  with an older library it sends none, and a zoom looks to the focus rules like the layout it
+  shows. A zoomed pane's close sends no predicted topology (`LayoutModel.closableScreen`): the
+  daemon's unzoomed echo decides.
 
 Scroll (strip and sidebar):
 
