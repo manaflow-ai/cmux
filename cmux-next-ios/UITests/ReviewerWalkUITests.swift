@@ -232,6 +232,15 @@ final class ReviewerWalkUITests: XCTestCase {
         app = launch(look: look, tab: "settings")
         if app.tabBars.buttons["Settings"].waitForExistence(timeout: 30) {
             pause(2)
+            // The review notes send the reviewer to "Delete Account" at the top of Settings, on
+            // screen without scrolling (5.1.1(v); the 2026-12-03 rejection).
+            let topDelete = app.buttons["settings.root.deleteAccount"].firstMatch
+            if topDelete.waitForExistence(timeout: 5) {
+                if !topDelete.isHittable { finding("\(look): Delete Account at the top of Settings is not on screen without scrolling") }
+                note("\(look): Settings top Delete Account = \(topDelete.label), hittable \(topDelete.isHittable)")
+            } else {
+                note("\(look): no Delete Account row at the top of Settings in this build (Settings › Account has it)")
+            }
             var last = ""
             for page in 0..<10 {
                 let now = app.debugDescription.replacingOccurrences(of: #"0x[0-9a-fA-F]+"#, with: "", options: .regularExpression)
