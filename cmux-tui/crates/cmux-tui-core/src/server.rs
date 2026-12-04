@@ -44,8 +44,6 @@ use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]
-use sha2::Digest;
-#[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
 
@@ -1454,6 +1452,11 @@ enum Command {
         terminal_id: Option<String>,
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
+    },
+    /// OSC 7577 records (docs/program-resume.md) of one terminal or all; never a token.
+    ProgramResumeRecords {
+        #[serde(default)]
+        terminal_id: Option<String>,
     },
     /// The newest command the shell of one live terminal finished (OSC 133),
     /// named by exactly one of a PTY `surface` or a stable `terminal_id`;
@@ -3141,7 +3144,7 @@ use resource_clients::{
     resource_session_id, resource_session_snapshot, resource_terminal_surface,
     resource_terminal_viewer_release, resource_terminal_viewer_resize,
 };
-mod resource_attach;
+pub(crate) mod resource_attach;
 #[cfg(test)]
 use resource_attach::browser_resource_frame;
 use resource_attach::{

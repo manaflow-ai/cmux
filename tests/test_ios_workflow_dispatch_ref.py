@@ -241,6 +241,9 @@ class IOSNativeLintAdmissionTests(unittest.TestCase):
             cancelled=cancelled,
         )
 
+    def test_a_pull_request_does_not_build_even_with_full_ci(self):
+        self.assertFalse(self.admitted("ios-simulator-build", event_name="pull_request"))
+
     def test_native_work_waits_for_lint_and_rejects_unsuccessful_lint(self):
         # The Linux package job holds no Mac, so it does not wait on lint; ios-tests gates on both.
         for job in ("ios-simulator-build",):

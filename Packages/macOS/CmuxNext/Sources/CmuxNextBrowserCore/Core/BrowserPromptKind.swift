@@ -76,6 +76,18 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// cannot work (`BrowserSystemCaptureGate`): told, with the System Settings list one click
     /// away. Answered `.accept` (Open System Settings) or `.cancel` (Not Now).
     case systemCaptureOff(BrowserSystemCapture)
+    /// The page's screen share, captured by the Screen Sharing helper `helper` (its name as System Settings lists
+    /// it): the person picks a display or window from `sources` (answered `.source(id)`) or refuses (`.deny`).
+    /// `justGranted` when the helper's grant came on while the page waited.
+    case screenShareSources(helper: String, sources: [BrowserCaptureSource], justGranted: Bool)
+    /// The Screen Sharing helper `helper` may not record the screen yet, so a page's screen share waits, or the
+    /// helper did not start (`.notRunning`): answered `.accept` (Continue, Open System Settings, OK) or `.cancel`
+    /// (Don't Allow, Not Now).
+    case helperCaptureOff(helper: String, stage: BrowserHelperGrantStage)
+    /// The page was allowed its location, but the Screen Sharing helper `helper`, which reads it, cannot
+    /// (`reason`): told, with System Settings one click away. Answered `.accept` (Open System Settings, or OK when
+    /// the helper did not start) or `.cancel` (Not Now).
+    case helperLocationOff(helper: String, reason: BrowserHelperLocationOff)
     /// Chromium's password manager asks to save (or, with `update`, to
     /// replace) the sign-in a person submitted (fork API 20). Answered
     /// `.accept` (Save / Update), `.deny` (never for the site) or `.cancel`
@@ -113,4 +125,6 @@ public nonisolated enum BrowserPromptResponse: Hashable, Sendable {
     /// Credentials prompt submitted.
     /// `remember`: the user checked "Remember password".
     case credentials(user: String, password: String, remember: Bool = false)
+    /// Screen share: the display or window picked (a ``BrowserCaptureSource/id``).
+    case source(String)
 }

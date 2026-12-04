@@ -113,14 +113,14 @@ probe() {
 probe
 [[ "$status" == 0 ]] || fail "(a) probe exited $status" "$out"
 [[ "$state" == deferred ]] || fail "(a) expected tree_state=deferred, got '${state}'" "$out"
-grep -qF "active artifacts run for $publisher has the same tree" <<<"$out" || fail "(a) the same-tree run was not found" "$out"
+grep -qF "active artifacts run for $publisher has the same tree" < <(printf '%s\n' "$out") || fail "(a) the same-tree run was not found" "$out"
 [[ "$(wc -l < "$TMP/fetches.log" | tr -d ' ')" == 1 ]] || fail "(a) expected one batched fetch, got:" "$(cat "$TMP/fetches.log")"
 fetch=$(cat "$TMP/fetches.log")
 for flag in --no-tags --no-recurse-submodules --no-write-fetch-head --depth=1 --filter=blob:none; do
-  grep -qF -- " $flag " <<<"$fetch " || fail "(a) the run-commit fetch lacks $flag: $fetch"
+  grep -qF -- " $flag " < <(printf '%s\n' "$fetch ") || fail "(a) the run-commit fetch lacks $flag: $fetch"
 done
 for sha in "${lane_shas[@]}" "$publisher"; do
-  grep -qF " origin " <<<"$fetch" && grep -qF " $sha" <<<"$fetch" || fail "(a) the batched fetch misses $sha: $fetch"
+  grep -qF " origin " < <(printf '%s\n' "$fetch") && grep -qF " $sha" < <(printf '%s\n' "$fetch") || fail "(a) the batched fetch misses $sha: $fetch"
 done
 # No refspec, branch name or wildcard: only the run commits' SHAs follow the remote.
 after_remote=${fetch#* origin }
@@ -141,7 +141,7 @@ probe CMUX_TUI_TREE_RUN_FETCH_SECONDS=0
 for sha in "${lane_shas[@]}" "$publisher"; do
   ! GIT_NO_LAZY_FETCH=1 git -C "$TMP/job" cat-file -e "$sha^{commit}" 2>/dev/null || fail "(b) $sha was fetched (lazily) with no budget" "$out"
 done
-grep -qF "7 active run commits were not fetched within 0s" <<<"$out" || fail "(b) the unread runs were not reported" "$out"
+grep -qF "7 active run commits were not fetched within 0s" < <(printf '%s\n' "$out") || fail "(b) the unread runs were not reported" "$out"
 # Fails open: an unread run may be the publisher, so the probe defers (a DEV
 # run's dev-daily-tree-wait then polls) instead of reporting failed.
 [[ "$state" == deferred ]] || fail "(b) an exhausted fetch budget must defer, got tree_state=$state" "$out"
@@ -154,7 +154,7 @@ probe SLOW_FETCH=1 CMUX_TUI_TREE_RUN_FETCH_SECONDS=2
 took=$((SECONDS - started))
 [[ "$status" == 0 && -n "$state" ]] || fail "(c) the probe wrote no state (exit $status)" "$out"
 (( took < 20 )) || fail "(c) a hanging run-commit fetch held the probe ${took}s past a 2 s budget" "$out"
-grep -qF "7 active run commits were not fetched within 2s" <<<"$out" || fail "(c) the unread runs were not reported" "$out"
+grep -qF "7 active run commits were not fetched within 2s" < <(printf '%s\n' "$out") || fail "(c) the unread runs were not reported" "$out"
 [[ "$state" == deferred ]] || fail "(c) a fetch cut off by the deadline must defer, got tree_state=$state" "$out"
 [[ -s "$TMP/children" ]] || fail "(c) the hanging fetch recorded no child" "$out"
 # An orphan is reaped a moment after it dies: allow that moment, never 30 s.
@@ -189,8 +189,8 @@ exec "$real_git" "\$@"
 SHIM
 probe CMUX_TUI_TREE_RUN_FETCH_SECONDS=2
 [[ "$status" == 0 && -n "$state" ]] || fail "(d) the probe wrote no state (exit $status)" "$out"
-grep -qF "1 active run commits were not fetched within 2s" <<<"$out" || fail "(d) the cut-off run was not unread" "$out"
-grep -qF "cannot read active run commit ${gone:0:12}" <<<"$out" || fail "(d) the gone commit was not skipped" "$out"
+grep -qF "1 active run commits were not fetched within 2s" < <(printf '%s\n' "$out") || fail "(d) the cut-off run was not unread" "$out"
+grep -qF "cannot read active run commit ${gone:0:12}" < <(printf '%s\n' "$out") || fail "(d) the gone commit was not skipped" "$out"
 [[ "$state" == deferred ]] || fail "(d) a cut-off run must defer, got tree_state=$state" "$out"
 
 # (e) Every run read, none with this tree: no publisher, so failed (not deferred).
@@ -211,5 +211,5 @@ fresh_job
 runs_json > "$TMP/runs.json"
 probe CMUX_TUI_TREE_RUN_FETCH_SECONDS=0 CMUX_TUI_TREE_DISPATCH=1
 [[ "$status" == 0 && "$state" == deferred ]] || fail "(f) the dispatch path must defer on an exhausted budget, got '$state' (exit $status)" "$out"
-! grep -qF "commit:unknown" <<<"$out" && ! grep -qF "runs for unknown" <<<"$out" || fail "(f) unknown was taken for a commit" "$out"
+! grep -qF "commit:unknown" < <(printf '%s\n' "$out") && ! grep -qF "runs for unknown" < <(printf '%s\n' "$out") || fail "(f) unknown was taken for a commit" "$out"
 printf 'pin-cmux-tui run-fetch tests: ok\n'

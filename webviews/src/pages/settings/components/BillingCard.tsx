@@ -233,20 +233,7 @@ export function BillingCardView({
       aria-labelledby="billing-card-title"
       aria-busy={loading || busy}
     >
-      <div className="accounts-sec-head">
-        {title}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="accounts-sec-action"
-          data-billing-refresh=""
-          disabled={loading || busy}
-          onClick={onRetry}
-        >
-          {t("settingsPage.billing.refresh")}
-        </Button>
-      </div>
+      {title}
       <div className="rows">
         <div className="row flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-4">
