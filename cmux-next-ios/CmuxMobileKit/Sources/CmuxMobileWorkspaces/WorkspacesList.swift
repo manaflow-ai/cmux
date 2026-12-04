@@ -1119,7 +1119,7 @@ public struct WorkspacesList: View {
             .accessibilityIdentifier("workspaces.empty.others-mac")
         case .connecting:
             VStack(spacing: 12) {
-                CmuxSpinner()
+                CmuxSpinner(role: .connecting)
                 Text("Connecting to \(displayName(mac))…")
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
@@ -1778,7 +1778,7 @@ struct WorkspaceRow: View {
             Circle().fill(theme.colors.warning.color).frame(width: needsYouDisc, height: needsYouDisc)
                 .accessibilityIdentifier("workspace.needs-you")
         case .working, .creating:
-            CmuxSpinner().controlSize(.mini)
+            CmuxSpinner(role: .thinking).controlSize(.mini)
                 .accessibilityIdentifier(status == .working ? "workspace.working" : "workspace.creating")
         case .done:
             Circle().fill(theme.colors.label.color).frame(width: doneDisc, height: doneDisc)

@@ -446,7 +446,10 @@ public final class CmuxMobileAuthModel {
 
     /// Sends a 6-digit code to `email`.
     public func sendCode(to email: String) async throws {
-        if isMock { return }
+        if isMock {
+            await mockRecordingPause()
+            return
+        }
         try await coordinator?.sendCode(to: email)
     }
 
@@ -454,6 +457,7 @@ public final class CmuxMobileAuthModel {
     public func verifyCode(_ code: String) async throws {
         if isMock {
             #if DEBUG
+            await mockRecordingPause()
             guard code == "424242" else { throw AuthError.invalidCode }
             mockSignedIn = true
             return
@@ -462,6 +466,17 @@ public final class CmuxMobileAuthModel {
             #endif
         }
         try await coordinator?.verifyCode(code)
+    }
+
+    /// DEBUG mock only, `CMUX_MOBILE_MOCK_AUTH_DELAY=SECONDS`: the email code's send and check take
+    /// that long, so a recording can film their buttons' and fields' spinners. Recording pace, not
+    /// synchronization (as `CMUX_MOBILE_MOCK_TEAMS_DELAY`).
+    private func mockRecordingPause() async {
+        #if DEBUG
+        if let delay = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_AUTH_DELAY"].flatMap(Double.init), delay > 0 {
+            try? await Task.sleep(for: .seconds(delay))
+        }
+        #endif
     }
 
     /// Persists a team selection on Stack (cross-device). Best effort.

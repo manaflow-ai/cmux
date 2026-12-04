@@ -795,6 +795,15 @@ public final class TerminalModel {
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
     }
 
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload to no Mac, each taking `seconds`, so captures see the send button while it sends.
+    public func demoSlowUploads(seconds: Double) {
+        uploader = { _, name in
+            try await Task.sleep(for: .seconds(seconds))
+            return "/tmp/cmux-demo/\(name)"
+        }
+    }
+
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
     /// live session reports it. A state that is not attached holds until the
     /// next `demoConnection`, so the mock shell's output (which a live link

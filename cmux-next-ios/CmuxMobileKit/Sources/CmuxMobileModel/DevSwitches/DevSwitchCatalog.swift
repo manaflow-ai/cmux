@@ -29,5 +29,11 @@ extension DevSwitches {
         .featuresLongPressMenus,
         .featuresVoice,
         .tabsQuickSlideLanding,
+        .uiSpinner,
+        .uiSpinnerPage,
+        .uiSpinnerInline,
+        .uiSpinnerButton,
+        .uiSpinnerThinking,
+        .uiSpinnerConnecting,
     ]
 }
