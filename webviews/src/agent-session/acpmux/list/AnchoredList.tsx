@@ -53,6 +53,7 @@ import { useListFrameBudget } from "./useListFrameBudget";
 import { useListFolds } from "./useListFolds";
 import { useListLayoutWatch } from "./useListLayoutWatch";
 import { useListInput } from "./useListInput";
+import { useCopyDock, useTrayToggle } from "./useListStack";
 import { useListTailRoom } from "./useListTailRoom";
 import { jumpGlide } from "./listGlide";
 import { useListJumpUp, useListSince } from "./useListJumpUp";
@@ -60,7 +61,7 @@ import { useListKeptLayouts } from "./useListKeptLayouts";
 import { useListKeys } from "./useListKeys";
 import { useListOpenHold } from "./useListOpenHold";
 import { useListFind, useListReveal } from "./useListReveal";
-import { useListBox, useListDock, useRetryTarget, useClearTop } from "./useListView";
+import { useListBox, useListDock, useRetryTarget, useClearTop, useQueued } from "./useListView";
 import { useSentPrompts } from "./useSentPrompts";
 import { useTurnPointer } from "./useTurnPointer";
 
@@ -113,6 +114,9 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     jumpButton = false,
     needsYou,
     dock,
+    dockPending = false,
+    queueIds,
+    queueWithdrawn,
     loading = false,
     coldOpen,
     onColdOpenShown,
@@ -173,6 +177,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     [chatLook, chatScale, attachmentView, registry],
   );
   const [restExtra] = useState(restRoom);
+  // What the room under the last row keeps apart from the stack's reach (listStackRoom.ts): the
+  // reader's toggle in the running tray, and the room the chat's saved copy took for its stack.
+  useTrayToggle(dock, engine);
+  const copyDock = useCopyDock(dockPending, restExtra);
+  const queued = useQueued(stack.queued, queueIds);
 
   // The rows' estimate, then the engine's frame for it: the placed rows and the mounted window.
   const [estimator] = useState(() => new ListEstimator());
@@ -210,6 +219,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         threadTop: THREAD_TOP,
         dockSpace: stack.space,
         restExtra,
+        dockTray: stack.tray,
+        dockNotice: stack.notice,
+        copyDock,
+        queued,
+        queueWithdrawn,
         loadsOlder: canLoadOlder,
         restsAtFoot,
         loadsNewer: canLoadNewer,
@@ -231,6 +245,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       topInset,
       stack.space,
       restExtra,
+      stack.tray,
+      stack.notice,
+      copyDock,
+      queued,
+      queueWithdrawn,
       canLoadOlder,
       restsAtFoot,
       canLoadNewer,

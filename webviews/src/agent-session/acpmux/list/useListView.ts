@@ -6,6 +6,8 @@ import { flushSync } from "react-dom";
 import { dockClearSpans, dockClearStops } from "../conversation/dockClear";
 import { type RetryScan, retryScanOf } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
+import { DOCK_NOTICE } from "../noticeSlotModel";
+import { TRAY_GHOST } from "../subagents/trayMotionModel";
 
 /// The scroller's box. `width` includes the scrollbar's lane (`lane`): rows lay out across it, against
 /// the scroller's full width like the composer. `paneWidth` is the pane's own width.
@@ -57,9 +59,52 @@ export function useListBox(ref: React.RefObject<HTMLElement | null>): ListBox {
 
 /// The bottom stack over the view: `space` is how far it reaches over the view's foot (the room under
 /// the last row), `height` its whole height, `holes` the view mask's stops behind its clear rows.
-export type ListDock = { space: number; height: number; holes: string };
+/// `tray` and `notice`: of its reach, the running tray's height and the notices' height, which the
+/// room under the last row takes apart (listStackRoom.ts). `queued`: the ids of the prompts its queue
+/// draws or folds away, with a space between.
+export type ListDock = { space: number; height: number; holes: string; tray: number; notice: number; queued: string };
 
-const NO_DOCK: ListDock = { space: 0, height: 0, holes: "" };
+const NO_DOCK: ListDock = { space: 0, height: 0, holes: "", tray: 0, notice: 0, queued: "" };
+
+const sameDock = (a: ListDock, b: ListDock) =>
+  a.space === b.space &&
+  a.height === b.height &&
+  a.holes === b.holes &&
+  a.tray === b.tray &&
+  a.notice === b.notice &&
+  a.queued === b.queued;
+
+/// The prompts that wait in `dock`'s queue: a card each (composer/ComposerQueue.tsx), and the ones its
+/// fold hides (`data-folded-ids`), which are still queued.
+function dockQueued(dock: HTMLElement): string {
+  const ids: string[] = [];
+  for (const card of dock.querySelectorAll<HTMLElement>(".acpmux-queued")) ids.push(card.dataset.promptId ?? "");
+  for (const list of dock.querySelectorAll<HTMLElement>("[data-folded-ids]")) ids.push(list.dataset.foldedIds ?? "");
+  return ids.filter(Boolean).join(" ");
+}
+
+/// The prompts that wait in the queue: the ones the stack draws (`ListDock.queued`) and the ones the
+/// queue's snapshot lists (`queueIds`: a prompt can be queued with no card). The same array while they are the same.
+export function useQueued(drawn: string, listed: readonly string[] | undefined): readonly string[] {
+  return useMemo(() => [...new Set([...drawn.split(" ").filter(Boolean), ...(listed ?? [])])], [drawn, listed]);
+}
+
+/// The running tray in `dock`, at its drawn height while what it opens plays. Not a leaving tray's copy
+/// (subagents/trayMotion.tsx), which fades over the stack and takes no room.
+export const dockTrayOf = (dock: HTMLElement) =>
+  dock.querySelector<HTMLElement>(`:scope > .acpmux-running-tray:not(.${TRAY_GHOST})`);
+
+/// The height of the stack's notices (noticeSlotModel.ts `DOCK_NOTICE`: the host's line, an app notice,
+/// Retrying…): each box with its vertical margins.
+function dockNoticeHeight(dock: HTMLElement): number {
+  let height = 0;
+  for (const line of dock.querySelectorAll(DOCK_NOTICE)) {
+    const style = getComputedStyle(line);
+    height +=
+      line.getBoundingClientRect().height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+  }
+  return height;
+}
 
 /// The bottom stack's reach, measured before paint and whenever the stack or the view resizes.
 export function useListDock(dock: HTMLElement | null | undefined, ref: React.RefObject<HTMLElement | null>): ListDock {
@@ -77,16 +122,14 @@ export function useListDock(dock: HTMLElement | null | undefined, ref: React.Ref
       const space = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
       const holes = space > 0 ? dockClearStops(dockClearSpans(dock, box.bottom)) : "";
       const height = Math.max(0, stack.height);
-      const changed = last.space !== space || last.height !== height || last.holes !== holes;
-      if (changed) last = { space, height, holes };
+      // Its parts are read only while it reaches over the view: in the page's flow it is no room.
+      const tray = space > 0 ? (dockTrayOf(dock)?.getBoundingClientRect().height ?? 0) : 0;
+      const notice = space > 0 ? dockNoticeHeight(dock) : 0;
+      const now = { space, height, holes, tray, notice, queued: dockQueued(dock) };
+      const changed = !sameDock(last, now);
+      if (changed) last = now;
       const next = last;
-      drawNow(
-        () =>
-          setMeasured((before) =>
-            before.space === next.space && before.height === next.height && before.holes === next.holes ? before : next,
-          ),
-        fromObserver && changed,
-      );
+      drawNow(() => setMeasured((before) => (sameDock(before, next) ? before : next)), fromObserver && changed);
     };
     measure(false);
     if (typeof ResizeObserver === "undefined") return;

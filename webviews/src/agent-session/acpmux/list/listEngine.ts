@@ -17,7 +17,8 @@ import { editableTarget, wheelScrollsDown } from "../conversation/wheelChain";
 import { type NewerReserve, newerReserve } from "../conversation/newerReserve";
 import { rowOpenState } from "../conversation/rowOpenState";
 import { type LayoutGeometry } from "../conversationGeometry";
-import { type AcpmuxRow, type ConversationLayout, type PlacedLayout, placedWithOrigin } from "../model";
+import { type AcpmuxRow, type ConversationLayout, type PlacedLayout, placedWithOrigin, isLiveLine } from "../model";
+import { promptLanded } from "../transcript/arrivals";
 import { drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
 import { holdMomentum, installMomentumHold } from "../threadMinimap/momentumHold";
 import { paintSoftEdges } from "../transcript/softEdges";
@@ -41,6 +42,15 @@ import {
 } from "./listPlacement";
 import { DragTrack } from "./listDrag";
 import { OLDER_RECHECK_MS, OLDER_VIEWPORTS, OlderAsk } from "./listOlderAsk";
+import {
+  type StackBase,
+  type StackParts,
+  type StackRoom,
+  stackBlankGiven,
+  stackRoomFor,
+  stackTaken,
+  stackToggled,
+} from "./listStackRoom";
 import { type TailRoom, TAIL_ROOM_QUIET_MS, tailRoomFor } from "./listTailRoom";
 
 /// How far under the view the end lies before Jump to latest shows, in px.
@@ -88,6 +98,15 @@ export type ListInput = {
   /// How far the bottom stack reaches over the view's foot, and the rest gap kept over it.
   dockSpace: number;
   restExtra: number;
+  /// Of the stack's reach: the running tray's height and the notices' height, and the room the saved
+  /// copy's stack took (listStackRoom.ts `StackParts`). Not given: none.
+  dockTray?: number;
+  dockNotice?: number;
+  copyDock?: number;
+  /// The prompts that wait in the stack's queue, and the ones withdrawn from it: a card that leaves
+  /// for a prompt on its way keeps its room for that prompt's row (listStackRoom.ts `sent`).
+  queued?: readonly string[];
+  queueWithdrawn?: readonly string[];
   /// Older history can still load above the first row.
   loadsOlder: boolean;
   /// Whether a chat shorter than the view rests at the view's foot. Not given: as `loadsOlder`. The
@@ -136,6 +155,9 @@ export type ListFrame = {
   newer: NewerReserve;
   /// The room under the rows that a running turn's rows gave back (listTailRoom.ts), part of `room.below`.
   tail: TailRoom | undefined;
+  /// What the room under the rows keeps apart from the stack's reach (listStackRoom.ts): what of the
+  /// stack lies over the rows' foot is out of `room.below`, blank room held for a part that left is in it.
+  stack: StackRoom;
   origin: number;
   /// The placed rows as the shell reads them: `totalHeight` is the whole scroll content.
   layout: PlacedLayout;
@@ -335,6 +357,9 @@ export class ListEngine {
   /// it was taken back since (Jump to latest, the still view's timer), so the next pass makes its frame anew.
   private tail: TailRoom | undefined;
   private tailStale = false;
+  /// What the room has taken of the bottom stack, as the last pass left it (listStackRoom.ts). Taken
+  /// back or toggled since (`stackChanged`), the next pass makes its frame anew, as for `tailStale`.
+  private stack: StackBase | undefined;
   private tailTimer: unknown;
   private readonly roomWatchers = new Set<(dropped: number) => void>();
   /// The chat has drawn rows: its opening place (`ListInput.openAt`) is taken, or was not loaded.
@@ -680,6 +705,7 @@ export class ListEngine {
     this.delta = 0;
     // The end the reader asks for is the rows' own: room a running turn's rows gave back goes at once.
     this.dropTailRoom();
+    this.takeStackRoom();
     this.holdFling();
     this.land(from, glide);
     return true;
@@ -1068,6 +1094,7 @@ export class ListEngine {
     this.newer = undefined;
     this.tail = undefined;
     this.tailStale = false;
+    this.stack = undefined;
     this.clock.cancelTimer(this.tailTimer);
     this.tailTimer = undefined;
     this.footed = false;
@@ -1176,8 +1203,10 @@ export class ListEngine {
     const atFoot = (input.restsAtFoot ?? input.loadsOlder) || (known && this.footed);
     // What a running turn's rows gave back stays as room under them: a short chat keeps its seat too.
     const tail = known && this.opened ? this.tailFor(input, placement) : undefined;
-    const held = tail?.hold ?? 0;
-    const seat = held > 0 ? { above: bare.above, below: bare.below + held } : bare;
+    // What of the stack lies over the rows' foot is no room, and a part of it that left keeps its room.
+    const stack = this.stackFor(input, placement, known);
+    const held = (tail?.hold ?? 0) - stack.over;
+    const seat = held !== 0 ? { above: bare.above, below: bare.below + held } : bare;
     const origin = footOrigin(placement.layout.totalHeight, seat, input.viewHeight, atFoot);
     const placed = placedWithOrigin(placement.layout, origin);
     // Rows the client let go of under the view leave their height as room: the content keeps its
@@ -1189,7 +1218,7 @@ export class ListEngine {
     });
     const around = roomAround(placed, input);
     const more = newer.room + held;
-    const room = more > 0 ? { ...around, below: around.below + more } : around;
+    const room = more !== 0 ? { ...around, below: around.below + more } : around;
     const total = contentHeight(placed.totalHeight, room);
     const layout = { ...placed, totalHeight: total };
     const max = Math.max(0, total - input.viewHeight);
@@ -1222,6 +1251,7 @@ export class ListEngine {
       room,
       newer,
       tail,
+      stack,
       origin,
       layout,
       window,
@@ -1246,19 +1276,21 @@ export class ListEngine {
   private tailFor(input: ListInput, placement: Placement): TailRoom | undefined {
     const before = this.current;
     // The gap the layout keeps under the last row counts with the rows: it changes with what ends them.
-    const gap = (layout: PlacedLayout, view: ListInput) => (view.dockSpace > 0 ? layout.restBand : layout.tailGap) ?? 0;
+    // Both ends are read for the stack as it is now: a stack that comes over the view (measured after a
+    // chat's first frame) or goes into the page's flow changes which gap is kept, and no row gave that back.
+    const gap = (layout: PlacedLayout) => (input.dockSpace > 0 ? layout.restBand : layout.tailGap) ?? 0;
     return tailRoomFor(
       this.tail,
       before && {
         rows: before.input.rows,
         geometry: before.placement.layout.geometry,
-        end: before.placement.layout.totalHeight + gap(before.placement.layout, before.input),
+        end: before.placement.layout.totalHeight + gap(before.placement.layout),
         viewTop: this.offset - before.room.above - before.origin,
       },
       {
         rows: input.rows,
         geometry: placement.layout.geometry,
-        end: placement.layout.totalHeight + gap(placement.layout, input),
+        end: placement.layout.totalHeight + gap(placement.layout),
         follows: this.pinned,
         // Rows let go draw nothing: what changes in them is seen by no reader.
         running: input.running === true && input.released !== true,
@@ -1278,7 +1310,7 @@ export class ListEngine {
   /// The room held goes once the view is still for `TAIL_ROOM_QUIET_MS`: each pass that moved the rows
   /// or the room starts the wait anew. `before`: the frame the pass started from.
   private tailSoon(before: ListFrame | undefined, current: ListFrame) {
-    const held = current.tail?.hold ?? 0;
+    const held = (current.tail?.hold ?? 0) + current.stack.blank;
     if (held <= 0.5 || !this.pinned) {
       this.clock.cancelTimer(this.tailTimer);
       this.tailTimer = undefined;
@@ -1288,6 +1320,7 @@ export class ListEngine {
       before !== undefined &&
       before.placement === current.placement &&
       before.room.below === current.room.below &&
+      before.input.dockSpace === current.input.dockSpace &&
       before.input.viewHeight === current.input.viewHeight;
     if (still && this.tailTimer !== undefined) return;
     this.clock.cancelTimer(this.tailTimer);
@@ -1307,10 +1340,103 @@ export class ListEngine {
     if (this.glide || userScrollIntent(node).isHeld()) return this.tailSoon(undefined, current);
     const before = current.origin - this.offset;
     this.dropTailRoom();
+    this.giveStackBlank();
     if (!this.tailStale) return;
     this.pass(undefined, false);
     const dropped = (this.current?.origin ?? current.origin) - this.offset - before;
     if (Math.abs(dropped) >= 0.5) for (const watcher of this.roomWatchers) watcher(dropped);
+  }
+
+  // ---- The bottom stack's part of the room (listStackRoom.ts) ----------------------------------
+
+  /// The stack's parts as `input` gives them.
+  private stackParts(input: ListInput): StackParts {
+    return {
+      space: input.dockSpace,
+      tray: input.dockTray ?? 0,
+      notice: input.dockNotice ?? 0,
+      copy: input.copyDock ?? 0,
+      queued: input.queued,
+    };
+  }
+
+  /// What the room keeps apart from the stack's reach, for rows placed as `placement`: what the room
+  /// took as of the last pass, and what the stack and the rows did since the frame it left. Reads only.
+  private stackFor(input: ListInput, placement: Placement, known: boolean): StackRoom {
+    const before = known ? this.current : undefined;
+    // A chat that has drawn no row yet follows the end unless it opens at a kept place.
+    const follows =
+      known && this.opened ? this.pinned : !(input.openAt && indexOfId(input.rows, input.openAt.rowId, 0) >= 0);
+    const last = input.rows.at(-1);
+    return stackRoomFor(known ? this.stack : undefined, this.stackParts(input), {
+      follows,
+      running: input.running === true,
+      lineLast: last !== undefined && isLiveLine(last),
+      rowsGrew: before ? placement.layout.totalHeight - before.placement.layout.totalHeight : 0,
+      restExtra: input.restExtra,
+      landed: (id) => promptLanded(input.rows, id),
+      withdrawn: (id) => input.queueWithdrawn?.includes(id) === true,
+    });
+  }
+
+  /// What the room has taken of the stack is `next` from now: the next pass makes its frame anew, and
+  /// a frame planned before this one is planned again.
+  private stackChanged(next: StackBase) {
+    if (next === this.stack) return;
+    this.stack = next;
+    this.tailStale = true;
+    this.passes += 1;
+  }
+
+  /// Jump to latest: the room takes all of the stack. Nothing lies over the rows' foot at the end the
+  /// reader asks for, and no blank room is held under it.
+  private takeStackRoom() {
+    if (this.current && this.stack) this.stackChanged(stackTaken(this.stack, this.stackParts(this.current.input)));
+  }
+
+  /// The still view's timer: the blank room held for a tray line or a notice that left goes.
+  private giveStackBlank() {
+    if (this.current && this.stack) this.stackChanged(stackBlankGiven(this.stack, this.stackParts(this.current.input)));
+  }
+
+  /// The reader's wheel down at the end, over a tray list they opened on the rows' foot: the room
+  /// takes the list now, under the view, and the wheel scrolls into it. The view stops following where
+  /// it is, and follows again at the end. So the rows under the list are a scroll away.
+  private giveTrayRoom(wheel: WheelEvent) {
+    const current = this.current;
+    if (!(wheel.deltaY > 0) || !this.pinned || !current || current.stack.opened <= 0.5 || this.released) return;
+    this.pinned = false;
+    this.anchor = anchorAt(current.layout.geometry, current.input.rows, this.offset - current.room.above);
+    this.tailStale = true;
+    this.passes += 1;
+    this.pass(undefined, false, true);
+    // The scroll may never come (a scroller inside a row took the tick): a view that did not move by
+    // then follows again, at the end the room now has (as `heard` does for a tick up).
+    this.unheard();
+    let frames = HEARD_FRAMES;
+    const wait = () => {
+      this.heardFrame = undefined;
+      frames -= 1;
+      if (frames > 0) return void (this.heardFrame = this.clock.frame(wait));
+      const node = this.scroller;
+      if (this.pinned || !node || !this.current) return;
+      if (this.readOffset(node)) return this.after(this.offset, true, false);
+      this.pinned = true;
+      this.anchor = undefined;
+      this.pass(undefined, true);
+    };
+    this.heardFrame = this.clock.frame(wait);
+  }
+
+  /// The reader opened or folded something in the running tray (`on`), or that click changed nothing
+  /// after all (off): what it opens lies over the rows' foot until the rows move anyway.
+  trayToggled(on: boolean) {
+    const stack = this.stack;
+    const current = this.current;
+    if (!stack || !current || stack.toggled === on) return;
+    // A toggle the room still holds something of stays: its fold is under way.
+    if (!on && Math.abs(this.stackParts(current.input).tray - stack.tray) >= 0.5) return;
+    this.stackChanged(stackToggled(stack, on));
   }
 
   /// The rows to mount: the window, and each kept row outside it as a range of its own, in row order.
@@ -1564,6 +1690,7 @@ export class ListEngine {
     this.current = current;
     this.newer = current.newer;
     this.tail = current.tail;
+    this.stack = current.stack;
     this.tailStale = false;
     this.tailSoon(before, current);
     if (current.origin > 0 && input.rows.length > 0) this.footed = true;
@@ -1908,6 +2035,7 @@ export class ListEngine {
     if (event?.type === "wheel" && (event as WheelEvent).deltaY > 0) this.nudge.up = 0;
     // A drag's way is read against its press, so each press and move is kept whatever the view does.
     const drag = event ? this.drag.heard(event) : undefined;
+    if (event?.type === "wheel") this.giveTrayRoom(event as WheelEvent);
     const current = this.current;
     if (!event || !current) return;
     if (!this.pinned) return this.followAtEnd(event);
