@@ -19,9 +19,8 @@ import CmuxNextFocus
 import CmuxNextHibernation
 import CmuxNextWakeups
 
-/// Mirrors one daemon pane into a tab strip and shows the selected tab's
-/// content. Tab selection is client-local (`WindowState.selection`); every
-/// other change is a daemon command (PaneController+Intents).
+/// Mirrors one daemon pane into a tab strip and shows the selected tab's content. Tab selection is client-local
+/// (`WindowState.selection`); every other change is a daemon command (PaneController+Intents).
 final class PaneController: SurfacePresenter, PresentablePane {
     let paneKey: String
     let layoutPaneID: LayoutPaneID
@@ -31,8 +30,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     let stripModel: TabStripModel
     let view: PaneContentView
     unowned let services: AppServices
-    /// Weak: daemon round trips (`Task`s in the intents) can outlive the
-    /// window, and a closed window frees its state.
+    /// Weak: daemon round trips (`Task`s in the intents) can outlive the window, and a closed window frees its state.
     weak var state: WindowState?
     weak var workspace: WorkspaceContentController?
 
@@ -92,8 +90,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         var fullWidthTab = false // PaneFullWidthTabs: the strip shows only the selected tab
         var zoomed = false // the store's zoom of the pane (Toggle Pane Zoom); the zoom marks follow the layout (TabStripModel.zoomsSelected)
         var verticalTabs: PaneVerticalTabs? // WorkspaceVerticalTabs: a list instead of the strip; nil shows the strip
-        /// `pinned-dock-v1`: the pane is in a pinned column (the Home dock): its first tab
-        /// shows no close button.
+        /// `pinned-dock-v1`: the pane is in a pinned column (the Home dock): its first tab shows no close button.
         var keepsFirstTab = false
         /// False in a pinned column that takes no other tab: no new-tab button.
         var takesNewTabs = true
@@ -655,16 +652,13 @@ final class PaneController: SurfacePresenter, PresentablePane {
     var orderedIDs: [StripTabID] { stripModel.orderedTabs.map(\.id) }
 }
 
-/// A pane's mirrored browser tabs (`TabMirrors`, `browser.page.mirror`): tabs of other
-/// panes this strip also lists, shown with their own live page
-/// (plans/cmux-next/shared-browser-tabs.md).
+/// A pane's mirrored browser tabs (`TabMirrors`, `browser.page.mirror`): tabs of other panes this strip also lists,
+/// shown with their own live page (plans/cmux-next/shared-browser-tabs.md).
 ///
-/// Showing a mirror presents the tab's one page here: the surface ledger
-/// takes the view from the tab's own pane (no reload, no second page), and
-/// that pane takes it back when it shows the tab again (a workspace switch
-/// re-shows its selection). While the mirror is on screen it is the page's
-/// presenter, so the page keeps rendering and is never frozen or hibernated
-/// as hidden, though the tab's own workspace is parked.
+/// Showing a mirror presents the tab's one page here: the surface ledger takes the view from the tab's own pane (no
+/// reload, no second page), and that pane takes it back when it shows the tab again (a workspace switch re-shows its
+/// selection). While the mirror is on screen it is the page's presenter, so the page keeps rendering and is never
+/// frozen or hibernated as hidden, though the tab's own workspace is parked.
 extension PaneController {
     /// Mirrored tab `id` as this pane may list or present it, with its incognito answer: nil for a tab that closed, that is this pane's own, whose page the app does
     /// not draw (a daemon-rendered or app browser tab), or that the pane may not mirror (`AppServices.mirrorSource`: nothing shows across incognito and normal windows).
@@ -694,11 +688,10 @@ extension PaneController {
         }
     }
 
-    /// The page of mirrored tab `key`, made or woken like its own pane would; nil for any other key.
-    /// A mirror yields while another pane draws the page on screen (its own pane, or another
-    /// window's mirror): one view draws in one place, and taking it back and forth would blank one
-    /// pane and move the page view each frame. It shows the page again on its next show once that
-    /// pane stops drawing it (its workspace parked).
+    /// The page of mirrored tab `key`, made or woken like its own pane would; nil for any other key. A mirror yields
+    /// while another pane draws the page on screen (its own pane, or another window's mirror): one view draws in one
+    /// place, and taking it back and forth would blank one pane and move the page view each frame. It shows the page
+    /// again on its next show once that pane stops drawing it (its workspace parked).
     func mirroredContent(for key: String) -> TabContent? {
         guard services.tabMirrors.mirrors(key, in: paneKey), let tab = liveMirror(key)?.tab else { return nil }
         if let owner = services.cache.presenter(of: key), owner !== self, services.cache.isRendering(key) { return nil }

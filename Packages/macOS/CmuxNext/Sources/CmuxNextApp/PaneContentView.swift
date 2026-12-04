@@ -13,12 +13,10 @@ import CmuxNextWakeups
 import Observation
 import os
 
-/// One layout leaf: the pane's tab strip on top (or at the bottom,
-/// `tabs.barPosition`, R109) and the selected tab's content beside it.
-/// Manual frame layout; heights come from live design tokens.
-/// The strip is the pane's header, or with the strip at the bottom its
-/// footer: the layout's border and rounded corners trace the content host
-/// between them, a browser's toolbar included.
+/// One layout leaf: the pane's tab strip on top (or at the bottom, `tabs.barPosition`, R109) and the selected tab's
+/// content beside it. Manual frame layout; heights come from live design tokens. The strip is the pane's header, or
+/// with the strip at the bottom its footer: the layout's border and rounded corners trace the content host between
+/// them, a browser's toolbar included.
 final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome {
     let stripView: TabStripView
     /// The strip's colors: its pane's scope, subtler while another pane has focus (`setChromeEmphasis`). Chrome, not
@@ -42,8 +40,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var onResize: (() -> Void)?
     var onPaneHeaderHeightChange: (() -> Void)?
     private var contentCornerRadius: CGFloat = 0
-    /// The edge the strip sits on (`tabs.barPosition`, R109); follows
-    /// `DesignSettings` (`observePlacement`).
+    /// The edge the strip sits on (`tabs.barPosition`, R109); follows `DesignSettings` (`observePlacement`).
     var barPosition: TabBarPosition = .top {
         didSet { if barPosition != oldValue { updateBand() } }
     }
@@ -107,15 +104,13 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var launchImageInvokesResizeCallback = true
     /// Runs once when the launch image goes (`clearLaunchImage`).
     var onLaunchImageCleared: (() -> Void)?
-    /// Asked when the launch image's limit is up, before it goes: `false` keeps the frame, because
-    /// the page it stands in for is still coming and dropping it now would leave the pane empty
-    /// (`PaneContentView+LaunchImage`). Nil means the limit clears it, as it does for a frame held
-    /// over a page that has already painted.
+    /// Asked when the launch image's limit is up, before it goes: `false` keeps the frame, because the page it stands
+    /// in for is still coming and dropping it now would leave the pane empty (`PaneContentView+LaunchImage`). Nil means
+    /// the limit clears it, as it does for a frame held over a page that has already painted.
     var launchImageMayClear: (() -> Bool)?
     let launchImageDeadline = DemandTimer(owner: "pane.launch-image")
     let launchReveal: LaunchReveal // holds `contentHost` clear; a launch image releases it
-    /// Browsers this pane showed before, kept in place and hidden, oldest
-    /// first (`PaneContentView+Parking`).
+    /// Browsers this pane showed before, kept in place and hidden, oldest first (`PaneContentView+Parking`).
     var parked: [ParkedContent] = []
     var keepsClosedPage: ((NSView) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` moved it
     let browserChrome = BrowserPaneChrome()  // the pane's browser tabs' one chrome
@@ -268,9 +263,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// toolbar does not: it is inside the content area).
     private var innerChrome: PaneContentChrome? { visibleContent as? PaneContentChrome }
 
-    /// A chat with its native tab strip hidden still owns the top strip in its
-    /// webview. Keep the pane ring below that strip so focus does not draw an
-    /// extra hairline above the chat header (Austin, 2026-10-23).
+    /// A chat with its native tab strip hidden still owns the top strip in its webview. Keep the pane ring below that
+    /// strip so focus does not draw an extra hairline above the chat header (Austin, 2026-10-23).
     private var hiddenAgentHeaderHeight: CGFloat {
         guard hidesStrip, visibleContent is AgentPaneView else { return 0 }
         return PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
@@ -286,9 +280,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// (between its page and a bottom toolbar) it is inside the content area.
     var paneFooterHeight: CGFloat { barPosition == .bottom && !isBandActive ? shownStripHeight : 0 }
 
-    /// The strip's height: its tabs sit with equal gaps above (from the
-    /// pane cell's top, through the pane padding) and below (to the content
-    /// border), on this window's pixel grid (`PaneChromeMetrics`).
+    /// The strip's height: its tabs sit with equal gaps above (from the pane cell's top, through the pane padding) and
+    /// below (to the content border), on this window's pixel grid (`PaneChromeMetrics`).
     var stripHeight: CGFloat {
         hidesStrip ? 0 : PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
     }
@@ -333,9 +326,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         reportHeaderIfChanged()
     }
 
-    /// Swaps the hosted content view. Returns the previous one. Focus is
-    /// not handled here: the window's `FocusCoordinator` re-targets the
-    /// keyboard when the pane reports the new content.
+    /// Swaps the hosted content view. Returns the previous one. Focus is not handled here: the window's
+    /// `FocusCoordinator` re-targets the keyboard when the pane reports the new content.
     @discardableResult
     func show(_ view: NSView?) -> NSView? {
         let previous = content
@@ -476,9 +468,8 @@ extension PaneContentView: TitlebarPressDeciding {
     func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { stripView.trailingRowPress(atWindowPoint: windowPoint, in: self) }
 }
 
-/// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
-/// them up with the page's own clock. Debug level: nothing is written unless
-/// a `log stream --level debug` reads category "tab-switch".
+/// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line them up with the page's own clock. Debug
+/// level: nothing is written unless a `log stream --level debug` reads category "tab-switch".
 private extension PaneContentView {
     static let tabSwitchLog = Logger(subsystem: "com.cmuxterm.app.next", category: "tab-switch")
     static func tabSwitchMark(_ name: String) { tabSwitchLog.debug("tab-switch \(name, privacy: .public) \(Date().timeIntervalSince1970 * 1_000, format: .fixed(precision: 3), privacy: .public)") }

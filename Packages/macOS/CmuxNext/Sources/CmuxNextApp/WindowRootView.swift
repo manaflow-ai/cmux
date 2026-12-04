@@ -9,33 +9,26 @@ import CmuxNextSidebar
 import CmuxNextTerminal
 import Observation
 
-/// Window content: the sidebar flush on the leading edge (traffic lights sit
-/// on its top), or on the trailing edge (`sidebar.side`, R109; the traffic
-/// lights then sit over the top-left tab strip), and the workspace layout
-/// beside it. `window.titlebar`
-/// "minimal" (the default) has no titlebar strip: the layout reaches the
-/// window's top edge, the traffic lights sit in the top row (the sidebar
-/// header, or with the sidebar hidden the top-left tab strip, which starts
-/// after them), and that row's empty space moves the window. "standard"
-/// adds a compact titlebar across the content column with the workspace
-/// name. Every surface is the one surface token
-/// (`Palette.surfaceBackground`), so sidebar, titlebar, tab strip and
-/// terminal read as one sheet with no panel edges or seams. In a
-/// translucent window that sheet is one material with one theme tint
-/// (`backdropView`, the bottom subview) and everything above it is clear.
+/// Window content: the sidebar flush on the leading edge (traffic lights sit on its top), or on the trailing edge
+/// (`sidebar.side`, R109; the traffic lights then sit over the top-left tab strip), and the workspace layout beside it.
+/// `window.titlebar` "minimal" (the default) has no titlebar strip: the layout reaches the window's top edge, the
+/// traffic lights sit in the top row (the sidebar header, or with the sidebar hidden the top-left tab strip, which
+/// starts after them), and that row's empty space moves the window. "standard" adds a compact titlebar across the
+/// content column with the workspace name. Every surface is the one surface token (`Palette.surfaceBackground`), so
+/// sidebar, titlebar, tab strip and terminal read as one sheet with no panel edges or seams. In a translucent window
+/// that sheet is one material with one theme tint (`backdropView`, the bottom subview) and everything above it is
+/// clear.
 final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     let titlebar = TitlebarView()
     /// The window's one material and tint (`WindowBackdrop`); its glass keeps the key look through `activeLook`.
     let backdropView: WindowMaterialView
-    /// Whether Reduce Transparency is on (tests pin it; the host setting
-    /// differs between machines). Internal, not private: the painting itself
-    /// is in `WindowRootView+Surface`.
+    /// Whether Reduce Transparency is on (tests pin it; the host setting differs between machines). Internal, not
+    /// private: the painting itself is in `WindowRootView+Surface`.
     let reduceTransparency: @MainActor () -> Bool
     /// Sets the window's behind-window blur radius (tests record it).
     /// Internal for the same reason as `reduceTransparency`.
     let applyWindowBlur: @MainActor (NSWindow, Int) -> Void
-    /// The workspace content: the curved main pane, inset and rounded
-    /// (cx-rkgu), or edge to edge.
+    /// The workspace content: the curved main pane, inset and rounded (cx-rkgu), or edge to edge.
     let contentHost = MainPaneCardView(frame: .zero)
     /// The shade over the chrome around the curved main pane.
     let mainPaneShade = MainPaneChromeShadeView(frame: .zero)
@@ -66,23 +59,19 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// The top-left toolbar band (R68): the static sidebar toggle, above
     /// the sidebar so it takes clicks while the sidebar animates.
     let toolbarBand = TitlebarToolbarBand(frame: .zero)
-    /// The top row the title bar buttons reveal over (R83): full width,
-    /// takes no clicks.
+    /// The top row the title bar buttons reveal over (R83): full width, takes no clicks.
     let titlebarRevealRegion = PassThroughView(frame: .zero)
-    /// A patch under the traffic lights that fades in with the buttons. It
-    /// is a theme fill, not a second glass material: the window keeps its
-    /// one root material (WindowRootMaterialTests).
+    /// A patch under the traffic lights that fades in with the buttons. It is a theme fill, not a second glass
+    /// material: the window keeps its one root material (WindowRootMaterialTests).
     let trafficLightsGlass = TrafficLightsPatch(frame: .zero)
-    /// The sidebar toggle, Back, Forward and the glass patch. With the
-    /// sidebar open they show (unless Minimal Mode or `sidebar.controlsOnHover`); with it
-    /// hidden, `window.titlebarButtons` hover hides them until the top row is
+    /// The sidebar toggle, Back, Forward and the glass patch. With the sidebar open they show (unless Minimal Mode or
+    /// `sidebar.controlsOnHover`); with it hidden, `window.titlebarButtons` hover hides them until the top row is
     /// hovered (`applyTitlebarButtonsMode`).
     private(set) lazy var titlebarReveal = HoverReveal(region: titlebarRevealRegion)
     /// Held while the pointer is over the sidebar (its chrome reveal).
     var sidebarHoverHold: HoverReveal.Hold?
-    /// The sidebar is hidden (WindowController follows the sidebar model).
-    /// The toggle's glyph follows; the band's width follows the sidebar's
-    /// on-screen width instead (`toolbarBandPresence`).
+    /// The sidebar is hidden (WindowController follows the sidebar model). The toggle's glyph follows; the band's width
+    /// follows the sidebar's on-screen width instead (`toolbarBandPresence`).
     var sidebarHidden = false {
         didSet {
             toolbarBand.showSidebarState(hidden: sidebarHidden)
@@ -224,9 +213,8 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         needsLayout = true
     }
 
-    /// A view shown in the top row after the traffic lights while
-    /// `showsTitlebarBadge` (the incognito badge when the sidebar, whose
-    /// header shows it otherwise, is hidden). Strips under it start after it
+    /// A view shown in the top row after the traffic lights while `showsTitlebarBadge` (the incognito badge when the
+    /// sidebar, whose header shows it otherwise, is hidden). Strips under it start after it
     /// (`TitlebarAccessoryHosting`).
     var titlebarBadge: NSView? {
         didSet {
@@ -258,12 +246,11 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// The main pane card moved or resized (every frame of a sidebar slide, its last included).
     var onMainPaneMove: (() -> Void)?
 
-    /// Work after the window's layout pass (`ShellWindow.layoutIfNeeded`),
-    /// when every frame is final: the agent cursor goes back on top after a
-    /// reorder that added no view (no add hook ran), and the sidebar stays
-    /// above Chromium pages and pane overlays (R126) as an occluder of the
-    /// window's overlay host. The sidebar's resize band gets a catcher panel
-    /// above pages, like a pane divider's hit area. The lights only after a pass that laid out a view (`placesTrafficLights`).
+    /// Work after the window's layout pass (`ShellWindow.layoutIfNeeded`), when every frame is final: the agent cursor
+    /// goes back on top after a reorder that added no view (no add hook ran), and the sidebar stays above Chromium
+    /// pages and pane overlays (R126) as an occluder of the window's overlay host. The sidebar's resize band gets a
+    /// catcher panel above pages, like a pane divider's hit area. The lights only after a pass that laid out a view
+    /// (`placesTrafficLights`).
     func windowDidLayout(placesTrafficLights: Bool = true) {
         (window as? ShellWindow)?.overlayLayer.setSidebarResizeBand(sidebar.resizeBandInWindow) // before the guard: needs no overlay host
         if placesTrafficLights, let window { TrafficLightsLine.apply(in: window) } // AppKit's own titlebar layout in this pass put them back at its place
@@ -346,11 +333,10 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
 
-    /// Replaces the shown content. A workspace's view stays in the window, hidden (its controller
-    /// keeps it mounted and removes it at teardown), so a switch moves no view out of the window or
-    /// back: no window re-entry, no observer churn (I6). Other content leaves. A top page that has not
-    /// painted (a transparent web view) shows once it paints; the outgoing content stays until
-    /// then, as in a pane (no-flicker audit).
+    /// Replaces the shown content. A workspace's view stays in the window, hidden (its controller keeps it mounted and
+    /// removes it at teardown), so a switch moves no view out of the window or back: no window re-entry, no observer
+    /// churn (I6). Other content leaves. A top page that has not painted (a transparent web view) shows once it paints;
+    /// the outgoing content stays until then, as in a pane (no-flicker audit).
     func show(_ view: NSView) {
         guard content !== view else { return }
         let previous = content
@@ -416,23 +402,19 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         view.autoresizingMask = []
     }
 
-    /// Paints only this view. The window's opacity and background are set by
-    /// `applyBackdrop(to:)` before the window installs this view: AppKit
-    /// calls this hook from inside `NSWindow.contentView`'s setter, and a
-    /// window background change there drops the theme frame's backdrop view
-    /// that the setter places the content relative to, so the content lands
-    /// above the titlebar and its opaque layer hides the traffic lights
-    /// (nxdog12).
+    /// Paints only this view. The window's opacity and background are set by `applyBackdrop(to:)` before the window
+    /// installs this view: AppKit calls this hook from inside `NSWindow.contentView`'s setter, and a window background
+    /// change there drops the theme frame's backdrop view that the setter places the content relative to, so the
+    /// content lands above the titlebar and its opaque layer hides the traffic lights (nxdog12).
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         paintBackground()
         applyMainPane() // the window's lit rim (`Metrics.windowEdgeInset`) depends on the window
     }
 
-    /// A later subview must not cover the window's agent cursor while it
-    /// lives here (the overlay panel is detached): the host raises it again.
-    /// The positioned add places the view after `didAddSubview`, so it
-    /// raises once more when the add returns.
+    /// A later subview must not cover the window's agent cursor while it lives here (the overlay panel is detached):
+    /// the host raises it again. The positioned add places the view after `didAddSubview`, so it raises once more when
+    /// the add returns.
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
         if let window { WindowOverlayHost.existingHost(for: window)?.contentViewDidAddSubview(subview) }
@@ -453,11 +435,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         themeDidChange()
     }
 
-    /// Surface color plus window opacity: a translucent background
-    /// (`background-opacity`, `background-blur`, or cmux.json's
-    /// `appearance.backgroundOpacity` and `appearance.backgroundBlur`)
-    /// makes the whole window one material with the theme tint over it
-    /// (`WindowBackdrop`). Re-run on theme and Reduce Transparency changes.
+    /// Surface color plus window opacity: a translucent background (`background-opacity`, `background-blur`, or
+    /// cmux.json's `appearance.backgroundOpacity` and `appearance.backgroundBlur`) makes the whole window one material
+    /// with the theme tint over it (`WindowBackdrop`). Re-run on theme and Reduce Transparency changes.
     func themeDidChange() {
         paintBackground()
         updateMainPaneShade()

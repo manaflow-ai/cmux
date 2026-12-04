@@ -17,13 +17,11 @@ import os
 
 private let fallbackLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser.engine")
 
-/// Owns every terminal surface and browser page in the process
-/// (architecture.md 4). Surfaces are keyed by tab, not by pane: a tab moved
-/// to another pane keeps its surface and the destination pane reparents the
-/// view (`SurfaceLedger`). Surfaces exist for tabs presented on screen or in
-/// the keep-alive band (off-screen columns within one viewport width, paused)
-/// plus an LRU of 8 recently hidden ones; older hidden surfaces are destroyed and re-attach
-/// from the daemon replay when shown. Previews of destroyed surfaces stay in a 32 MB image LRU.
+/// Owns every terminal surface and browser page in the process (architecture.md 4). Surfaces are keyed by tab, not by
+/// pane: a tab moved to another pane keeps its surface and the destination pane reparents the view (`SurfaceLedger`).
+/// Surfaces exist for tabs presented on screen or in the keep-alive band (off-screen columns within one viewport width,
+/// paused) plus an LRU of 8 recently hidden ones; older hidden surfaces are destroyed and re-attach from the daemon
+/// replay when shown. Previews of destroyed surfaces stay in a 32 MB image LRU.
 final class TabContentCache {
     private let daemon: DaemonService
     var terminals: [String: TerminalEntry] = [:]
@@ -64,12 +62,10 @@ final class TabContentCache {
     let pageThumbnails = PreviewImageCache(capacityBytes: 16 << 20)
     var pageThumbnailVersions: [String: Int] = [:], pageThumbnailURLs: [String: String] = [:] // URLs: hibernation's (none for a blank one)
     var pageCapturesInFlight: Set<String> = []
-    /// How long a leave capture may take before its thumbnail is dropped
-    /// (the capture runs on the main thread). Tests that do not test this
-    /// deadline use the shared 30 s test configuration.
+    /// How long a leave capture may take before its thumbnail is dropped (the capture runs on the main thread). Tests
+    /// that do not test this deadline use the shared 30 s test configuration.
     var pageCaptureDeadline: Duration = .seconds(2)
-    /// Pages revealed since their last hide: the next hide captures their
-    /// thumbnail (`TabContentCache+Lifecycle`).
+    /// Pages revealed since their last hide: the next hide captures their thumbnail (`TabContentCache+Lifecycle`).
     var shownPages: Set<String> = []
     /// Over the Chromium engine's stores, so both engines share them (``BrowserSharedStores``).
     let webKit: WebKitEngine
@@ -111,12 +107,11 @@ final class TabContentCache {
     var crashedPages: Set<String> = []
     /// A restored tab (not opened in this run) started its page (`AppRunMarker.notePageStarted`).
     var onRestoredPageStart: ((String) -> Void)?
-    /// A web page was mounted for a tab, whatever opened it (a daemon tab or a pane's local tab, a
-    /// link, a popup, a duplicate, an agent, a restore): the app notes that the browser was used
-    /// (AgentPaneFeatureTipRecords). Called from ``mount(_:as:)``, the one place every page passes,
-    /// for ``isBrowserPage(_:)`` pages only: the app's own pages in a browser tab (History,
-    /// Bookmarks, Agent Activity, Screenshots, Vault, Remote View, a machine's not-ready page) are
-    /// not browser use.
+    /// A web page was mounted for a tab, whatever opened it (a daemon tab or a pane's local tab, a link, a popup, a
+    /// duplicate, an agent, a restore): the app notes that the browser was used (AgentPaneFeatureTipRecords). Called
+    /// from ``mount(_:as:)``, the one place every page passes, for ``isBrowserPage(_:)`` pages only: the app's own
+    /// pages in a browser tab (History, Bookmarks, Agent Activity, Screenshots, Vault, Remote View, a machine's
+    /// not-ready page) are not browser use.
     var onBrowserTab: (() -> Void)?
 
     /// Whether `page` is a web page on a browser engine (WebKit, Chromium, or a Chromium tab waiting
@@ -141,8 +136,7 @@ final class TabContentCache {
     var profileBadge: ((String) -> BrowserProfileBadge?)?
     /// The omnibar and tab-strip machine chip of tab `key` for a URL.
     var machineBadge: ((String, URL?) -> (text: String, help: String)?)?
-    /// The tab with durable id `key` on any machine (`browserTabs` only
-    /// knows the local daemon).
+    /// The tab with durable id `key` on any machine (`browserTabs` only knows the local daemon).
     var findTab: ((String) -> TabModel?)?
     /// A CEF page finished its asynchronous creation; panes showing `key` re-show.
     var onBrowserReady: ((String) -> Void)?
@@ -152,16 +146,14 @@ final class TabContentCache {
     /// Routes app shortcuts before a Chromium page window sees them (a CEF
     /// page window is key, so `ShellWindow` never gets the key).
     weak var keyRouter: KeyRouter?
-    /// A page's chrome hands the keyboard back to page `key` (find bar
-    /// closed, address bar editing ended); the App routes it through the
-    /// window's focus coordinator.
+    /// A page's chrome hands the keyboard back to page `key` (find bar closed, address bar editing ended); the App
+    /// routes it through the window's focus coordinator.
     var onPageFocusRequest: ((String) -> Void)?
     /// A provisional split's terminal tab got its daemon surface on a daemon (``awaitConfirm(_:of:daemon:)``).
     var onTerminalConfirmed: ((TabModel, DaemonService) -> Void)?
     /// Every new page's chrome gets this (the page info bubble's registry router).
     var onBrowserEntryCreated: ((BrowserEntry) -> Void)?
-    /// The Extensions (puzzle) menu handler of Chromium tab `key` (the App's
-    /// action registry, `ExtensionMenuRouter`).
+    /// The Extensions (puzzle) menu handler of Chromium tab `key` (the App's action registry, `ExtensionMenuRouter`).
     var makeExtensionMenuHandler: ((String) -> (any ExtensionMenuHandling)?)?
     /// Page `key`'s docked DevTools opened (and takes the keyboard) or
     /// closed; the App routes it through the window's focus coordinator.
@@ -246,8 +238,7 @@ final class TabContentCache {
                          resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
                          burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.attachEndpoint() })
     }
-    /// Tab ids whose Ghostty surface has focus (first responder in the key
-    /// window), for `debug.focus`.
+    /// Tab ids whose Ghostty surface has focus (first responder in the key window), for `debug.focus`.
     var focusedTerminalTabs: [String] {
         terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted()
     }
@@ -269,12 +260,11 @@ final class TabContentCache {
 
     func existingBrowser(_ key: String) -> BrowserEntry? { browsers[key] }
 
-    /// The page for a daemon browser tab on the engine its record names,
-    /// written back to the record (url, title, favicon) while it lives.
-    /// CEF starts lazily and creates tabs asynchronously (nil until ready); a New Tab page while it runs is made now.
-    /// A Chromium record opens in WebKit when CEF is missing or fails to
-    /// start (`ChromiumFallbackLog`: typed reason, one notice per process);
-    /// the record keeps naming Chromium, so a build with CEF restores it.
+    /// The page for a daemon browser tab on the engine its record names, written back to the record (url, title,
+    /// favicon) while it lives. CEF starts lazily and creates tabs asynchronously (nil until ready); a New Tab page
+    /// while it runs is made now. A Chromium record opens in WebKit when CEF is missing or fails to start
+    /// (`ChromiumFallbackLog`: typed reason, one notice per process); the record keeps naming Chromium, so a build with
+    /// CEF restores it.
     func browser(for tab: TabModel) -> BrowserEntry? {
         let key = tab.id
         let daemon = browserTabs.daemon(for: tab)
@@ -341,10 +331,9 @@ final class TabContentCache {
         return standIn == nil ? nil : browsers[key]
     }
 
-    /// The URL a browser record may open here. A record from a remote
-    /// machine's tree opens only web pages (`RemoteRelayPolicy`): a remote
-    /// host must not make this Mac load `file:` or `javascript:` content or
-    /// launch an app through a custom scheme.
+    /// The URL a browser record may open here. A record from a remote machine's tree opens only web pages
+    /// (`RemoteRelayPolicy`): a remote host must not make this Mac load `file:` or `javascript:` content or launch an
+    /// app through a custom scheme.
     private func recordURL(_ tab: TabModel) -> URL? {
         guard let services = pageRequests.services, !services.machines.daemon(forTab: tab).isLocal else {
             return browserTabs.startURL(for: tab).flatMap(URL.init(string:))
@@ -359,9 +348,8 @@ final class TabContentCache {
             id: BrowserTabID(rawValue: key), profile: browserProfile?(key) ?? .default, initialURL: url))
     }
 
-    /// `base` with the remote-localhost store of `tab` (every Chromium page a
-    /// tab gets goes through here, a hibernated page waking included). A
-    /// failed proxy start leaves the page blank, never on this Mac's localhost.
+    /// `base` with the remote-localhost store of `tab` (every Chromium page a tab gets goes through here, a hibernated
+    /// page waking included). A failed proxy start leaves the page blank, never on this Mac's localhost.
     func chromiumConfiguration(for tab: TabModel?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration {
         await browserRouting.configuration(for: tab, base: base, configure: configureBrowser)
     }
@@ -378,9 +366,8 @@ final class TabContentCache {
         browserTabs.tabModel(key) ?? findTab?(key)
     }
 
-    /// Re-creates Chromium page `key` in the other remote-localhost store
-    /// with `url` (its navigation left the store; `BrowserTabIntent.rerouteStore`).
-    /// The daemon record keeps the tab; the new page writes its URL back.
+    /// Re-creates Chromium page `key` in the other remote-localhost store with `url` (its navigation left the store;
+    /// `BrowserTabIntent.rerouteStore`). The daemon record keeps the tab; the new page writes its URL back.
     func reroute(_ key: String, to url: URL) {
         guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef,
               pendingBrowsers.insert(key).inserted else { return }
@@ -430,10 +417,9 @@ final class TabContentCache {
         return entry
     }
 
-    /// Wraps a live page in chrome, keyed by tab id. Pages route their
-    /// requests (links in new tabs, popups, `window.close()`) to
-    /// `pageRequests`; Chromium pages route app shortcuts to `keyRouter`
-    /// (their page window is key, so `ShellWindow` never sees the key).
+    /// Wraps a live page in chrome, keyed by tab id. Pages route their requests (links in new tabs, popups,
+    /// `window.close()`) to `pageRequests`; Chromium pages route app shortcuts to `keyRouter` (their page window is
+    /// key, so `ShellWindow` never sees the key).
     @discardableResult
     func install(_ page: any BrowserTab, for key: String) -> BrowserEntry {
         page.delegate = pageRequests
@@ -489,8 +475,7 @@ final class TabContentCache {
         return true
     }
 
-    /// Swaps `tab`'s page for `page` (an adopted popup that arrived after
-    /// the tab's placeholder page was created).
+    /// Swaps `tab`'s page for `page` (an adopted popup that arrived after the tab's placeholder page was created).
     func replacePage(of tab: TabModel, with page: any BrowserTab) {
         let key = tab.id
         browserTabs.untrack(key)
@@ -499,11 +484,9 @@ final class TabContentCache {
         onBrowserReady?(key)
     }
 
-    /// Replaces `key`'s page (hibernation, restore): the old page closes,
-    /// the record write-back follows the new one, and panes showing `key`
-    /// re-show with the new view. A page woken from hibernation passes the
-    /// state it slept on (`asleep`): its omnibar shows that address from the
-    /// first frame, not the new page's blank one.
+    /// Replaces `key`'s page (hibernation, restore): the old page closes, the record write-back follows the new one,
+    /// and panes showing `key` re-show with the new view. A page woken from hibernation passes the state it slept on
+    /// (`asleep`): its omnibar shows that address from the first frame, not the new page's blank one.
     func swapPage(_ key: String, with page: any BrowserTab, asleep: BrowserTabState? = nil) {
         browserTabs.untrack(key)
         browsers.removeValue(forKey: key)?.close()
@@ -545,9 +528,8 @@ final class TabContentCache {
 /// A pane that shows cached content.
 @MainActor
 protocol SurfacePresenter: AnyObject {
-    /// `key`'s view now belongs to another presenter, or its surface was
-    /// destroyed. Drop the view if it is still installed here; do not
-    /// withdraw or pause it.
+    /// `key`'s view now belongs to another presenter, or its surface was destroyed. Drop the view if it is still
+    /// installed here; do not withdraw or pause it.
     func surfaceWasDisplaced(_ key: String)
     /// `key`, which another presenter took from this one, has no presenter now (it went, or showed another tab):
     /// show it again if it is still the selected tab and nothing shows here.

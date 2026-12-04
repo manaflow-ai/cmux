@@ -2,17 +2,13 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextBrowser
 
-/// Presentation, warm set and the content lifecycle of `TabContentCache`
-/// (plans/cmux-next/tab-lifecycle.md).
+/// Presentation, warm set and the content lifecycle of `TabContentCache` (plans/cmux-next/tab-lifecycle.md).
 ///
-/// The ledger says which pane presents a tab and whether it renders; each
-/// rendering change becomes one `ContentLifecycle` event, and its effects
-/// are applied here synchronously and in order. Nothing between an event
-/// and its effects awaits, and the only asynchronous steps (a terminal
-/// preview, a page being created or restored) come back with the token of
-/// the effect that started them and are dropped when it is no longer
-/// current. That is what keeps a late completion from hiding, showing or
-/// reparenting the view of a newer selection.
+/// The ledger says which pane presents a tab and whether it renders; each rendering change becomes one
+/// `ContentLifecycle` event, and its effects are applied here synchronously and in order. Nothing between an event and
+/// its effects awaits, and the only asynchronous steps (a terminal preview, a page being created or restored) come back
+/// with the token of the effect that started them and are dropped when it is no longer current. That is what keeps a
+/// late completion from hiding, showing or reparenting the view of a newer selection.
 extension TabContentCache {
     // MARK: Presentation
 
@@ -25,8 +21,7 @@ extension TabContentCache {
         apply(ledger.present(key, by: owner, presence: presence))
     }
 
-    /// `presenter` stopped showing `key`. Ignored when another presenter
-    /// took it meanwhile (the tab moved there).
+    /// `presenter` stopped showing `key`. Ignored when another presenter took it meanwhile (the tab moved there).
     func withdraw(_ key: String, by presenter: any SurfacePresenter) {
         if ledger.owner(of: key) == ObjectIdentifier(presenter) { withdrawnBy[key] = WeakPresenter(value: presenter) } // only its owner's withdraw counts: a closing pane still holds the release
         apply(ledger.withdraw(key, by: ObjectIdentifier(presenter)))
@@ -87,9 +82,8 @@ extension TabContentCache {
         terminals[key] != nil || browsers[key].map { !($0.tab is HibernatedBrowserTab) } == true
     }
 
-    /// The tabs of a hibernated workspace (plans/cmux-next/workspace-hibernation-DESIGN.md), after its
-    /// panes left: terminal surfaces go now, pages are discarded after their own checks, chat pages
-    /// go keeping their session.
+    /// The tabs of a hibernated workspace (plans/cmux-next/workspace-hibernation-DESIGN.md), after its panes left:
+    /// terminal surfaces go now, pages are discarded after their own checks, chat pages go keeping their session.
     /// `byPerson`: the person's Hibernate Workspace (its pages never wake on a hover).
     func hibernateTabs(_ keys: [String], byPerson: Bool = false) {
         for key in keys {
@@ -149,15 +143,13 @@ extension TabContentCache {
         }
     }
 
-    /// A page put into a tab whose lifecycle already has a record: a replacement (`swapPage`,
-    /// `replacePage`, a `reroute` between pages), a deferred page started (`startDeferred`) or a
-    /// Chromium retry. The record's phase does not change, so no reveal or conceal follows and
-    /// `.adopted` is ignored: the page takes the tab's visibility here (`shownPages`, which reveal
-    /// and conceal keep whether or not the tab had a page then). A tab on screen shows it at once
-    /// (a remote view tab's Connect starts its stream here), and a hidden tab's is hidden: a new
-    /// Chromium page starts visible, and one put into a page area already hidden never gets the
-    /// hide that conceals it, so it drew under the tab on screen (Leo, 2026-11-05: a Cloud chat's
-    /// Claude sign-in page showing through the agent pane).
+    /// A page put into a tab whose lifecycle already has a record: a replacement (`swapPage`, `replacePage`, a
+    /// `reroute` between pages), a deferred page started (`startDeferred`) or a Chromium retry. The record's phase does
+    /// not change, so no reveal or conceal follows and `.adopted` is ignored: the page takes the tab's visibility here
+    /// (`shownPages`, which reveal and conceal keep whether or not the tab had a page then). A tab on screen shows it
+    /// at once (a remote view tab's Connect starts its stream here), and a hidden tab's is hidden: a new Chromium page
+    /// starts visible, and one put into a page area already hidden never gets the hide that conceals it, so it drew
+    /// under the tab on screen (Leo, 2026-11-05: a Cloud chat's Claude sign-in page showing through the agent pane).
     private func takeTabVisibility(_ key: String) {
         guard lifecycle.phase(key) != .unmounted, let entry = browsers[key] else { return }
         entry.tab.setContentVisible(shownPages.contains(key))
