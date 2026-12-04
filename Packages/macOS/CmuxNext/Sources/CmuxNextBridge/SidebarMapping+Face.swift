@@ -162,7 +162,9 @@ extension SidebarMapping {
         // page opened in a split no longer keeps the mark after a click back into the work (Leo, 2026-10-21:
         // "why did this turn into the githb favicon?" came from the daemon's stale focus stamp).
         let iconTab = focused ?? face
-        let iconPage = iconTab?.id == face?.id ? page : iconTab.flatMap { browserFaces[$0.id] ?? options.pageFace(workspace, $0, nil) }
+        // Every browser tab's face is in `browserFaces`; a focused tab of another kind lends no favicon or page icon, so
+        // its face is not asked: that ask named it (the auto namer's reads, each tracked by this row) and dropped the name.
+        let iconPage = iconTab?.id == face?.id ? page : iconTab.flatMap { browserFaces[$0.id] }
         let entries = workspace.status?.entries ?? []
         func entry(_ index: Int?) -> String? { index.flatMap { entries.indices.contains($0) ? entries[$0].text : nil } }
         // An unnamed Cloud workspace whose shell idles at its home reads "Terminal" (`homeShellTitle`), its header

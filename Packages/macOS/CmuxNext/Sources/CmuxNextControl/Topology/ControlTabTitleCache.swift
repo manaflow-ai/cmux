@@ -30,10 +30,11 @@ public final class ControlTabTitleCache {
     private var nextGeneration: UInt64 = 0
     /// Generations whose tracking fired; written inside the mutation.
     private nonisolated let stale = Mutex<Set<UInt64>>([])
-    private let onStale: @MainActor () -> Void
+    private nonisolated let onStale: @Sendable () -> Void
 
-    /// `onStale` runs after a kept workspace's titles went stale (the publisher's tracking does not re-read them).
-    public init(onStale: @escaping @MainActor () -> Void) {
+    /// `onStale` runs synchronously inside the mutation that staled a kept workspace's titles (the publisher's
+    /// tracking does not re-read them): it only enqueues the publish, once per burst (``ControlWorkspaceInfoCache``).
+    public init(onStale: @escaping @Sendable () -> Void) {
         self.onStale = onStale
     }
 
@@ -73,8 +74,7 @@ public final class ControlTabTitleCache {
         let titles = withObservationTracking { build(model) } onChange: { [weak self] in
             guard let self else { return }
             self.stale.withLock { _ = $0.insert(generation) }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            Task { @MainActor [weak self] in self?.onStale() }
+            self.onStale()
         }
         return Entry(model: model, titles: titles, generation: generation)
     }

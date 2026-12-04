@@ -211,17 +211,17 @@ enum PaneHandlers {
     private static func bindFocus(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         let directions: [(ActionID, LayoutDirection)] = [("focusLeft", .left), ("focusRight", .right), ("focusUp", .up), ("focusDown", .down)]
         for (id, direction) in directions {
-            registry.bind(id, invoke: { invocation in
+            registry.bindEffect(id, effect: { invocation in // the focus moves in the key's turn
                 // The Chief panel is a pane of the window frame: a move from it goes back to the stage, and a
                 // move off the stage's edge goes into it (user 2026-11-06).
                 let window = invocation.target == nil ? ctx.services.windows.active : nil
-                if window?.moveFocusFromChiefPanel(toward: direction) == true { return }
-                guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return }
+                if window?.moveFocusFromChiefPanel(toward: direction) == true { return .done }
+                guard let pane = ctx.paneController(invocation), let content = pane.workspace else { return .done }
                 guard let next = neighbor(of: pane.layoutPaneID, direction: direction, in: content) else {
-                    if window?.moveFocusIntoChiefPanel(toward: direction) == true { return }
-                    return ctx.refuseQuietly(RefusalStrings.noPaneInDirection(RefusalStrings.direction(direction)))
+                    if window?.moveFocusIntoChiefPanel(toward: direction) == true { return .done }
+                    return .refused(RefusalStrings.noPaneInDirection(RefusalStrings.direction(direction)), quiet: true)
                 }
-                focusByKey(next, in: content, invocation)
+                focusByKey(next, in: content, invocation); return .done
             })
         }
         registry.bind("focusPreviousPane", invoke: { cycleFocus(ctx, $0, offset: -1) })
@@ -261,12 +261,10 @@ enum PaneHandlers {
                 }
             })
         }
-        registry.bind("equalizeSplits", invoke: { invocation in
-            guard let content = ctx.content(invocation), let screen = content.layoutModel.activeScreen else { return }
+        registry.bindEffect("equalizeSplits", effect: { invocation in
+            guard let content = ctx.content(invocation), let screen = content.layoutModel.activeScreen else { return .done }
             // One shared path: split ratios and, on columns, every column shown side by side (Home's chat included).
-            if content.layoutView.equalize(screen: screen.id) == .nothingToEqualize {
-                ctx.refuseQuietly(RefusalStrings.screenHasNoSplits)
-            }
+            return content.layoutView.equalize(screen: screen.id) == .nothingToEqualize ? .refused(RefusalStrings.screenHasNoSplits, quiet: true) : .done
         })
         // The zoom shows in the key's turn (a store intent, then the window's layout, where its motion starts); a refusal takes it back.
         registry.bindEffect("toggleSplitZoom", effect: { invocation in

@@ -191,12 +191,7 @@ impl Mux {
         let surfaces = self.with_state(|state| {
             tabs.iter()
                 .map(|tab| {
-                    state
-                        .resource_indexes
-                        .tab_ids
-                        .iter()
-                        .find_map(|(surface, id)| (id.as_str() == tab.as_str()).then_some(*surface))
-                        .ok_or_else(|| state_not_found("tab", tab))
+                    state.tab_slot_by_public_text(tab).ok_or_else(|| state_not_found("tab", tab))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()
         })?;

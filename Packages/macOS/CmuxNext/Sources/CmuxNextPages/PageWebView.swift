@@ -100,7 +100,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     var popupHost: WebPopupHost?
     /// The App's glass under the page's marked surfaces (PageWebView+HostGlass.swift), made on first report.
     var hostGlassLayer: PageHostGlassLayer?
-    /// The last theme payload sent, so a redraw that changes nothing sends nothing.
+    /// The last theme script sent (its payload inside), so a redraw that changes nothing sends nothing.
     private var appliedTheme: String?
     /// Pushes every color change of this view's scope to the page, shown or hidden, so a page
     /// shown after a change paints its first frame in the new colors (cx-8w027.12).
@@ -830,12 +830,12 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     func applyTheme(force: Bool = false) {
-        themeFollower.rebind(); refreshDocumentStartTheme()
+        themeFollower.rebind(); let script = currentTheme().applyScript // one build and encode per call (each park and unpark)
+        refreshDocumentStartTheme(script: script)
         guard loaded else { return }
-        let theme = currentTheme()
-        if force || theme.payloadJSON != appliedTheme {
-            appliedTheme = theme.payloadJSON
-            evaluateInPage(theme.applyScript)
+        if force || script != appliedTheme {
+            appliedTheme = script
+            evaluateInPage(script)
         }
         // After the theme, which sets `data-glass`; a forced push is a new document, which has no still yet.
         glassFeed.refresh(newDocument: force)

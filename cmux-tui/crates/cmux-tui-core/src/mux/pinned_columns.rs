@@ -79,7 +79,7 @@ fn violation(
     }
     let after_columns = pinned_column_views(after).collect::<Vec<_>>();
     for column in before {
-        if !after.workspaces.iter().any(|workspace| workspace.id == column.workspace) {
+        if after.workspace_position(column.workspace).is_none() {
             if workspace_close_counts && !column.tabs.is_empty() {
                 return Some(PINNED_TAB_KEPT);
             }

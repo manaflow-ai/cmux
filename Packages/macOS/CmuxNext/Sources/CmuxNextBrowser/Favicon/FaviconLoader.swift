@@ -93,6 +93,14 @@ public final class BrowserFaviconLoader: BrowserFaviconLoading {
         return image
     }
 
+    /// ``store(_:at:profile:)`` with the decode and redraw off the main thread: an engine's own fetch lands on the main
+    /// thread (a Chromium tab's reply comes on the CEF UI thread), and an ICO or SVG decode is not free.
+    public func storeDecoding(_ data: Data, at url: URL, profile: BrowserProfileID) async -> NSImage? {
+        guard let image = await Task.detached(priority: .utility, operation: { Self.decode(data) }).value else { return nil }
+        caches[profile, default: LRUCache(capacity: Self.entriesPerProfile)].set(image, for: url)
+        return image
+    }
+
     /// Drops every icon cached for `profile` (a profile deleted, an
     /// incognito session ended).
     public func forget(profile: BrowserProfileID) {

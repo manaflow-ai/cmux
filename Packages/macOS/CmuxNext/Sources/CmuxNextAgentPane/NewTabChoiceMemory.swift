@@ -33,9 +33,15 @@ public final class NewTabChoiceMemory {
     }
 
     public var picks: AgentPaneLastPicks? {
-        _ = revision
-        return defaults.data(forKey: Self.picksKey).flatMap(AgentPaneLastPicks.init(stored:))
+        if let decoded = decodedPicks, decoded.revision == revision { return decoded.picks }
+        let picks = defaults.data(forKey: Self.picksKey).flatMap(AgentPaneLastPicks.init(stored:))
+        decodedPicks = (revision, picks)
+        return picks
     }
+    /// ``picks`` as decoded at a ``revision``: every New Tab page the app builds (the parked spare's context at each
+    /// focus or tab change, Cmd-T, Cmd-N) read it, and each read decoded the stored JSON again on the main thread.
+    /// Only ``remember(_:)`` writes the blob, and every write bumps ``revision``.
+    @ObservationIgnored private var decodedPicks: (revision: Int, picks: AgentPaneLastPicks?)?
 
     /// Integrate a harness was dismissed on a New Tab page (Leo 2026-10-12: the dismissal sticks).
     public var harnessHintDismissed: Bool { defaults.bool(forKey: Self.harnessHintKey) }

@@ -17,10 +17,10 @@ extension PageWebView {
 
     /// Updates the document-start theme script to match this view's current `ThemeScope` and
     /// `themeSurface`, so a page constructed before joining its workspace never paints `ThemeScope.app`
-    /// on its first load or reload.
-    func refreshDocumentStartTheme() {
+    /// on its first load or reload. `script`: the current theme's `applyScript` when the caller built it already.
+    func refreshDocumentStartTheme(script: String? = nil) {
         let controller = webView.configuration.userContentController
-        let source = Self.documentStartThemeMarker + currentTheme().applyScript
+        let source = Self.documentStartThemeMarker + (script ?? currentTheme().applyScript)
         let existing = controller.userScripts
         if existing.contains(where: { $0.source == source }) { return }
         let kept = existing.filter { !$0.source.hasPrefix(Self.documentStartThemeMarker) }

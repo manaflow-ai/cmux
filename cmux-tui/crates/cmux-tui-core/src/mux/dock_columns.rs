@@ -425,7 +425,7 @@ pub(crate) fn ensure_permanent_columns_kept(
     let kept = permanent_columns(after);
     let lost = before
         .iter()
-        .filter(|(workspace, _)| after.workspaces.iter().any(|item| item.id == *workspace))
+        .filter(|(workspace, _)| after.workspace_position(*workspace).is_some())
         .any(|entry| !kept.contains(entry));
     if !lost {
         return Ok(());

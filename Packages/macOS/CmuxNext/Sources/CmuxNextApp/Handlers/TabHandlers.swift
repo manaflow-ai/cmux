@@ -118,17 +118,17 @@ enum TabHandlers {
     private static func bindSelection(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind("navigate.next", invoke: { _ in PreviousNext.step(by: 1, ctx.services) })
         registry.bind("navigate.previous", invoke: { _ in PreviousNext.step(by: -1, ctx.services) })
-        registry.bind("nextSurface", invoke: { ctx.paneController($0)?.selectAdjacent(1) })
-        registry.bind("prevSurface", invoke: { ctx.paneController($0)?.selectAdjacent(-1) })
-        registry.bind("selectSurfaceByNumber", invoke: { invocation in
-            guard let pane = ctx.paneController(invocation) else { return }
-            guard let number = invocation["index"]?.intValue ?? ctx.refuse(RefusalStrings.indexRequired) else { return }
+        registry.bindEffect("nextSurface", effect: { ctx.paneController($0)?.selectAdjacent(1); return .done }) // the selection shows in the key's turn
+        registry.bindEffect("prevSurface", effect: { ctx.paneController($0)?.selectAdjacent(-1); return .done })
+        registry.bindEffect("selectSurfaceByNumber", effect: { invocation in
+            guard let pane = ctx.paneController(invocation) else { return .done }
+            guard let number = invocation["index"]?.intValue ?? ctx.refuse(RefusalStrings.indexRequired) else { return .done }
             // The tabs the strip shows: a member of a collapsed group has no visible number.
             let ids = pane.stripModel.visibleOrderedTabs.map(\.id)
-            guard !ids.isEmpty else { return ctx.refuseQuietly(RefusalStrings.paneHasNoTabs) }
+            guard !ids.isEmpty else { return .refused(RefusalStrings.paneHasNoTabs, quiet: true) }
             // 9 always selects the last tab (Rust's `tabs::tab_by_number`).
-            guard let index = WindowRules().tabByNumber(number, count: ids.count), ids.indices.contains(index) else { return }
-            pane.select(ids[index])
+            guard let index = WindowRules().tabByNumber(number, count: ids.count), ids.indices.contains(index) else { return .done }
+            pane.select(ids[index]); return .done
         })
         // `palette.goToTab` is an alias of `tab.search`, which TabSearchHandlers binds (a tab target
         // reveals the tab, as here; no target opens Search Tabs). A second bind here replaced it.

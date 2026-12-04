@@ -84,7 +84,19 @@ fn hash_value(v: &Value, h: &mut impl Hasher) {
     match v {
         Value::Null => 0u8.hash(h),
         Value::Bool(b) => (1u8, b).hash(h),
-        Value::Number(n) => (2u8, n.to_string()).hash(h),
+        // By kind and value, never by its text: a row's time breakdown holds thousands of
+        // numbers, and each went through a `String` on every change, for every connection.
+        // Two numbers had the same text exactly when they have the same kind and value here.
+        Value::Number(n) => {
+            2u8.hash(h);
+            if let Some(u) = n.as_u64() {
+                (0u8, u).hash(h);
+            } else if let Some(i) = n.as_i64() {
+                (1u8, i).hash(h);
+            } else {
+                (2u8, n.as_f64().map(f64::to_bits)).hash(h);
+            }
+        }
         Value::String(s) => (3u8, s).hash(h),
         Value::Array(a) => {
             (4u8, a.len()).hash(h);

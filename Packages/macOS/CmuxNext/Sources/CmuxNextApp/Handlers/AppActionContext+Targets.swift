@@ -128,9 +128,10 @@ extension AppActionContext {
     }
 
     /// The explicit target among `candidates` (the target, then arguments): the first of one of
-    /// `kinds` (cmux-window-rules `targets::explicit`).
+    /// `kinds` (cmux-window-rules `targets::explicit`). A run that names nothing (every key run) asks no rule: the FFI's JSON round trip
+    /// ran 1 to 3 times per pane or tab key, and its answer can only be an index of a nil candidate.
     nonisolated static func explicitTarget(_ candidates: [ActionTargetRef?], kinds: Set<ActionTargetKind>) -> ActionTargetRef? {
-        let refs = candidates.map { $0.map { WindowRules.TargetRef(kind: $0.kind.rawValue, id: $0.id) } }
+        guard candidates.contains(where: { $0 != nil }) else { return nil }; let refs = candidates.map { $0.map { WindowRules.TargetRef(kind: $0.kind.rawValue, id: $0.id) } }
         return WindowRules().explicitTarget(refs, kinds: kinds.map(\.rawValue).sorted()).flatMap { candidates.indices.contains($0) ? candidates[$0] : nil }
     }
 
