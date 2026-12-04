@@ -244,12 +244,14 @@ fn fake_daemon(
                 for line in BufReader::new(stream).lines() {
                     let Ok(line) = line else { break };
                     let call: Value = serde_json::from_str(&line).unwrap();
-                    let (id, path) = (call["id"].clone(), call["path"].as_str().unwrap_or("").to_owned());
+                    let (id, path) =
+                        (call["id"].clone(), call["path"].as_str().unwrap_or("").to_owned());
                     let offset = call["offset"].as_u64().unwrap_or(0) as usize;
                     let answer = match call["cmd"].as_str() {
                         Some("agent-transfer-read") => {
                             let all = &files[&path];
-                            let end = all.len().min(offset + call["limit"].as_u64().unwrap() as usize);
+                            let end =
+                                all.len().min(offset + call["limit"].as_u64().unwrap() as usize);
                             json!({"id": id, "ok": true, "data": {"data": BASE64.encode(&all[offset..end])}})
                         }
                         Some("agent-transfer-write") if refuse == Some(path.as_str()) => {
@@ -303,7 +305,8 @@ fn cmux_next_move_copy_a_bundle_of_many_files_copies_them_at_once_whole_and_in_o
     fake_daemon(&args.from, files.clone(), Duration::ZERO, None);
     let delay = Duration::from_millis(150);
     let written = fake_daemon(&args.to, std::collections::HashMap::new(), delay, None);
-    let listed: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
+    let listed: Vec<(String, u64)> =
+        files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
     let total: u64 = listed.iter().map(|(_, s)| s).sum();
     let mut source = Daemon::connect(&args.from).unwrap();
     let mut target = Daemon::connect(&args.to).unwrap();
@@ -325,11 +328,18 @@ fn cmux_next_move_copy_a_refused_file_stops_the_copy_with_its_refusal() {
     let args = copy_lanes_args(dir.path());
     let files = bundle();
     fake_daemon(&args.from, files.clone(), Duration::ZERO, None);
-    fake_daemon(&args.to, std::collections::HashMap::new(), Duration::from_millis(5), Some("events/3.ndjson"));
-    let listed: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
+    fake_daemon(
+        &args.to,
+        std::collections::HashMap::new(),
+        Duration::from_millis(5),
+        Some("events/3.ndjson"),
+    );
+    let listed: Vec<(String, u64)> =
+        files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
     let mut source = Daemon::connect(&args.from).unwrap();
     let mut target = Daemon::connect(&args.to).unwrap();
-    let failed = copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut 0).unwrap_err();
+    let failed =
+        copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut 0).unwrap_err();
     assert!(failed.error.contains("refused"), "{}", failed.error);
 }
 
@@ -344,7 +354,8 @@ fn cmux_next_move_copy_a_lane_that_cannot_connect_leaves_its_files_to_the_others
     let mut target = Daemon::connect(&args.to).unwrap();
     // Every other lane's target pid check fails: the first lane copies everything.
     args.to_pid = Some(u32::MAX);
-    let listed: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
+    let listed: Vec<(String, u64)> =
+        files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
     copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut 0)
         .unwrap_or_else(|f| panic!("{}: {}", f.code, f.error));
     assert_eq!(*written.lock().unwrap(), files);
