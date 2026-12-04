@@ -118,8 +118,11 @@ impl OpenTurns {
         });
         // The same prompt run again under a new turn (a resend of a prompt cut before its start):
         // its records are that run's from here (`prompt_ledger.rs` `logged_prompt_state`).
-        if next_prompt.is_some() && next_prompt == open.prompt_id.as_deref() {
-            result[super::open_delivery::RERUN_ON_RESEND] = Value::Bool(true);
+        if next_prompt.is_some()
+            && next_prompt == open.prompt_id.as_deref()
+            && let Some(fields) = result.as_object_mut()
+        {
+            fields.insert(super::open_delivery::RERUN_ON_RESEND.to_owned(), Value::Bool(true));
         }
         Some(result)
     }
