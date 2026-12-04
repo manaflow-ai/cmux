@@ -526,6 +526,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var laying = false
     /// The offset took up a change of the list header's height at the top (``absorbsAtTop(_:)``).
     private var absorbedHeader = false
+    /// The list header's change of height at the top of a `.down` list since the last pass ended
+    /// (``rowSized(_:_:)``): the pass takes it up in the offset when the layout did not.
+    private var headerDelta: CGFloat = 0
     /// A snapshot is being applied and the reader put back: its layout passes are not frames anyone
     /// sees (the frame-shift measure samples once, after it).
     private var updating = false
@@ -848,6 +851,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let above = attributes.frame.minY < readerTop - 0.5
         ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above)
         note(above ? "m" : "m_", delta)
+        if !above, direction == .down, followsNewest, !placing,
+           collectionView.contentOffset.y <= newestOffset + 0.5,
+           dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader {
+            headerDelta += delta
+        }
     }
 
     /// The newest row's id (the top of a `.down` list, the bottom of an `.up` one).
@@ -1403,6 +1411,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         laying = true
         defer { laying = false }
+        let header = headerDelta
+        headerDelta = 0
         // Inside an update that keeps the reader with its own anchor, the update places them once its
         // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
         // the next pass, which answers it.
@@ -1450,6 +1460,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             takePlace()
         } else {
             keepReader()
+        }
+        // The header sized in this pass and the layout's correction did not take it up (stress run
+        // 47324708378, down-medium-sections: trail `m_-88.0` with no `A`, the rows moved 88 pt): the
+        // pass puts the rows back itself, before the frame is drawn.
+        if abs(header) > 0.25, !absorbedHeader, direction == .down, followsNewest,
+           !spring.isRunning, !collectionView.isDecelerating {
+            correctOffset(by: header)
+            absorbedHeader = true
         }
         if absorbedHeader {
             absorbedHeader = false
