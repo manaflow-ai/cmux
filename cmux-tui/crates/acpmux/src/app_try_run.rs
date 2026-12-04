@@ -88,7 +88,9 @@ pub(crate) fn argv(run: &Value) -> Result<Vec<String>, String> {
     match verb {
         "run" => {
             out.push(target()?);
-            let app = text("app");
+            // Only spaces are trimmed: a path with a control character (a newline) is refused,
+            // never cut down to one that passes.
+            let app = run.get("app").and_then(Value::as_str).unwrap_or_default().trim_matches(' ');
             if !app.is_empty() {
                 if !valid_app(app) {
                     return Err("app is the full path of another cmux .app on this Mac".to_owned());
