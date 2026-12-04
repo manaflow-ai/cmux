@@ -63,15 +63,22 @@ public final class AgentChatsModel {
     /// Each chat's row, by id: a live change finds its row without a scan.
     @ObservationIgnored private var positions: [String: Int] = [:]
     @ObservationIgnored private var positionsValid = false
-    /// Chats told live that a read of the newest page did not list (a peer's, a subagent's, a side
-    /// chat: acpmux leaves them out of the list): never read for again.
+    /// Chats told live as newer than the head's oldest row that a read of the newest page still did
+    /// not list (a subagent's, a side chat: acpmux leaves them out of the list): never read for
+    /// again. A chat told while older than the head is not here: it can't be on the newest page, so
+    /// it reads nothing, and it qualifies again once a notice dates it past the head (resumed on the Mac).
     @ObservationIgnored private var unlisted: Set<String> = []
+    /// The oldest `updatedAt` on the newest page the Mac last sent (nil: that page was the whole
+    /// list, or had no dates). acpmux lists chats newest first by `updatedAt`, so a chat told live
+    /// with an older date can't be on the newest page: it costs no read.
+    @ObservationIgnored private var headBoundary: Date?
     /// The read of the newest page a chat told live but not listed asks for (one at a time).
     @ObservationIgnored private(set) var headRead: Task<Void, Never>?
     /// Another such chat was told while it ran: it reads once more.
     @ObservationIgnored private var headAgain = false
-    /// The chats told but not listed that the next read of the newest page is for.
-    @ObservationIgnored private var toldUnlisted: Set<String> = []
+    /// The chats told but not listed that the next read of the newest page is for, with the date
+    /// each was told with.
+    @ObservationIgnored private var toldUnlisted: [String: Date?] = [:]
 
     /// Starts from the chats `memory` kept for the Mac (shown at once, then read again by
     /// ``load()``), else from the loading state.
@@ -126,6 +133,7 @@ public final class AgentChatsModel {
         do {
             let page = try await backend.agentChats(on: macID, cursor: nil)
             guard generation == listGeneration else { return }
+            headBoundary = Self.boundary(of: page)
             if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
                 // Opened again (or pulled) while older pages were read: they stay, and so does the
                 // reader in them; the next cursor still reads after them.
@@ -189,6 +197,9 @@ public final class AgentChatsModel {
         moreFailure = nil
         defer { loadingMore = false }
         let generation = listGeneration
+        // Changes told while the page is read are laid over it once it lands: a chat on this page
+        // told before it was listed would otherwise keep the page's older state.
+        let revision = backend.agentChatsRevision(on: macID)
         do {
             let page = try await backend.agentChats(on: macID, cursor: cursor)
             guard generation == listGeneration else { return }
@@ -196,6 +207,8 @@ public final class AgentChatsModel {
             chats += page.chats.filter { !known.contains($0.id) }
             positionsValid = false
             nextCursor = page.nextCursor
+            if liveSeen.map({ $0 > revision }) ?? false { liveSeen = revision }
+            liveChanged()
             remember()
         } catch let error as ConnectionInterrupted {
             // The connection is coming back: no alert. The edge offers its Try Again; an edge
@@ -235,12 +248,16 @@ public final class AgentChatsModel {
         var next = chats
         var patched = false
         var removed: Set<String> = []
-        var unknown: Set<String> = []
+        var unknown: [String: Date?] = [:]
         for id in ids {
             guard let at = positions[id] else {
-                // Told but not listed: a new chat at the top, unless a read already left it out.
-                if named != nil, !unlisted.contains(id), let live = backend.liveAgentChat(id, on: macID), live.local {
-                    unknown.insert(id)
+                // Told but not listed: a new chat at the top, unless a read already left it out, or
+                // it is dated older than the newest page (viewed on the Mac, a backfilled row): it
+                // can't be on that page, so it reads nothing, and a later notice that dates it past
+                // the head (resumed on the Mac) reads for it then.
+                if named != nil, !unlisted.contains(id), let live = backend.liveAgentChat(id, on: macID), live.local,
+                   Self.mayBeOnHead(live.updatedAt, boundary: headBoundary) {
+                    unknown.updateValue(live.updatedAt, forKey: id)
                 }
                 continue
             }
@@ -269,7 +286,7 @@ public final class AgentChatsModel {
         // (the reopen reads the first page again at once): no write to the phone per change.
         if !removed.isEmpty { remember() }
         if !unknown.isEmpty {
-            toldUnlisted.formUnion(unknown)
+            toldUnlisted.merge(unknown) { _, new in new }
             readHead()
         }
     }
@@ -299,25 +316,46 @@ public final class AgentChatsModel {
         // The chats told before this read: one it does not list is not the list's. One told while
         // it runs may be newer than its page, and is read for again.
         let asked = toldUnlisted
-        toldUnlisted = []
+        toldUnlisted = [:]
         let revision = backend.agentChatsRevision(on: macID)
         guard let page = try? await backend.agentChats(on: macID, cursor: nil),
               generation == listGeneration, phase == .loaded else { return }
-        if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
+        // Only the chats new to the list go on top; the rows it has keep their places (patched in
+        // place from the page): the reader didn't ask for a re-sort, and the list counts only the
+        // new chats (SH-11). A pull or a reopen re-sorts (``mergingFirstPage``).
+        if let merged = chats.mergingLiveHead(page.chats, hasMore: page.nextCursor != nil) {
             chats = merged
         } else {
-            // More new chats than a page (or the whole list): the page and its cursor replace the
-            // list, as a first page read again does.
+            // More new chats than a page: the page and its cursor replace the list, as a first
+            // page read again does.
             listGeneration &+= 1
             chats = page.chats
             nextCursor = page.nextCursor
         }
         positionsValid = false
-        unlisted.formUnion(asked.subtracting(page.chats.map(\.id)))
-        if unlisted.count > 4096 { unlisted = asked.subtracting(page.chats.map(\.id)) }
+        let boundary = Self.boundary(of: page)
+        headBoundary = boundary
+        let listed = Set(page.chats.map(\.id))
+        // Left out for good only when it was told as new enough to be on this page: then it is not
+        // a list row. One told older than this page's oldest row may still be an older chat.
+        let leftOut = Set(asked.filter { id, told in !listed.contains(id) && Self.mayBeOnHead(told, boundary: boundary) }.map(\.key))
+        unlisted.formUnion(leftOut)
+        if unlisted.count > 4096 { unlisted = leftOut }
         remember()
         if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
         liveChanged()
+    }
+
+    /// The oldest date on a newest page that more pages follow (nil: the page is the whole list).
+    static func boundary(of page: AgentChatPage) -> Date? {
+        page.nextCursor == nil ? nil : page.chats.compactMap(\.updatedAt).min()
+    }
+
+    /// A chat told with `told` may be on the newest page: it is dated at or past the page's oldest
+    /// row, or either date is unknown.
+    static func mayBeOnHead(_ told: Date?, boundary: Date?) -> Bool {
+        guard let told, let boundary else { return true }
+        return told >= boundary
     }
 
     /// The list's paging edge: older chats are read as the reader scrolls near the end.

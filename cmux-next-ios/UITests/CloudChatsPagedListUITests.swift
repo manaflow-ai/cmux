@@ -118,11 +118,17 @@ final class CloudChatsPagedListUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "a failed read shows an alert")
         attach(app, "cloudchats-edge-failed")
         app.buttons["cloudChats.list.retry"].tap()
-        // The page more is read again; the list keeps the chats shown, and older ones follow.
+        // The page more is read again: the list holds the next 100 chats and the end no longer fails.
+        // Read from the lab's count, not by finding a row after fast flings: a fling carried cc-150
+        // past the screen before the check, so the row never "existed" though the page had landed
+        // (#72537: the hierarchy at the failure showed rows 300, pages 3, the end reached).
+        waitFor("the page read again", timeout: 10) { self.hud(app).rows >= 200 && self.hud(app).edge != "failed" }
+        XCTAssertGreaterThanOrEqual(hud(app).rows, 200, "Try Again did not bring the older chats")
+        XCTAssertNotEqual(hud(app).edge, "failed", "the end still fails after Try Again")
+        // The list keeps the chats shown, and older ones follow: held drags (no fling) reach cc-150.
         let older = row(app, 150)
-        XCTAssertTrue(row(app, 0).waitForExistence(timeout: 10) || app.cells.firstMatch.waitForExistence(timeout: 10))
-        for _ in 0..<16 where !older.exists { list(app).swipeUp(velocity: .fast) }
-        XCTAssertTrue(older.waitForExistence(timeout: 5), "Try Again did not bring the older chats")
+        for _ in 0..<60 where !older.exists { drag(app, by: -420) }
+        XCTAssertTrue(older.waitForExistence(timeout: 5), "the older chats read again never came into view")
         attach(app, "cloudchats-edge-recovered")
     }
 
