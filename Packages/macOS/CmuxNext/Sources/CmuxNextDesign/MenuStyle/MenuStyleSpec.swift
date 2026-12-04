@@ -120,7 +120,7 @@ public nonisolated struct MenuStyleSpec: Sendable, Equatable {
     }
 }
 
-extension MenuStyle {
+nonisolated extension MenuStyle {
     /// The style's numbers. Rows and corners follow the menu grid (``MenuMetrics``); each corner is
     /// concentric with its highlight unless the style says otherwise.
     public var spec: MenuStyleSpec {
