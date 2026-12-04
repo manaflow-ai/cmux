@@ -198,7 +198,7 @@ struct ScreenSharingMacRow: View {
                 }
                 Spacer(minLength: 8)
                 if connecting {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .connecting)
                 } else if available {
                     Image(systemName: "chevron.right").font(theme.type.meta).foregroundStyle(theme.colors.label2)
                 }
