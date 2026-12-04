@@ -28,13 +28,29 @@ final class TerminalKeyboardNoResizeUITests: XCTestCase {
         try runKeyboardRounds(phase: "kbclaude", name: "claude")
     }
 
+    /// Aziz, 2026-12-04 (Claude Code on his phone, keyboard up): a row of the
+    /// transcript showed half hidden under the pinned header. The same with
+    /// the agent's transcript streaming under the header through every
+    /// keyboard round; the frames are kept for the row check.
     @MainActor
-    private func runKeyboardRounds(phase: String, name: String) throws {
+    func testAStreamingAgentKeepsWholeRowsUnderItsHeader() throws {
+        try runKeyboardRounds(phase: "kbclaudestream", name: "claude-stream")
+    }
+
+    /// The same in a light terminal theme (the Mac's Solarized Light): the
+    /// header's hairline and the cut row read differently on a light page.
+    @MainActor
+    func testAStreamingAgentKeepsWholeRowsUnderItsHeaderInALightTheme() throws {
+        try runKeyboardRounds(phase: "kbclaudestream", name: "claude-stream-light", arguments: ["-CmuxMobileTerminalDemoLight"])
+    }
+
+    @MainActor
+    private func runKeyboardRounds(phase: String, name: String, arguments: [String] = []) throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
-                                "-CmuxMobileTerminalDemoPhases", phase]
+                                "-CmuxMobileTerminalDemoPhases", phase] + arguments
         app.launch()
 
         let probe = app.staticTexts["debug.terminal-demo"]

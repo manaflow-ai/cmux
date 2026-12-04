@@ -72,6 +72,60 @@ public struct TerminalGridSizing: Equatable, Sendable {
         return KeyboardPlacement(lift: lift, headerRows: header)
     }
 
+    /// The pinned header's band over the area's top (the top exception).
+    /// The body under it is bottom-pinned to the composer, so its row
+    /// boundaries fall wherever the area's height leaves them, rarely on a
+    /// multiple of the cell height from the area's top. A band of exactly
+    /// `headerRows` rows then ended inside a body row: that row showed only
+    /// its bottom part under the hairline, as if the header's last row were
+    /// drawn over it (Aziz, 2026-12-04, Claude Code with the keyboard up).
+    /// The band ends on the body's next row boundary instead; its rows sit
+    /// on that edge, on the same pitch as the body's, and the strip above
+    /// them (less than a row) is the terminal's background.
+    ///
+    /// - Parameters:
+    ///   - rows: header rows (`KeyboardPlacement.headerRows`).
+    ///   - bodyRowTop: the top of any of the body's rows, in points from the area's top.
+    public struct HeaderBand: Equatable, Sendable {
+        /// The band's height from the area's top: whole rows plus `rowsTop`.
+        public var height: CGFloat
+        /// Where the header's rows start in the band (the strip above them, under a row).
+        public var rowsTop: CGFloat
+
+        public init(height: CGFloat, rowsTop: CGFloat) {
+            self.height = height
+            self.rowsTop = rowsTop
+        }
+    }
+
+    /// While the body slides under the pinned header (the keyboard's own
+    /// animation moves the composer stack it is pinned to), the body row
+    /// boundary a cover over the body ends on: the first one at or below
+    /// `edge` (the header's bottom, from the area's top) for as long as this
+    /// frame may show, `bodyRowTop` being where a body row's top is now
+    /// (from the area's top) and `velocity` how fast it moves (points per
+    /// second, up is negative), the frame showing between `ahead` and
+    /// `ahead + frame` seconds from now. The offset from `bodyRowTop`, in
+    /// whole rows: the cover never ends inside a body row, so no row shows
+    /// with its top cut under the header while it moves.
+    public func coverEnd(edge: CGFloat, bodyRowTop: CGFloat, velocity: CGFloat, ahead: CGFloat, frame: CGFloat) -> CGFloat {
+        guard cellHeight > 0 else { return 0 }
+        // The row top's lowest travel over the window (moving up it ends
+        // higher, so the boundary must start that much lower).
+        let travel = min(0, velocity * ahead, velocity * (ahead + frame))
+        let rows = ((edge - travel - bodyRowTop) / cellHeight - 0.001).rounded(.up)
+        return rows * cellHeight
+    }
+
+    public func headerBand(rows: Int, bodyRowTop: CGFloat) -> HeaderBand {
+        guard rows > 0, cellHeight > 0 else { return HeaderBand(height: 0, rowsTop: 0) }
+        var offset = bodyRowTop.truncatingRemainder(dividingBy: cellHeight)
+        if offset < 0 { offset += cellHeight }
+        // Within half a point of a boundary: on it (layout rounding).
+        if offset < 0.5 || cellHeight - offset < 0.5 { offset = 0 }
+        return HeaderBand(height: CGFloat(rows) * cellHeight + offset, rowsTop: offset)
+    }
+
     /// The rows for the PTY: keyboard-down geometry only.
     public func rows(restingStackTop: CGFloat, chromeTop: CGFloat) -> Int {
         max(1, Int(floor((restingStackTop - chromeTop) / max(1, cellHeight))))
