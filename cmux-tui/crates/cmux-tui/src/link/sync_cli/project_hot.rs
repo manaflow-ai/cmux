@@ -138,8 +138,7 @@ pub(super) fn dirty(folder: &Path) -> Vec<String> {
     for args in runs {
         // Bounded and never a lazy fetch: `diff HEAD` in a partial clone fetched every blob it
         // lacked, and a big checkout's runs went on for minutes.
-        let Ok((0, mut out)) = super::git_back::bounded(super::git_back::probe(folder).args(args))
-        else {
+        let Ok((0, mut out)) = super::git_back::bounded(folder, args) else {
             continue;
         };
         let mut bytes = Vec::new();
