@@ -67,6 +67,11 @@ final class NotificationCenterService {
     @ObservationIgnored private var lastAgentPulse: ContinuousClock.Instant?
     /// Agent chats whose ring arrives at rest, with no pulse: a later finish in a burst.
     @ObservationIgnored var quietAgentFinishes: Set<String> = []
+    /// The Mac tab of a Cloud chat whose arrival runs now (``arriveFronted(_:mac:machine:visibility:)``); an
+    /// acknowledgement of it during the arrival clears it, so it is marked unread only when it was not read on sight.
+    @ObservationIgnored var frontedArrival: String?
+    /// Marks the Mac tab of a Cloud chat unread (``TabUnreadMark``): its dot, its workspace row's dot and its pane's ring.
+    @ObservationIgnored var markFrontedUnread: @MainActor (TabModel) -> Void = { _ in }
     @ObservationIgnored let desktop = DesktopNotifier()
     /// A passkey request's banner was clicked (its request id): the passkey hand-off answers it
     /// (plans/cmux-next/agent-browser-passkey-DESIGN.md 3.2).
@@ -143,6 +148,10 @@ final class NotificationCenterService {
     func start(services: AppServices) {
         self.services = services
         AgentTurnStateStore.shared.onTurnEnded = { [weak self] session in self?.agentTurnEnded(session: session) }
+        markFrontedUnread = { [weak services] tab in
+            guard let daemon = services?.daemon else { return }
+            try? TabUnreadMark.set(true, tab: tab, daemon: daemon)
+        }
         ProgramStatusSeenStore.shared.persist(to: .standard)
         desktopPostingEnabled = !services.environment.showcase
         let feed = services.feed
@@ -450,6 +459,7 @@ final class NotificationCenterService {
     /// Acknowledges `tab` in its daemon (a dismiss verb, or a policy trigger). On another machine only
     /// the daemon is told: banners, feed, approvals and pet are this Mac's, by ids a fork may share.
     func acknowledge(_ tab: TabModel, owner known: DaemonService? = nil) {
+        if frontedArrival == tab.id { frontedArrival = nil } // read on sight: the Mac tab of a Cloud chat takes no mark
         let remote = (known ?? owner(of: tab)).flatMap { $0.isLocal ? nil : $0 }
         note(remote.map { "ack \(tab.id) on \($0.machineID)" } ?? "ack \(tab.id)")
         if remote == nil {
@@ -460,6 +470,8 @@ final class NotificationCenterService {
             finishedBursts.read(tab: tab.id)
             chiefPet?.read(tab: tab.id)
             desktop.withdraw(banners.removeValue(forKey: tab.id) ?? [])
+            // A Mac tab that shows a Cloud chat keeps that chat's banners under its machine (`arriveFronted`).
+            if let machine = frontedMachine(ofMacTab: tab.id) { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: machine)) ?? []) }
         } else if let remote { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: remote.machineID)) ?? []) } // its own banners only
         let driver = remote == nil ? feedDriver : nil
         // Read now (dots, badges, Cmd-Opt-U) and kept while the daemon is down or restoring; the tree's echo settles
@@ -510,6 +522,10 @@ final class NotificationCenterService {
 
     private func arrived(_ notification: DaemonNotification, from daemon: DaemonService) { // a banner of another machine's names it (`bannerMachine`)
         let located = notification.surface.flatMap { locate(surface: $0, in: daemon.store) }, machine = daemon.isLocal ? nil : daemon.machineID
+        // A Cloud chat this Mac's tab shows in place: its tab on the Cloud machine is in no window, so the Mac tab takes it.
+        if let machine, let located, let mac = frontingMacTab(of: located.tab, onMachine: machine) {
+            return arriveFronted(notification, mac: mac, machine: machine)
+        }
         arrive(notification, located: located, workspace: located == nil ? daemon.store.workspace(namedBy: notification) : nil, machine: machine)
     }
 
@@ -522,7 +538,7 @@ final class NotificationCenterService {
         if source == .terminal, !terminalNotificationsEnabled() {
             note("arrived \(notification.notification.rawValue) terminal off (desktop-notifications = false)")
             if let located { acknowledge(located.tab) }
-            return recordDelivery(notification, suppressed: .desktopNever)
+            return recordDelivery(notification, machine: machine, suppressed: .desktopNever)
         }
         var arrival = NotificationPolicy.Arrival(source: source)
         arrival.bannerAllowed = notification.desktop
@@ -550,7 +566,7 @@ final class NotificationCenterService {
                 post(notification, tab: nil, workspace: workspace?.id, workspaceName: workspace?.displayName,
                      sound: decision.sound, volume: decision.soundVolume, machine: machine)
             }
-            recordDelivery(notification, suppressed: suppressed, incognito: workspace.map { services?.windows.isIncognito(workspace: $0.id) == true } ?? false)
+            recordDelivery(notification, machine: machine, suppressed: suppressed, incognito: workspace.map { services?.windows.isIncognito(workspace: $0.id) == true } ?? false)
             if !notification.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: false) }
             if let mode = decision.bounce { dockAttention.bounce(untilActive: mode == .untilActive) }
             return
@@ -559,7 +575,7 @@ final class NotificationCenterService {
             // Read on sight: under `sounds.when = always` it still sounds (no banner shows for it).
             soundGate.playSeen(decision, sounds: preferences.sounds)
             acknowledge(located.tab)
-            return recordDelivery(notification, suppressed: suppressed ?? .viewed)
+            return recordDelivery(notification, machine: machine, suppressed: suppressed ?? .viewed)
         }
         // A turn that finished in front of the user posts no banner (cx-slk1h); it is read at once only in the pane they
         // are in (`isWatched`) under `focus`. One only on screen (a split, Home's terminals beside its chat) keeps its dot
@@ -567,7 +583,7 @@ final class NotificationCenterService {
         // still holds, stays unread even there (acknowledging reads the whole tab).
         let shown = visibility ?? self.visibility(of: located)
         if notification.isFinishedTurn, shown.isVisible, !located.tab.holdsUnreadAsk(besides: notification) {
-            recordDelivery(notification, suppressed: .viewed)
+            recordDelivery(notification, machine: machine, suppressed: .viewed)
             guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
                 // Seen finishing, so no banner; the ring waits for the person to go into the pane.
                 return keepSeenUnread(located, decision: decision, note: "finished turn visible: kept unread, no banner")
@@ -606,7 +622,7 @@ final class NotificationCenterService {
         // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2); read at once only in the pane they
         // are in under `focus`, else it keeps its ring until gone into (cmux#66250).
         if let program, case let shown = visibility ?? self.visibility(of: located), !program.notifies(visibility: shown) {
-            recordDelivery(notification, suppressed: .viewed)
+            recordDelivery(notification, machine: machine, suppressed: .viewed)
             guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
                 return keepSeenUnread(located, decision: decision, note: "program status \(program.reason.rawValue) visible: kept unread, no banner")
             }
@@ -639,10 +655,10 @@ final class NotificationCenterService {
                  program: program, headline: digest.map { String(localized: "notifications.finishedBurst.title", defaultValue: "\($0.count) agents finished",
                                                                        table: "NotificationsPanel", bundle: .module.inAppLanguage) },
                  owner: located.tab, machine: machine)
-            recordDelivery(notification, suppressed: nil, digest: digest != nil,
+            recordDelivery(notification, machine: machine, suppressed: nil, digest: digest != nil,
                            incognito: services?.windows.isIncognito(workspace: located.workspace.id) == true)
         } else {
-            recordDelivery(notification, suppressed: suppressed ?? .desktopNever)
+            recordDelivery(notification, machine: machine, suppressed: suppressed ?? .desktopNever)
         }
         if !decision.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: notification.desktop) }
         if let kind = desktop.announce(notification, decision: decision, appActive: services?.appActiveSource() ?? false, paneIsViewed: isViewed(located.tab.id),
@@ -699,11 +715,13 @@ final class NotificationCenterService {
     }
 
     /// Tells the daemon what became of `notification`'s banner (`record-notification-delivery`), fire-and-forget off
-    /// the main actor; an older daemon without `notification-ack-v1` refuses it and `send` logs that.
-    func recordDelivery(_ notification: DaemonNotification, suppressed: NotificationDeliveryReason?, digest: Bool = false, incognito: Bool = false) {
+    /// the main actor; an older daemon without `notification-ack-v1` refuses it and `send` logs that. `machine`: the
+    /// machine whose daemon posted it (nil: this Mac's), which alone knows its id.
+    func recordDelivery(_ notification: DaemonNotification, machine: String? = nil, suppressed: NotificationDeliveryReason?, digest: Bool = false, incognito: Bool = false) {
         let receipt = NotificationDeliveryReceipt(suppressed: suppressed, digest: digest, incognito: incognito, permissionDenied: desktop.authorization == "denied")
         let id = notification.notification
-        services?.daemon.send("record-notification-delivery") { try await $0.recordNotificationDelivery(id, desktop: receipt.desktop, reason: receipt.reason?.rawValue) }
+        let daemon = machine.map { services?.machines.daemon(machine: $0) } ?? services?.daemon
+        daemon?.send("record-notification-delivery") { try await $0.recordNotificationDelivery(id, desktop: receipt.desktop, reason: receipt.reason?.rawValue) }
     }
 
     func note(_ line: String) {
