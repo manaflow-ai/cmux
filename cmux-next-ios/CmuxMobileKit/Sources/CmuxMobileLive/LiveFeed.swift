@@ -217,7 +217,8 @@ public final class LiveFeed: FeedActions {
             // The newest rows were read after the pending set: a chat in both is as they say (an
             // ask answered between the two reads is answered).
             byID = Dictionary((waiting + newest).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-            sessions = Array(byID.values)
+            // In list order: the Feed puts each ask above the ones read before it.
+            sessions = AcpmuxHub.seedOrder(Array(byID.values))
         } else {
             sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
             byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })

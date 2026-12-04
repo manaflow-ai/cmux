@@ -337,8 +337,11 @@ public final class AcpmuxHub {
     /// notifies `permission_pending` only for new ones, so read each waiting
     /// session's permission records and report those with no decision.
     /// `among`: only those chats (nil: every chat).
+    /// In list order, newest first (``seedOrder(_:)``): the Feed puts each ask it is told of above
+    /// the ones before it, so the same chats make the same Feed on every launch.
     func seedPending(_ connection: AcpmuxConnection, requestTimeout: Duration, among: Set<String>? = nil) async {
-        for session in sessions.values where session.pendingPermissions > 0 && among.map({ $0.contains(session.id) }) != false {
+        let waiting = sessions.values.filter { session in session.pendingPermissions > 0 && among.map({ $0.contains(session.id) }) != false }
+        for session in Self.seedOrder(waiting) {
             guard !Task.isCancelled, self.connection === connection else { return }
             guard let page = try? await connection.request("_acpmux/events", .object([
                 "sessionId": .string(session.id),
@@ -355,6 +358,16 @@ public final class AcpmuxHub {
                       let request = record["msg"]?["request"] else { continue }
                 onWatchEvent?(.permissionPending(sessionID: session.id, permissionID: id, request: request))
             }
+        }
+    }
+
+    /// Chats in the order acpmux lists them, newest first (`updatedAt`, then the turn's end; ties
+    /// by id). The hub holds its rows in a dictionary, whose order changes from launch to launch.
+    static func seedOrder(_ sessions: [AcpmuxSession]) -> [AcpmuxSession] {
+        sessions.sorted { lhs, rhs in
+            let l = lhs.updatedAt ?? lhs.lastTurnEndedAt ?? .distantPast
+            let r = rhs.updatedAt ?? rhs.lastTurnEndedAt ?? .distantPast
+            return l != r ? l > r : lhs.id < rhs.id
         }
     }
 

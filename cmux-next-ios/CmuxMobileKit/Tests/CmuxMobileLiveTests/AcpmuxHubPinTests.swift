@@ -25,6 +25,30 @@ import Testing
         return row
     }
 
+    /// The asks open before the watch are read in list order, newest chat first, so the Feed
+    /// (each ask above the ones before it) is the same on every launch. The hub holds its rows in
+    /// a dictionary, whose order changes from launch to launch: the Feed of a capture of 3,000
+    /// chats showed its seven asks in a different order on each run.
+    @Test func seedOrderIsNewestFirstWithTiesByID() throws {
+        let rows = try [
+            Self.session("s2", updated: 100), Self.session("s9", updated: 300),
+            Self.session("s1", updated: 100), Self.session("s5", updated: 200),
+        ]
+        #expect(AcpmuxHub.seedOrder(rows).map(\.id) == ["s9", "s5", "s1", "s2"])
+        #expect(AcpmuxHub.seedOrder(rows.reversed()).map(\.id) == ["s9", "s5", "s1", "s2"])
+    }
+
+    @Test func theAsksOpenBeforeTheWatchAreReadNewestChatFirst() async throws {
+        let mac = Mac(count: 3_000, pendingEvery: 500, capabilities: Self.capped)
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, mac)
+        let read = mac.calls("_acpmux/events").compactMap { $0["sessionId"] as? String }
+        // Row i is older than row i - 1: the newest chat that waits is s499.
+        let order = read.compactMap { Int($0.dropFirst()) }
+        #expect(!order.isEmpty)
+        #expect(order == order.sorted(), "the asks were read out of list order: \(read)")
+    }
+
     @Test func theCapIsTheOneTheMemoryTestsHold() {
         #expect(AcpmuxSessionCap.limit == AcpmuxHubMemCapTests.cap)
         #expect(AcpmuxSessionCap.trimmedTo < AcpmuxSessionCap.limit)
