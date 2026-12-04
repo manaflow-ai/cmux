@@ -29,6 +29,18 @@ struct ChatQuoteDelivery {
         }
     }
 
+    /// The live chat page a viewer's new annotation goes to (``ViewerAnnotationRelay``), by the same
+    /// opener a quote goes to, named by its session: a hidden chat page shows no session of its own.
+    static func chat(for owner: ViewerAnnotationOwner, services: AppServices) -> (view: AgentPaneView, session: String?)? {
+        let tabs = services.agentTabs
+        switch owner {
+        case .opener(let path):
+            let target = services.chatQuoteOpeners.target(for: path) { tabs.existingView(tabs.resolve($0))?.model.hasHandshake == true }
+            guard case .agentTab(let key) = target, let view = tabs.existingView(tabs.resolve(key)) else { return nil }
+            return (view, tabs.session(of: key))
+        }
+    }
+
     /// A new folder per quote under the temporary directory, so two quotes of one file never collide.
     private static func folder() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("cmux-viewer-quotes", isDirectory: true)

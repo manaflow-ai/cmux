@@ -197,6 +197,7 @@ import { planBuildTarget } from "../permissions/planBuild";
 import { forkFirstOffer } from "../direct/permissions";
 import { type PaneSurface, readSurface } from "../paneSurface";
 import { designSelectionChips, designSelectionRemovals } from "../designSelection";
+import { receiveViewerAnnotation } from "../annotations/viewerAnnotationBridge";
 import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
@@ -885,6 +886,9 @@ export function paneSnapshotEffect({
       const removals = designSelectionRemovals(selection);
       if (removals.length) composerHandle.current?.detach(removals);
       for (const chip of designSelectionChips(selection)) composerHandle.current?.attach(chip);
+    },
+    annotations(change) {
+      receiveViewerAnnotation(change);
     },
   };
   // In a shared pane document this chat's host events reach its bridge by view (viewBridges.ts);

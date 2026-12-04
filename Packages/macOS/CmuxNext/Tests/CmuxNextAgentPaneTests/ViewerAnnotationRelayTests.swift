@@ -1,0 +1,56 @@
+@testable import CmuxNextAgentPane
+import CmuxNextSettings
+import Testing
+
+/// A viewer's annotation change reaches a chat only when it is about what the viewer shows and
+/// bounded (ViewerAnnotationRelay.checkedId).
+@MainActor
+struct ViewerAnnotationRelayTests {
+    private func put(path: String, text: String = "words", id: String = "a1", op: String = "put") -> JSONValue {
+        ["op": .string(op), "annotation": [
+            "id": .string(id), "text": .string(text),
+            "source": ["messageId": .string("file:\(path)"), "startOffset": 0, "endOffset": 5],
+            "where": ["kind": "file", "path": .string(path)],
+        ]]
+    }
+
+    @Test func aPutOrSendOfThisFileIsTaken() {
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/repo/README.md"), scope: .file(path: "/repo/README.md")) == "a1")
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/repo/docs/../README.md", op: "send"), scope: .file(path: "/repo/README.md")) == "a1")
+    }
+
+    @Test func anAnnotationOfAnotherFileIsRefused() {
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/repo/other.md"), scope: .file(path: "/repo/README.md")) == nil)
+    }
+
+    @Test func anUnknownOpOrAnUnboundedChangeIsRefused() {
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/r.md", op: "drop"), scope: .file(path: "/r.md")) == nil)
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/r.md", text: ""), scope: .file(path: "/r.md")) == nil)
+        let long = String(repeating: "x", count: ViewerAnnotationRelay.maximumText + 1)
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/r.md", text: long), scope: .file(path: "/r.md")) == nil)
+        let longId = String(repeating: "i", count: ViewerAnnotationRelay.maximumId + 1)
+        #expect(ViewerAnnotationRelay.checkedId(of: put(path: "/r.md", id: longId), scope: .file(path: "/r.md")) == nil)
+    }
+
+    @Test func aRemoveNeedsOnlyItsId() {
+        #expect(ViewerAnnotationRelay.checkedId(of: ["op": "remove", "id": "a1"], scope: .file(path: "/r.md")) == "a1")
+        #expect(ViewerAnnotationRelay.checkedId(of: ["op": "remove"], scope: .file(path: "/r.md")) == nil)
+    }
+
+    /// A viewer gets its file's list when it subscribes and after each chat report; another file's
+    /// viewer gets nothing.
+    @Test func aChatReportReachesTheViewersOfItsFile() {
+        let relay = ViewerAnnotationRelay { _ in nil }
+        var shown: [JSONValue] = [], other: [JSONValue] = []
+        let stop = relay.listen(scope: { .file(path: "/r.md") }) { shown.append($0) }
+        _ = relay.listen(scope: { .file(path: "/o.md") }) { other.append($0) }
+        #expect(shown.count == 1 && other.count == 1)
+        guard let annotation = put(path: "/r.md")["annotation"] else { return }
+        relay.report(session: "s1", list: [annotation])
+        #expect(shown.count == 2 && other.count == 1)
+        #expect(shown.last?["annotations"]?.arrayValue?.first?["id"] == "a1")
+        stop()
+        relay.report(session: "s1", list: [])
+        #expect(shown.count == 2)
+    }
+}
