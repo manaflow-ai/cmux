@@ -77,7 +77,8 @@ extension PaneCommitMotionTests {
     }
 
     /// A split that takes room from the panes beside the new pane, in a row (left to right) or in a column (top to
-    /// bottom). `before` and `after` are the screen's split trees; the new pane is `n`.
+    /// bottom). `before` and `after` are the screen's split trees; the new pane is `n`. `closed`: a close that comes
+    /// first, whose panes still grow when the split comes.
     struct Seam: CustomTestStringConvertible, Sendable {
         let name: String
         let across: Bool
@@ -96,22 +97,82 @@ extension PaneCommitMotionTests {
             case Self.names[2]:
                 return (split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("b"), .leaf("c"))),
                         split("s1", 0.25, .leaf("a"), split("s2", 2.0 / 3, split("s3", 0.5, .leaf("b"), .leaf("n")), .leaf("c"))))
-            default: return (split("s1", 0.5, .leaf("a"), .leaf("c")), split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("c"), .leaf("n"))))
+            case Self.names[3]: return (split("s1", 0.5, .leaf("a"), .leaf("c")), split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("c"), .leaf("n"))))
+            default: return (split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("b"), .leaf("c"))),
+                             split("s1", 2.0 / 3, split("s3", 0.5, .leaf("a"), .leaf("n")), .leaf("c")))
             }
         }
 
+        /// Close `b` of `[a, b, c]`: `a` and `c` grow into its room, and the split of `a` comes while they still move.
+        var closed: SplitNode? {
+            name == Self.names[4] ? .split(SplitID("s1"), axis: across ? .horizontal : .vertical, ratio: 0.5, a: .leaf("a"), b: .leaf("c")) : nil
+        }
+
         nonisolated static let names = ["an even split between two panes", "an uneven split between two panes", "a split in a row of three",
-                                        "the new pane is last in the row"]
+                                        "the new pane is last in the row", "a close, then a split"]
+    }
+
+    /// How far into a close's move the split comes: the close's moves were committed that long before.
+    static let closeRan: CFTimeInterval = 0.05
+
+    /// Where `layer` shows `time` seconds after this turn's commit: its model frame plus each additive spring on its
+    /// position and size at that point of its own way. A spring committed in an earlier turn is further on its way. The
+    /// test's own reading of a spring (mass, stiffness, damping, velocity), not the product's.
+    static func drawn(_ layer: CALayer, at time: Double) -> CGRect {
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        var values = [layer.position.x, layer.position.y, layer.bounds.width, layer.bounds.height]
+        for key in layer.animationKeys() ?? [] {
+            guard let spring = layer.animation(forKey: key) as? CASpringAnimation, spring.isAdditive, let path = spring.keyPath else { continue }
+            let t = time + (spring.beginTime == 0 ? 0 : now - spring.beginTime)
+            let left = t <= 0 ? 1 : t >= spring.duration ? 0 : CGFloat(Self.left(mass: spring.mass, stiffness: spring.stiffness,
+                                                                                  damping: spring.damping, velocity: spring.initialVelocity, at: t))
+            for (index, value) in numbers(spring.fromValue, of: path) { values[index] += value * left }
+        }
+        let anchor = layer.anchorPoint
+        return CGRect(x: values[0] - anchor.x * values[2], y: values[1] - anchor.y * values[3], width: values[2], height: values[3])
+    }
+
+    /// The part of its way from 1 to 0 that a damped spring has left after `t` seconds: x'' + (c/m) x' + (k/m) x = 0,
+    /// x(0) = 1, x'(0) = -velocity.
+    static func left(mass m: Double, stiffness k: Double, damping c: Double, velocity v: Double, at t: Double) -> Double {
+        let w = (k / m).squareRoot(), z = c / (2 * (k * m).squareRoot())
+        if abs(z - 1) < 1e-3 { return (1 + (w - v) * t) * exp(-w * t) }
+        if z > 1 {
+            let s = w * (z * z - 1).squareRoot(), fast = -z * w - s, slow = -z * w + s, part = (-v - fast) / (slow - fast)
+            return part * exp(slow * t) + (1 - part) * exp(fast * t)
+        }
+        let d = w * (1 - z * z).squareRoot()
+        return exp(-z * w * t) * (cos(d * t) + (z * w - v) / d * sin(d * t))
+    }
+
+    /// Gives each move on the host layers of `screen` the begin time that the commit of its turn gives it, `ago`
+    /// seconds before now: a test turn has no commit, so its moves would start with the next act's.
+    static func committed(_ screen: ScreenContentView, ago: CFTimeInterval) {
+        let commit = CACurrentMediaTime() - ago // one commit: one begin time for every layer
+        for case let host as PaneHostView in screen.subviews {
+            guard let layer = host.layer else { continue }
+            let begin = layer.convertTime(commit, from: nil)
+            for key in layer.animationKeys() ?? [] where key.hasPrefix("pane.commit.") {
+                guard let animation = layer.animation(forKey: key)?.copy() as? CAAnimation, animation.beginTime == 0 else { continue }
+                animation.beginTime = begin
+                layer.add(animation, forKey: key)
+            }
+        }
     }
 
     nonisolated static let seams = Seam.names.flatMap { name in [true, false].map { Seam(name: name, across: $0) } }
 
+    /// The times after the split's commit at which the edges are read: the split's spring is settled after about 0.12 s.
+    static let reads: [Double] = [0, 0.01, 0.025, 0.05, 0.1, 0.2]
+
     /// The new pane opens from the old seam of its neighbours: at every point of the move each of its edges keeps to
     /// the edge of the neighbour on that side, as far from it as at rest or closer (the neighbours' gap starts split
-    /// in two), and never over it. Read at 5 points of the move; one spring moves every pane, so each layer is at the
-    /// same part of its way. Before, an even split started the new pane on the far edge of one neighbour: it covered
-    /// that neighbour while the other showed a gap. Only the arguments where two panes give room (an even split, a row
-    /// of three) fail on that rule; the other two guard the cases where it was right.
+    /// in two), and never over it. Read where each layer shows at 6 times of the move (``drawn(_:at:)``). Before, an
+    /// even split started the new pane on the far edge of one neighbour: it covered that neighbour while the other
+    /// showed a gap. Only the arguments where two panes give room (an even split, a row of three) fail on that rule;
+    /// the next two guard the cases where it was right. A close, then a split: the neighbours still grow from the close
+    /// when the split comes, and the new pane started on their places at rest, not where they show: a gap on each side
+    /// until the close's spring ended.
     @Test(arguments: seams)
     func aSplitsNewPaneKeepsToBothNeighboursAtEveryPointOfItsMove(_ seam: Seam) throws {
         let trees = seam.trees
@@ -120,6 +181,13 @@ extension PaneCommitMotionTests {
         Self.movePanes(harness)
         Commit.rest(harness)
         let screen = try #require(harness.screen)
+        if let closed = seam.closed {
+            harness.model.apply(screens: Commit.screen(closed))
+            harness.root.syncWithModel()
+            _ = harness.root.advanceFrame(Self.dt)
+            try #require(Self.inFlight(screen), "SETUP: the close does not move")
+            Self.committed(screen, ago: Self.closeRan)
+        }
         harness.model.apply(screens: Commit.screen(trees.after))
         harness.model.focus("n", notify: false)
         harness.root.syncWithModel()
@@ -138,15 +206,17 @@ extension PaneCommitMotionTests {
         let before = moves.filter { $0.key != "n" && abs(trail($0.value.end) - lead(end)) < 40 }
         let after = moves.filter { $0.key != "n" && abs(lead($0.value.end) - trail(end)) < 40 }
         try #require(before.count + after.count >= 1, "SETUP: the new pane has no neighbour at rest")
-        for part in [0, 0.25, 0.5, 0.75, 1] as [CGFloat] {
-            let at = new.rect(at: part)
+        let layers = shown.compactMapValues(\.layer)
+        let newLayer = try #require(layers["n"])
+        for time in Self.reads {
+            let at = Self.drawn(newLayer, at: time)
             for (pane, move) in before {
-                let gap = lead(at) - trail(move.rect(at: part)), rest = lead(end) - trail(move.end)
-                #expect(gap > -1 && gap < rest + 1, "at \(part) of the move the new pane is \(gap) pt from \(pane) before it (at rest \(rest))")
+                let gap = lead(at) - trail(Self.drawn(layers[pane] ?? newLayer, at: time)), rest = lead(end) - trail(move.end)
+                #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new pane is \(gap) pt from \(pane) before it (at rest \(rest))")
             }
             for (pane, move) in after {
-                let gap = lead(move.rect(at: part)) - trail(at), rest = lead(move.end) - trail(end)
-                #expect(gap > -1 && gap < rest + 1, "at \(part) of the move the new pane is \(gap) pt from \(pane) after it (at rest \(rest))")
+                let gap = lead(Self.drawn(layers[pane] ?? newLayer, at: time)) - trail(at), rest = lead(move.end) - trail(end)
+                #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new pane is \(gap) pt from \(pane) after it (at rest \(rest))")
             }
         }
     }
