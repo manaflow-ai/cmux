@@ -164,3 +164,17 @@ fn an_unread_session_is_not_kept() {
 
 /// The kept answer is process-wide: tests that touch it run one at a time.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The check keeps both session ids, also for a daemon in the login at the screen: adoption
+/// reads them from the same kept answer (`hub/login_hosts.rs`), not from a second `launchctl`.
+#[test]
+fn a_check_keeps_both_session_ids() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    forget_checked();
+    let t0 = std::time::Instant::now();
+    let ids = |c: Checked| (c.daemon, c.login, c.ended);
+    let current = Some((103876, Some(103876), None));
+    assert_eq!(checked_with(t0, 1, || (Some(103876), Some(103876), false)).map(ids), current);
+    assert_eq!(checked_with(t0, 2, || (Some(1), Some(2), false)).map(ids), current, "reused");
+    forget_checked();
+}

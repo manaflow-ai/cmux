@@ -231,6 +231,7 @@ mod locate;
 pub(crate) mod lock_bridge;
 mod log_deferral;
 mod log_load;
+mod login_hosts;
 #[cfg(test)]
 mod long_chat_tests;
 mod loop_detector;
