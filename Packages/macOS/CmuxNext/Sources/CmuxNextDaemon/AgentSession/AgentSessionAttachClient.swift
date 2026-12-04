@@ -340,6 +340,10 @@ public actor AgentSessionAttachClient {
         return phases.isEmpty ? nil : phases
     }
     static let machinePhaseNames = ["keyed_gate", "acpmux_connect", "checks", "session_new", "settle", "bind", "total", "agent_home"]
+        + sessionNewPhaseNames
+    /// acpmux's create phases inside `session_new` (cmux-tui-core agent_session_start.rs `SESSION_NEW_PHASES`), so a
+    /// Cloud start's row says where a slow `session_new` went (the 2026-11-29T21:37Z row: 7532 ms with a warm agent).
+    static let sessionNewPhaseNames = ["prepare", "create", "claim", "spawn", "defaults", "mode", "rest"].map { "session_new_\($0)" }
 
     /// The `cloud` category the Cloud probe's log stream reads (cmuxterm-hq cloud_chat_app_probe.py APP_LOG_PREDICATE).
     private static let startLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.start")

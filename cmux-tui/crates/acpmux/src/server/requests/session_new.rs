@@ -21,6 +21,7 @@ pub(super) async fn create(
     // A self-update swap holds while this start runs (`daemon/exe_swap.rs`, bounded).
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let _start = crate::daemon::exe_swap::start_in_flight();
+    let mut phases = crate::create_phases::CreatePhases::start();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
     // The local app starts a preset by its id only: anything that
@@ -157,6 +158,7 @@ pub(super) async fn create(
         Some(a) if a.if_live != crate::adopt::IfLive::Fork => None,
         _ => Some(hub.admit_new(ask(conn, &params, &who)).await?),
     };
+    phases.mark("prepare");
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
@@ -278,6 +280,7 @@ pub(super) async fn create(
         Some(admitted) => heap(|| admitted.run(hub.new_session_with_id(req, fixed_id))).await?,
         None => heap(|| hub.new_session_with_id(req, fixed_id)).await?,
     };
+    phases.mark("create");
     // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
     conn.note_created(&s.id);
     hub.start_tags_and_roles(&s, meta, &start_roles);
@@ -307,6 +310,7 @@ pub(super) async fn create(
     } else {
         heap(|| hub.start_in_mode(conn.is_person(), conn.caller(), &params, &s, adopting)).await?;
     }
+    phases.mark("mode");
     attach(hub, conn, &s.id);
     if !adopting && let Some(parent) = &lane_parent {
         hub.lane_link(parent, &s.id, super::super::lane_parent::asked_to_report(&params));
@@ -331,6 +335,8 @@ pub(super) async fn create(
     }
     successor::warn(hub, succ.as_ref(), &s, &mut summary).await;
     create_marks::mark(&meta, &mut summary);
+    phases.mark("rest");
+    summary.set("startPhasesMs", phases.wire(&meta.start_phases_ms));
     Ok(json!({
         "sessionId": s.id,
         "modes": crate::hub::permission_modes::of_session(&meta),
