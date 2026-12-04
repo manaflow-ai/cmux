@@ -110,7 +110,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         case .macOffline: return .macOffline(mac, identity: homeMacID)
         case .unreachable: return ConnectionBannerState.connectionFailed.identified(homeMacID)
         case .failed: return .refreshFailed(identity: homeMacID)
-        case .connecting: return .connecting(to: mac, identity: homeMacID)
+        // A retry after the link came back (``HomeConnectionStatus/Kind/connecting``): a reconnect.
+        case .connecting: return .reconnecting(to: mac, identity: homeMacID)
         }
     }
 
