@@ -53,8 +53,9 @@ public final class AcpmuxHub {
     public private(set) var lastError: String?
     /// The link the channel rides on (artifact previews open `file` channels on it).
     @ObservationIgnored public var macLink: (any MacLink)?
-    /// Settings → Advanced → Keep Sends While Offline, read as each chat opens (tests set it).
-    @ObservationIgnored var keepsSendsOffline: () -> Bool = { CmuxMobilePreferences.keepSendsOffline() }
+    /// Keep sends while offline: always on, no setting (Leo, 2026-12-03: "why is this even a
+    /// setting tho"). Read as each chat opens; only the duress tests turn it off, for a before column.
+    @ObservationIgnored var keepsSendsOffline: () -> Bool = { true }
     /// Where the chats' kept sends go (``HeldSendStore``); nil: Application Support (tests set it).
     @ObservationIgnored var heldSendsDirectory: URL?
 
@@ -873,7 +874,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // Messages reach the Mac in the order they were sent: each waits for the one before
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
-            // Kept on disk with the setting on: a photo's bytes are not, so a send with one keeps
+            // Kept on disk: a photo's bytes are not, so a send with one keeps
             // its text only (it comes back to the composer after an app kill).
             keepSend(promptID: promptID, text: text, steer: steer,
                      blocks: attachments.isEmpty ? Self.promptBlocks(text: text, attachments: []) : nil)
@@ -1068,7 +1069,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// they did.
     @discardableResult
     private func expireHeldPrompts() -> Bool {
-        // Keep Sends While Offline: no send comes back while the Mac is out of reach; the
+        // Keep sends while offline: no send comes back while the Mac is out of reach; the
         // window counts from the link's return (``linkUp()``).
         if keepsSends, hub?.isReady != true { return false }
         let window = heldPromptWindow
@@ -1093,12 +1094,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
-    // MARK: Keep Sends While Offline (HeldSendStore)
+    // MARK: Keep sends while offline (HeldSendStore)
 
-    /// Settings → Advanced → Keep Sends While Offline, read when the chat opens: held sends wait
+    /// Keep sends while offline (always on), read when the chat opens: held sends wait
     /// however long the Mac is out of reach and are kept on disk (``sendStore``) across an app kill.
     private(set) var keepsSends = false
-    /// The chat's sends not ended yet, on disk; nil with the setting off.
+    /// The chat's sends not ended yet, on disk; nil only when a test turns it off.
     private var sendStore: HeldSendStore?
     /// The link went down since the last ``linkUp()``, or has not been up for this chat yet (a
     /// chat opened offline): the held sends' window starts again at the next one.
@@ -1107,7 +1108,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// go); the first reader gets them, since a not-sent notice is not history.
     private var restoredNotSent: [AgentSessionEvent] = []
 
-    /// With the setting on, the sends a previous run kept are held again, in tap order, each as a
+    /// The sends a previous run kept are held again, in tap order, each as a
     /// resend (it may be on the Mac already: acpmux runs a `promptId` once), for the next link.
     private func openSendStore(on: Bool, directory: URL?) {
         guard on,
@@ -1755,7 +1756,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     func linkUp() {
         if keepsSends, sendsWaitedOffline, hub?.isReady == true, !heldPrompts.isEmpty {
-            // Keep Sends While Offline: the window counts from the link's return, so a link that
+            // Keep sends while offline: the window counts from the link's return, so a link that
             // is up but stalls still gives them back.
             let instant = now()
             for index in heldPrompts.indices { heldPrompts[index].waitingSince = instant }

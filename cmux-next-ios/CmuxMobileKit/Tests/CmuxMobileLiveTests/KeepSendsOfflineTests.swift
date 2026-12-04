@@ -5,7 +5,7 @@ import Testing
 @testable import CmuxMobileLive
 
 /// Leo, 2026-12-01: "you can just type and you can just send, and that can eventually just be
-/// like caught and, you know, queued up". With Settings → Advanced → Keep Sends While Offline on,
+/// like caught and, you know, queued up". With sends kept while offline (always on),
 /// a send made while the Mac is out of reach waits however long, survives an app kill, and goes
 /// once, in order, when the link is back.
 @MainActor

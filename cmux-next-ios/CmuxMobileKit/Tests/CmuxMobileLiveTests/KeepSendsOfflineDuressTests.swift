@@ -4,8 +4,8 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// Duress numbers for Keep Sends While Offline (Settings → Advanced), on the real
-/// `AcpmuxSessionSource` hold and a real `HeldSendStore` on disk, against a fake Mac. Each cell runs with the setting off (before) and on (after) and prints one
+/// Duress numbers for keeping sends while offline (always on, no setting), on the real
+/// `AcpmuxSessionSource` hold and a real `HeldSendStore` on disk, against a fake Mac. Each cell runs with it off (before, a test-only switch) and on (after) and prints one
 /// `KEEPSENDS_DURESS` line; the expectations hold the after column. Leo, 2026-12-01: "you can
 /// just type and you can just send, and that can eventually just be like caught and, you know,
 /// queued up".
@@ -60,7 +60,7 @@ import Testing
         let store: AgentChatStore
     }
 
-    /// The chat opened with the setting `on` (its sends kept in `folder`), the link up or not.
+    /// The chat opened with keeping sends `on` (its sends kept in `folder`), the link up or not.
     func open(_ mac: Mac, on: Bool, folder: URL, online: Bool) async throws -> Chat {
         let link = Self.link(mac)
         let hub = AcpmuxHub()

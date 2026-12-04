@@ -30,11 +30,6 @@ public enum CmuxMobilePreferences {
         public static let followUp = "cmuxMobile.settings.followUp"
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
-        /// Settings → Advanced → Keep Sends While Offline (on by default; his asks ship on):
-        /// a chat send made with the Mac out of reach is kept on this phone, across an
-        /// app kill, and goes once, in order, when any link is back, instead of coming back to the
-        /// composer after 30 s (Leo, 2026-12-01: "you can just type and you can just send").
-        public static let keepSendsOffline = "cmuxMobile.settings.keepSendsOffline"
         /// Settings → Horizontal Tabs (on by default in this dogfood lane): a workspace's top bar shows the
         /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
         /// title capsule. The tab grid stays.
@@ -56,8 +51,6 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
-    /// On by default (Leo, 2026-12-01: "you can just type and you can just send"; his asks ship on).
-    public static let defaultKeepSendsOffline = true
     public static let defaultHorizontalTabs = true
     /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
     /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
@@ -137,11 +130,6 @@ public enum CmuxMobilePreferences {
 
     /// `FollowUpBehavior.queue.rawValue`.
     public static let queueFollowUp = "queue"
-
-    /// Whether chat sends are kept while the Mac is out of reach (on by default).
-    public static func keepSendsOffline(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: Key.keepSendsOffline) == nil ? defaultKeepSendsOffline : defaults.bool(forKey: Key.keepSendsOffline)
-    }
 
     public static func compactWorkspaceList(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: Key.compactWorkspaceList)

@@ -1,7 +1,7 @@
 import CmuxMobileAgentChat
 import Foundation
 
-/// Settings → Advanced → Keep Sends While Offline: a chat's sends that have not ended yet (held
+/// Keep sends while offline (always on, no setting): a chat's sends that have not ended yet (held
 /// for the link, or written and awaiting their turn), kept in one JSON
 /// file per chat so they survive an app kill (Leo, 2026-12-01: "you can just type and you can
 /// just send"). The file is replaced whole (atomic write) and removed when nothing is left.
