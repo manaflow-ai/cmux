@@ -30,7 +30,6 @@ public final class AgentPageRedraw {
     /// For a page on the shared page host, in whichever engine shows it.
     init(page: PageWebView) {
         self.page = page
-        webView = page.webKitView
     }
 
     /// The frame-then-task wait in the page; `done` runs after it (now when the page is gone).
