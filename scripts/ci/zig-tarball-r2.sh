@@ -59,7 +59,7 @@ namespace_of() {
   case "$arch" in aarch64) arch=ARM64 ;; x86_64) arch=X64 ;; *) return 1 ;; esac
   printf '%s-%s\n' "$os" "$arch"
 }
-key_of() { printf 'zig-tarball-v2-%s-%s\n' "$1" "$(cut -c1-16 <<<"$2")"; }
+key_of() { printf 'zig-tarball-v2-%s-%s\n' "$1" "$(cut -c1-16 < <(printf '%s\n' "$2"))"; }
 host_namespace() {
   local os="${RUNNER_OS:-$(uname -s)}" arch="${RUNNER_ARCH:-$(uname -m)}"
   case "$os" in Darwin) os=macOS ;; esac
@@ -79,7 +79,7 @@ fetch() { # NAME DIR
   if [[ -f "$dir/$name.tar.xz" ]]; then
     echo "zig-tarball-r2: restored $key in $(( $(date +%s) - t0 )) s"
   else
-    echo "zig-tarball-r2: no cached $key ($(tail -1 <<<"$out"))"
+    echo "zig-tarball-r2: no cached $key ($(tail -1 < <(printf '%s\n' "$out")))"
   fi
 }
 
@@ -150,7 +150,7 @@ while read -r name; do
     saved="$(CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE="$ns" GITHUB_OUTPUT='' \
       bash "$r2_cache" save "$work/t" "$key" 2>&1)" || true
     printf '%s\n' "$saved"
-    if grep -qE "^r2-cache: (saved $key|$key already exists)" <<<"$saved"; then
+    if grep -qE "^r2-cache: (saved $key|$key already exists)" < <(printf '%s\n' "$saved"); then
       seeded=$((seeded + 1))
       echo "zig-tarball-r2: saved $ns/$key"
     else

@@ -36,6 +36,23 @@ extension TabStripView: TitlebarPressDeciding {
         return x - cell.frame.minX < metrics.pillFrame(slotWidth: cell.frame.width, height: cell.frame.height).width ? .strip : .empty
     }
 
+    /// Room past + and its chooser while the strip is the window's titlebar, on top of the end gap: a crowded top row
+    /// still leaves the window a grab area after the chevron, 50 pt to the window's edge at Default (end gap included).
+    /// A lower strip keeps only its end gap.
+    var titlebarTrailingRoom: CGFloat { actsAsTitlebar ? Metrics.scale(41).rounded() : 0 }
+
+    /// A press in `pane`'s tab row past this strip (its subview), in room the row keeps for buttons that do not show
+    /// now. While the strip is the titlebar that room is empty strip space, so the press moves the window, as in
+    /// Chromium. Option-drag drags the pane from the strip (PaneSwapDrag), so it never moves the window here.
+    public func trailingRowPress(atWindowPoint windowPoint: CGPoint, in pane: NSView) -> TitlebarPress {
+        guard !isHidden, actsAsTitlebar, NSApp.currentEvent?.modifierFlags.contains(.option) != true,
+              let container = pane.superview else { return .staysPut }
+        let point = pane.convert(windowPoint, from: nil)
+        guard point.x >= frame.maxX, point.y >= frame.minY, point.y < frame.maxY,
+              pane.hitTest(container.convert(windowPoint, from: nil)) === pane else { return .staysPut }
+        return .movesWindow
+    }
+
     /// Whether a press at `point` (strip coordinates) is the window's: empty strip space while the strip is the
     /// top row's titlebar. The strip leaves that press alone; the window moves or runs its double-click action.
     func pressIsTitlebar(at point: CGPoint) -> Bool {

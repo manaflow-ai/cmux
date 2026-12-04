@@ -158,8 +158,10 @@ _NUMBER = re.compile(r"\d+")
 # "N catalogs, M locales: K parity errors") grows with every table a pull request adds while the finding lines above it
 # stay the same; each finding is its own line. The prepush gate's INFO, kept equal to it
 # by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on check-l10n's tally, then
-# on localization_catalog.py's.
-_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: |note: more strings await review than the baseline records: )")
+# on localization_catalog.py's. localization_catalog.py's "more strings await review" note is growth it reports and
+# never fails (its DEBT_ENFORCED), so no pull request adding translated-by-machine strings to a catalog fails on it:
+# cmux#73193 did, and the debt ratchet forbids raising the baseline to quiet it.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:

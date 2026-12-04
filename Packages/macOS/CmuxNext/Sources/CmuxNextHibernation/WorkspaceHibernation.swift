@@ -133,8 +133,8 @@ public final class WorkspaceHibernation {
     ///   - host: the App's owners.
     ///   - keepAwake: the person's Keep Awake set.
     ///   - deadline: the one-shot timer of the next pass.
-    ///   - memoryPressure: the app's memory pressure events, read at each pass (``MemoryPressureEvents/refresh()``);
-    ///     the level itself arrives through ``pressureDidChange(_:)``. Nil reads nothing.
+    ///   - memoryPressure: the app's memory pressure events, read at each pass (``MemoryPressureEvents/refresh()``),
+    ///     which plans with their newest level; changes also arrive through ``pressureDidChange(_:)``. Nil reads nothing.
     ///   - now: the wall clock idle times are measured on.
     ///   - terminals: the freeing tier's terminal reads and park (plans/cmux-next/sidebar-recents-and-freeing-DESIGN.md);
     ///     nil frees no terminal.
@@ -230,7 +230,11 @@ public final class WorkspaceHibernation {
         guard !passing else { return }
         passing = true
         defer { passing = false }
-        memoryPressure?.refresh() // a changed level comes back through pressureDidChange(_:), planned by this pass
+        // The app's level, read now. A pass that a pressure change started runs inside that level's delivery, where the
+        // reading is handed out only once the delivery's round ends (`MemoryPressureEvents`): plan with the newest level
+        // now, so its later hand-off finds it planned. Nil (no reading yet, or no events): the level handed here.
+        memoryPressure?.refresh()
+        if let level = memoryPressure?.level { pressure = level }
         dueAt = nil
         // A daemon that missed a toggle (offline, upgraded, the set predates the flag) learns the set again; one Mac's
         // pass never clears another Mac's Keep Awake, only its own toggle does.

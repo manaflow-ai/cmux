@@ -9,6 +9,8 @@ self-hosted-runner:
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
     - cmux-mac
+    # The VM host's own runner: nightly.yml macos-matrix-nightly (Tart VMs of each supported macOS) only.
+    - cmux-lawrence-2
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
     - blacksmith-6vcpu-macos-latest
@@ -39,6 +41,8 @@ self-hosted-runner:
     - cmux-gcp-repair-jit-x64
     # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
     - cmux-gcp-nightly-jit-x64
+    # The perf GCP JIT pool, named bare by cmux-next-degenerate-lab-seed.yml's seed job (#70366): the lab builds on it.
+    - cmux-gcp-perf-jit-x64
     # The fleet gateway runners (RFD 0185's unified mac-* labels, #61222): thin cmux-ci client jobs only;
     # cmux-next-split-table.yml's measure-fleet names it bare (frozen-label: CI_EVAL_STEP_GATEWAY).
     - mac-gateway

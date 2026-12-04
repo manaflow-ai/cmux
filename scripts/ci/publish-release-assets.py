@@ -52,7 +52,14 @@ _secondary_waits = 0
 # One job waits at most GH_BUDGET_WAIT_MAX_SECONDS (an hour) for rate limits in all: the
 # publisher and scripts/ci/gh_budget_wait.sh share this ledger of seconds already waited,
 # so the steps of one job never add up to more than the job's timeout leaves room for.
-_LEDGER = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "gh-budget-wait" / "waited"
+# The ledger is this job's alone (job_deadline.ledger_dir, gh_budget_wait.sh's ledger_dir): a self-hosted
+# runner can keep $RUNNER_TEMP across jobs, and an earlier job's seconds waited would shrink this job's hour.
+_LEDGER_RUN = os.environ.get("GITHUB_RUN_ID") or ""
+_LEDGER_JOB = os.environ.get("RUNNER_TRACKING_ID") or (
+    f"{_LEDGER_RUN}-{os.environ.get('GITHUB_RUN_ATTEMPT') or 1}-{os.environ.get('GITHUB_JOB') or ''}"
+    if _LEDGER_RUN else "")
+_LEDGER = (Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "gh-budget-wait"
+           / (f"job-{_LEDGER_JOB}" if _LEDGER_JOB else "") / "waited")
 _waited_here = 0.0  # this process's own waits: the cap holds even if the ledger cannot be written
 _ledger_at_start: float | None = None  # the ledger when this process first waited
 

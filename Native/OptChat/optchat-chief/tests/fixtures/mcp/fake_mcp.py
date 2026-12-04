@@ -13,6 +13,7 @@
                  and the refresh grant hands out its successor).
 --once FILE      start only once: a second start finds FILE, says why on stderr and exits 1
                  (a server that cannot come back after it dropped).
+--no-tools       tools/list answers an empty list (a server that serves no tools).
 echo "__exit__"  the process exits mid-call (a server that drops mid-session).
 """
 import json, os, sys, threading, time, uuid
@@ -112,7 +113,7 @@ def handle(msg):
         if meta.get("io.modelcontextprotocol/protocolVersion") != "2026-07-28":
             return err(-32022, "send the protocol version in _meta")
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": [] if "--no-tools" in sys.argv else TOOLS})
     if method == "prompts/list":
         return ok({"prompts": PROMPTS})
     if method == "prompts/get":

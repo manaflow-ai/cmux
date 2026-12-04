@@ -109,9 +109,9 @@ fallback_pid=""
 phase "fallback (waited $(( SECONDS - began ))s here)" "$fallback_began"
 if (( fallback_rc == 0 )); then
   resolved="$(cat "$fallback_out")"
-  fallback_commit="$(sed -n 's/^commit=//p' <<<"$resolved" | head -1)"
-  fallback_key="$(sed -n 's/^key=//p' <<<"$resolved" | head -1)"
-  fallback_source="$(sed -n 's/^source_commit=//p' <<<"$resolved" | head -1)"
+  fallback_commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
+  fallback_key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$resolved") | head -1)"
+  fallback_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
   if [[ "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ && "$fallback_key" != "$key" ]]; then
     fallback="$fallback_commit $fallback_key"
     fallback_note="tree \`$fallback_key\` of \`${fallback_source:-?}\`, published by \`$fallback_commit\`"
@@ -132,7 +132,7 @@ if [[ -n "$fallback" && "${fallback_source:-}" =~ ^[0-9a-f]{40}$ ]]; then
   # The fallback-tree check older-tree-for-tip.sh (the nightly-next tick) and the bundle step ask too.
   covers="$(python3 scripts/ci/nightly_fallback_covers.py --app-commit "$TIP_SHA" --client-commit "$fallback_source" \
     --app-references . 2>/dev/null)" || covers_rc=$?
-  missing="$(sed -n 's/^missing=//p' <<<"$covers" | head -1)"
+  missing="$(sed -n 's/^missing=//p' < <(printf '%s\n' "$covers") | head -1)"
   phase "fallback capabilities (exit $covers_rc)" "$began"
   if (( covers_rc == 3 )); then
     # The tip's app fails check-app-capability-references.py: no tree passes the bundle's check, its own

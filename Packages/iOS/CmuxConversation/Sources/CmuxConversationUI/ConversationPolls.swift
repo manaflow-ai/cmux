@@ -421,9 +421,7 @@ extension ConversationViewController {
 
     func presentPollComposer() {
         let composer = PollComposerViewController { [weak self] question, choices in
-            guard let self else { return }
-            let send = { [weak self] in _ = self?.store.sendPoll(question: question, choices: choices) }
-            if self.sendGateAllows(retry: send) { send() }
+            self?.store.sendPoll(question: question, choices: choices)
         }
         let nav = UINavigationController(rootViewController: composer)
         if let sheet = nav.sheetPresentationController {
@@ -455,7 +453,6 @@ extension ConversationViewController {
     func presentPollVoteFailed(messageID: String) {
         let alert = UIAlertController(
             title: String(localized: "conversation.poll.voteFailed", defaultValue: "Poll vote failed.", bundle: .module),
-            // retry-prompt-ok: re-sends the person's vote
             message: String(localized: "conversation.poll.voteFailedDescription", defaultValue: "Your vote was not sent. Tap “Try Again” to resend your vote.", bundle: .module),
             preferredStyle: .alert
         )
