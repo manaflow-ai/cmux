@@ -80,7 +80,25 @@ struct NotificationPopoverRowLayoutTests {
         let width: CGFloat
     }
 
-    private static func renderRow(createdAt: Date, hint: String) throws -> Rendered {
+    @Test("the unread dot stays in the same place with or without a workspace rail")
+    func unreadDotDoesNotMoveWhenWorkspaceHasColor() throws {
+        func dotBounds(color: String?) throws -> CGRect {
+            let unread = try Self.renderRow(createdAt: Self.createdAt, hint: nil, workspaceColor: color)
+            let read = try Self.renderRow(createdAt: Self.createdAt, hint: nil, workspaceColor: color, isRead: true)
+            return try #require(Self.differenceBounds(unread.bitmap, read.bitmap), "the unread dot drew nothing")
+        }
+
+        let plain = try dotBounds(color: nil)
+        let colored = try dotBounds(color: "#2980B9")
+        #expect(plain == colored)
+    }
+
+    private static func renderRow(
+        createdAt: Date,
+        hint: String?,
+        workspaceColor: String? = nil,
+        isRead: Bool = false
+    ) throws -> Rendered {
         let row = NotificationPopoverRow(
             notification: TerminalNotification(
                 id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
@@ -90,11 +108,12 @@ struct NotificationPopoverRowLayoutTests {
                 subtitle: "",
                 body: "",
                 createdAt: createdAt,
-                isRead: false
+                isRead: isRead
             ),
             workspaceTitle: "main",
+            workspaceColorHex: workspaceColor,
             shortcut: hint,
-            showsShortcutHint: true,
+            showsShortcutHint: hint != nil,
             onOpen: {},
             onClear: {},
             onToggleRead: {}

@@ -1,5 +1,7 @@
 import Foundation
+import CmuxRemoteWorkspace
 import Testing
+import XCTest
 
 #if canImport(cmux_DEV)
 @testable import cmux_DEV
@@ -32,10 +34,64 @@ struct NotificationPopoverWorkspaceColorTests {
             appDelegate.unregisterMainWindowContextForTesting(windowId: secondWindow)
         }
 
-        let colors = appDelegate.workspaceColorHexByTabId(for: [red.id, plain.id, blue.id, UUID()])
+        let colors = appDelegate.workspaceColorHexByTabId(for: [red.id, plain.id, blue.id, UUID()], originColorsEnabled: false)
         #expect(colors.count == 2)
         #expect(colors[red.id] == red.customColor)
         #expect(colors[blue.id] == blue.customColor)
+    }
+
+    @Test func remoteOriginColorRequiresTheSettingAndYieldsToManualColor() throws {
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = manager.addWorkspace(title: "Remote", autoWelcomeIfNeeded: false)
+        let destination = "dev@example.test"
+        workspace.remoteConfiguration = WorkspaceRemoteConfiguration(
+            destination: destination,
+            port: nil,
+            identityFile: nil,
+            sshOptions: [],
+            localProxyPort: nil,
+            relayPort: nil,
+            relayID: nil,
+            relayToken: nil,
+            localSocketPath: nil,
+            terminalStartupCommand: nil
+        )
+        let app = AppDelegate()
+        let window = app.registerMainWindowContextForTesting(tabManager: manager)
+        defer { app.unregisterMainWindowContextForTesting(windowId: window) }
+        let origin = try #require(app.remoteTmuxController.hostColorRegistry.colorHex(for: destination))
+        #expect(app.workspaceColorHexByTabId(for: [workspace.id], originColorsEnabled: false).isEmpty)
+        #expect(app.workspaceColorHexByTabId(for: [workspace.id], originColorsEnabled: true)[workspace.id] == origin)
+
+        workspace.setCustomColor("#C0392B")
+        #expect(app.workspaceColorHexByTabId(for: [workspace.id], originColorsEnabled: true)[workspace.id] == "#C0392B")
+    }
+
+    @Test func activeWorkspacePresentationTracksColorOnlyChanges() async {
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = manager.addWorkspace(title: "Colored", autoWelcomeIfNeeded: false)
+        let app = AppDelegate()
+        let window = app.registerMainWindowContextForTesting(tabManager: manager)
+        defer { app.unregisterMainWindowContextForTesting(windowId: window) }
+        let input = NotificationWorkspacePresentation.Input(workspaceIds: [workspace.id], originColorsEnabled: false)
+        let recolored = XCTestExpectation(description: "Workspace snapshot recolors")
+        let observer = Task { @MainActor in
+            var previous: NotificationWorkspacePresentation?
+            await input.observe(app: app) { next in
+                defer { previous = next }
+                if previous == nil {
+                    #expect(next.colors[workspace.id] == nil)
+                    workspace.setCustomColor("#C0392B")
+                } else if previous?.colors[workspace.id] == nil, next.colors[workspace.id] == "#C0392B" {
+                    #expect(previous?.titles == next.titles)
+                    recolored.fulfill()
+                }
+            }
+        }
+        let result = await XCTWaiter.fulfillment(of: [recolored], timeout: 5)
+        observer.cancel()
+        await observer.value
+        #expect(result == .completed)
     }
 
     /// An open popover recolors a row when its workspace's color changes, so a change has to be

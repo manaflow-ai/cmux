@@ -1,5 +1,4 @@
 import Foundation
-import CmuxSettings
 
 extension Notification.Name {
     /// Posted by a workspace whose color changed; `userInfo[GhosttyNotificationKey.tabId]` is its id.
@@ -12,15 +11,11 @@ extension AppDelegate {
     ///
     /// One pass over each window's workspaces, so a render with many notifications costs the
     /// same as one with a single notification.
-    func workspaceColorHexByTabId(for tabIds: Set<UUID>) -> [UUID: String] {
+    func workspaceColorHexByTabId(for tabIds: Set<UUID>, originColorsEnabled: Bool) -> [UUID: String] {
         guard !tabIds.isEmpty else { return [:] }
         var colors: [UUID: String] = [:]
         var found: Set<UUID> = []
 
-        let originColorsKey = SettingCatalog().betaFeatures.remoteTmuxOriginColors
-        let originColorsEnabled =
-            Bool.decodeFromUserDefaults(UserDefaults.standard.object(forKey: originColorsKey.userDefaultsKey))
-            ?? originColorsKey.defaultValue
         let mirrorDestinations = originColorsEnabled
             ? remoteTmuxController.hostDestinationsByWorkspaceId()
             : [:]
