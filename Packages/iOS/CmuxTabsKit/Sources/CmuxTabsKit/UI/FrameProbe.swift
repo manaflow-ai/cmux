@@ -85,26 +85,15 @@ final class FrameProbe {
     fileprivate func tick(_ link: CADisplayLink) {
         guard var trace else { return link.invalidate() }
         let now = CACurrentMediaTime()
-        var marks: [String: FrameTrace.Mark] = [:]
+        var sampled: [(name: String, mark: FrameTrace.Mark)] = []
         for view in markers.allObjects {
             guard let window = view.window, let name = view.accessibilityIdentifier, name.hasPrefix(TabsKitFrameProbe.markerPrefix) else { continue }
-            let key = String(name.dropFirst(TabsKitFrameProbe.markerPrefix.count))
             guard let mark = sample(view, in: window) else { continue }
-            // Two views under one name: the one drawn more strongly is the one seen.
-            if let other = marks[key], other.alpha >= mark.alpha { continue }
-            marks[key] = mark
+            sampled.append((String(name.dropFirst(TabsKitFrameProbe.markerPrefix.count)), mark))
         }
-        // Content markers (`terminal.`) are keyed by the page they are drawn in, so two tabs'
-        // terminals are told apart: the page whose rect holds most of them.
-        let pages = marks.filter { $0.key.hasPrefix("page.") }
-        for (key, mark) in marks where key.hasPrefix("terminal.") {
-            marks[key] = nil
-            let page = pages.max { overlap($0.value, mark) < overlap($1.value, mark) }
-            let owner = page.map { overlap($0.value, mark) > 0 ? $0.key : "none" } ?? "none"
-            let scoped = "\(key)@\(owner)"
-            if let other = marks[scoped], other.alpha >= mark.alpha { continue }
-            marks[scoped] = mark
-        }
+        // Content markers are named by their page before same-named views are told apart: the tab
+        // left and the tab arriving each have a `terminal.surface` (`FrameTrace.marks`).
+        var marks = FrameTrace.marks(sampled)
         if let keyboard = keyboardView(), let window = keyboard.window, let mark = sample(keyboard, in: window), mark.h > 1 {
             marks["keyboard"] = mark
         }
@@ -133,11 +122,6 @@ final class FrameProbe {
         if let data = try? encoder.encode(trace), let text = String(data: data, encoding: .utf8) { traceText = text }
     }
 
-    private func overlap(_ a: FrameTrace.Mark, _ b: FrameTrace.Mark) -> Double {
-        let w = min(a.x + a.w, b.x + b.w) - max(a.x, b.x)
-        let h = min(a.y + a.h, b.y + b.h) - max(a.y, b.y)
-        return w > 0 && h > 0 ? w * h : 0
-    }
 
     /// The view's rect in its window as drawn: through the presentation layers, and its opacity
     /// with every ancestor's.
