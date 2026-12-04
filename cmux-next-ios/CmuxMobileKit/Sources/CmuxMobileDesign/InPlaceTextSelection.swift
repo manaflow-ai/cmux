@@ -8,7 +8,8 @@ import UIKit
 ///
 /// Leo, 2026-11-23: "holding shouldnt raise the whole bubble of a chunk of text being selected ...
 /// just hold and it should highlight text as normal then you select some bits". The Feed's rows
-/// use it (#53267); chat text keeps its context menu and Select Text sheet (CMUX-33).
+/// use it (#53267), and so do the agent chat's native rows (Aziz, 2026-12-03: transcript rows get
+/// no long-press menu; a hold selects text, and the row's actions are its buttons).
 ///
 /// The text stays drawn by its `UILabel`s (cheap to scroll). Only while a selection lives does a
 /// read-only `UITextView` with the label's text and frame stand in for the held label; it goes
@@ -264,7 +265,10 @@ final class StandInTextView: UITextView {
         isSelectable = true
         isScrollEnabled = false
         backgroundColor = .clear
-        textContainerInset = .zero
+        // A label centers its text in a frame taller than the text (a chat row's labels are laid
+        // out with the font's leading): the stand-in starts its text where the label drew it.
+        let drawn = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines).height
+        textContainerInset = UIEdgeInsets(top: max(0, ((label.bounds.height - drawn) / 2 * 3).rounded(.down) / 3), left: 0, bottom: 0, right: 0)
         textContainer.lineFragmentPadding = 0
         textContainer.lineBreakMode = label.lineBreakMode == .byClipping ? .byClipping : .byWordWrapping
         linkTextAttributes = [:]

@@ -188,13 +188,12 @@ struct MarkdownTableView: View {
                 }
             }
             .padding(.horizontal, margin - 12)
+            // A hold selects a cell's text; a message's table has no long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
         }
         .scrollIndicators(.hidden)
         .trailingOverflowFade()
         .padding(.horizontal, -margin)
-        .contextMenu {
-            Button("Copy Table", systemImage: "doc.on.doc") { UIPasteboard.general.string = table.plainText }
-        }
     }
 
     private func cell(_ text: String, column: Int, header: Bool) -> some View {
