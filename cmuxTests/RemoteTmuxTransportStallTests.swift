@@ -25,6 +25,14 @@ import Testing
         var requiresPseudoTerminal: Bool { false }
         var remoteHalfSurvivesLocalExit: Bool { false }
         var authenticationIsSSHShaped: Bool { false }
+        /// Set for a transport shaped like et, which resumes its own stream after an outage.
+        var keepsStream = false
+        var keepsStreamAcrossNetworkOutages: Bool { keepsStream }
+    }
+
+    /// What a tracked command reported, written from its completion.
+    private final class TrackedAnswer {
+        var value: Bool?
     }
 
     /// Time the test moves by hand.
@@ -41,6 +49,10 @@ import Testing
         var stdinLog: URL { root.appendingPathComponent("stdin") }
         var pidLog: URL { root.appendingPathComponent("pids") }
         var probeReplied: URL { root.appendingPathComponent("probe-replied") }
+        /// For a transport that rides out an outage: while this file is missing the network is
+        /// down, so the transport takes commands and answers none. Creating it brings the network
+        /// back, and every command sent in the meantime is answered in order.
+        var networkUp: URL { root.appendingPathComponent("network-up") }
 
         func allPIDs() -> [pid_t] {
             ((try? String(contentsOf: pidLog, encoding: .utf8)) ?? "")
@@ -76,15 +88,20 @@ import Testing
 
     /// Starts a connection whose transport enters control mode, logs every command it is sent,
     /// and replies to each one only when `answering` is set.
-    private func connect(answering: Bool, laterSpawnsHang: Bool = false) async throws -> Harness {
+    private func connect(
+        answering: Bool, laterSpawnsHang: Bool = false, ridesOutOutages: Bool = false
+    ) async throws -> Harness {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("remote-tmux-stall-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let stdinLog = root.appendingPathComponent("stdin").path
         let pidLog = root.appendingPathComponent("pids").path
         let probeReplied = root.appendingPathComponent("probe-replied").path
+        let networkUp = root.appendingPathComponent("network-up").path
+        let waitForNetwork = ridesOutOutages
+            ? "while [ ! -e '\(networkUp)' ]; do sleep 0.05; done; " : ""
         let reply = answering
-            ? "n=$((n+1)); printf '%%begin 1 %s 1\\n%%end 1 %s 1\\n' \"$n\" \"$n\"; "
+            ? waitForNetwork + "n=$((n+1)); printf '%%begin 1 %s 1\\n%%end 1 %s 1\\n' \"$n\" \"$n\"; "
                 + "[ \"$line\" = \"\(RemoteTmuxTransportLiveness.probeCommand)\" ] && : > '\(probeReplied)'"
             : ":"
         let script = root.appendingPathComponent("client")
@@ -104,7 +121,7 @@ import Testing
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "stall-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
-            transportProfile: ScriptProfile(executable: script.path)
+            transportProfile: ScriptProfile(executable: script.path, keepsStream: ridesOutOutages)
         )
         try connection.start()
         try #require(await connection.waitUntilConnected())
@@ -310,5 +327,87 @@ import Testing
             processIsGone(firstPID)
         }
         #expect(reaped)
+    }
+
+    /// et keeps reconnecting by itself through an outage, and a replacement client is a new login.
+    /// So an et stream whose probe goes unanswered is kept, and nothing more is probed or decided
+    /// until the transport delivers something again.
+    @Test(.timeLimit(.minutes(1)))
+    func anETStreamWhoseProbeGoesUnansweredIsKept() async throws {
+        let harness = try await connect(answering: true, ridesOutOutages: true)
+        defer { finish(harness) }
+        let connection = harness.connection
+        let firstPID = try harness.firstPID()
+        _ = connection.sendTracked("display-message -p cmux-outage-test") { _ in }
+
+        harness.clock.advance(.seconds(31))
+        #expect(connection.checkTransportLiveness(now: harness.clock.now) == .probe)
+        harness.clock.advance(.seconds(31))
+        #expect(isStall(connection.checkTransportLiveness(now: harness.clock.now)))
+
+        #expect(connection.connectionState == .connected,
+                "an et stream that stopped answering was torn down; its replacement needs a new login")
+        #expect(!processIsGone(firstPID), "the et client was ended while it was still reconnecting")
+        #expect(connection.nextTransportLivenessWake() == nil,
+                "a kept stream has nothing to decide until it answers again, so the watch must stop")
+
+        harness.clock.advance(.seconds(600))
+        #expect(connection.checkTransportLiveness(now: harness.clock.now)
+                == .wait(until: harness.clock.now + RemoteTmuxTransportLiveness.probeAfterSilence),
+                "ten minutes into the outage nothing may be probed or replaced")
+        #expect(connection.connectionState == .connected)
+        #expect(harness.allPIDs() == [firstPID], "no second transport may be started during the outage")
+    }
+
+    /// When the network returns, et delivers what it owed and the same stream carries on: the
+    /// command sent before the outage gets its answer, and the liveness check starts over.
+    @Test(.timeLimit(.minutes(1)))
+    func anETStreamCarriesOnWhenItAnswersAgain() async throws {
+        let harness = try await connect(answering: true, ridesOutOutages: true)
+        defer { finish(harness) }
+        let connection = harness.connection
+        let firstPID = try harness.firstPID()
+        let answered = TrackedAnswer()
+        _ = connection.sendTracked("display-message -p cmux-outage-test") { answered.value = $0 }
+
+        harness.clock.advance(.seconds(31))
+        #expect(connection.checkTransportLiveness(now: harness.clock.now) == .probe)
+        harness.clock.advance(.seconds(31))
+        #expect(isStall(connection.checkTransportLiveness(now: harness.clock.now)))
+
+        try Data().write(to: harness.networkUp)
+        let caughtUp = await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) {
+            answered.value != nil && connection.transportLiveness.policy.probeSentAt == nil
+        }
+        #expect(caughtUp, "the commands sent before and during the outage must be answered")
+        #expect(answered.value == true)
+        #expect(connection.connectionState == .connected)
+        #expect(harness.allPIDs() == [firstPID])
+
+        harness.clock.advance(.seconds(31))
+        #expect(connection.checkTransportLiveness(now: harness.clock.now) == .probe,
+                "the next silence must be probed again")
+    }
+
+    /// Keeping the stream is about et's own reconnect. When the et client exits, the stream ends
+    /// and is replaced as usual.
+    @Test(.timeLimit(.minutes(1)))
+    func anETTransportThatExitsDuringAnOutageIsReplaced() async throws {
+        let harness = try await connect(answering: true, ridesOutOutages: true)
+        defer { finish(harness) }
+        let connection = harness.connection
+        let firstPID = try harness.firstPID()
+
+        harness.clock.advance(.seconds(31))
+        #expect(connection.checkTransportLiveness(now: harness.clock.now) == .probe)
+        harness.clock.advance(.seconds(31))
+        #expect(isStall(connection.checkTransportLiveness(now: harness.clock.now)))
+        #expect(connection.connectionState == .connected)
+
+        Darwin.kill(firstPID, SIGKILL)
+        let replaced = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            harness.allPIDs().count >= 2
+        }
+        #expect(replaced, "a transport that exited must be followed by a new one")
     }
 }

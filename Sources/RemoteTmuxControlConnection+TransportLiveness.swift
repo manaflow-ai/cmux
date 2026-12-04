@@ -83,7 +83,8 @@ extension RemoteTmuxControlConnection {
     }
 
     /// When the watch should next look, or nil once the connection is no longer connected.
-    private func nextTransportLivenessWake() -> ContinuousClock.Instant? {
+    /// Internal so a test can read what the watch would do without waiting for it.
+    func nextTransportLivenessWake() -> ContinuousClock.Instant? {
         guard connectionState == .connected else { return nil }
         let now = transportLiveness.now()
         if case .wait(let until) = transportLiveness.policy.decide(now: now) { return until }
