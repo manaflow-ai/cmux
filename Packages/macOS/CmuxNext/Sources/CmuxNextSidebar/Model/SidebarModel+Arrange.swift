@@ -25,10 +25,11 @@ extension SidebarModel {
     }
 }
 
-/// The last arrangement of ``SidebarModel/arranged(_:)``: its rows, the document projection (`shownChanges`) and the drag
-/// half it was made with (each new `docDrag`, or a change of it, starts a new one), and its answer.
+/// The last arrangement of ``SidebarModel/arranged(_:)``: its rows, the document projection (`shownChanges`), the
+/// document's group folds (`groupFoldWrites`: a header with no row here draws the confirmed fold, and a fold moves no
+/// projection) and the drag half it was made with (each new `docDrag`, or a change of it, starts a new one), and its answer.
 @MainActor final class SidebarArrangeMemo {
-    private var last: (sections: [SidebarSection], document: ObjectIdentifier, shown: UInt64, drag: UInt64, answer: [SidebarSection])?
+    private var last: (sections: [SidebarSection], document: ObjectIdentifier, shown: UInt64, folds: UInt64, drag: UInt64, answer: [SidebarSection])?
     private var drags: UInt64 = 0
     /// Arrangements made (`arrange` ran), for tests.
     private(set) var made = 0
@@ -36,13 +37,16 @@ extension SidebarModel {
     /// The model's drag half was set or changed: its item and band answers may differ.
     func dragChanged() { drags &+= 1 }
 
-    /// The last answer when `sections` equal its rows under the same document projection and drag half, else `arrange`.
+    /// The last answer when `sections` equal its rows under the same document projection, folds and drag half, else
+    /// `arrange`.
     func answer(for sections: [SidebarSection], document: SidebarDocStore, arrange: () -> [SidebarSection]) -> [SidebarSection] {
-        let key = (ObjectIdentifier(document), document.shownChanges, drags)
-        if let last, last.document == key.0, last.shown == key.1, last.drag == key.2, last.sections == sections { return last.answer }
+        let key = (ObjectIdentifier(document), document.shownChanges, document.groupFoldWrites, drags)
+        if let last, last.document == key.0, last.shown == key.1, last.folds == key.2, last.drag == key.3, last.sections == sections {
+            return last.answer
+        }
         made += 1
         let answer = arrange()
-        last = (sections, key.0, key.1, key.2, answer)
+        last = (sections, key.0, key.1, key.2, key.3, answer)
         return answer
     }
 }

@@ -28,7 +28,10 @@ public final class SidebarDocStore {
     /// Each group's confirmed fold, read without observation: the sidebar maps a group's
     /// `collapsed` from it, so a fold's echo rebuilds nothing (`SidebarDocProjection` keeps the
     /// fold it was built with).
-    @ObservationIgnored public private(set) var groupFolds: [String: Bool] = [:]
+    @ObservationIgnored public private(set) var groupFolds: [String: Bool] = [:] { didSet { groupFoldWrites &+= 1 } }
+    /// Moves at every write of `groupFolds` (a load, a batch, a fold-only batch, which moves no projection): a reader
+    /// that keeps an answer made from the folds (`SidebarArrangeMemo`) compares this count instead of the folds.
+    @ObservationIgnored public private(set) var groupFoldWrites: UInt64 = 0
     /// The document is loaded and the daemon serves it: the sidebar draws
     /// it. False keeps the older path.
     public private(set) var isActive = false
