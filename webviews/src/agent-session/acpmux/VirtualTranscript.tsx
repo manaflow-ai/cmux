@@ -948,7 +948,9 @@ function TranscriptView({
   /// Pages older history in (canLoadOlder): asked once per loaded page near the top.
   /// `fill`: loaded rows do not reach the view's top, so the first page drawn above lands at once.
   /// `rising`: the reader scrolls up as it asks (OlderAhead), so the page is big, with more ahead.
-  onLoadOlder?: (fill: boolean, rising: boolean) => Promise<void>;
+  /// `near`: the loaded rows' top is under the view's top (the band above them is in sight): the page is for
+  /// rows in sight, not read-ahead, so a chat that shed while following still reads it (direct.ts `loadOlder`).
+  onLoadOlder?: (fill: boolean, rising: boolean, near: boolean) => Promise<void>;
   /// The chat continues past the rows (AcpmuxSnapshot.canLoadNewer): a reader scrolled far up holds a
   /// window. Rows that left are room under the last row (conversation/newerReserve.ts); the view is
   /// never at latest there.
@@ -7565,10 +7567,10 @@ function TranscriptView({
     };
     // Rows not reaching the view's top leave a blank band above until the page lands
     // (Leo's NIGHTLY, 2026-11-12: the top ~40% empty above "Received 3 messages").
-    onLoadOlder(
-      openIsHeld || node.scrollHeight - (layout.origin ?? 0) <= node.clientHeight,
-      olderAhead.rising(askedAt),
-    ).then(() => {
+    // A fold (a turn's end, a send that closes its steps) can draw the held rows in less than a screen: the
+    // view then reaches above them, and their page is for rows in sight (https://github.com/manaflow-ai/cmux/issues/73317).
+    const fill = openIsHeld || node.scrollHeight - (layout.origin ?? 0) <= node.clientHeight;
+    onLoadOlder(fill, olderAhead.rising(askedAt), fill || view.top < (layout.origin ?? 0)).then(() => {
       if (ask === olderAsk.current) olderAhead.read(performance.now() - askedAt);
       settled();
     }, settled);

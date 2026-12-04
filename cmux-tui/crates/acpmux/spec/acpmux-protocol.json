@@ -3291,6 +3291,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/machine_join_apply",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/device_hello",
       "params": true,
       "result": true
