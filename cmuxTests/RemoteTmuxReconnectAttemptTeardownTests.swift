@@ -852,6 +852,127 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         #expect(Fixture.launchCount(in: root) == 1, "the second attach launched its own connection")
     }
 
+    /// A first attach whose login nobody answers ends when the login window closes. The host
+    /// answered and wants a sign-in, so that is what the attach has to say, as a mirror's attach
+    /// does, not that the host is unreachable.
+    @Test(.timeLimit(.minutes(1)))
+    func anUnansweredLoginEndsTheAttachWithTheSignInError() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-unanswered-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+        esac
+        exit 0
+        """, in: root)
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-unanswered-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        let loginClock = SidebarTestManualClock()
+        let connection = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: loginClock)
+        try connection.start()
+        defer { connection.stop() }
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.isHoldingForTransportLogin
+        }, "the client's prompt never reached the connection")
+        controller.cacheConnection(connection)
+
+        let (task, outcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { task.cancel() }
+        try #require(await waitForControlAttachWaiters(1, on: connection),
+                     "the attach never started waiting on the connection")
+
+        // Nobody taps, and the window closes.
+        try #require(await waitForSleepers(loginClock, count: 1), "the login window was never armed")
+        loginClock.advance(by: RemoteTmuxControlConnection.defaultTransportLoginWindow)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the attach never finished after the login window closed")
+        guard case let .failure(error) = outcome.result else {
+            Issue.record("an unanswered login must not succeed")
+            return
+        }
+        #expect(error as? RemoteTmuxError == .authenticationRequired(host.destination), "unexpected error: \(error)")
+    }
+
+    /// The deadline pauses for every login hold, and a reused connection that is reconnecting
+    /// starts a new hold on each attempt. `cmux rpc` waits on a fixed budget, so the attach has to
+    /// answer by its ceiling however many logins it sat through, or the client gives up first.
+    @Test(.timeLimit(.minutes(1)))
+    func anAttachOnAConnectionThatKeepsLoggingInAnswersByItsCeiling() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-ceiling-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+        esac
+        exit 0
+        """, in: root)
+        // The first launch connects. Every reconnect attempt after it prompts and waits for a tap.
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [1])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-ceiling-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        let loginClock = SidebarTestManualClock()
+        let connection = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: loginClock)
+        try connection.start()
+        defer { connection.stop() }
+        try #require(await connection.waitUntilConnected())
+        connection.beginReconnecting()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .reconnecting && connection.isHoldingForTransportLogin
+        }, "the first reconnect attempt's prompt never reached the connection")
+        controller.cacheConnection(connection)
+
+        let attachClock = SidebarTestManualClock()
+        let (task, outcome) = startAttach(controller, host: host, clock: attachClock)
+        defer { task.cancel() }
+        try #require(await waitForControlAttachWaiters(1, on: connection),
+                     "the attach never started waiting on the connection")
+        // The deadline task was started with the attach and armed its sleep before the attach's
+        // preflight finished, so it is armed by the time the attach waits on the connection.
+        try #require(attachClock.sleeperCount >= 1, "the attach deadline never started")
+        attachClock.advance(by: RemoteTmuxController.controlAttachDeadline)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.snapshot().recentEvents.contains("first-attach-deadline-waiting-for-login")
+        }, "the deadline never waited for the login")
+
+        // Nobody taps. The window closes and the next attempt starts a second hold.
+        try #require(await waitForSleepers(loginClock, count: 1), "the login window was never armed")
+        loginClock.advance(by: RemoteTmuxControlConnection.defaultTransportLoginWindow)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            Fixture.launchCount(in: root) == 3 && connection.isHoldingForTransportLogin
+        }, "the next reconnect attempt never prompted")
+        #expect(outcome.result == nil, "the attach gave up before its ceiling")
+
+        // To 240 seconds in all: the deadline, one login window, and the fresh deadline a finished
+        // login gets.
+        attachClock.advance(by: RemoteTmuxController.controlAttachDeadline
+            + RemoteTmuxControlConnection.defaultTransportLoginWindow)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the attach was still waiting past its ceiling")
+        guard case let .failure(error) = outcome.result else {
+            Issue.record("an attach whose login never finished must not succeed")
+            return
+        }
+        #expect(error is RemoteTmuxAttachDeadlineExceeded, "unexpected error: \(error)")
+        #expect(connection.connectionState != .ended, "the attach stopped a connection it only reused")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aPreflightThatNeverAnswersStillEndsAtTheDeadline() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
