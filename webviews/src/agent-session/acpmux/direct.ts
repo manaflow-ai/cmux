@@ -810,6 +810,9 @@ type EarlyAttach = {
   sessionId: string;
   generation: number;
   watch: AttachWatch;
+  /// It asked the row store's switch before its attach (`sendAttachAfterSwitch`), as its guess said:
+  /// `guessHeld` checks this against the handshake's answer, not the guess read a second time.
+  switchAsked: boolean;
   sent: SentAttach;
   live: EventRecord[];
 };
@@ -2786,6 +2789,8 @@ export class AcpmuxDirectClient {
       );
       const capabilities = initialized?._meta?.acpmux?.capabilities;
       this.capabilities = Array.isArray(capabilities) ? new Set(capabilities.map(String)) : undefined;
+      // Before `guessHeld`: a daemon with no chat rows on is not asked for them (rows/chatSource.ts).
+      this.chatRows.surfaces(initialized?._meta?.acpmux?.v2Surfaces);
       this.sessionPages.follows = this.capabilities?.has(LIST_FOLLOW_CAPABILITY) === true;
       this.sessionPages.usageAlone = this.capabilities?.has(USAGE_CAPABILITY) === true;
       const extensions = initialized?._meta?.acpmux?.extensions;
@@ -6714,12 +6719,14 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const watch: AttachWatch = { sessionId, seen: new Map() };
     this.attachWatch = watch;
+    const switchAsked = this.chatRows.asks(guess ? guess.capabilities : this.capabilities);
     const early: EarlyAttach = {
       sessionId,
       generation,
       watch,
+      switchAsked,
       // Store chat: switch now, attach on its answer (decision 289); never waits on the list.
-      sent: this.chatRows.asks(guess ? guess.capabilities : this.capabilities)
+      sent: switchAsked
         ? this.sendAttachAfterSwitch(sessionId, generation, guess)
         : this.sendAttach(sessionId, generation, !guess, undefined, guess),
       live: [],
@@ -6749,7 +6756,11 @@ export class AcpmuxDirectClient {
   /// Whether the early attach matches what the handshake would ask: same origin, no hold to a
   /// hold-less daemon. A missing settled view isn't a miss (`sendAttach`); an unanswered switch is.
   private guessHeld(early: EarlyAttach, guess: HandshakeGuess): boolean {
-    const sameSwitch = this.chatRows.asks(guess.capabilities) === this.chatRows.asks(this.capabilities);
+    // What the early attach did, not the guess asked again: the handshake may have said since that
+    // its daemon serves no chat rows (`ChatSource.surfaces`), and a hold sent before it is then a
+    // miss. So is any hold out to a daemon not asked (`sendAttach` holds a chat the store shows).
+    const asks = this.chatRows.asks(this.capabilities);
+    const sameSwitch = early.switchAsked === asks && (asks || !early.sent.hold);
     const held = this.localOrigin === guess.local && (sameSwitch || (early.sent.switched === true && !early.sent.hold));
     // Hold guessed wrong, or origin missed: leave the store so the next attach is plain.
     if (!held && !sameSwitch) this.chatRows.close();
