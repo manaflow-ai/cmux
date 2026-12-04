@@ -40,7 +40,7 @@ export const SectionMenu = memo(function SectionMenu({
   const sections = shownSidebarSections(state.host?.dev_build === true);
   const shown = sections.flatMap(({ categories }) => categories).find((category) => category.id === current);
   return (
-    <div className="ui-select section-menu">
+    <div className="ui-select select section-menu">
       <Menu>
         <MenuButton
           className="ui-select-button section-menu-button"
