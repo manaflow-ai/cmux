@@ -30,8 +30,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
-# fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
-VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
+# fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either, and
+# fromJSON('["a","b"]') is a literal label list written in the file (billing.yml web-billing-db).
+VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.|\s*')", re.I)
 OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
@@ -190,6 +191,8 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertEqual([bool(VAR.search(OVERFLOW_SWITCH.sub("", v))) and is_linux(v) for v in values],
                          [True, False, False])
         self.assertFalse(VAR.search("${{ fromJSON(github.event.inputs.labels) }}"))
+        self.assertFalse(VAR.search("${{ fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}"))
+        self.assertTrue(VAR.search("${{ fromJSON(vars.RUNNER_POOLS).linux }}"))
 
 
 if __name__ == "__main__":
