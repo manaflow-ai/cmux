@@ -480,6 +480,13 @@ public final class MacHomeFeed {
         self.macID = macID
     }
 
+    /// The `retry-said-once-home-kept` demo: `count` rows shown as the ones this phone kept from an
+    /// earlier read (``isShowingKeptRows``), the Mac's own list not in yet.
+    public func seedKeptRowsForDemo(count: Int, macID: String) {
+        seedStressRows(count: count, macID: macID)
+        isShowingKeptRows = true
+    }
+
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }
 
