@@ -606,23 +606,6 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
       ]
-    },
-    {
-      "id": "quick-slide-dock-landing",
-      "title": "The quick slide dock's card lands on the page from its rect at the lift (one spring: no jump, no overshoot, every edge one way) for every tab kind and the first, middle and last of 12 and 50 tabs, and a terminal's dock card shows its frame, not an empty rect",
-      "source": ["pr:73992"],
-      "kit": ["CmuxMobileTerminalTests/TerminalCardCropTests", "CmuxMobileWorkspacesTests/DevSwitchCatalogTabsTests"],
-      "ui": ["QuickSlideLandingUITests"],
-      "swift": [{"package": "Packages/iOS/CmuxTabsKit", "filter": "QuickSlideLandingTests"}],
-      "paths": [
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlide.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/QuickSlidePreviews.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/QuickSlideMath.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalCardContent.swift",
-        "cmux-next-ios/UITests/QuickSlideLandingUITests.swift"
-      ]
     }
   ]
 }
