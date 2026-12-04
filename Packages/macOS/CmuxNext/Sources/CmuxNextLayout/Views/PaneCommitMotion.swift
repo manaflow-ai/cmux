@@ -138,7 +138,7 @@ final class PaneCommitMotion {
     /// change that waits and one pane of the layout before takes the screen; an unzoom moves the pane that had the
     /// screen when it is the only change that waits and each pane that showed stays.
     func layoutWillChange(on screen: ScreenContentView, to layout: ScreenLayout, zoomed: Bool, structural: Bool, still: Bool) {
-        guard structural || screen.zoomed != zoomed else { return }
+        guard structural || screen.zoomed != zoomed, !renamesOnly(on: screen, to: layout, zoomed: zoomed) else { return }
         let alone = armed == nil
         var next = armed ?? Armed(act: nil, panes: Set(screen.layout.panes), zoomed: screen.zoomed, frames: Self.shown(screen.subviews))
         let panes = Set(layout.panes)
@@ -213,8 +213,13 @@ final class PaneCommitMotion {
         let last = taken
         taken = nil
         guard let act = armed.act, moves(on: screen) else {
-            // Only an act gets a note: a change of no act is not a move that did not come, and a record has few places.
-            if let act = armed.act { MotionTrace.note("layout.commit: \(act) in one frame (the panes move at a commit: false)") }
+            // An act gets a note, and so does a motion in flight that a change of no act ends: any other change of no act
+            // is not a move that did not come, and a record has few places.
+            if let act = armed.act {
+                MotionTrace.note("layout.commit: \(act) in one frame (the panes move at a commit: false)")
+            } else if inFlight {
+                MotionTrace.note("layout.commit: the motion ends early, a structural change with no act (remaining: \(remaining))")
+            }
             finish()
             return nil
         }
@@ -325,7 +330,7 @@ final class PaneCommitMotion {
             return
         }
         remaining -= dt
-        if remaining <= PaneZoomDim.spent { finish() }
+        if remaining <= PaneZoomDim.spent { MotionTrace.note("layout.commit: the motion settled"); finish() }
     }
 
     /// No change that waits for its frame moves from here, and the motion ends now (``finish()``): the screen's size
