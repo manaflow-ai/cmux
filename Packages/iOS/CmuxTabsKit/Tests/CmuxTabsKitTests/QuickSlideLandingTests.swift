@@ -10,7 +10,7 @@ struct QuickSlideLandingTests {
     private let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
     private let card = CGRect(x: 30, y: 218, width: 185, height: 402)
 
-    /// A spring with no bounce (critically damped), as `QuickSlideLayer.landingSpring` is.
+    /// A spring with no bounce (critically damped): what `QuickSlideLanding.curve` is fitted to.
     private func spring(_ t: Double, response: Double = 0.38) -> CGFloat {
         let w = 2 * Double.pi / response
         return CGFloat(1 - (1 + w * t) * exp(-w * t))
@@ -92,6 +92,35 @@ struct QuickSlideLandingTests {
         var moved = trace { spring($0) }
         moved.from = card.offsetBy(dx: 40, dy: 0)
         #expect(moved.startError >= 40)
+    }
+
+    @Test func theLandingCurveIsTheSpringEndingOnThePage() {
+        let d = QuickSlideLanding.duration
+        // Within 1.5% of the way of the spring it replaces, at every point of its 400 ms.
+        for k in 0...40 {
+            let t = d * Double(k) / 40
+            #expect(abs(QuickSlideLanding.timing(CGFloat(t / d)) - spring(t)) < 0.015, "t \(t)")
+        }
+        #expect(QuickSlideLanding.timing(0) == 0)
+        #expect(abs(QuickSlideLanding.timing(1) - 1) < 0.0001)
+        // Drawn at 60 Hz and at 120 Hz, its last frame is the page and no step stands out.
+        for hz in [60.0, 120.0] {
+            let frames = Int((d * hz).rounded())
+            let t = trace({ QuickSlideLanding.timing(CGFloat($0 / d)) }, frames: frames + 1, hz: hz)
+            #expect(t.endError < 0.01)
+            #expect(t.jumpRatio < 1.3, "\(hz) Hz: \(t.jumpRatio)")
+            #expect(t.overshoot < 0.001 && t.monotonic)
+        }
+    }
+
+    @Test func aSpringsUndrawnTailReadsAsAJump() {
+        // What the 16e run (0f4413f3) traced: the spring drawn until SwiftUI stopped at about 98.4%
+        // of the way (396 ms in), then, 370 ms later, one frame on the page. That run read 4.03.
+        var t = trace { spring($0) }
+        t.frames = t.frames.filter { $0.progress < 0.985 }
+        let last = t.frames.last!
+        t.frames.append(.init(t: last.t + 0.4, progress: 1, rect: screen, radius: 55, opacity: 0))
+        #expect(t.jumpRatio > 3, "\(t.jumpRatio)")
     }
 
     @Test func aDroppedFrameIsNotAJump() {
