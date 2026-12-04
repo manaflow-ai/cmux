@@ -200,3 +200,20 @@ fn no_gui_login_is_said_by_name_with_its_consequence_and_fix() {
     // Agents already running keep the session they started in: the fix says how to end them.
     assert!(line.contains("--end-agents"), "{line}");
 }
+
+#[test]
+fn status_names_an_ended_login_and_its_fix() {
+    let line =
+        ended_login_line(&serde_json::json!({"daemonSession": 100024, "loginSession": 103876}))
+            .expect("an ended login has a line");
+    assert!(line.contains("100024") && line.contains("103876"), "{line}");
+    assert!(line.contains("quit and reopen cmux"), "{line}");
+    assert!(line.contains("acpmux daemon restart"), "{line}");
+    assert_eq!(
+        ended_login_line(&serde_json::Value::Bool(false)),
+        None,
+        "a current login says nothing"
+    );
+    assert_eq!(ended_login_line(&serde_json::Value::Null), None, "before any check, nothing");
+    assert_eq!(ended_login_line(&serde_json::json!({"daemonSession": 1})), None);
+}

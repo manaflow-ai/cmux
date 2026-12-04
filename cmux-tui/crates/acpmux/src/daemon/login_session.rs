@@ -37,6 +37,92 @@ pub(crate) fn in_login_session() -> Option<bool> {
     (status == 0).then_some(attributes & HAS_GRAPHIC_ACCESS != 0)
 }
 
+/// This process's security session id (the audit session id), None when it cannot be read.
+fn own_session_id() -> Option<u32> {
+    let mut id = 0u32;
+    let mut attributes = 0u32;
+    // SAFETY: both out pointers are valid for the call.
+    let status = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut id, &mut attributes) };
+    (status == 0).then_some(id)
+}
+
+/// The audit session id in `launchctl print gui/<uid>`'s `security context` block
+/// (`asid = 103876`): the login now at the screen.
+pub(crate) fn domain_session_id(print: &str) -> Option<u32> {
+    let mut in_context = false;
+    for line in print.lines().map(str::trim) {
+        if line.starts_with("security context") {
+            in_context = true;
+        } else if in_context && line == "}" {
+            return None;
+        } else if in_context && let Some(asid) = line.strip_prefix("asid = ") {
+            return asid.trim().parse().ok();
+        }
+    }
+    None
+}
+
+/// A daemon whose login ended: the session it runs in, and the login at the screen now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) daemon: u32,
+    pub(crate) login: u32,
+}
+
+/// Whether a daemon in session `daemon` outlived its login, with `login` the session of the
+/// GUI login now: both known and not equal. No GUI login, or a session that does not read,
+/// is never an ended login: nothing is said on a guess.
+pub(crate) fn ended_verdict(daemon: Option<u32>, login: Option<u32>) -> Option<Ended> {
+    match (daemon, login) {
+        (Some(daemon), Some(login)) if daemon != login => Some(Ended { daemon, login }),
+        _ => None,
+    }
+}
+
+/// How long one answer of [`ended`] is reused: a burst of failing turns asks launchd once.
+const ENDED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The last answer of [`ended`] and when it was read.
+static LAST_ENDED: std::sync::Mutex<Option<(std::time::Instant, Option<Ended>)>> =
+    std::sync::Mutex::new(None);
+
+/// Whether this daemon outlived the macOS login it started in (a WindowServer crash or a log
+/// out ends the login; the daemon keeps running in the ended session, where its agents read
+/// neither the login keychain nor the user's preferences, and every Claude turn fails "Not
+/// logged in", 2026-12-03). Its `in_login_session` still says true: an ended session keeps its
+/// graphic access bit, so this compares session ids with the login launchd has at the screen.
+/// Asked only after a failure that may come from it, never at rest; one `launchctl print`,
+/// reused for [`ENDED_FOR`]. Blocking: call it off the runtime.
+pub(crate) fn ended() -> Option<Ended> {
+    let now = std::time::Instant::now();
+    let mut last = LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, answer)) = *last
+        && now.saturating_duration_since(at) < ENDED_FOR
+    {
+        return answer;
+    }
+    let login = gui_domain_print(&gui_domain()).as_deref().and_then(domain_session_id);
+    let answer = ended_verdict(own_session_id(), login);
+    *last = Some((now, answer));
+    answer
+}
+
+/// The last answer of [`ended`] when one was read, without asking again: `daemon status`
+/// reports it and never runs `launchctl` itself (the app reads the status on every lookup).
+pub(crate) fn last_ended() -> Option<Option<Ended>> {
+    LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).map(|(_, answer)| answer)
+}
+
+/// Whether an agent's error is one an ended login session causes besides "Not logged in":
+/// Codex's "Failed to synchronize managed preferences" (it cannot reach the user's preferences
+/// daemon) and the keychain's errSecInteractionNotAllowed.
+pub(crate) fn says_session_lost(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("failed to synchronize managed preferences")
+        || m.contains("errsecinteractionnotallowed")
+        || m.contains("user interaction is not allowed")
+}
+
 /// How long one `launchctl` call may take before it is killed: a stalled launchd never holds a
 /// start past its budget.
 const LAUNCHCTL_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);

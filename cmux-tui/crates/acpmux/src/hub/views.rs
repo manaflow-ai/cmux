@@ -1418,6 +1418,9 @@ impl Hub {
             // macOS: whether this daemon's agents can read the login keychain
             // (`daemon/login_session.rs`); absent elsewhere.
             "loginSession": daemon_login_session(),
+            // macOS: what the last health check after a failed turn found (`login_session::ended`):
+            // the ended login's sessions, false, or null before any check. Never asked here.
+            "loginSessionEnded": daemon_login_session_ended(),
             "ownHome": crate::daemon::login_placement::own_home(
                 &crate::config::home(),
                 &crate::config::default_home()
@@ -1617,6 +1620,19 @@ fn daemon_login_session() -> Value {
     return match crate::daemon::login_session::in_login_session() {
         Some(here) => Value::Bool(here),
         None => Value::String("unknown".into()),
+    };
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
+/// `{"daemonSession", "loginSession"}` when the last health check found this daemon's login
+/// ended, `false` when it found the login current, null before any check and off macOS.
+fn daemon_login_session_ended() -> Value {
+    #[cfg(target_os = "macos")]
+    return match crate::daemon::login_session::last_ended() {
+        Some(Some(ended)) => json!({"daemonSession": ended.daemon, "loginSession": ended.login}),
+        Some(None) => Value::Bool(false),
+        None => Value::Null,
     };
     #[cfg(not(target_os = "macos"))]
     Value::Null

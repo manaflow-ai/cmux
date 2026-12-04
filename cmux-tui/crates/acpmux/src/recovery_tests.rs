@@ -298,3 +298,43 @@ fn the_gateways_sign_in_marker_is_a_sign_in() {
     assert_eq!(data["errorKind"], kind::AUTH_SIGNED_OUT);
     assert_eq!(data["details"]["harness"], "gemini");
 }
+
+/// A Claude turn from a daemon whose macOS login ended: its sign-in failure is retyped, so the
+/// chat says to restart acpmux instead of offering Sign in, which could not help (2026-12-03).
+#[test]
+fn an_ended_login_retypes_a_sign_in_failure() {
+    let mut e = RpcError::internal("Not logged in · Please run /login");
+    annotate(&mut e, None);
+    assert_eq!(kind_of(&e), Some(kind::AUTH_SIGNED_OUT), "today's typing, before the check");
+    login_session_ended(&mut e, 100024, 103876);
+    assert_eq!(kind_of(&e), Some(kind::LOGIN_SESSION_ENDED));
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data["recovery"], LOGIN_SESSION_ENDED_RECOVERY);
+    assert_eq!(
+        data["details"],
+        serde_json::json!({"daemonSession": 100024, "loginSession": 103876,
+                           "agentMessage": "Not logged in · Please run /login"}),
+        "the agent's words move to the details"
+    );
+    assert!(e.message.contains("macOS login that ended"), "{}", e.message);
+    // The chat card reads the message's words: none of the sign-in ones may stay (failureCopy.ts).
+    let m = e.message.to_lowercase();
+    for word in
+        ["not logged in", "/login", "sign in again", "signed in again", "oauth", "authenticat"]
+    {
+        assert!(!m.contains(word), "{word:?} in {}", e.message);
+    }
+    // A later annotation keeps it: a typed error is never typed again.
+    annotate(&mut e, None);
+    assert_eq!(kind_of(&e), Some(kind::LOGIN_SESSION_ENDED));
+}
+
+/// The agent's own error data stays beside the new kind.
+#[test]
+fn an_ended_login_keeps_the_agents_data() {
+    let mut e = RpcError::internal("Not logged in").with_data(serde_json::json!("raw agent data"));
+    login_session_ended(&mut e, 1, 2);
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data[AGENT_DATA], "raw agent data");
+    assert_eq!(data["errorKind"], kind::LOGIN_SESSION_ENDED);
+}

@@ -103,6 +103,36 @@ pub mod kind {
     pub const USAGE_LIMIT: &str = "usage.limit";
     /// The agent's provider disabled or suspended its account (`usage_limit.rs`).
     pub const ACCOUNT_DISABLED: &str = "account.disabled";
+    /// macOS: the daemon outlived the login it started in (a log out or a WindowServer crash),
+    /// so its agents read neither the login keychain nor the user's preferences, whatever their
+    /// sign-in (`daemon/login_session.rs` `ended`). Signing in again does not help; a daemon
+    /// started in the login at the screen does. `details`: `daemonSession`, `loginSession`.
+    pub const LOGIN_SESSION_ENDED: &str = "daemon.login_session_ended";
+}
+
+/// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`].
+pub const LOGIN_SESSION_ENDED_RECOVERY: &str = "Quit and reopen cmux, or run `acpmux daemon restart` \
+     in a terminal: either starts acpmux in the login you are in now. Your chats and their agents are kept.";
+
+/// Types `e` as [`kind::LOGIN_SESSION_ENDED`] and says why in its message, replacing a sign-in
+/// failure's kind and text: the agent was not signed out, its daemon was cut off from the login.
+/// `daemon` is the session the daemon runs in, `login` the session of the login at the screen.
+/// The agent's own words move to `details.agentMessage`: the chat picks its card from the
+/// message's words (webviews `failureCopy.ts`), and "Please run /login" would offer Sign in.
+pub fn login_session_ended(e: &mut RpcError, daemon: u32, login: u32) {
+    let said = std::mem::take(&mut e.message);
+    e.message = format!(
+        "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this \
+         agent cannot read your keychain or your preferences. {LOGIN_SESSION_ENDED_RECOVERY}"
+    );
+    object_data(e);
+    let Some(Value::Object(data)) = &mut e.data else { return };
+    data.insert("errorKind".into(), json!(kind::LOGIN_SESSION_ENDED));
+    data.insert("recovery".into(), json!(LOGIN_SESSION_ENDED_RECOVERY));
+    data.insert(
+        "details".into(),
+        json!({"daemonSession": daemon, "loginSession": login, "agentMessage": said}),
+    );
 }
 
 /// The `errorKind` of a model call the owner's own gateway could not answer, by the code the

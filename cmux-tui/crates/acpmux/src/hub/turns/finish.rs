@@ -346,6 +346,30 @@ impl Hub {
             e.message = text;
             signed_out = true;
         }
+        // On macOS a sign-in failure may be this daemon's, not the agent's: a daemon that
+        // outlived its login (a log out, a WindowServer crash) runs in an ended session where no
+        // agent reads the login keychain or the user's preferences. Every Claude turn then
+        // failed "Not logged in" for two hours while the same `claude` in a terminal was signed
+        // in, and the chat offered Sign in, which could not help (2026-12-03). Checked only on
+        // such a failure (`login_session::ended`, one `launchctl print` reused for 30 s).
+        #[cfg(target_os = "macos")]
+        if let Err(e) = &mut result
+            && (signed_out
+                || crate::recovery::auth_kind(&e.message).is_some()
+                || crate::daemon::login_session::says_session_lost(&e.message))
+            && let Ok(Some(ended)) =
+                tokio::task::spawn_blocking(crate::daemon::login_session::ended).await
+        {
+            tracing::warn!(
+                session = %session.id,
+                daemon_session = ended.daemon,
+                login_session = ended.login,
+                "this daemon's macOS login ended: its agents cannot read the login keychain; \
+                 quit and reopen cmux, or `acpmux daemon restart`"
+            );
+            crate::recovery::login_session_ended(e, ended.daemon, ended.login);
+            signed_out = true;
+        }
         if let (Err(e), Some(Value::Object(info))) = (&mut result, &route_info) {
             // An agent's string or list data moves under `agentData`, so the route still shows.
             crate::recovery::object_data(e);

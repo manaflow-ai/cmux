@@ -534,3 +534,11 @@ test("an account out of usage or turned off says so, with its reset and the ways
     "rate-limited",
   );
 });
+
+/// acpmux's words for a daemon whose macOS login ended (`recovery.rs` `login_session_ended`,
+/// errorKind `daemon.login_session_ended`): signing in cannot help, so the card offers no Sign in.
+test("a daemon cut off from an ended macOS login is not a sign-in", () => {
+  const message =
+    "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this agent cannot read your keychain or your preferences. Quit and reopen cmux, or run `acpmux daemon restart` in a terminal: either starts acpmux in the login you are in now. Your chats and their agents are kept.";
+  expect(failureKind(message)).toBe("other");
+});
