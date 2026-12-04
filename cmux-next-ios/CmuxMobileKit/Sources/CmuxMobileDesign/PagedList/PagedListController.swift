@@ -1462,9 +1462,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// takes up the change, as it does for a row above the reader, so the rows under the header stay
     /// where they are read. Otherwise UIKit moved every row on screen by the change (stress run
     /// 47307589448, down-medium-sections: the lab's tiles header went from 184 to 96 pt and the rows
-    /// moved 88 pt). Not while the person scrolls or the list slides: those move the rows anyway.
+    /// moved 88 pt). Not while the person scrolls or the list slides: those move the rows anyway. Inside
+    /// an update too, unless its anchor places the reader (``placing``): the header redrawn just before
+    /// the update (``redrawChrome()``) sizes in that update's pass, and skipping every update left the
+    /// change to UIKit (stress run 47314400972: still 88 pt, trail `m_-88.0`, no correction).
     private func absorbsAtTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
-        guard direction == .down, followsNewest, loaded, !updating, !spring.isRunning,
+        guard direction == .down, followsNewest, loaded, !placing, !spring.isRunning,
               !collectionView.isTracking, !collectionView.isDecelerating,
               attributes.representedElementCategory == .cell,
               dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader else { return false }
