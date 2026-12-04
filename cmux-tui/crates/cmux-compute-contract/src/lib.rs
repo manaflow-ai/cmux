@@ -15,6 +15,7 @@
 
 pub mod fake;
 pub mod ledger;
+pub mod scope;
 pub mod service;
 
 use serde::{Deserialize, Serialize};

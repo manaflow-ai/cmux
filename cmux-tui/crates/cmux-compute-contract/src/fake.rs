@@ -24,13 +24,17 @@ pub struct FakeState {
 pub struct FakeExecutor(pub Arc<Mutex<FakeState>>);
 
 impl FakeExecutor {
+    fn lock(&self) -> MutexGuard<'_, FakeState> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn state(&self) -> MutexGuard<'_, FakeState> {
-        self.0.lock().unwrap()
+        self.lock()
     }
 
     /// Set a job's output and state, as its process would.
     pub fn finish(&self, job: &str, output: &str, state: JobState) {
-        if let Some(entry) = self.0.lock().unwrap().jobs.get_mut(job) {
+        if let Some(entry) = self.lock().jobs.get_mut(job) {
             *entry = (output.to_owned(), state);
         }
     }
@@ -46,7 +50,7 @@ impl FakeExecutor {
 
 impl Executor for FakeExecutor {
     fn provision(&mut self, op_id: &str, _repo: &str, _vcpu: u32) -> Result<String, String> {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.lock();
         if let Some(id) = s.by_op.get(op_id).cloned() {
             return Ok(id);
         }
@@ -58,7 +62,7 @@ impl Executor for FakeExecutor {
     }
 
     fn exec(&mut self, op_id: &str, compute: &str, argv: &[String]) -> Result<String, String> {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.lock();
         if let Some(id) = s.by_op.get(op_id).cloned() {
             return Ok(id);
         }
@@ -73,7 +77,7 @@ impl Executor for FakeExecutor {
     }
 
     fn cancel(&mut self, job: &str) -> Result<(), String> {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.lock();
         let entry = s.jobs.get_mut(job).ok_or("no such job")?;
         if entry.1 == JobState::Running {
             entry.1 = JobState::Cancelled;
@@ -82,18 +86,18 @@ impl Executor for FakeExecutor {
     }
 
     fn destroy(&mut self, compute: &str) -> Result<(), String> {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.lock();
         s.alive.remove(compute);
         s.destroyed.insert(compute.to_owned());
         Ok(())
     }
 
     fn job_state(&self, job: &str) -> Option<JobState> {
-        self.0.lock().unwrap().jobs.get(job).map(|(_, state)| *state)
+        self.lock().jobs.get(job).map(|(_, state)| *state)
     }
 
     fn output(&self, job: &str, cursor: u64, limit: usize) -> Option<(String, u64)> {
-        let s = self.0.lock().unwrap();
+        let s = self.lock();
         let (text, _) = s.jobs.get(job)?;
         let bytes = text.as_bytes();
         let start = usize::try_from(cursor).unwrap_or(usize::MAX).min(bytes.len());
