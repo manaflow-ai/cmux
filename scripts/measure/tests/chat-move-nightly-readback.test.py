@@ -154,6 +154,20 @@ class StartChat(unittest.TestCase):
         self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
         self.assertEqual(len(calls), 1)
 
+    def test_the_start_names_no_mode(self):
+        # Run 47037385976: `--mode bypassPermissions` is the person's alone, refused on every try.
+        _, calls = self.start([CHAT_NEW])
+        self.assertNotIn("--mode", calls[0])
+
+    def test_a_person_only_refusal_is_not_tried_again(self):
+        refused = {"code": "chat.create_failed", "retryable": False, "message": (
+            "cannot start the chat: mode bypassPermissions does not ask before it acts, so only the person starts "
+            "a session in it: start it in cmux NEXT on cmux27")}
+        none, calls = self.start([refused])
+        self.assertIsInstance(none, cmv.NoChat)
+        self.assertIn("the person's alone", str(none))
+        self.assertEqual(len(calls), 1)
+
     def test_a_started_chat_with_no_id_is_not_started_again(self):
         bare = {"action": "chat.new", "result": {"opened": True}}
         none, calls = self.start([bare])
