@@ -74,13 +74,13 @@ final class NewTabInputCoordinator {
         /// Whether the opening still owns the window's keys: its pane, in its window, shows its New
         /// Tab page (or, until the page shows, the tab it showed before). An incoming page's hold
         /// owns them until its readiness, its creation's end or its limit.
-        /// After the page showed, the tab that the pane showed before is not the opening's, also when it is a New Tab page: the person went back to it.
+        /// After the page showed, the tab that the pane showed before is not the opening's, also when it is a New Tab page: the person went back to it. A cold page shows at its frame, and until then the pane still draws that tab under the new selection (`presentSelection`): the opening owns the keys then.
         var owns: Bool {
             guard let window else { return false }
             if incoming != nil { return true }
             guard let pane, pane.view.window === window, !pane.view.isHiddenOrHasHiddenAncestor else { return false }
             guard let key = pane.currentTabKey else { return !shown || pane.stripModel.selectedID.map { pane.services.agentTabs.isNewTabPage($0.rawValue) } == true } // or its page waits for its frame (`PaneController.apply`)
-            if opened.contains(key) { return !shown } // the tab of the key, by each id that it had in this hold
+            if opened.contains(key) { return !shown || pane.stripModel.selectedID.map { !opened.contains($0.rawValue) && pane.services.agentTabs.isNewTabPage($0.rawValue) } == true } // the tab of the key, by each id that it had in this hold; drawn still while the selected page waits for its frame
             return pane.services.agentTabs.isNewTabPage(key) || LocalPageTab.page(of: key) == .nativeNewTab
         }
     }
@@ -302,8 +302,8 @@ final class NewTabInputCoordinator {
         entry.keyboard.newTabTook(view)
     }
 
-    /// The New Tab page `tab` this hold opened closed before the daemon made it: its held keys go with it.
-    func drop(tab: String, in window: NSWindow?) { if let window, let entry = entry(for: window), (entry.pane?.currentTabKey ?? entry.pane?.stripModel.selectedID?.rawValue) == tab { entry.buffer.discard(); release(entry, why: "closed before created") } }
+    /// The New Tab page `tab` this hold opened closed before the daemon made it: its held keys go with it. Before its frame that page is the selection, and the pane shows no tab or still draws the tab of the key (`presentSelection`).
+    func drop(tab: String, in window: NSWindow?) { if let window, let entry = entry(for: window), let pane = entry.pane, (pane.currentTabKey.flatMap { entry.opened.contains($0) ? nil : $0 } ?? pane.stripModel.selectedID?.rawValue) == tab { entry.buffer.discard(); release(entry, why: "closed before created") } }
 
     /// The opening failed: the hold ends with no field ready (see the class comment).
     func cancel(in window: NSWindow?) { if let window { release(in: window, why: "open failed") } }
