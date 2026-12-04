@@ -207,6 +207,7 @@ extension CEFRuntime {
             shim?.close(browser)
             return
         }
+        windowHosts.browserPlaced(browser, in: window)
         if request != 0, let host = pendingWindows.removeValue(forKey: request) {
             host.windowCreated(browser: browser, request: request)
             keepUntilCreationEnds(host)
@@ -253,6 +254,7 @@ extension CEFRuntime {
     }
 
     private func browserClosed(_ browser: Int32) {
+        windowHosts.browserClosed(browser)
         windowRequests.linkClicks.forget(opener: browser)
         drawOnInput.closed(browser: browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
@@ -283,11 +285,12 @@ extension CEFRuntime {
     private func forkTabEvent(_ kind: CEFForkTabEvent, browser: Int32, window: Int32, value: Int) {
         // The journal's order of a close: Chromium's tab strip (removed, activated) against BEFORE_CLOSE.
         if kind == .removed || kind == .activated, let tab = tabsByBrowser[browser] { tab.host.lifecycleTrace.record(tab.id, "chromium-tab-\(kind)") }
+        if kind == .inserted { windowHosts.browserPlaced(browser, in: window) } else if kind == .removed { windowHosts.browserRemoved(browser, from: window) }
         switch kind {
         case .extensionActionsChanged, .inserted, .removed:
             if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
             // Only a tab whose actions may have changed reads them, the shown one at once (#32912).
-            extensionActionReads.tabEvent(kind, tab: tabsByBrowser[browser]) { hosts.values.filter { $0.owns(window: window) } }
+            extensionActionReads.tabEvent(kind, tab: tabsByBrowser[browser]) { windowHosts.hosts(owning: window, in: self) }
             if kind == .extensionActionsChanged { extensionStores.refresh(window: window, browser: browser) }
         case .extensionsChanged:
             extensionStores.refresh(window: window, browser: browser)
@@ -331,7 +334,7 @@ extension CEFRuntime {
         case .popupWindowBounds:
             popupWindowBoundsChanged(window: window)
         case .sidePanelChanged:
-            for host in hosts.values where host.owns(window: window) { host.visibleTab?.sidePanel.scheduleRefresh() }
+            for host in windowHosts.hosts(owning: window, in: self) { host.visibleTab?.sidePanel.scheduleRefresh() }
         case .moved, .unknown:
             break
         }

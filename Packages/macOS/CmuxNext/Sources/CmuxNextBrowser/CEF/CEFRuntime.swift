@@ -45,6 +45,10 @@ final class CEFRuntime {
     var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
     var hosts: [CEFPaneKey: CEFPaneHost] = [:]
     let extensionActionReads = CEFExtensionActionReads()
+    /// Which hosts can own a Chromium window, for a tab event (`CEFWindowHosts`).
+    let windowHosts = CEFWindowHosts()
+    /// Request context directories made off the main thread before a profile's first page.
+    let contextDirectories = CEFContextDirectories()
     /// Profiles Chromium opened in this process (their files stay open until shutdown, so a deleted one's directory waits for the next launch).
     /// The startup profile is one from `CefInitialize` on (`noteStartupProfile`), before any pane uses it.
     var usedProfiles: Set<BrowserProfileID> = []

@@ -6,6 +6,8 @@ extension CEFRuntime {
         usedProfiles.insert(key.profile)
         let host = CEFPaneHost(key: key, runtime: self, lifecycleTrace: lifecycleTrace, contextMenus: contextMenus)
         hosts[key] = host
+        // Its page's store directory, made off the main thread before the page's browser (made after a frame) needs it.
+        if !key.offTheRecord { contextDirectories.prepare(contextKey(for: key)) }
         return host
     }
 

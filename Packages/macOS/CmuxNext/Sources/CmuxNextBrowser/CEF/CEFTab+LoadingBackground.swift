@@ -158,18 +158,17 @@ extension CEFTab {
     /// committed document paints, then the document's own background once
     /// read, else white), so a theme change of another room or workspace never
     /// repaints it.
+    ///
+    /// Only a value the browser does not have yet is sent (``CEFPageBackgroundSent``): each show of a page asks again
+    /// (``pageThemeDidChange()``), and Chromium repaints the page area at every `cmux_browser_set_background_color`, on
+    /// the main thread (34.5 ms in one chat page's show, bench before the first wave).
     func applyPageBackground() {
         applyHostBackdrop()
         guard let browser = browserID, let shim = runtime.shim else { return }
         // The color stays the page's color whenever it is not see-through (and on a fork without API 17).
-        if let pageThemeSurface {
-            _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-        } else {
-            _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
-        }
-        let clear = showsPaneGround
-        if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
-        seeThroughSent = clear
+        let argb = if let pageThemeSurface { PageBackground.themeARGB(in: container, surface: pageThemeSurface) } else { pageBaseARGB }
+        if backgroundSent.takesColor(argb, for: browser) { _ = shim.browserSetBackgroundColor(browser, argb) }
+        if let clear = backgroundSent.takesSeeThrough(showsPaneGround, for: browser) { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
     }
 
     /// The shared host view under the page window takes this tab's page
@@ -178,5 +177,50 @@ extension CEFTab {
         guard host.visibleTab === self else { return }
         host.hostView.pageSeeThrough = showsPaneGround
         host.hostView.pageBackdrop = pageBackdropColor
+    }
+}
+
+/// What ``CEFTab/applyPageBackground()`` last sent to the tab's browser. A new browser, and a new document
+/// (``CEFTab/resetPageBackdrop()``: a renderer swap or a reload after a crash comes with one), start with no color known,
+/// so the next apply sends it once.
+struct CEFPageBackgroundSent {
+    /// The browser the values below were sent to.
+    private var browser: Int32?
+    /// The color sent to it since the last new document; nil: none known.
+    private var color: UInt32?
+    /// The see-through switch was turned on for it since the last new document (its repeat sends nothing).
+    private var seeThroughNow = false
+    /// The switch was last turned on, for any browser of the tab, so leaving it turns it off; a page never see-through
+    /// never calls it.
+    private var seeThroughOn = false
+
+    init() {}
+
+    /// Whether `argb` must go to `browser`; records it as sent.
+    mutating func takesColor(_ argb: UInt32, for browser: Int32) -> Bool {
+        follow(browser)
+        guard color != argb else { return false }
+        color = argb
+        return true
+    }
+
+    /// The see-through value to send to `browser` for `clear`, recorded as sent; nil when none is due.
+    mutating func takesSeeThrough(_ clear: Bool, for browser: Int32) -> Bool? {
+        follow(browser)
+        defer { (seeThroughOn, seeThroughNow) = (clear, clear) }
+        if clear { return seeThroughNow ? nil : true }
+        return seeThroughOn ? false : nil
+    }
+
+    /// A new document committed: the next apply sends its color again.
+    mutating func forgetDocument() {
+        color = nil
+        seeThroughNow = false
+    }
+
+    private mutating func follow(_ browser: Int32) {
+        guard self.browser != browser else { return }
+        self.browser = browser
+        forgetDocument()
     }
 }
