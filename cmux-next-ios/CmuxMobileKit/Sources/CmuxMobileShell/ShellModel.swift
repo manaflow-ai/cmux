@@ -814,10 +814,9 @@ final class ShellModel {
     /// The banner over Workspaces: no network first, then the live link (SPEC 7.4).
     var banner: ConnectionBannerState? {
         #if DEBUG
-        // `-cmux-mobile-demo link-*`: the link demo's banner, from the coordinator's own rule.
-        if linkBannerDemo.active { return linkBannerDemo.state }
         // Layout captures only: `-cmux-mobile-banner-demo pairing|pairing-reset|reconnecting|signed-out`.
         switch Self.bannerDemo {
+        case "connected"?: return .connected
         case "reconnecting"?: return .reconnecting(to: "Mac Studio")
         case "offline"?: return .connectionFailed
         case "pairing"?: return .waitingForPairing(on: "Mac Studio")
@@ -839,16 +838,13 @@ final class ShellModel {
 
     #if DEBUG
     static var bannerDemo: String? { UserDefaults.standard.string(forKey: "cmux-mobile-banner-demo") }
-    /// The banner a `-cmux-mobile-demo link-*` run drives through ``LiveCoordinator/bannerStep``
-    /// (DemoDriver+LinkBanner.swift), in place of the live coordinator's while `active`.
-    var linkBannerDemo: (active: Bool, state: ConnectionBannerState?) = (false, nil)
     #endif
 
     /// The banner has a button: live mode, or the DEBUG signed-out demo (its Sign in
     /// signs out of the mock account, as a revoked session does, so the flow can be recorded).
     var bannerHasAction: Bool {
         #if DEBUG
-        if Self.bannerDemo == "signed-out" || linkBannerDemo.active { return true }
+        if Self.bannerDemo == "signed-out" { return true }
         #endif
         return live != nil
     }
