@@ -18,11 +18,11 @@ enum WorkspaceGroupHandlers {
         bindEdits(registry, context)
         bindMembers(registry, context)
         WorkspaceGroupPlaces.bind(into: registry, context: context)
-        // The header menu's toggles read as the change they make on the right-clicked group, the palette's on the focused one.
-        ActionTargetTitles.setToggle("workspaceGroup.togglePin", in: registry) { invocation in
+        // The header menu's toggles read as the change they make on the right-clicked group.
+        ActionTargetTitles.set("workspaceGroup.togglePin", in: registry) { invocation in
             (try? context.shownGroup(invocation)).map { saved($0, context).pinned ? WorkspaceVerbStrings.unpinGroup : WorkspaceVerbStrings.pinGroup }
         }
-        ActionTargetTitles.setToggle("toggleFocusedWorkspaceGroupCollapsed", in: registry) { invocation in
+        ActionTargetTitles.set("toggleFocusedWorkspaceGroupCollapsed", in: registry) { invocation in
             (try? context.shownGroup(invocation)).map { saved($0, context).collapsed ? WorkspaceVerbStrings.expandGroup : WorkspaceVerbStrings.collapseGroup }
         }
         registry.bind("nextWorkspaceGroup", requires: DaemonCapability.profiles.rawValue, daemon: context.services.machines.local,
