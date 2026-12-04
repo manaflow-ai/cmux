@@ -675,8 +675,8 @@ final class WorkspacesVolatilityRig: NSObject {
     private var jumped = false
 
     /// How far the row being read moved on screen beyond what moved the list (the rig's step, or a
-    /// finger's drag), each frame: the first of last frame's reader and the rows after it that is
-    /// still listed and kept its order among the reader's neighbours, above and below (a row that
+    /// finger's drag), each frame: the least of last frame's reader and the rows after it that are
+    /// still listed and kept their order among the reader's neighbours, above and below (a row that
     /// itself left, into Needs You, broke its order with the rows above it and is not followed; the
     /// list keeps the next one in place). As `ListReaderWatch`, but from the visible rows alone (no
     /// copy of a 5,000-row snapshot each frame). Rows after the reader alone are not enough: a reader
@@ -729,14 +729,20 @@ final class WorkspacesVolatilityRig: NSObject {
                 source.indexPath(for: id).flatMap { starts.indices.contains($0.section) ? starts[$0.section] + $0.item : nil }
             }
             let kept = ListReaderWatch.keptOrder(places)
+            // The least shift of the kept rows from the reader on. When the reader and the row after it
+            // swap one place, either can be the kept one (a tie); the list keeps the one the Mac did not
+            // move, so the other moved by one row (61.3 pt in burst-545 on the 2026-12-04 baseline). A
+            // list that does drift moves every one of them, so it still counts.
+            var least: Double?
             for (at, id) in anchorIDs.enumerated() where at >= readerAt && kept.contains(at) {
                 guard let before = anchorY[id], let now = laid(id) else { continue }
                 let moved = (now - offset) - (before - anchorOffset)
-                let shift = Double(abs(moved - expected))
+                least = min(least ?? .infinity, Double(abs(moved - expected)))
+            }
+            if let shift = least {
                 record { ledger in
                     if scrolling { ledger.scrolling.add(shift) } else { ledger.parked.add(shift) }
                 }
-                break
             }
         }
         // This frame's reader: the first row at least half below the top bars, the 3 rows before it
