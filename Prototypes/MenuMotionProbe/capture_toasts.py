@@ -95,11 +95,11 @@ if main is None:
 else:
     for tone, message in [("neutral", "Copied the link to “Release notes”"), ("success", "Saved the layout"),
                           ("warning", "Couldn’t save “notes.md”: the disk is full"), ("error", "No room for another split")]:
-        rpc("debug.toast", {"stop_all": True})
         shown = rpc("debug.toast", {"show": {"id": f"capture.{tone}", "message": message, "tone": tone, "seconds": 30}})
         time.sleep(0.8)  # fixed-wait: the toast's arrival before the snapshot
         report["live"].append({"tone": tone, "shown": shown, "shot": snap(main, os.path.join(TOASTS, f"live-{tone}.png"))})
-    rpc("debug.toast", {"stop_all": True})
+        rpc("debug.toast", {"close": f"capture.{tone}"})
+        time.sleep(0.4)  # fixed-wait: the toast's fade before the next one
 
     for fixture in FIXTURES:
         opened = rpc("debug.dialog", {"open": fixture})

@@ -136,6 +136,9 @@ struct CmuxToastStyleTests {
         }
         let one = CmuxToastPlaygroundView(center: center, themes: themes, focus: .only(.progressRing)) { _ in }
         #expect(one.rows.map(\.style) == [.progressRing])
+        // One style alone shows its sheets first: no Corner row above them.
+        #expect(every.corners != nil)
+        #expect(one.corners == nil)
     }
 
     // MARK: Every kind takes it
