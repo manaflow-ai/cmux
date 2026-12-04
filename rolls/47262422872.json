@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47262422872",
+  "recorded_at": "2026-12-04T04:46:31Z",
+  "reason": "cmux-tui 11e2bcdbf32f changes the image's cmux-tui (pinned bf096e5aba7c)",
+  "dry_run": false,
+  "cmux_tui": "11e2bcdbf32fd4d5f1fd317755a5a606c035530d",
+  "fixes": [
+    {
+      "sha": "04632b53f73ab445e3fd87afecb0126c1278922c",
+      "mergedAt": "2026-12-03T19:30:13-08:00",
+      "subject": "acpmux: gate agent_home_folder tests to the server shard (fixes base red pr pipeline / linux) (#74051)"
+    },
+    {
+      "sha": "cc56cacd46314f3fff79796cd175aafe390d0f39",
+      "mergedAt": "2026-12-03T19:26:29-08:00",
+      "subject": "worktree care: a pass for some folders reads only those (#74066)"
+    },
+    {
+      "sha": "719056abd75549c73fce77efacda36a218c7efc7",
+      "mergedAt": "2026-12-03T19:25:51-08:00",
+      "subject": "spec inventory: clear the feat-cmux-next reds (sim on the JIT VM, ratchet rows, api-compat, acpmux tests) (#73620)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T04:46:31Z",
+    "snapshot_id": "sh-6571d70c4a20434a9d7cdb91044ad54a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47262422872): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e2e055e225dd2fce8e394b8ebd7ad6fdce7e9a2b",
+    "image": "cloud-native-auto-11e2bcdb-47262422872-1",
+    "revision": "ci-47262422872-1",
+    "at": "2026-12-04T04:46:31Z"
+  },
+  "rolled_back": false
+}
