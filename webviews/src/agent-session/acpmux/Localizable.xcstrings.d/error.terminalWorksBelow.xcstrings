@@ -58,6 +58,78 @@
             "state": "translated",
             "value": "終端機中的代理仍在背景執行工作。請在那裡結束它，然後再切換。"
           }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent u terminalu još izvršava posao u pozadini. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen kører stadig arbejde i baggrunden. Afslut den der, og skift igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agente nel terminale esegue ancora lavoro in background. Chiudilo lì, poi passa di nuovo."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារនៅក្នុងទែមីណាល់នៅតែដំណើរការការងារនៅផ្ទៃខាងក្រោយ។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen kjører fortsatt arbeid i bakgrunnen. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent w terminalu nadal wykonuje pracę w tle. Zakończ go tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente no terminal ainda executa trabalho em segundo plano. Encerre-o lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент в терминале всё ещё выполняет работу в фоне. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ในเทอร์มินัลยังทำงานอยู่เบื้องหลัง ออกจากเอเจนต์ที่นั่น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki ajan arka planda hâlâ iş çalıştırıyor. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент у терміналі ще виконує роботу у фоні. Завершіть його там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử trong terminal vẫn đang chạy công việc trong nền. Hãy thoát nó ở đó rồi chuyển lại."
+          }
         }
       }
     }
