@@ -2,7 +2,7 @@
   "id": "chat-opens-under-load",
   "title": "On a loaded Mac or a slow link a chat opens without the hub replacing a channel that keeps sending, the chat on screen attaches before the others, and a chat still loading offers Try Again instead of \"Connecting to <Mac>…\" without end",
   "source": [
-    "issue:74478"
+    "pr:74519"
   ],
   "kit": [
     "CmuxMobileLiveTests/ChatOpenUnderLoadTests",

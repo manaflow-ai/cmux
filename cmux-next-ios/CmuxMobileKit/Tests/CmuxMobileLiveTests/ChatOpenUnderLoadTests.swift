@@ -62,7 +62,9 @@ import Testing
             let id = object["id"].map { "\($0)" } ?? "null"
             let params = object["params"] as? [String: Any] ?? [:]
             let continuation = continuation
-            func reply(_ result: String) { continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8)) }
+            let reply: @Sendable (String) -> Void = { result in
+                continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8))
+            }
             switch method {
             case "initialize": reply(#"{"protocolVersion":1}"#)
             case "_acpmux/watch":
@@ -199,64 +201,64 @@ import Testing
 
     // MARK: AcpmuxAttachLane
 
-    @Test func laneLetsTwoBackgroundAttachesGoAndHoldsTheRest() async {
+    @Test func laneLetsTwoBackgroundAttachesGoAndHoldsTheRest() async throws {
         let lane = AcpmuxAttachLane()
-        let a = await lane.enter { false }
-        let b = await lane.enter { false }
-        #expect(a != nil && b != nil)
-        var third: AcpmuxAttachLane.Ticket??
-        let waiting = Task { @MainActor in third = .some(await lane.enter { false }) }
+        let a = try #require(await lane.enter { false })
+        let b = try #require(await lane.enter { false })
+        let waiting = Task { @MainActor in await lane.enter { false } }
         await Self.waitUntil { lane.waitingCount == 1 }
-        #expect(third == nil)
-        lane.leave(a!)
-        await waiting.value
-        #expect(third??.foreground == false)
-        lane.leave(b!)
-        lane.leave(third!!)
+        #expect(lane.running.background == AcpmuxAttachLane.backgroundLimit)
+        lane.leave(a)
+        let third = try #require(await waiting.value)
+        #expect(third.foreground == false)
+        lane.leave(b)
+        lane.leave(third)
         #expect(lane.running.foreground == 0 && lane.running.background == 0)
     }
 
-    @Test func laneHoldsBackgroundWhileAShownChatAttaches() async {
+    @Test func laneHoldsBackgroundWhileAShownChatAttaches() async throws {
         let lane = AcpmuxAttachLane()
-        let shown = await lane.enter { true }
-        #expect(shown?.foreground == true)
-        var background: AcpmuxAttachLane.Ticket??
-        let waiting = Task { @MainActor in background = .some(await lane.enter { false }) }
+        let shown = try #require(await lane.enter { true })
+        #expect(shown.foreground)
+        let waiting = Task { @MainActor in await lane.enter { false } }
         await Self.waitUntil { lane.waitingCount == 1 }
-        lane.leave(shown!)
-        await waiting.value
-        #expect(background??.foreground == false)
-        lane.leave(background!!)
+        lane.leave(shown)
+        let background = try #require(await waiting.value)
+        #expect(background.foreground == false)
+        lane.leave(background)
     }
 
-    @Test func aWaitingChatThatComesOnScreenGoesAtOnce() async {
+    @MainActor final class OnScreen {
+        var value = false
+    }
+
+    @Test func aWaitingChatThatComesOnScreenGoesAtOnce() async throws {
         let lane = AcpmuxAttachLane()
-        let a = await lane.enter { false }
-        let b = await lane.enter { false }
-        var onScreen = false
-        var opened: AcpmuxAttachLane.Ticket??
-        let waiting = Task { @MainActor in opened = .some(await lane.enter { onScreen }) }
+        let a = try #require(await lane.enter { false })
+        let b = try #require(await lane.enter { false })
+        let onScreen = OnScreen()
+        let waiting = Task { @MainActor in await lane.enter { onScreen.value } }
         await Self.waitUntil { lane.waitingCount == 1 }
-        onScreen = true
+        onScreen.value = true
         lane.shownChanged()
-        await waiting.value
-        #expect(opened??.foreground == true)
-        lane.leave(a!)
-        lane.leave(b!)
-        lane.leave(opened!!)
+        let opened = try #require(await waiting.value)
+        #expect(opened.foreground)
+        lane.leave(a)
+        lane.leave(b)
+        lane.leave(opened)
     }
 
-    @Test func aCancelledWaiterLeavesTheLine() async {
+    @Test func aCancelledWaiterLeavesTheLine() async throws {
         let lane = AcpmuxAttachLane()
-        let a = await lane.enter { false }
-        let b = await lane.enter { false }
+        let a = try #require(await lane.enter { false })
+        let b = try #require(await lane.enter { false })
         let waiting = Task { @MainActor in await lane.enter { false } }
         await Self.waitUntil { lane.waitingCount == 1 }
         waiting.cancel()
         #expect(await waiting.value == nil)
         #expect(lane.waitingCount == 0)
-        lane.leave(a!)
-        lane.leave(b!)
+        lane.leave(a)
+        lane.leave(b)
     }
 
     // MARK: Never a spinner without end
@@ -264,7 +266,7 @@ import Testing
     /// The loading state's Try Again reaches the source.
     @Test func tryAgainReachesTheSource() {
         final class Counting: AgentSessionSource {
-            let summary = ChatOpenUnderLoadTests.summary("c")
+            let summary = AgentSessionSummary(id: "c", name: "c", harness: "codex", agentName: "Codex", cwd: "/tmp", workspaceTitle: "w", macName: "mini")
             var retries = 0
             var loadsHistory: Bool { true }
             func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
