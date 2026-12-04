@@ -804,10 +804,9 @@ pub unsafe extern "C" fn acpmux_page_driver_visible(handle: *mut c_void, shown: 
     })
 }
 
-/// Feeds daemon bytes to the page-list driver and writes the consumed count.
-///
+/// Feeds daemon bytes.
 /// # Safety
-/// `handle` and `consumed` are owned writable pointers; `ptr..ptr+len` is readable for this call.
+/// Owned `handle`, `consumed`; `ptr..ptr+len` readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_received(
     handle: *mut c_void,
@@ -836,10 +835,8 @@ pub unsafe extern "C" fn acpmux_page_driver_received(
     })
 }
 
-/// Takes one outbound daemon frame from the page-list driver.
-///
 /// # Safety
-/// `handle` and `out` are owned pointers; calls are serialized.
+/// Owned `handle`, `out`; calls serialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_take_send(handle: *mut c_void, out: *mut Bytes) -> i32 {
     guarded(|| {
@@ -854,10 +851,9 @@ pub unsafe extern "C" fn acpmux_page_driver_take_send(handle: *mut c_void, out: 
     })
 }
 
-/// Takes one page event batch. The returned batch remains held until `acpmux_page_driver_taken`.
-///
+/// Held until `acpmux_page_driver_taken`.
 /// # Safety
-/// `handle` and `out` are owned pointers; calls are serialized.
+/// Owned; serialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_next_event(
     handle: *mut c_void,
@@ -884,10 +880,9 @@ pub unsafe extern "C" fn acpmux_page_driver_next_event(
     })
 }
 
-/// Acknowledges one page event batch by its opaque number.
-///
+/// Acks a batch by number.
 /// # Safety
-/// `handle` is null or a live page-driver handle owned by the caller; calls are serialized.
+/// `handle` null or live; serialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_taken(handle: *mut c_void, number: u64) -> i32 {
     guarded(|| {
@@ -900,13 +895,10 @@ pub unsafe extern "C" fn acpmux_page_driver_taken(handle: *mut c_void, number: u
     })
 }
 
-/// Opens a list subscription from `{ "sid": ..., "view": ... }` and returns `{ "sid": ... }`.
-/// A successful call returns `ACPMUX_CLIENT_OK`; an over-limit call returns
-/// `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`), and an invalid page contract returns
+/// `{sid, view}` → `{sid}`. Errors: `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`),
 /// `ACPMUX_PAGE_ERR_REQUEST` (`list.request`).
-///
 /// # Safety
-/// `handle` and `out` are owned pointers; `request..request+request_len` is readable.
+/// Owned `handle`, `out`; `request_len` bytes readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_open(
     handle: *mut c_void,
@@ -943,12 +935,9 @@ pub unsafe extern "C" fn acpmux_page_driver_open(
     })
 }
 
-/// Closes a page list subscription from `{ "sid": ... }`, or one question from
-/// `{ "sid": ..., "id": ... }`. A missing sid or question returns
-/// `ACPMUX_PAGE_ERR_SID` (`list.sid`).
-///
+/// Closes `{sid}`, or question `{sid, id}`; missing: `ACPMUX_PAGE_ERR_SID` (`list.sid`).
 /// # Safety
-/// `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+/// `handle` null or live; request readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_close(
     handle: *mut c_void,
@@ -983,11 +972,9 @@ pub unsafe extern "C" fn acpmux_page_driver_close(
     })
 }
 
-/// Adds wanted keys from `{ "sid": ..., "keys": [...] }`. More than 4,096 keys
-/// or a request over 1 MiB returns `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
-///
+/// `{sid, keys}`; >4,096 keys/>1 MiB: `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
 /// # Safety
-/// `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+/// `handle` null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_want(
     handle: *mut c_void,
@@ -1017,11 +1004,9 @@ pub unsafe extern "C" fn acpmux_page_driver_want(
     })
 }
 
-/// Removes wanted keys from `{ "sid": ..., "keys": [...] }`. More than 4,096 keys
-/// or a request over 1 MiB returns `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
-///
+/// `{sid, keys}`; >4,096 keys/>1 MiB: `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
 /// # Safety
-/// `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+/// `handle` null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_unwant(
     handle: *mut c_void,
@@ -1051,14 +1036,10 @@ pub unsafe extern "C" fn acpmux_page_driver_unwant(
     })
 }
 
-/// Starts a bounded page question from a page request, returning `{ "id": ... }`.
-/// A busy sid returns `ACPMUX_PAGE_ERR_BUSY` (`list.busy`); row, question or
-/// request bounds return `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`); a missing sid
-/// returns `ACPMUX_PAGE_ERR_SID` (`list.sid`); and a malformed page contract
-/// returns `ACPMUX_PAGE_ERR_REQUEST` (`list.request`).
-///
+/// Starts a bounded question → `{id}`. Status `ACPMUX_PAGE_ERR_*` / `list.*`:
+/// `BUSY` busy sid, `LIMIT` bounds, `SID` missing sid, `REQUEST` bad contract.
 /// # Safety
-/// `handle` and `out` are owned pointers; `request..request+request_len` is readable.
+/// Owned `handle`, `out`; request readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_page(
     handle: *mut c_void,
@@ -1095,11 +1076,9 @@ pub unsafe extern "C" fn acpmux_page_driver_page(
     })
 }
 
-/// Requests the next page of `{ "sid": ..., "id": ... }`; continuation remains in Rust.
-/// The same `list.busy`, `list.limit` and `list.sid` status meanings apply.
-///
+/// Next page of `{sid, id}`; continuation stays in Rust. Same errors as `page`.
 /// # Safety
-/// `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+/// `handle` null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_next(
     handle: *mut c_void,
@@ -1129,11 +1108,9 @@ pub unsafe extern "C" fn acpmux_page_driver_next(
     })
 }
 
-/// Returns the stable page error code text for a page status in `out`.
-///
+/// Status's stable code text.
 /// # Safety
-/// `out` is an owned writable pointer; callers free its bytes with
-/// `acpmux_client_bytes_free`.
+/// Free `out` with `acpmux_client_bytes_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acpmux_page_driver_error_code(status: i32, out: *mut Bytes) -> i32 {
     let Some(code) = page_error_text(status) else {

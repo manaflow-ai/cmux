@@ -1,7 +1,5 @@
-//! A bound machine's senders and their inputs, sans I/O: the agent socket
-//! lines, the daemon's activity stream, resume and the deadlines. Every
-//! method returns the requests to send now; [`Session::answered`] takes
-//! each answer back.
+//! A bound machine's reports, sans I/O: methods return requests;
+//! [`Session::answered`] takes answers.
 
 use crate::json::JsonField;
 use serde_json::Value;
@@ -22,47 +20,38 @@ pub struct Session {
     pub attention: AttentionQueue,
     /// The daemon block without `activity` (bind's block).
     base: DaemonInfo,
-    /// The daemon's activity stream and the socket's `activity` lines (each replaces it).
+    /// Latest `activity` (stream or socket).
     own: Activity,
-    /// acpmux's sessions at work (`acp_activity` lines, one count per daemon), added to
-    /// [`Self::own`].
+    /// Per-daemon `acp_activity`; adds [`Self::own`].
     acp: AcpActivity,
     /// The daemon's activity stream is live.
     stream_live: bool,
-    /// The workload probe's last reported result (`workload.rs`); None while it is unknown.
+    /// Last `workload.rs` probe; None: unknown.
     workload: Option<Workload>,
-    /// The applied machine.toml's idle window (cmux-cloud-start-core `machine_config::idle`), read
-    /// on each workload probe; None while the file declares none.
+    /// Idle window per probe (`machine_config::idle`); None: unset.
     idle_window: Option<u64>,
-    /// The pressure probe's block (`pressure.rs`), as last reported; None while nothing is short.
+    /// `pressure.rs` block; None: nothing short.
     pressure: Option<Value>,
-    /// This service is the restart a flip or a rollback queued: the reports say degraded until
-    /// the restarted session host answers `identify` ([`Session::after_restart`]).
+    /// Flip/rollback restart: degraded till `identify` ([`Session::after_restart`]).
     awaiting_daemon: bool,
     /// Wake-to-first-echo timing of the latest resume (`wake_echo.rs`).
     wake: WakeEcho,
 }
 
-/// What the machine's acpmux daemons last said: each one's sessions at work and until when it
-/// holds (cmux#33330: a machine may run several, each on its own home, and an idle one's renewal
-/// must not replace a busy one's), and their agents' last action. The count is known while any
-/// daemon's holds.
+/// Per-daemon acpmux counts and holds (cmux#33330: an idle one's renewal must not
+/// replace a busy one's) and last action. Known while any holds.
 #[derive(Debug, Default)]
 struct AcpActivity {
     /// By the line's `daemon` (its socket path; "" for a daemon that names none).
     daemons: BTreeMap<String, AcpDaemon>,
-    /// Daemons whose count lapsed while it said sessions were at work (cmux#33573): their agent
-    /// hosts may still run those turns, so the count stays unknown until each reports again.
+    /// Lapsed while busy (cmux#33573): turns may still run, so unknown until it reports.
     lapsed_busy: std::collections::BTreeSet<String>,
-    /// Since when the workload probe has found no `acpmux` process on the machine (cmux-platform
-    /// census `blind_report`, cause `no_turns`): None while one runs or the probe cannot tell.
+    /// No `acpmux` process since (census `blind_report`/`no_turns`); None: runs or unknown.
     absent_since: Option<u64>,
-    /// No acpmux process has run for [`ACP_ACTIVITY_TTL_MS`] and no daemon's count holds: no ACP
-    /// turn can run, so the count is a known 0 rather than unknown.
+    /// No acpmux for [`ACP_ACTIVITY_TTL_MS`] and no count holds: a known 0.
     absent_known: bool,
     last_action_at: Option<u64>,
-    /// The newest `last_person_prompt_at` any daemon sent (a person's prompt into a chat). Like
-    /// `last_action_at`, it outlives a daemon's count and never moves backwards.
+    /// Newest `last_person_prompt_at` from any daemon; outlives counts, never goes back.
     last_person_prompt_at: Option<u64>,
 }
 
@@ -70,18 +59,14 @@ struct AcpActivity {
 struct AcpDaemon {
     sessions: u64,
     expires_at: u64,
-    /// Its line's `phases` block, if it sent one: whether its model streams are relayed, and
-    /// one entry per session at work.
+    /// `phases`: relayed flag, one entry per busy session.
     phases: Option<(bool, Vec<Value>)>,
-    /// Its line carried `"turn_end": 1`: its 0 means nothing pending
-    /// ([`super::wire::ACTIVITY_TURN_END_CAPABILITY`]).
+    /// Sent `"turn_end": 1`: its 0 means nothing pending.
     turn_end: bool,
 }
 
-/// The `phases` block of one `acp_activity` line, or None when it has none or it does not read
-/// (each turn needs a `phase` string and a `since` time). A block whose turns do not match the
-/// line's count is dropped too: the Cloud must never read fewer turns than sessions at work as
-/// complete.
+/// A line's `phases`, or None if unreadable (turns need `phase`, `since`) or turns ≠
+/// count: fewer turns must never read as complete.
 fn read_phases(line: &Value, sessions: u64) -> Option<(bool, Vec<Value>)> {
     let block = line.field("phases");
     let turns = block.field("turns").as_array()?;
@@ -101,19 +86,15 @@ impl AcpActivity {
         self.daemons.values().map(|d| d.sessions).sum()
     }
 
-    /// Whether the machine's count is known: some daemon's count holds and no daemon lapsed
-    /// while busy.
+    /// Known: some count holds, none lapsed busy.
     fn known(&self) -> bool {
         (!self.daemons.is_empty() || self.absent_known) && self.lapsed_busy.is_empty()
     }
 
-    /// The workload probe's look at the machine's processes: `Some(false)` when no `acpmux`
-    /// process runs. acpmux starts on demand, so a machine nobody opened a chat on never hears a
-    /// line, and before this its report never said it knew 0 turns: the Cloud read it as
-    /// `blind_report` and held it to the long backstop instead of the idle window. With no
-    /// acpmux process for a whole count lifetime, no ACP turn can be running; a daemon that
-    /// lapsed while busy (cmux#33573) still keeps the count unknown, and a starting daemon
-    /// reports at least one session at work until its startup settles (cloud_activity.rs).
+    /// `Some(false)`: no `acpmux` runs. acpmux starts on demand, so an unused machine hears no
+    /// line and Cloud held it `blind_report` to the backstop. A count lifetime with no
+    /// acpmux makes 0 known, unless one lapsed busy (cmux#33573); a starting one reports
+    /// work until settled (cloud_activity.rs).
     fn presence(&mut self, running: Option<bool>, now: u64) {
         self.absent_since = match running {
             Some(false) => Some(self.absent_since.unwrap_or(now)),
@@ -123,7 +104,7 @@ impl AcpActivity {
             && self.absent_since.is_some_and(|at| now.saturating_sub(at) >= ACP_ACTIVITY_TTL_MS);
     }
 
-    /// Drops the counts that lapsed by `now`, remembering the ones that lapsed while busy.
+    /// Drops lapsed counts, noting busy ones.
     fn expire(&mut self, now: u64) {
         let lapsed = &mut self.lapsed_busy;
         self.daemons.retain(|id, d| {
@@ -140,14 +121,12 @@ impl AcpActivity {
         self.daemons.values().map(|d| d.expires_at).min()
     }
 
-    /// Whether the machine's 0 means nothing pending: the count is known and every daemon whose
-    /// count holds promised it (`turn_end` version 1). No daemon, no promise.
+    /// 0 means nothing pending: known, and every holding daemon sent `turn_end` 1.
     fn turn_end(&self) -> bool {
         self.known() && !self.daemons.is_empty() && self.daemons.values().all(|d| d.turn_end)
     }
 
-    /// The machine's `phases` block: every daemon's turns, relayed only when every daemon's
-    /// are. None unless the count is known and every daemon whose count holds sent phases.
+    /// All daemons' turns, relayed iff all are; None unless known and all sent phases.
     fn phases(&self) -> Option<Value> {
         if !self.known() || self.daemons.is_empty() {
             return None;
@@ -163,14 +142,10 @@ impl AcpActivity {
     }
 }
 
-/// What a report's phases say for the sleep decision: relayed, and each turn's phase and since
-/// (a process count or an attached flag alone that changes rides along with the next report).
-/// Whether `next` lets the Cloud tell a machine's idle where `prev` did not: it gains `activity`
-/// (the stream went live) or `activity-turns` (acpmux's count is known). Until then the Cloud reads
-/// the machine as `blind_report` (cmux-platform `Census.ts` `blindCauseOf`) and never pauses it, so
-/// the report that gains either goes at once, past the 10 s floor (`Reporter::trigger_now`), as a
-/// machine running short does: a start's first report goes before the stream connects, and the
-/// floor kept every start blind for up to 10 s more.
+/// Whether `next` gains `activity` (stream live) or `activity-turns` (count known) over
+/// `prev`. Before that the Cloud reads `blind_report` (cmux-platform `Census.ts`
+/// `blindCauseOf`) and never pauses, so that report skips the 10 s floor
+/// (`Reporter::trigger_now`); else a start stayed blind up to 10 s more.
 fn sight_gained(prev: &DaemonInfo, next: &DaemonInfo) -> bool {
     let has = |d: &DaemonInfo, cap: &str| d.capabilities.iter().any(|c| c == cap);
     [ACTIVITY_CAPABILITY, ACTIVITY_TURNS_CAPABILITY]
@@ -215,14 +190,10 @@ impl Session {
         }
     }
 
-    /// With `restarted`, this service is the restart an update's flip or a rollback queued
-    /// (`updater/gate.rs` [`crate::updater::gate::Gate::service_started_at`]): every report says
-    /// `degraded` until the restarted session host answers `identify`
-    /// ([`Session::daemon_identified`]), and only then `running`. Its first report would
-    /// otherwise take the bake's recorded daemon block before the daemon answers and say
-    /// `running` at once, and the Cloud would hand the spare to a person whose chat then never
-    /// connects (2026-11-15 04:23Z: a warm spare flipped at 04:23:23Z, was claimed 41 s later,
-    /// and its chat never connected).
+    /// `restarted`: a flip's or rollback's queued restart (`updater/gate.rs`): reports say
+    /// `degraded` until `identify` ([`Session::daemon_identified`]), then `running`; else the
+    /// bake's block says `running` at once and the Cloud hands out a spare whose chat never
+    /// connects (2026-11-15 04:23Z, claimed 41 s after the flip).
     pub fn after_restart(mut self, restarted: bool) -> Session {
         if restarted {
             self.awaiting_daemon = true;
@@ -236,15 +207,12 @@ impl Session {
         self.reporter.trigger("start", now).into_iter().collect()
     }
 
-    /// The guest resumed (the supervisor's clock-set wake, a confirmed
-    /// unchanged instance id) at wall-clock `wall`: one report named `resume`, and the wake's
-    /// timing starts (`wake_echo.rs`).
+    /// Guest resumed (clock-set wake, same instance id): `resume` report; `wake_echo.rs` timing.
     pub fn resume(&mut self, now: u64, wall: u64) -> Vec<OpRequest> {
         self.resume_with_sockets(now, wall, None)
     }
 
-    /// [`Session::resume`] with the sockets that may have woken the guest, read before any pooled
-    /// connection was dropped (`wake_sockets.rs`); they ride in the wake's block.
+    /// [`Session::resume`] plus waking sockets, read pre-pool-drop (`wake_sockets.rs`).
     pub fn resume_with_sockets(
         &mut self,
         now: u64,
@@ -282,8 +250,7 @@ impl Session {
         self.reporter.set_activity(activity, true, now).into_iter().collect()
     }
 
-    /// One acpmux daemon's `{"turns": n, "last_agent_action_at": ms, "daemon": id}`: its count
-    /// holds for [`ACP_ACTIVITY_TTL_MS`] unless renewed, beside every other daemon's.
+    /// One daemon's `{turns, last_agent_action_at, daemon}`: holds [`ACP_ACTIVITY_TTL_MS`].
     fn acp_activity(&mut self, line: &Value, now: u64) -> Vec<OpRequest> {
         let id = line.field("daemon").as_str().unwrap_or("").to_owned();
         let sessions = line.field("turns").as_u64().unwrap_or(0);
@@ -300,9 +267,7 @@ impl Session {
         self.acp_refresh(now)
     }
 
-    /// acpmux's counts changed: the daemon block (`activity-turns` while a count is known) and
-    /// the activity change together, so the report that goes carries both (cmux#33331: an
-    /// expiry's report never still says the count is known).
+    /// Block and activity update together: an expiry's report never says known (cmux#33331).
     fn acp_refresh(&mut self, now: u64) -> Vec<OpRequest> {
         let daemon = self.daemon_now();
         let block_changed = &daemon != self.reporter.daemon();
@@ -317,12 +282,9 @@ impl Session {
         out
     }
 
-    /// A report is due when the number of open sessions changed, when what a session waits on
-    /// changed (its phase or since; the Cloud sleeps a machine inside a turn from the last
-    /// report), or, with none open, when a time changed (the idle period counts from it). While
-    /// a session is open the machine is not idle, so a newer action only rides along with the
-    /// next report. A person's new prompt is always reported: it opens the Cloud's post-chat warm
-    /// window, as a person's terminal input does.
+    /// Reports when the open-session count changes, a session's phase or since changes (the
+    /// Cloud sleeps mid-turn from the last report), or with none open a time changes (idle
+    /// counts from it). A person's prompt always reports: it opens the post-chat warm window.
     fn acp_changed(&mut self, now: u64) -> Vec<OpRequest> {
         let activity = self.activity();
         let reported = self.reporter.activity();
@@ -347,11 +309,9 @@ impl Session {
         activity
     }
 
-    /// The daemon block as it stands: `activity` while the stream is live, `activity-turns` with
-    /// it while acpmux's count is known, `activity-phases` with that while its phases are,
-    /// `activity-turn-end` with `activity-turns` while every daemon promised it, and
-    /// `activity-workload` with `activity` while the workload probe reads, and `acpmux-ready` while
-    /// an acpmux daemon's report holds.
+    /// `activity`: live; `activity-turns`: + count known; `activity-phases`: + phases;
+    /// `activity-turn-end`: + all promised; `activity-workload`: + probe reads;
+    /// `acpmux-ready`: a daemon holds.
     fn daemon_now(&self) -> DaemonInfo {
         self.base
             .with_activity(self.stream_live, self.acp.known(), self.acp.phases().is_some())
@@ -360,10 +320,8 @@ impl Session {
             .with_acpmux_ready(!self.acp.daemons.is_empty())
     }
 
-    /// One workload probe (`workload.rs`; None: it did not read). A report goes when the machine
-    /// turns busy or quiet, when its listening ports or timers change, when a quiet period starts
-    /// anew, and when the probe starts or stops reading. Which processes use CPU while it is busy
-    /// rides along with the next report.
+    /// `workload.rs` probe (None: unread). Reports on busy/quiet, ports, timers, a new quiet
+    /// period, or the probe (un)reading; CPU users ride along.
     pub fn workload(&mut self, seen: Option<Workload>, now: u64) -> Vec<OpRequest> {
         let next = match (seen, &self.workload) {
             (Some(seen), Some(cur)) if seen.key() == cur.key() => return Vec::new(),
@@ -378,9 +336,7 @@ impl Session {
         self.reporter.set_activity(activity, true, now).into_iter().collect()
     }
 
-    /// Whether an `acpmux` process runs on the machine, from the workload probe's process list
-    /// (None: the probe did not read). A report goes when that makes the turn count known or
-    /// unknown ([`AcpActivity::presence`]).
+    /// `acpmux` running (None: unread); reports when known flips ([`AcpActivity::presence`]).
     pub fn acpmux_running(&mut self, running: Option<bool>, now: u64) -> Vec<OpRequest> {
         let was = self.acp.known();
         self.acp.presence(running, now);
@@ -390,10 +346,8 @@ impl Session {
         self.acp_refresh(now)
     }
 
-    /// The pressure probe's block (`pressure.rs`; None: nothing is short). A report goes when it
-    /// changed, so the Cloud's sizer looks at the machine within seconds of it running short.
-    /// A block that names something newly short goes at once, past the report's floor
-    /// (`pressure::rose`, `Reporter::trigger_now`).
+    /// `pressure.rs` block (None: nothing short); changes report for the Cloud's sizer;
+    /// newly short skips the floor (`pressure::rose`, `Reporter::trigger_now`).
     pub fn pressure(&mut self, block: Option<Value>, now: u64) -> Vec<OpRequest> {
         if block == self.pressure {
             return Vec::new();
@@ -413,8 +367,7 @@ impl Session {
         self.pressure.as_ref()
     }
 
-    /// The applied machine.toml's idle window as it stands (`machine_config::idle::read`). A report
-    /// goes when it changed: the Cloud's pause owner uses it as this machine's idle window.
+    /// Idle window (`machine_config::idle::read`); changes report: the Cloud pauses by it.
     pub fn idle_window(&mut self, seconds: Option<u64>, now: u64) -> Vec<OpRequest> {
         if seconds == self.idle_window {
             return Vec::new();
@@ -424,15 +377,13 @@ impl Session {
         self.reporter.set_activity(activity, true, now).into_iter().collect()
     }
 
-    /// The updater's block the first report carries (no report of its own: `start` makes it).
+    /// Updater block for `start`'s first report.
     pub fn with_updater(mut self, block: Option<Value>) -> Session {
         let _ = self.reporter.set_updater(block, false, 0);
         self
     }
 
-    /// The updater's block as it stands (`updater/look.rs` `report`). A report goes
-    /// when its outcome, reason, run or swap changed; a check that only moved its
-    /// time rides along with the next report.
+    /// Updater block (`updater/look.rs` `report`); outcome, reason, run or swap changes report.
     pub fn updater(&mut self, block: Option<Value>, now: u64) -> Vec<OpRequest> {
         let cur = self.reporter.updater().cloned();
         let changed =
@@ -440,27 +391,18 @@ impl Session {
         self.reporter.set_updater(block, changed, now).into_iter().collect()
     }
 
-    /// The activity stream connected or dropped: `activity` is advertised
-    /// only while it is live.
+    /// Advertise `activity` only while live.
     pub fn activity_stream(&mut self, connected: bool, now: u64) -> Vec<OpRequest> {
         self.stream_live = connected;
         self.daemon_block(now)
     }
 
-    /// The session host answered `identify`: its daemon block (version and capabilities, as
-    /// `daemon_info_from_identify` reads them) replaces the one this session started with when
-    /// they differ, and the next report names it at once.
-    ///
-    /// The agent reads the block once at its start, and it starts the session host at the same
-    /// moment, so on a bound machine its first `identify` finds no session host yet and it takes
-    /// the bake's recorded `/etc/cmux/daemon.json`: the image's build, not the one running. After
-    /// a self-update's restart every report then named the old build, and the Cloud, which tells
-    /// an update's own restart from use by the version changing (cmux-platform `IdlePolicy.ts`
-    /// `UpdateSettle`), read each restart's acpmux time as an agent's action: an untouched
-    /// machine never paused (staging probe machine-idle-pause, 2026-11-07 and 2026-11-08).
-    ///
-    /// On a restarted service ([`Session::after_restart`]) this answer is the restarted daemon
-    /// coming back: the state turns `running`, in the same report as a new block.
+    /// `identify` answered: a differing block (`daemon_info_from_identify`) replaces ours and
+    /// reports at once. The first `identify` races the host's start and takes the bake's
+    /// `/etc/cmux/daemon.json`, so post-update reports named the old build and the Cloud
+    /// (`IdlePolicy.ts` `UpdateSettle`) read each restart as agent action: untouched machines
+    /// never paused (staging machine-idle-pause, 2026-11-07 and 2026-11-08). After
+    /// [`Session::after_restart`] this also turns `running`, same report.
     pub fn daemon_identified(&mut self, daemon: &DaemonInfo, now: u64) -> Vec<OpRequest> {
         let ready = std::mem::take(&mut self.awaiting_daemon);
         if ready {
@@ -485,8 +427,7 @@ impl Session {
         self.reporter.trigger(reason, now).into_iter().collect()
     }
 
-    /// The daemon block as it stands: `activity` while the stream is live, `activity-turns` with
-    /// it while acpmux's count is known.
+    /// Reports `daemon_now` when it changed.
     fn daemon_block(&mut self, now: u64) -> Vec<OpRequest> {
         let daemon = self.daemon_now();
         if &daemon == self.reporter.daemon() {
@@ -499,8 +440,7 @@ impl Session {
         self.reporter.set_daemon(daemon, now).into_iter().collect()
     }
 
-    /// One JSON line from the agent socket: `{"activity": {...}}`, `{"acp_activity": {...}}`,
-    /// `{"event": {"kind", "at", "data"}}` or `{"resume": true}`.
+    /// One agent-socket line: `activity`, `acp_activity`, `event` or `resume`.
     pub fn line(&mut self, line: &str, now: u64) -> (Vec<OpRequest>, Note) {
         if line.trim().is_empty() {
             return (Vec::new(), None);
@@ -544,8 +484,7 @@ impl Session {
     pub fn fire(&mut self, now: u64) -> Vec<OpRequest> {
         let mut out = Vec::new();
         if self.acp.next_expiry().is_some_and(|at| at <= now) {
-            // A daemon went quiet (it stopped or died): its sessions no longer count, and the
-            // report no longer says it knows them while none is left or one lapsed busy.
+            // A daemon went quiet: drop its count; unknown if none left or one lapsed busy.
             self.acp.expire(now);
             out.extend(self.acp_refresh(now));
         }

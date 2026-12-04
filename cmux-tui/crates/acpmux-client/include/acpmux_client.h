@@ -268,103 +268,80 @@ int32_t acpmux_page_driver_disconnected(void *handle);
 int32_t acpmux_page_driver_visible(void *handle, bool shown);
 
 /*
- Feeds daemon bytes to the page-list driver and writes the consumed count.
-
+ Feeds daemon bytes.
  # Safety
- `handle` and `consumed` are owned writable pointers; `ptr..ptr+len` is readable for this call.
+ Owned `handle`, `consumed`; `ptr..ptr+len` readable.
  */
 int32_t acpmux_page_driver_received(void *handle, const uint8_t *ptr, size_t len, size_t *consumed);
 
 /*
- Takes one outbound daemon frame from the page-list driver.
-
  # Safety
- `handle` and `out` are owned pointers; calls are serialized.
+ Owned `handle`, `out`; calls serialized.
  */
 int32_t acpmux_page_driver_take_send(void *handle, AcpmuxClientBytes *out);
 
 /*
- Takes one page event batch. The returned batch remains held until `acpmux_page_driver_taken`.
-
+ Held until `acpmux_page_driver_taken`.
  # Safety
- `handle` and `out` are owned pointers; calls are serialized.
+ Owned; serialized.
  */
 int32_t acpmux_page_driver_next_event(void *handle, AcpmuxClientBytes *out);
 
 /*
- Acknowledges one page event batch by its opaque number.
-
+ Acks a batch by number.
  # Safety
- `handle` is null or a live page-driver handle owned by the caller; calls are serialized.
+ `handle` null or live; serialized.
  */
 int32_t acpmux_page_driver_taken(void *handle, uint64_t number);
 
 /*
- Opens a list subscription from `{ "sid": ..., "view": ... }` and returns `{ "sid": ... }`.
- A successful call returns `ACPMUX_CLIENT_OK`; an over-limit call returns
- `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`), and an invalid page contract returns
+ `{sid, view}` → `{sid}`. Errors: `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`),
  `ACPMUX_PAGE_ERR_REQUEST` (`list.request`).
-
  # Safety
- `handle` and `out` are owned pointers; `request..request+request_len` is readable.
+ Owned `handle`, `out`; `request_len` bytes readable.
  */
 int32_t acpmux_page_driver_open(void *handle, const uint8_t *request, size_t request_len, AcpmuxClientBytes *out);
 
 /*
- Closes a page list subscription from `{ "sid": ... }`, or one question from
- `{ "sid": ..., "id": ... }`. A missing sid or question returns
- `ACPMUX_PAGE_ERR_SID` (`list.sid`).
-
+ Closes `{sid}`, or question `{sid, id}`; missing: `ACPMUX_PAGE_ERR_SID` (`list.sid`).
  # Safety
- `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+ `handle` null or live; request readable.
  */
 int32_t acpmux_page_driver_close(void *handle, const uint8_t *request, size_t request_len);
 
 /*
- Adds wanted keys from `{ "sid": ..., "keys": [...] }`. More than 4,096 keys
- or a request over 1 MiB returns `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
-
+ `{sid, keys}`; >4,096 keys/>1 MiB: `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
  # Safety
- `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+ `handle` null or live.
  */
 int32_t acpmux_page_driver_want(void *handle, const uint8_t *request, size_t request_len);
 
 /*
- Removes wanted keys from `{ "sid": ..., "keys": [...] }`. More than 4,096 keys
- or a request over 1 MiB returns `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
-
+ `{sid, keys}`; >4,096 keys/>1 MiB: `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`).
  # Safety
- `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+ `handle` null or live.
  */
 int32_t acpmux_page_driver_unwant(void *handle, const uint8_t *request, size_t request_len);
 
 /*
- Starts a bounded page question from a page request, returning `{ "id": ... }`.
- A busy sid returns `ACPMUX_PAGE_ERR_BUSY` (`list.busy`); row, question or
- request bounds return `ACPMUX_PAGE_ERR_LIMIT` (`list.limit`); a missing sid
- returns `ACPMUX_PAGE_ERR_SID` (`list.sid`); and a malformed page contract
- returns `ACPMUX_PAGE_ERR_REQUEST` (`list.request`).
-
+ Starts a bounded question → `{id}`. Status `ACPMUX_PAGE_ERR_*` / `list.*`:
+ `BUSY` busy sid, `LIMIT` bounds, `SID` missing sid, `REQUEST` bad contract.
  # Safety
- `handle` and `out` are owned pointers; `request..request+request_len` is readable.
+ Owned `handle`, `out`; request readable.
  */
 int32_t acpmux_page_driver_page(void *handle, const uint8_t *request, size_t request_len, AcpmuxClientBytes *out);
 
 /*
- Requests the next page of `{ "sid": ..., "id": ... }`; continuation remains in Rust.
- The same `list.busy`, `list.limit` and `list.sid` status meanings apply.
-
+ Next page of `{sid, id}`; continuation stays in Rust. Same errors as `page`.
  # Safety
- `handle` is null or a live page-driver handle; `request..request+request_len` is readable.
+ `handle` null or live.
  */
 int32_t acpmux_page_driver_next(void *handle, const uint8_t *request, size_t request_len);
 
 /*
- Returns the stable page error code text for a page status in `out`.
-
+ Status's stable code text.
  # Safety
- `out` is an owned writable pointer; callers free its bytes with
- `acpmux_client_bytes_free`.
+ Free `out` with `acpmux_client_bytes_free`.
  */
 int32_t acpmux_page_driver_error_code(int32_t status, AcpmuxClientBytes *out);
 

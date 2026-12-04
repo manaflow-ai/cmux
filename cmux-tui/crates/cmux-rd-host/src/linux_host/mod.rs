@@ -1,47 +1,28 @@
-//! `cmux-rd linux-host`: this Linux desktop as a device hub screen host, viewed from cmux on
-//! a Mac exactly like a shared Mac (docs/device-hub/PROTOCOL.md). The Mac app holds a Mac's
-//! device key and hub link and drives `cmux-rd serve`; on Linux this command does that job.
+//! `cmux-rd linux-host`: this Linux desktop as a device hub screen host, seen from a Mac's
+//! cmux like a shared Mac (docs/device-hub/PROTOCOL.md).
 //!
 //!   enable [--stack-token-file PATH|-] [--hub URL] [--name NAME] [--view-only] [--non-interactive]
-//!       Signs in once with a cmux (Stack Auth) access token (without a token file, through
-//!       a browser sign-in link: stack_login.rs), registers this desktop as a
-//!       `linux` device, anchors it (it renews its own host session for 30 days with its
-//!       device key, no token), downloads Cisco's OpenH264 (the encoder; never bundled) and
-//!       turns sharing on. The person's own devices view and control it with no prompt here
-//!       (`--view-only` keeps control off); on Wayland it asks the portal once, now (`grant`),
-//!       so no viewer's session asks again.
-//!       `--non-interactive` (the machine join: acpmux's daemon runs it at its start on a joined
-//!       machine, with no one there): takes no account token and opens
-//!       no browser, finds the desktop through logind, waits a minute at most on the portal
-//!       dialog, sets up a virtual X display (started on demand) when there is no graphical
-//!       session, and installs the host unit on a desktop still enabled or a machine joined to
-//!       cmux, which signs itself in with its machine credential (machine.rs); else prints one
-//!       `not_installed:` line (setup.rs).
-//!   grant [--control]
-//!       Wayland: asks the xdg-desktop-portal once (its dialog, on this screen) for the screen
-//!       and, with `--control`, keyboard and pointer, and saves the restore token in
-//!       `~/.config/cmux/screen-host/`, so no share asks again (portal.rs). Enable runs it.
+//!       Signs in (Stack Auth token, else browser: stack_login.rs), registers a `linux`
+//!       device, anchors it (30 days, device key), fetches Cisco's OpenH264 (never bundled),
+//!       shares. Own devices control it unprompted (`--view-only`: no); Wayland: `grant` now.
+//!       `--non-interactive` (machine join via acpmux's daemon): no token/browser; logind
+//!       desktop, ≤1 min portal wait, virtual X display if headless; installs the host unit if
+//!       enabled or joined (machine.rs), else prints `not_installed:` (setup.rs).
+//!   grant [--control]  Wayland portal grant (`--control`: input too), token saved in
+//!       `~/.config/cmux/screen-host/` (portal.rs).
 //!   share on [--stack-token-file PATH|-] | share off
 //!   run [--display :0] [--xauthority PATH] [--capture x11|portal]
-//!       The host: holds the hub socket and serves approved sessions. Run it in the desktop
-//!       user's graphical session (the user systemd unit `systemd/cmux-screen-host.service`).
-//!   display                        the X display an app launched here opens on (`:N`): the
-//!                                  virtual display, started now if down, else the desktop's
-//!   requests                       viewers asking for access, waiting for the person
+//!       The host, in the user's graphical session (`systemd/cmux-screen-host.service`).
+//!   display          `:N` for apps launched here: virtual display (started if down), else desktop's
+//!   requests         viewers awaiting the person
 //!   approve SESSION [--always] [--scope view|full]
 //!   deny SESSION
-//!   status [--json]                `--json`: the cmux.screen-share.status/1 document cmux
-//!                                  reads from every share host (status_json.rs)
-//!   remove-device DEVICE           removes one of the account's other devices from the hub
-//!                                  (`DELETE /v1/devices/DEVICE`): an identity this host left
-//!                                  behind when it joined again, still listed in every viewer
+//!   status [--json]  `--json`: cmux.screen-share.status/1 (status_json.rs)
+//!   remove-device DEVICE   `DELETE /v1/devices/DEVICE`, e.g. a stale identity from a rejoin
 //!
-//! Consent: the hub serves the account's own devices at once (a viewer with no saved permission
-//! reads `full`) and a viewer the person allowed; a request under a saved Ask waits for `approve` and is
-//! never answered by the host itself
-//! (consent.rs). A `view` session applies no input, and so does every session of a host that
-//! captures through the Wayland portal without a RemoteDesktop grant: there it is served view
-//! only.
+//! Consent (consent.rs): own devices served at once (no saved permission reads `full`), plus
+//! allowed viewers; a saved Ask waits for `approve`. `view` sessions, and all on a portal
+//! capture without RemoteDesktop grant, apply no input.
 
 // Consent is shared with `cmux-rd windows-host` (src/screen_host/).
 use crate::screen_host::consent;
@@ -76,10 +57,8 @@ const USAGE: &str = "usage: cmux-rd linux-host enable [--stack-token-file PATH|-
        cmux-rd linux-host display | requests | approve SESSION [--always] [--scope view|full] | deny SESSION | status [--json]
        cmux-rd linux-host remove-device DEVICE";
 
-/// The exit code when the host cannot go on until the person acts (the hub removed this
-/// desktop, its device key no longer matches, or its 30-day anchor ended). The user unit lists
-/// it in `RestartPreventExitStatus=`, so systemd stops instead of restarting it forever.
-/// 78 is sysexits' EX_CONFIG.
+/// Exit when the person must act (desktop removed, key mismatch, anchor ended); listed in
+/// `RestartPreventExitStatus=`. sysexits EX_CONFIG.
 pub const EXIT_NEEDS_SETUP: i32 = 78;
 
 /// A hub error restarting cannot fix, with the command that does.
@@ -269,20 +248,18 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
 }
 
-/// The access token: `--stack-token-file`, or a browser sign-in (stack_login.rs).
 fn stack_token(args: &Args) -> Res<String> {
     stack_login::access_token(args.get("stack-token-file"))
 }
 
-/// The enabled host: its device, account and hub.
-/// A desktop never enabled and never joined signs in first; a joined machine signs itself in
-/// with its machine credential, so the host needs no step on it (machine.rs).
+/// Unenabled, unjoined desktops must sign in first; joined ones use their machine
+/// credential (machine.rs).
 fn load(old: serving::OldRecord) -> Res<(std::path::PathBuf, Hub, Account)> {
     let (dir, hub, account, _) = load_locked(old)?;
     Ok((dir, hub, account))
 }
 
-/// [`load`], with the identity's [`serving::Lock`] still held for a caller that writes.
+/// [`load`] holding [`serving::Lock`].
 fn load_locked(old: serving::OldRecord) -> Res<(std::path::PathBuf, Hub, Account, serving::Lock)> {
     const NOT_ENABLED: &str = "not enabled: run `cmux-rd linux-host enable` first";
     let dir = identity::config_dir()?;
@@ -298,8 +275,7 @@ fn load_locked(old: serving::OldRecord) -> Res<(std::path::PathBuf, Hub, Account
         return Ok((dir, hub, account, lock));
     };
     if let Some(joined) = machine::Joined::load(&dir)? {
-        // Only the current join's host serves, at its own hub (serving.rs); a record from
-        // before joins were marked may sign in again, so the device and account are read after.
+        // Only the current join serves (serving.rs); it may re-sign-in, so read after.
         let join = serving::current_join(&dir, &joined, machine::Join::read, old)?;
         let account = Account::load(&dir)?.ok_or(NOT_ENABLED)?;
         let device = Device::load(&dir)?.ok_or(NOT_ENABLED)?;
@@ -307,8 +283,7 @@ fn load_locked(old: serving::OldRecord) -> Res<(std::path::PathBuf, Hub, Account
         return Ok((dir, hub, account, lock));
     }
     let device = Device::load(&dir)?.ok_or(NOT_ENABLED)?;
-    // A person's sign-in is always anchored; an unanchored one with no join record is a join
-    // whose sign-in did not finish, and serves nobody.
+    // Unanchored with no join: an unfinished join sign-in; serves nobody.
     if account.anchored_until == 0 {
         return Err(Fatal::needs(
             "This desktop's sign-in is incomplete: it has no join and no anchor",
@@ -320,18 +295,15 @@ fn load_locked(old: serving::OldRecord) -> Res<(std::path::PathBuf, Hub, Account
     Ok((dir, hub, account, lock))
 }
 
-/// Signs a joined machine in with its credential (`POST /v1/auth/machine`), registers this
-/// desktop (a new identity when the hub refuses the old one) and turns sharing on: joining is
-/// the consent (hq docs/design/remote-screen-share-zero-touch.md, L3). Sharing is turned on
-/// only here, at the first sign-in, so a person's later "off" from any device stays off.
+/// `POST /v1/auth/machine`, register (new id if refused), share on: joining is consent
+/// (hq docs/design/remote-screen-share-zero-touch.md, L3); only here, so later off stays.
 fn sign_in_machine(
     dir: &std::path::Path,
     join: &machine::Join,
     previous: Option<&machine::Joined>,
 ) -> Res<(Hub, Account)> {
     let (hub_url, acpmux_home, credential) = (join.hub.as_str(), &join.home, &join.credential);
-    // The join record first: records that a crash leaves half written are never read as a
-    // person's (`load`).
+    // First: half-writes never read as a person's.
     machine::Joined::signed_in(previous, acpmux_home, credential).save(dir)?;
     let device = match Device::load(dir)? {
         Some(device) => device,
@@ -354,18 +326,16 @@ fn sign_in_machine(
     Ok((hub, account))
 }
 
-/// How a joined machine's hub client renews: with its machine credential, never an anchor.
+/// Machine credential, never an anchor.
 fn machine_renewal(credential: machine::MachineCredential) -> Renewal {
     Renewal::Machine { credential: credential.credential }
 }
 
-/// The line `enable --non-interactive` prints on a machine it could not sign in: neither an
-/// earlier `enable` nor a join left a sign-in here, and no person's token ever lands on a
-/// joined machine (hq docs/design/remote-spin-up.md section 5), so nothing else is asked for.
+/// No `enable` or join signed in here, and joined machines never get a person's token
+/// (hq docs/design/remote-spin-up.md section 5).
 const NOT_INSTALLED: &str = "not_installed: screen sharing is set up on this machine but not signed in: it is not joined to cmux (no machine credential in ACPMUX_HOME)";
 
-/// How long `enable --non-interactive` leaves the portal's dialog up for someone at the screen;
-/// past it the join goes on and the first share asks once.
+/// Portal dialog wait on a join; after it, the first share asks.
 const JOIN_GRANT_WAIT: Duration = Duration::from_secs(60);
 
 fn enable(args: &Args) -> Res<()> {
@@ -387,10 +357,8 @@ fn enable(args: &Args) -> Res<()> {
     Ok(())
 }
 
-/// `enable --non-interactive`, the one command the machine join runs (often over ssh, with no
-/// display): sets up capture for the desktop this machine has, the portal grant or a virtual
-/// display, and installs the host when this machine is still signed in. It takes no account
-/// token and opens no browser, and never fails the join: what it could not do is one line.
+/// The join's command (often ssh, headless): capture setup (portal grant or virtual display),
+/// host install if signed in. Never fails: a miss is one line.
 fn enable_for_join(args: &Args) -> Res<()> {
     if args.get("stack-token-file").is_some() {
         return Err(
@@ -407,26 +375,22 @@ fn enable_for_join(args: &Args) -> Res<()> {
 fn set_up_for_join(args: &Args) -> Res<()> {
     let dir = identity::config_dir()?;
     identity::private_dir(&dir)?;
-    // Held until the host is installed: a person's `enable` waits, then sees the join.
+    // `enable` waits for the install.
     let _lock = serving::lock(&dir)?;
-    // The identity first, before any step that can fail: a person's host that was here is torn
-    // down now, not left running when a later step fails.
+    // Identity first, so a person's host dies before any failing step.
     let joined = machine::current()?;
     let from_join = joined.is_some();
-    // The join this machine was signed in for before this run signs it in again: a join from
-    // before consent-join.json existed keeps its consent through that ([`join_consent`]).
+    // A join predating consent-join.json keeps consent ([`join_consent`]).
     let before = machine::Joined::load(&dir).ok().flatten();
     let mark = joined.as_ref().map(|(home, credential)| machine::Joined::of(home, credential));
-    // Before signing in: signing in rewrites joined.json, so a run stopped after it would
-    // otherwise make a join from before the marker read as this build's stopped first run.
+    // Sign-in rewrites joined.json; else old joins read as stopped first runs.
     mark_join_from_before_marker(&dir, before.as_ref(), mark.as_ref())?;
     let Some(device) = join_device(&dir, args.get("hub"), joined, &serving::HostUnit)? else {
         println!("{NOT_INSTALLED}");
         return Ok(());
     };
     let desktop = setup::detect_desktop();
-    // The portal's grant is asked for only with consent this run wrote: a join's kept (or
-    // withdrawn) choice is never asked again on someone's screen.
+    // Grant only for consent written now; kept choices never re-ask.
     let consent = join_consent(&dir, mark.as_ref(), args, &mut |control| {
         grant_capture_now(control, &desktop, Some(JOIN_GRANT_WAIT))
     })?;
@@ -435,7 +399,7 @@ fn set_up_for_join(args: &Args) -> Res<()> {
         let display = setup::set_up_virtual_display()?;
         println!("{}", setup::virtual_display_line(display));
     }
-    // The host this installs serves sessions at once, so its encoder is there first.
+    // Encoder before the host serves.
     let encoder = openh264_line();
     if from_join {
         serving::still_current(&dir, &serving::HostUnit)?;
@@ -451,12 +415,9 @@ fn set_up_for_join(args: &Args) -> Res<()> {
     Ok(())
 }
 
-/// The device `enable --non-interactive` installs the host as, or None when nothing signed
-/// this machine in. A join always goes through [`serving::join`]: the host is the joiner's, at
-/// the hub of the credential's own deployment ([`machine::Join`]). `expected_hub` is the hub the
-/// caller (the acpmux daemon's `--hub`) read for the join: when the credential read here is
-/// another deployment's (a leave and a join elsewhere came since), nothing is sent anywhere and
-/// the daemon sets the new join up at its next check, from its own read of it.
+/// The host's device, or None if nothing signed in. Joins use [`serving::join`] at the
+/// credential's hub ([`machine::Join`]). A credential not of `expected_hub` (daemon's
+/// `--hub`) sends nothing: the daemon's next check sets it up.
 fn join_device(
     dir: &std::path::Path,
     expected_hub: Option<&str>,
@@ -464,7 +425,7 @@ fn join_device(
     unit: &dyn serving::Unit,
 ) -> Res<Option<Device>> {
     let Some((home, credential)) = joined else {
-        // Not joined: a person's own `enable`, while anchored, renews by its device key.
+        // Unjoined: anchored person's device.
         return Ok(match (Account::load(dir)?, Device::load(dir)?) {
             (Some(account), Some(device)) if account.anchored_until > now_ms() => Some(device),
             _ => None,
@@ -493,8 +454,7 @@ impl serving::Unit for NoUnit {
     }
 }
 
-/// Deletes this desktop's sign-in: its device key, account and join records. Every one is tried
-/// even when one fails; the first failure is returned.
+/// Deletes device key, account, join records; tries all, returns first error.
 fn forget_sign_in(dir: &std::path::Path) -> Res<()> {
     let mut first = None;
     for file in ["device.json", "account.json", machine::JOINED_FILE] {
@@ -508,13 +468,11 @@ fn forget_sign_in(dir: &std::path::Path) -> Res<()> {
     first.map_or(Ok(()), |e| Err(e.into()))
 }
 
-/// A person's own `enable`: signs in, registers this desktop, anchors it, installs the encoder
-/// and turns sharing on ([`serving::person`]); the device and the encoder's line.
+/// A person's `enable` ([`serving::person`]); returns device and encoder line.
 fn sign_in_and_register(args: &Args, dir: &std::path::Path) -> Res<(Device, String)> {
-    // Held through the sign-in, so a join's enable cannot begin between the check and the
-    // writes; one already under way finishes first and is seen.
+    // Blocks a join's enable mid-sign-in; one under way finishes first.
     let _lock = serving::lock(dir)?;
-    // A joined machine's host is the joiner's (#45369): refused before any token is read.
+    // Joined: the joiner's host (#45369).
     if let Some(account) = serving::join_owner(dir)? {
         return Err(format!(
             "this machine is joined to {account}; run `acpmux machine leave` first"
@@ -530,8 +488,7 @@ fn sign_in_and_register(args: &Args, dir: &std::path::Path) -> Res<(Device, Stri
     serving::person(dir, &hub_url, &token, args.get("name"), &openh264_line, &serving::HostUnit)
 }
 
-/// Cisco's OpenH264 in the per-user data directory (downloaded from Cisco the first time), in
-/// one sentence. Without it every session ends with "openh264 is not installed".
+/// One-line OpenH264 status (fetched from Cisco once); sessions need it.
 fn openh264_line() -> String {
     #[cfg(feature = "openh264")]
     return openh264_line_in(cmux_encode::cisco::default_dir());
@@ -551,8 +508,7 @@ fn openh264_line_in(dir: Option<std::path::PathBuf>) -> String {
     }
 }
 
-/// `grant [--control]`: the Wayland portal's grant, made now so no share asks. A GNOME
-/// desktop (mutter on the session bus) needs none and is asked nothing.
+/// `grant [--control]` now so no share asks; GNOME (mutter) needs none.
 fn grant(control: bool) -> Res<()> {
     if CaptureBackend::from_env(None)? != CaptureBackend::Portal {
         println!("This is not a Wayland session: sharing it needs no portal grant.");
@@ -572,9 +528,7 @@ fn grant(control: bool) -> Res<()> {
 /// How [`mutter_line`] starts (`grant` tells it from a portal grant by it).
 const MUTTER_LINE_START: &str = "Screen sharing on this GNOME desktop needs no approval";
 
-/// What a join says on a GNOME desktop, where shares go through mutter's own screen cast
-/// (mutter.rs) and nothing is asked: `None` when the portal is the path. `remote_desktop`:
-/// mutter offers keyboard and pointer.
+/// Join note for GNOME (mutter.rs, no ask); `None`: portal. `remote_desktop`: input.
 fn mutter_line(
     capture: crate::capture_backend::WaylandCapture,
     remote_desktop: bool,
@@ -593,12 +547,9 @@ fn mutter_line(
     Some(format!("{MUTTER_LINE_START}{what}: no dialog appears on this screen."))
 }
 
-/// Asks the portal once for the screen (and, with `control`, keyboard and pointer) and saves
-/// its restore token (portal.rs); what it granted. Prints the join's notes on what this portal
-/// cannot keep (setup.rs). `within` bounds the wait on the dialog: past it nothing is saved and
-/// the first share asks. A build that cannot capture through the portal asks nothing: a grant
-/// would show a dialog for shares it cannot serve. On GNOME (mutter on the session bus) it asks
-/// nothing either: mutter casts with no grant, and it says so ([`mutter_line`]).
+/// Asks the portal once (screen; `control`: input), saves its restore token (portal.rs),
+/// returns the grant; prints setup.rs notes. Past `within` nothing is saved. Asks nothing
+/// on builds without portal capture, nor on GNOME ([`mutter_line`]).
 #[cfg(feature = "portal-dbus")]
 fn portal_grant(control: bool, within: Option<Duration>) -> Res<String> {
     use crate::capture_backend::WaylandCapture;
@@ -609,8 +560,7 @@ fn portal_grant(control: bool, within: Option<Duration>) -> Res<String> {
         return Ok(line);
     }
     let (done, result) = std::sync::mpsc::channel();
-    // On its own thread, so a dialog nobody answers cannot hold the join past `within`. Not
-    // joined: past `within` it is left to the process, which ends with `enable`.
+    // Unanswered dialog can't outlast `within`; else dies with `enable`.
     std::thread::Builder::new().name("linux-host-grant".into()).spawn(move || {
         let granted = crate::portal::grant(
             control,
@@ -652,17 +602,14 @@ fn portal_grant(_control: bool, _within: Option<Duration>) -> Res<String> {
     Err("this cmux-rd is built without the Wayland portal".into())
 }
 
-/// The consent `enable` writes: view and control, since the person joined this desktop to their own
-/// account and their devices view and control it with no prompt here; `--view-only` keeps control off.
-/// `--allow-control`, the flag control used to need, is still accepted.
+/// Own-account join: view and control unprompted; `--view-only` turns control off.
+/// `--allow-control` still accepted.
 fn enable_consent(args: &Args) -> LocalConsent {
     LocalConsent { view: true, full: !args.flag("view-only") }
 }
 
-/// Beside `consent.json`: the join whose consent it is, written only after the consent itself
-/// (review F1 of #45480). A rerun for that join keeps the consent as its person left it; a run
-/// that stopped before this file was written writes the consent again on its next run, so a
-/// joined machine is never left unshared by a crash.
+/// Whose `consent.json` it is, written after it (#45480 F1): reruns keep consent; a crash
+/// between rewrites it, never unsharing.
 const CONSENT_JOIN_FILE: &str = "consent-join.json";
 
 fn write_consent_join(dir: &std::path::Path, mark: &machine::Joined) -> Res<()> {
@@ -677,12 +624,9 @@ fn consent_join(dir: &std::path::Path) -> Res<Option<machine::Joined>> {
     }
 }
 
-/// Writes the marker for the join `mark` when `before` (joined.json as this run found it, before
-/// signing in) is that join from a build before the marker: from this home, naming this machine
-/// or no machine at all (a record from before joins were marked), without
-/// [`machine::Joined::consent_tracked`]. Its consent is then kept exactly as found: present,
-/// missing (withdrawn) or unreadable. A record with the flag is this build's, so no marker
-/// means its first run stopped before the consent, and [`join_consent`] writes it.
+/// Marks `mark` when `before` (found joined.json) is it from a pre-marker build (this
+/// home, this or no machine, no [`machine::Joined::consent_tracked`]): consent stays as found.
+/// Unmarked flagged records stopped early; [`join_consent`] writes them.
 fn mark_join_from_before_marker(
     dir: &std::path::Path,
     before: Option<&machine::Joined>,
@@ -697,10 +641,8 @@ fn mark_join_from_before_marker(
     Ok(())
 }
 
-/// The consent `enable --non-interactive` leaves in `dir` for the join `mark` (None: not a
-/// join), asking `grant` for the portal's grant (with control or not) only when it wrote it.
-/// One join is one machine from one acpmux home: a credential generation the hub raises for
-/// it (recovery) is no choice made at this screen.
+/// Consent for join `mark` (None: none); `grant` only if written here. A join is one machine
+/// and acpmux home; a credential bump (recovery) isn't a choice.
 fn join_consent(
     dir: &std::path::Path,
     mark: Option<&machine::Joined>,
@@ -712,8 +654,7 @@ fn join_consent(
         _ => false,
     };
     if same_join {
-        // The person's choice stays, including a withdrawn one (no file). Only a narrower one
-        // is taken: `--view-only` turns control off, never on.
+        // Choice stays, even withdrawn; `--view-only` only narrows.
         return match LocalConsent::load(dir) {
             Ok(kept) if kept.full && args.flag("view-only") => {
                 let narrowed = LocalConsent { full: false, ..kept };
@@ -725,7 +666,7 @@ fn join_consent(
     }
     let consent = enable_consent(args);
     consent.save(dir)?;
-    // The consent first, then whose it is: a run cut off between the two writes it again.
+    // Consent first; a cut run rewrites it.
     match mark {
         Some(mark) => write_consent_join(dir, mark)?,
         None => match std::fs::remove_file(dir.join(CONSENT_JOIN_FILE)) {
@@ -737,13 +678,9 @@ fn join_consent(
     Ok(Ok(consent))
 }
 
-/// On a Wayland desktop, asks the portal for its grant now, while the person who ran `enable` is
-/// at the screen (with `control`, the RemoteDesktop grant: keyboard and pointer too), and keeps
-/// the restore token it returns: later sessions start from that token with no dialog, so no
-/// viewer's session waits on an Allow here. An X11 desktop or a virtual display needs no grant,
-/// and neither does GNOME, which is cast through mutter directly: it asks nothing.
-/// A refusal, a missing portal or no answer `within` only says so: the host still serves, and
-/// its first session asks.
+/// Wayland: asks the portal now, the person present (`control`: RemoteDesktop too), keeping
+/// the restore token so sessions skip the dialog. X11, virtual display, GNOME: none. Refusal,
+/// no portal or no answer by `within` only says so; the first session asks.
 fn grant_capture_now(control: bool, desktop: &setup::Desktop, within: Option<Duration>) {
     if *desktop != setup::Desktop::Wayland {
         return;
@@ -757,16 +694,14 @@ fn grant_capture_now(control: bool, desktop: &setup::Desktop, within: Option<Dur
     }
 }
 
-/// Whether the hub refused this device's identity itself: it never registers a removed id
-/// again, and a key mismatch means another key holds the id.
+/// Hub rejects this identity (removed id, or another key holds it).
 fn refuses_identity(e: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
     e.downcast_ref::<HubError>()
         .is_some_and(|h| matches!(h.code.as_str(), "device_removed" | "device_key_mismatch"))
 }
 
-/// Runs `attempt` (sign in and register) with `device`; the device it succeeded with. When
-/// the hub refuses that identity (`device_removed`, `device_key_mismatch`), once more with a
-/// new device of the same name, as the Mac app does.
+/// Runs `attempt`; if the hub refuses the identity, once more with a fresh same-name device
+/// (like the Mac).
 pub(crate) fn with_fresh_identity<T>(
     device: Device,
     mut attempt: impl FnMut(&Device) -> Res<T>,
@@ -788,13 +723,12 @@ pub(crate) fn with_fresh_identity<T>(
 fn share_on(args: &Args) -> Res<()> {
     let (dir, hub, mut account, _lock) = load_locked(serving::OldRecord::Keep)?;
     if machine::Joined::load(&dir)?.is_some() {
-        // A joined machine's session may turn its own sharing on (PROTOCOL.md, Machine sign-in).
+        // Joined may share (PROTOCOL.md).
         hub.set_shared(true)?;
         println!("Sharing is on.");
         return Ok(());
     }
-    // Turning sharing on needs the account itself (a host session may only turn it off), and
-    // only this desktop's own: another account's token anchors nothing here (serving.rs).
+    // On needs this desktop's account (host sessions only turn off) (serving.rs).
     let user = hub.sign_in_with_stack(&stack_token(args)?)?;
     if user != account.user_id {
         return Err(format!(
@@ -817,9 +751,7 @@ fn share_off() -> Res<()> {
     Ok(())
 }
 
-/// `display`: the X display an app launched on this machine should open on, so a share shows
-/// it (`cmux app launch --on`): the virtual display, started now if it is down, else the
-/// desktop's X display. Prints `:N`.
+/// `display` (`cmux app launch --on`): virtual display, started if down, else desktop's.
 fn display() -> Res<()> {
     if let Some(display) = setup::virtual_display() {
         println!("{}", setup::ensure_virtual_display(display)?);
@@ -896,7 +828,7 @@ fn deny(id: &str) -> Res<()> {
     Ok(())
 }
 
-/// `remove-device DEVICE`: the hub forgets one of the account's devices, signed by this host.
+/// `remove-device DEVICE`.
 fn remove_device(id: &str) -> Res<()> {
     let (_, hub, _) = load(serving::OldRecord::Keep)?;
     remove_device_on(&hub, id)?;
@@ -904,8 +836,7 @@ fn remove_device(id: &str) -> Res<()> {
     Ok(())
 }
 
-/// Asks `hub` to remove device `id`: a hub device id (letters, digits and dashes), never this
-/// host's own, which would end its serving (`share off` stops sharing instead).
+/// Hub id (alnum, dashes), never this host's own (`share off` instead).
 fn remove_device_on(hub: &Hub, id: &str) -> Res<()> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(format!(
@@ -948,8 +879,7 @@ fn print_status_json() {
 /// Why a host whose capture applies no input shares view only.
 const NO_INPUT_NOTE: &str = " (view only: this desktop is captured through the Wayland portal, which has no keyboard and pointer grant; `cmux-rd linux-host grant --control` asks for it once)";
 
-/// What `status` says this desktop shares, under `consent` and a capture that does or does
-/// not apply input.
+/// `status` share line for `consent` and input capability.
 fn shares_line(consent: &Res<LocalConsent>, applies_input: bool) -> &'static str {
     // A missing consent file serves nothing; say so instead of failing.
     match consent {
@@ -962,8 +892,7 @@ fn shares_line(consent: &Res<LocalConsent>, applies_input: bool) -> &'static str
     }
 }
 
-/// The capture backend the running host chose (`run` records it in the runtime directory),
-/// else this session's own choice.
+/// Running host's backend (`run` records it), else this session's.
 fn host_capture(runtime: Option<&std::path::Path>) -> CaptureBackend {
     let recorded = runtime
         .and_then(|dir| identity::read_private(&dir.join("capture")).ok().flatten())
@@ -976,14 +905,14 @@ fn host_applies_input() -> bool {
     host_capture(identity::runtime_dir().ok().as_deref()).applies_input()
 }
 
-/// A session this host serves: its id, its scope (`view`/`full`) and its stop flag.
+/// Session: id, scope, stop flag.
 struct Served {
     id: String,
     scope: String,
     stop: Arc<AtomicBool>,
 }
 
-/// The session this host serves now (one at a time; a newer ticket replaces it).
+/// One; a newer ticket replaces it.
 type Current = Arc<Mutex<Option<Served>>>;
 
 /// How often the running host reads its consent file again.
@@ -996,17 +925,15 @@ fn stop_current(current: &Current) -> Option<String> {
     Some(served.id)
 }
 
-/// Holds one hub link with `hold`; when it ends, for any reason, the session it served stops.
-/// The hub does not replay a revocation, an end or sharing turned off that it pushed while
-/// the link was down, so a session must not outlive the link that would hear them (fail
-/// closed). The result of `hold` and the id of the session stopped.
+/// `hold`s a hub link; its end stops the session (fail closed): the hub won't replay
+/// revokes, ends or share-off missed. Returns the result and stopped id.
 fn hold_link(current: &Current, hold: impl FnOnce() -> Res<()>) -> (Res<()>, Option<String>) {
     let result = hold();
     (result, stop_current(current))
 }
 
-/// How a ticket with `scope` is served under the consent on disk now: `Some(view_only)`,
-/// or None when this desktop does not allow it or its consent file cannot be read.
+/// How a `scope` ticket is served under the consent on disk: `Some(view_only)`, or None
+/// when not allowed or the consent file is unreadable.
 fn admit(dir: &std::path::Path, scope: &str, applies_input: bool) -> Option<bool> {
     match LocalConsent::load(dir) {
         Ok(consent) => consent.serve(scope, applies_input),
@@ -1017,8 +944,8 @@ fn admit(dir: &std::path::Path, scope: &str, applies_input: bool) -> Option<bool
     }
 }
 
-/// Stops the session being served when `consent` (read again from disk; an error when it
-/// cannot be read) no longer allows its scope; its id.
+/// Stops the served session when `consent` (reread; an error if unreadable) no longer
+/// allows its scope; returns its id.
 fn withdraw_unconsented(
     current: &Current,
     consent: Res<LocalConsent>,
@@ -1040,13 +967,13 @@ fn withdraw_unconsented(
 
 fn run(args: &Args) -> Res<()> {
     let (dir, hub, account) = load(serving::OldRecord::Heal)?;
-    // What this process serves as, read now; it exits once the records say otherwise.
+    // What this process serves as; it exits once the records disagree.
     let serving_as = serving::Serving::now(&dir)?;
     // Held while this process lives: a teardown that takes it knows no host serves.
     let _running = cmux_hub_host::host_process::hold(&dir)?;
     let runtime = identity::runtime_dir()?;
     identity::private_dir(&runtime)?;
-    // Read at start so a bad file fails now; read again for every ticket and every second.
+    // A bad file fails at start; reread per ticket and every second.
     LocalConsent::load(&dir)?;
     let mut serve_args = Vec::new();
     for key in ["display", "xauthority", "capture"] {
@@ -1054,11 +981,10 @@ fn run(args: &Args) -> Res<()> {
             serve_args.extend([format!("--{key}"), v.to_owned()]);
         }
     }
-    // The capture choice is checked now, so a bad --capture fails at start, not per session.
+    // A bad --capture fails at start, not per session.
     let capture = CaptureBackend::from_env(args.get("capture"))?;
-    // Every session is served with this capture: a portal one without the RemoteDesktop grant
-    // applies no input, so control tickets are served view only, and `approve` and `status`
-    // read this to say so. A grant made later takes a restart.
+    // A portal capture without the RemoteDesktop grant applies no input: control tickets
+    // serve view only, and `approve`/`status` say so. A later grant needs a restart.
     let applies_input = capture.applies_input();
     identity::write_private(&runtime.join("capture"), capture.name().as_bytes())?;
     // `cmux-rd serve` from this same binary, logging as `linux-host`.
@@ -1089,9 +1015,8 @@ fn run(args: &Args) -> Res<()> {
         let (result, stopped) = hold_link(&current, || {
             hold_socket(&hub, &dir, &runtime, &serve_args, &current, applies_input, &serving_as)
         });
-        // The host keeps the identity invariant itself (serving.rs): a sign-in that changed or
-        // went away, or a join that was replaced or left, ends the link, the session (above)
-        // and this process.
+        // Identity invariant (serving.rs): a changed or gone sign-in, or a replaced or left
+        // join, ends the link, the session and this process.
         if let Some(why) = serving_as.changed(&dir) {
             return Err(retired(&why));
         }
@@ -1118,7 +1043,7 @@ fn run(args: &Args) -> Res<()> {
     }
 }
 
-/// Why a host that is no longer this desktop's identity exits; it is not restarted.
+/// Exit for a host no longer this desktop's identity; not restarted.
 fn retired(why: &str) -> Box<dyn std::error::Error + Send + Sync> {
     eprintln!("linux-host: {why}; the session stopped and the host exits");
     Fatal::needs(
@@ -1133,8 +1058,7 @@ const DISPLAY_IDLE: Duration = Duration::from_secs(10 * 60);
 /// How often the host looks at the virtual display.
 const DISPLAY_CHECK_EVERY: Duration = Duration::from_secs(30);
 
-/// Whether the virtual display has been idle long enough to stop, given when it was last
-/// seen busy and whether it is busy now (a share, or a program on it).
+/// Whether the virtual display has idled long enough to stop; busy = a share or a program.
 fn display_idle(busy_now: bool, last_busy: &mut Instant, now: Instant) -> bool {
     if busy_now {
         *last_busy = now;
@@ -1143,8 +1067,8 @@ fn display_idle(busy_now: bool, last_busy: &mut Instant, now: Instant) -> bool {
     now.duration_since(*last_busy) >= DISPLAY_IDLE
 }
 
-/// Stops the virtual display this host starts on demand once it has had no share and no app
-/// window for [`DISPLAY_IDLE`], so nothing sits busy between shares. Runs as long as the host.
+/// Stops the on-demand virtual display after [`DISPLAY_IDLE`] with no share or app
+/// window. Runs for the host's lifetime.
 fn stop_idle_display(display: u32, current: Current) {
     let socket = std::path::PathBuf::from(format!("/tmp/.X11-unix/X{display}"));
     let spawned = std::thread::Builder::new().name("linux-host-display".into()).spawn(move || {
@@ -1249,22 +1173,19 @@ enum OnTicket {
     Drop(String),
 }
 
-/// The hub says both devices are signed in to one account (`ownerKind: "user"`, which the hub
-/// writes from its own authenticated record, never from the viewer): the person reaching their
-/// own desktop. A missing field (an older hub) or any other owner is not shown to be own.
+/// Both devices share one account (`ownerKind: "user"`, from the hub's authenticated
+/// record, never the viewer). Missing (older hub) or other owners are not own.
 fn own_account(push: &Value) -> bool {
     push.get("ownerKind").and_then(Value::as_str) == Some("user")
 }
 
-/// The answer to a host ticket `push`; `admit` maps a scope to `Some(view_only)` or None
-/// when this desktop does not allow it. A ticket that does not parse is ended too, as the
-/// Mac host does: the hub approved the session, and only `/end` closes it.
+/// Answers a host ticket `push`. An unparsable ticket is ended too, like the Mac host:
+/// the hub approved it and only `/end` closes it.
 ///
-/// The person's own device (``own_account``) is never refused a screen this desktop shares
-/// (Leo, 2026-11-17, ask-834a26b463: "if i've connected, i need to share the screen"): a
-/// control ticket on a desktop enabled `--view-only` is served view only, as a `view` session,
-/// instead of ended. This desktop's `--view-only` still keeps control off. A refusal ends the
-/// session `consent_required`, as the Mac hosts do, so the viewer reads why.
+/// The person's own device (``own_account``) is never refused a shared screen (Leo,
+/// 2026-11-17, ask-834a26b463: "if i've connected, i need to share the screen"): on a
+/// `--view-only` desktop a control ticket is served as a `view` session, not ended.
+/// Refusals end `consent_required`, as on Mac, so the viewer reads why.
 fn on_ticket(push: &Value, admit: impl Fn(&str) -> Option<bool>) -> OnTicket {
     let mut ticket = match Ticket::from_push(push) {
         Ok(t) => t,
@@ -1279,7 +1200,7 @@ fn on_ticket(push: &Value, admit: impl Fn(&str) -> Option<bool>) -> OnTicket {
         return OnTicket::Serve(ticket, view_only);
     }
     if own_account(push) && ticket.scope == "full" && admit("view").is_some() {
-        // Served and watched as the view session it is (`withdraw_unconsented` reads this scope).
+        // Watched as a view session (`withdraw_unconsented` reads this scope).
         ticket.scope = "view".to_owned();
         return OnTicket::Serve(ticket, true);
     }
@@ -1354,7 +1275,7 @@ fn start_session(
     {
         let mut guard = current.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(old) = guard.take() {
-            // One viewer at a time, the newest. A reattach of the same session replaces its own.
+            // One viewer, the newest; a reattach replaces its own.
             old.stop.store(true, Ordering::SeqCst);
             if old.id != ticket.session_id {
                 end_later(hub, &old.id, "replaced");

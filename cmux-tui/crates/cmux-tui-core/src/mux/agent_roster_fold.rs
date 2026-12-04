@@ -1,4 +1,4 @@
-//! Agent hook records and the agent roster: applying hook records, folding the roster, reconciling roster projections, and report echoes.
+//! Agent hook records and roster: applying hooks, folding, projection reconcile, report echoes.
 
 use super::agent_notification_delivery::{AgentEvent, Delivery};
 use super::*;
@@ -17,39 +17,31 @@ mod agent_roster_rebuild;
 #[cfg(test)]
 pub(super) use agent_roster_rebuild::rebuild_faults;
 
-/// How far the roster's cursor may run ahead of its saved snapshot before a
-/// pass that a hook asked for saves it again (journal sequences; one replay
-/// page). The snapshot holds every agent terminal's entry, fences and
-/// evidence (96 KB at 170 agent terminals, 452 KB at 800), and a hook's pass
-/// rewrote all of it for each hook. The journal is the truth: a start replays
-/// it from the saved cursor (at most this stretch of it, besides what a crash
-/// cut short), so saving less often loses nothing.
+/// How far the cursor may pass the saved snapshot before a hook's pass saves
+/// again (one replay page). The snapshot is 96 KB at 170 agent terminals,
+/// 452 KB at 800, rewritten per hook. The journal is the truth: a start
+/// replays from the saved cursor, so saving less loses nothing.
 const ROSTER_SAVE_EVERY_SEQUENCES: u64 = 512;
 
-/// The roster owner's fold state ([`AgentRosterWorker`]): its own journal
-/// reader. Only the owner's passes take it, so it orders folds and snapshot
-/// saves.
+/// The roster owner's ([`AgentRosterWorker`]) journal reader; only its
+/// passes take it, ordering folds and saves.
 #[derive(Default)]
 pub(super) struct AgentRosterFold {
-    /// The cursor of the snapshot the owner's passes saved last. `None`
-    /// before the first pass, which takes the cursor it starts from (the
-    /// start's restore saved it).
+    /// Cursor of the last saved snapshot. `None` before the first pass,
+    /// which takes its start cursor (saved by restore).
     saved_cursor: Option<u64>,
-    /// A read-only connection to the registry file, opened at the first
-    /// fold. In WAL mode it reads committed records with no daemon lock: not
-    /// the workspace registry lock, not the writer's connection lock, so a
-    /// tail read never stalls a request or a journal commit. `None` until it
-    /// opens, and always for an in-memory registry.
+    /// Read-only registry connection, opened at first fold. WAL reads take
+    /// no daemon lock, so a tail read never stalls a request or commit.
+    /// `None` until open, always for in-memory registries.
     reader: Option<crate::workspace_registry::SessionJournalReader>,
     /// Pauses the next fold after it reads one journal page (test seam).
     #[cfg(test)]
     page_hook: Option<(SyncSender<()>, Receiver<()>)>,
-    /// Pauses the next fold after it took the requests and read the journal
-    /// head, before it reads the roster cursor (test seam).
+    /// Pauses the next fold after the requests and head read, before the
+    /// roster cursor read (test seam).
     #[cfg(test)]
     head_hook: Option<(SyncSender<()>, Receiver<()>)>,
-    /// The thread of each journal read (head or page) and snapshot save of
-    /// the roster, by name (test seam: only the roster's owner may do them).
+    /// Thread name of each roster journal read and save (test seam: owner only).
     #[cfg(test)]
     io_threads: Vec<Option<String>>,
     /// Snapshot saves of the owner's passes (test seam).
@@ -58,9 +50,8 @@ pub(super) struct AgentRosterFold {
 }
 
 impl AgentRosterFold {
-    /// The fold's reader, opened on first use. `None` for an in-memory
-    /// registry, or when the file cannot open (the fold then reads one page
-    /// at a time under the registry, as the in-memory registry does).
+    /// Reader, opened on first use. `None` for in-memory registries or an
+    /// unopenable file; the fold then reads a page under the registry.
     fn reader(
         &mut self,
         kernel: &crate::journal_kernel::JournalKernel,
@@ -106,8 +97,7 @@ impl Mux {
         self.agent_roster_worker.fold.lock().unwrap_or_else(PoisonError::into_inner).snapshot_saves
     }
 
-    /// The next roster fold signals `entered` after it reads one page of
-    /// the journal tail and waits for `release` before it goes on.
+    /// Next fold signals `entered` after one tail page, waits for `release`.
     #[cfg(test)]
     pub(crate) fn pause_agent_roster_fold_after_page_for_test(
         &self,
@@ -118,8 +108,7 @@ impl Mux {
             Some((entered, release));
     }
 
-    /// The next roster fold signals `entered` after it took the requests and
-    /// read the journal head, and waits for `release` before it goes on.
+    /// Next fold signals `entered` after the head read, waits for `release`.
     #[cfg(test)]
     pub(crate) fn pause_agent_roster_fold_after_head_for_test(
         &self,
@@ -130,8 +119,7 @@ impl Mux {
             Some((entered, release));
     }
 
-    /// The names of the threads that read the journal for the roster or
-    /// saved its snapshot since the last call, in order.
+    /// Threads that did roster journal reads or saves since last call.
     #[cfg(test)]
     pub(crate) fn take_agent_roster_io_threads_for_test(&self) -> Vec<Option<String>> {
         std::mem::take(
@@ -144,13 +132,10 @@ impl Mux {
         )
     }
 
-    /// Committed agent hook events double as the live agent-status feed:
-    /// a fresh `agent.*` journal event updates its terminal's agent record,
-    /// so agents views show working/blocked/idle/done without a separate
-    /// reporting channel. The journal commit remains durable even when the
-    /// projection fails. The ingress path catches the projection error, stages
-    /// a durable pending row, and still returns the journal receipt so callers
-    /// can retain exactly-once semantics while the terminal becomes available.
+    /// Committed `agent.*` events are the live status feed: each updates its
+    /// terminal's agent record. The commit stays durable if projection fails;
+    /// ingress stages a pending row and still returns the receipt, keeping
+    /// exactly-once until the terminal is available.
     pub(super) fn project_agent_hook_record(
         &self,
         ingress: &crate::JournalIngress,
@@ -159,30 +144,23 @@ impl Mux {
         if ingress.producer_id != crate::agent_hooks::AGENT_HOOK_PRODUCER_ID {
             return Ok(());
         }
-        // Screen-detection events reuse the agent-hook envelope and the
-        // `agent.session.ended` kind for process exits. They are owned by
-        // the roster reducer, not the hook fence projector; otherwise a
-        // detected process exit would create a Hook `Done` fence and could
-        // suppress a later real hook lifecycle.
+        // Screen-detection exits reuse `agent.session.ended` but belong to the
+        // roster reducer; a Hook `Done` fence here could suppress a real lifecycle.
         if ingress.payload.get("native_event").and_then(Value::as_str)
             == Some(crate::journal_reducers::LEGACY_SCREEN_DETECT_NATIVE_EVENT)
         {
             return Ok(());
         }
-        // A child agent changes no lifecycle state, but a turn's finish may wait for it.
+        // Child agents change no state, but a turn's finish may wait on them.
         if ingress.kind.starts_with("agent.child.") {
             return self.apply_agent_child_hook(ingress, sequence);
         }
         use crate::journal_reducers::hook_roster_state;
         let native_event =
             ingress.payload.get("native_event").and_then(Value::as_str).unwrap_or_default();
-        // Attention-worthy transitions earn a notification even when they
-        // leave the roster state as it is (a failed tool call of a working
-        // agent: PostToolUseFailure keeps it working but still reports the
-        // error).
+        // Notify even without a state change (PostToolUseFailure keeps
+        // working but reports the error).
         let notification = agent_hook_notification(ingress);
-        // Only a kind that moves a terminal under some current state, or
-        // earns a notification, gets past this guard.
         if notification.is_none()
             && hook_roster_state(&ingress.kind, native_event, Some(AgentState::Blocked)).is_none()
         {
@@ -195,7 +173,7 @@ impl Mux {
         };
         let terminal_id = TerminalPublicId::parse(&terminal_subject.id)
             .with_context(|| format!("invalid terminal subject {:?}", terminal_subject.id))?;
-        // A completed tool call resumes only a blocked agent, so the roster's state decides it.
+        // A completed tool call resumes only a blocked agent.
         let current = self
             .agent_records
             .lock()
@@ -207,10 +185,8 @@ impl Mux {
             return Ok(());
         }
         let Some(surface) = self.resource_surface_for_terminal(&terminal_id) else {
-            // A durable terminal that is still live may be between journal
-            // commit and host materialization. A missing or tombstoned
-            // terminal cannot become available, so do not retain its receipt
-            // in the retry queue forever.
+            // A live terminal may await host materialization; a missing or
+            // tombstoned one never will, so don't queue its receipt forever.
             let terminal_is_retryable = self
                 .workspace_registry
                 .lock()
@@ -223,11 +199,9 @@ impl Mux {
                 "terminal {terminal_id} is not available for agent hook projection"
             )));
         };
-        // How the CLI was started is read once, while it runs, at the first
-        // hook of its session this terminal applies: its start, or a later
-        // hook when that one was applied first (each hook is its own
-        // connection, and the fence then drops the older start). Read before
-        // the fences lock, which serializes every terminal's hooks.
+        // The CLI's launch is read once, at the session's first applied hook
+        // (start, or a later hook applied first). Read before the fences lock,
+        // which serializes every terminal's hooks.
         let first_of_session = ingress.kind == "agent.session.started" || {
             let session_id = ingress
                 .payload
@@ -259,10 +233,8 @@ impl Mux {
                     crate::workspace_registry::relaunch_store::AGENT_JOB_ENV_KEYS,
                 )
             });
-        // Serialize the sequence check, projection commit, and sequence
-        // update as one operation. The projection path takes registry, state,
-        // then agent-record locks, so teardown acquires sequence before those
-        // locks as well.
+        // Sequence check, projection commit and update are one operation. Lock
+        // order: sequence, then registry, state, agent records (teardown too).
         let mut fences = self.agent_hook_fences.lock().unwrap();
         let explicit_session_id = ingress
             .payload
@@ -283,13 +255,9 @@ impl Mux {
         ) else {
             return Ok(());
         };
-        // Attention-worthy transitions become durable notifications in the
-        // commit of the agent report (alone when the hook reports nothing or
-        // the report refuses). The notification key is derived from the
-        // journal sequence, so a retry replays the notification instead of
-        // posting it twice, and the fence (stored by the report) still
-        // advances exactly once. A turn that ends while its child agents run
-        // is not done: its finish waits for them (`agent_hook_children.rs`).
+        // Notifications commit with the agent report (alone if none). Keyed by
+        // journal sequence, so retries replay, not repost; the fence advances
+        // once. A turn with running children waits (`agent_hook_children.rs`).
         let gate =
             self.gate_agent_finish(&terminal_id, &ingress.kind, sequence, notification.as_ref());
         if let agent_hook_children::FinishGate::Release(held) = &gate {
@@ -299,8 +267,7 @@ impl Mux {
         let delivery = self.agent_notification_delivery(AgentEvent::from_hook(&ingress.kind));
         let notice = notification.filter(|_| !held && delivery != Delivery::Off);
         let desktop = delivery == Delivery::Banner;
-        // A notification that leaves the roster state as it is reports
-        // nothing and leaves the fence where the last report stored it.
+        // No state change: report nothing, fence stays put.
         let Some(state) = state else {
             let staged = self.stage_agent_hook_notification(notice, surface, sequence, desktop)?;
             return self.commit_agent_hook_notification(staged, sequence);
@@ -312,8 +279,7 @@ impl Mux {
             state == AgentState::Done,
             observed_at_ms,
         );
-        // The record's session field is a human-facing label; native agent
-        // session ids are opaque, so views fall back to their own context.
+        // Session field is a label; native ids are opaque.
         let marker = if state == AgentState::Done {
             format!("cmux-hook-ended:{sequence}")
         } else {
@@ -321,9 +287,8 @@ impl Mux {
         };
         let (harness, ended) = (agent_provider_identity(ingress), state == AgentState::Done);
         self.note_relaunch_agent(&terminal_id, harness, explicit_session_id, ended, job);
-        // Staged after the relaunch record's save (a commit when the record
-        // changes): a daemon that stops between the stage and the report's
-        // commit loses the notification, so no other commit is in that span.
+        // Staged after the relaunch record save, so no other commit sits
+        // between stage and report commit (a stop there loses it).
         let staged = self.stage_agent_hook_notification(notice, surface, sequence, desktop)?;
         let hook_state = crate::workspace_registry::AgentHookProjectionState {
             agent_session_id,
@@ -344,21 +309,16 @@ impl Mux {
             staged,
         )?;
         fences.insert(terminal_id.clone(), next_fence);
-        // Projection ordering is complete. Do not carry the fence guard into
-        // cleanup or any retry/reentrant path.
+        // Ordering done; never carry the fence guard into cleanup or retries.
         drop(fences);
-        // The terminal keeps its last harness session after it ends, so a
-        // resume can find it once the roster dropped the record (W3-H).
+        // Kept after end so a resume finds it once the record is dropped (W3-H).
         if let Some(session_id) = explicit_session_id {
             let harness = agent_provider_identity(ingress);
             self.note_agent_session(&terminal_id, session_id, harness.as_deref());
         }
-        // An ended session leaves the roster entirely: the done state was
-        // committed and broadcast above (so remote caches converge), and the
-        // live record is dropped so agents views stop listing the terminal
-        // and a fresh agent there starts clean. Hooks of one terminal are
-        // sequential (they follow one agent process's lifecycle), so nothing
-        // races this removal.
+        // An ended session leaves the roster: done was committed and broadcast
+        // above, and dropping the record clears views for a fresh agent. A
+        // terminal's hooks are sequential, so nothing races this.
         if state == AgentState::Done {
             let mut records = self.agent_records.lock().unwrap();
             if records.get(&terminal_id).is_some_and(|record| record.state == AgentState::Done) {
@@ -368,17 +328,13 @@ impl Mux {
         Ok(())
     }
 
-    /// Fold one fresh `agent.*` journal commit into the roster reducer and
-    /// apply the resulting deltas (projection commits, change broadcasts).
-    /// The roster is derived state: this fold plus the startup tail replay
-    /// are its only writers, so the journal fully determines it. Best
-    /// effort by design: a hook may outlive its terminal, and a journal
-    /// append must never start failing because a view cannot update.
+    /// Folds a fresh `agent.*` commit into the roster and applies deltas.
+    /// This and startup replay are the only writers, so the journal decides
+    /// it. Best effort: a view failure must never fail an append.
     ///
-    /// On a request path, so it only records the fold for the roster's owner
-    /// (`agent_roster_worker.rs`) and returns: the owner folds right after,
-    /// on its own thread (cmux-ad m11 2: a request that waited for a fold or
-    /// did one held every later request of its connection).
+    /// Only records the fold for the owner (`agent_roster_worker.rs`), which
+    /// folds on its thread (cmux-ad m11 2: folding on requests held every
+    /// later request of the connection).
     pub(super) fn fold_agent_roster(
         &self,
         ingress: &crate::JournalIngress,
@@ -390,52 +346,39 @@ impl Mux {
         {
             return;
         }
-        // The coalesced activity row changes no roster entry (it has no
-        // terminal). A fold request for it would put the roster's cursor
-        // behind what is wanted until the owner's next pass, and until then
-        // every completed tool call is a journal row
-        // (`tool_completion_may_resume_agent`): a row per tool report, each 5
-        // minutes. The owner folds past it with the next agent row.
+        // The activity row changes no entry. Requesting it would leave the
+        // cursor behind, making each completed tool call a journal row
+        // (`tool_completion_may_resume_agent`) every 5 minutes. The owner
+        // folds past it with the next agent row.
         if agent_hooks_at_rest::is_agent_activity_row(ingress) {
             return;
         }
         self.request_roster_work(Some(commit.sequence), None);
     }
 
-    /// A closed terminal's roster entry goes once the roster has folded the
-    /// journal head, so none of its earlier events brings it back; then the
-    /// snapshot is saved, so a restart does not resurrect it either. On a
-    /// request path: it records the retirement for the roster's owner and
-    /// returns. `list_agents` hides the terminal at once, since it lists only
-    /// terminals in the catalog, which the close already left.
+    /// Removes a closed terminal's entry once the head is folded (no earlier
+    /// event revives it), then saves (no restart does). Records it for the
+    /// owner; `list_agents` hides it at once via the catalog.
     pub(super) fn retire_roster_terminal(&self, terminal_id: &TerminalPublicId) {
         self.request_roster_work(None, Some(terminal_id.to_string()));
     }
 
-    /// One pass of the roster's owner, on its thread: fold the journal through
-    /// what was asked (the head for a catch-up, or when a retirement waits;
-    /// read again after each page for requests that came meanwhile), retire
-    /// the closed terminals once the roster has folded that head, save the
-    /// snapshot with its cursor when the pass changed either, and apply the
-    /// plugin deltas. Returns the retirements it could not do (the head or a
-    /// page could not be read), for the next pass.
+    /// One owner pass: fold through the target (head for catch-up or pending
+    /// retirement; rechecked per page), retire closed terminals once the head
+    /// is folded, save on change, apply plugin deltas. Returns retirements it
+    /// could not do.
     ///
-    /// Only the owner folds and saves, so only it moves the cursor. Every
-    /// record through the target is committed (a request's own commit, or the
-    /// head), and the single journal writer commits sequences in order, so a
-    /// reader of committed data sees every record the startup replay would
-    /// fold. The tail is read with no lock a request takes (STATUS 6460: the
-    /// read under the registry lock held it 1.378 s under load; cmux-ad m11 2:
-    /// under the fold lock, which request paths took, 5-8 s); the roster lock
-    /// is taken only to apply each page that was read.
+    /// Only the owner moves the cursor. Targets are committed and the single
+    /// writer commits in order, so committed reads see what replay would. No
+    /// request lock is taken for the tail (STATUS 6460: registry lock held
+    /// 1.378 s; cmux-ad m11 2: fold lock 5-8 s); the roster lock only per page.
     fn run_roster_pass(&self, pass: agent_roster_worker::RosterPass) -> Vec<String> {
         use crate::journal_reducers::{AGENT_ROSTER_REDUCER_ID, RosterEvent};
         // Before the fold, so a retried echo is folded in this pass.
         self.retry_failed_report_echoes();
         let mut fold = self.agent_roster_worker.fold.lock().unwrap_or_else(PoisonError::into_inner);
-        // The start's unfinished replay comes first, a slice per pass: its
-        // records are older than any a request asks for, and they apply no
-        // deltas (their effects happened when they first committed).
+        // The start's unfinished replay goes first, a slice per pass: older
+        // records, no deltas (applied at first commit).
         let mut replayed = None;
         if self.agent_roster_replaying() {
             let mut slot =
@@ -476,8 +419,7 @@ impl Mux {
                         self.agent_roster_worker.replay_failed_reads.store(0, Ordering::Release);
                         drop(slot);
                         drop(fold);
-                        // The slice moved the roster: a subscriber's live
-                        // count is read again from it.
+                        // Subscribers reread the live count.
                         self.activity.note_roster_changed();
                         self.continue_agent_roster_replay_later();
                         return pass.retire;
@@ -488,12 +430,9 @@ impl Mux {
                         replayed = Some(diagnostic);
                     }
                     Err(error) => {
-                        // A read that fails (I/O, a busy database) is tried
-                        // again after a backoff, as the rebuild's are, with
-                        // no request needed: until the replay is done, the
-                        // roster is behind and `expect_agent` sends are
-                        // refused. A stop drops the retry; the next start
-                        // resumes from the last save.
+                        // A failed read retries after backoff, no request needed: until
+                        // replay ends, `expect_agent` sends are refused. A stop drops it;
+                        // next start resumes from the last save.
                         let worker = &self.agent_roster_worker;
                         let failed = worker.replay_failed_reads.fetch_add(1, Ordering::AcqRel) + 1;
                         let delay = agent_roster_rebuild::roster_read_retry_delay(failed);
@@ -515,20 +454,16 @@ impl Mux {
             }
             self.agent_roster_worker.replaying.store(false, Ordering::Release);
         }
-        // The reconcile the replay owes writes the roster's entries over the
-        // public projections, so the roster must first fold every record
-        // committed meanwhile: a hook that committed during the replay's last
-        // slice (after this pass took `pass.wanted`) already wrote its row
-        // through the hook projector, and its fold applies no delta. Folded
-        // first, it makes the entry the hook's, which the reconcile leaves.
+        // The owed reconcile overwrites projections, so first fold records
+        // committed meanwhile: a hook in the last slice already wrote its row
+        // and its fold has no delta; folded first, the reconcile leaves it.
         let reconcile = self.agent_roster_worker.reconcile_pending.load(Ordering::Acquire);
         let mut target = pass.wanted;
         if reconcile {
             target = target.max(self.wanted_roster_sequence());
         }
-        // The head a retirement waits for. It is read after the close
-        // recorded the retirement, so every event of the closed terminal is at
-        // or before it.
+        // Read after the close recorded the retirement, so all its events are
+        // at or before this head.
         let mut head = None;
         if pass.head || !pass.retire.is_empty() || reconcile {
             #[cfg(test)]
@@ -554,13 +489,11 @@ impl Mux {
         while cursor < target {
             #[cfg(test)]
             fold.note_io_for_test();
-            // The read skips every kind the roster does not fold (terminal
-            // output, session churn): the roster ignores them.
+            // Skip kinds the roster ignores (output, session churn).
             let kinds = crate::journal_reducers::AgentRoster::folds_kind;
             let page = match fold.reader(&self.journal_kernel) {
                 Some(reader) => reader.kinds_after(cursor, target, kinds, 512),
-                // An in-memory registry has no file to read: one page under
-                // the registry lock, which is released before the apply.
+                // In-memory: one page under the registry lock, freed before apply.
                 None => self.session_journal_kinds_after(cursor, target, kinds, 512),
             };
             let (records, reached) = match page {
@@ -576,11 +509,8 @@ impl Mux {
             for record in &records {
                 let changes = host.roster.apply(&RosterEvent::from_record(record));
                 changed |= !changes.is_empty();
-                // Hooks already use the durable projector, which decides
-                // events with the same session fence as this fold.
-                // Applying their reducer delta again would duplicate its
-                // projection mutations. The daemon's own program status
-                // evidence has no projector: its delta is applied here.
+                // Hooks were projected durably under the same fence; reapplying
+                // would duplicate. Daemon program-status evidence has no projector.
                 if record.payload.get("format").and_then(Value::as_str)
                     == Some(crate::journal_reducers::AGENT_PLUGIN_FORMAT)
                     || crate::journal_reducers::is_program_status_evidence(
@@ -604,9 +534,8 @@ impl Mux {
         let mut retired_terminals = Vec::new();
         let (left, saved) = {
             let mut host = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
-            // Only after a head read and a fold that reached it: otherwise a
-            // closed terminal's earlier event, folded later, would bring its
-            // entry back.
+            // Only once a head read was folded through, or a later fold of an
+            // earlier event revives the entry.
             let left = match head {
                 Some(head) if host.cursor >= head => {
                     for terminal in &pass.retire {
@@ -617,12 +546,9 @@ impl Mux {
                 }
                 _ => pass.retire,
             };
-            // The snapshot and its cursor are read together. A pass that
-            // changed neither saves nothing and serializes nothing. A pass a
-            // hook asked for saves only once the cursor ran
-            // ROSTER_SAVE_EVERY_SEQUENCES past the last save; a retirement
-            // is no journal record, so it saves at once, as does a pass a
-            // caller waits for.
+            // No change, no save. Hook passes save every
+            // ROSTER_SAVE_EVERY_SEQUENCES; retirements (no journal record) and
+            // awaited passes save at once.
             let saved_at = *fold.saved_cursor.get_or_insert(start);
             let unsaved = retired || host.cursor != saved_at;
             let due = retired
@@ -631,9 +557,8 @@ impl Mux {
             let saved = (unsaved && due).then(|| (host.cursor, host.roster.snapshot().to_string()));
             (left, saved)
         };
-        // A stale roster's rebuild folds only the journal, where a close is
-        // no event: it retires the same terminals before it replaces this
-        // roster, or their entries would come back.
+        // A rebuild folds only the journal, where closes aren't events: it
+        // must retire these too or they come back.
         self.note_agent_roster_rebuild_retirements(retired_terminals);
         if let Some((cursor, snapshot)) = saved {
             #[cfg(test)]
@@ -642,8 +567,7 @@ impl Mux {
             {
                 fold.snapshot_saves += 1;
             }
-            // The connection alone, never the workspace registry lock, so
-            // state commits do not wait behind the snapshot write (issue 23038).
+            // Connection only, not the registry lock, so commits don't wait (issue 23038).
             match self.registry_connection.put_journal_reducer_state(
                 AGENT_ROSTER_REDUCER_ID,
                 self.agent_roster_save_version(),
@@ -669,37 +593,29 @@ impl Mux {
                 self.report_internal_diagnostic(diagnostic);
             }
         }
-        // An agent record past the roster's cursor holds the reconcile for
-        // another pass; a journal that cannot be read holds it for the next
-        // request or maintenance tick.
+        // A record past the cursor defers to another pass; an unreadable
+        // journal to the next request or tick.
         if let Some(reconciled) = reconciled {
             self.finish_replay_reconcile(reconciled);
         }
-        // The fold's own projection writes keep the invariant too
-        // (`agent_report_echoes.rs`): one of a terminal with a projected
-        // record past the cursor is owed until that record is folded.
+        // Fold writes keep the invariant too (`agent_report_echoes.rs`): owed
+        // while a projected record is past the cursor.
         let cursor = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner).cursor;
         for (delta, kind) in deltas {
             self.apply_folded_roster_delta(delta, &kind, cursor);
         }
-        // The live agent count reads the roster; an activity event sent
-        // between the request and this pass read the old count. The end of a
-        // background replay counts as a change whatever it folded: a
-        // subscriber that came during the replay got a count from a roster
-        // still behind the journal (its own snapshot or an event), and its
-        // replayed records apply no deltas, so only a fresh full snapshot
-        // brings that view to the current state.
+        // Events sent before this pass read the old count. A replay's end
+        // always counts: subscribers mid-replay saw a stale roster, and
+        // replayed records apply no deltas, so only a fresh snapshot fixes it.
         if changed || retired || replay_finished {
             self.activity.note_roster_changed();
         }
         left
     }
 
-    /// After the reconcile a replay or rebuild owes: an agent record past
-    /// the roster's cursor holds it for another pass; a journal that cannot
-    /// be read for a retry after the
-    /// roster's read backoff, with no request needed. Until then guarded
-    /// sends stay refused.
+    /// After a replay/rebuild's reconcile: a record past the cursor defers
+    /// to another pass; an unreadable journal retries after backoff. Guarded
+    /// sends stay refused until then.
     pub(super) fn finish_replay_reconcile(&self, reconciled: ReplayReconcile) {
         match reconciled {
             ReplayReconcile::Behind => self.continue_agent_roster_replay_later(),
@@ -716,21 +632,16 @@ impl Mux {
         }
     }
 
-    /// Repair public projections whose plugin or program-status roster event
-    /// was folded before the daemon stopped. The roster is the canonical live view; the
-    /// projection is a separately committed compatibility view for clients.
-    /// Compare durable values first so a healthy restart emits no mutations.
+    /// Repairs public projections whose plugin or program-status event was
+    /// folded before a stop. The roster is canonical; compare durable values
+    /// first so a healthy restart mutates nothing.
     pub(super) fn reconcile_agent_roster_projections(&self) {
-        // A roster still replaying is behind the journal: its entries are
-        // older than the projections. The replay reconciles when it is done,
-        // under the hook projector's lock (`reconcile_after_replay`); until
-        // then the roster can still hold an entry older than a row written
-        // since, so this one waits for that too.
+        // A replaying roster is older than the projections; the replay
+        // reconciles under the hook projector's lock (`reconcile_after_replay`).
         if self.agent_roster_settling() {
             return;
         }
-        // A stale roster (a reducer bump) can disagree with projections the
-        // current reducer would make. The rebuild reconciles when it is done.
+        // A stale roster (reducer bump) may disagree; the rebuild reconciles.
         if self.agent_roster_stale() {
             return;
         }
@@ -745,8 +656,7 @@ impl Mux {
                 .collect::<Vec<_>>();
             (host.cursor, entries)
         };
-        // Under the hook projector's lock, so no direct report commits
-        // between a terminal's check and its write.
+        // Hook projector's lock: no report commits between check and write.
         let fences = self.agent_hook_fences.lock().unwrap_or_else(PoisonError::into_inner);
         for (terminal_id, entry) in entries {
             let Ok(terminal_id) = TerminalPublicId::parse(&terminal_id) else { continue };
@@ -757,34 +667,24 @@ impl Mux {
         drop(fences);
     }
 
-    /// The projection reconcile a background replay owes, once the roster
-    /// has folded every agent record: `Behind` when the journal holds
-    /// one past the roster's cursor, `Failed` when the journal cannot be
-    /// read. A terminal whose direct report's echo the roster has not folded
-    /// is left to the owner (`agent_report_echoes.rs`).
+    /// A replay's owed reconcile: `Behind` if a record is past the cursor,
+    /// `Failed` if unreadable. Terminals with unfolded report echoes go to
+    /// the owner (`agent_report_echoes.rs`).
     ///
-    /// The check and the writes hold the hook projector's lock
-    /// (`agent_hook_fences`), which a hook's projection holds from its fence
-    /// check to its commit, and a hook commits its journal record before it
-    /// projects. A hook projected before the check is a record past the
-    /// cursor, so the reconcile waits for the pass that folds it; a hook
-    /// projected after the check waits for the writes, and its newer row is
-    /// the one that stays. Without the lock, a hook between the two had its
-    /// row overwritten by the replay's older plugin state, and its fold
-    /// applies no delta.
+    /// Holds `agent_hook_fences`, which hooks hold from fence check to
+    /// commit, after committing their record. A hook before the check is
+    /// past the cursor, so we wait; one after waits for us and its newer row
+    /// stays. Unlocked, older plugin state overwrote it with no delta.
     pub(super) fn reconcile_after_replay(
         &self,
         reader: Option<&crate::workspace_registry::SessionJournalReader>,
     ) -> ReplayReconcile {
-        // A stale roster (a reducer bump) is not reconciled from: its
-        // rebuild reconciles when it replaces the roster.
+        // Stale roster (reducer bump): its rebuild reconciles.
         if self.agent_roster_stale() {
             self.agent_roster_worker.reconcile_pending.store(false, Ordering::Release);
             return ReplayReconcile::Done;
         }
-        // Only the owner moves the roster, and this is the owner: its cursor
-        // and entries stay as read. Read before the fences lock, as the fold
-        // takes the roster lock without it.
+        // Owner-only roster; read before fences (the fold locks it alone).
         let (cursor, entries) = {
             let host = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
             let entries = host
@@ -833,17 +733,14 @@ impl Mux {
         }
         for (terminal_id, entry) in entries {
             let Ok(terminal_id) = TerminalPublicId::parse(&terminal_id) else { continue };
-            // A report commits under this lock, so none commits now. A
-            // terminal whose echo the roster has not folded is left to the
-            // owner, which writes the reducer's verdict on it once folded;
-            // the other terminals' guarded sends do not wait for it.
+            // No report can commit now. An unfolded echo's terminal is left to
+            // the owner; other sends don't wait.
             if self.reconcile_may_write(&fences, &terminal_id, cursor) {
                 self.reconcile_agent_roster_projection_with(&terminal_id, entry, true);
             }
         }
-        // Only now, with the writes committed and the lock still held: a
-        // guarded send (`expect_agent`) that sees the roster settled must see
-        // the reconciled rows, never the ones about to be rewritten.
+        // After the writes, under the lock: `expect_agent` seeing
+        // settled must see reconciled rows.
         self.agent_roster_worker.reconcile_pending.store(false, Ordering::Release);
         drop(fences);
         ReplayReconcile::Done
@@ -853,8 +750,7 @@ impl Mux {
         &self,
         terminal_id: &TerminalPublicId,
     ) {
-        // A stale roster (a reducer bump) waits for its rebuild, a replaying
-        // one for its replay's reconcile.
+        // Wait for the rebuild or the replay's reconcile.
         if self.agent_roster_settling() || self.agent_roster_stale() {
             return;
         }
@@ -869,9 +765,8 @@ impl Mux {
             (host.cursor, entry)
         };
         let Some(entry) = entry else { return };
-        // A direct report of this terminal whose echo the roster has not
-        // folded: the owner reconciles it once it is (`agent_report_echoes.rs`).
-        // Under the hook projector's lock, so none commits between.
+        // Unfolded echo: the owner's (`agent_report_echoes.rs`).
+        // Projector lock: no commit between.
         let fences = self.agent_hook_fences.lock().unwrap_or_else(PoisonError::into_inner);
         if self.reconcile_may_write(&fences, terminal_id, cursor) {
             self.reconcile_agent_roster_projection_with(terminal_id, entry, true);
@@ -879,8 +774,7 @@ impl Mux {
         drop(fences);
     }
 
-    /// [`Self::reconcile_agent_roster_projection_with`] for a caller that
-    /// holds the hook projector's lock (`agent_hook_fences`).
+    /// [`Self::reconcile_agent_roster_projection_with`], lock held.
     pub(super) fn reconcile_agent_roster_projection_held(
         &self,
         terminal_id: &TerminalPublicId,
@@ -889,8 +783,7 @@ impl Mux {
         self.reconcile_agent_roster_projection_with(terminal_id, entry, true);
     }
 
-    /// Write `entry` over `terminal_id`'s projection when they differ; with
-    /// `sequence_lock_held`, the caller holds `agent_hook_fences`.
+    /// Write a differing `entry`; `sequence_lock_held`: fences held.
     fn reconcile_agent_roster_projection_with(
         &self,
         terminal_id: &TerminalPublicId,
@@ -935,9 +828,8 @@ impl Mux {
         );
     }
 
-    /// A delta the fold through `cursor` made: an upsert or removal is
-    /// applied under the hook projector's lock once the invariant allows it,
-    /// and owed otherwise; a hook session's end checks its own fence.
+    /// Applied under the projector lock if allowed, else owed; a hook
+    /// session end checks its fence.
     fn apply_folded_roster_delta(
         &self,
         delta: crate::journal_reducers::RosterDelta,
@@ -959,10 +851,8 @@ impl Mux {
         drop(fences);
     }
 
-    /// Apply one roster delta's side effects: the durable agent projection
-    /// commit and the agent-changed broadcast remote frontends converge on.
-    /// A removal commits the done state (history keeps the exit; the roster
-    /// already dropped the live entry).
+    /// Commit the durable projection; broadcast agent-changed to remotes.
+    /// A removal commits done; history keeps the exit.
     pub(super) fn apply_roster_delta(
         &self,
         delta: crate::journal_reducers::RosterDelta,
@@ -971,9 +861,7 @@ impl Mux {
         self.apply_roster_delta_with(delta, kind, false);
     }
 
-    /// [`Self::apply_roster_delta`]; with `sequence_lock_held`, the caller
-    /// holds `agent_hook_fences` (an upsert only: a hook session's end takes
-    /// that lock itself).
+    /// `sequence_lock_held`: caller holds `agent_hook_fences` (upserts only).
     fn apply_roster_delta_with(
         &self,
         delta: crate::journal_reducers::RosterDelta,
@@ -1038,14 +926,10 @@ impl Mux {
         }
     }
 
-    /// End a hook session the screen saw leave the foreground with no
-    /// `SessionEnd` ([`crate::journal_reducers::RosterDelta::EndHookSession`]),
-    /// as its `SessionEnd` would: commit its done state with the ended fence,
-    /// which deletes the public row, then end the projector's fence so the
-    /// next session's hooks take the terminal. Only when the fence is still
-    /// that session's and no hook after the exit (journal `sequence`) was
-    /// projected yet: the projector runs at ingress, ahead of this fold, and a
-    /// later hook it applied is newer truth than the exit.
+    /// Screen-seen exit of a hook session with no `SessionEnd`
+    /// ([`crate::journal_reducers::RosterDelta::EndHookSession`]): commit
+    /// done (deletes the row), then end the fence. Skipped if the fence
+    /// moved on or the ingress projector applied a later hook (`sequence`).
     fn end_hook_session_from_screen(
         &self,
         terminal_id: &str,
@@ -1091,20 +975,16 @@ impl Mux {
         }
         fences.insert(terminal_id.clone(), ended);
         drop(fences);
-        // As a hook's `SessionEnd` does: the done state was committed and
-        // broadcast, and the live record goes.
+        // Done is committed; drop the live record.
         let mut records = self.agent_records.lock().unwrap_or_else(PoisonError::into_inner);
         if records.get(&terminal_id).is_some_and(|record| record.state == AgentState::Done) {
             records.remove(&terminal_id);
         }
     }
 
-    /// Record a direct socket/SDK agent report in the journal so the roster
-    /// reducer (and any future reducer) sees every agent intent in one log.
-    /// The event wears the agent-hook payload shape with a dedicated
-    /// adapter, and the fold recognizes that adapter as an echo whose
-    /// projection commit already happened.
-    /// The echo's journal sequence, or `None` when it could not be appended.
+    /// Journal a direct socket/SDK report so reducers see every agent intent.
+    /// Hook payload shape, own adapter: the fold skips it as a committed echo.
+    /// Returns its sequence, `None` if unappended.
     pub(super) fn append_agent_report_echo(&self, echo: &ReportEcho) -> Option<u64> {
         let ReportEcho { terminal_id, state, source, session, updated_at_ms, idempotency_key } =
             echo;
@@ -1128,8 +1008,7 @@ impl Mux {
                     "state": state.as_str(),
                     "source": source.as_str(),
                     "source_session": session.as_deref(),
-                    // The direct commit's timestamp, so the roster mirrors
-                    // the projection exactly instead of stamping fold time.
+                    // The direct commit's time, not fold time.
                     "updated_at_ms": updated_at_ms.to_string(),
                 },
                 "native": {},
@@ -1162,16 +1041,13 @@ pub(super) enum ReplayReconcile {
     Failed,
 }
 
-/// Whether the roster pass, not the hook projector, commits `entry`'s public
-/// projection: plugin rows, and the detected rows plugins and program-status
-/// evidence write.
+/// Roster pass, not hook projector, commits this: plugin and detected rows.
 fn reducer_owned(entry: &crate::journal_reducers::RosterEntry) -> bool {
     matches!(entry.agent_source(), AgentSource::Plugin | AgentSource::Detected)
 }
 
-/// The background replay's journal: the roster reader's own connection for
-/// the indexed read (no registry lock), the registry for the rare salvaging
-/// read, and the writer's connection alone for saves, as a pass saves.
+/// Indexed reads on the reader's connection (no registry lock),
+/// salvage via the registry, saves on the writer's alone.
 struct BackgroundRosterJournal<'a> {
     mux: &'a Mux,
     reader: Option<&'a crate::workspace_registry::SessionJournalReader>,

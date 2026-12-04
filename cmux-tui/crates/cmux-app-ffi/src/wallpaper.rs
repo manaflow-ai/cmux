@@ -1,18 +1,10 @@
-//! The C ABI of cmux-wallpaper for the macOS app (`include/cmux_wallpaper_ffi.h`):
-//! live wallpapers (plans/cmux-next/live-wallpapers.md). The first-party set
-//! with its Metal translated at build time (the library links no shader
-//! compiler), the manifest check, the
-//! draw scheduler, the `Frame` uniform packer, the pointer's smoothing and
-//! its trail.
-//! The app's `BackdropLiveView` keeps only the Metal layer, the display link
-//! and the events; every rule and every number lives once, in cmux-wallpaper.
-//! Motion scenes (plans/cmux-next/motion-scenes.md) add a scene player handle
-//! (`cmux_wallpaper_scene_*`): it packs the 2048-byte Scene block each frame
-//! and says when the scene is at rest, for the scheduler.
-//!
-//! No function panics across the boundary: the ones that allocate or run a
-//! scene run under `catch_unwind`, and the rest are panic-free arithmetic. A
-//! null pointer is answered with a defined value, never read.
+//! C ABI of cmux-wallpaper (`include/cmux_wallpaper_ffi.h`), live wallpapers
+//! (plans/cmux-next/live-wallpapers.md): first-party set (Metal translated at build),
+//! manifest check, scheduler, `Frame` packer, pointer smoothing, trail.
+//! `BackdropLiveView` keeps only layer, display link, events. Motion scenes
+//! (plans/cmux-next/motion-scenes.md): `cmux_wallpaper_scene_*` packs the
+//! 2048-byte Scene block and reports rest. No panic crosses (`catch_unwind`);
+//! nulls get defined values.
 
 use cmux_wallpaper::frame::{ActivityState, FrameInput, PointerState};
 use cmux_wallpaper::schedule::{Decision, ScheduleInput};
@@ -20,13 +12,10 @@ use cmux_wallpaper::{Manifest, Player, SCENE_FLOATS, TrailPoint, TrailState};
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Bumped on any change to a type or function in the header. 6: motion
-/// scenes (`cmux_wallpaper_scene_*`), the scheduler's `at_rest` input and hold
-/// reason 13.
+/// Bump on any header change. 6: `cmux_wallpaper_scene_*`, `at_rest`, hold 13.
 const ABI_VERSION: u32 = 6;
 
-/// Floats in the Frame uniform (`cmux_wallpaper_frame_pack` writes this
-/// many; 4 bytes each). Size the uniform buffer from this, never a literal.
+/// Frame uniform floats (4 bytes); size buffers from this.
 pub const CMUX_WALLPAPER_FRAME_FLOATS: usize = 108;
 /// Points in a `CmuxWallpaperTrail`, and rows in `Frame.trail`.
 pub const CMUX_WALLPAPER_TRAIL_POINTS: usize = 16;
@@ -38,11 +27,8 @@ const _: () = assert!(CMUX_WALLPAPER_FRAME_FLOATS == cmux_wallpaper::FRAME_FLOAT
 const _: () = assert!(CMUX_WALLPAPER_TRAIL_POINTS == cmux_wallpaper::TRAIL_POINTS);
 const _: () = assert!(CMUX_WALLPAPER_TRAIL_FLOATS == CMUX_WALLPAPER_TRAIL_POINTS * 4);
 
-/// The result of `cmux_wallpaper_validate_manifest`; free it with
-/// `cmux_wallpaper_manifest_result_free`. On success `json` is the manifest
-/// with every optional key filled in (params' titles, variants' themes); on
-/// failure `error` says why and `pointer` (a JSON pointer, "" for the whole
-/// document) says where.
+/// Free with `cmux_wallpaper_manifest_result_free`. Ok: `json` with optional
+/// keys filled; else `error` and JSON `pointer` ("" whole doc).
 #[repr(C)]
 #[derive(Debug)]
 pub struct CmuxWallpaperManifestResult {
@@ -60,8 +46,7 @@ pub struct CmuxWallpaperScheduleInput {
     pub seconds_since_activity: f64,
     /// Seconds since the pointer last moved over the window.
     pub seconds_since_pointer: f64,
-    /// Seconds since an agent in the window last wrote output or changed state
-    /// (`cmux_wallpaper_activity_since_event`).
+    /// Since an agent's last output/state change.
     pub seconds_since_agent_event: f64,
     /// `appearance.liveWallpaperFrameRate` (15, 30, 60); 0 means 30.
     pub settings_fps_cap: u32,
@@ -92,21 +77,16 @@ pub struct CmuxWallpaperScheduleInput {
     pub has_frame: bool,
     /// The manifest's `idle_after` in seconds; 0 means the default (20).
     pub idle_after_s: f64,
-    /// A motion scene at rest (`cmux_wallpaper_scene_at_rest`); false for a
-    /// program wallpaper.
+    /// Scene at rest; false for programs.
     pub at_rest: bool,
 }
 
-/// The scheduler's answer. `run` false: hold (stop the display link, no
-/// timer), for `hold_reason`: 1 occluded, 2 covered, 3 minimized, 4 app
-/// hidden, 5 screens asleep, 6 session inactive, 7 Low Power Mode, 8 thermal,
-/// 9 Reduce Motion, 10 animations off, 11 too heavy (mark it in the picker),
-/// 12 idle, 13 a motion scene at rest (ask again after a pointer move or a
-/// press has gone through `cmux_wallpaper_scene_evaluate`); with `draw_one`,
-/// draw one frame at `scale` first (the view has
-/// none yet). `run` true: draw every `interval_s` seconds (`fps`, the display
-/// link's preferred rate) at backing scale `scale`; `hold_reason` is 0. When
-/// `scale` differs from the input's, set the strikes to 0.
+/// `run` false: hold (stop link) for `hold_reason`: 1 occluded, 2 covered,
+/// 3 minimized, 4 hidden, 5 screens asleep, 6 inactive, 7 Low Power, 8 thermal,
+/// 9 Reduce Motion, 10 animations off, 11 too heavy (mark in picker), 12 idle,
+/// 13 scene at rest (re-ask after `cmux_wallpaper_scene_evaluate`); `draw_one`:
+/// one frame first. `run` true: every `interval_s` (`fps`) at `scale`, reason 0.
+/// Scale changed: zero strikes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CmuxWallpaperDecision {
@@ -118,9 +98,8 @@ pub struct CmuxWallpaperDecision {
     pub hold_reason: u8,
 }
 
-/// One frame's values by name (`FrameInput`); `cmux_wallpaper_frame_pack`
-/// writes the `CMUX_WALLPAPER_FRAME_FLOATS` floats of the Frame uniform. Colors are linear
-/// RGB (`cmux_wallpaper_srgb_to_linear`). NaN or infinite values become 0.
+/// `FrameInput` for `cmux_wallpaper_frame_pack`. Colors linear
+/// (`cmux_wallpaper_srgb_to_linear`); non-finite become 0.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CmuxWallpaperFrameInput {
@@ -151,8 +130,7 @@ pub struct CmuxWallpaperFrameInput {
     pub since_agent_event: f32,
     /// `CmuxWallpaperActivity.count`.
     pub agent_events: f32,
-    /// The tritone grade over the program's colors, 0 (off) ..1 (`appearance.liveWallpaperGrade`):
-    /// lightness mapped from the darker of paper and ink, through accent, to the lighter.
+    /// Tritone grade 0..1 (`appearance.liveWallpaperGrade`): dark ink/paper→accent→light.
     pub grade: f32,
     pub ink: [f32; 3],
     pub paper: [f32; 3],
@@ -164,8 +142,7 @@ pub struct CmuxWallpaperFrameInput {
     pub button_down: bool,
     /// Dark appearance.
     pub dark: bool,
-    /// The pointer's trail, `CMUX_WALLPAPER_TRAIL_POINTS` rows of (x, y, age,
-    /// valid), newest first: `cmux_wallpaper_trail_rows` fills it. Zeros: no trail.
+    /// From `cmux_wallpaper_trail_rows`: (x, y, age, valid), newest first.
     pub trail: [f32; CMUX_WALLPAPER_TRAIL_FLOATS],
 }
 
@@ -201,11 +178,8 @@ impl Default for CmuxWallpaperFrameInput {
     }
 }
 
-/// The pointer's recent path (`TrailState`): a ring of points, newest first,
-/// `len` of them set. Zero it (or call `cmux_wallpaper_trail_reset`) once;
-/// then `update` on each pointer move, with the same position and time as
-/// `cmux_wallpaper_pointer_update`, and `rows` once per drawn frame into
-/// `CmuxWallpaperFrameInput.trail`.
+/// `TrailState` ring, newest first. Zero (or `cmux_wallpaper_trail_reset`) once;
+/// `update` per move (as `cmux_wallpaper_pointer_update`), `rows` per frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CmuxWallpaperTrail {
@@ -244,11 +218,8 @@ impl From<&TrailState> for CmuxWallpaperTrail {
     }
 }
 
-/// The pointer's smoothing state (`PointerState`). Zero it (or call
-/// `cmux_wallpaper_pointer_reset`) once; then `update` on each pointer
-/// move, `leave` when it leaves the window, and `advance` once per drawn
-/// frame. Times are the host's monotonic clock in seconds
-/// (`CACurrentMediaTime`).
+/// `PointerState`: zero (`cmux_wallpaper_pointer_reset`) once; `update` per move,
+/// `leave` on exit, `advance` per frame; `CACurrentMediaTime`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CmuxWallpaperPointer {
@@ -372,10 +343,8 @@ fn release(p: *mut c_char) {
     }
 }
 
-/// The bytes at `ptr..ptr+len`; empty for a null pointer.
-///
 /// # Safety
-/// `ptr` is null or points to `len` readable bytes.
+/// `ptr` is null or has `len` readable bytes.
 unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     if ptr.is_null() || len == 0 {
         &[]
@@ -391,8 +360,7 @@ pub extern "C" fn cmux_wallpaper_abi_version() -> u32 {
     ABI_VERSION
 }
 
-/// How many first-party wallpapers the binary carries (the shipped set,
-/// sorted by id; the `smoke` test sample is not among them).
+/// Shipped set size, sorted by id; excludes `smoke` test sample.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_first_party_count() -> usize {
     cmux_wallpaper::first_party().len()
@@ -407,12 +375,9 @@ fn static_text(text: Option<&'static str>, len: *mut usize) -> *const u8 {
     if text.is_empty() { std::ptr::null() } else { text.as_ptr() }
 }
 
-/// First-party wallpaper `index`'s `wallpaper.json`: static UTF-8 bytes (not
-/// NUL-terminated, never freed), their count in `*len`. Null and 0 for an
-/// index past the count.
-///
+/// Static UTF-8 (no NUL), length in `*len`; null and 0 past the count.
 /// # Safety
-/// `len` is null or points to a writable `size_t`.
+/// `len`: null or writable `size_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_first_party_manifest_json(
     index: usize,
@@ -421,11 +386,9 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_manifest_json(
     static_text(cmux_wallpaper::first_party_at(index).map(|w| w.manifest_json), len)
 }
 
-/// First-party wallpaper `index`'s program (`wallpaper.wgsl`): static UTF-8
-/// bytes as above.
-///
+/// `wallpaper.wgsl`, ditto.
 /// # Safety
-/// `len` is null or points to a writable `size_t`.
+/// `len`: null or writable `size_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_first_party_source(
     index: usize,
@@ -434,15 +397,10 @@ pub unsafe extern "C" fn cmux_wallpaper_first_party_source(
     static_text(cmux_wallpaper::first_party_at(index).map(|w| w.source), len)
 }
 
-/// First-party wallpaper `index`'s program in Metal Shading Language 2.1,
-/// translated when the library was built (the library has no shader
-/// compiler): `vertex vs_main` (a full-screen triangle, 3 vertices) and
-/// `fragment fs_main`, the Frame uniform (`CMUX_WALLPAPER_FRAME_FLOATS`
-/// floats) at buffer index 0 in both.
-/// Static UTF-8 bytes as above.
-///
+/// `vertex vs_main` (3-vertex full-screen), `fragment fs_main`, prebuilt MSL 2.1;
+/// Frame (`CMUX_WALLPAPER_FRAME_FLOATS`) at buffer 0. Static, as above.
 /// # Safety
-/// `len` is null or points to a writable `size_t`.
+/// `len`: null or writable `size_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_first_party_msl(
     index: usize,
@@ -468,11 +426,9 @@ fn manifest_result(json: &[u8]) -> CmuxWallpaperManifestResult {
     }
 }
 
-/// Checks `len` bytes of `wallpaper.json`. Never null; free the result with
-/// `cmux_wallpaper_manifest_result_free`.
-///
+/// Free: `cmux_wallpaper_manifest_result_free`.
 /// # Safety
-/// `json` is null or points to `len` readable bytes.
+/// `json`: null or `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_validate_manifest(
     json: *const u8,
@@ -491,10 +447,8 @@ pub unsafe extern "C" fn cmux_wallpaper_validate_manifest(
     Box::into_raw(Box::new(result))
 }
 
-/// Frees a `cmux_wallpaper_validate_manifest` result. Null is a no-op.
-///
 /// # Safety
-/// `result` is null or a pointer `cmux_wallpaper_validate_manifest` returned, not yet freed.
+/// `result`: null or an unfreed `cmux_wallpaper_validate_manifest` result.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_manifest_result_free(
     result: *mut CmuxWallpaperManifestResult,
@@ -509,12 +463,9 @@ pub unsafe extern "C" fn cmux_wallpaper_manifest_result_free(
     release(r.pointer);
 }
 
-/// Whether the wallpaper draws now, and how (the spec's "When it draws").
-/// Ask after every event that could change the answer and on each frame. A
-/// null `input` holds as occluded.
-///
+/// Whether/how it draws (spec "When it draws"); ask per event and frame.
 /// # Safety
-/// `input` is null or points to a valid `CmuxWallpaperScheduleInput`.
+/// `input`: null (occluded) or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_schedule(
     input: *const CmuxWallpaperScheduleInput,
@@ -545,28 +496,21 @@ pub unsafe extern "C" fn cmux_wallpaper_schedule(
     }
 }
 
-/// The GPU strike count after a frame that took `gpu_ms` on the GPU: one
-/// more when it passed 4 ms, else 0 (NaN or negative: unchanged).
+/// `strikes`+1 if `gpu_ms` > 4, else 0; NaN/negative: unchanged.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_gpu_strikes(strikes: u32, gpu_ms: f32) -> u32 {
     cmux_wallpaper::gpu_strikes(strikes, gpu_ms)
 }
 
-/// The floats in the Frame uniform (`cmux_wallpaper_frame_pack` writes this
-/// many, `CMUX_WALLPAPER_FRAME_FLOATS`): the host sizes its buffer from this,
-/// never from a number of its own, so a Frame that grows cannot overrun it.
+/// Frame uniform floats; hosts size buffers from this, so a grown Frame can't overrun.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_frame_floats() -> usize {
     CMUX_WALLPAPER_FRAME_FLOATS
 }
 
-/// Writes the `CMUX_WALLPAPER_FRAME_FLOATS` floats (4 bytes each) of the
-/// Frame uniform for `input` to `out`. False, and nothing written, when
-/// either is null.
-///
+/// Packs the Frame into `out`; false, no write, if either is null.
 /// # Safety
-/// `input` is null or points to a valid `CmuxWallpaperFrameInput`; `out` is
-/// null or points to `CMUX_WALLPAPER_FRAME_FLOATS` writable floats.
+/// `input`: null or valid; `out`: null or `CMUX_WALLPAPER_FRAME_FLOATS` floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_frame_pack(
     input: *const CmuxWallpaperFrameInput,
@@ -600,10 +544,9 @@ fn with_pointer(state: *mut CmuxWallpaperPointer, f: impl FnOnce(&mut PointerSta
     *s = p.into();
 }
 
-/// Sets `state` to its start (no sample, outside, still).
-///
+/// Unsampled, outside.
 /// # Safety
-/// `state` is null or points to a writable `CmuxWallpaperPointer`.
+/// `state`: null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_reset(state: *mut CmuxWallpaperPointer) {
     if state.is_null() {
@@ -615,11 +558,9 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_reset(state: *mut CmuxWallpaperP
     unsafe { state.write(PointerState::default().into()) };
 }
 
-/// A pointer move to (`x`, `y`) rendered pixels (top left origin) at time `t`
-/// seconds: the smoothed velocity takes the sample in and presence heads to 1.
-///
+/// Move to (`x`,`y`) px (top-left origin) at `t` s; presence → 1.
 /// # Safety
-/// `state` is null or points to a valid, writable `CmuxWallpaperPointer`.
+/// `state`: null or valid, writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_update(
     state: *mut CmuxWallpaperPointer,
@@ -630,29 +571,25 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_update(
     with_pointer(state, |p| p.moved(x, y, t));
 }
 
-/// The pointer left the window: presence heads to 0.
-///
+/// Presence → 0.
 /// # Safety
-/// `state` is null or points to a valid, writable `CmuxWallpaperPointer`.
+/// `state`: null or valid, writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_leave(state: *mut CmuxWallpaperPointer) {
     with_pointer(state, PointerState::left);
 }
 
-/// Steps presence and velocity easing to time `t` (once per drawn frame).
-///
+/// Per drawn frame.
 /// # Safety
-/// `state` is null or points to a valid, writable `CmuxWallpaperPointer`.
+/// `state`: null or valid, writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_advance(state: *mut CmuxWallpaperPointer, t: f64) {
     with_pointer(state, |p| p.advance(t));
 }
 
-/// Seconds since the pointer last moved at time `t`, capped at 10000 (the
-/// cap when it never moved, or for a null `state`): `Frame.presence.y`.
-///
+/// `Frame.presence.y`; 10000 cap (never moved or null).
 /// # Safety
-/// `state` is null or points to a valid `CmuxWallpaperPointer`.
+/// `state`: null or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_since_moved(
     state: *const CmuxWallpaperPointer,
@@ -665,11 +602,9 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_since_moved(
     PointerState::from(unsafe { *state }).since_moved(t)
 }
 
-/// True when nothing in `state` is easing (presence at its target, velocity
-/// 0): the pointer needs no frames of its own. True for a null `state`.
-///
+/// Needs no frames: presence at target, velocity 0. True for null.
 /// # Safety
-/// `state` is null or points to a valid `CmuxWallpaperPointer`.
+/// `state`: null or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_pointer_settled(
     state: *const CmuxWallpaperPointer,
@@ -681,10 +616,8 @@ pub unsafe extern "C" fn cmux_wallpaper_pointer_settled(
     PointerState::from(unsafe { *state }).settled()
 }
 
-/// Sets `state` to its start (no points).
-///
 /// # Safety
-/// `state` is null or points to a writable `CmuxWallpaperTrail`.
+/// `state`: null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_trail_reset(state: *mut CmuxWallpaperTrail) {
     if state.is_null() {
@@ -694,13 +627,10 @@ pub unsafe extern "C" fn cmux_wallpaper_trail_reset(state: *mut CmuxWallpaperTra
     unsafe { state.write(CmuxWallpaperTrail::default()) };
 }
 
-/// A pointer move to (`x`, `y`) at time `t` seconds (the values given to
-/// `cmux_wallpaper_pointer_update`): the head follows the pointer, and a move
-/// 50 ms or more after the newest committed point commits a new one. NaN or
-/// infinite values are ignored.
-///
+/// As `cmux_wallpaper_pointer_update`; head follows; 50+ ms past the last
+/// commit adds one; NaN/inf ignored.
 /// # Safety
-/// `state` is null or points to a valid, writable `CmuxWallpaperTrail`.
+/// `state`: null or valid, writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_trail_update(
     state: *mut CmuxWallpaperTrail,
@@ -718,16 +648,10 @@ pub unsafe extern "C" fn cmux_wallpaper_trail_update(
     *s = CmuxWallpaperTrail::from(&trail);
 }
 
-/// Writes `Frame.trail` at time `now` to `out`: `CMUX_WALLPAPER_TRAIL_POINTS`
-/// rows of (x, y, age seconds, valid 0/1), newest first, x and y times
-/// `scale` (the update's units to the Frame's rendered pixels; 1 when they
-/// already are). A point older than 1 s or not set is all zeros. False, and
-/// nothing written, when either pointer is null.
-///
+/// `Frame.trail` at `now`: (x, y, age s, valid 0/1), newest first; x, y times
+/// `scale` (to rendered px). Unset or >1 s old: zeros. False if a pointer is null.
 /// # Safety
-/// `state` is null or points to a valid `CmuxWallpaperTrail`; `out` is null or
-/// points to `CMUX_WALLPAPER_TRAIL_FLOATS` writable floats
-/// (`CmuxWallpaperFrameInput.trail`).
+/// `state`: null or valid; `out`: null or `CMUX_WALLPAPER_TRAIL_FLOATS` floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_trail_rows(
     state: *const CmuxWallpaperTrail,
@@ -749,10 +673,8 @@ pub unsafe extern "C" fn cmux_wallpaper_trail_rows(
     true
 }
 
-/// The agents' activity in a window (`ActivityState`). Zero it (or call
-/// `cmux_wallpaper_activity_reset`) once; then `event` when an agent in the
-/// window writes output or changes state, and `advance` once per drawn frame.
-/// Times are the host's monotonic clock in seconds (`CACurrentMediaTime`).
+/// `ActivityState`: zero (`cmux_wallpaper_activity_reset`) once; `event` on agent
+/// output/state change, `advance` per frame; pointer's clock.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CmuxWallpaperActivity {
@@ -800,29 +722,24 @@ fn with_activity(state: *mut CmuxWallpaperActivity, f: impl FnOnce(&mut Activity
     *s = a.into();
 }
 
-/// Sets `state` to its start (no event, level 0).
-///
 /// # Safety
-/// `state` is null or points to a writable `CmuxWallpaperActivity`.
+/// `state`: null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_reset(state: *mut CmuxWallpaperActivity) {
     with_activity(state, |a| *a = ActivityState::default());
 }
 
-/// An agent event at time `t`: the level rises, and an event more than 0.4 s
-/// after the last counted one is counted (a burst of output counts once).
-///
+/// Raises level; counts if >0.4 s after the last count (bursts once).
 /// # Safety
-/// `state` is null or points to a valid, writable `CmuxWallpaperActivity`.
+/// `state`: null or valid, writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_event(state: *mut CmuxWallpaperActivity, t: f64) {
     with_activity(state, |a| a.event(t));
 }
 
-/// Steps the level's decay to time `t` (once per drawn frame).
-///
+/// Decay; per frame.
 /// # Safety
-/// `state` is null or points to a valid, writable `CmuxWallpaperActivity`.
+/// `state`: null or valid, writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_advance(
     state: *mut CmuxWallpaperActivity,
@@ -831,12 +748,9 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_advance(
     with_activity(state, |a| a.advance(t));
 }
 
-/// Seconds since the newest counted agent event at time `t`, capped at 10000
-/// (the cap when there was none, or for a null `state`): `Frame.activity.y`
-/// and the scheduler's `seconds_since_agent_event`.
-///
+/// `Frame.activity.y`, scheduler's `seconds_since_agent_event`; 10000 cap (none/null).
 /// # Safety
-/// `state` is null or points to a valid `CmuxWallpaperActivity`.
+/// `state`: null or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_since_event(
     state: *const CmuxWallpaperActivity,
@@ -849,11 +763,9 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_since_event(
     ActivityState::from(unsafe { *state }).since_event(t)
 }
 
-/// True when the activity needs no frames of its own at time `t` (the level
-/// rests at 0 and the newest event's 4 s flash is over). True for a null `state`.
-///
+/// Needs no frames at `t`: level 0, 4 s flash over; true for null.
 /// # Safety
-/// `state` is null or points to a valid `CmuxWallpaperActivity`.
+/// `state`: null or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_activity_settled(
     state: *const CmuxWallpaperActivity,
@@ -868,11 +780,8 @@ pub unsafe extern "C" fn cmux_wallpaper_activity_settled(
 
 // MARK: Motion scenes (plans/cmux-next/motion-scenes.md)
 
-/// A motion scene running in one backdrop: its keyframes and its physics
-/// world. Made by `cmux_wallpaper_scene_new` or
-/// `cmux_wallpaper_scene_new_first_party`, freed by `cmux_wallpaper_scene_free`.
-/// Not thread-safe: use one handle from one thread at a time (the view's main
-/// thread).
+/// One backdrop's scene (keyframes, physics); freed by `cmux_wallpaper_scene_free`.
+/// Not thread-safe: use from the view's main thread.
 #[derive(Debug)]
 pub struct CmuxWallpaperScene {
     player: Player,
@@ -899,15 +808,10 @@ fn set_error(error: *mut *mut c_char, text: &str) {
     }
 }
 
-/// A scene player for a wallpaper's `wallpaper.json` (which names `scene` or
-/// `lottie`) and that file's bytes. Null when either is refused; then, when
-/// `error` is not null, `*error` is the reason (a JSON pointer, a colon and
-/// the message), freed with `cmux_wallpaper_string_free`. On success `*error`
-/// is set to null. Free the handle with `cmux_wallpaper_scene_free`.
-///
+/// `scene`/`lottie` player; null if refused, `*error` = "JSON pointer: message" (free:
+/// `cmux_wallpaper_string_free`), else null. Free: `cmux_wallpaper_scene_free`.
 /// # Safety
-/// `manifest_json` and `scene` are null or point to their lengths' readable
-/// bytes; `error` is null or points to a writable `char *`.
+/// `manifest_json`, `scene`: null or readable; `error`: null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_new(
     manifest_json: *const u8,
@@ -936,10 +840,8 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_new(
     }
 }
 
-/// A scene player for first-party wallpaper `index` (`cmux_wallpaper_first_party_*`
-/// order) from the scene bytes embedded in the library. Null when that
-/// wallpaper is not a scene or the index is past the count. Free it with
-/// `cmux_wallpaper_scene_free`.
+/// Embedded first-party `index`'s player; null if not a scene or out of range.
+/// Free with `cmux_wallpaper_scene_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_scene_new_first_party(index: usize) -> *mut CmuxWallpaperScene {
     let Some(w) = cmux_wallpaper::first_party_at(index) else { return std::ptr::null_mut() };
@@ -952,10 +854,8 @@ pub extern "C" fn cmux_wallpaper_scene_new_first_party(index: usize) -> *mut Cmu
     }
 }
 
-/// Frees a scene player. Null is a no-op.
-///
 /// # Safety
-/// `scene` is null or a handle `cmux_wallpaper_scene_new*` returned, not yet freed.
+/// Null or unfreed `cmux_wallpaper_scene_new*` result.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_free(scene: *mut CmuxWallpaperScene) {
     if !scene.is_null() {
@@ -964,39 +864,27 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_free(scene: *mut CmuxWallpaperScen
     }
 }
 
-/// Frees a string this library returned through an out-parameter
-/// (`cmux_wallpaper_scene_new`'s `error`). Null is a no-op.
-///
+/// For `cmux_wallpaper_scene_new`'s `error`.
 /// # Safety
-/// `text` is null or such a string, not yet freed.
+/// Null or such, unfreed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_string_free(text: *mut c_char) {
     release(text);
 }
 
-/// The floats in the Scene block (`cmux_wallpaper_scene_evaluate` writes this
-/// many: 512, 2048 bytes, fragment buffer 1). Size the buffer from this.
+/// 512 Scene floats (fragment buffer 1); size the buffer from this.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_wallpaper_scene_floats() -> u32 {
     u32::try_from(SCENE_FLOATS).unwrap_or(0)
 }
 
-/// Steps the scene's physics to `now` (the host's monotonic clock in
-/// seconds, `CACurrentMediaTime`, the pointer's clock: a double, so the fixed
-/// step stays exact after hours), with the pointer and button in `input`,
-/// and writes the Scene block for `input` (its keyframes at `input->time`)
-/// to `out`. Call it once per drawn frame, with the same `input` as
-/// `cmux_wallpaper_frame_pack`; while the view holds at rest, call it on each
-/// press, release and pointer move (no draw): a press on a draggable body
-/// wakes the physics, and the button's edges are seen only through these
-/// calls. Then ask `cmux_wallpaper_scene_at_rest` and the scheduler again.
-/// False, and nothing written, when a pointer is null or `out_len` is below
-/// `cmux_wallpaper_scene_floats()`.
-///
+/// Steps physics to `now` (pointer's clock, a double: exact fixed step for hours) and
+/// writes the Scene block to `out`. Per drawn frame, with `cmux_wallpaper_frame_pack`'s
+/// `input`; at rest, also per press, release, move (button edges and drag wakes are
+/// seen only here), then re-ask `cmux_wallpaper_scene_at_rest`. False if a pointer is
+/// null or `out_len` is short.
 /// # Safety
-/// `scene` is null or a live handle not used on another thread meanwhile;
-/// `input` is null or points to a valid `CmuxWallpaperFrameInput`; `out` is
-/// null or points to `out_len` writable floats.
+/// `scene`: null or live, one thread; `input`: null or valid; `out`: null or `out_len` floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_evaluate(
     scene: *mut CmuxWallpaperScene,
@@ -1020,11 +908,9 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_evaluate(
     ok
 }
 
-/// True when nothing on screen changes without input: no keyframes, and the
-/// physics, if any, asleep. The scheduler's `at_rest`. True for null.
-///
+/// No keyframes, physics asleep: `at_rest`. Null: true.
 /// # Safety
-/// `scene` is null or a live handle.
+/// `scene`: null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_at_rest(scene: *const CmuxWallpaperScene) -> bool {
     if scene.is_null() {
@@ -1034,11 +920,9 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_at_rest(scene: *const CmuxWallpape
     unsafe { &*scene }.player.at_rest()
 }
 
-/// True when the scene shows the image slot (`badge`: the person's avatar and
-/// name): bind that image at fragment texture 0. False for null.
-///
+/// Uses `badge` (avatar): bind at fragment texture 0.
 /// # Safety
-/// `scene` is null or a live handle.
+/// `scene`: null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_has_image(scene: *const CmuxWallpaperScene) -> bool {
     if scene.is_null() {
@@ -1048,15 +932,11 @@ pub unsafe extern "C" fn cmux_wallpaper_scene_has_image(scene: *const CmuxWallpa
     unsafe { &*scene }.player.scene().image().is_some()
 }
 
-/// The scene engine program in Metal Shading Language 2.1, translated when the
-/// library was built: one program draws every scene. `vertex vs_main`,
-/// `fragment fs_main`, the Frame uniform at buffer 0 in both, the Scene block
-/// at fragment buffer 1, the image at fragment texture 0 and its sampler at
-/// fragment sampler 0. Static UTF-8 bytes (not NUL-terminated, never freed),
-/// their count in `*len`; null and 0 when this library carries no engine.
-///
+/// Prebuilt MSL 2.1 drawing every scene: `vertex vs_main`, `fragment fs_main`; Frame
+/// at buffer 0; fragment buffer 1 Scene, texture 0 image, sampler 0. Static, no
+/// NUL; null/0 if absent.
 /// # Safety
-/// `len` is null or points to a writable `size_t`.
+/// `len`: null or writable `size_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_wallpaper_scene_engine_msl(len: *mut usize) -> *const u8 {
     static_text(Some(cmux_wallpaper::first_party::SCENE_ENGINE_MSL), len)
