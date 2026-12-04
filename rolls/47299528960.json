@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47299528960",
+  "recorded_at": "2026-12-04T08:47:12Z",
+  "reason": "cmux-tui 7aa2720287d6 changes the image's cmux-tui (pinned bf3ed7cfd11d)",
+  "dry_run": false,
+  "cmux_tui": "7aa2720287d666b41a1adc3705bb8619068549a9",
+  "fixes": [
+    {
+      "sha": "491dbea95394b93af309c97fa307ebcd702a3364",
+      "mergedAt": "2026-12-03T22:46:18-08:00",
+      "subject": "CI: no LLM call on feat-cmux-next, and a guard that keeps it so (#74239)"
+    },
+    {
+      "sha": "b5b3ecb53f5a82371335b3363736ad544820234a",
+      "mergedAt": "2026-12-03T22:29:36-08:00",
+      "subject": "acpmux: bg list narrows to running tasks or ids (#74260)"
+    },
+    {
+      "sha": "2861a6f8a7e6b8ec9f13c98d836b5d764c97dca1",
+      "mergedAt": "2026-12-03T22:29:24-08:00",
+      "subject": "Base compile: btw side chats set opened_for_person; AgentPaneMachineLink imports Foundation publicly (#74238)"
+    },
+    {
+      "sha": "5034453c2e7ef3032c53702ad4eb9cc7cfd43d0e",
+      "mergedAt": "2026-12-03T22:15:02-08:00",
+      "subject": "acpmux: list_daemon fixtures load chats as a store load does, with no per-insert walk (#72375)"
+    },
+    {
+      "sha": "d0bbc2e46e465d6e08b94b1417a883de5c6dec62",
+      "mergedAt": "2026-12-03T22:12:43-08:00",
+      "subject": "Gate AutoCloud and the composer's place pickers behind labs.autoCloud (#74266)"
+    },
+    {
+      "sha": "d93666a4a9e559c9f15a7dd3441f12962a7ede22",
+      "mergedAt": "2026-12-03T22:06:42-08:00",
+      "subject": "fix(projection): stream folder catalog to bound RAM and scope helper registry per machine (#74259)"
+    },
+    {
+      "sha": "39016717732435032ef63b32f9946b0b648ae99e",
+      "mergedAt": "2026-12-03T21:46:55-08:00",
+      "subject": "Move to Cloud: a moved chat on the owner's own VM lands at the VM boundary, so its first turn runs (#73972)"
+    },
+    {
+      "sha": "f6e6a106908dacaf4fa8c1ee50f4af0fb57f7c26",
+      "mergedAt": "2026-12-04T05:29:55Z",
+      "subject": "chore(next): base autofix at 3b6e984db4a5"
+    },
+    {
+      "sha": "287fbb2010b70b8cdc1796a5ed5fdc2dc7ab1d4e",
+      "mergedAt": "2026-12-03T21:06:33-08:00",
+      "subject": "acpmux: one config.json section on start and send; end Codex turns on a signed-out route account (#74018)"
+    },
+    {
+      "sha": "b1e2c4358eac5d889fdaab5365f3a47aec27a59c",
+      "mergedAt": "2026-12-03T21:06:22-08:00",
+      "subject": "Verbose transcript: hook runs at Verbose, Show Verbose Transcript in the palette (#73980)"
+    },
+    {
+      "sha": "340575a41a49ee70f72943f4270a9bbfa6b9ed28",
+      "mergedAt": "2026-12-03T20:58:44-08:00",
+      "subject": "Chief's chats start as quick as New Agent Chat (#74192)"
+    },
+    {
+      "sha": "8c4c159324ee955d375b13e987abc8bc51700463",
+      "mergedAt": "2026-12-03T20:52:05-08:00",
+      "subject": "acpmux: take a join live (host join --apply), so a Cloud claim never restarts the daemon under a chat start (#73399)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T08:47:12Z",
+    "snapshot_id": "sh-1d4d50b8ff2c4995bba3e8ee4128efec",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47299528960): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1e1463e4d5658ffc92c70d7a4e01c25fd4d8b087",
+    "image": "cloud-native-auto-7aa27202-47299528960-1",
+    "revision": "ci-47299528960-1",
+    "at": "2026-12-04T08:47:12Z"
+  },
+  "rolled_back": false
+}
