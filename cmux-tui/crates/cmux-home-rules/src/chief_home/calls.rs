@@ -415,6 +415,10 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             let request: RootRequest = parse(request)?;
             reply(&acpmux::links(&request.root))
         }
+        "app_links_unclaimed" => {
+            let request: RootRequest = parse(request)?;
+            Ok(json!({ "unclaimed": acpmux::links_unclaimed(&request.root) }))
+        }
         "app_temporary_link" => {
             let request: LinkRequest = parse(request)?;
             Ok(json!({ "path": acpmux::temporary_link(&request.link, request.pid) }))
