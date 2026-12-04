@@ -444,36 +444,8 @@ public final class CloudSetup {
         await launchReadiness(harness: harness, model: model, account: account).choice
     }
 
-    /// The last snapshot ``read`` answered and when (cmux#73990). A Cloud start (`reuse`) chooses from one this recent when
-    /// it leaves no refusal and reads again behind it: on a loaded Mac the read waits up to 30 s for acpmux, and a start
-    /// read it twice in a row (preflight, then after the connect). A refusal is never answered from it: it is read again.
-    private var lastRead: (snapshot: Snapshot, at: Date)?
-    private var readBehind: Task<Void, Never>?
-    /// How long a read stands for a start that ``launchReadiness(harness:model:account:readyClaude:reuse:)`` reuses.
-    public nonisolated static let readReuse: TimeInterval = 120
-
-    /// ``read`` now; an answer that read anything is kept as ``lastRead``.
-    private func readNow() async -> Snapshot {
-        let snapshot = await read?() ?? .init(personal: nil, organization: nil)
-        if snapshot.personal != nil || snapshot.organization != nil { lastRead = (snapshot, now()) }
-        return snapshot
-    }
-
-    /// Selects the credential used by a Cloud launch and supplies the setup refusal when needed. `reuse`: answer from
-    /// ``lastRead`` when it is recent and refuses nothing (``readReuse``), reading again behind it.
-    public func launchReadiness(harness: String?, model: String?, account: String? = nil, readyClaude: Bool = false,
-                                reuse: Bool = false) async -> (choice: Choice, refusal: Refusal?) {
-        if reuse, let last = lastRead, now().timeIntervalSince(last.at) < Self.readReuse {
-            let answer = await launchReadiness(routed(last.snapshot), harness: harness, model: model, account: account, readyClaude: readyClaude)
-            if answer.refusal == nil {
-                if readBehind == nil { readBehind = Task { [weak self] in _ = await self?.readNow(); self?.readBehind = nil } } // task-owner: one refresh at a time; it ends with its read
-                return answer
-            }
-        }
-        return await launchReadiness(routed(await readNow()), harness: harness, model: model, account: account, readyClaude: readyClaude)
-    }
-
-    private func launchReadiness(_ snapshot: Snapshot, harness: String?, model: String?, account: String?, readyClaude: Bool) async -> (choice: Choice, refusal: Refusal?) {
+    var lastRead: (snapshot: Snapshot, at: Date)?; var readBehind: Task<Void, Never>? // cmux#73990 (CloudSetup+ReadReuse.swift)
+    func launchReadiness(_ snapshot: Snapshot, harness: String?, model: String?, account: String?, readyClaude: Bool) async -> (choice: Choice, refusal: Refusal?) {
         let normalized = (harness ?? "claude").lowercased()
         let isEndpointProfile = snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true
         if isEndpointProfile || normalized == "openrouter" {
@@ -589,7 +561,7 @@ public final class CloudSetup {
     }
 
     /// `snapshot` without the organization families a start found unrouted.
-    private func routed(_ snapshot: Snapshot) -> Snapshot {
+    func routed(_ snapshot: Snapshot) -> Snapshot {
         var snapshot = snapshot
         snapshot.personal?.removeAll { $0.kind.map { Self.localOnlyPlanKinds.contains($0) } == true }
         snapshot.organization?.subtract(unroutedOrganization)

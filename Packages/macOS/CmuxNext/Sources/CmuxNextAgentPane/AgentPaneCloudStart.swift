@@ -278,14 +278,7 @@ struct AgentPaneHandOff {
     /// gesture, an attachment), logged under `app.cloud` beside the App's own start failures: such a
     /// refusal never reaches CloudStartChat, so without this the log said nothing at all.
     func cloud(_ start: AgentPaneCloudStart) async -> [String: Any] {
-        // The Send's gesture is taken as the start arrives, before anything here awaits (the folder
-        // checks, the attachments, the send line): its age is judged at the Send, not after the
-        // Mac's line. A start that waited behind a busy line (up to ``lineDrainLimit``) found the
-        // gesture past its lifetime and was refused `transport.gesture_required` (cmux#73990,
-        // 2026-12-03 21:51:02). Still one gesture per start: spent here, never kept for another.
-        // A send again after a sign-in is authorized by the click that sign-in kept (`held`).
-        let gesture = start.signedIn ? nil
-            : takeGesture("cloud.startChat", ticket: start.gestureTicket, params: ["key": start.key])
+        let gesture = start.signedIn ? nil : takeGesture("cloud.startChat", ticket: start.gestureTicket, params: ["key": start.key]) // cmux#73990: take on arrival before any await
         let reply = await cloudChecked(start, gesture: gesture)
         if let code = Self.refusedHere(reply) {
             Self.cloudLog.error("cloud start chat refused on this Mac before it reached Cloud (nothing was sent): \(code, privacy: .public)")
@@ -388,8 +381,7 @@ struct AgentPaneHandOff {
     /// `signInGrant`: the start's key, authorized only by the click its sign-in kept (no gesture);
     /// without that click (withdrawn, spent or stale) the send is `cloud_sign_in_cancelled`.
     /// `needsGesture` false: a gesture is spent if there is one, but none refuses nothing, except for a seeded prompt (``AgentPaneUserGestures/automationSeedWaits``).
-    /// `gesture`: the Send's gesture as taken when the start arrived (``takeGesture(_:ticket:params:)``); nil: taken
-    /// here, before the send line's wait, so the wait never ages it out.
+    /// `gesture`: taken on arrival (``takeGesture(_:ticket:params:)``); nil: taken here before the send line waits.
     private func held(_ method: String, replacing chat: String? = nil, gesture taken: Bool? = nil,
                       signInGrant: String? = nil, needsGesture: Bool = true,
                       _ body: @MainActor (AcpmuxPaneReplacements, CloudSetup.SetupCompletion?) async -> [String: Any]) async -> [String: Any] {
@@ -422,20 +414,6 @@ struct AgentPaneHandOff {
             return AgentPaneModel.transportFailure(.gestureRequired)
         }
         return await body(replacements, completion)
-    }
-
-    /// Spends the Send's gesture now: its reserved ticket (this connection's, fresh, for exactly this
-    /// start), else the person's gesture within ``AgentPaneUserGestures/lifetime``, else the credit of
-    /// the folder pick that spent the click (a too-big card's repository, #40957). True when one paid.
-    /// Taken once per start and never given back, so no later frame can replay it.
-    func takeGesture(_ method: String, ticket: String?, params: [String: Any]?) -> Bool {
-        let transport = model.transport
-        if let ticket, let params {
-            // The pane's latest connection, even while its socket is down: needing an open socket refused the start (cmux#73990).
-            return transport.gestures.redeem(ticket, connection: transport.connection ?? transport.current, method: method, params: params)
-        }
-        return transport.gestures.consume()
-            || transport.pickCredit.take(connection: transport.current, now: transport.gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) == true
     }
 }
 

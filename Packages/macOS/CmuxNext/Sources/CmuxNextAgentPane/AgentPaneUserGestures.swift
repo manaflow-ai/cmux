@@ -397,9 +397,7 @@ import CmuxNextCompat
         for key in tickets.keys { tickets[key]?.connection = connection }
     }
 
-    /// A send ticket the person's own gesture paid for, with no upload holding it.
-    /// A Cloud start's Send (`cloud.startChat`) is one too: the page takes it at the Send and redeems it
-    /// after the machine lease, seconds later, and under load the socket drops in between (cmux#73990).
+    /// A send ticket the person's own gesture paid for, with no upload holding it (`session/prompt` or `cloud.startChat`, cmux#73990).
     private static func isCarriedSend(_ ticket: Ticket) -> Bool {
         ["session/prompt", "cloud.startChat"].contains(ticket.intent.method) && ticket.postedUnder == nil && ticket.uploads.isEmpty
     }

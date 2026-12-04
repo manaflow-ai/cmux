@@ -221,11 +221,10 @@ struct CloudStartSession {
         services.cloud.startGate.enter(id)
         defer { services.cloud.startGate.leave(id) }
         let setup = services.cloud.setup, daemon = session.daemon
-        let chatKey = "cloud-start-session-" + UUID().uuidString.lowercased()
+        let chatKey = "cloud-start-session-" + UUID().uuidString.lowercased(), reused = !made && daemon.connection != nil, beside = session.effectiveStatus == .running // cmux#73990
         // The keyed restart leaves the tab's cmux-tui running. Prepare approvals beside the
         // connect on a claimed spare, then create the unbound tab beside the restart when supported.
         let ahead = request.cachedReadiness(machine: id) == nil && session.effectiveStatus == .running && daemon.liveIdentity != nil ? Task { await request.launchReadiness(setup: setup, machine: id) } : nil; defer { ahead?.cancel() } // task-owner: on a linked machine the launch's readiness runs beside the connect (else after it: it reads over the link); none when preflight's answer holds (cmux#73990)
-        let reused = !made && daemon.connection != nil, beside = session.effectiveStatus == .running // cmux#73990: keyed beside the connect on any running machine, by the enroll alone (it restarts nothing) but on a reused linked one
         let (copy, early, choice, capability) = try await RemoteApprovalPreparations.owned(
             early: reused || beside, again: !reused,
             connect: {
