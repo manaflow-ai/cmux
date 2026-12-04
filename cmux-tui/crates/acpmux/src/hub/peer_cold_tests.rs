@@ -90,6 +90,19 @@ fn a_restart_leaves_a_cold_peers_rows_on_disk() {
 }
 
 #[test]
+fn a_lookup_of_a_cold_peers_chat_reads_its_rows_back() {
+    let dir = cmux_unix_socket::short_test_dir("acpmux-cold");
+    let hub = hub_at(dir.path());
+    down_peer(&hub, "dead-vm", vec![row("m1", "lane", "idle")], COLD_AFTER_MS + 1_000);
+    assert_eq!(hub.sweep_cold_peers(), 1);
+    let (peer, mux, _) = hub.resolve_remote("dead-vm/lane").expect("read back from disk");
+    assert_eq!((peer.name.as_str(), mux.as_str()), ("dead-vm", "m1"));
+    assert!(!hub.is_cold_peer("dead-vm"));
+    // Read back on demand, it stays warm for a while (none in a test) and then goes again.
+    assert_eq!(hub.sweep_cold_peers(), 1);
+}
+
+#[test]
 fn a_peer_down_less_than_the_bound_keeps_its_rows() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-cold");
     let hub = hub_at(dir.path());
@@ -150,11 +163,14 @@ fn rss_bytes() -> u64 {
 }
 
 /// The cost this bound removes, on one harness before and after: a daemon holding 90 dead
-/// machines' last-known rows (70 each, cosmic-gray's shape on 2026-12-04) and 20 live ones, its
-/// whole list built 20 times. Run with `--ignored --nocapture`.
+/// machines' last-known rows (70 each, about 4 KB a row: cosmic-gray's shape on 2026-12-04) and
+/// 20 live ones, its whole list built 20 times. `ACPMUX_COLD_BENCH=off` measures it as before
+/// (no sweep), anything else after; each in its own process, so resident memory compares. Run
+/// with `--ignored --nocapture`.
 #[test]
 #[ignore]
 fn duress_dead_peers_rows_cost() {
+    let sweep = std::env::var("ACPMUX_COLD_BENCH").as_deref() != Ok("off");
     let dir = cmux_unix_socket::short_test_dir("acpmux-cold");
     let hub = hub_at(dir.path());
     let pad = "x".repeat(4_000);
@@ -167,24 +183,23 @@ fn duress_dead_peers_rows_cost() {
             })
             .collect()
     };
+    let base = rss_bytes();
     for p in 0..90 {
         down_peer(&hub, &format!("dead-{p}"), rows(p, "idle"), COLD_AFTER_MS + 1_000);
     }
     let live = add_idle_peer(&hub, "alive");
     let alive = rows(999, "idle")[..20].to_vec();
     hub.apply_peer_notice("alive", live.generation, PeerNotice::sessions_from_values(alive));
-    let measure = |label: &str| {
-        let rss = rss_bytes();
-        let started = std::time::Instant::now();
-        let mut n = 0;
-        for _ in 0..20 {
-            n = hub.all_session_summaries().len();
-        }
-        let ms = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
-        println!("{label}: rows {n}, whole list {ms:.1} ms each, rss {} MB", rss / 1_000_000);
-    };
-    measure("before the sweep");
-    let gone = hub.sweep_cold_peers();
-    println!("sweep took {gone} rows out of memory");
-    measure("after the sweep");
+    let gone = if sweep { hub.sweep_cold_peers() } else { 0 };
+    let started = std::time::Instant::now();
+    let mut n = 0;
+    for _ in 0..20 {
+        n = hub.all_session_summaries().len();
+    }
+    let ms = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let grew = rss_bytes().saturating_sub(base) / 1_000_000;
+    println!(
+        "cold sweep {}: rows held {n} ({gone} swept), whole list {ms:.1} ms each, rss grew {grew} MB",
+        if sweep { "on" } else { "off" }
+    );
 }
