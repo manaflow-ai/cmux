@@ -79,6 +79,67 @@ extension FeedWebEngineBoundTests {
         }
     }
 
+    /// The row the screen's top edge cuts takes a new web height at rest, its change on screen (its body's end): the
+    /// row being read, the first whose top is on screen, keeps its top, and the cut row grows or shrinks above it,
+    /// the rule an apply keeps (``FeedListController/readerRow(changing:)``). #70023 r3 M1: the settle batch kept the
+    /// cut row's own top instead, so its held height going in at rest moved the row being read by the change
+    /// (FeedArrivalShiftUITests' Fling pressure84 at 6aedbb8d: "rest still ... screen -26.0 ... size -26.0 [resize 1
+    /// reader]"). Red before the fix: m13 moved by the change.
+    @Test func aCutRowsHeightGoingInAtRestKeepsTheRowBeingReadInPlace() async {
+        await Self.withRig(rows: 40, "cut-row") { rig in
+            let table = rig.table, list = rig.list
+            @MainActor func rowTop(_ row: Int) -> CGFloat {
+                table.rectForRow(at: IndexPath(row: row, section: 1)).minY - table.adjustedContentInset.top
+            }
+            // Down to m12 a screen at a time (every row above drawn), then m12's top 40 pt above the screen's top: the
+            // top edge cuts it, and m13 is the first row whose top is on screen.
+            while rowTop(12) > table.contentOffset.y + 1 {
+                table.setContentOffset(CGPoint(x: 0, y: min(rowTop(12), table.contentOffset.y + 500)), animated: false)
+                await Self.settled(rig.window, list)
+            }
+            table.setContentOffset(CGPoint(x: 0, y: rowTop(12) + 40), animated: false)
+            await Self.settled(rig.window, list)
+            @MainActor func drawn(_ id: String) -> CGRect? {
+                Self.cellFor(rig, id).map { $0.convert($0.bounds, to: rig.window) }
+            }
+            let screenTop = table.convert(CGPoint(x: 0, y: table.contentOffset.y + table.adjustedContentInset.top), to: rig.window).y
+            guard let cut0 = drawn("m12"), let read0 = drawn("m13"), cut0.minY < screenTop - 30, cut0.maxY > screenTop + 0.5,
+                  read0.minY >= screenTop - 0.5 else {
+                Issue.record("m12 is not the row the top edge cuts with m13 read below it: m12=\(String(describing: drawn("m12"))) m13=\(String(describing: drawn("m13"))) top=\(screenTop)")
+                return
+            }
+            // Its body drawn 26 pt shorter (taller when it is short), measured while the Feed moves: held, applied at
+            // rest. The change is at the body's shorter end, on screen: the case the settle kept the cut row's top for.
+            guard let host = Self.cellFor(rig, "m12").flatMap({ Self.webHost(in: $0) }) else {
+                Issue.record("m12 has no web body")
+                return
+            }
+            let body = host.bounds.height
+            let change: CGFloat = body > 60 ? -26 : 26
+            let changeAt = host.convert(host.bounds, to: rig.window).minY + min(body, body + change)
+            #expect(changeAt > screenTop + 0.5, "m12's change starts above the screen (\(changeAt) against \(screenTop)): not the case")
+            Self.nudge(rig)
+            list.rowWebHeight("m12", body + change)
+            var readTops: [CGFloat] = []
+            await Self.wait(seconds: 5, in: rig.window) {
+                if let y = drawn("m13")?.minY { readTops.append(y) }
+                return abs((drawn("m12")?.height ?? cut0.height) - cut0.height) > 10
+            }
+            await Self.frames(rig.window, 4)
+            if let y = drawn("m13")?.minY { readTops.append(y) }
+            guard let cut1 = drawn("m12"), let read1 = drawn("m13") else {
+                Issue.record("m12 or m13 left the screen")
+                return
+            }
+            let readMoved = readTops.map { abs($0 - read0.minY) }.max() ?? 0
+            let grew = cut1.height - cut0.height
+            Self.report("cut-row", "change=\(change) grew=\(grew) cutTop \(cut0.minY)->\(cut1.minY) readTop \(read0.minY)->\(read1.minY) maxReadMove=\(readMoved) samples=\(readTops.count)")
+            #expect(abs(grew) > 10, "m12 never took its new height (\(grew) pt)")
+            #expect(readMoved <= 0.5, "the row being read (m13) moved \(readMoved) pt on screen when the cut row's height went in at rest")
+            #expect(abs((cut1.minY - cut0.minY) + grew) <= 1, "the cut row's top moved \(cut1.minY - cut0.minY) pt for its \(grew) pt change: it should change above m13")
+        }
+    }
+
     static func cellFor(_ rig: Rig, _ id: String) -> UITableViewCell? {
         guard let row = Int(id.dropFirst()) else { return nil }
         return rig.table.cellForRow(at: IndexPath(row: row, section: 1))
@@ -135,9 +196,12 @@ extension FeedWebEngineBoundTests {
     /// end and never drawn over the next row. A reader's drag (bursts with pauses that end as soon as rows take web
     /// views, so their heights arrive while it moves again), recorded frame by frame, with a frame strip.
     /// `lines`: bodies of short math lines (a list), whose drawing is taller than its estimate; else two-line prose.
+    /// Five lines keep the text stand-in under the collapsed body's cap (224 pt, Show more past 252) on a 402 pt
+    /// phone: with seven, the stand-in (263 pt) and the drawing (308 pt) are both cut to the cap there, so the row's
+    /// height never changes while it waits and the case shows nothing.
     @Test(arguments: [false, true]) func aRowWaitingForItsHeightShowsItsBodyWhole(_ lines: Bool) async throws {
         let tag = UUID().uuidString.prefix(8)
-        let salt = lines ? " (\(tag))\n" + (1 ... 7).map { "- $x_{\($0)} = \($0)$" }.joined(separator: "\n") + "\n" : " (\(tag))"
+        let salt = lines ? " (\(tag))\n" + (1 ... 5).map { "- $x_{\($0)} = \($0)$" }.joined(separator: "\n") + "\n" : " (\(tag))"
         let name = lines ? "held-fit-lines" : "held-fit"
         await Self.withRig(rows: 60, name, salt: salt) { rig in
             let table = rig.table, list = rig.list

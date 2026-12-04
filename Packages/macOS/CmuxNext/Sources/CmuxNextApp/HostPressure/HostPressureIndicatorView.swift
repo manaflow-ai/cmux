@@ -16,8 +16,8 @@ import CmuxNextHostPressureTunables
 /// Off by default (`HostPressureTunables.enabled`): it subscribes to the app's `HostPressureService` only
 /// while `HostPressureSampling.samples` holds (the toggle is on and its window can be seen). Stop condition: the
 /// toggle going off, or the window (or the whole app) hiding, minimizing, being fully occluded or
-/// closing, unsubscribes it, and the service stops the monitor and its one 15 s
-/// timer when no window is subscribed. Cleanup: leaving the window, and deinit,
+/// closing, unsubscribes it, and the service stops the monitor and its memory
+/// pressure source when no window is subscribed. Cleanup: leaving the window, and deinit,
 /// cancel the notification, toggle and level observations (from any thread) and
 /// unsubscribe (`HostPressureSubscription` ends itself if it is released without that). While the toggle is off it never creates the service at all.
 final class HostPressureIndicatorView: NSView {
@@ -110,7 +110,7 @@ final class HostPressureIndicatorView: NSView {
 
     /// The gate's inputs now: the toggle and whether the window can be seen. A forced level
     /// (Debug Settings only, for captures) counts as seen while the indicator is in a window:
-    /// capture minis run windows the occlusion state calls hidden. The 15 s read then runs while
+    /// capture minis run windows the occlusion state calls hidden. The monitor then runs while
     /// the level stays forced; Off restores the window gate, and leaving the window still stops it.
     var sampling: HostPressureSampling {
         let forced = HostPressureTunables.force.value(in: store) != .off && window != nil

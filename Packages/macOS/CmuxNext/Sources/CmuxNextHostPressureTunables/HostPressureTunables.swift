@@ -57,7 +57,7 @@ public nonisolated struct HostPressureTunables {
 
     /// Off (the default; Lawrence 2026-11-02: "get rid of host-pressure warning by default, can be enabled
     /// in cmd shift p tho"): no service, no timer, no reads. On (Debug Settings, or the palette's Show Host
-    /// Pressure Warning, `hostPressure.showWarning`): each seen window subscribes; one monitor reads every 15 s.
+    /// Pressure Warning, `hostPressure.showWarning`): each seen window subscribes; one monitor reads on events (a window coming into sight, memory pressure), never on a timer.
     public static let enabled = Tunable<Bool>.toggle(
         "hostPressure.enabled", section, "Show the host pressure indicator",
         help: "Off by default; the palette's Show Host Pressure Warning turns it on. On: a still gauge after the toolbar band when this Mac is busy or overloaded, with a popover of the load, acpmux's reasons and its busiest sessions. It reads the host every 15 seconds only while a window can be seen. Off: no indicator, no timer and no reads.",

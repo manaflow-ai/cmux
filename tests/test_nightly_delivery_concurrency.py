@@ -47,6 +47,10 @@ SHARED_NIGHTLY_GROUPS = {
     "await-release-surface-ack": "nightly-next-promote-ack",
     "publish-nightly": "release-publish-",
     "republish-nightly-deltas": "release-",
+    # The macOS VM matrix checks a build and builds nothing; its runs share the VM host's image cache and disk floor.
+    # A newer run's pending matrix job replacing an older one only withholds the older build (its waits fail closed);
+    # the newer build is the one checked, so no backlog of stale checks builds up on the one host.
+    "macos-matrix-nightly": "macos-matrix-vm-host",
 }
 
 
@@ -55,11 +59,12 @@ SHARED_NIGHTLY_GROUPS = {
 # one, and main's tick promotes nothing while one is pending (run_holds_group), so none is ever replaced; other
 # runs' nightly-next-one stays run-scoped. tests/test_nightly_next_push_slot_at_build.py evaluates it.
 PUSH_SLOT_JOBS = {
-    # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33).
+    # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33); no picked host takes the run's own
+    # slot, never a shared one (#70704).
     "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
                         "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
                         "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-                        "needs.pick-nightly-next-signer.outputs.host || 'cmux15') || 'nightly-next-one-push') || "
+                        "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                         "format('nightly-next-one-{0}', github.run_id) }}",
 }
 
@@ -95,8 +100,10 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # newest head builds and signs (Leo, 2026-11-05: "why do multiple merges even build the f***ing
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
-    # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group.
-    assert re.match(r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ github\.ref == 'refs/heads/nightly-next' && "
+    # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the
+    # build-only Xcode 27.2 verification dispatch (#69631) comes before it, run-scoped, so it never joins that group.
+    assert re.match(r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
+                    r"github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
                     r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
                     r"format\('run-\{0\}', github\.run_id\)\) \|\|",
