@@ -14,8 +14,8 @@ import Testing
 /// acted workspace and 300 others (the STRESS tab mix and agent chat workspaces). For each step this suite counts
 ///
 /// - the observation trackings the step woke (`ObservationWakes`: the counted wrappers, and since this suite the
-///   per-workspace trackings of the control snapshot cache): the two counts must be equal, and a failure names each
-///   site that woke more often in the larger session and by how much;
+///   per-workspace trackings of the control snapshot cache): no site may wake more often in the larger session, and a
+///   failure names each site that did and by how much;
 /// - the control snapshot cache's per-workspace entries that the publish after the step built again: at most the
 ///   acted workspace's (both workspaces of a switch), in either session. A failure names the parts of a far
 ///   workspace's chat title build that the step changed: the value every workspace's build reads.
@@ -61,9 +61,11 @@ struct ActionWakesDoNotGrowWithSessionTests {
     @Test(.timeLimit(.minutes(10)), arguments: ActionWakesStep.allCases)
     func anActionWakesAsManyObserversInALargeSessionAsInASmallOne(_ step: ActionWakesStep) async throws {
         let (small, large) = try await Self.pair(step)
-        let fewer = small.wakes.filter { $0.value > large.wakes[$0.key, default: 0] }.map { "\($0.key) \($0.value) -> \(large.wakes[$0.key, default: 0])" }
-        #expect(large.total == small.total,
-                "\(step.rawValue) woke \(small.total) observers with \(Self.small) other workspaces and \(large.total) with \(Self.large); grew: \(Self.grew(small, large)); fewer: \(fewer)")
+        // Growth only: a paced pass (`SidebarSameTurn`: a pass slower than its frame runs again after it, on a timer) can
+        // be unarmed when the larger session's step runs, so that session can wake one observer fewer; never more.
+        let grew = Self.grew(small, large)
+        #expect(grew.isEmpty && large.total <= small.total,
+                "\(step.rawValue) woke \(small.total) observers with \(Self.small) other workspaces and \(large.total) with \(Self.large); grew: \(grew)")
     }
 
     @Test(.timeLimit(.minutes(10)), arguments: ActionWakesStep.allCases)

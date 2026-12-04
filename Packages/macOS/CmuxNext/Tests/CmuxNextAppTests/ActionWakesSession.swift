@@ -6,6 +6,7 @@ import CmuxNextBridge
 import CmuxNextCompat
 @testable import CmuxNextControl
 @testable import CmuxNextDaemon
+import CmuxNextTabs
 import Foundation
 import Synchronization
 import Testing
@@ -144,12 +145,26 @@ final class ActionWakesSession {
                 && $0.screens.flatMap(\.panes).flatMap(\.tabs).count == 6 }
             let session = ActionWakesSession(services: services, store: store, controller: controller, publisher: publisher,
                                              frames: frames, far: far)
+            try session.holdCloudChatsAndAFirstChat()
             await session.settle()
             try #require(store.workspaces.count == others + 1, "fixture: \(store.workspaces.count) workspaces, not \(others + 1)")
             let shown = try session.content.panes.count
             try #require(shown == 3, "fixture: the window shows \(shown) of the acted workspace's 3 panes")
             return try await body(session)
         }
+    }
+
+    /// The state a lived-in session holds and a fresh one does not, so every chat title build takes the paths it takes
+    /// there: a Mac tab that shows a Cloud chat in place (`CloudFrontedChats`), a Cloud start's title on another tab
+    /// (`AgentCloudStartTitles`), and a new workspace's first chat in flight (`AgentTabStore.firstChats`).
+    private func holdCloudChatsAndAFirstChat() throws {
+        let fronted = try tab(Self.surface(2, 6)), started = try tab(Self.surface(3, 1))
+        let fronts = services.agentTabs.frontedChats
+        fronts.defaults = { nil }  // kept in memory only
+        fronts.front(AgentTabKey(machine: MachineRegistry.localID, key: fronted.id),
+                     with: AgentTabCloudFront(machine: "cloud-machine", key: "tab_cloud", workspace: "cloud-workspace"))
+        services.cloudStartTitles.begin(started, task: "a Cloud start", untitled: "Agent")
+        services.agentTabs.seedFirstChat(AgentPaneSeed(), in: WorkspaceHandle(rawValue: 999_999))
     }
 
     // MARK: Driving it
