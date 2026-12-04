@@ -101,6 +101,10 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var notice: String?
     /// The page's focused text field (`rb.text_input`): the keyboard rises for it.
     public private(set) var field: StreamedBrowserField?
+    /// The page's software keyboard shows (or is asked for). A Keyboard button sets it: the
+    /// page's own, or the one in the browser's bottom row with the horizontal tabs. The page
+    /// itself, its key bar's Hide Keyboard and a swipe down clear it.
+    public var keyboard = false
     /// The newest numbers for the overlay: frames per second, kbit/s,
     /// capture-to-decoded latency (median of the last second), decode time.
     public private(set) var meter = Meter()

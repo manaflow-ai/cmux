@@ -1,8 +1,11 @@
 #if os(iOS)
 import AVFoundation
 import CmuxMobileDesign
+import os
 import SwiftUI
 import UIKit
+
+private let log = Logger(subsystem: "dev.cmux.mobile", category: "browser-stream")
 
 /// The live page of a streamed browser tab: the Mac's frames, laid out
 /// between the status bar and the tab toolbar at this phone's size, with
@@ -11,7 +14,10 @@ public struct StreamedBrowserPage: View {
     let model: StreamedBrowserModel
     var insets: EdgeInsets
     var reportScroll: @MainActor (CGFloat) -> Void
-    @State private var keyboard = false
+    var controls: Controls
+    /// The page draws its own Keyboard button. Off when the browser's bottom row has it (the
+    /// horizontal tabs' `[‹ ›] [address] [keyboard]`).
+    var keyboardButton: Bool
     /// The keyboard rose because the page focused a field (it goes when the field does).
     @State private var raisedForField = false
     /// A JavaScript prompt's answer while its alert shows.
@@ -21,15 +27,42 @@ public struct StreamedBrowserPage: View {
     /// What the page says when the Mac cannot stream browser tabs.
     public static let unavailableText = String(localized: "Browser tabs aren't available from this Mac.")
 
-    public init(model: StreamedBrowserModel, insets: EdgeInsets, reportScroll: @escaping @MainActor (CGFloat) -> Void) {
+    /// Where the tab toolbar puts its floating controls at the page's bottom corners (TabsKit's
+    /// Thumb Dock, the page's ‹ › at the bottom left): the Keyboard button at the bottom right
+    /// takes the same size, inset and center line, so the two read as one row.
+    public struct Controls: Sendable, Equatable {
+        /// The control's height and the Keyboard circle's diameter (TabsKit `metrics.control`).
+        public var size: CGFloat
+        /// From the screen's side edge (TabsKit `metrics.topSideInset` with the top bar).
+        public var side: CGFloat
+        /// The least room under the control, from the screen's bottom (TabsKit's
+        /// `max(safeBottom, 20)`).
+        public var bottomFloor: CGFloat
+
+        public init(size: CGFloat = 48, side: CGFloat = 20, bottomFloor: CGFloat = 20) {
+            self.size = size
+            self.side = side
+            self.bottomFloor = bottomFloor
+        }
+
+        /// The Keyboard button's distance above the page's bottom edge, for a page whose
+        /// bottom inset is `bottomInset`: the dock rests `max(safeBottom, 20)` above the
+        /// screen's bottom.
+        public func lift(bottomInset: CGFloat) -> CGFloat { max(0, bottomFloor - bottomInset) }
+    }
+
+    public init(model: StreamedBrowserModel, insets: EdgeInsets, controls: Controls = Controls(), keyboardButton: Bool = true,
+                reportScroll: @escaping @MainActor (CGFloat) -> Void) {
         self.model = model
         self.insets = insets
+        self.controls = controls
+        self.keyboardButton = keyboardButton
         self.reportScroll = reportScroll
     }
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            StreamSurface(model: model, keyboard: $keyboard, reportScroll: reportScroll)
+            StreamSurface(model: model, keyboard: Bindable(model).keyboard, shown: model.keyboard, controls: controls, reportScroll: reportScroll)
                 .accessibilityIdentifier("browser.stream")
             if model.phase == .unavailable {
                 unavailable
@@ -46,17 +79,22 @@ public struct StreamedBrowserPage: View {
             }
             // Opens the keyboard; while it shows, the bar above it has Hide Keyboard
             // (this button would sit under the keyboard).
-            if !keyboard {
+            // It sits on the ‹ › dock's center line, at its size and its inset from the edge
+            // (I30: it was 44 pt, 12 pt from the edge, 10 pt above the dock's center).
+            if keyboardButton, !model.keyboard {
                 Button {
-                    keyboard = true
+                    model.keyboard = true
                 } label: {
                     Image(systemName: "keyboard")
                         .font(.system(size: 17, weight: .medium))
-                        .frame(width: 44, height: 44)
+                        .frame(width: controls.size, height: controls.size)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.cmuxPressGlass)
                 .glassEffect(.regular.interactive(), in: .circle)
-                .padding(12)
+                .padding(.trailing, controls.side)
+                .padding(.bottom, controls.lift(bottomInset: insets.bottom))
+                .transition(.opacity)
                 .accessibilityLabel(Text("Keyboard"))
                 .accessibilityIdentifier("browser.keyboard")
             }
@@ -79,16 +117,20 @@ public struct StreamedBrowserPage: View {
         // keeps the focused field in view as its viewport shrinks.
         .onChange(of: model.field) { _, after in
             // A field gained focus (a new one too, after the person lowered the keyboard).
-            if after != nil, !keyboard {
-                keyboard = true
+            if after != nil, !model.keyboard {
+                model.keyboard = true
                 raisedForField = true
             } else if after == nil, raisedForField {
-                keyboard = false
+                model.keyboard = false
                 raisedForField = false
             }
         }
-        .onChange(of: keyboard) { _, shown in if !shown { raisedForField = false } }
-        .onDisappear { model.setVisible(false) }
+        .onChange(of: model.keyboard) { _, shown in if !shown { raisedForField = false } }
+        .onDisappear {
+            model.setVisible(false)
+            // A page that leaves the screen takes its keyboard with it.
+            model.keyboard = false
+        }
         // The page's `<select>`: its options in a sheet. Swiping it away cancels; the page
         // closing the popup itself closes the sheet.
         .sheet(item: Binding(get: { model.selectMenu }, set: { [shown = model.selectMenu?.token] next in
@@ -273,6 +315,10 @@ public struct StreamedBrowserCard: View {
 struct StreamSurface: UIViewRepresentable {
     let model: StreamedBrowserModel
     @Binding var keyboard: Bool
+    /// The keyboard's state as a value, so a change from outside the page (the bottom row's
+    /// Keyboard toggle) updates the view.
+    var shown = false
+    var controls = StreamedBrowserPage.Controls()
     var reportScroll: @MainActor (CGFloat) -> Void
 
     func makeUIView(context: Context) -> StreamView {
@@ -285,6 +331,7 @@ struct StreamSurface: UIViewRepresentable {
 
     func updateUIView(_ view: StreamView, context: Context) {
         view.reportScroll = reportScroll
+        view.controls = controls
         view.fieldChanged()
         if keyboard, !view.isFirstResponder {
             // Not in a window yet, or focus held elsewhere: the button comes back.
@@ -314,7 +361,23 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     /// The software keyboard's frame on the screen, when it shows: `covered` is
     /// worked out again at each layout (rotation, split view), not only per notification.
     private var keyboardOnScreen: CGRect?
-    private lazy var keyBar = StreamKeyBar(target: self)
+    /// The page's floating controls (the Keyboard button's), which the key bar's Hide
+    /// Keyboard lines up under.
+    var controls = StreamedBrowserPage.Controls() {
+        didSet { if controls != oldValue { keyBar?.controls = controls } }
+    }
+    private var keyBar: StreamKeyBar?
+    /// The picture that was on the layer, held in its frame while the layer changes to a
+    /// picture of a new size: the layer draws an enqueued picture a frame or more after the
+    /// layout commits, and for that long the old picture, fitted into the new frame, lost
+    /// width (I30: 227 of 390 pt in a UI test on an iPhone 16e). Its black backing covers the
+    /// new frame too, so nothing else shows around it.
+    private let held = CALayer()
+    private let heldPicture = CALayer()
+    /// The size of the picture the layer is changing to, while `held` shows.
+    private var awaitedPicture: CGSize?
+    private var heldUntil: CFTimeInterval = 0
+    private var heldWatch: CADisplayLink?
     /// Find in page: the system find bar; the Mac's browser finds (`rb.find`).
     private lazy var finder = StreamedBrowserFindController(model: model)
 
@@ -323,8 +386,28 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         video = model.decoder.layer
         super.init(frame: .zero)
         backgroundColor = .black
+        // The picture is drawn at the view's full width from its top (`videoFrame`): a
+        // picture taller than the page (the keyboard just rose) is cut at the bottom, never
+        // shrunk.
+        clipsToBounds = true
         video.removeFromSuperlayer()
         layer.addSublayer(video)
+        held.backgroundColor = UIColor.black.cgColor
+        held.isHidden = true
+        heldPicture.contentsGravity = .resize
+        held.addSublayer(heldPicture)
+        layer.insertSublayer(held, above: video)
+        // A picture of a new size (the Mac answered a new page size): it draws and the layer
+        // is laid out for it in one main-thread turn, the old picture held over it until the
+        // layer shows the new one. Until then every layout keeps the frame of the picture
+        // still on the layer (`pictureSize`).
+        model.decoder.setPictureResize { [weak self] size, previous, draw in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.hold(previous, until: size) }
+                draw()
+                MainActor.assumeIsolated { self?.placeVideo() }
+            }
+        }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 1
@@ -383,11 +466,70 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         covered = coveredNow()
+        placeVideo()
+        model.layout(points: pageSize, screenScale: Double(window?.screen.scale ?? traitCollection.displayScale))
+    }
+
+    /// Where the picture is drawn: the view's full width from its top, as tall as the
+    /// picture's own aspect makes it (before the first picture, the visible page).
+    ///
+    /// Only the height ever follows the page: when the keyboard rises, the page asks the
+    /// Mac for a shorter page at the same width, and until that picture comes the taller
+    /// one stays put, cut by the keyboard. The layer used to be the visible page itself,
+    /// and the old picture, fitted into it, shrank in width too for a frame or two (I30:
+    /// 430 to 247 pt on an iPhone 16 Plus).
+    static func videoFrame(width: CGFloat, page: CGSize, picture: CGSize?) -> CGRect {
+        guard let picture, picture.width > 0, picture.height > 0, width > 0 else {
+            return CGRect(origin: .zero, size: page)
+        }
+        return CGRect(x: 0, y: 0, width: width, height: (width * picture.height / picture.width).rounded())
+    }
+
+    /// Holds `previous` in the frame the layer showed it in, over a black backing as tall as
+    /// the frame of a picture of `size`, until the layer shows that picture.
+    fileprivate func hold(_ previous: BrowserVideoDecoder.PictureImage?, until size: CGSize) {
+        guard let previous, video.frame.width > 0 else { return }
+        let next = Self.videoFrame(width: bounds.width, page: pageSize, picture: size)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        video.frame = CGRect(origin: .zero, size: pageSize)
+        held.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(video.frame.maxY, next.maxY))
+        heldPicture.frame = video.frame
+        heldPicture.contents = previous.image
+        held.isHidden = false
         CATransaction.commit()
-        model.layout(points: pageSize, screenScale: Double(window?.screen.scale ?? traitCollection.displayScale))
+        awaitedPicture = size
+        // The layer shows a picture within a few frames; past this it lets go anyway.
+        heldUntil = CACurrentMediaTime() + 0.5
+        guard heldWatch == nil else { return }
+        let watch = CADisplayLink(target: self, selector: #selector(watchHeld(_:)))
+        watch.add(to: .main, forMode: .common)
+        heldWatch = watch
+    }
+
+    /// Each frame while `held` shows: lets go once the layer shows the awaited picture.
+    @objc private func watchHeld(_ link: CADisplayLink) {
+        let shown = video.sampleBufferRenderer.displayedPixelBuffer()
+            .map { CGSize(width: CVPixelBufferGetWidth($0), height: CVPixelBufferGetHeight($0)) }
+        let drawn = shown != nil && shown == awaitedPicture
+        guard drawn || link.timestamp >= heldUntil else { return }
+        if !drawn { log.info("held picture let go at its deadline: the layer showed \(String(describing: shown)), awaiting \(String(describing: self.awaitedPicture))") }
+        link.invalidate()
+        heldWatch = nil
+        awaitedPicture = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        held.isHidden = true
+        heldPicture.contents = nil
+        CATransaction.commit()
+    }
+
+    fileprivate func placeVideo() {
+        let frame = Self.videoFrame(width: bounds.width, page: pageSize, picture: model.decoder.pictureSize)
+        guard video.frame != frame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        video.frame = frame
+        CATransaction.commit()
     }
 
     private func css(_ point: CGPoint) -> (x: Double, y: Double) { model.css(point, in: pageSize) }
@@ -662,7 +804,12 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     }
 
     /// The keys iOS lacks (Escape, Tab, arrows, shortcuts), Paste and Done.
-    override var inputAccessoryView: UIView? { keyBar }
+    override var inputAccessoryView: UIView? {
+        if let keyBar { return keyBar }
+        let bar = StreamKeyBar(target: self, controls: controls)
+        keyBar = bar
+        return bar
+    }
 
     var hasText: Bool { true }
     var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }
@@ -717,58 +864,6 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     func done() { _ = resignFirstResponder() }
 }
 
-/// The bar above the keyboard of a streamed page.
-final class StreamKeyBar: UIInputView {
-    init(target: StreamView) {
-        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 46), inputViewStyle: .keyboard)
-        allowsSelfSizing = true
-        let scroll = UIScrollView()
-        scroll.showsHorizontalScrollIndicator = false
-        let stack = UIStackView()
-        stack.axis = .horizontal
-        stack.spacing = 2
-        func button(_ symbol: String, _ title: String, id: String, _ action: @escaping () -> Void) -> UIButton {
-            var config = UIButton.Configuration.plain()
-            config.image = UIImage(systemName: symbol)
-            config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
-            let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
-            button.accessibilityLabel = title
-            button.accessibilityIdentifier = "browser.key.\(id)"
-            return button
-        }
-        for key in StreamedBrowserKey.allCases {
-            stack.addArrangedSubview(button(key.symbol, key.title, id: key.rawValue) { [weak target] in target?.send(key) })
-        }
-        stack.addArrangedSubview(button("doc.on.clipboard", String(localized: "Paste"), id: "paste") { [weak target] in
-            target?.pastePhoneClipboard()
-        })
-        let done = button("keyboard.chevron.compact.down", String(localized: "Hide Keyboard"), id: "done") { [weak target] in
-            target?.done()
-        }
-        for view in [scroll, stack, done] { view.translatesAutoresizingMaskIntoConstraints = false }
-        scroll.addSubview(stack)
-        addSubview(scroll)
-        addSubview(done)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
-            scroll.trailingAnchor.constraint(equalTo: done.leadingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-            done.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
-            done.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 46),
-        ])
-        accessibilityIdentifier = "browser.keys"
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-}
 #endif
 
 #if os(iOS)
