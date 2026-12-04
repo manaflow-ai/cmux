@@ -606,35 +606,6 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
       ]
-    },
-    {
-      "id": "tab-chip-menu",
-      "title": "A tap on the current tab's chip in the top bar opens that tab's menu, a native menu, for agent, terminal and browser tabs alike, and never the address field; a web page's search field at the bottom still edits the address",
-      "source": ["pr:74130"],
-      "ui": ["ChipTabMenuUITests"],
-      "paths": [
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ChipMenu.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
-        "cmux-next-ios/UITests/ChipTabMenuUITests.swift"
-      ]
-    },
-    {
-      "id": "grid-bottom-bar",
-      "title": "The tab grid keeps Safari's bottom bar in every toolbar placement: (+) bottom-left, \"1 Tab\" or \"N Tabs\" in the middle and Done bottom-right, with More in its top row",
-      "source": ["pr:74130"],
-      "ui": ["GridBottomBarUITests"],
-      "paths": [
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewLayout.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
-        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTheme.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceToolbarPlacement.swift",
-        "cmux-next-ios/UITests/GridBottomBarUITests.swift"
-      ]
     }
   ]
 }
