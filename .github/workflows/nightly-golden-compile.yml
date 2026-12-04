@@ -37,7 +37,7 @@ jobs:
   compile:
     if: github.repository == 'manaflow-ai/cmux'
     name: golden Release compile
-    runs-on: ${{ vars.CMUX_GOLDEN_COMPILE_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER }}
+    runs-on: ${{ vars.CI_NIGHTLY_NEXT_BUILD_RUNNER }}
     timeout-minutes: 45
     permissions:
       contents: write # refs/golden/compile
