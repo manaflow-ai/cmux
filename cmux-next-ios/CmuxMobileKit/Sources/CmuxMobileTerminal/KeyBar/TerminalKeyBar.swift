@@ -14,26 +14,18 @@ struct TerminalKeyBar: View {
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
+    /// How far the row is scrolled past its start, up to the fade's band
+    /// (points): past it the fade no longer changes, so the bar stops updating.
+    @State private var scrolled: CGFloat = 0
+    @State private var position = ScrollPosition()
 
     var body: some View {
-        ScrollView(.horizontal) {
-            // Its own view, fed only reference types, so SwiftUI skips the
-            // ~30 glass keys' bodies when the bar's body runs again with the
-            // same inputs.
-            KeyBarScrollerKeys(model: model, clipped: clipped)
-        }
-        .scrollIndicators(.hidden)
-        // Apple's scroll edge effect, not a hand-made mask: keys soften as
-        // they slide under the pinned keys (the scroller's leading bar, so
-        // the system draws the effect behind them) and off the trailing
-        // edge. Soft, the style iOS gives a toolbar over scrolling content
-        // (HIG, Scroll views: "scroll edge effect"). The mask it replaces sat
-        // over the system Paste control, which draws nothing when it judges
-        // itself covered (the blank key between Shift and Tab).
-        .scrollEdgeEffectStyle(.soft, for: .horizontal)
-        // The pinned keys are the scroller's leading bar, as a toolbar is a
-        // scroll view's: the keys scroll under them.
-        .safeAreaBar(edge: .leading, spacing: TerminalDockMetrics.keySpacing) {
+        // The pinned keys sit beside the scroller, not over it: the scroller
+        // starts after them and clips its keys at its own bounds, so no key
+        // is ever drawn under or through the pinned keys' glass (as a
+        // `safeAreaBar` they let keys scroll under their glass and show
+        // through it).
+        HStack(spacing: 0) {
             GlassEffectContainer(spacing: 0) {
                 HStack(spacing: 6) {
                     KeyboardToggleKey(model: model)
@@ -43,15 +35,62 @@ struct TerminalKeyBar: View {
                 }
                 .padding(.leading, TerminalDockMetrics.horizontalInset)
             }
-            // The gaps between the pinned keys take their taps too, so none
-            // falls through to a hidden key scrolled under them.
             .contentShape(.rect)
+            ScrollView(.horizontal) {
+                // Its own view, fed only reference types, so SwiftUI skips the
+                // ~30 glass keys' bodies when the bar's body runs again with the
+                // same inputs.
+                KeyBarScrollerKeys(model: model, clipped: clipped)
+            }
+            .scrollIndicators(.hidden)
+            .scrollPosition($position)
+            #if DEBUG
+            // UI tests and captures: the row starts scrolled this far
+            // (`-cmux-mobile-keybar-offset POINTS`).
+            .task {
+                guard let offset = KeyBarDebug.initialOffset else { return }
+                try? await Task.sleep(for: .seconds(1))
+                position.scrollTo(x: offset)
+            }
+            #endif
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.x
+            } action: { _, new in
+                // The raw offset, as classic's: the gap before the first key
+                // is a content inset (rest offset -4), so the fade begins only
+                // once a key reaches the scroller's edge.
+                let clamped = min(KeyRowFade.width, max(0, (new * 2).rounded() / 2))
+                if clamped != scrolled { scrolled = clamped }
+            }
+            // The trailing edge keeps iOS's soft scroll edge effect.
+            .scrollEdgeEffectStyle(.soft, for: .trailing)
+            // The leading edge is classic cmux iOS's fade (Aziz, 2026-12-03:
+            // "see how we implemented it in cmux classic ios app cause it did
+            // it perfectly"): keys dissolve over 24 pt as they reach the
+            // pinned keys, more the farther the row is scrolled, and not at
+            // all at rest (`KeyRowFade`). Classic masked its scroller; here
+            // the band is drawn over the keys in the terminal's background,
+            // which over the dock's solid backing is the same picture
+            // (key x a + background x (1 - a)). A mask over the scroller
+            // would also cover the system Paste control, which draws nothing
+            // when it judges itself covered; this band covers only the
+            // leading 24 pt.
+            .scrollEdgeEffectHidden(true, for: .leading)
+            .overlay(alignment: .leading) {
+                KeyRowLeadingFade(alpha: KeyRowFade().leadingEdgeAlpha(scrolled: scrolled),
+                                  background: Color(uiColor: model.hostTheme?.backgroundColor ?? CmuxMobileGhosttyApp.background))
+            }
+            // Room above and below the 28 pt row for the glass's touch lift,
+            // which the scroller would otherwise clip.
+            .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
+            // The gap after the pinned keys is the scroller's leading inset
+            // (classic): the scroller, and its fade, start right at the
+            // pinned keys, so keys dissolve into the gap, not against a line
+            // 4 pt short of them.
+            .contentMargins(.leading, TerminalDockMetrics.keySpacing, for: .scrollContent)
+            .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
         }
-        // Room above and below the 28 pt row for the glass's touch lift,
-        // which the scroller would otherwise clip; the row's layout height
-        // stays 28 pt.
-        .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
-        .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+        // The row's layout height stays 28 pt.
         .padding(.vertical, -KeyRowGlass.liftRoom)
         .tint(.primary)
         .accessibilityElement(children: .contain)
@@ -64,7 +103,41 @@ struct TerminalKeyBar: View {
     }
 }
 
-/// Scroller keys whose center is under the pinned keys or past the edge.
+#if DEBUG
+enum KeyBarDebug {
+    /// `-cmux-mobile-keybar-offset POINTS`: the row's starting scroll offset.
+    static let initialOffset: CGFloat? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-cmux-mobile-keybar-offset"), index + 1 < arguments.count,
+              let value = Double(arguments[index + 1]) else { return nil }
+        return CGFloat(value)
+    }()
+}
+#endif
+
+/// Classic's leading fade band, drawn over the scroller's first 24 pt in the
+/// terminal's background: opaque at the edge by `1 - alpha`, clear at the
+/// band's end. Only as tall as the keys, so it never covers terminal text
+/// in the row's lift room.
+struct KeyRowLeadingFade: View {
+    let alpha: Double
+    let background: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            LinearGradient(colors: [background.opacity(1 - alpha), background.opacity(0)],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(width: KeyRowFade().bandWidth(viewportWidth: proxy.size.width),
+                       height: TerminalDockMetrics.keyRowHeight)
+                .frame(maxHeight: .infinity)
+        }
+        .opacity(alpha < 1 ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Scroller keys whose center is past either edge of the scroller.
 /// Observable so only readers of `keys` update when a key crosses an edge.
 @Observable @MainActor
 final class KeyBarClippedKeys {
@@ -124,14 +197,13 @@ struct KeyBarScrollerKey: View {
             }
         }
         .onGeometryChange(for: Bool.self) { proxy in
-            // Measured on iOS 26.5: the scroll view's visible bounds already
-            // start after its leading bar (the pinned keys), so a key under
-            // them reads as clipped with no offset here.
+            // The scroll view starts after the pinned keys, so its visible
+            // bounds are exactly where a key can be seen.
             KeyBarClipping().isActivatable(CGRect(origin: .zero, size: proxy.size), in: proxy.bounds(of: .scrollView))
         } action: { visible in
             clipped.set(key, clipped: !visible)
         }
-        // A key under the pinned keys is neither seen, read nor tapped.
+        // A key scrolled past an edge is neither read nor tapped.
         .accessibilityHidden(isClipped)
         .allowsHitTesting(!isClipped)
     }
