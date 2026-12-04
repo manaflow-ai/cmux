@@ -980,6 +980,35 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
   home folder (or above) gets "Agent chats start in a project folder" instead of
   acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
 
+### A workspace with no folder: its own private folder (I17, 2026-12-03)
+
+A workspace with no terminal tab (or only one in the home folder) gave the phone no folder, and
+the phone told the person to open a terminal tab first. The Mac's own New Agent Chat starts such
+a chat in the workspace's private agent-home folder, `<data folder>/cmux-next/agent-home/<workspace
+key>`, which it makes (owner-only, marked made by cmux). The phone now does what the Mac does:
+
+- It asks the Mac's daemon where the chat starts: `workspace.agent_start.get {workspace}`, the
+  one rule the Mac reads (`state/agent_start.rs`: the chosen folder, a terminal's project folder,
+  else the agent-home folder; never home). Both phone lanes allow it as a read with only a
+  workspace id (cmux-mobile-host `policy.rs`, `DaemonLanePolicy`). Never a `cwd` seed: the daemon
+  checks a seed on disk, so a phone's would tell it which folders exist on the Mac.
+- acpmux's remote guard admits a Web `session/new` whose `cwd` is exactly such a folder (a direct
+  child of the agent-home base named by a workspace key, `[A-Za-z0-9_-]`, 1 to 128) and makes it
+  as the app does: every folder at or under the base a real folder, never a symlink; the missing
+  ones made 0700; the folder this user's; the made-by-cmux marker written
+  (`server/remote_guard/agent_home_folder.rs`). It is admitted outside the Web roots.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | An agent starts in an empty private folder cmux made for that workspace's chats, under every Web rule above (asking policy, no MCP servers, an asking mode, each tool approval answered by the person). |
+| Mutates or destroys objects the session does not own? | It can make an empty owner-only folder under the agent-home base, named by a workspace key. It replaces or follows nothing (a symlink anywhere refuses it). |
+| Reads local state the remote should not see? | The folder holds only what that workspace's chats wrote there. The answer names a folder the phone's own tree already shows, or the agent-home path. The base, a folder deeper in it and every other folder outside the roots stay refused. |
+| Whose objects? | The person's own workspaces. A phone that names another workspace key gets that workspace's folder, which the same phone could already chat in. |
+
+- **Tests:** acpmux `tests/remote_guard_agent_home.rs` and `agent_home_folder.rs`'s unit tests;
+  cmux-mobile-host `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`;
+  `DaemonLanePolicyResourceTests`; CmuxMobileLive `NoFolderAgentStartTests`.
+
 ## Parity with the Mac app's tab and workspace actions (`feat-cnx-ios-parity`)
 
 `verify/parity-mac.md` lists every Mac action and the phone's state. The
