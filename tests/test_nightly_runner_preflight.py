@@ -210,13 +210,9 @@ class VmPoolRoute(unittest.TestCase):
         state, routes = self.route(set())
         self.assertEqual((state, routes), ("offline", {}))
 
-    def test_an_unknown_census_routes_by_affinity_with_the_ring_fallback(self) -> None:
+    def test_an_unknown_census_queues_no_leg_on_an_unproven_label(self) -> None:
         state, routes = self.route(None)
-        self.assertEqual(state, "unknown")
-        self.assertEqual({k: v for k, v in routes["15"].items() if k != "i"},
-                         {"major": "15", "host": "cmux-macos-vm-2", "slots": 1, "leg": "primary",
-                          "fallback": "cmux-macos-vm-3", "fallback_slots": 1})
-        self.assertEqual(routes["14.0"]["fallback"], "cmux-macos-vm-5")
+        self.assertEqual((state, routes), ("offline", {}))
 
     def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
         extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
@@ -246,12 +242,8 @@ class VmPoolRoute(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
                            capture_output=True, text=True)
             lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
-        self.assertEqual(lines["vm_host"], "unknown")
-        route = json.loads(lines["vm_route"])
-        self.assertEqual(len(route), len(IMAGES["images"]))
-        self.assertEqual([r["i"] for r in route], list(range(len(route))))
-        for r in route:  # nightly.yml's runs-on reads the leg's label by its index
-            self.assertEqual(lines[f"vm_host_{r['i']}"], r["host"])
+        self.assertEqual(lines["vm_host"], "offline")
+        self.assertEqual(json.loads(lines["vm_route"]), [])
 
     def test_images_json_fits_the_legs_nightly_yml_can_place(self) -> None:
         self.assertLessEqual(len(IMAGES["images"]), preflight.VM_LEGS_MAX)

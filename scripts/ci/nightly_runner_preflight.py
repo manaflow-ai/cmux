@@ -249,8 +249,8 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
     online label after the host (never the host; "" when there is none). A label's slots are its online runners
     (1 to 2: two macOS guests per Mac), so legs on one host share its VM slots. vm_host is `offline` only on proof
     that no pool label is online (no routes then: nightly.yml skips the matrix and the build is not published),
-    `online` when one is, `unknown` without a usable census: then every major routes by affinity, with the next ring
-    label as its fallback and one slot.
+    `online` when one is, `offline` too without a usable census (named in the lines): a leg is never queued on a label nobody
+    proved online.
     Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"""
     ring = [label for label in pool.get("ring") or [] if isinstance(label, str) and label]
     affinity = pool.get("affinity") or {}
@@ -261,8 +261,15 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict) -> tuple[st
                    key=lambda name: int(VM_LABEL.match(name).group(1)))
     states = {label: label_state(env, now, label) for label in ring}
     known = any(state != "unknown" for state in states.values())
-    usable = [label for label in ring if states[label] == "online"] if known else list(ring)
+    usable = [label for label in ring if states[label] == "online"]
     lines = [f"the macOS VM pool: {', '.join(f'{label} {states[label]}' for label in ring)}"]
+    if not known:
+        # 2026-12-04 run 47336874707: a 17 min old census read `unknown`, every leg was routed to its home label blind,
+        # no runner carried any of them, and five legs sat queued 40+ min. A label nobody proved online is not queued on.
+        lines.append("::warning title=Nightly runner preflight::no usable runner census (empty, incomplete or older than "
+                     f"{MAX_AGE_S // 60} min), so no macOS VM label is proven online: the matrix is skipped (an infra skip, "
+                     "not a hold) instead of queueing legs on labels that may have no runner")
+        return "offline", [], lines
     if not usable:
         lines.append("no host of the macOS VM pool is online: the matrix is skipped and this run publishes nothing")
         return "offline", [], lines
