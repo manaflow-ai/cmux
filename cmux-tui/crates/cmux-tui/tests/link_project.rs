@@ -132,7 +132,7 @@ fn serve(connection: UnixStream, service: &FsService, home: &Path, extend: bool)
             if extend {
                 capabilities.push(cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY);
             }
-            json!({"id": id, "ok": true, "data": {"capabilities": capabilities}})
+            json!({"id": id, "ok": true, "data": {"session_id": "fixture-machine", "capabilities": capabilities}})
         } else {
             stream::answer(&id, service.call("local", &cmd, request))
         };

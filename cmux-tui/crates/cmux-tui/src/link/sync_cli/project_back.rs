@@ -61,6 +61,8 @@ const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Recorded {
     pub name: String,
+    #[serde(default)]
+    pub machine: Option<String>,
     pub remote: String,
     pub local: PathBuf,
 }
@@ -72,34 +74,54 @@ fn records_dir() -> anyhow::Result<PathBuf> {
 }
 
 /// Keeps projection `name`'s manifest (`encoded`) and folders for Bring Back.
-pub(crate) fn record(name: &str, remote: &str, local: &Path, encoded: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn record(
+    machine: Option<&str>,
+    name: &str,
+    remote: &str,
+    local: &Path,
+    encoded: &[u8],
+) -> anyhow::Result<()> {
+    let recorded = Recorded {
+        name: name.to_owned(),
+        machine: machine.map(str::to_owned),
+        remote: remote.to_owned(),
+        local: local.to_path_buf(),
+    };
+    let key = recorded.key();
     let dir = records_dir()?;
     std::fs::create_dir_all(&dir)?;
-    let manifest = dir.join(format!("{name}.manifest"));
-    let temp = dir.join(format!(".{name}.manifest.{}", std::process::id()));
+    let manifest = dir.join(format!("{key}.manifest"));
+    let temp = dir.join(format!(".{key}.manifest.{}", std::process::id()));
     std::fs::write(&temp, encoded)?;
     std::fs::rename(&temp, &manifest)?;
-    let recorded =
-        Recorded { name: name.to_owned(), remote: remote.to_owned(), local: local.to_path_buf() };
-    std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&recorded)?)?;
+    std::fs::write(dir.join(format!("{key}.json")), serde_json::to_vec(&recorded)?)?;
     Ok(())
 }
 
-/// The projection recorded for `local` at `remote`, when that folder is projected. Each move
-/// names its own projection (`project::move_key`), and a move whose Bring Back never ran (its
-/// machine deleted mid-move) leaves its record here, so one folder can have several: the one
-/// this Mac's server for the folder serves now wins, else the newest. Taking whichever the
-/// folder listing gave first sent every later Bring Back of that folder to a projection the new
-/// machine never had ("no projection chat-move-… here"; cloud-session-move-to-local-production,
-/// 11-30, 20 runs in a row).
-pub(crate) fn recorded(local: &Path, remote: &str) -> Option<Recorded> {
-    let serving = super::project::projected_at(remote)
+impl Recorded {
+    fn key(&self) -> String {
+        use sha2::{Digest as _, Sha256};
+
+        let Some(machine) = &self.machine else { return self.name.clone() };
+        let mut key = Sha256::new();
+        key.update(machine.len().to_le_bytes());
+        key.update(machine);
+        key.update(&self.name);
+        format!("record-{:x}", key.finalize())
+    }
+}
+
+/// Match the target machine before choosing a projection. The serving record wins; if its
+/// helper is gone, the newest recorded projection on that same machine can still hold edits.
+pub(crate) fn recorded(socket: &Path, local: &Path, remote: &str) -> Option<Recorded> {
+    let machine = super::project::machine_id(socket)?;
+    let serving = super::project::projected_at(&machine, remote)
         .filter(|on| std::fs::canonicalize(local).is_ok_and(|local| local == on.local))
         .map(|on| super::project::chat_name(&on.chat));
     let dir = records_dir().ok()?;
-    let mut found: Vec<Recorded> = records_at(local, remote).ok()?.collect();
+    let mut found: Vec<Recorded> = records_at(local, remote, &machine).ok()?.collect();
     found.sort_by_key(|record| {
-        std::fs::metadata(dir.join(format!("{}.json", record.name)))
+        std::fs::metadata(dir.join(format!("{}.json", record.key())))
             .and_then(|meta| meta.modified())
             .ok()
     });
@@ -132,8 +154,16 @@ pub(crate) fn all_records() -> Vec<Recorded> {
         .collect()
 }
 
-fn records_at(local: &Path, remote: &str) -> anyhow::Result<impl Iterator<Item = Recorded>> {
+fn records_at(
+    local: &Path,
+    remote: &str,
+    machine: &str,
+) -> anyhow::Result<impl Iterator<Item = Recorded>> {
     let local = std::fs::canonicalize(local)?;
+    let legacy = super::project::legacy_projected_at(machine, remote)
+        .filter(|on| std::fs::canonicalize(&on.local).is_ok_and(|path| path == local))
+        .map(|on| super::project::chat_name(&on.chat));
+    let machine = machine.to_owned();
     let remote = remote.trim_end_matches('/').to_owned();
     let entries = std::fs::read_dir(records_dir()?)?;
     Ok(entries.filter_map(move |entry| {
@@ -142,7 +172,12 @@ fn records_at(local: &Path, remote: &str) -> anyhow::Result<impl Iterator<Item =
             return None;
         }
         let found: Recorded = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-        (found.remote.trim_end_matches('/') == remote && found.local == local).then_some(found)
+        let same_machine = match found.machine.as_deref() {
+            Some(id) => id == machine,
+            None => legacy.as_deref() == Some(found.name.as_str()),
+        };
+        (same_machine && found.remote.trim_end_matches('/') == remote && found.local == local)
+            .then_some(found)
     }))
 }
 
@@ -161,10 +196,11 @@ fn detach_record(
     Ok(record)
 }
 
-fn forget(name: &str) {
+fn forget(record: &Recorded) {
     if let Ok(dir) = records_dir() {
-        let _ = std::fs::remove_file(dir.join(format!("{name}.manifest")));
-        let _ = std::fs::remove_file(dir.join(format!("{name}.json")));
+        let key = record.key();
+        let _ = std::fs::remove_file(dir.join(format!("{key}.manifest")));
+        let _ = std::fs::remove_file(dir.join(format!("{key}.json")));
     }
 }
 
@@ -185,7 +221,7 @@ pub(crate) fn back_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let found = recorded(&folder, &at)
+    let found = recorded(&socket, &folder, &at)
         .with_context(|| format!("{} is not a projected folder at {at}", folder.display()))?;
     match bring_back(&socket, &found, keep) {
         Back::Done(summary) => Ok(summary),
@@ -221,13 +257,13 @@ pub(crate) fn release_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let found = recorded(&folder, &at)
+    let found = recorded(&socket, &folder, &at)
         .with_context(|| format!("{} is not a projected folder at {at}", folder.display()))?;
     let line = json!({"cmd": "projection.release", "name": found.name, "why": why});
     match dial_answer(&socket, &line)? {
         Ok(answer) => {
-            let _ = super::project::stop_server(&found.remote);
-            forget(&found.name);
+            let _ = super::project::stop_recorded_server(&socket, &found);
+            forget(&found);
             Ok(json!({"ok": true, "released": true,
                       "freed_bytes": field(&answer, "/data/freed_bytes")}))
         }
@@ -258,7 +294,8 @@ pub(crate) fn detach_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let found = detach_record(records_at(&folder, &at)?, name.as_deref())
+    let machine = super::project::machine_id(&socket).context("cannot identify the machine")?;
+    let found = detach_record(records_at(&folder, &at, &machine)?, name.as_deref())
         .with_context(|| format!("selecting the projection of {} at {at}", folder.display()))?;
     let mut line = json!({"cmd": "projection.detach", "name": found.name});
     if let Some(chat) = chat {
@@ -382,7 +419,7 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
     let root = std::fs::canonicalize(&found.local)
         .with_context(|| format!("cannot open {}", found.local.display()))?;
     super::sync_back::check(&root)?;
-    let encoded = std::fs::read(records_dir()?.join(format!("{}.manifest", found.name)))
+    let encoded = std::fs::read(records_dir()?.join(format!("{}.manifest", found.key())))
         .context("this Mac kept no manifest for the projection")?;
     let manifest = Manifest::decode(&encoded)?;
 
@@ -517,8 +554,8 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
             Ok(answer) => {
                 dropped = field(&answer, "/data/dropped").as_bool() == Some(true);
                 freed_bytes = field(&answer, "/data/freed_bytes").as_u64();
-                let _ = super::project::stop_server(&found.remote);
-                forget(&found.name);
+                let _ = super::project::stop_recorded_server(socket, found);
+                forget(found);
             }
             Err(answer)
                 if field(&answer, "/error_code").as_str() == Some("projection.edited_since") =>

@@ -37,7 +37,7 @@ use cmux_projection::wire::{self, Part};
 use serde_json::{Value, json};
 
 use super::local::Source as Origin;
-use super::local::{self, LocalFile, Rules};
+use super::local::{self, LocalFile};
 use crate::link::seed::carry;
 use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
 
@@ -352,26 +352,42 @@ pub(crate) fn start(
     let Some(identity) = serving_identity(socket) else {
         return Ok(Err(NotProjected::Unserved));
     };
-    let machine = identity.get("session_id").and_then(Value::as_str).unwrap_or_default();
+    let Some(machine) = identity_id(&identity) else {
+        return Ok(Err(NotProjected::Unserved));
+    };
+    let local = std::fs::canonicalize(local)?;
+
     let exe = std::env::current_exe().context("cannot find this cmux binary")?;
     let log = cmux_tui_core::platform::workspace_state_dir()
         .map(|dir| dir.join("link-sync").join("projections"))
         .context("this Mac has no state folder")?;
     std::fs::create_dir_all(&log)?;
-    // The server's files go by its mount point (`stop --at`), the projection by its chat.
-    let server = name_of(remote);
+    // One active projection per mount on each machine. The record also stores the chat
+    // identity so cleanup of a previous projection cannot stop its successor.
+    let server = server_key(machine, remote);
     let name = chat_name(chat);
     // Publish the PID and served record together with respect to a concurrent stop.
     let _registration = registration_lock(&log, &server)?;
+    if let Some(on) = read_server(&log, &server) {
+        anyhow::ensure!(
+            on.machine == machine && on.local == local,
+            "a different folder is already projected at {remote} on this machine"
+        );
+        stop_registered(&log, &server)?;
+    }
     let stderr = std::fs::File::create(log.join(format!("{server}.log")))?;
     let mut command = cmux_process::Command::new(exe);
     // The store this Mac signs in to goes to the server on its stdin (never its arguments), so
     // it can keep the folder's listing there and fetch it by hash on a resume.
     let handoff = super::store::handoff();
-    command
-        .args(["link", "project", "serve", "--socket"])
-        .arg(socket)
-        .args(["--at", remote, "--name", &name]);
+    command.args(["link", "project", "serve", "--socket"]).arg(socket).args([
+        "--at",
+        remote,
+        "--name",
+        &name,
+        "--machine-id",
+        machine,
+    ]);
     // This start's identify decides for the child: a machine with `projection-extend-v1` mounts the
     // folder's head first, so the chat starts before the whole folder is listed, sent and mounted.
     command.arg(if supports(&identity, PROJECTION_EXTEND_CAPABILITY) {
@@ -383,7 +399,7 @@ pub(crate) fn start(
         command.arg("--store-stdin");
     }
     command
-        .arg(local)
+        .arg(&local)
         .stdin(if handoff.is_some() {
             cmux_process::Stdio::piped()
         } else {
@@ -406,15 +422,12 @@ pub(crate) fn start(
         .with_context(|| format!("the folder's server answered {line:?}"))?;
     if ok(&answer) {
         // It runs on as the folder's server; `cmux link project stop --at REMOTE` ends it.
-        let _ = std::fs::write(log.join(format!("{server}.pid")), child.id().to_string());
+        let pid_file = log.join(format!("{server}.pid"));
         // What it serves and to which machine: a moved chat's frozen push projects it again
         // ([`projected_at`], [`restart`]).
-        let served = ServerRecord {
-            machine: machine.to_owned(),
-            chat: chat.to_owned(),
-            local: local.to_path_buf(),
-        };
-        let _ = std::fs::write(log.join(format!("{server}.served")), served.encode());
+        let served = ServerRecord { machine: machine.to_owned(), chat: chat.to_owned(), local };
+        std::fs::write(log.join(format!("{server}.served")), served.encode())?;
+        std::fs::write(pid_file, child.id().to_string())?;
         child.detach("the folder's server outlives the start that made it");
         drop(child);
         let mut answer = answer;
@@ -435,13 +448,49 @@ pub(crate) fn start(
     )
 }
 
-/// `stop --at REMOTE`: ends the server [`start`] left running for the projection at `REMOTE`.
+/// A mount-scoped prefix for the path-only stop command. The suffix scopes it to a machine.
+fn server_prefix(remote: &str) -> String {
+    format!("{}-", name_of(remote.trim_end_matches('/')))
+}
+
+fn server_key(machine: &str, remote: &str) -> String {
+    format!("{}{}", server_prefix(remote), name_of(machine))
+}
+
+/// `stop --at REMOTE [--socket S]`: when no machine is given, only a unique matching server
+/// can be stopped. Legacy path-only registrations cannot prove which live process holds the lock.
 fn stop(args: &[String]) -> anyhow::Result<Value> {
-    let at = match args {
-        [flag, at] if flag == "--at" => at,
-        _ => bail!("usage: cmux link project stop --at REMOTE"),
+    let (at, socket) = match args {
+        [flag, at] if flag == "--at" => (at, None),
+        [flag, at, opt, socket] if flag == "--at" && opt == "--socket" => (at, Some(socket)),
+        [opt, socket, flag, at] if flag == "--at" && opt == "--socket" => (at, Some(socket)),
+        _ => bail!("usage: cmux link project stop --at REMOTE [--socket S]"),
     };
-    let stopped = stop_server(at)?;
+    let dir = servers_dir()?;
+    if !dir.exists() {
+        return Ok(json!({"ok": true, "stopped": false}));
+    }
+    let server = if let Some(socket) = socket {
+        let machine = machine_id(Path::new(socket)).context("cannot identify the machine")?;
+        Some(server_key(&machine, at))
+    } else {
+        let prefix = server_prefix(at);
+        let mut servers = std::fs::read_dir(&dir)?.filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let key = name.strip_suffix(".pid")?;
+            (key.starts_with(&prefix) && still_serving(&dir, key)).then(|| key.to_owned())
+        });
+        let server = servers.next();
+        anyhow::ensure!(servers.next().is_none(), "several machines use this mount; pass --socket");
+        server
+    };
+    let stopped = match server {
+        Some(server) => {
+            let _registration = registration_lock(&dir, &server)?;
+            stop_registered(&dir, &server)?
+        }
+        None => false,
+    };
     Ok(json!({"ok": true, "stopped": stopped}))
 }
 
@@ -468,103 +517,67 @@ pub(super) fn stop_recorded_server(
     socket: &Path,
     record: &super::project_back::Recorded,
 ) -> anyhow::Result<bool> {
+    let Some(machine) = machine_id(socket) else { return Ok(false) };
+    if record.machine.as_deref() != Some(machine.as_str()) {
+        return Ok(false);
+    }
     let dir = servers_dir()?;
-    let server = name_of(&record.remote);
-    let Some(on) = projected_at(&record.remote) else { return Ok(false) };
-    if chat_name(&on.chat) != record.name
-        || std::fs::canonicalize(&on.local).ok().as_ref() != Some(&record.local)
-        || on.machine.is_empty()
-        || machine_id(socket).as_deref() != Some(on.machine.as_str())
-    {
-        return Ok(false);
-    }
+    let server = server_key(&machine, &record.remote);
     let _registration = registration_lock(&dir, &server)?;
-    if projected_at(&record.remote).as_ref() != Some(&on) {
+    let Some(on) = read_server(&dir, &server) else { return Ok(false) };
+    if on.machine != machine || chat_name(&on.chat) != record.name || on.local != record.local {
         return Ok(false);
     }
-    stop_registered(&dir, &server, &record.remote)
+    stop_registered(&dir, &server)
 }
 
-/// Ends the server [`start`] left running for the projection at `remote`, and forgets what it
-/// served. Whether there was one to end.
-pub(crate) fn stop_server(remote: &str) -> anyhow::Result<bool> {
-    let dir = servers_dir()?;
-    let server = name_of(remote);
-    if !dir.exists() {
-        return Ok(false);
-    }
-    let _registration = registration_lock(&dir, &server)?;
-    stop_registered(&dir, &server, remote)
-}
-
-fn stop_registered(dir: &Path, server: &str, remote: &str) -> anyhow::Result<bool> {
+fn stop_registered(dir: &Path, server: &str) -> anyhow::Result<bool> {
     let pid_file = dir.join(format!("{server}.pid"));
-    let _ = std::fs::remove_file(dir.join(format!("{server}.served")));
-    let Ok(pid) = std::fs::read_to_string(&pid_file) else {
-        return Ok(false);
-    };
-    let pid = pid.trim().parse::<u32>().context("a bad pid file")?;
-    // `start` creates a new process group whose id is its pid. Signalling that group avoids
-    // terminating an unrelated process if the pid file outlives the server and the pid is reused.
-    let process_group = format!("-{pid}");
-    if !still_serving(remote) {
-        // A server that ended (it gives up, or the Mac restarted) leaves its pid file; that pid
-        // may be another process's now.
-        let _ = std::fs::remove_file(&pid_file);
-        return Ok(false);
-    }
-    let stopped = cmux_process::Command::new("kill")
-        .args(["-TERM", "--", &process_group])
-        .status()
-        .is_ok_and(|status| status.success());
-    let _ = std::fs::remove_file(&pid_file);
-    if stopped {
-        // Gone before the next server dials: a server that lived on would dial the machine again
-        // with its older manifest and mount that one back over the new one.
+    let stopped = if still_serving(dir, server) {
+        let pid =
+            std::fs::read_to_string(&pid_file)?.trim().parse::<u32>().context("a bad pid file")?;
+        anyhow::ensure!(pid > 1, "a bad projection server pid");
+        let process_group = format!("-{pid}");
+        let stopped = cmux_process::Command::new("kill")
+            .args(["-TERM", "--", &process_group])
+            .status()
+            .is_ok_and(|status| status.success());
         let deadline = Instant::now() + STOP_WAIT;
-        while Instant::now() < deadline && alive(pid) {
+        while Instant::now() < deadline && still_serving(dir, server) {
             std::thread::sleep(Duration::from_millis(20));
         }
-    }
+        // Keep the registration if its helper is still alive. Replacing it would let
+        // two helpers redial this mount and would lose the only way to stop the old one.
+        anyhow::ensure!(!still_serving(dir, server), "the projection server is still running");
+        stopped
+    } else {
+        false
+    };
+    let _ = std::fs::remove_file(pid_file);
+    let _ = std::fs::remove_file(dir.join(format!("{server}.served")));
     Ok(stopped)
 }
 
-/// The lock file a server for `remote` holds for as long as it runs ([`hold_lock`]).
-fn lock_path(remote: &str) -> anyhow::Result<PathBuf> {
-    Ok(servers_dir()?.join(format!("{}.lock", name_of(remote))))
+/// Taken before any mount or ready answer. A helper may serve only while holding this lock.
+fn hold_lock(server: &str) -> anyhow::Result<std::fs::File> {
+    let dir = servers_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!("{server}.lock")))?;
+    lock.try_lock().context("a projection server is already running for this mount")?;
+    Ok(lock)
 }
 
-/// Held by the server for `remote` until it exits, however it exits: its pid file outlives it (it
-/// gives up, the Mac restarts), and that pid may be another process's by then. None when the lock
-/// cannot be taken; the server runs on without it.
-fn hold_lock(remote: &str) -> Option<std::fs::File> {
-    let path = lock_path(remote).ok()?;
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    let file =
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
-    file.try_lock().ok()?;
-    Some(file)
-}
-
-/// Whether the pid on record for `remote` is still its server: its lock is held. A server from an
-/// older build left no lock file, and its pid is taken at its word, as before.
-fn still_serving(remote: &str) -> bool {
-    let Ok(path) = lock_path(remote) else {
-        return true;
-    };
-    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
-        return true;
+/// Whether the lock for this registration is still held by its helper.
+fn still_serving(dir: &Path, server: &str) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(dir.join(format!("{server}.lock")))
+    else {
+        return false;
     };
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
-}
-
-/// Whether process `pid` still runs (`kill -0`).
-fn alive(pid: u32) -> bool {
-    cmux_process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(cmux_process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 /// What a projection server [`start`] left serves (its `.served` file beside its pid file): the
@@ -606,9 +619,19 @@ impl ServerRecord {
 /// What the server [`start`] left for `remote` serves; None when none is on record. Read by the
 /// folder and the machine's id, not the link socket: the app's link to the machine may have been
 /// made again between a move's push and its push once the chat is frozen.
-pub(crate) fn projected_at(remote: &str) -> Option<ServerRecord> {
+pub(crate) fn projected_at(machine: &str, remote: &str) -> Option<ServerRecord> {
     let dir = servers_dir().ok()?;
-    let server = name_of(remote);
+    read_server(&dir, &server_key(machine, remote)).filter(|record| record.machine == machine)
+}
+
+/// Read an old registration for record selection only. A path-only lock does not
+/// identify the PID that owns it, so this is never used to signal an old helper.
+pub(super) fn legacy_projected_at(machine: &str, remote: &str) -> Option<ServerRecord> {
+    read_server(&servers_dir().ok()?, &name_of(remote))
+        .filter(|record| !machine.is_empty() && record.machine == machine)
+}
+
+fn read_server(dir: &Path, server: &str) -> Option<ServerRecord> {
     if !dir.join(format!("{server}.pid")).exists() {
         return None;
     }
@@ -626,27 +649,6 @@ pub(crate) fn move_key(remote: &str) -> String {
         .map_or(0, |since| since.as_nanos());
     // 64 bits of the time: the daemon's names are at most 64 letters, digits, - or _.
     format!("move-{}-{:x}", name_of(remote), u64::try_from(now).unwrap_or(u64::MAX))
-}
-
-/// [`start`] after ending the server already projecting `local` at `remote` to the same machine
-/// (an earlier push of this move, or of an earlier move of the folder there; a server projecting it
-/// to another machine runs on). The new server lists the
-/// folder as it is now: the machine mounts that manifest in place of the older one, which it would
-/// otherwise answer every read of a changed file from as `changed`, and never list a new one.
-pub(crate) fn restart(
-    socket: &Path,
-    local: &Path,
-    remote: &str,
-    chat: &str,
-) -> anyhow::Result<Result<Value, NotProjected>> {
-    if enabled() {
-        if let Some(on) = projected_at(remote) {
-            if on.local == local && machine_id(socket).unwrap_or_default() == on.machine {
-                stop_server(remote)?;
-            }
-        }
-    }
-    start(socket, local, remote, chat)
 }
 
 /// The machine's `identify` when it lists `projection-v1`.
@@ -667,15 +669,20 @@ fn supports(identity: &Value, capability: &str) -> bool {
 }
 
 /// The machine's store id (`identify`'s `session_id`).
-fn machine_id(socket: &Path) -> Option<String> {
+pub(super) fn machine_id(socket: &Path) -> Option<String> {
     let identity = super::machine_call(socket, "identify", json!({})).ok()?;
-    identity.get("session_id").and_then(Value::as_str).map(str::to_owned)
+    identity_id(&identity).map(str::to_owned)
+}
+
+fn identity_id(identity: &Value) -> Option<&str> {
+    identity.get("session_id").and_then(Value::as_str).filter(|id| !id.is_empty())
 }
 
 /// `serve`: lists the folder, dials the machine, sends the manifest and prints the machine's
 /// answer as one line; then answers the machine's reads until the dial ends, and dials again.
 fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     let (mut socket, mut at, mut name, mut folder, mut any_size) = (None, None, None, None, false);
+    let mut machine = None;
     let mut store_handed = false;
     let mut head_first = None;
     let mut words = args.iter();
@@ -684,6 +691,9 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
             "--socket" => socket = words.next().map(PathBuf::from),
             "--at" => at = words.next().cloned(),
             "--name" => name = words.next().cloned(),
+            "--machine-id" => {
+                machine = Some(words.next().cloned().context("--machine-id needs an id")?)
+            }
             "--head-first" => head_first = Some(true),
             "--whole-folder" => head_first = Some(false),
             // Projects a folder within the copy's limits too (tests and the bench).
@@ -707,6 +717,13 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
         .with_context(|| format!("cannot open {}", folder.display()))?;
     // Every dial of this server names the folder, so the machine's mount says which it mirrors.
     let _ = SERVED_FOLDER.set(folder.to_string_lossy().into_owned());
+    let registered = machine.is_some();
+    let machine = machine.or_else(|| machine_id(&socket));
+    let _lock = if registered {
+        Some(hold_lock(&server_key(machine.as_deref().context("missing machine id")?, &at))?)
+    } else {
+        None
+    };
     let started = Instant::now();
     // A machine with `projection-extend-v1` mounts a small head first (the root's entries and the
     // harness folders), and the whole folder extends it in place: the chat's start no longer
@@ -714,7 +731,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     if head_first.unwrap_or_else(|| {
         serving_identity(&socket).is_some_and(|id| supports(&id, PROJECTION_EXTEND_CAPABILITY))
     }) {
-        return head::serve_head(&socket, &name, &at, &folder, started);
+        return head::serve_head(&socket, machine.as_deref(), &name, &at, &folder, started);
     }
     let carry = projection_carry(&folder);
     let listed = list_with_carry(&folder, carry.as_ref())?;
@@ -756,17 +773,16 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // start-chat answer does not reach `cloud start-chat --from-folder`'s caller, and the log does
     // (cmuxterm-hq goals/cloud-no-network-wait.md, "Ceiling": is the O(files) cost the listing or the send).
     stamp_ready(&mut answer, timing, listed.manifest.kept_count());
-    // Taken before the answer, so the pid [`start`] writes on it is never one without the lock.
-    let _lock = hold_lock(&at);
     // What Bring Back plans against (project_back.rs): the manifest this session starts from.
-    record_listing(&name, &at, &folder, &encoded);
+    record_listing(machine.as_deref(), &name, &at, &folder, &encoded);
     print_ready(&answer);
-    serve_full(&socket, &name, &at, &folder, &encoded, &listed, (stream, packed));
+    drop(encoded);
+    serve_full(&socket, &name, &at, &folder, &listed, (stream, packed));
     Ok(Value::Null)
 }
 
-fn record_listing(name: &str, at: &str, folder: &Path, encoded: &[u8]) {
-    if let Err(error) = super::project_back::record(name, at, folder, encoded) {
+fn record_listing(machine: Option<&str>, name: &str, at: &str, folder: &Path, encoded: &[u8]) {
+    if let Err(error) = super::project_back::record(machine, name, at, folder, encoded) {
         eprintln!("cmux link project: cannot keep the manifest for Bring Back: {error:#}");
     }
 }
@@ -796,7 +812,6 @@ fn serve_full(
     name: &str,
     at: &str,
     folder: &Path,
-    encoded: &[u8],
     listed: &Listed,
     stream: (BufReader<UnixStream>, bool),
 ) {
@@ -832,7 +847,7 @@ fn serve_full(
                 super::project_hot::warm(socket, name, &hot);
             });
         }
-        serve_until_gone(socket, name, at, encoded, listed, stream, &mut revisions);
+        serve_until_gone(socket, name, at, listed, stream, &mut revisions);
     });
 }
 
@@ -903,7 +918,6 @@ fn serve_until_gone(
     socket: &Path,
     name: &str,
     at: &str,
-    encoded: &[u8],
     listed: &Listed,
     first: (BufReader<UnixStream>, bool),
     revisions: &mut Revisions,
@@ -965,7 +979,10 @@ fn serve_until_gone(
                             "cmux link project: sending the whole listing ({} so far)",
                             revisions.resent
                         );
-                        redial(socket, name, at, encoded, Offer::Full).0
+                        listed
+                            .manifest
+                            .encode()
+                            .and_then(|encoded| redial(socket, name, at, &encoded, Offer::Full).0)
                     }
                 };
                 match again {
@@ -1199,7 +1216,7 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 }
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let set = local::listed_for_projection(folder)?;
     fitted(folder, set, Vec::new(), carry)
 }
 
@@ -1240,7 +1257,7 @@ fn from_set(
     dirs: Vec<String>,
     carry: Option<&CarryFiles>,
 ) -> anyhow::Result<Listed> {
-    let home = super::project_kept::tracked_kept(folder, &set);
+    let home = super::project_kept::tracked_kept(folder, &set)?;
     let root_mtime = std::fs::metadata(folder).map(|meta| mtime_ns(&meta)).unwrap_or(0);
     let mut files: Vec<(String, LocalFile)> = set.files.into_iter().collect();
     if set.git {

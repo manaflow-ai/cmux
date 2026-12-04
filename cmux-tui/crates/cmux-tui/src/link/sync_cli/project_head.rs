@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 
 use super::super::{base, local};
 use super::{
-    CarryFiles, GIVE_UP_AFTER, Listed, Offer, Rules, base_of_listing, code, dial, elapsed_ms,
-    fitted, from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
-    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
-    stamp_ready, supports,
+    CarryFiles, GIVE_UP_AFTER, Listed, Offer, base_of_listing, code, dial, elapsed_ms, fitted,
+    from_set, keep_base, note_failure, ok, packs, print_ready, projection_carry, ready_timing,
+    record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity, stamp_ready,
+    supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,
@@ -35,7 +35,7 @@ pub(super) fn list_full(
     dirs: Vec<String>,
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
     let carry = projection_carry(folder);
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let set = local::listed_for_projection(folder)?;
     let listed = fitted(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
 }
@@ -52,6 +52,7 @@ impl std::fmt::Display for AfterHeadReady {
 
 pub(super) fn serve_head(
     socket: &Path,
+    machine: Option<&str>,
     name: &str,
     at: &str,
     folder: &Path,
@@ -67,7 +68,6 @@ pub(super) fn serve_head(
     }
     let packed = packs(&answer);
     let close_head = reader.get_ref().try_clone()?;
-    let _lock = hold_lock(at);
     if let Some(data) = answer.get_mut("data").and_then(Value::as_object_mut) {
         data.insert("head_entries".into(), json!(head.manifest.len()));
         data.insert("head_ms".into(), json!(elapsed_ms(started)));
@@ -102,7 +102,7 @@ pub(super) fn serve_head(
             {
                 eprintln!("cmux link project: no base for Bring Back: {error:#}");
             }
-            record_listing(name, at, folder, &encoded);
+            record_listing(machine, name, at, folder, &encoded);
             Ok((full, carry, encoded, stream))
         })();
         // The old dial can still be blocked reading an ask after the machine switches writers.
@@ -118,7 +118,8 @@ pub(super) fn serve_head(
         end_at_head(socket, name, &head_only_reason(&error));
         error.context(AfterHeadReady(at.to_owned()))
     })?;
-    serve_full(socket, name, at, folder, &encoded, &full, (stream, packed));
+    drop(encoded);
+    serve_full(socket, name, at, folder, &full, (stream, packed));
     Ok(Value::Null)
 }
 
@@ -128,6 +129,9 @@ const REASON_CHARS: usize = 300;
 /// Why the whole folder will not come, for the agent: the error's chain on one line, cut at
 /// [`REASON_CHARS`].
 pub(super) fn head_only_reason(error: &anyhow::Error) -> String {
+    if local::ProjectionBudget::exhausted(error) {
+        return crate::localization::projection_listing_limit().to_owned();
+    }
     let text = format!("{error:#}").split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(REASON_CHARS) {
         Some((cut, _)) => format!("{}...", &text[..cut]),

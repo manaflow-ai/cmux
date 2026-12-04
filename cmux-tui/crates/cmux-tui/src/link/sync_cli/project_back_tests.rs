@@ -61,6 +61,7 @@ fn ignored_new_paths_stay_on_the_machine_and_edits_of_listed_files_never_do() {
 fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
     let record = |name: &str| Recorded {
         name: name.to_owned(),
+        machine: None,
         remote: "/remote/shared".into(),
         local: "/local/shared".into(),
     };
@@ -122,6 +123,7 @@ fn files_come_over_in_bounded_batches_in_order() {
 fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_the_newest() {
     let record = |name: &str| Recorded {
         name: name.to_owned(),
+        machine: None,
         remote: "/remote/probe".into(),
         local: "/local/probe".into(),
     };

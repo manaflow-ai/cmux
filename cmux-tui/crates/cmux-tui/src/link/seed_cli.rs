@@ -701,7 +701,7 @@ fn project_first(
         return Err(None);
     }
     let key = sync_cli::project::move_key(remote);
-    match sync_cli::project::outcome(sync_cli::project::restart(socket, &local, remote, &key)) {
+    match sync_cli::project::outcome(sync_cli::project::start(socket, &local, remote, &key)) {
         Ok(answer) => {
             let _ = record::forget(&local, remote);
             Ok(projected(&answer))
@@ -768,7 +768,7 @@ fn project_again(socket: &Path, local: &Path, remote: &str, key: &str) -> anyhow
             format!("{} could not be projected again: {why}", local.display()),
         )
     };
-    match sync_cli::project::restart(socket, local, remote, key) {
+    match sync_cli::project::start(socket, local, remote, key) {
         Ok(Ok(answer)) => Ok(projected(&answer)),
         Ok(Err(why)) => Err(failed(format!("{why:?}")).into()),
         Err(error) => Err(failed(format!("{error:#}")).into()),
@@ -783,9 +783,9 @@ pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyh
         SeedError::new("sync_failed", format!("cannot open {}: {error}", local.display()))
     })?;
     let machine = Machine::read(socket)?;
-    if let Some(on) = sync_cli::project::projected_at(remote)
+    if let Some(id) = machine.id.as_deref()
+        && let Some(on) = sync_cli::project::projected_at(id, remote)
         && on.local == canonical
-        && machine.id.as_deref().unwrap_or_default() == on.machine
     {
         return project_again(socket, &canonical, remote, &on.chat);
     }

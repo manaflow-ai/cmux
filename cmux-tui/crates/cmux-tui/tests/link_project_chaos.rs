@@ -150,7 +150,7 @@ fn serve(connection: UnixStream, service: &FsService, home: &Path) {
         let id = request["id"].clone();
         let cmd = request["cmd"].as_str().unwrap_or_default().to_string();
         let reply = if cmd == "identify" {
-            json!({"id": id, "ok": true, "data": {"capabilities": [
+            json!({"id": id, "ok": true, "data": {"session_id": "fixture-machine", "capabilities": [
                 fs_ops::FS_CAPABILITY, fs_ops::FS_SYMLINK_CAPABILITY,
                 fs_ops::FS_WRITE_DEFLATE_CAPABILITY, fs_ops::FS_WRITE_NOFOLLOW_CAPABILITY,
                 cmux_tui_core::projection::PROJECTION_CAPABILITY,

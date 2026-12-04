@@ -110,6 +110,7 @@ fn sync_pull_and_project_back_refuse_a_folder_turned_off_before_they_dial() {
             &socket,
             &super::super::project_back::Recorded {
                 name: "x".into(),
+                machine: None,
                 remote: "/remote/x".into(),
                 local: folder.clone(),
             },
