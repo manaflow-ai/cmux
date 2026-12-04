@@ -302,7 +302,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// Whether a row before and after a change sorts alike (`isNewer`, `newestFirst`), its position
     /// aside: a row in its Mac's sidebar order sorts by its place there and not by its time, so a
     /// busy agent's new activity time (every title spinner tick) keeps it where it is.
+    /// Its group too: the Mac's order shows a row in its group's run, under that group's header.
     static func sortsAlike(_ a: Workspace, _ b: Workspace) -> Bool {
+        guard a.group == b.group else { return false }
         switch (a.sidebarIndex, b.sidebarIndex) {
         case let (x?, y?): return x == y && a.macID == b.macID
         case (nil, nil):
