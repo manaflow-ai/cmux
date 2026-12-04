@@ -37,10 +37,20 @@ The skips need fixtures only this computer has (fake harnesses, fake GitHub, mov
 simulator). The real Claude step passes each time: replies 42 and 84, a tool turn answering Linux,
 no credential on the VM.
 
+## Folder starts and GitHub on a real VM (r9)
+
+- A folder start works: a local git folder (unstaged, staged, untracked, ignored files) arrives as the
+  cwd with the same `git status --short`, ignored files absent; 4 files, 762 bytes; the bridge
+  prepared it in 566 ms and sent it in 37 ms; machine ready to session sent 149 ms. Before the fix
+  every folder start (and move) on an image machine failed with "Invalid URL": the agent read its
+  control address from env, which only a local machine has.
+- GitHub accounts and a private clone are not verified: this Mac's own `gh` has no valid login.
+
 ## Resources
 
-- Images: `cts2-image-r7-1203` (sh-47a4d5be39af4d0c8e2f63a7a6ce60b0, 7-day deadline) and
-  `cts2-image-r6-1202`. Bake again with `bun server/image/build.ts --tag <tag>`.
+- Image: `cts2-image-r9-1203` (sh-fa089fe45351401a92beeaed58074609, 7-day deadline), baked after the
+  GitHub and folders merges with the boot-file identity fix; r6, r7 and r8 are deleted. Bake again
+  with `bun server/image/build.ts --tag <tag>`.
 - A run's network and tunnel (`cts2-smoke-<run>-link-*`) are deleted at its end.
 - The long-running plane (`server/e2e/vm-plane.ts`) keeps `cts2-plane-<port>-vpc` / `-tun` and its
   VMs under `cts2-plane-<port>-`; its header says how to stop and remove them.
