@@ -735,7 +735,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
                        primaryTitle: "Retry", isPrimaryLoading: homeRetries > 0,
                        primary: { retryStalledList() })
-                .padding(.top, 80)
+                // Close under the Chief rows, where the note spun: with the full list of Chiefs
+                // above, the problem state's 80 pt put Retry under the tab bar.
+                .padding(.top, 24)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .listRowBackground(theme.colors.bg.color)
