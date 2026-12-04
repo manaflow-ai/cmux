@@ -873,6 +873,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if let id = anchor?.id, let own = gains[id] { anchor?.delta -= own }
         let shift = gains.values.reduce(0, +)
         #if DEBUG
+        if FeedReturnProbe.nonce != nil {
+            trace("PROBE commit +\(plan.inserted.count) -\(max(0, shownOrder.count + plan.inserted.count - next.count)) anchor=\(anchor?.id ?? "none") "
+                + "y=\(Int(collectionView.contentOffset.y + collectionView.adjustedContentInset.top)) atTop=\(control.atTop) "
+                + "new=\(store.newerOnDisk) head=\(store.showsHead) r=\(jumpReturn) j=\(jumpingToTop) ins=\(insertingHead) motion=\(inMotion)")
+        }
         FeedShiftProbe.shared.did("apply +\(plan.inserted.count) re\(plan.reconfigure.count)\(plan.orderChanged ? " order" : "")\(anchor == nil ? " no anchor" : "")\(reconfigureAll ? " relayout" : "")\(shift != 0 ? String(format: " above %+.1f", shift) : "")")
         #endif
         let previousOrder = shownOrder
