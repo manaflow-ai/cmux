@@ -23,4 +23,21 @@ struct AppHostSettingsFileIsolationTests {
         let activePath = KeyboardShortcutSettings.settingsFileStore.activeSourcePath
         #expect(!userPaths.contains(activePath ?? ""), "host store reads \(activePath ?? "nothing")")
     }
+
+    @Test
+    func onlyATestProcessGetsAPrivateSettingsFile() {
+        let temporaryDirectory = URL(fileURLWithPath: "/private/tmp/cmux-test", isDirectory: true)
+        #expect(
+            TestProcessDefaults.isolatedSettingsFilePath(
+                domainName: "com.example.app.xctest.42",
+                temporaryDirectory: temporaryDirectory
+            ) == "/private/tmp/cmux-test/com.example.app.xctest.42/cmux.json"
+        )
+        #expect(
+            TestProcessDefaults.isolatedSettingsFilePath(
+                domainName: nil,
+                temporaryDirectory: temporaryDirectory
+            ) == nil
+        )
+    }
 }

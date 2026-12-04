@@ -383,13 +383,10 @@ struct SessionContentWidthSettingsFileStoreTests {
         }
     }
 
-    /// Gives the store under test its own defaults domain. The test host's
-    /// live settings-file store watches `UserDefaults.standard`. After any
-    /// change there it walks the shared backups record and puts each listed
-    /// key that its own cmux.json does not set back to the backed-up value. A
-    /// second store applying keys to `.standard` adds them to that record, so
-    /// when the host's cmux.json sets anything, the host store undoes what the
-    /// test just applied, racing the test's reads.
+    /// Gives the store under test its own defaults domain, so the keys it
+    /// applies and the backups record it writes stay out of the
+    /// `UserDefaults.standard` that the test host's settings-file store and
+    /// every other test in the process share.
     private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) throws {
         let suiteName = "cmux-session-content-width-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
