@@ -792,6 +792,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// drive the tab through it.
     func model(forTabID id: String) -> TerminalModel? { hosts[id]?.model }
 
+    /// The model a tab's page and card show (its slot's host; tests).
+    func shownModel(forTabID id: String) -> TerminalModel? { slots[id]?.host.model }
+
     /// Cooled tabs' last frames held in memory, and their pixel bytes (tests).
     var framesHeldInMemory: Int { lastFrames.count }
     var frameBytesHeldInMemory: Int {
