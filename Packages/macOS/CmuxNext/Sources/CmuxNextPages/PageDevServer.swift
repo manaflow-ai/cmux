@@ -60,6 +60,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.stats",
         "cmux.task-manager",
         "cmux.tasks",
+        "cmux.terminal-history",
         "cmux.site-settings",
         "cmux.site-data",
         "cmux.certificate",
