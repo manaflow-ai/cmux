@@ -157,6 +157,21 @@ def judge(env: dict, now: dt.datetime) -> tuple[bool, list[str]]:
     return ok, lines
 
 
+def label_state(env: dict, now: dt.datetime, label: str) -> str:
+    """`offline` only on proof (a fresh, complete census in which no runner carrying `label` is online), `online`
+    when one is, `unknown` without a usable census. nightly.yml skips the macOS matrix job when its VM host label is
+    offline, so that job never sits queued for up to 24 h; the build is then not published (the matrix fails closed),
+    and the run itself goes on: this never fails the preflight."""
+    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    if doc is None:
+        return "unknown"
+    age = (now - parse_ts(doc["generated_at"])).total_seconds()
+    if age > MAX_AGE_S or age < -120:
+        return "unknown"
+    carrying = [r for r in runners(doc) if label.lower() in {name.lower() for name in r["labels"]}]
+    return "online" if any(r["status"] == "online" for r in carrying) else "offline"
+
+
 # --- the notice: a failed preflight opens or updates the nightly's failure incident ---------------------------------
 # report-nightly-failure (nightly.yml) never runs for this failure: it is keyed on decide's should_publish, and it runs
 # on the very label the preflight found dead. So the preflight files the incident itself, under the same label
@@ -218,7 +233,16 @@ def notify(lines: list[str], env: dict, *, call=github) -> str:
 
 def main() -> int:
     env = dict(os.environ)
-    ok, lines = judge(env, dt.datetime.now(dt.timezone.utc))
+    now = dt.datetime.now(dt.timezone.utc)
+    ok, lines = judge(env, now)
+    vm_label = (env.get("NIGHTLY_VM_HOST_LABEL") or "").strip()
+    if vm_label:
+        state = label_state(env, now, vm_label)
+        lines.append(f"the VM host label {vm_label} (the macOS matrix job): {state}"
+                     + ("; the matrix job is skipped and this run publishes nothing" if state == "offline" else ""))
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                out.write(f"vm_host={state}\n")
     print("\n".join(lines))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
