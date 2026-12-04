@@ -17,7 +17,10 @@ import XCTest
 /// targets are measured, not gated, until the list meets them (rule 5 of docs/infinite-lists.md;
 /// each target's pass or fail is in the result). While a phase is measured this test does not query
 /// the app: it waits on the rig's Darwin notifications (`dev.cmux.mobile.volatility.<phase>`).
-final class WorkspacesVolatilityUITests: XCTestCase {
+class WorkspacesVolatilityUITests: XCTestCase {
+    /// A list variant's launch environment and its case suffix (`WorkspacesVolatilityLiveStructureUITests`).
+    class var variant: (suffix: String, environment: [String: String]) { ("", [:]) }
+
     override func setUp() {
         continueAfterFailure = true
     }
@@ -36,7 +39,8 @@ final class WorkspacesVolatilityUITests: XCTestCase {
 
     @MainActor
     private func bench(_ profile: String, rows: Int, extra: [String: String] = [:]) {
-        let name = "\(profile)-\(rows)"
+        let variant = Self.variant
+        let name = "\(profile)-\(rows)\(variant.suffix)"
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -48,7 +52,7 @@ final class WorkspacesVolatilityUITests: XCTestCase {
         if let live = ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_LIVE_STRUCTURE"] {
             app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_STRUCTURE"] = live
         }
-        for (key, value) in extra { app.launchEnvironment[key] = value }
+        for (key, value) in extra.merging(variant.environment, uniquingKeysWith: { $1 }) { app.launchEnvironment[key] = value }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
@@ -91,5 +95,15 @@ final class WorkspacesVolatilityUITests: XCTestCase {
         let total = result?["total"] as? [String: Any]
         XCTAssertGreaterThan(total?["frames"] as? Int ?? 0, 300, "\(name): the bench measured too few frames")
         XCTAssertGreaterThan(total?["writes"] as? Int ?? 0, 0, "\(name): nothing was written to the list")
+    }
+}
+
+/// The same cases with the Workspaces list's live structure on (DEV `workspaces.liveStructure`, the
+/// I40 P1b prototype: no reorder held while the list moves, every structure change animated). On a
+/// build without it the switch does nothing and the cases measure today's list. Case names end in
+/// `-ls`, so a base run and this one sit side by side in summarize.py.
+final class WorkspacesVolatilityLiveStructureUITests: WorkspacesVolatilityUITests {
+    override class var variant: (suffix: String, environment: [String: String]) {
+        ("-ls", ["CMUX_MOBILE_LIST_LIVE_STRUCTURE": "1"])
     }
 }

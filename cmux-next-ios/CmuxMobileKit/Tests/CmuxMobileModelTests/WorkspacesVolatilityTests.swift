@@ -20,12 +20,16 @@ import Testing
         }
     }
 
+    /// Seeds next to each other give streams that differ throughout (not one stream a draw later).
     @Test func anotherSeedAnotherStream() {
         var a = WorkspacesVolatility(profile: .steady, count: 545, seed: 1)
         var b = WorkspacesVolatility(profile: .steady, count: 545, seed: 2)
-        var differ = false
-        for _ in 0..<40 where a.tick().changed != b.tick().changed { differ = true }
-        #expect(differ)
+        var differ = 0
+        for _ in 0..<40 {
+            let x = a.tick(), y = b.tick()
+            if x.changed != y.changed { differ += 1 }
+        }
+        #expect(differ > 30)
     }
 
     @Test(arguments: WorkspacesVolatility.Profile.allCases)

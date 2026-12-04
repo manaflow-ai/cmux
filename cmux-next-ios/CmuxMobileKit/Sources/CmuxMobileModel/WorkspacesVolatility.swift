@@ -110,7 +110,10 @@ public struct WorkspacesVolatility {
     public init(profile: Profile, count: Int, seed: UInt64 = 1, now: Date = Date(timeIntervalSince1970: 1_796_000_000)) {
         self.profile = profile
         self.rates = Rates.of(profile)
-        self.random = SplitMix(seed: seed &* 0x9E37_79B9_7F4A_7C15 &+ UInt64(count) &+ UInt64(Profile.allCases.firstIndex(of: profile) ?? 0))
+        // Each input through the mixer first: a seed times SplitMix's own increment would make seed 2's
+        // stream seed 1's, one draw later.
+        let salt = UInt64(count) << 8 | UInt64(Profile.allCases.firstIndex(of: profile) ?? 0)
+        self.random = SplitMix(seed: SplitMix.mix(seed) ^ SplitMix.mix(salt ^ 0xD1B5_4A32_D192_ED03))
         self.start = now
         self.nextID = count
         let colors = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "brown"]
@@ -423,7 +426,11 @@ public struct WorkspacesVolatility {
         init(seed: UInt64) { state = seed }
         mutating func next() -> UInt64 {
             state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
+            return Self.mix(state)
+        }
+        /// splitmix64's finalizer: every input bit moves every output bit.
+        static func mix(_ value: UInt64) -> UInt64 {
+            var z = value
             z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
             z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
             return z ^ (z >> 31)

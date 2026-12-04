@@ -336,6 +336,10 @@ final class WorkspacesVolatilityRig: NSObject {
         var staleFrames = 0
         var staleRows = 0
         var placeholderFrames = 0
+        /// Frames whose Workspaces rows on screen were not in the Mac's sidebar order (two frames running).
+        var orderFrames = 0
+        var orderFramesMoving = 0
+        var orderSamples = 0
         var latencies: [Double] = []
         var parked = Drift()
         var scrolling = Drift()
@@ -449,7 +453,10 @@ final class WorkspacesVolatilityRig: NSObject {
     private var behind: [String: Face?] = [:]
     /// The store's look of the rows on screen, as of `storeRevision` (one scan of the store per revision).
     private var storeFaces: [String: Face] = [:]
+    /// The store's sidebar index of the rows on screen (with `storeFaces`).
+    private var storeIndex: [String: Int] = [:]
     private var storeRevision = -1
+    private var orderWasOff = false
     private var lastStep: CGFloat?
     private var lastMemorySample: CFTimeInterval = 0
 
@@ -519,6 +526,7 @@ final class WorkspacesVolatilityRig: NSObject {
         }
         lastTimestamp = link.timestamp
         measureValues(shownAt: link.targetTimestamp)
+        measureOrder(list)
         measureDrift(list)
         measureCellAnimations(list, now: link.timestamp)
         if link.timestamp - lastMemorySample > 1 {
@@ -538,7 +546,11 @@ final class WorkspacesVolatilityRig: NSObject {
         if store.workspacesRevision != storeRevision || !ids.isSubset(of: storeFaces.keys) {
             storeRevision = store.workspacesRevision
             storeFaces = [:]
-            for workspace in store.workspaces where ids.contains(workspace.id) { storeFaces[workspace.id] = Face(workspace) }
+            storeIndex = [:]
+            for workspace in store.workspaces where ids.contains(workspace.id) {
+                storeFaces[workspace.id] = Face(workspace)
+                if let index = workspace.sidebarIndex { storeIndex[workspace.id] = index }
+            }
         }
         var stale = 0
         var placeholders = 0
@@ -575,6 +587,41 @@ final class WorkspacesVolatilityRig: NSObject {
                 ledger.staleRows += stale
             }
             if placeholders > 0 { ledger.placeholderFrames += 1 }
+        }
+    }
+
+    /// Order accuracy: the rows on screen below Needs You (the `recent` section) must be in the Mac's
+    /// sidebar order, as the store has it now, and every one must still be on the Mac. One frame of
+    /// grace, as for values (a publish that lands mid-frame shows on the next).
+    private func measureOrder(_ list: UICollectionView) {
+        guard let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
+        var last = -1
+        var off = false
+        var any = false
+        for path in list.indexPathsForVisibleItems.sorted() {
+            guard source.sectionIdentifier(for: path.section) == "recent",
+                  let item = source.itemIdentifier(for: path), item.hasPrefix("ws.") else { continue }
+            any = true
+            guard let index = storeIndex[String(item.dropFirst(3))] else {
+                off = true
+                break
+            }
+            if index < last {
+                off = true
+                break
+            }
+            last = index
+        }
+        guard any else { return }
+        let counted = off && orderWasOff
+        orderWasOff = off
+        let moving = isMoving
+        record { ledger in
+            ledger.orderSamples += 1
+            if counted {
+                ledger.orderFrames += 1
+                if moving { ledger.orderFramesMoving += 1 }
+            }
         }
     }
 
@@ -822,6 +869,9 @@ final class WorkspacesVolatilityRig: NSObject {
             total.staleFrames += l.staleFrames
             total.staleRows += l.staleRows
             total.placeholderFrames += l.placeholderFrames
+            total.orderFrames += l.orderFrames
+            total.orderFramesMoving += l.orderFramesMoving
+            total.orderSamples += l.orderSamples
             total.latencies += l.latencies
             total.parked.merge(l.parked)
             total.scrolling.merge(l.scrolling)
@@ -863,6 +913,9 @@ final class WorkspacesVolatilityRig: NSObject {
         return [
             row("stale frames", "0", t.staleFrames, t.staleFrames == 0),
             row("placeholder frames", "0", t.placeholderFrames, t.placeholderFrames == 0),
+            row("order accuracy: frames off the Mac's sidebar order", "0", t.orderFrames,
+                t.orderSamples > 0 ? t.orderFrames == 0 : nil),
+            row("order accuracy: frames off while moving (held reorders)", "report", t.orderFramesMoving, nil),
             row("viewport drift parked: frames over 0.5 pt", "0", t.parked.shifted, t.parked.samples > 0 ? t.parked.shifted == 0 : nil),
             row("viewport drift parked: max pt", "0", round1(t.parked.max), t.parked.samples > 0 ? t.parked.max <= shiftBar : nil),
             row("viewport drift scrolling: frames over 0.5 pt", "0", t.scrolling.shifted,
@@ -897,6 +950,7 @@ final class WorkspacesVolatilityRig: NSObject {
             "hitchMsPerS": round1(stats?.hitchMsPerSecond ?? 0), "hitches": stats?.hitches ?? 0,
             "p99FrameMs": round1(stats?.p99Ms ?? 0), "worstFrameMs": round1(stats?.maxMs ?? 0),
             "staleFrames": l.staleFrames, "staleRows": l.staleRows, "placeholderFrames": l.placeholderFrames,
+            "order": ["samples": l.orderSamples, "offFrames": l.orderFrames, "offWhileMoving": l.orderFramesMoving],
             "latencyMs": ["n": latency.n, "p50": round1(latency.p50), "p99": round1(latency.p99), "max": round1(latency.max)],
             "drift": ["parked": l.parked.json, "scrolling": l.scrolling.json],
             "structure": ["shown": l.structure, "animated": l.structureAnimated, "unanimated": l.structureUnanimated,
