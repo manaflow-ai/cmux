@@ -424,6 +424,7 @@ struct DemoDriver {
             await pause(1.2)
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
         case "tab-chip-menu": await tabChipMenu()
+        case "chief-top": await chiefTop()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         case _ where Self.linkBannerNames.contains(name): await linkBanner(name)
         default: break
