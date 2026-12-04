@@ -21,15 +21,9 @@ final class TabStripSyncHold {
     private var keptTabsOfLeavingPane = false
     /// The pane's selection waits for its content (`TabStripView.holdUntilContentShows()`); the pane's show of it ends this.
     private var waitsForContent = false
-    /// How many times a selection asked to wait for its content: a hold that began after the last ask knows that no
-    /// newer selection waits (``waitsForNewerContent(since:)``).
-    private(set) var contentAsks: UInt64 = 0
 
     /// The pane's selection shows at a later frame: the strip keeps what it shows until then.
-    func holdForContent() { waitsForContent = true; contentAsks &+= 1 }
-
-    /// A selection newer than ask `since` waits for its content (a cold Cmd-T after the one a paint hold waits for).
-    func waitsForNewerContent(since: UInt64) -> Bool { waitsForContent && contentAsks != since }
+    func holdForContent() { waitsForContent = true }
 
     /// The pane shows its selection's content in this turn: the strip may sync with it.
     func endContentHold() { waitsForContent = false }

@@ -492,8 +492,6 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
-        if view.stripView.window != nil { let held = view.holdsForPaint(content?.view); if held { view.stripView.holdUntilContentShows() }; BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: !held) } } // strip + content: one transaction (L4); content that keeps what showed until it paints keeps the new cell out too, until the hold's end (`beginPaintHold`)
-        DebugTabSwitch.mark(self, "stripSync")
         // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
         // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,
         // until the page binds a frame later (Chrome's model: the toolbar is the window's). Showing no content there made
@@ -503,8 +501,12 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if awaitsPage {
             view.browserChrome.chrome?.awaitNewTab()
         } else {
-            BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
+            BenchSpans.measure("switch.view") { _ = view.show(content?.view, tab: key) }
         }
+        // Strip + content: one transaction (L4). After the show, from the hold it took (its band released, its install's facts known): content that
+        // keeps what showed until it paints keeps the new cell out too, until the hold's end (`beginPaintHold`).
+        if view.stripView.window != nil { let held = (content?.view).map(view.paintHold.waits(for:)) == true; if held { view.stripView.holdUntilContentShows() }; BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: !held) } }
+        DebugTabSwitch.mark(self, "stripSync")
         morph?.run(in: view); showTerminalHistoryLink(in: content) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()

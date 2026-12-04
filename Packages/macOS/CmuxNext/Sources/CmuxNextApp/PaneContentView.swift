@@ -337,7 +337,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// not handled here: the window's `FocusCoordinator` re-targets the
     /// keyboard when the pane reports the new content.
     @discardableResult
-    func show(_ view: NSView?) -> NSView? {
+    func show(_ view: NSView?, tab: String? = nil) -> NSView? { // `tab`: the strip's id of `view`'s tab (a paint hold syncs the strip only for it)
         let previous = content
         guard previous !== view || (view != nil && !hostsContent && !(view?.staysParked(awayFrom: self) ?? false)) else { paintHold.endIfPaintDeferred(); return previous } // shown again: a hold its paint deferred ends with the strip's sync
         Self.tabSwitchMark("show")
@@ -362,7 +362,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // Its omnibar row on this pane's edge before it lays out here.
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
         contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
-        if holds || (kept == nil && !isBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
+        if holds || (kept == nil && !isBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view, tab: tab) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         view?.reparentRootedThemeScope()
         // Another pane may own `previous` now and have taken its callback.

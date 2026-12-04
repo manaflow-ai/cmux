@@ -43,13 +43,6 @@ extension TabStripView {
         syncHold.holdForContent()
     }
 
-    /// The count of selections that asked to wait for their content; a pane's paint hold reads it as it begins.
-    public var contentAsks: UInt64 { syncHold.contentAsks }
-    /// Whether a selection newer than ask `since` still waits for its content: the pane's paint hold that began at
-    /// `since` then keeps what it shows past its page's paint, until that selection's show (one frame), so the strip
-    /// never shows the newer tab's cell over the page the hold would show (`PanePaintHold.begin`'s `defersEnd`).
-    public func waitsForNewerContent(since: UInt64) -> Bool { syncHold.waitsForNewerContent(since: since) }
-
     /// One tab or more: the pane lays out again, since a one-tab pane's row is no band over its chat
     /// (`TabStripModel.holdsOneTab`, the pane's `PaneTabRowSharing.offerTabRow(tabs:)`, #33132). Also on a
     /// strip shown again after its tabs changed out of sight (`syncShown`).

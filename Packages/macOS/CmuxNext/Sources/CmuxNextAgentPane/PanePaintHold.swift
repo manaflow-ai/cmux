@@ -132,8 +132,8 @@ public final class PanePaintHold {
     /// `release` takes `outgoing` away when the hold ends.
     /// `ended` runs when it ends, with or without an outgoing view left to release.
     /// `container`: `outgoing` keeps its place in it until the swap (``placeKept()``), whatever frame `host` takes.
-    /// `defersEnd`: true when the incoming view paints means its paint does not end the hold: a newer selection waits for
-    /// its show at the next frame (a second cold Cmd-T), which hands this hold off or ends it (``endIfPaintDeferred()``);
+    /// `defersEnd`: true when the incoming view paints means its paint does not end the hold: another tab is selected now
+    /// (a second cold Cmd-T) and shows at the next frame, which hands this hold off or ends it (``endIfPaintDeferred()``);
     /// the limit ends it all the same.
     public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil,
                       release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil, defersEnd: (() -> Bool)? = nil) {
@@ -217,6 +217,8 @@ public final class PanePaintHold {
 
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
+    /// Whether this hold keeps `view` unseen until it paints (its container's strip waits for the same end).
+    public func waits(for view: NSView) -> Bool { holding && incoming === view }
 
     /// Runs `body` when `view`, which this hold keeps on screen, stops showing (the incoming view showed); false when
     /// this hold keeps no such view and the caller goes on now. A kept workspace closed meanwhile is torn down then,
