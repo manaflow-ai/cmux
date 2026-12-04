@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxMobileAgentChat
+import CmuxMobileListKit
 import CmuxMobileModel
 import Foundation
 import Observation
@@ -420,7 +421,7 @@ public final class FeedStore {
         while olderOnDisk > 0 {
             let page = await spill.pop()
             // Another account's spill (sign-out, then sign-in) never takes this page.
-            guard self.spill?.directory == spill.directory else { return }
+            guard self.spill?.id == spill.id else { return }
             guard !page.isEmpty else {
                 olderOnDisk = 0
                 spilledIDs = []

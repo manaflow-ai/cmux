@@ -126,6 +126,13 @@ extension ConversationTranscriptCache {
                 return try db.syncedRange(key) ?? step
             }
         }
+        // The last page may pass the cap (the check above runs before each read): the hard cap holds
+        // after a sync as after a store's write.
+        let keep = limit
+        range = try await run(scope) { [range] db -> ConversationHistoryRange in
+            try db.trim(to: byteLimit, keepingNewest: keep)
+            return try db.syncedRange(key) ?? range
+        }
         return ConversationHistorySyncReport(pages: pages, range: range, replaced: replaced)
     }
 }

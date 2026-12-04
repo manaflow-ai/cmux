@@ -257,7 +257,40 @@ final class ConversationHistoryDatabase {
             }
             guard try byteCount() > byteLimit else { break }
         }
+        // The cap is hard (cmux-next-ios/docs/infinite-lists.md, rule 7): when the newest `keepingNewest`
+        // of every conversation still do not fit, the conversations written longest ago lose the rest of
+        // their messages, all but the one written last; then that one shrinks below `keepingNewest`.
+        if try byteCount() > byteLimit {
+            for conversation in order.dropLast() {
+                try dropOldest(of: conversation, keeping: 0)
+                guard try byteCount() > byteLimit else { break }
+            }
+        }
+        if try byteCount() > byteLimit, let last = order.last {
+            while try byteCount() > byteLimit, try count(last) > 0 {
+                try dropOldest(of: last, keeping: try count(last) / 2)
+            }
+        }
         try exec("PRAGMA incremental_vacuum")
+    }
+
+    /// Deletes `conversation`'s oldest messages down to its newest `keeping`, and moves its synced
+    /// range up to the oldest kept (no longer complete).
+    private func dropOldest(of conversation: String, keeping: Int) throws {
+        let excess = try count(conversation) - keeping
+        guard excess > 0 else { return }
+        try transaction {
+            try exec("""
+            DELETE FROM messages WHERE conversation = ?1 AND id IN
+            (SELECT id FROM messages WHERE conversation = ?1 ORDER BY seq ASC LIMIT ?2)
+            """, [.text(conversation), .integer(Int64(excess))])
+            try exec("""
+            UPDATE conversations SET complete = 0,
+            oldest_seq = (SELECT MIN(seq) FROM messages WHERE conversation = ?1),
+            newest_seq = CASE WHEN EXISTS (SELECT 1 FROM messages WHERE conversation = ?1) THEN newest_seq END
+            WHERE conversation = ?1 AND oldest_seq IS NOT NULL
+            """, [.text(conversation)])
+        }
     }
 
     /// What is stored of a message: no image bytes picked on the phone (the server has them).

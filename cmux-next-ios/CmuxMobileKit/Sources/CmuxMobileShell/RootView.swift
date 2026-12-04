@@ -8,6 +8,7 @@ import CmuxMobileChief
 import CmuxConnectivityTelemetry
 import CmuxMobileDesign
 import CmuxMobileFeed
+import CmuxMobileListKit
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileNotifications
@@ -1151,6 +1152,7 @@ struct ShellTabs: View {
                         automations: { AnyView(CloudAutomationsScreen()) },
                         connectGitHub: { AnyView(GitHubConnectRow()) }
                     ),
+                    listStorage: .app,
                     inviteToTeam: { shell.invite(to: $0) },
                     saveAppearance: { shell.saveAppearance($0, for: $1) }
                 ) {

@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 public import CmuxMobileDesign
 import CmuxMobileDiff
+import CmuxMobileListKit
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import Foundation
@@ -1268,9 +1269,11 @@ public final class AgentChatStore {
     @ObservationIgnored private var spilledTurns: [(id: String, completed: Bool)] = []
     /// Makes the spill (tests put it in their own folder).
     @ObservationIgnored public var makeSpill: @MainActor () -> RowSpill<AgentTurn> = {
-        // Turns are heavy (tool output, diffs): small pages. The cap is far above any chat, so
-        // the spill never leaves a gap between what it holds and what the Mac still has.
-        .forThisRun("agent-chat", scope: UUID().uuidString, pageSize: 20, maxRows: 100_000)
+        // Turns are heavy (tool output, diffs): small pages, in the list cache's agent transcripts
+        // quota (48 MB for every chat). The row cap is far above any chat; the quota evicts the
+        // pages used longest ago (another chat's first) once every chat together passes it, and a
+        // pop then skips what was evicted.
+        .forThisRun("agent-chat", scope: UUID().uuidString, quota: .agentTranscripts, pageSize: 20, maxRows: 100_000)
     }
 
     private func refreshEarlierHistory() {

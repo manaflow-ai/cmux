@@ -2,6 +2,7 @@
 import CmuxMobileAuth
 import CmuxMobileBillingUI
 import CmuxMobileDesign
+import CmuxMobileListKit
 import CmuxMobileModel
 import CmuxMobileRealtime
 import CmuxMobileScreenSharing
@@ -34,6 +35,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let screenSharing: ScreenSharingService?
     /// The account's Cloud pages (Cloud Machines, Automations) and Connect GitHub (nil: no Cloud rows).
     let cloudPages: SettingsCloudPages?
+    /// Every list store's size against its cap (Developer › List Storage; nil: no row).
+    let listStorage: ListStorageReport?
     private let callKeys = OpenAIKeyModel.shared
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
@@ -45,11 +48,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var notificationPermission: NotificationPermission?
     @Environment(\.scenePhase) private var scenePhase
 
-    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
+    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, listStorage: ListStorageReport? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
         self.callChief = callChief
         self.screenSharing = screenSharing
         self.cloudPages = cloudPages
+        self.listStorage = listStorage
         self.directory = directory
         self.sizing = sizing
         self.auth = auth
@@ -179,7 +183,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Text("Advanced")
                 }
                 #if DEBUG
-                DeveloperSection(auth: auth, store: store)
+                DeveloperSection(auth: auth, store: store, listStorage: listStorage)
                 #endif
                 Section {
                     LinkRow("Help", symbol: "questionmark.circle", url: "https://cmux.com/docs")
@@ -316,6 +320,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             #else
             EmptyView()
             #endif
+        case .listStorage:
+            #if DEBUG
+            if let listStorage { ListStoragePage(report: listStorage) }
+            #else
+            EmptyView()
+            #endif
         }
     }
 }
@@ -342,6 +352,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case longPressMenus
     /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
     case devSwitches
+    /// Developer › List Storage: every list store's size against its cap (DEBUG and Demo builds).
+    case listStorage
 
     /// The route named by its case name (DEBUG launch arguments). The old
     /// name "pairedMacs" opens Devices.
@@ -352,7 +364,7 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .devSwitches]
+                                    .longPressMenus, .devSwitches, .listStorage]
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
         self = route
     }
@@ -603,6 +615,7 @@ private struct DiagonalHalf: Shape {
 private struct DeveloperSection: View {
     let auth: CmuxMobileAuthModel
     let store: AppStore
+    let listStorage: ListStorageReport?
     @AppStorage(DeveloperOptions.mockDataKey) private var mockData = false
     @AppStorage(DeveloperOptions.launchDemoKey) private var launchDemo = ""
     @AppStorage(DeveloperOptions.slowApprovalKey) private var slowApproval = false
@@ -642,6 +655,13 @@ private struct DeveloperSection: View {
                 SettingsLabel(verbatim: "Switches", symbol: "switch.2")
             }
             .accessibilityIdentifier("settings.developer.switches")
+            if listStorage != nil {
+                NavigationLink(value: SettingsRoute.listStorage) {
+                    SettingsLabel(verbatim: String(localized: "mobile.developer.listStorage.title", defaultValue: "List Storage", bundle: .module),
+                              symbol: "internaldrive")
+                }
+                .accessibilityIdentifier("settings.developer.listStorage")
+            }
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()
