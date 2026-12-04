@@ -297,3 +297,17 @@ test("another refusal says the far side's own words; an older app's bare reason 
     headline: { key: "machineChip.lastFailed", params: { reason: "The connection dropped" } },
   });
 });
+
+test("with the place choices in the menu, no move is offered twice", () => {
+  const on = { cancel: false, toCloud: false, devices: false, nowhere: false, failed: false, retry: false };
+  const here = { onCloud: false, move: undefined, canMoveToCloud: true, canBringBack: false, devices: 0 };
+  // Picking Cloud is the move to Cloud: no Move to Cloud row over it.
+  expect(machineMenuRows({ ...here, placeChoices: ["local", "auto", "cloud"] })).toEqual(on);
+  // AutoCloud alone (no Cloud choice) keeps Move to Cloud.
+  expect(machineMenuRows({ ...here, placeChoices: ["local", "auto"] })).toEqual({ ...on, toCloud: true });
+  const away = { onCloud: true, move: undefined, canMoveToCloud: false, canBringBack: true, devices: 0 };
+  // On Cloud, Local is the way back: no Move to a device for This Mac alone, and never "nowhere to go".
+  expect(machineMenuRows({ ...away, placeChoices: ["local", "auto", "cloud"] })).toEqual(on);
+  // Other Cloud machines still have their submenu.
+  expect(machineMenuRows({ ...away, devices: 2, placeChoices: ["local", "cloud"] })).toEqual({ ...on, devices: true });
+});

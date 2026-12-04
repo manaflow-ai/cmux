@@ -7,7 +7,7 @@
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { StringKey, Translate } from "../i18n";
-import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
+import { MOVE_STEPS, type MoveView, type PlaceMode, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
@@ -153,6 +153,7 @@ export function machineMenuRows({
   canMoveToCloud,
   canBringBack,
   devices,
+  placeChoices = [],
 }: {
   onCloud: boolean;
   move: (Pick<MoveView, "state" | "canCancel" | "canRetry"> & { finishing?: boolean }) | undefined;
@@ -160,6 +161,10 @@ export function machineMenuRows({
   canMoveToCloud: boolean;
   canBringBack: boolean;
   devices: number;
+  /// The place choices the menu offers at its foot (Local, AutoCloud, Cloud). Picking Cloud is the move to Cloud
+  /// and picking Local is the move back, so the menu never offers either twice (Leo, 2026-12-04, of Move to Cloud
+  /// over the Cloud choice: "oh shit lmao what is this").
+  placeChoices?: readonly PlaceMode[];
 }): MachineMenuRows {
   const moving = move?.state === "moving" || status?.phase === "moving";
   const failed = move?.state === "failed" || (!moving && status?.phase === "move_failed");
@@ -168,13 +173,14 @@ export function machineMenuRows({
       ? move.canCancel && !move.finishing
       : status?.phase === "moving" && status.move?.cancellable === true;
   const retry = move?.state === "failed" ? move.canRetry : !moving && status?.phase === "move_failed";
-  const hasDevice = canBringBack || devices > 0;
+  const localChoice = placeChoices.includes("local");
+  const hasDevice = (canBringBack && !localChoice) || devices > 0;
   return {
     cancel,
     // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
-    toCloud: !moving && !retry && !onCloud && canMoveToCloud,
+    toCloud: !moving && !retry && !onCloud && canMoveToCloud && !placeChoices.includes("cloud"),
     devices: !moving && onCloud && hasDevice,
-    nowhere: !moving && onCloud && !hasDevice,
+    nowhere: !moving && onCloud && !hasDevice && !localChoice,
     failed,
     retry,
   };

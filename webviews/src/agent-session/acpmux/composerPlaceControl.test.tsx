@@ -1,7 +1,8 @@
-// The place control (App.tsx `placeControl`: Local, Cloud, Auto) in a started chat's composer, beside its
-// model and mode switches. It used to reach only the location strip, which shows before the first send,
-// so a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to be able to toggle a
-// chat on and off of autocloud"; leo-workspace#15226 readback, 1 of 7).
+// The place control (App.tsx `placeControl`: Local, Cloud, Auto) is not in a started chat's composer: where a chat
+// runs, and moving it, is Session Info's machine row (session-info/EnvironmentSection.tsx, MachineRowMenu). Leo,
+// 2026-12-04: "uhhh we dont need any of the machine stuff in the composer. but the session info row can have that".
+// Before that it sat beside the model chip (leo-workspace#15226: "remember we need to be able to toggle a chat on and
+// off of autocloud"), which Session Info's row still does.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -78,12 +79,11 @@ async function draw(snapshot: ReturnType<typeof chat>): Promise<HTMLElement> {
   return container;
 }
 
-test("a started chat draws its place control once, after its model and mode chips", async () => {
+test("a started chat's composer draws no place control and no machine chip", async () => {
   const page = await draw(chat([user("Add retries", 2), assistant("Done.", 1)]));
-  const places = page.querySelectorAll("[data-test-place]");
-  expect(places.length).toBe(1);
-  const chips = page.querySelector("[data-test-chips]")!;
-  expect(chips.compareDocumentPosition(places[0]!) & 4).toBe(4);
+  expect(page.querySelector("[data-test-chips]")).not.toBeNull();
+  expect(page.querySelectorAll("[data-test-place]").length).toBe(0);
+  expect(page.querySelectorAll('[data-menu="Machine"], .acpmux-machine-chip-slot').length).toBe(0);
 });
 
 test("a new chat does not draw the started chat's place control", async () => {
