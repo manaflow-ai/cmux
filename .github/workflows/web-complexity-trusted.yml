@@ -80,7 +80,7 @@ jobs:
         # Blacksmith and our one-job PR-control JIT VMs report self-hosted; their
         # runner names identify them. A persistent pool runner (cmux-runner-pool-*)
         # still fails here.
-        if: runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-')
+        if: runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-') && !startsWith(runner.name, 'cmux-owned-')
         run: |
           set -euo pipefail
           echo "::error::Web complexity requires a GitHub-hosted, Blacksmith or one-job PR-control JIT runner"

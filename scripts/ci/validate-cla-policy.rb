@@ -246,7 +246,9 @@ SH
 # control. The gate triple admits the Blacksmith prefixes too, so the job keeps
 # both fallbacks of the trusted selector after it.
 CLA_GATE_RUNNER_PREFIX = "cmux-gha-runner-gt-".freeze
-CLA_GATE_RUNNER_PREFIXES = (CLA_EPHEMERAL_RUNNER_PREFIXES + [CLA_GATE_RUNNER_PREFIX]).freeze
+# Our own machines' one-job runners (registered ephemeral, one job, one label): as trusted as a gate JIT VM.
+CLA_OWNED_RUNNER_PREFIX = "cmux-owned-".freeze
+CLA_GATE_RUNNER_PREFIXES = (CLA_EPHEMERAL_RUNNER_PREFIXES + [CLA_GATE_RUNNER_PREFIX, CLA_OWNED_RUNNER_PREFIX]).freeze
 CLA_GATE_RUNNER_GUARD_NAME = "Require GitHub-hosted, Blacksmith or gate JIT runner".freeze
 CLA_GATE_RUNNER_GUARD_IF = (
   "(#{(
@@ -2817,7 +2819,7 @@ def run_runner_regression_matrix!
   # JIT VMs' prefix, never the shared fleet label's VMs or an owned host.
   gate_guard = {
     "name" => "Require GitHub-hosted, Blacksmith or gate JIT runner",
-    "if" => "(runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-')) || contains(runner.name, 'glaeda')",
+    "if" => "(runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !startsWith(runner.name, 'cmux-owned-')) || contains(runner.name, 'glaeda')",
     "run" => "set -euo pipefail\necho \"::error::CLA policy requires a GitHub-hosted, Blacksmith or gate JIT runner\"\nexit 1\n"
   }
   fail!("gate runner guard regression failed") unless
@@ -2832,6 +2834,11 @@ def run_runner_regression_matrix!
     "cmux-gha-runner-rp-1120-104616-95d6d8" => false,
     "cmux-gha-runner-nj-1120-104616-95d6d8" => false,
     "cmux-gha-runner-gt-glaeda-1" => false,
+    "cmux-owned-host-2-el-w7" => true,
+    "cmux-owned-host-3-el-w10" => true,
+    "host-2-el-w7" => false,
+    "cmux-owned" => false,
+    "cmux-owned-host-2-glaeda-el-w7" => false,
     "cmuxs-mac-mini-5-glaeda-1" => false
   }.each do |runner_name, expected|
     admitted = CLA_GATE_RUNNER_PREFIXES.any? { |prefix| runner_name.start_with?(prefix) } &&
@@ -2869,7 +2876,7 @@ def run_runner_regression_matrix!
   end
   # Off ubuntu-24.04 only the ephemeral term counts, so a Blacksmith job
   # cannot skip its privileged steps and still report success.
-  gate_term = "((runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') || startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') || startsWith(runner.name, 'cmux-gha-runner-gt-')) && !contains(runner.name, 'glaeda'))"
+  gate_term = "((runner.environment == 'github-hosted' || startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') || startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') || startsWith(runner.name, 'cmux-gha-runner-gt-') || startsWith(runner.name, 'cmux-owned-')) && !contains(runner.name, 'glaeda'))"
   fail!("gate runner step condition regression failed") unless gate_term == CLA_GATE_RUNNER_STEP_IF
   (CLA_RUNNERS - [CLA_RUNNER]).each do |runner|
     # On the gate selector only the gate term counts: the Blacksmith-only term
