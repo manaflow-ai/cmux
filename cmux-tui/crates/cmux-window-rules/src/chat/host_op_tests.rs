@@ -382,3 +382,35 @@ fn the_action_run_checks_hold() {
     assert!(!are_session_targets(&["a,b".into()], "cloudEvacuate", false));
     assert!(!are_session_targets(&one, "other", false));
 }
+
+#[test]
+fn a_compose_prep_takes_a_key_an_absolute_folder_and_the_agents_names() {
+    let HostOp::CloudComposePrep { compose_key, cwd, agent } = op(
+        "cloud.prepareCompose",
+        json!({ "composeKey": "k1", "cwd": "/Users/me/app", "harness": "claude", "model": "opus", "mode": "default" }),
+    ) else {
+        panic!("a compose prep");
+    };
+    assert_eq!((compose_key.as_str(), cwd.as_str()), ("k1", "/Users/me/app"));
+    assert_eq!(Value::Object(agent), json!({ "harness": "claude", "model": "opus", "mode": "default" }));
+    assert!(methods().contains(&"cloud.prepareCompose"));
+}
+
+#[test]
+fn a_compose_prep_refuses_anything_past_its_shape() {
+    for params in [
+        json!({ "cwd": "/a" }),
+        json!({ "composeKey": "", "cwd": "/a" }),
+        json!({ "composeKey": "k" }),
+        json!({ "composeKey": "k", "cwd": "relative/a" }),
+        json!({ "composeKey": "k", "cwd": "github:o/n" }),
+        json!({ "composeKey": "k", "cwd": format!("/{}", "a".repeat(4096)) }),
+        json!({ "composeKey": "k", "cwd": "/a\u{0}b" }),
+        json!({ "composeKey": "k", "cwd": "/a", "harness": "" }),
+        json!({ "composeKey": "k", "cwd": "/a", "model": 4 }),
+        json!({ "composeKey": "k", "cwd": "/a", "model": "x".repeat(129) }),
+        json!({ "composeKey": "k", "cwd": "/a", "machine": "m" }),
+    ] {
+        assert_eq!(op("cloud.prepareCompose", params.clone()), refused("cloud.prepareCompose"), "{params}");
+    }
+}

@@ -33,6 +33,13 @@ pub const CLOUD_ENVIRONMENT_METHODS: [&str; 5] = [
 /// The Cloud compose's machine reservation.
 pub const CLOUD_RESERVATION_METHODS: [&str; 2] = ["cloud.reserve", "cloud.releaseReservation"];
 
+/// A Cloud compose's prep of its reserved machine (`cloud.prepareCompose`, cloudComposeReservation.ts `prepare`):
+/// what the compose's Send would start with, so the host copies the folder there and warms the agent before the Send.
+pub const CLOUD_COMPOSE_PREP_METHODS: [&str; 1] = ["cloud.prepareCompose"];
+
+/// The fields a compose prep names besides its `composeKey`: an absolute folder and the agent the chips drew.
+const PREP_NAMES: [&str; 5] = ["harness", "model", "mode", "effort", "account"];
+
 /// The Cloud repository actions the daemon owns.
 pub const CLOUD_REPOSITORY_METHODS: [&str; 6] = [
     "cloud.repo.local",
@@ -56,6 +63,7 @@ pub fn methods() -> Vec<&'static str> {
     let mut all: Vec<&'static str> = CLOUD_ENVIRONMENT_METHODS
         .iter()
         .chain(CLOUD_RESERVATION_METHODS.iter())
+        .chain(CLOUD_COMPOSE_PREP_METHODS.iter())
         .chain(CLOUD_REPOSITORY_METHODS.iter())
         .chain(GITHUB_METHODS.iter())
         .chain(pane::PANE_METHODS.iter())
@@ -115,6 +123,9 @@ pub enum HostOp {
         at_open: bool,
         auto: bool,
     },
+    /// A compose's prep intent whose fields passed their shape (`cloud.prepareCompose`).
+    #[serde(rename_all = "camelCase")]
+    CloudComposePrep { compose_key: String, cwd: String, agent: Map<String, Value> },
     /// A Cloud repository action whose params passed its shape.
     #[serde(rename_all = "camelCase")]
     CloudRepository { method: String, params: Value },
@@ -143,6 +154,8 @@ pub fn decode(body: &Value) -> HostOp {
 pub fn decode_method(method: &str, params: Option<&Map<String, Value>>) -> HostOp {
     let decoded = if CLOUD_RESERVATION_METHODS.contains(&method) {
         cloud_reservation(method, params)
+    } else if CLOUD_COMPOSE_PREP_METHODS.contains(&method) {
+        cloud_compose_prep(params)
     } else if CLOUD_ENVIRONMENT_METHODS.contains(&method) {
         cloud_environment(method, params)
     } else if CLOUD_REPOSITORY_METHODS.contains(&method) {
@@ -203,6 +216,33 @@ fn cloud_reservation(method: &str, params: Option<&Map<String, Value>>) -> Optio
         at_open,
         auto,
     })
+}
+
+/// `cloud.prepareCompose {composeKey, cwd, harness?, model?, mode?, effort?, account?}`: a key, an absolute folder of
+/// at most 4096 characters, and short names, nothing else (`AgentPaneCloudReservationRequest.Prep`).
+fn cloud_compose_prep(params: Option<&Map<String, Value>>) -> Option<HostOp> {
+    let mut object = object_or_empty(params);
+    let compose_key = match object.remove("composeKey") {
+        Some(Value::String(key)) if !key.is_empty() && characters(&key) <= 128 => key,
+        _ => return None,
+    };
+    let cwd = match object.remove("cwd") {
+        Some(Value::String(cwd))
+            if cwd.starts_with('/') && characters(&cwd) <= 4096 && !cwd.contains('\0') =>
+        {
+            cwd
+        }
+        _ => return None,
+    };
+    let name_ok = |value: &Value| {
+        value.as_str().is_some_and(|text| {
+            !text.is_empty() && characters(text) <= 128 && !text.contains('\0')
+        })
+    };
+    if !object.iter().all(|(key, value)| PREP_NAMES.contains(&key.as_str()) && name_ok(value)) {
+        return None;
+    }
+    Some(HostOp::CloudComposePrep { compose_key, cwd, agent: object })
 }
 
 fn cloud_repository(method: &str, params: Option<&Map<String, Value>>) -> Option<HostOp> {
