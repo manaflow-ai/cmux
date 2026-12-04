@@ -1,5 +1,6 @@
 #if os(iOS) && DEBUG
 import CmuxMobileDesign
+import CmuxMobileModel
 import Foundation
 import Testing
 
@@ -35,6 +36,14 @@ import Testing
         #expect(CatalogDirection(stored: "b") == .b)
         #expect(CatalogDirection(stored: "boldInk") == .a)
         #expect(CatalogDirection(stored: nil) == .a)
+    }
+
+    /// Settings › Developer › Switches and `switch.sh` list the switch the catalog reads, with its values.
+    @Test func theSwitchCatalogListsTheDirectionTheCatalogReads() throws {
+        let entry = try #require(DevSwitches.named(CatalogDirection.switchName))
+        #expect(DevSwitches.key(entry.name) == CatalogDirection.storageKey)
+        #expect(entry.defaultValue == CatalogDirection.a.rawValue)
+        #expect(Set(entry.options.map(\.value)) == Set(CatalogDirection.allCases.map(\.rawValue)))
     }
 }
 #endif

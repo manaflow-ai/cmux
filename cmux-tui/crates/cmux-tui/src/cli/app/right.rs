@@ -46,6 +46,7 @@ pub(super) fn parse(args: &[String]) -> Result<AppCommand, UsageError> {
     let verb = match &then {
         AppCommand::Call { method, .. } => Some(*method),
         AppCommand::Screenshot { .. } => Some("browser.page.screenshot"),
+        AppCommand::PasskeyWait { .. } => Some("browser.page.passkey"),
         _ => None,
     };
     if let Some(verb) = verb {
@@ -97,7 +98,9 @@ pub(super) fn run(
         AppCommand::Call { method: "browser.page.navigate", .. } if navigated => {
             return Ran::Done(super::super::wire::print_local_success(&resolved, global.output));
         }
-        AppCommand::Call { params, .. } | AppCommand::Screenshot { params, .. } => {
+        AppCommand::Call { params, .. }
+        | AppCommand::Screenshot { params, .. }
+        | AppCommand::PasskeyWait { params, .. } => {
             if let Some(params) = params.as_object_mut() {
                 params.insert("tab".into(), json!(tab));
             }
