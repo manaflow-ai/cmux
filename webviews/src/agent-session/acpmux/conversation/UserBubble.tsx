@@ -331,7 +331,6 @@ export function UserBubble({
               }
               actions={
                 <>
-                  <MessageCopy text={row.text ?? text} />
                   {through !== undefined && (
                     <button
                       type="button"
@@ -346,6 +345,7 @@ export function UserBubble({
                   {keepsEdit && <ReservedAction />}
                   {forkButton}
                   {keepsFork && <ReservedAction />}
+                  <MessageCopy text={row.text ?? text} />
                   <RewindButton rowId={row.id} />
                   <PinButton rowId={row.id} bookmark />
                 </>
