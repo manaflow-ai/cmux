@@ -64,11 +64,11 @@ STAGED: dict[tuple[str, str], str] = {}
 # CI_OVERFLOW_LINUX switch every cmux-linux job carries stays ahead of it.
 POOL_LABEL = "cmux-linux"
 POOL_VALUE = FORK_BRANCH + "vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}"
-# A pull_request_target pool job also sends a fork PR's head to Blacksmith first: the pool's fork guard fails it at
+# A pull_request_target pool job also sends a fork PR's head to the gate label first: the pool's fork guard fails it at
 # Set up runner (cmux#74167). Merge-group bridges never see a fork head and keep POOL_VALUE.
 FORK_HEAD_POOL_VALUE = (FORK_BRANCH + "github.event_name == 'pull_request_target' && "
                         "github.event.pull_request.head.repo.full_name != github.repository && "
-                        "'blacksmith-2vcpu-ubuntu-2404' || vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}")
+                        "'" + GATE_LABEL + "' || vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}")
 FORK_HEAD_POOL_JOBS = {("backend-migrations.yml", "gate-no-change")}
 POOL_JOBS = {
     ("merge-group-policy-checks.yml", "cla-assistant"),
@@ -168,7 +168,8 @@ class RequiredGateLabelTest(unittest.TestCase):
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:
         # The label stays reserved: a PR or build job on it would put the backlog back in front of the gates.
         found = {(name, job_id) for name, job_id, job in all_jobs() if GATE_LABEL in runs_on(job)}
-        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS)
+        # A pool job that sends fork heads to the gate label (FORK_HEAD_POOL_JOBS) asks for it too, for fork heads only.
+        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - (POOL_JOBS - FORK_HEAD_POOL_JOBS))
 
     def test_no_gate_job_reads_a_variable_for_its_runner(self) -> None:
         # A gate job's runner is a literal: a variable in front of it could move a required check back behind the

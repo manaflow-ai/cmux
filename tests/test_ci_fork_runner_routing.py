@@ -1101,12 +1101,12 @@ def outsider_triggered_workflows() -> list[Path]:
 # environment, no container or services, and steps that are each a literal `run` with no expression. 2026-11-25
 # 21:22-21:50Z: 96 of 127 queued one-job gate jobs were this echo and gate jobs waited about 14 min for a VM.
 # A pull_request_target run for a fork PR carries that fork's head, and the persistent pool's fork guard
-# (/opt/oc/fork-guard.sh) fails such a job at Set up runner, so the line sends a fork head to a Blacksmith VM ahead of
-# the pool (cmux#74167: every fork PR's `backend migrations applied` was red). A merge group has no pull_request in
-# its payload; the event-name test keeps it on the pool.
+# (/opt/oc/fork-guard.sh) fails such a job at Set up runner, so the line sends a fork head ahead of the pool to the
+# one-job gate VM plan already uses (cmux#74167: every fork PR's `backend migrations applied` was red). A merge group
+# has no pull_request in its payload; the event-name test keeps it on the pool.
 INERT_POOL_FORK_HEAD_BRANCH = ("github.event_name == 'pull_request_target' && "
                                "github.event.pull_request.head.repo.full_name != github.repository && "
-                               "'blacksmith-2vcpu-ubuntu-2404'")
+                               "'cmux-gcp-gate-jit-x64'")
 INERT_POOL_RUNNER = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                      + INERT_POOL_FORK_HEAD_BRANCH + " || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 INERT_POOL_RUNNER_LINE = re.compile(r"^\s*runs-on:\s*" + re.escape(INERT_POOL_RUNNER) + r"\s*(?:#.*)?$")
@@ -1679,7 +1679,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         branches = [b.strip() for b in INERT_POOL_RUNNER[len("${{"):-len("}}")].split("||")]
         self.assertEqual(branches[1], INERT_POOL_FORK_HEAD_BRANCH)
         self.assertEqual(branches[-1], "'cmux-linux'")
-        self.assertTrue(BLACKSMITH_LABEL.search(branches[1]))
+        self.assertTrue(branches[1].endswith("'cmux-gcp-gate-jit-x64'"))
         # The old selector, without the fork-head branch, no longer passes.
         old = ("jobs:\n  a:\n    permissions: {}\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && "
                "'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}\n    steps:\n      - name: ok\n"
