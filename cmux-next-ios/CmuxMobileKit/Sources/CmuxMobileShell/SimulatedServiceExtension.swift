@@ -45,11 +45,13 @@ struct SimulatedServiceExtension {
         if let user = environment[accountVariable], !user.isEmpty, let account = PushActiveAccount.current() {
             try? account.update(userID: user)
         }
-        let bodies: [[String: Any]] = switch try? JSONSerialization.jsonObject(with: data) {
+        let objects: [[String: Any]] = switch try? JSONSerialization.jsonObject(with: data) {
         case let list as [[String: Any]]: list
         case let one as [String: Any]: [one]
         default: []
         }
+        // Each body as its JSON bytes: Sendable, so it crosses to the main queue below.
+        let bodies: [Data] = objects.compactMap { try? JSONSerialization.data(withJSONObject: $0) }
         // A fresh simulator was never asked: ask first (a no-op once answered), so the push shows.
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in
             // Oldest first, each a moment after the one before (in this process: a time-interval
@@ -60,7 +62,8 @@ struct SimulatedServiceExtension {
         }
     }
 
-    private static func post(_ body: [String: Any]) {
+    private static func post(_ json: Data) {
+        guard let body = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { return }
         let content = UNMutableNotificationContent()
         let aps = body["aps"] as? [String: Any]
         if let alert = aps?["alert"] as? [String: Any] {
