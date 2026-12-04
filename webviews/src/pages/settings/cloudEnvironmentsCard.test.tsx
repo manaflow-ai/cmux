@@ -28,6 +28,10 @@ test("the card lists each environment with its status and reads again when it op
   const refresh = header.querySelector('[data-environments="refresh"]');
   expect(refresh?.getAttribute("aria-label")).toBe("Refresh");
   expect(refresh?.getAttribute("title")).toBe("Refresh");
+  // Issue 74462: Refresh and Add environment are one pair of the section's buttons, the same variant
+  // as the rows' Edit, Build and Delete; a ghost Refresh beside them read as a loose glyph.
+  expect(refresh?.getAttribute("data-variant")).toBe("subtle");
+  expect(header.querySelector('[data-environments="add"]')?.getAttribute("data-variant")).toBe("subtle");
   const web = element.querySelector<HTMLElement>('[data-environment="env_00000000000000000001"]')!;
   expect(web.querySelector("[data-environment-status]")!.textContent).toContain("Ready");
   expect(web.textContent).toContain("manaflow-ai/cmux@feat-cmux-next");

@@ -67,7 +67,6 @@ export function CloudEnvironmentsCard() {
             {!failure && (
               <Button
                 icon
-                variant="ghost"
                 data-environments="refresh"
                 disabled={busy}
                 onClick={refresh}
@@ -77,7 +76,7 @@ export function CloudEnvironmentsCard() {
                 <Icon name="reset" />
               </Button>
             )}
-            <Button variant="ghost" data-environments="add" disabled={busy || adding} onClick={() => setAdding(true)}>
+            <Button data-environments="add" disabled={busy || adding} onClick={() => setAdding(true)}>
               {t("settingsPage.cloudEnvironments.add")}
             </Button>
           </>
