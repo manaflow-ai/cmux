@@ -85,7 +85,9 @@ final class FeedHiddenUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (key, value) in environment { app.launchEnvironment[key] = value }
         // The switch is stored at launch (DevSwitches.prepareAtLaunch): name it either way.
+        // The app's own appearance setting wins over the simulator's: name it too.
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                                "-cmuxMobile.settings.appearance", appearance == .dark ? "dark" : "light",
                                 "-devswitch.features.feed", switchOn ? "on" : "off"] + arguments
         app.launch()
         return app
