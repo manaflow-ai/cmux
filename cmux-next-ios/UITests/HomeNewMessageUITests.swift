@@ -54,7 +54,8 @@ final class HomeNewMessageUITests: XCTestCase {
     @MainActor
     func testPlusAndRecordWorkBeforeAConversationExists() {
         for look in Look.allCases {
-            let app = launch(look: look)
+            // The record button is voice (UnfinishedFeature.voice, hidden in Release): on for this check.
+            let app = launch(look: look, extra: ["-devswitch.features.voice", "on"])
             _ = openSheet(app, look)
             XCTAssertTrue(app.cells["conversation.compose.suggestion.chief:cloud"].waitForExistence(timeout: 10),
                           "the Chiefs\n\(app.debugDescription)")

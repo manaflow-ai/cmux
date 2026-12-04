@@ -213,8 +213,10 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
                 ? ChiefMockScript.photoReply(count: message.attachments.count)
                 : ChiefMockScript.reply(to: message.text, index: replyIndex)
             replyIndex += 1
-            // Typing time grows with the reply, as a person's would.
-            await sleep(.milliseconds(min(2600, 900 + reply.count * 12)))
+            // Typing time grows with the reply, as a person's would. `CMUX_MOBILE_CHIEF_TYPING_SECONDS`
+            // holds it longer for a recording of the typing bubble (recording pace, not synchronization).
+            let typing = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHIEF_TYPING_SECONDS"].flatMap(Double.init)
+            await sleep(typing.map { .seconds($0) } ?? .milliseconds(min(2600, 900 + reply.count * 12)))
             let seq = headSeq + 1
             // Markdown links and tables as the real Chief's arrive (``ChiefWire``).
             let linked = ConversationMarkdownLinks.extract(reply)
