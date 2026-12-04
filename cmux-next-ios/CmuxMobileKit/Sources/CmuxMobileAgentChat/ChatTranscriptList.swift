@@ -840,6 +840,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = surface.disclosures.revision
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
+            _ = store.startLabels
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             // Called before the change lands: rebuild once it has, later in this turn.
@@ -902,6 +903,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
+                                  startLabels: store.startLabels,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
         // kept while its content is the same).

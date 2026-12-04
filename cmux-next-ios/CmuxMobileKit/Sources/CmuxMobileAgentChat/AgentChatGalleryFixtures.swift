@@ -652,7 +652,7 @@ enum AgentChatGalleryFixtures {
                   after: { store in store.clientError = "Couldn't reach Studio Mac. Your message is still in the composer." }),
             .init(id: "prompt-not-sent", group: g, title: "Message not sent: the draft comes back with the reason",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]) + [
-                      .promptNotSent(text: "Turn the relay off for this Mac.", attachments: [], promptID: "p-lost", reason: "Studio Mac didn't answer, so your message wasn't sent."),
+                      .promptNotSent(text: "Turn the relay off for this Mac.", attachments: [], promptID: "p-lost", reason: AgentChatStore.unreachableNotSentReason(macName: "Studio Mac", seconds: 10)),
                   ]),
             .init(id: "full-access-off", group: g, title: "Full access off notice",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
