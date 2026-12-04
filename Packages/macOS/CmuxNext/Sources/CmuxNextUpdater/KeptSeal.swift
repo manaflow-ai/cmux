@@ -15,6 +15,8 @@ public import Foundation
 /// Review of cmux#41013: a fingerprint of only the signature files and the executable let a changed
 /// resource (bundled JavaScript) through a check that skipped resources.
 nonisolated public struct KeptSeal: Codable, Equatable, Sendable {
+    /// The walk ``init(bundle:)`` takes now. Directories count by path, mode and inode only.
+    static let currentVersion = 2
     /// Nil for seals that included directory size and ctime.
     var version: Int?
     /// SHA-256 of the walk, hex.
@@ -61,7 +63,7 @@ nonisolated public struct KeptSeal: Codable, Equatable, Sendable {
         }
         digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
         items = paths.count
-        version = 2
+        version = Self.currentVersion
     }
 
     /// The team `fullCheck` finds for `bundle`, with the seal taken around it: both nil when the
