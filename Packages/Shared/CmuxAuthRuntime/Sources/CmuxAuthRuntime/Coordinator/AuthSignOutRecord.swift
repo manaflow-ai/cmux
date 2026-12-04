@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// One local sign-out: how the session ended and why (``AuthCoordinator/lastSignOut``).
 ///
