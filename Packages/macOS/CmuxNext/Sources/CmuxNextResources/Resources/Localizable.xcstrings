@@ -3675,127 +3675,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يستخدم cmux ‏%1$@. تستخدم البرامج التي تعمل في cmux ‏%2$@: %3$@."
+            "value": "الذاكرة توشك على النفاد. تستخدم البرامج التي تشغّلها في cmux ‏%2$@، معظمها %3$@. ويستخدم cmux نفسه ‏%1$@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux koristi %1$@. Programi koji rade u cmuxu koriste %2$@: %3$@."
+            "value": "Memorija je pri kraju. Programi koje pokrećete u cmuxu koriste %2$@, najviše %3$@. Sam cmux koristi %1$@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux bruger %1$@. Programmer, der kører i cmux, bruger %2$@: %3$@."
+            "value": "Hukommelsen er ved at slippe op. Programmer, du kører i cmux, bruger %2$@, mest %3$@. cmux selv bruger %1$@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux belegt %1$@. Programme, die in cmux laufen, belegen %2$@: %3$@."
+            "value": "Der Arbeitsspeicher wird knapp. Programme, die du in cmux ausführst, belegen %2$@, vor allem %3$@. cmux selbst belegt %1$@."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux uses %1$@. Programs running in cmux use %2$@: %3$@."
+            "value": "Memory is running low. Programs you’re running in cmux are using %2$@, mostly %3$@. cmux itself is using %1$@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux usa %1$@. Los programas que se ejecutan en cmux usan %2$@: %3$@."
+            "value": "Queda poca memoria. Los programas que ejecutas en cmux usan %2$@, sobre todo %3$@. cmux usa %1$@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux utilise %1$@. Les programmes exécutés dans cmux utilisent %2$@ : %3$@."
+            "value": "La mémoire est presque pleine. Les programmes que vous lancez dans cmux utilisent %2$@, surtout %3$@. cmux lui-même utilise %1$@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux usa %1$@. I programmi in esecuzione in cmux usano %2$@: %3$@."
+            "value": "La memoria sta per esaurirsi. I programmi che esegui in cmux usano %2$@, soprattutto %3$@. cmux da solo usa %1$@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 本体の使用量は %1$@ です。cmux で実行中のプログラムは %2$@ を使用しています: %3$@。"
+            "value": "メモリが残りわずかです。cmux で実行中のプログラムが %2$@ を使用しています (主に %3$@)。cmux 自体は %1$@ です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ប្រើ %1$@។ កម្មវិធីដែលកំពុងដំណើរការក្នុង cmux ប្រើ %2$@៖ %3$@។"
+            "value": "អង្គចងចាំជិតអស់ហើយ។ កម្មវិធីដែលអ្នកដំណើរការក្នុង cmux កំពុងប្រើ %2$@ ភាគច្រើនគឺ %3$@។ cmux ខ្លួនឯងប្រើ %1$@។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux는 %1$@를 사용합니다. cmux에서 실행 중인 프로그램은 %2$@를 사용합니다: %3$@."
+            "value": "메모리가 부족합니다. cmux에서 실행 중인 프로그램이 %2$@를 사용하고 있으며, 대부분 %3$@입니다. cmux 자체는 %1$@를 사용합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux bruker %1$@. Programmer som kjører i cmux, bruker %2$@: %3$@."
+            "value": "Minnet er i ferd med å ta slutt. Programmer du kjører i cmux, bruker %2$@, mest %3$@. cmux selv bruker %1$@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux używa %1$@. Programy uruchomione w cmux używają %2$@: %3$@."
+            "value": "Kończy się pamięć. Programy uruchomione w cmux używają %2$@, głównie %3$@. Sam cmux używa %1$@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux usa %1$@. Os programas em execução no cmux usam %2$@: %3$@."
+            "value": "A memória está acabando. Os programas que você executa no cmux estão usando %2$@, principalmente %3$@. O próprio cmux usa %1$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux использует %1$@. Программы, запущенные в cmux, используют %2$@: %3$@."
+            "value": "Заканчивается память. Программы, запущенные в cmux, используют %2$@, больше всего %3$@. Сам cmux использует %1$@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ใช้ %1$@ โปรแกรมที่ทำงานใน cmux ใช้ %2$@: %3$@"
+            "value": "หน่วยความจำใกล้หมดแล้ว โปรแกรมที่คุณรันใน cmux ใช้อยู่ %2$@ ส่วนใหญ่คือ %3$@ ส่วน cmux เองใช้ %1$@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux %1$@ kullanıyor. cmux içinde çalışan programlar %2$@ kullanıyor: %3$@."
+            "value": "Bellek azalıyor. cmux’ta çalıştırdığınız programlar %2$@ kullanıyor, çoğunu %3$@. cmux’ın kendisi %1$@ kullanıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux використовує %1$@. Програми, запущені в cmux, використовують %2$@: %3$@."
+            "value": "Закінчується пам’ять. Програми, запущені в cmux, використовують %2$@, найбільше %3$@. Сам cmux використовує %1$@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux dùng %1$@. Các chương trình chạy trong cmux dùng %2$@: %3$@."
+            "value": "Bộ nhớ sắp hết. Các chương trình bạn chạy trong cmux đang dùng %2$@, chủ yếu là %3$@. Bản thân cmux dùng %1$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 本身占用 %1$@。在 cmux 中运行的程序占用 %2$@：%3$@。"
+            "value": "内存快用完了。你在 cmux 中运行的程序正在使用 %2$@，主要是 %3$@。cmux 本身使用 %1$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 本身佔用 %1$@。在 cmux 中執行的程式佔用 %2$@：%3$@。"
+            "value": "記憶體快用完了。你在 cmux 中執行的程式正在使用 %2$@，主要是 %3$@。cmux 本身使用 %1$@。"
           }
         }
       }
@@ -4199,127 +4199,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يحسب macOS البرامج التي تشغّلها في طرفيات cmux ووكلائه كأنها cmux. يطلب «إيقاف» منها الإنهاء، كما يفعل أمر «إنهاء» في مراقب النشاط."
+            "value": "يعرض مراقب النشاط البرامج التي تبدأها في cmux ضمن cmux، مع أنها ليست جزءًا منه."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS računa programe koje pokrećete u cmux terminalima i agentima kao cmux. Zaustavi traži da se zatvore, kao Zatvori u Monitoru aktivnosti."
+            "value": "Monitor aktivnosti prikazuje programe koje pokrenete u cmuxu pod cmuxom, iako nisu njegov dio."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS tæller de programmer, du kører i cmux-terminaler og -agenter, som cmux. Stop beder dem om at afslutte, ligesom Afslut i Aktivitetsovervågning."
+            "value": "Aktivitetsovervågning viser programmer, du starter i cmux, under cmux, selvom de ikke er en del af det."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS rechnet Programme, die du in cmux-Terminals und -Agenten startest, cmux zu. „Stoppen“ bittet sie, sich zu beenden, wie „Beenden“ in der Aktivitätsanzeige."
+            "value": "Die Aktivitätsanzeige führt Programme, die du in cmux startest, unter cmux auf, obwohl sie nicht dazugehören."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS counts the programs you run in cmux terminals and agents as cmux. Stop asks them to quit, as Activity Monitor's Quit does."
+            "value": "Activity Monitor lists programs you start in cmux under cmux, even though they aren’t part of it."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS cuenta como cmux los programas que ejecutas en las terminales y agentes de cmux. Detener les pide que salgan, como Salir en el Monitor de Actividad."
+            "value": "Monitor de Actividad muestra los programas que abres en cmux dentro de cmux, aunque no formen parte de él."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS compte comme cmux les programmes que vous lancez dans les terminaux et les agents cmux. Arrêter leur demande de quitter, comme Quitter dans le Moniteur d’activité."
+            "value": "Moniteur d’activité range sous cmux les programmes que vous lancez dans cmux, même s’ils n’en font pas partie."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS conta come cmux i programmi che esegui nei terminali e negli agenti di cmux. Interrompi chiede loro di uscire, come Esci in Monitoraggio Attività."
+            "value": "Monitoraggio Attività elenca sotto cmux i programmi che avvii in cmux, anche se non ne fanno parte."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS は、cmux のターミナルやエージェントで実行するプログラムを cmux として数えます。「停止」はアクティビティモニタの「終了」と同じく、終了を要求します。"
+            "value": "アクティビティモニタでは、cmux で起動したプログラムが cmux の一部ではなくても cmux の下に表示されます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS រាប់កម្មវិធីដែលអ្នកដំណើរការក្នុងស្ថានីយ និងភ្នាក់ងារ cmux ថាជា cmux។ បញ្ឈប់ ស្នើឱ្យវាចេញ ដូច ចេញ ក្នុង Activity Monitor។"
+            "value": "Activity Monitor បង្ហាញកម្មវិធីដែលអ្នកចាប់ផ្ដើមក្នុង cmux នៅក្រោម cmux ទោះបីវាមិនមែនជាផ្នែកមួយរបស់វាក៏ដោយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS는 cmux 터미널과 에이전트에서 실행하는 프로그램을 cmux로 계산합니다. 중지는 활성 상태 보기의 종료처럼 프로그램에 종료를 요청합니다."
+            "value": "활성 상태 보기는 cmux에서 시작한 프로그램을 cmux의 일부가 아니어도 cmux 아래에 표시합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS regner programmene du kjører i cmux-terminaler og -agenter som cmux. Stopp ber dem avslutte, slik Avslutt i Aktivitetsmonitor gjør."
+            "value": "Aktivitetsmonitor viser programmer du starter i cmux, under cmux, selv om de ikke er en del av det."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS liczy programy uruchomione w terminalach i agentach cmux jako cmux. Zatrzymaj prosi je o zamknięcie, tak jak Zakończ w Monitorze aktywności."
+            "value": "Monitor aktywności pokazuje programy uruchomione w cmux pod cmux, choć nie są jego częścią."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O macOS conta como cmux os programas que você executa nos terminais e agentes do cmux. Parar pede que eles encerrem, como Encerrar no Monitor de Atividade."
+            "value": "O Monitor de Atividade mostra os programas que você abre no cmux dentro do cmux, mesmo que não façam parte dele."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS считает программы, запущенные в терминалах и агентах cmux, частью cmux. «Остановить» просит их завершиться, как «Завершить» в Мониторинге системы."
+            "value": "Мониторинг системы показывает программы, запущенные в cmux, внутри cmux, хотя они не его часть."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS นับโปรแกรมที่คุณรันในเทอร์มินัลและเอเจนต์ของ cmux เป็น cmux ปุ่มหยุดจะขอให้โปรแกรมปิดตัว เหมือนคำสั่งออกในตัวตรวจสอบกิจกรรม"
+            "value": "ตัวตรวจสอบกิจกรรมแสดงโปรแกรมที่คุณเปิดใน cmux ไว้ใต้ cmux แม้ว่าโปรแกรมเหล่านั้นจะไม่ใช่ส่วนหนึ่งของ cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS, cmux terminallerinde ve ajanlarında çalıştırdığınız programları cmux olarak sayar. Durdur, Etkinlik Monitörü'ndeki Çık gibi onlardan kapanmalarını ister."
+            "value": "Etkinlik Monitörü, cmux’ta başlattığınız programları cmux’ın parçası olmasalar da cmux altında gösterir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS зараховує програми, запущені в терміналах і агентах cmux, до cmux. «Зупинити» просить їх завершитися, як «Завершити» в Моніторі активності."
+            "value": "Моніторинг активності показує програми, запущені в cmux, під cmux, хоча вони не є його частиною."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS tính các chương trình bạn chạy trong terminal và agent của cmux là cmux. Dừng sẽ yêu cầu chúng thoát, như lệnh Thoát trong Giám sát Hoạt động."
+            "value": "Trình theo dõi hoạt động liệt kê các chương trình bạn mở trong cmux dưới cmux, dù chúng không thuộc cmux."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS 会把你在 cmux 终端和代理中运行的程序算作 cmux。“停止”会请求它们退出，与活动监视器中的“退出”相同。"
+            "value": "“活动监视器”会把你在 cmux 中启动的程序列在 cmux 下，尽管它们并不属于 cmux。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOS 會把你在 cmux 終端機和代理中執行的程式算作 cmux。「停止」會要求它們結束，與活動監視器中的「結束」相同。"
+            "value": "「活動監視器」會把你在 cmux 中啟動的程式列在 cmux 底下，雖然它們並不屬於 cmux。"
           }
         }
       }
@@ -4330,127 +4330,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إيقاف %@"
+            "value": "إنهاء %@"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zaustavi %@"
+            "value": "Zatvori %@"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stop %@"
+            "value": "Afslut %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ stoppen"
+            "value": "%@ beenden"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stop %@"
+            "value": "Quit %@"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Detener %@"
+            "value": "Salir de %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arrêter %@"
+            "value": "Quitter %@"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Interrompi %@"
+            "value": "Chiudi %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ を停止"
+            "value": "%@ を終了"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "បញ្ឈប់ %@"
+            "value": "ចេញពី %@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 중지"
+            "value": "%@ 종료"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stopp %@"
+            "value": "Avslutt %@"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zatrzymaj %@"
+            "value": "Zakończ %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Parar %@"
+            "value": "Encerrar %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Остановить %@"
+            "value": "Завершить %@"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "หยุด %@"
+            "value": "ออกจาก %@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ durdur"
+            "value": "%@ uygulamasından çık"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Зупинити %@"
+            "value": "Завершити %@"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dừng %@"
+            "value": "Thoát %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "停止 %@"
+            "value": "退出 %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "停止 %@"
+            "value": "結束 %@"
           }
         }
       }
@@ -4723,127 +4723,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يعد %@ قيد التشغيل."
+            "value": "تم إنهاء %@ بالفعل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ više ne radi."
+            "value": "%@ je već zatvoren."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ kører ikke længere."
+            "value": "%@ er allerede afsluttet."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ läuft nicht mehr."
+            "value": "%@ wurde bereits beendet."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is no longer running."
+            "value": "%@ already quit."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ya no se está ejecutando."
+            "value": "%@ ya se cerró."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ne s’exécute plus."
+            "value": "%@ est déjà fermé."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ non è più in esecuzione."
+            "value": "%@ è già stato chiuso."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ はもう実行されていません。"
+            "value": "%@ はすでに終了しています。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ លែងដំណើរការទៀតហើយ។"
+            "value": "%@ បានចេញរួចហើយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@이(가) 더 이상 실행 중이 아닙니다."
+            "value": "%@은(는) 이미 종료되었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ kjører ikke lenger."
+            "value": "%@ er allerede avsluttet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ już nie działa."
+            "value": "%@ został już zakończony."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ não está mais em execução."
+            "value": "%@ já foi encerrado."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ больше не работает."
+            "value": "%@ уже завершён."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ไม่ได้ทำงานแล้ว"
+            "value": "%@ ปิดไปแล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ artık çalışmıyor."
+            "value": "%@ zaten kapandı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ більше не працює."
+            "value": "%@ уже завершено."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ không còn chạy nữa."
+            "value": "%@ đã thoát."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已不再运行。"
+            "value": "%@ 已经退出。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已不再執行。"
+            "value": "%@ 已經結束。"
           }
         }
       }
@@ -4854,127 +4854,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر على cmux إيقاف %@."
+            "value": "تعذّر إنهاء %@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux nije mogao zaustaviti %@."
+            "value": "Nije moguće zatvoriti %@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kunne ikke stoppe %@."
+            "value": "Kunne ikke afslutte %@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux konnte %@ nicht stoppen."
+            "value": "%@ konnte nicht beendet werden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux could not stop %@."
+            "value": "Couldn’t quit %@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux no pudo detener %@."
+            "value": "No se pudo salir de %@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux n’a pas pu arrêter %@."
+            "value": "Impossible de quitter %@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux non è riuscito a interrompere %@."
+            "value": "Impossibile chiudere %@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux は %@ を停止できませんでした。"
+            "value": "%@ を終了できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux មិនអាចបញ្ឈប់ %@ បានទេ។"
+            "value": "មិនអាចចេញពី %@ បានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux가 %@을(를) 중지하지 못했습니다."
+            "value": "%@을(를) 종료할 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kunne ikke stoppe %@."
+            "value": "Kunne ikke avslutte %@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux nie mógł zatrzymać %@."
+            "value": "Nie udało się zakończyć %@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux não conseguiu parar %@."
+            "value": "Não foi possível encerrar %@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux не удалось остановить %@."
+            "value": "Не удалось завершить %@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux หยุด %@ ไม่ได้"
+            "value": "ออกจาก %@ ไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux %@ durduramadı."
+            "value": "%@ kapatılamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux не вдалося зупинити %@."
+            "value": "Не вдалося завершити %@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux không thể dừng %@."
+            "value": "Không thể thoát %@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 无法停止 %@。"
+            "value": "无法退出 %@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 無法停止 %@。"
+            "value": "無法結束 %@。"
           }
         }
       }
@@ -4985,127 +4985,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ذاكرة جهاز Mac منخفضة"
+            "value": "الذاكرة توشك على النفاد"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vaš Mac ima malo memorije"
+            "value": "Memorija je pri kraju"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din Mac mangler hukommelse"
+            "value": "Hukommelsen er ved at slippe op"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dein Mac hat wenig Arbeitsspeicher"
+            "value": "Der Arbeitsspeicher wird knapp"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Mac is low on memory"
+            "value": "Memory is running low"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tu Mac tiene poca memoria"
+            "value": "Queda poca memoria"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Votre Mac manque de mémoire"
+            "value": "La mémoire est presque pleine"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il Mac ha poca memoria"
+            "value": "La memoria sta per esaurirsi"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac のメモリが不足しています"
+            "value": "メモリが残りわずかです"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac របស់អ្នកមានអង្គចងចាំតិច"
+            "value": "អង្គចងចាំជិតអស់ហើយ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac의 메모리가 부족합니다"
+            "value": "메모리가 부족합니다"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac-en din har lite minne"
+            "value": "Minnet er i ferd med å ta slutt"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Na Macu kończy się pamięć"
+            "value": "Kończy się pamięć"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seu Mac está com pouca memória"
+            "value": "A memória está acabando"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "На Mac мало памяти"
+            "value": "Заканчивается память"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac ของคุณมีหน่วยความจำเหลือน้อย"
+            "value": "หน่วยความจำใกล้หมดแล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac’inizin belleği azaldı"
+            "value": "Bellek azalıyor"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "На Mac мало пам’яті"
+            "value": "Закінчується пам’ять"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Máy Mac của bạn sắp hết bộ nhớ"
+            "value": "Bộ nhớ sắp hết"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的 Mac 内存不足"
+            "value": "内存快用完了"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的 Mac 記憶體不足"
+            "value": "記憶體快用完了"
           }
         }
       }
@@ -5116,127 +5116,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يستخدم cmux ‏%1$@. وتستخدم البرامج التي تعمل في cmux ‏%2$@، ويحسبها macOS ضمن cmux:"
+            "value": "تستخدم البرامج التي تشغّلها في cmux ‏%2$@. ويستخدم cmux نفسه ‏%1$@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux koristi %1$@. Programi koji rade u cmuxu koriste %2$@, a macOS ih računa kao cmux:"
+            "value": "Programi koje pokrećete u cmuxu koriste %2$@. Sam cmux koristi %1$@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux bruger %1$@. Programmer, der kører i cmux, bruger %2$@, og macOS tæller dem som cmux:"
+            "value": "Programmer, du kører i cmux, bruger %2$@. cmux selv bruger %1$@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux belegt %1$@. Programme in cmux belegen %2$@, und macOS zählt sie zu cmux:"
+            "value": "Programme, die du in cmux ausführst, belegen %2$@. cmux selbst belegt %1$@."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux uses %1$@. Programs running in cmux use %2$@, and macOS counts them as cmux:"
+            "value": "Programs you’re running in cmux are using %2$@. cmux itself is using %1$@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux usa %1$@. Los programas que se ejecutan en cmux usan %2$@, y macOS los cuenta como cmux:"
+            "value": "Los programas que ejecutas en cmux usan %2$@. cmux usa %1$@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux utilise %1$@. Les programmes lancés dans cmux utilisent %2$@, et macOS les compte comme cmux :"
+            "value": "Les programmes que vous lancez dans cmux utilisent %2$@. cmux lui-même utilise %1$@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux usa %1$@. I programmi in esecuzione in cmux usano %2$@ e macOS li conta come cmux:"
+            "value": "I programmi che esegui in cmux usano %2$@. cmux da solo usa %1$@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux は %1$@ を使用しています。cmux 内で動いているプログラムは %2$@ を使用しており、macOS はそれらを cmux として数えます:"
+            "value": "cmux で実行中のプログラムが %2$@ を使用しています。cmux 自体は %1$@ です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ប្រើ %1$@។ កម្មវិធីដែលដំណើរការក្នុង cmux ប្រើ %2$@ ហើយ macOS រាប់វាជា cmux៖"
+            "value": "កម្មវិធីដែលអ្នកដំណើរការក្នុង cmux កំពុងប្រើ %2$@។ cmux ខ្លួនឯងប្រើ %1$@។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux는 %1$@를 사용합니다. cmux에서 실행 중인 프로그램은 %2$@를 사용하며, macOS는 이를 cmux로 계산합니다:"
+            "value": "cmux에서 실행 중인 프로그램이 %2$@를 사용하고 있습니다. cmux 자체는 %1$@를 사용합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux bruker %1$@. Programmer som kjører i cmux bruker %2$@, og macOS regner dem som cmux:"
+            "value": "Programmer du kjører i cmux, bruker %2$@. cmux selv bruker %1$@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux używa %1$@. Programy uruchomione w cmux używają %2$@, a macOS liczy je jako cmux:"
+            "value": "Programy uruchomione w cmux używają %2$@. Sam cmux używa %1$@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux usa %1$@. Os programas executados no cmux usam %2$@, e o macOS os conta como cmux:"
+            "value": "Os programas que você executa no cmux estão usando %2$@. O próprio cmux usa %1$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux использует %1$@. Программы, запущенные в cmux, используют %2$@, и macOS считает их частью cmux:"
+            "value": "Программы, запущенные в cmux, используют %2$@. Сам cmux использует %1$@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ใช้ %1$@ โปรแกรมที่ทำงานใน cmux ใช้ %2$@ และ macOS นับรวมเป็น cmux:"
+            "value": "โปรแกรมที่คุณรันใน cmux ใช้อยู่ %2$@ ส่วน cmux เองใช้ %1$@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux %1$@ kullanıyor. cmux’ta çalışan programlar %2$@ kullanıyor ve macOS bunları cmux olarak sayıyor:"
+            "value": "cmux’ta çalıştırdığınız programlar %2$@ kullanıyor. cmux’ın kendisi %1$@ kullanıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux використовує %1$@. Програми, запущені в cmux, використовують %2$@, і macOS зараховує їх до cmux:"
+            "value": "Програми, запущені в cmux, використовують %2$@. Сам cmux використовує %1$@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux dùng %1$@. Các chương trình chạy trong cmux dùng %2$@, và macOS tính chúng là cmux:"
+            "value": "Các chương trình bạn chạy trong cmux đang dùng %2$@. Bản thân cmux dùng %1$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 使用 %1$@。在 cmux 中运行的程序使用 %2$@，macOS 将它们计入 cmux："
+            "value": "你在 cmux 中运行的程序正在使用 %2$@，cmux 本身使用 %1$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 使用 %1$@。在 cmux 中執行的程式使用 %2$@，macOS 將它們計入 cmux："
+            "value": "你在 cmux 中執行的程式正在使用 %2$@，cmux 本身使用 %1$@。"
           }
         }
       }
@@ -5247,127 +5247,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إخفاء"
+            "value": "تجاهل"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sakrij"
+            "value": "Odbaci"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skjul"
+            "value": "Luk"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ausblenden"
+            "value": "Schließen"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide"
+            "value": "Dismiss"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ocultar"
+            "value": "Descartar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Masquer"
+            "value": "Ignorer"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nascondi"
+            "value": "Chiudi"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "隠す"
+            "value": "閉じる"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "លាក់"
+            "value": "បិទ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "숨기기"
+            "value": "닫기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skjul"
+            "value": "Lukk"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ukryj"
+            "value": "Zamknij"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ocultar"
+            "value": "Dispensar"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Скрыть"
+            "value": "Закрыть"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ซ่อน"
+            "value": "ปิด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gizle"
+            "value": "Kapat"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сховати"
+            "value": "Закрити"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ẩn"
+            "value": "Bỏ qua"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "隐藏"
+            "value": "关闭"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "隱藏"
+            "value": "關閉"
           }
         }
       }
