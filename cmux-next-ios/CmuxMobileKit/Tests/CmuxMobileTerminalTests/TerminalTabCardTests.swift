@@ -1,6 +1,8 @@
 import Foundation
 import Testing
+#if os(iOS)
 import UIKit
+#endif
 @testable import CmuxMobileTerminal
 
 /// D5 / T-TABS-02: a tab never opened in this launch showed "Connecting to
@@ -180,6 +182,9 @@ import UIKit
     }
 }
 
+// The frozen preview's text and the blank-still check use iOS-only views and UIKit images; the
+// macOS `swift test` leg builds this target without UIKit.
+#if os(iOS)
 /// I22 (Aziz, 2026-12-03): the quick slide dock's preview of a terminal showed the Mac's
 /// 120-column screen as text shrunk to fit the phone's width, a tiny terminal in the card's corner,
 /// and sometimes an empty card. A frozen preview shows the page's own frame where there is one and
@@ -219,3 +224,4 @@ import UIKit
         #expect(!TerminalFrameKeep.isBlank(drawn))
     }
 }
+#endif
