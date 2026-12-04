@@ -68,6 +68,8 @@ extension PageWebView {
         members["in_flight"] = .array(router.inFlightCalls())
         // The first frame of this document (preflights wait on it with a deadline).
         members["painted"] = .bool(hasPainted)
+        members["loaded"] = .bool(loaded)
+        members["claim_pending"] = .bool(claimState.pending)
         members["painted_uptime"] = paintedUptime.map { .number($0) } ?? .null
         // Why a page may not paint: no window, a hidden view, or a window macOS reports
         // as occluded (WebKit stops rendering updates for an occluded window).
@@ -77,6 +79,14 @@ extension PageWebView {
         members["window_occluded"] = .bool(!(window?.occlusionState.contains(.visible) ?? false))
         members["frame"] = .string("\(Int(frame.width))x\(Int(frame.height))")
         return .object(members)
+    }
+
+    /// `debug.page`'s actions served here: `reload` reloads the page in place as a web update does
+    /// (`WebUpdates.look()`), wherever it lies (cmux#73974). Nil for any other action.
+    public func debugAction(_ action: String?) -> JSONValue? {
+        guard action == "reload" else { return nil }
+        WebBundleServedViews.swapReload([webKitView])
+        return ["ok": true]
     }
 }
 #endif

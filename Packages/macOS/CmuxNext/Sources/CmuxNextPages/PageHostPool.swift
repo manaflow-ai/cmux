@@ -181,3 +181,14 @@ public final class PageHostPool {
         return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
     }
 }
+
+extension PageHostPool {
+    /// `debug.page_host_pool {action}`: `drop` drops the parked spare; in DEBUG and bench builds `reload_spare`
+    /// reloads it in place as a web update does (`WebUpdates.look()`, cmux#73974).
+    public func debugAction(_ action: String?) {
+        if action == "drop" { dropSpare() }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        if action == "reload_spare", let spare { WebBundleServedViews.swapReload([spare.webKitView]) }
+        #endif
+    }
+}
