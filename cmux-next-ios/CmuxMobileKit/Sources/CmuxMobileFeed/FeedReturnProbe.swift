@@ -618,6 +618,9 @@ final class FeedReturnProbe {
             last = now
         }
         func f(_ v: TimeInterval?) -> String { v.map { String(format: "%.2f", $0) } ?? "no" }
+        // What the list did after it landed (an arrival kept off the top says why here).
+        let afterLines = (table.accessibilityValue ?? "").components(separatedBy: "\n").prefix { $0 != "--- stacks" }.suffix(30)
+        note("MEMCAP-TRACE-AFTER \(curveLabel) atTop=\(list.control.atTop) [\(afterLines.joined(separator: " | "))]")
         let firstLabel = "\(start.id)@\(String(format: "%.1f", start.y))"
         stage("\(curveLabel.replacingOccurrences(of: "round=", with: "r")) settled \(f(settled))s")
         note("MEMCAP-SLIDE \(label) settled=\(f(settled))s landed=\(String(format: "%.2f", landed))s newestShownAfter=\(f(newestAt))s atTopAfter=\(f(atTopAt))s knownNewest=stress-live-\(known) after=[\(spillLabel())] maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
