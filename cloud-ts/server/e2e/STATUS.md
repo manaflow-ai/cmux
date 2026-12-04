@@ -17,8 +17,8 @@ and nothing failed that stays on this computer. (Run B left no plane logs, so th
 the pattern; the earlier benches logged quick-tunnel edge drops.) Seen tonight: with its tunnel
 process stopped (a drop, simulated), the VMs' links went down, and starting a new quick tunnel was
 refused with HTTP 429 for more than ten minutes; a smoke run could not even start for the same reason
-(the service rate-limits new tunnels). A new tunnel also has a new name, which no running VM knew. Two product gaps made it
-worse: a link a relay dropped without a close stayed "up" on both ends (no ping), and a pool spare
+(the service rate-limits new tunnels). A new tunnel also has a new name, which no running VM knew. Two product gaps kept it
+from recovering: a link a relay dropped without a close stayed "up" on both ends (no ping), and a pool spare
 whose create failed stayed in `creating` for ever, holding its pool place.
 
 Fixed: links are pinged every 15 s and dropped on both ends after silence; a failed create deletes
