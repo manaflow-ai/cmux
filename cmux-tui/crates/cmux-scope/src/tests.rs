@@ -200,6 +200,7 @@ fn a_task_stuck_in_its_poll_is_named_from_another_thread() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("test-worker")
+        .enable_all()
         .build()
         .expect("runtime");
     let scope = runtime.block_on(async { Scope::new("test") });
