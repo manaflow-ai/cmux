@@ -640,7 +640,7 @@ async fn cmux_until(
     stoppable: Option<(&Cancel, &Arc<crate::hub::Session>, &Arc<Hub>)>,
 ) -> Result<Value, String> {
     let bin = crate::login_env::cmux_cli();
-    let mut command = tokio::process::Command::new(bin);
+    let mut command = cmux_process::Command::new(bin);
     command.args(words);
     let step = words.iter().take(2).cloned().collect::<Vec<_>>().join(" ");
     let out = match output_until(command, limit, stoppable).await {
@@ -665,28 +665,20 @@ enum Stop {
 /// (`cmux move` runs `acpmux session move`). `stoppable`: a Cancel asked before the cut-over kills
 /// the group (a frozen chat's move aborted here first); one asked after is not honoured.
 async fn output_until(
-    mut command: tokio::process::Command,
+    mut command: cmux_process::Command,
     limit: Duration,
     stoppable: Option<(&Cancel, &Arc<crate::hub::Session>, &Arc<Hub>)>,
 ) -> Result<std::io::Result<std::process::Output>, Stop> {
-    command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+    use cmux_process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let child = match command.spawn() {
         Ok(child) => child,
         Err(e) => return Ok(Err(e)),
     };
-    let group = child.id().and_then(|pid| i32::try_from(pid).ok());
-    let kill = || {
-        if let Some(group) = group {
-            // SAFETY: killpg only sends a signal; the group is this child's own.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
-        }
-    };
-    let wait = child.wait_with_output();
+    // The blocking wait holds the child, so its own drop cannot end it: this guard ends the group
+    // when this future ends first (a deadline, a Cancel, or a caller's timeout dropping it).
+    let mut group = GroupKill(i32::try_from(child.id()).ok());
+    let wait = tokio::task::spawn_blocking(move || child.wait_with_output());
     tokio::pin!(wait);
     let deadline = tokio::time::sleep(limit);
     tokio::pin!(deadline);
@@ -698,9 +690,12 @@ async fn output_until(
             }
         };
         tokio::select! {
-            out = &mut wait => return Ok(out),
+            out = &mut wait => {
+                group.0 = None;
+                return Ok(out.unwrap_or_else(|e| Err(std::io::Error::other(e))));
+            }
             () = &mut deadline => {
-                kill();
+                group.kill();
                 return Err(Stop::Past);
             }
             () = woken => {
@@ -716,11 +711,29 @@ async fn output_until(
                     cancel.asked.store(false, std::sync::atomic::Ordering::SeqCst);
                     continue;
                 }
-                kill();
+                group.kill();
                 let _ = (&mut wait).await;
                 return Err(Stop::Cancelled);
             }
         }
+    }
+}
+
+/// A move child's process group, killed on drop unless its wait already returned.
+struct GroupKill(Option<i32>);
+
+impl GroupKill {
+    fn kill(&mut self) {
+        if let Some(group) = self.0.take() {
+            // SAFETY: killpg only sends a signal; the group is this child's own.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    }
+}
+
+impl Drop for GroupKill {
+    fn drop(&mut self) {
+        self.kill();
     }
 }
 
@@ -759,7 +772,7 @@ async fn session_move(
     stoppable: Option<(&Cancel, &Arc<crate::hub::Session>, &Arc<Hub>)>,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = tokio::process::Command::new(exe);
+    let mut command = cmux_process::Command::new(exe);
     command
         .args(["--json", "session", "move", id, "--machine", to, "--carry-changes"])
         .env("ACPMUX_HOME", crate::config::home())
@@ -801,15 +814,20 @@ fn fail_line(hub: &Arc<Hub>, id: &str, to: &str, reason: &str, move_id: &str) {
 /// cmux-next never scans processes (`plans/cmux-next/pty-holder.md`), so those two kinds report
 /// nothing until the holder registry can say which processes a chat owns.
 async fn gather(cwd: &std::path::Path) -> Vec<LeftBehind> {
-    let in_repo = tokio::process::Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .await
-        .map(|o| o.status.success())
-        // No git: nothing says it is outside a repo.
-        .unwrap_or(true);
+    let dir = cwd.to_path_buf();
+    let in_repo = tokio::task::spawn_blocking(move || {
+        cmux_process::Command::new("git")
+            .args(["rev-parse", "--is-inside-work-tree"])
+            .current_dir(&dir)
+            .stdin(cmux_process::Stdio::null())
+            .output()
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|out| out)
+    .map(|o| o.status.success())
+    // No git: nothing says it is outside a repo.
+    .unwrap_or(true);
     pm::left_behind(&pm::Inputs {
         cwd,
         in_repo,
