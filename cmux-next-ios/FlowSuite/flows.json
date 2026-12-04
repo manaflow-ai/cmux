@@ -549,12 +549,31 @@
       ]
     },
     {
+      "id": "chief-message-shapes",
+      "title": "Chief's photos show their picture (a Cloud photo's bytes are downloaded; one that never comes shows a glyph, never a blank balloon), and a right swipe on every message row opens its reply thread, a note threaded under a message not loaded included",
+      "source": ["pr:73898"],
+      "kit": ["CmuxMobileChiefTests/ChiefCloudPhotoTests"],
+      "ui": ["ChiefMessageShapesUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ReplySwipe.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
+        "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
+      ]
+    },
+    {
       "id": "app-review-demo-walk",
-      "title": "App Review's demo account: every screen walked with no v1-hidden copy, the demo Mac's Chief answers, Chief asks before sending to AI and offers Report a Response",
+      "title": "App Review's demo account: every screen walked with no v1-hidden copy, the demo Mac's Chief answers, Home finishes loading, Chief asks before sending to AI and offers Report a Response",
       "source": ["regression:28"],
       "kit": [
         "CmuxMobileChiefTests/ReviewDemoChiefTests",
-        "CmuxMobileChiefTests/ChiefAIConsentTests"
+        "CmuxMobileChiefTests/ChiefAIConsentTests",
+        "CmuxMobileModelTests/ReviewDemoContentTests"
       ],
       "ui": ["ReviewerWalkUITests", "ReviewDemoUITests"],
       "scripts": ["python3 cmux-next-ios/scripts/app_review_gate.py lint --source-root . --lane appstore"],
@@ -562,6 +581,8 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/ReviewDemoContent.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+        "cmux-next-ios/UITests/ReviewerWalkUITests.swift",
+        "cmux-next-ios/UITests/ReviewDemoUITests.swift",
         "cmux-next-ios/App/PrivacyInfo.xcprivacy",
         "cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy",
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/**"

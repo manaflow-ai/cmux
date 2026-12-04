@@ -353,7 +353,7 @@ const CAPABILITIES: &[Capability] = &[
         id: "grow",
         server: None,
         places: CLOUD,
-        line: "This machine grows from inside, no sign-in: `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) resizes it now within the person's plan, or names the plan's largest size; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
+        line: "This machine resizes from inside, no sign-in: `cmux machine resize L --for \"why\"` (or machine_resize) sets its size (S, M, L, L+, XL, 2XL) within the person's plan and spending cap; a grow is live, a shrink restarts its processes and asks you to confirm first (--apply now, or --apply pause for the next pause). `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) asks for at least N vCPU; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
         detail: "The machine speaks for itself (its own Cloud install, never a person's token) and only for itself. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64; past 32 vCPU the answer is a fan-out of machines. `cmux machine keep-warm --hours N --for \"why\"` keeps it awake past an idle pause.",
     },
     Capability {
