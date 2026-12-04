@@ -74,9 +74,10 @@ struct ChromiumNewTabFrameTests {
 
     /// In the app a New Tab page has its omnibar row over it, so the page's own picture is its pane less the row, and no
     /// picture of the pane's size was ever kept: a cold Cmd-T had nothing to show until its page painted
-    /// (`debug.new_tab state` read `new_tab_frames: []`, 2026-12-04). The frame is the whole pane: the page at its bottom,
-    /// where the page draws, and the row's band clear above it, where the pane draws the row itself.
-    @Test func aSpareUnderItsOmnibarRowGivesAFrameOfItsWholePaneWithThePageBelowTheRow() async throws {
+    /// (`debug.new_tab state` read `new_tab_frames: []`, 2026-12-04). The picture is kept as the page gave it (no copy
+    /// padded to the pane: a decoded pane-size bitmap each) and found for a pane of that size with that row height only;
+    /// the pane shows it the row's height under its top.
+    @Test func aSpareUnderItsOmnibarRowGivesItsOwnAreasPictureForItsPaneAndRow() async throws {
         let size = NSSize(width: 797, height: 603), row: CGFloat = 40
         let (view, hosting) = try await chromiumNewTabPage(size: size)
         view.topBar.set(NSView(), height: { row })
@@ -86,13 +87,18 @@ struct ChromiumNewTabFrameTests {
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
         AgentPaneNewTabFrame.shared.pageMade(view.model)
         await withCheckedContinuation { done in view.redraw.rememberFrame(of: view, appearance: .darkAqua) { done.resume() } }
-        let image = try #require(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua),
-                                 "no New Tab frame at the pane's size: the page's picture under its row is not the pane's size")
+        let look = view.newTabLook(scale: 2, in: size)
+        #expect(look.row == row, "the page's look in its pane has row \(look.row), not the omnibar row's \(row)")
+        let image = try #require(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: look),
+                                 "no New Tab picture for the pane's size and row: the page's picture under its row was dropped")
         let pixels = NSBitmapImageRep(cgImage: try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
-        #expect(image.size == size && pixels.pixelsHigh == Int(size.height) * 2)
-        // The page's square lies 10 to 50 pixels over the page's bottom edge, so over the frame's: not 80 pixels (the row) higher.
-        #expect((pixels.colorAt(x: 30, y: pixels.pixelsHigh - 30)?.alphaComponent ?? 0) > 0.9, "the page's pixels are not where the page draws them")
-        #expect((pixels.colorAt(x: 30, y: 30)?.alphaComponent ?? 1) < 0.1, "the row's band is not clear: the frame covers the pane's own row")
+        #expect(image.size == NSSize(width: size.width, height: size.height - row) && pixels.pixelsHigh == Int(size.height - row) * 2,
+                "the picture is not the page's own area as the page gave it: \(image.size), \(pixels.pixelsHigh) pixels high")
+        #expect(AgentPaneNewTabFrame.row(over: image, in: size) == row, "the pane would not show the picture under the row")
+        var other = look
+        other.row = row + 8
+        #expect(AgentPaneNewTabFrame.shared.image(size: size, appearance: .darkAqua, look: other) == nil,
+                "a pane with another row height finds the picture: each pixel would show 8 points off")
     }
 
     @Test func aChromiumNewTabPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints() async throws {

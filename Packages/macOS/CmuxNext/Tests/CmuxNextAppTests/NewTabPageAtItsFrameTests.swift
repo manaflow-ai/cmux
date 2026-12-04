@@ -151,6 +151,8 @@ struct NewTabPageAtItsFrameTests {
             let shown = try #require(pane.currentTabKey, "the pane shows no tab at the new tab's frame")
             #expect(!had.contains(shown) && services.agentTabs.isNewTabPage(shown), "the pane does not show the new tab at its frame: \(shown)")
             let page = try #require(pane.view.content, "the pane has no content at the new tab's frame")
+            // The probe shows in the drain that made and showed the page, in one turn: the page cannot have painted yet.
+            try #require((page as? AgentPaneView)?.model.hasPainted == false, "setup: the new tab's page painted in the turn that made it")
             let kept = try #require(pane.view.paintHold.kept, "setup: the cold page with no picture took no paint hold, so this row judges nothing")
             #expect(newCells().isEmpty, "the strip shows the new tab's cell \(newCells()) while the pane still draws the tab before it (the hold keeps \(type(of: kept)))")
             let atTheEnd = await withCheckedContinuation { (ended: CheckedContinuation<(cells: [String], shown: String?, opaque: Bool)?, Never>) in
@@ -160,6 +162,41 @@ struct NewTabPageAtItsFrameTests {
             let end = try #require(atTheEnd, "the hold ended before the row could wait for its end")
             #expect(end.opaque, "the hold ended and the new tab's page is still clear")
             #expect(end.cells.count == 1, "the transaction that shows the page (tab \(end.shown ?? "none")) shows new cells \(end.cells), not the new tab's one cell")
+        }
+    }
+
+    /// Cmd-T with no prewarmed page and the last New Tab page's picture held for this pane (its size, appearance, scale,
+    /// theme and omnibar row): the pane takes no hold, and in the switch's frame it shows the picture under the row and
+    /// the strip shows the new tab's one cell. The picture is a page's own area, shown the row's height under the top.
+    @Test func aColdNewTabWithItsPictureShowsThePictureAndItsCellInTheSwitchsFrame() async throws {
+        try await Self.withAnEmptyPool("cn-page-at-frame-picture") { services, window, pane, _ in
+            NewTabPage.open(in: pane, seed: nil) // a New Tab page in this pane, its omnibar row on: the look of the next one
+            await Self.frame(services)
+            let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
+            let strip = pane.view.stripView, host = pane.view.contentHost, size = host.bounds.size
+            let look = shown.newTabLook(scale: window.backingScaleFactor, in: size)
+            try #require(look.row > 0 && look.row < size.height, "setup: the New Tab page shows no omnibar row (row \(look.row) in \(size))")
+            let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * look.scale), pixelsHigh: Int((size.height - look.row) * look.scale),
+                                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = NSSize(width: size.width, height: size.height - look.row)
+            let picture = NSImage(size: rep.size)
+            picture.addRepresentation(rep)
+            Self.dropNewTabPictures()
+            let frames = AgentPaneNewTabFrame.shared, appearance = pane.view.launchImageAppearance
+            frames.store(picture, size: size, appearance: appearance, generation: frames.generation, theme: look.theme)
+            try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: the store does not give the picture for this pane's look")
+            let had = Set(pane.stripModel.tabs.map(\.id.rawValue))
+            NewTabPage.open(in: pane, seed: nil)
+            await Self.frame(services)
+            try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
+            let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
+            #expect(new != nil, "the pane does not show the new tab at its frame")
+            #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one although its picture is held")
+            let image = pane.view.launchImageView
+            #expect(image != nil && image?.frame.height == size.height - look.row && (host.isFlipped ? image?.frame.minY == look.row : image?.frame.maxY == host.bounds.maxY - look.row),
+                    "the picture does not show under the omnibar row: \(String(describing: image?.frame)) in \(host.bounds), row \(look.row)")
+            let cells = strip.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) }
+            #expect(cells.count == 1 && cells == [new].compactMap { $0 }, "the strip shows new cells \(cells) in the switch's frame, not the new tab's one cell")
         }
     }
 
@@ -264,8 +301,6 @@ struct NewTabPageAtItsFrameTests {
         }
     }
 
-    /// The tab closes before its frame, with a key typed for it: the key goes with the tab. It never reaches what
-    /// had the keyboard before Cmd-T.
     /// Two cold Cmd-Ts in one pane, the second before the first page paints; then a Cmd-T and a switch back before its
     /// page paints. The first page's paint ended its hold, and its end synced the strip, while the second tab still
     /// waited for its frame: the strip showed the second tab's cell over the first tab's page for a frame. At each hold's
@@ -300,6 +335,8 @@ struct NewTabPageAtItsFrameTests {
         }
     }
 
+    /// The tab closes before its frame, with a key typed for it: the key goes with the tab. It never reaches what
+    /// had the keyboard before Cmd-T.
     @Test func aNewTabClosedBeforeItsFrameTakesItsTypedKeyWithIt() async throws {
         try await Self.withAnEmptyPool("cn-page-at-frame-close-key") { services, window, pane, _ in
             let input = services.keyRouter.newTabInputCoordinator
