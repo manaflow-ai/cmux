@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47447676607",
+  "recorded_at": "2026-12-04T23:46:52Z",
+  "reason": "cmux-tui 5780289c6fbc changes the image's cmux-tui (pinned cc93c6ce66f7)",
+  "dry_run": false,
+  "cmux_tui": "5780289c6fbc8039354155dc5816beed62582864",
+  "fixes": [
+    {
+      "sha": "58df024a775b11703354b2ef8260577cdd64a049",
+      "mergedAt": "2026-12-04T14:12:09-08:00",
+      "subject": "Computer Use: window leases, no raises over another agent's window (#74281)"
+    },
+    {
+      "sha": "1b215a7a6ded3bb2656fcc91b3d4ef66f09cf7b9",
+      "mergedAt": "2026-12-04T14:11:52-08:00",
+      "subject": "link agent move: a login for another agent than the moved chat stays here (#74401)"
+    },
+    {
+      "sha": "030d15d07c0b46b0eb113abee5466530fe6abd29",
+      "mergedAt": "2026-12-04T14:11:37-08:00",
+      "subject": "Bring Back Local: a projected folder comes back once, in the frozen pass, so the projection is there for it (#74291)"
+    },
+    {
+      "sha": "b0a6a1b47977ad820c0b2244aea18bb96e7ee911",
+      "mergedAt": "2026-12-04T22:06:49Z",
+      "subject": "cmux keys: PlanetScale provider mints short-lived least-role branch passwords (flagged off) (#71273)"
+    },
+    {
+      "sha": "162b23975c8b670601107e492b8dc08dddf38c5b",
+      "mergedAt": "2026-12-04T13:48:33-08:00",
+      "subject": "Relay registration stays quiet before a VM pause (pausing Ping, relay keeps it open) (#74214)"
+    },
+    {
+      "sha": "69e2c8efcf5de507d8bd4a0b27a65f8d8d28c955",
+      "mergedAt": "2026-12-04T13:48:11-08:00",
+      "subject": "Bring Back: a projection record of another machine is never followed (stale records failed every Bring Back of a copied chat) (#74378)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-04T23:46:52Z",
+    "snapshot_id": "sh-03ecdd891b994076adfdeacaacce1e53",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47447676607): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "de8142841bcebfe30c3e76a3c083ba45242dbb60",
+    "image": "cloud-native-auto-5780289c-47447676607-1",
+    "revision": "ci-47447676607-1",
+    "at": "2026-12-04T23:46:52Z"
+  },
+  "rolled_back": false
+}
