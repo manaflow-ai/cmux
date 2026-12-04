@@ -24,7 +24,7 @@ import Testing
             .startState(turnId: "start-p1", label: "Starting Claude…"),
         ]))
         store.apply(.queued(text: "two", promptId: "p2", position: 0))
-        #expect(store.turns.first?.startLabel == "Starting Claude…")
+        #expect(store.startLabels["start-p1"] == "Starting Claude…")
         #expect(store.queue.map(\.id) == ["p2"])
 
         store.apply(.startWithdrawn(turnId: "start-p1", promptIDs: ["p1", "p2"]))
@@ -32,6 +32,7 @@ import Testing
         store.apply(.promptNotSent(text: "two", attachments: [], promptID: "p2", reason: "Not sent: no"))
         #expect(store.turns.isEmpty)
         #expect(store.queue.isEmpty)
+        #expect(store.startLabels.isEmpty)
         #expect(store.returnedDraft?.text == "one\n\ntwo")
         #expect(store.clientError == "Not sent: no")
     }
