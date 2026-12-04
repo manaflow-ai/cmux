@@ -46,8 +46,19 @@ public final class TerminalModel {
     /// showing its last frame meanwhile), then what is going on. Retry sits
     /// beside it (``reconnect``).
     public var connectionLine: String? {
-        quietStatus.isShown ? connectionState.quietLine : nil
+        if shellEnded { return Self.processExitedLine }
+        return quietStatus.isShown ? connectionState.quietLine : nil
     }
+    /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
+    /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
+    public var shellEnded = false
+    /// The Mac's Restart Shell Here beside that line (nil: this phone cannot edit tabs).
+    /// Not observed: it changes with ``shellEnded``, which redraws the line.
+    @ObservationIgnored public var restartShell: (@MainActor () async -> Void)?
+    /// The Mac's status line for a shell that ended (`terminal.link.exited`).
+    public static let processExitedLine = "Process exited"
+    /// The Mac's restart button title (`terminal.restart.button`).
+    public static let restartShellTitle = "Restart Shell Here"
     var sticky = TerminalStickyModifiers()
 
     // Composer

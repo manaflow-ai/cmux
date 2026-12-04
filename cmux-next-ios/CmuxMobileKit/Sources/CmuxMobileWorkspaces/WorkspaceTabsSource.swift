@@ -1670,10 +1670,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The Mac's wording (`terminal.restart.button`, `action.tab.restart`).
     public static let restartShellTitle = "Restart Shell Here"
 
-    /// Whether the page shows `tab` as a shell that ended ("The shell ended.", Restart Shell
-    /// Here): its Mac's live list says so. Last-known rows (a cold launch, a link still coming up)
-    /// may name a shell the Mac has started again since: until the Mac answers, the page shows
-    /// the terminal opening (its last frame), never the dead-tab overlay.
+    /// Whether the page shows `tab` as a shell that ended ("Process exited" by the composer, with
+    /// Restart Shell Here, as on the Mac): its Mac's live list says so. Last-known rows (a cold
+    /// launch, a link still coming up) may name a shell the Mac has started again since: until
+    /// the Mac answers, the page shows the terminal opening (its last frame).
     public func showsEndedShell(_ tab: WorkspaceTab) -> Bool {
         tab.hasEndedShell && !awaitsMacList
     }
@@ -2539,30 +2539,12 @@ struct WorkspaceTabPage: View {
         }
     }
 
-    /// A terminal tab's terminal face.
+    /// A terminal tab's terminal face. Nothing is ever drawn over it: a shell the Mac says ended
+    /// shows its last screen, and the line by the composer says "Process exited" with Restart
+    /// Shell Here, as the Mac's status line does (Aziz, 2026-12-03: "get rid of this shell
+    /// completed completely, I should never see this").
     private func terminalPage(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
-        source.terminal.page(for: tab, in: workspace, context: terminalContext)
-            .overlay {
-                // The Mac's dead-tab overlay: the shell ended; its button restarts it.
-                if source.showsEndedShell(tab) {
-                    VStack(spacing: 12) {
-                        Text("The shell ended.").font(.headline)
-                        Button {
-                            Task { await source.restartShell(tab.id) }
-                        } label: {
-                            // The app's tint is the label color, white in dark: its own fill and label keep
-                            // them apart in both appearances.
-                            Label(WorkspaceTabsSource.restartShellTitle, systemImage: "arrow.counterclockwise")
-                                .foregroundStyle(.background)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.primary)
-                        .disabled(!source.canEditTabs)
-                    }
-                    .padding(20)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
-                }
-            }
+        source.terminal.page(for: tab, in: workspace, context: terminalContext(tab))
     }
 
     /// A card's space under its newest turn: the page's own at rest, above the composer
@@ -2573,13 +2555,17 @@ struct WorkspaceTabPage: View {
         surface.restingTranscriptBottomInset
     }
 
-    private var terminalContext: TerminalTabContext {
+    private func terminalContext(_ tab: WorkspaceTab) -> TerminalTabContext {
         let context = context
         let tabID = tabID
+        let ended = source.showsEndedShell(tab)
+        let restart: (@MainActor () async -> Void)? = ended && source.canEditTabs
+            ? { [weak source] in await source?.restartShell(tabID) } : nil
         return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
-                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } })
+                                  openLink: { [weak source] url in Task { await source?.openLink(url, fromTab: tabID) } },
+                                  shellEnded: ended, restartShell: restart)
     }
 }
 

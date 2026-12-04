@@ -417,6 +417,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A web link that opens on the Mac opens beside the terminal, in this workspace (the Mac's
         // Cmd-click); a public page opens on this iPhone (TerminalLinkRoute).
         host.model.linkOpener = context.openLink
+        // The Mac says the shell ended: its words by the composer, no card over the screen.
+        // Set only on a change: a set of an observed property during the body asks for another pass.
+        if host.model.shellEnded != context.shellEnded || (host.model.restartShell == nil) != (context.restartShell == nil) {
+            host.model.restartShell = context.restartShell
+            host.model.shellEnded = context.shellEnded
+        }
         return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive))
     }
 

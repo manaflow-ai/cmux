@@ -144,8 +144,8 @@ import Testing
         #expect(shown == 0)
     }
 
-    /// The real dead path: a shell that ended, and a kept tab, show the overlay and its
-    /// Restart Shell Here row once the Mac's live list says so.
+    /// The real dead path: a shell that ended, and a kept tab, read ended ("Process exited" by the
+    /// composer, never a card) with the Restart Shell Here row once the Mac's live list says so.
     @Test(arguments: [Terminal.ended, .kept])
     func aTrulyEndedShellShowsTheOverlay(_ terminal: Terminal) throws {
         let store = Self.store()

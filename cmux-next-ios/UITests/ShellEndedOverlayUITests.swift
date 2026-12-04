@@ -4,8 +4,9 @@ import XCTest
 /// I20 (Aziz, 2026-12-03): "I briefly get a Shell ended banner in the middle of opening a workspace
 /// focused on a terminal." The `shell-open-*` demos open a terminal-focused workspace while the
 /// Mac's trees arrive (DemoDriver+ShellOpen): its terminal parked by the Mac's lazy start, then
-/// starting, then running. "The shell ended." must never show while it opens, in any sample. A
-/// shell that truly ended (`shell-ended`) still shows it with Restart Shell Here.
+/// starting, then running. "The shell ended." must never show while it opens, in any sample, and
+/// no card shows at all since Aziz's "I should never see this": a shell that truly ended
+/// (`shell-ended`) says "Process exited" by the composer with Restart Shell Here, as the Mac does.
 final class ShellEndedOverlayUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -23,21 +24,29 @@ final class ShellEndedOverlayUITests: XCTestCase {
         neverShowsShellEnded(demo: "shell-open-slow", seconds: 13)
     }
 
-    @MainActor func testATrulyEndedShellShowsTheOverlay() {
+    /// Aziz (2026-12-03, TestFlight): "get rid of this shell completed completely, I should never
+    /// see this". No card over the terminal ever, a truly ended shell included: the page keeps its
+    /// last screen and the line by the composer says what the Mac's status line says ("Process
+    /// exited"), with the Mac's Restart Shell Here, readable in light and dark.
+    @MainActor func testATrulyEndedShellSaysProcessExitedWithNoCard() {
         for dark in [false, true] {
             let app = launch("shell-ended", dark: dark)
-            let ended = app.staticTexts["The shell ended."].firstMatch
             let terminal = app.buttons["terminal.key.control"].firstMatch
             XCTAssertTrue(terminal.waitForExistence(timeout: 20), "the terminal page opened")
             attach(app, "ended-\(dark ? "dark" : "light")-1-live")
-            XCTAssertTrue(ended.waitForExistence(timeout: 15), "a shell that ended shows the overlay")
-            let restart = app.buttons["Restart Shell Here"].firstMatch
+            let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
+            XCTAssertTrue(line.waitForExistence(timeout: 15), "a shell that ended says so by the composer")
+            XCTAssertTrue(app.staticTexts["Process exited"].firstMatch.exists, "in the Mac's words")
+            let card = app.staticTexts["The shell ended."].firstMatch
+            XCTAssertFalse(card.exists, "\(dark ? "dark" : "light"): no shell-ended card over the terminal")
+            let restart = app.buttons["terminal.restartShell"].firstMatch
             XCTAssertTrue(restart.exists, "with Restart Shell Here")
-            // Its label reads against its fill in both appearances (dark once drew white on white).
+            XCTAssertEqual(restart.label, "Restart Shell Here")
+            // Its label reads against what is behind it in both appearances.
             let contrast = labelContrast(restart.screenshot().image)
             XCTAssertGreaterThan(contrast, 0.02, "\(dark ? "dark" : "light"): Restart Shell Here's label is visible "
-                                 + "(\(Int(contrast * 100))% of the button's middle differs from its fill)")
-            attach(app, "ended-\(dark ? "dark" : "light")-2-overlay")
+                                 + "(\(Int(contrast * 100))% of the button differs from its background)")
+            attach(app, "ended-\(dark ? "dark" : "light")-2-exited")
             app.terminate()
         }
     }
@@ -61,7 +70,7 @@ final class ShellEndedOverlayUITests: XCTestCase {
         }
         guard !lumas.isEmpty else { return 0 }
         let median = lumas.sorted()[lumas.count / 2]
-        return Double(lumas.filter { abs($0 - median) > 100 }.count) / Double(lumas.count)
+        return Double(lumas.filter { abs($0 - median) > 60 }.count) / Double(lumas.count)
     }
 
     @MainActor private func launch(_ demo: String, dark: Bool = false) -> XCUIApplication {
@@ -98,7 +107,8 @@ final class ShellEndedOverlayUITests: XCTestCase {
             }
         }
         XCTAssertTrue(opened, "\(demo): the terminal page opened")
-        XCTAssertFalse(app.buttons["Restart Shell Here"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["terminal.restartShell"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Process exited"].firstMatch.exists)
         attach(app, "\(demo)-2-live")
         print("ShellEndedOverlayUITests \(demo): \(samples) samples, no overlay")
     }

@@ -36,7 +36,11 @@ struct TerminalComposer: View {
                 // page keeps its last frame meanwhile (no pill over it).
                 HStack(spacing: 6) {
                     Text(verbatim: line)
-                    if let retry = model.reconnect {
+                    if model.shellEnded, let restart = model.restartShell {
+                        Text(verbatim: "·").accessibilityHidden(true)
+                        RetryButton(LocalizedStringKey(TerminalModel.restartShellTitle), style: .inline, action: restart)
+                            .accessibilityIdentifier("terminal.restartShell")
+                    } else if !model.shellEnded, let retry = model.reconnect {
                         Text(verbatim: "·").accessibilityHidden(true)
                         RetryButton(style: .inline, action: retry)
                             .accessibilityIdentifier("terminal.retry")

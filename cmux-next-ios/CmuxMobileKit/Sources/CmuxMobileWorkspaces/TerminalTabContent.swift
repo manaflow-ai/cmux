@@ -18,14 +18,22 @@ public struct TerminalTabContext {
     /// a cmux browser tab beside the terminal, in the same
     /// workspace (the Mac's Cmd-click). Nil where no workspace can open one.
     public var openLink: (@MainActor (URL) -> Void)?
+    /// The Mac's live list says this tab's shell ended: the page says what the Mac's status line
+    /// says ("Process exited") by the composer, with no card over the terminal.
+    public var shellEnded: Bool
+    /// The Mac's Restart Shell Here for an ended shell (nil: this phone cannot edit tabs).
+    public var restartShell: (@MainActor () async -> Void)?
 
     public init(safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool,
-                reportScroll: @escaping @MainActor (CGFloat) -> Void, openLink: (@MainActor (URL) -> Void)? = nil) {
+                reportScroll: @escaping @MainActor (CGFloat) -> Void, openLink: (@MainActor (URL) -> Void)? = nil,
+                shellEnded: Bool = false, restartShell: (@MainActor () async -> Void)? = nil) {
         self.safeAreaInsets = safeAreaInsets
         self.isInteractive = isInteractive
         self.isZoomGestureActive = isZoomGestureActive
         self.reportScroll = reportScroll
         self.openLink = openLink
+        self.shellEnded = shellEnded
+        self.restartShell = restartShell
     }
 }
 

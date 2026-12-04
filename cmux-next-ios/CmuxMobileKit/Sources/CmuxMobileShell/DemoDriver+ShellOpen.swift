@@ -8,7 +8,7 @@ import Foundation
 /// by the app's own `DaemonTree` into the store, with the Mac's data phase moved as `LiveCoordinator`
 /// moves it. The Mac's lazy start lists a plain shell of a workspace nobody shows `dead` with
 /// `relaunch.on_show` until the phone's attach starts it; the phone used to flash "The shell
-/// ended." for it. `shell-ended` is the real end: the overlay and Restart Shell Here stay.
+/// ended." for it. `shell-ended` is the real end: "Process exited" by the composer with Restart Shell Here, no card.
 extension DemoDriver {
     nonisolated static let shellOpenNames: Set<String> = ["shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended"]
 
