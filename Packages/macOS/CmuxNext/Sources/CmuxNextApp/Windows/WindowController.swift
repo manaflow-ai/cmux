@@ -248,8 +248,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
                         ?? self.services.windows.isIncognito(window: self.state.id),
                     showsWorkspaceChrome: self.state.page == nil && self.content != nil)
         }, fallbackName: Strings.appName, incognitoName: RoomStrings.incognitoName) { [weak self] title, workspace, showsChrome in
-            self?.window?.title = title
-            if showsChrome, let workspace { self?.root.titlebar.title = workspace }
+            if let window = self?.window, window.title != title { window.title = title } // a set lays the title bar out again, an equal one too
+            if showsChrome, let workspace, let titlebar = self?.root.titlebar, titlebar.title != workspace { titlebar.title = workspace }
         }
     }
 

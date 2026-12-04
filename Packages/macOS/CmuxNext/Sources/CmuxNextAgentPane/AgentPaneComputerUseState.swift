@@ -99,11 +99,13 @@ public final class AgentPaneComputerUse {
         }
     }
 
-    /// Takes `next` and pushes it to every page told so far, a change only.
+    /// Takes `next` and pushes it to every page told so far, a change only. Each page gets it once someone can see
+    /// it (``AgentPaneShownPushes``): a page behind another tab, parked or in no window gets nothing now, and the
+    /// state of that moment when it shows, before its first frame on screen. Its send reads ``state`` then.
     func set(_ next: AgentPaneComputerUseState?) {
         guard next != state else { return }
         state = next
-        for view in views.allObjects { send(to: view) }
+        for view in views.allObjects { view.shownPushes.push("computerUseState", to: view) { [weak self] in self?.send(to: $0) } }
     }
 
     /// The state, read now, as a page host event; `view` then also gets every change.

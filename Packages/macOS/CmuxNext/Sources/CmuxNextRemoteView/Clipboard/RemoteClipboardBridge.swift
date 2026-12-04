@@ -88,8 +88,9 @@ public nonisolated struct RemoteClipboardPolicy {
 /// Moves clipboard text, images and files between one session and this Mac's pasteboard. The deciding (what is new,
 /// what the host already has, paced parts, size bound) is the Rust core's, behind the channel; this
 /// only notices a pasteboard change and writes the host's text. The pasteboard is read when the
-/// pane becomes key (`checkNow()`, called by the owner) and on a slow timer: a change
-/// count read, never a busy poll. Nothing is offered while the session does not hold control.
+/// pane becomes key (`checkNow()`, called by the owner) and on a slow timer while the remote view is in
+/// use (``inUse``): a change count read, never a busy poll. Nothing is offered while the session does
+/// not hold control.
 @MainActor
 public final class RemoteClipboardBridge {
     /// How often an active session reads the pasteboard's change count.
@@ -108,6 +109,17 @@ public final class RemoteClipboardBridge {
     /// A copy's file read or a host copy's file write in flight.
     private var pendingRead: Task<Void, Never>?
     private var running = false
+    /// Whether the person uses the remote view now (it is the key view): only then the timer reads the
+    /// pasteboard, and turning it on reads it at once, so a copy made on the Mac meanwhile goes now. The owner
+    /// sets it from the view's focus; true until it does (the timer runs for the whole session, as before).
+    public var inUse = true {
+        didSet {
+            guard inUse != oldValue, running else { return }
+            if inUse { checkNow(); arm() } else { timer.cancel() }
+        }
+    }
+    /// Whether the timer is armed (tests).
+    var polls: Bool { timer.isScheduled }
 
     /// `holdsControl`: whether the session is in control now (view only sends nothing).
     public init(channel: any RemoteClipboardChannel, pasteboard: any RemoteClipboardPasteboard = SystemClipboardPasteboard.shared,
@@ -221,8 +233,9 @@ public final class RemoteClipboardBridge {
     }
 
     private func arm() {
+        guard inUse else { return }
         timer.schedule(after: Self.interval) { @MainActor [weak self] in
-            guard let self, running else { return }
+            guard let self, running, inUse else { return }
             checkNow()
             arm()
         }

@@ -19,24 +19,22 @@ extension SidebarMapping {
     /// The app sends this name with the create, so the row's title is the
     /// daemon's title from the press.
     public static func defaultWorkspaceName(existing: [String], reserved: [String]) -> String {
-        nextName(existing.map { ListedName(name: $0, kind: nil) }, reserved: reserved)
+        nextName(existing.map { WorkspaceNamingInput.Listed(name: $0, kind: nil) }, reserved: reserved)
     }
 
     /// The prefix of the daemon's default workspace names.
     public static let defaultNamePrefix = "workspace-"
 
-    /// `defaultWorkspaceName` for the machine of `store`: its listed
-    /// workspaces but the home workspace.
+    /// `defaultWorkspaceName` for the machine of `store`: its listed workspaces but the home
+    /// workspace, each name sent only as far as the op needs it (``WorkspaceNamingInput``).
     @MainActor public static func nextWorkspaceName(in store: DaemonStore, reserved: [String]) -> String {
-        nextName(store.workspaces.map { ListedName(name: $0.name, kind: $0.kind) }, reserved: reserved)
+        nextName(WorkspaceNamingInput.listed(store.workspaces, reserved: reserved), reserved: reserved)
     }
-
-    private struct ListedName: Encodable { var name: String, kind: String? }
 
     /// The op's name for `workspaces` (home left out by its kind) and `reserved`; with no answer,
     /// one past the count, which the op's rule never goes below.
-    private static func nextName(_ workspaces: [ListedName], reserved: [String]) -> String {
-        struct Request: Encodable { var workspaces: [ListedName], reserved: [String] }
+    private static func nextName(_ workspaces: [WorkspaceNamingInput.Listed], reserved: [String]) -> String {
+        struct Request: Encodable { var workspaces: [WorkspaceNamingInput.Listed], reserved: [String] }
         struct Reply: Decodable { var name: String }
         return WorkspaceCreationFFI.call("default_name", Request(workspaces: workspaces, reserved: reserved), as: Reply.self)?.name
             ?? defaultNamePrefix + String(workspaces.count(where: { $0.kind != homeKind }) + Set(reserved).count + 1)

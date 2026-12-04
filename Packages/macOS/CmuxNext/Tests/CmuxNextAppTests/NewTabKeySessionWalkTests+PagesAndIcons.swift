@@ -66,7 +66,7 @@ extension NewTabKeySessionWalkTests {
             let listed = page.model.newTab?.omnibar.tabs ?? []
             try #require(listed.count == cap, "setup: the page lists \(listed.count) tab rows, want the limit of \(cap)")
             let sent = Sent()
-            page.evaluateScript = { sent.scripts.append($0) }
+            page.evaluateScript = { sent.scripts.append($0) }; page.shownPushes.isHidden = { _ in false } // seen, whatever the window's sight
 
             let terminals = SessionFixtureSize.real.places { $0.isTerminal }
             let near = try #require(terminals.first, "setup: the session has no terminal")

@@ -103,6 +103,10 @@ public final class HomeSidebarSource {
     /// This Mac's marks changed here (a Mark as Unread or Read of a row no owner lists): other
     /// sources over the same account read them again (``reloadMarks()``).
     @ObservationIgnored public var onMarksChanged: () -> Void = {}
+    /// The last unread answer and its inputs (``unreadConversations``).
+    @ObservationIgnored private var unreadMemo: (inputs: UnreadInputs, ids: [ConversationID])?
+    /// How many times the unread rules ran (tests).
+    @ObservationIgnored private(set) var unreadRuleRuns = 0
     #if DEBUG || CMUX_BENCH_HOOKS
     /// DEBUG: conversations listed besides the store's (`debug.home.sidebar_fixture`).
     @ObservationIgnored public var debugRows: [InboxRow] = []
@@ -243,19 +247,42 @@ public final class HomeSidebarSource {
 
     /// The conversations the list dots, unfiltered by the search (``HomeSidebarModel/unreadConversations``), from the
     /// same rows, pins and marks as ``model(now:)`` but with none of its display work (the Dock badge reads it at launch).
+    /// Its readers in one state (the sidebar's Home item, each Home tab, the Dock, the Chief item) share one answer: the
+    /// rules run again only when an input differs from the last answer's (``UnreadInputs``).
     public var unreadConversations: [ConversationID] {
-        let listed = listed().filter(shows)
         let replies = inboxes.compactMap(\.reply)
-        guard !replies.isEmpty else {
-            let (pinned, rest) = pins.split(listed)
-            return HomeSidebarModel.unreadConversations(pinned: pinned, rest: rest, unreadMarks: unreadMarks,
-                                                        mainChief: pins.leading(chiefRoster().main))
+        let inputs = UnreadInputs(listed: listed().filter(shows), replies: replies, pins: pins, marks: unreadMarks, hidden: hidden,
+                                  mainChief: replies.isEmpty ? chiefRoster().main : nil)
+        if let unreadMemo, unreadMemo.inputs == inputs { return unreadMemo.ids }
+        unreadRuleRuns += 1
+        let ids = unread(inputs)
+        unreadMemo = (inputs, ids)
+        return ids
+    }
+
+    private func unread(_ inputs: UnreadInputs) -> [ConversationID] {
+        guard !inputs.replies.isEmpty else {
+            let (pinned, rest) = inputs.pins.split(inputs.listed)
+            return HomeSidebarModel.unreadConversations(pinned: pinned, rest: rest, unreadMarks: inputs.marks,
+                                                        mainChief: inputs.pins.leading(inputs.mainChief))
         }
-        let list = HomeInboxMapping(owned: HomeInboxMapping.ordered(replies.map(\.rows)), listed: listed, pins: pins, unreadMarks: unreadMarks)
+        let list = HomeInboxMapping(owned: HomeInboxMapping.ordered(inputs.replies.map(\.rows)), listed: inputs.listed, pins: inputs.pins,
+                                    unreadMarks: inputs.marks)
         let rows = list.rows.filter(shows)
         return HomeSidebarModel.unreadConversations(pinned: rows.filter { list.pinned.contains($0.id) },
                                                     rest: rows.filter { !list.pinned.contains($0.id) },
                                                     unreadMarks: list.unreadMarks, mainChief: nil)
+    }
+
+    /// Everything ``unreadConversations`` is made from: the listed rows, the owners' replies, the pins, the marks, the
+    /// deleted conversations and the main Chief (with this Mac's pins only).
+    private struct UnreadInputs: Equatable {
+        var listed: [InboxRow]
+        var replies: [HomeInboxRequest.Response]
+        var pins: HomePins
+        var marks: Set<ConversationID>
+        var hidden: [ConversationID: Seq]
+        var mainChief: ConversationID?
     }
 
     /// Reads this account's marks again (another source changed them).

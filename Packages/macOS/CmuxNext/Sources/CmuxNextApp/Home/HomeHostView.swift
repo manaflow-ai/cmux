@@ -229,20 +229,19 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // The first-run panel's agent rows open the agent's tab like a jump (Search Tabs).
         transcript.onFirstRunAgent = { [weak services] tab in _ = services?.revealTab(tab) }
-        // task-owner: lives as long as this view; event-driven (Observation): the user's agents for the first-run
-        // glance, only while it can show (the Chief with no messages yet): otherwise no tab is read, so tab changes
-        // never wake a Chief with history. The feed reads one workspace in each observation: a new tab wakes no stream here.
-        let agentsFeed = HomeAgentGlances(services: services).feed {
-            store.rows.first { $0.summary.id == id }.map { $0.summary.lastSeq == 0 && $0.summary.participants.contains { $0.agentClass == .chief } } ?? false
-        }
+        // task-owner: lives as long as this view; event-driven (Observation): the first-run panel's agents and starters, only
+        // while it can show (the Chief with no messages yet; otherwise no tab is read, so tab changes never wake a Chief with
+        // history). One observation per workspace: no stream here reads every workspace's fields after one change.
+        let agentsFeed = HomeFirstRunWorkspace.feed(list: { [services] in
+            store.rows.first { $0.summary.id == id }.map { $0.summary.lastSeq == 0 && $0.summary.participants.contains { $0.agentClass == .chief } } == true ? services.machines.allWorkspaces.map { $0.0 } : nil
+        }, agents: { [services] in HomeAgentGlances(services: services).glances(in: $0) })
         agentsWatch = Task { [weak self] in
             agentsFeed.start()
-            for await case let (agents, starters)? in ObservationStream({ () -> ([HomeAgentGlance], HomeStarterContext)? in
-                guard let agents = agentsFeed.observedItems?.flatMap({ $0 }) else { return nil }
-                return (agents, HomeAgentGlances(services: services).starters(agents: agents, badges: SidebarSessionTree.shared.pullRequests))
-            }) {
-                self?.transcript.setFirstRunAgents(agents)
-                self?.transcript.setFirstRunStarters(starters)
+            for await case let (parts, badges)? in ObservationStream({ agentsFeed.observedItems.map { ($0, SidebarSessionTree.shared.pullRequests) } }) {
+                self?.transcript.setFirstRunAgents(parts.flatMap(\.agents))
+                self?.transcript.setFirstRunStarters(HomeFirstRunWorkspace.starters(parts) { workspace in
+                    (badges[WorkspaceID(workspace)]?.items ?? []).filter { $0.state != .closed && $0.state != .merged }.map { (name: "\($0.repository)#\($0.number)", failing: $0.state == .failing) }
+                })
             }
             agentsFeed.stop() // the view's release cancelled this task: the feed's observations end with it
         }

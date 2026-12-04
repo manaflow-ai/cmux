@@ -186,7 +186,7 @@ final class ActionWakesSession {
         }
     }
 
-    /// The wakes of `action` (its own turn, then the hops it queued and the control snapshot publish that follows it,
+    /// The wakes of `action` (its own turn, then the hops it queued and the control snapshot build of the read after it,
     /// all in the task the counter is set for), and the cache entries that publish built again.
     func measure(_ action: () throws -> Void) async throws -> ActionWakesCount {
         await settle()
@@ -195,7 +195,11 @@ final class ActionWakesSession {
         let (titles, infos) = (cache.tabTitles.builds, cache.entryBuilds)
         let wakes = ObservationWakes()
         try ObservationWakes.$current.withValue(wakes) { try action() }
-        await ObservationWakes.$current.withValue(wakes) { await settle() }
+        // Then a control read: the snapshot is built only for a reader, and this build is the one the counts bound.
+        await ObservationWakes.$current.withValue(wakes) {
+            await settle()
+            publisher.publishIfStale()
+        }
         return ActionWakesCount(wakes: wakes.bySite, titleBuilds: cache.tabTitles.builds - titles, infoBuilds: cache.entryBuilds - infos,
                                 farTitleReads: fired.take())
     }

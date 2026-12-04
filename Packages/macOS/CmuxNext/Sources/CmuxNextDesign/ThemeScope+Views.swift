@@ -70,10 +70,13 @@ extension NSView {
 
     /// When this view roots a scope (a workspace's content, a terminal
     /// surface), makes the scope inherit from wherever the view now sits.
-    /// Call after installing the view.
+    /// Call after installing the view. The same parent as before (a workspace shown again in its window, a pane's
+    /// content back in its pane) changes nothing and opens no repaint batch.
     public func reparentRootedThemeScope() {
         guard let scope = ThemeScopeRegistry.scope(of: self), let superview else { return }
-        scope.setParent(superview.themeScope)
+        let parent = superview.themeScope
+        guard parent !== scope.parent else { return }
+        scope.setParent(parent)
     }
 
     /// This view's scope colors, for code that reads tokens directly.

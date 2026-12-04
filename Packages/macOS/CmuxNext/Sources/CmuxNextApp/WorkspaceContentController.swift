@@ -132,9 +132,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     private func setDrawsNothing(_ value: Bool) {
         guard drawsNothing != value else { return }
         drawsNothing = value
-        for controller in panes.values {
-            if value { controller.suspend() } else { controller.resume() }
-        }
+        for controller in panes.values { if value { controller.suspend() } else { controller.resume() } }
     }
 
     /// Installed: one topology (the coordinator restores its pane), whose ring draws in this frame.

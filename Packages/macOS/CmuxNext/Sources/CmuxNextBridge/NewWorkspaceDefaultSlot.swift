@@ -49,12 +49,42 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     }
 
     /// The gaps right below and right above workspace `current` in its container of the window's `shown` rows (its
-    /// group, else the loose rows; pending rows left out), none when they do not list it.
+    /// group, else the loose rows; pending rows left out), none when they do not list it. Found in place: the walk
+    /// stops at `current` and reads its two neighbors (its group's members only), no copy of every row without the
+    /// pending ones.
     public static func gaps(around current: String?, in shown: [SidebarRowSection]?) -> [WorkspaceGap] {
         guard let current, let shown else { return [] }
-        let sections = SidebarRowSection.withoutPlaceholders(shown)
-        return [WorkspaceSlot.below(current), .above(current)].compactMap { slot in
-            slot.position(moving: [], besides: current, in: sections).flatMap { WorkspaceGap($0, in: sections) }
+        let id = SidebarWorkspaceID(current)
+        // As `WorkspaceSlot.position` found it among the rows without pending ones: the first section that lists it, in
+        // a group of that section before loose.
+        let anchor = SidebarNode.ID.workspace(id)
+        for section in shown {
+            for node in section.nodes {
+                guard case let .group(group) = node, group.workspaces.contains(where: { $0.id == id && !$0.rowState.isPending }) else { continue }
+                let members = group.members
+                guard let at = members.firstIndex(where: { Self.gapID(member: $0) == anchor }) else { return [] }
+                return WorkspaceGap.around(at, of: members.lazy.map(Self.gapID(member:)), section: section.id, group: group.id)
+            }
+            if let at = section.nodes.firstIndex(where: { Self.gapID(node: $0) == anchor }) {
+                return WorkspaceGap.around(at, of: section.nodes.lazy.map(Self.gapID(node:)), section: section.id, group: nil)
+            }
+        }
+        return []
+    }
+
+    /// A row's id as a gap names it; nil for a pending row, which no daemon knows.
+    private static func gapID(node: SidebarNode) -> SidebarNode.ID? {
+        if case let .workspace(workspace) = node, workspace.rowState.isPending { return nil }
+        return node.id
+    }
+
+    private static func gapID(member: SidebarGroupMember) -> SidebarNode.ID? {
+        switch member {
+        case let .workspace(workspace):
+            if workspace.rowState.isPending { return nil }
+            return .workspace(workspace.id)
+        case let .item(item):
+            return .item(item.id)
         }
     }
 
@@ -76,7 +106,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
         guard catchingUp, placement == .afterCurrent, let current, let currentMachine,
               current != home,
               case let .machine(machine) = section, machine.rawValue == currentMachine,
-              !sections.flatMap(\.workspaces).contains(where: { $0.id.rawValue == current }) else { return false }
+              SidebarRowSection.listed([current], in: sections).isEmpty else { return false }
         return true
     }
 

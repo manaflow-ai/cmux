@@ -18,7 +18,7 @@ import Testing
 /// or not. One new tab in one pane then cancelled each registration of that observation, and the next turn read the
 /// whole session again: the cost of one New Tab key grew with the session (`CmdTTabListReadersTests` holds the same
 /// rule for three app-lifetime services). Now the watch has a feed with one observation for each workspace
-/// (`HomeAgentGlances.feed(while:)`), and the view's stream reads the feed's one cell.
+/// (`HomeFirstRunWorkspace.feed(list:agents:)`), and the view's stream reads the feed's one cell.
 ///
 /// The count (`ObservationWakes`, no clock): a new terminal tab in each of a few workspaces, one at a time, by the
 /// store's intent as the key does it. A terminal with no agent changes no glance, so it must wake no observation
@@ -297,13 +297,13 @@ struct HomeViewTabListReadersTests {
         #expect(small.glancesBefore == small.glancesAfter && large.glancesBefore == large.glancesAfter, "fixture: a terminal with no agent changed the glances")
         #expect(Self.homeView(small).isEmpty, "with 2 workspaces a new terminal tab woke the home view: \(Self.homeView(small))")
         #expect(Self.homeView(large).isEmpty, "with 60 workspaces a new terminal tab woke the home view: \(Self.homeView(large))")
-        // The view's agents have one observation for each workspace (made in `HomeAgentGlances.swift`): a new tab
+        // The view's agents have one observation for each workspace (made in `HomeFirstRunWorkspace.swift`): a new tab
         // wakes the one of its own workspace, and no observation wakes for the tab of a second workspace.
         for (size, session) in [(2, small), (60, large)] {
-            let wide = session.places.filter { $0.key.contains("HomeAgentGlances.swift") && ($0.value.most > 1 || $0.value.instances > session.changed) }
+            let wide = session.places.filter { $0.key.contains("HomeFirstRunWorkspace.swift") && ($0.value.most > 1 || $0.value.instances > session.changed) }
             #expect(wide.isEmpty, "with \(size) workspaces an observation of the agents woke for more than its own workspace: \(wide.keys.sorted())")
             // The feed is armed: one observation of the agents woke for each changed workspace, not fewer.
-            let armed = session.places.filter { $0.key.contains("HomeAgentGlances.swift") }.values.reduce(0) { $0 + $1.instances }
+            let armed = session.places.filter { $0.key.contains("HomeFirstRunWorkspace.swift") }.values.reduce(0) { $0 + $1.instances }
             #expect(armed == session.changed, "with \(size) workspaces \(armed) observations of the agents woke for \(session.changed) changed workspaces")
             // The streams of the view's own file, in the view's own counter: no new tab ran one of them.
             let (before, after) = (Self.sum(session.streamsBefore), Self.sum(session.streamsAfter))

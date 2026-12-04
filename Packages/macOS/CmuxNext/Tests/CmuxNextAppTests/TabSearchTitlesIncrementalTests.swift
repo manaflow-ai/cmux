@@ -39,7 +39,7 @@ struct TabSearchTitlesIncrementalTests {
         func resolved(_ body: () -> Void = {}) -> (Int, [String: String]) {
             body()
             let before = counter.resolved
-            let titles = TabSearchFactsBuilder.titles(store.workspaces, resolver, cache: cache)
+            let titles = cache.tabTitles.titles({ store.workspaces }) { TabSearchFactsBuilder.titles([$0], resolver) }
             return (counter.resolved - before, titles)
         }
         let (first, built) = resolved()

@@ -23,17 +23,27 @@ import Testing
         #expect(!store.isStale)
     }
 
-    @Test func aReadAfterAContextPublishBuildsTheTopology() async {
+    @MainActor @Test func aReadAfterAContextPublishBuildsTheTopology() async {
         let store = ControlSnapshotStore()
         let builds = BuildCounter()
-        store.setRefresher { await builds.build(store) }
+        store.setRefresher { builds.build(store) }
         store.markStale()
         store.publish { $0.catalog.contextMask = 0b10 }
         _ = await store.fresh()
-        #expect(await builds.count == 1, "the read after the context publish built nothing")
+        #expect(builds.count == 1, "the read after the context publish built nothing")
     }
 
-    private actor BuildCounter {
+    /// A mark made while a build runs (after it read ``ControlSnapshotStore/staleMarks``) is not ended by that build's publish.
+    @Test func aMarkDuringABuildStaysStale() {
+        let store = ControlSnapshotStore()
+        store.markStale()
+        let asOf = store.staleMarks
+        store.markStale()
+        store.publish(rebuilt: true, asOf: asOf) { $0.topology = ControlTopology() }
+        #expect(store.isStale, "the build's publish ended a mark made after the build started")
+    }
+
+    @MainActor private final class BuildCounter {
         var count = 0
         func build(_ store: ControlSnapshotStore) {
             count += 1
