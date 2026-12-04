@@ -956,18 +956,12 @@ fn scoped_registry_isolates_same_remote_across_machines() {
 }
 
 #[test]
-fn projection_cache_hits_after_prewarm_and_invalidates_on_root_change() {
-    let state = tempfile::tempdir().unwrap();
+fn projection_cache_env_and_pass1_early_bailout_preserve_fit_and_base() {
     let folder = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(folder.path()).unwrap();
     write_text(&root, "AGENTS.md", "# cached\n");
     write_text(&root, "pkg/src/lib.rs", "pub fn cached() -> i32 { 42 }\n");
 
-    let bin = std::env::current_exe().unwrap();
-    // Note: run inside-process via cache::load_or_build with CMUX_TUI_STATE_DIR scoped? No,
-    // use a subprocess or direct cache test only if env is isolated; here test cache::enabled_by
-    // and build_with_budget early bailout directly, plus subprocess prewarm in link_project_memory.
-    let _ = (state, bin);
     assert!(cache::enabled_by(None));
     assert!(cache::enabled_by(Some("1")));
     assert!(!cache::enabled_by(Some("0")));

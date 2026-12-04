@@ -16,8 +16,8 @@ use super::registry;
 use super::snapshot::Snapshot;
 use super::{
     CarryFiles, GIVE_UP_AFTER, Offer, code, dial, elapsed_ms, note_failure, ok, packs, print_ready,
-    projection_carry, ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads,
-    serving_identity, stamp_ready, supports,
+    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
+    stamp_ready, supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,

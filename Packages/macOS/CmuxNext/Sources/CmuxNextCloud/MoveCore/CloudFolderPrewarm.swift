@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import os
 
 /// Speculatively pre-warms a local folder's Cloud preflight estimate, machine-size warm spare,
