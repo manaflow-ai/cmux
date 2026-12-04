@@ -78,7 +78,8 @@ struct MoveToAutoCloudImportTests {
     /// the run returns nil, so the card is not shown as done.
     @Test func aPlanWithNothingToMoveAsksNothing() async throws {
         let cli = CLI()
-        cli.preview = #"{"moving":0,"already":3}"#
+        // cmux-migrate's `Preview` writes every field, empty lists included.
+        cli.preview = #"{"moving":0,"names":[],"more":false,"already":3,"carry":0,"warnings":[],"left":0,"left_rows":[]}"#
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         var asked = false

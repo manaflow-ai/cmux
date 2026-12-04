@@ -161,7 +161,11 @@ struct MacScreenActionRoutingTests {
         // A `cmux device list` row id names the machine (2026-11-23: a Linux desktop's `--device peer:NAME` named no device).
         let linux = [HubDevice(id: third, name: "desk-1", online: true)]
         #expect(try MacScreenActions.deviceID(named: "peer:desk-1", among: linux) == third)
-        // A non-person invocation opens the tab at Connect: it asks for no scope.
+        // A CLI open of one of the person's own devices (one the hub lists) asks for View Only at once (#45227), and a
+        // CLI open of a device the hub does not list waits at Connect: it asks for no scope.
+        #expect(pages.pendingScopes == [device: .view])
+        pages.pendingScopes = [:]
+        _ = try MacScreenActions.record(ActionInvocation(arguments: ["device": .string(third)], origin: .cli), pages: pages, devices: devices)
         #expect(pages.pendingScopes.isEmpty)
     }
 
