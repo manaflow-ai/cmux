@@ -283,6 +283,25 @@ test("a start's direct options go to the opened chat though it lists none of the
   expect(asked).toContain("cloud_folder");
 });
 
+test("a start with no folder and noProject opens its chat in no project, never the workspace's folder", async () => {
+  const created: unknown[][] = [];
+  for (const folder of [null, "/work"]) {
+    const harnessSwitch = new HarnessSwitch();
+    harnessSwitch.connect({
+      ...openedPort([]),
+      create: async (...args) => {
+        created.push(args);
+        return "s1";
+      },
+    });
+    await harnessSwitch.switchTo("claude", folder, { noProject: true });
+  }
+  expect(created).toEqual([
+    ["claude", undefined, undefined, true],
+    ["claude", "/work", undefined, undefined],
+  ]);
+});
+
 test("the chips keep a new chat's held picks until its session reports them", async () => {
   // The switch ends (its prompt goes) once the agent answered each pick, before the session's own
   // report of them: the chips went from the pick back to the start value, then to the pick again.

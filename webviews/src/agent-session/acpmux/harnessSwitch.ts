@@ -68,8 +68,9 @@ export type SwitchPort = {
         }[];
       }
     | undefined;
-  /// `session/new` on `harness`; does not show it.
-  create(harness: string, cwd?: string, model?: string): Promise<string | undefined>;
+  /// `session/new` on `harness`; does not show it. `noProject`: in no project at all (the host's private
+  /// agent-home folder), never the workspace's folder a start with no `cwd` is otherwise given.
+  create(harness: string, cwd?: string, model?: string, noProject?: boolean): Promise<string | undefined>;
   /// Stops showing the current session (the pane draws the new chat meanwhile).
   leave(): void;
   open(sessionId: string): Promise<string | undefined>;
@@ -207,6 +208,8 @@ type Intent = {
   /// Options of the harness itself the chat never lists (Cloud v2's start options, cloudV2Moves.ts
   /// `START_OPTIONS`): sent to the opened chat as given, before the first prompt.
   direct?: [string, string][];
+  /// The chat works in no project (`SwitchPort.create` `noProject`).
+  noProject?: boolean;
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
   tickets: Map<string, Promise<string | undefined>>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
@@ -421,6 +424,8 @@ export class HarnessSwitch {
       options?: Readonly<Record<string, string>>;
       /// Sent to the opened chat whether or not it lists them (`Intent.direct`).
       direct?: Readonly<Record<string, string>>;
+      /// With no folder: the chat works in no project, not in the workspace's folder (`SwitchPort.create`).
+      noProject?: boolean;
     } = {},
   ): Promise<string | undefined> {
     const previous = this.intent;
@@ -487,6 +492,7 @@ export class HarnessSwitch {
         ? previous.direct
         : undefined;
     if (direct?.length) this.holdDirect(intent, direct);
+    if (options.noProject && cwd === undefined) intent.noProject = true;
     // The restored mode takes its gesture ticket now, in the pick's handler.
     if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
     if (previous) this.retire(previous, false);
@@ -875,7 +881,7 @@ export class HarnessSwitch {
         this.fail(intent, new Error(t("switch.startTimedOut", { agent: agentName(intent.harness) })));
       }, START_DEADLINE_MS);
       try {
-        sessionId = await port.create(intent.harness, intent.cwd, intent.config.model);
+        sessionId = await port.create(intent.harness, intent.cwd, intent.config.model, intent.noProject);
       } catch (error) {
         stopDeadline();
         if (expired) return;

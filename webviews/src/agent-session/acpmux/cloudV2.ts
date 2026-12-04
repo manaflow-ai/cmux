@@ -7,7 +7,7 @@
 
 import type { ComposerAttachment } from "./attachments";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
-import { CLOUD_V2_OPTION, cloudV2StartOptions } from "./cloudV2Moves";
+import { cloudV2StartOptions } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 import { cloudStartMode } from "./harnessModes";
 import { cachedStartMode } from "./startMode";
@@ -88,9 +88,8 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
   const folder = request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null;
-  // No folder picked: acpmux still opens the chat in a folder of this Mac (its default), which the bridge would
-  // bring to the machine as the chat's own. `none` tells it the chat has no folder.
-  if (!folder) options[CLOUD_V2_OPTION.folder] = "none";
+  // No folder picked (`null`): the port opens the chat in no project (the host's agent-home folder), which the
+  // bridge never brings. No option says so: the app asks the person to confirm every option but model and effort.
   try {
     const opened = await port.open(
       CLOUD_V2_HARNESS,

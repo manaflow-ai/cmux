@@ -97,7 +97,8 @@ test("on: a start with no folder, or a repository with no folder on this Mac, op
   expect(v2.opened.map((call) => call[1])).toEqual([null, null]);
   // No pick names nothing: the bridge's own agent, model, effort and size start. No folder is said outright, so the
   // bridge does not bring the folder acpmux opened the chat in.
-  expect(v2.opened[0]?.[2]).toEqual({ options: { cloud_folder: "none" } });
+  // No option says "no folder": the port opens such a chat in no project (App.tsx `noProject`).
+  expect(v2.opened[0]?.[2]).toEqual({ options: {} });
 });
 
 test("on: a chat that does not open fails the start in the switch's words and sends nothing", async () => {

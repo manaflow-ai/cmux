@@ -56,10 +56,12 @@ export type PreparedFolder = {
   discard?: () => void;
 };
 
+const AGENT_HOME = /\/Library\/Application Support\/(?:cmux|cmux-next|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/;
+
 /**
  * Whether a chat's folder is one to bring to the machine: a project folder, not the root, the
- * home folder (or one above it) or the temp folder, which is what a chat with no folder picked
- * gets.
+ * home folder (or one above it), the temp folder or cmux's agent-home folder, which is what a chat
+ * with no folder picked gets.
  */
 export function isProjectFolder(cwd: string | undefined): cwd is string {
   if (!cwd || !cwd.startsWith("/")) return false;
@@ -72,6 +74,8 @@ export function isProjectFolder(cwd: string | undefined): cwd is string {
   }
   const home = realOr(homedir());
   if (real === "/" || home === real || home.startsWith(`${real}/`)) return false;
+  // cmux's private folder for a chat in no project (webviews sessionList.ts `isAgentHome`).
+  if (AGENT_HOME.test(real)) return false;
   const temps = new Set(["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", tmpdir(), realOr(tmpdir())].map((p) => p.replace(/\/+$/, "")));
   return !temps.has(real);
 }

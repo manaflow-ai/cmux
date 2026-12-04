@@ -259,6 +259,12 @@ test("a chat with no folder picked brings none: the root, the home folder and th
   expect(isProjectFolder(join(dir, "does-not-exist"))).toBe(false);
   expect(isProjectFolder("github:acme/app")).toBe(false);
   expect(isProjectFolder(dir)).toBe(true);
+  // cmux's private folder of a chat in no project (the app's, a dev build's and Nightly's).
+  for (const app of ["cmux", "cmux-next", "cmux-next/builds/com.example.debug"]) {
+    const agentHome = join(dir, "Library", "Application Support", app, "agent-home", "ws1");
+    mkdirSync(agentHome, { recursive: true });
+    expect(isProjectFolder(agentHome)).toBe(false);
+  }
 });
 
 // ---------- through the bridge ----------
