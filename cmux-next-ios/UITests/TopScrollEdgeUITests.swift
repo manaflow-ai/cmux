@@ -65,10 +65,18 @@ final class TopScrollEdgeUITests: XCTestCase {
             scrollToTop(app)
             shot(app, "\(a)-terminal-3-top")
             // A full-screen app on the alternate screen: the terminal's background up to the top.
+            // The keyboard key brings the keyboard up in the composer, where Return starts a new
+            // line; its send button runs the command in the terminal.
             if let toggle = keyboardToggle(app) {
                 toggle.tap()
                 if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
-                    app.typeText(a == "dark" ? "vim README.md\n" : "htop\n")
+                    app.typeText(a == "dark" ? "vim README.md" : "htop")
+                    let send = app.buttons["terminal.composer.send"]
+                    if send.waitForExistence(timeout: 3), send.isEnabled {
+                        send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    } else {
+                        XCTFail("\(a): the composer's send button\n\(app.debugDescription)")
+                    }
                     pause(2.5)
                     shot(app, "\(a)-tui-1-keyboard")
                     keyboardToggle(app)?.tap()
