@@ -46,6 +46,7 @@
     "chat.sideChat": "chat.sideChat",
     "chat.snapshot.get": "chat.snapshot.get",
     "chat.snapshot.put": "chat.snapshot.put",
+    "chat.startPick": "chat.startPick",
     "chat.subagentBack": "chat.subagentBack",
     "chat.subagentPane": "chat.subagentPane",
     "chat.subagentShown": "chat.subagentShown",

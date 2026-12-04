@@ -82,7 +82,7 @@ fn codex_error(update: &Value) -> Option<(bool, Value)> {
 }
 
 /// Whether `meta` belongs to an Antigravity ACP session (`agy acp` / `agy_acp_server`).
-fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
+pub(super) fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
     meta.family.as_deref() == Some("antigravity")
         || meta.harness.eq_ignore_ascii_case("antigravity")
         || meta

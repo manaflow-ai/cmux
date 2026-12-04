@@ -547,7 +547,8 @@ teammate's agent address while its grant lets you), `memory` (the memory mount s
 (make a session the successor of ones that died or moved), `role` (claim `goal:SLUG`-style
 addresses), `exec-router` (where heavy commands like cargo ran and why: `acpmux exec-router trace`;
 `CMUX_EXEC_ROUTE=local|routed` forces a side; `acpmux exec-router conformance` runs a fixed
-corpus both ways and compares exit, output and file tree), `gh-read` (one GitHub read through this
+corpus both ways and compares exit, output and file tree), `vm-usage` (your AutoCloud RAM, machines
+and disk against your plan's caps, as JSON), `gh-read` (one GitHub read through this
 machine's one poller, kept answers and 304s cost no quota), `restore` (bring an archived chat
 back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
 `care status`, `care clean`), and `skill` (this guide).

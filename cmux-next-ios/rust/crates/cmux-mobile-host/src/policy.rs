@@ -146,6 +146,10 @@ pub static ALLOWED_COMMANDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
         // Agent chat tabs: only an acpmux session tab of this Mac's own
         // acpmux, checked below (`agent_tab_verdict`).
         "new-conversation-tab",
+        // The first prompt to an agent tab of this Mac's app starts its chat, as the Mac's
+        // own first send would (cmux-tui `agent-session-start` with `app_host`): only a tab
+        // of this Mac's app, which the policy names (`app_tab_start_verdict`).
+        "agent-session-start",
         // Browser tabs.
         "new-browser-tab",
         "browser-frame-presented",
@@ -280,6 +284,13 @@ const AGENT_TAB_FIELDS: &[&str] =
 /// acpmux and the Mac app shows it as its own chat.
 const AGENT_SESSION_FIELDS: &[&str] = &["host", "session", "harness", "host_name"];
 
+/// Fields a phone may send on `agent-session-start`: the tab, its agent, model and folder, and
+/// the person's answer to starting in the home folder. Never `app_host` (the policy sets it),
+/// `vm_kind`, a credential, a Cloud route, hosted MCP servers or a person key. The daemon checks
+/// each value (`agent_session_start.rs` `StartParams`).
+const APP_TAB_START_FIELDS: &[&str] =
+    &["surface", "harness", "model", "cwd", "home_confirmed", "origin", "mutation_id"];
+
 /// The per-phone policy.
 #[derive(Debug, Clone)]
 pub struct DaemonPolicy {
@@ -382,6 +393,10 @@ impl DaemonPolicy {
             let id = id.cloned();
             return self.agent_tab_verdict(object, id);
         }
+        if command == "agent-session-start" {
+            let id = id.cloned();
+            return self.app_tab_start_verdict(object, id);
+        }
         if command == "set-client-info" {
             return self.client_info_verdict(object);
         }
@@ -399,6 +414,38 @@ impl DaemonPolicy {
         match serde_json::to_vec(&Value::Object(object)) {
             Ok(line) => Verdict::Rewrite(line),
             Err(_) => Verdict::Refuse(error_line(None, "bad_request", "request is not a JSON object")),
+        }
+    }
+
+    /// `agent-session-start` from a phone: the first prompt to an unbound agent tab of this Mac's
+    /// app starts its chat on this Mac, as the Mac's own first send would. The phone names the
+    /// tab, optionally its agent, model and folder (and that the person chose the home folder);
+    /// the app whose tab it must be is this Mac's own (`app_host`, set here, never the phone's),
+    /// so a `registry:` tab, another app's tab or a Cloud start's params never pass.
+    fn app_tab_start_verdict(&self, mut object: Map<String, Value>, id: Option<Value>) -> Verdict {
+        let refuse = |code: &str, message: &str| Verdict::Refuse(error_line(id.as_ref(), code, message));
+        let Some(host) = &self.agent_tab_host else {
+            return refuse("unavailable", "this Mac's cmux does not let a phone start agent chats");
+        };
+        let extra: BTreeSet<&str> = object
+            .keys()
+            .map(String::as_str)
+            .filter(|key| !APP_TAB_START_FIELDS.contains(key) && *key != "id" && *key != "cmd")
+            .collect();
+        if !extra.is_empty() {
+            let names = extra.into_iter().collect::<Vec<_>>().join(", ");
+            return refuse("forbidden", &format!("agent-session-start does not take {names} from a phone"));
+        }
+        if !object.get("surface").is_some_and(Value::is_u64) {
+            return refuse("bad_request", "agent-session-start names the tab's surface");
+        }
+        if object.get("home_confirmed").is_some_and(|value| !value.is_boolean()) {
+            return refuse("bad_request", "home_confirmed is true or false");
+        }
+        object.insert("app_host".into(), Value::String(host.clone()));
+        match serde_json::to_vec(&Value::Object(object)) {
+            Ok(line) => Verdict::Rewrite(line),
+            Err(_) => refuse("bad_request", "request is not a JSON object"),
         }
     }
 
@@ -1137,6 +1184,47 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_starts_an_app_tab_of_this_mac_only() {
+        let line = br#"{"id":3,"cmd":"agent-session-start","surface":7,"harness":"codex","model":"gpt-5","cwd":"/Users/me/p","home_confirmed":false}"#;
+        let Verdict::Rewrite(rewritten) = agent_policy().evaluate(line) else { panic!("not rewritten") };
+        let value: Value = serde_json::from_slice(&rewritten).unwrap();
+        assert_eq!(value["app_host"], "install:mac-1");
+        assert_eq!(value["surface"], 7);
+        assert_eq!(value["harness"], "codex");
+        assert_eq!(value["cwd"], "/Users/me/p");
+        assert_eq!(value["id"], 3);
+        // The tab alone is a start in the tab's own agent and folder.
+        let bare = br#"{"id":4,"cmd":"agent-session-start","surface":7}"#;
+        assert!(matches!(agent_policy().evaluate(bare), Verdict::Rewrite(_)));
+        for (line, code) in [
+            (
+                br#"{"id":1,"cmd":"agent-session-start","surface":7,"app_host":"install:mac-1"}"#.as_slice(),
+                "forbidden",
+            ),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"app_host":"install:other"}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"vm_kind":"owner"}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"credentials":{"env":{}}}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"mode":"bypassPermissions"}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"claude_team_route":true}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"hosted_mcp_servers":["x"]}"#, "forbidden"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":"7"}"#, "bad_request"),
+            (br#"{"id":1,"cmd":"agent-session-start"}"#, "bad_request"),
+            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"home_confirmed":"yes"}"#, "bad_request"),
+        ] {
+            let Verdict::Refuse(answer) = agent_policy().evaluate(line) else {
+                panic!("forwarded {}", String::from_utf8_lossy(line));
+            };
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["error_code"], code, "{}", String::from_utf8_lossy(line));
+            assert_eq!(answer["id"], 1);
+        }
+        // An older Mac app that names no agent tab host: no start from the phone.
+        let line = br#"{"id":1,"cmd":"agent-session-start","surface":7}"#;
+        let Verdict::Refuse(answer) = policy().evaluate(line) else { panic!() };
+        assert!(answer.contains("unavailable"));
+    }
+
+    #[test]
     fn agent_tabs_refuse_other_sources_and_hosts() {
         for (line, code) in [
             (br#"{"id":1,"cmd":"new-conversation-tab","pane":1,"agent_session":{"host":"registry:x"}}"#.as_slice(), "forbidden"),
@@ -1751,8 +1839,14 @@ mod tests {
         let swift_commands: HashSet<&str> = swift[start..end].split('"').skip(1).step_by(2).collect();
         // `notification-reply` is answered by hostd itself, never by the daemon, so
         // the Mac's own phone lane (an allowlist of daemon commands) leaves it out.
-        let rust_commands: HashSet<&str> =
-            ALLOWED_COMMANDS.iter().copied().filter(|command| *command != "notification-reply").collect();
+        // `agent-session-start` starts a tab of this Mac's app named by hostd's agent tab
+        // host (`app_tab_start_verdict`); the Swift lane has no such host (it refuses
+        // `new-conversation-tab` for the same reason), so it leaves it out too.
+        let rust_commands: HashSet<&str> = ALLOWED_COMMANDS
+            .iter()
+            .copied()
+            .filter(|command| !["notification-reply", "agent-session-start"].contains(command))
+            .collect();
         assert_eq!(swift_commands, rust_commands);
         let start = swift
             .find("allowedResourceOperations: [String: Set<String>] = [")

@@ -67,6 +67,33 @@ struct NewTabLastPickTests {
         ])
     }
 
+    /// A started chat's pick (`scope: "harness"`, cmux#74125) is its harness's own last choice: the harness
+    /// comes back on it after a relaunch, and the New Tab's agent and picks stay as they were.
+    @Test func aStartedChatsPickIsItsHarnesssOnly() async throws {
+        let suite = "NewTabLastPickTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = NewTabChoiceMemory(defaults: defaults)
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        model.onRememberNewTab = { memory.remember($0) }
+        _ = await Self.remember(model, ["agent": "claude", "model": "claude-sonnet-5-5", "folder": "/work/a"])
+        _ = await Self.remember(model, ["agent": "claude-sr2", "model": "claude-opus-5-5", "scope": "harness"])
+        _ = await Self.remember(model, ["agent": "agy", "model": "gemini-4-pro", "scope": "harness"])
+        // An account row names no model: the harness keeps the model last picked on it.
+        _ = await Self.remember(model, ["agent": "claude-sr2", "scope": "harness"])
+
+        let relaunched = NewTabChoiceMemory(defaults: defaults)
+        #expect(relaunched.agent == "claude")
+        let picks = try #require(relaunched.picks)
+        #expect(picks.global == .init(harness: "claude", model: "claude-sonnet-5-5"))
+        #expect(picks.folders == [.init(folder: "/work/a", harness: "claude", model: "claude-sonnet-5-5")])
+        #expect(picks.harnesses == [
+            .init(harness: "claude", model: "claude-sonnet-5-5"),
+            .init(harness: "agy", model: "gemini-4-pro"),
+            .init(harness: "claude-sr2", model: "claude-opus-5-5"),
+        ])
+    }
+
     /// A copy saved before per-harness models existed still decodes.
     @Test func anOlderCopyWithoutHarnessesDecodes() throws {
         let json = #"{"global":{"harness":"codex","model":"gpt-6-astra"},"folders":[]}"#

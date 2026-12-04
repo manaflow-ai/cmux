@@ -151,7 +151,7 @@ enum DebugDialog {
     private static func fixtures(origin: String?) -> [String: CmuxDialogSpec] {
         [
             "confirm": CmuxDialogSpec(title: "Close Workspace “api”?", lines: ["vim and npm are still running."],
-                                      buttons: [.cancel(), CmuxDialogButton(id: "close", title: "Close", role: .destructive)],
+                                      buttons: [.cancel(), CmuxDialogButton(id: "close", title: "Close", role: .default)],
                                       identifier: "cmux.dialog.fixture.confirm"),
             "text": CmuxDialogSpec(title: "Rename Tab", fields: [.text("name", initial: "zsh")],
                                    buttons: [.cancel(), CmuxDialogButton(id: "rename", title: "Rename", role: .default)],
