@@ -26,3 +26,8 @@ extension BrowserHibernation {
     /// A page that did not answer (`PageProbe.unanswered`).
     static func unanswered(_ tab: any BrowserTab) -> PageProbe { .unanswered(media: tab.state.media, muted: tab.state.isAudioMuted) }
 }
+
+extension TabContentCache {
+    /// ``BrowserHibernation/batch(_:)`` when hibernation runs, else `body` as it is.
+    func hibernationBatch(_ body: () -> Void) { if let hibernation { hibernation.batch(body) } else { body() } }
+}

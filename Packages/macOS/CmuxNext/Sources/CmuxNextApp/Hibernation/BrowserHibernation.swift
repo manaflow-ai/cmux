@@ -10,44 +10,36 @@ import CmuxNextWakeups
 import Observation
 import os
 
-/// Hibernates hidden browser pages and restores them when shown
-/// (plans/cmux-next/tab-lifecycle.md). Configured by
+/// Hibernates hidden browser pages and restores them when shown (plans/cmux-next/tab-lifecycle.md). Configured by
 /// `browser.hibernation`; "off" disables it completely.
 ///
-/// A page never reloads unless the person asks (Leo, 2026-10-26: "why does cmux-next's browser
-/// keep refreshing and reloading?"). A discarded page reloads when it wakes, so by default hidden
-/// pages only freeze (they keep their memory and state) and nothing is discarded on its own; the
-/// timeout and memory pressure discard only once cmux.json sets `browser.hibernation`
-/// (`BrowserHibernationSetting.discardsAutomatically`). Every discard and every restore is logged
+/// A page never reloads unless the person asks (Leo, 2026-10-26: "why does cmux-next's browser keep refreshing and
+/// reloading?"). A discarded page reloads when it wakes, so by default hidden pages only freeze (they keep their memory
+/// and state) and nothing is discarded on its own; the timeout and memory pressure discard only once cmux.json sets
+/// `browser.hibernation` (`BrowserHibernationSetting.discardsAutomatically`). Every discard and every restore is logged
 /// at notice level with its cause, so a reload in the field can be traced.
 ///
-/// Triggers are events only: a page hides (a one-shot deadline for the
-/// earliest page to reach its threshold), the memory pressure dispatch
-/// source, a settings change, or the user's Hibernate Tab action. There is
-/// no polling. Before a page hibernates, a probe asks it for playing media
-/// and edited form fields (with a deadline) and captures its history; the
-/// hibernate event is sent only while the page is still hidden with the
-/// same generation, so a page the user selects meanwhile is never touched.
+/// Triggers are events only: a page hides (a one-shot deadline for the earliest page to reach its threshold), the
+/// memory pressure dispatch source, a settings change, or the user's Hibernate Tab action. There is no polling. Before
+/// a page hibernates, a probe asks it for playing media and edited form fields (with a deadline) and captures its
+/// history; the hibernate event is sent only while the page is still hidden with the same generation, so a page the
+/// user selects meanwhile is never touched.
 ///
-/// Long before that, a hidden Chromium or WebKit page freezes after
-/// `browser.freezeHiddenTabs` seconds (30 by default) to save power, and
-/// thaws when it shows, when an agent drives it, or before it hibernates.
+/// Long before that, a hidden Chromium or WebKit page freezes after `browser.freezeHiddenTabs` seconds (30 by default)
+/// to save power, and thaws when it shows, when an agent drives it, or before it hibernates.
 ///
-/// The tabs beside each pane's shown tab (`browser.keepNeighborTabsAwake`,
-/// one on each side by default) never freeze or hibernate, and wake as soon
-/// as they become neighbors, so Ctrl-Tab, Cmd-Shift-[ ] and the next click
-/// show a live page. A hovered tab wakes too. Memory pressure and Low Power
-/// Mode turn this off (plans/cmux-next/neighbor-tabs-DESIGN.md).
+/// The tabs beside each pane's shown tab (`browser.keepNeighborTabsAwake`, one on each side by default) never freeze or
+/// hibernate, and wake as soon as they become neighbors, so Ctrl-Tab, Cmd-Shift-[ ] and the next click show a live
+/// page. A hovered tab wakes too. Memory pressure and Low Power Mode turn this off
+/// (plans/cmux-next/neighbor-tabs-DESIGN.md).
 ///
-/// Which page goes first is a ranking (`HibernationPlanner.idleness`): how long it has been
-/// hidden, how often the person showed it in the last hour, and under memory pressure how much
-/// memory it holds. A few pages go per pass (`HibernationPlanner.Pace`), never all at once.
-/// A page never hibernates while it shows, plays (an element or Web Audio), captures, has DevTools
-/// open, an agent holds its lease or called it lately, a download it started runs, it holds the
-/// person's form input (also in a child frame it cannot read), its `beforeunload` would ask, or it
-/// has a connected WebRTC peer or an open device; the
-/// page's own answers keep it at every memory pressure (`PageProbe`). Pinned tabs and Never
-/// Hibernate hosts stay unless the setting says otherwise.
+/// Which page goes first is a ranking (`HibernationPlanner.idleness`): how long it has been hidden, how often the
+/// person showed it in the last hour, and under memory pressure how much memory it holds. A few pages go per pass
+/// (`HibernationPlanner.Pace`), never all at once. A page never hibernates while it shows, plays (an element or Web
+/// Audio), captures, has DevTools open, an agent holds its lease or called it lately, a download it started runs, it
+/// holds the person's form input (also in a child frame it cannot read), its `beforeunload` would ask, or it has a
+/// connected WebRTC peer or an open device; the page's own answers keep it at every memory pressure (`PageProbe`).
+/// Pinned tabs and Never Hibernate hosts stay unless the setting says otherwise.
 @MainActor
 final class BrowserHibernation {
     private(set) weak var cache: TabContentCache?
@@ -58,9 +50,8 @@ final class BrowserHibernation {
     private var hiddenAt: [String: ContinuousClock.Instant] = [:]
     /// When an agent last called each page (`noteAgentUse`).
     private var agentUsedAt: [String: ContinuousClock.Instant] = [:]
-    /// Seconds after an agent's call during which its hidden page stays awake
-    /// whatever the memory pressure, so a page does not close under a script
-    /// or between two calls of one task.
+    /// Seconds after an agent's call during which its hidden page stays awake whatever the memory pressure, so a page
+    /// does not close under a script or between two calls of one task.
     static let agentGrace: Double = 30
     /// History and snapshot captured by the probe, and why the page goes, used by the `release` effect.
     private var prepared: [String: (state: BrowserRestoreState, snapshot: HibernationSnapshots.Picture?, cause: String)] = [:]
@@ -76,9 +67,8 @@ final class BrowserHibernation {
     private(set) var discardedByUser: Set<String> = []
     /// Why a prewarm restores a page (`neighbor`, `hover`), read by the restore's log.
     var prewarmCauses: [String: String] = [:]
-    /// Hidden pages whose `beforeunload` asked, once, right before a discard: they stay until shown,
-    /// and their handlers do not run again on every replan (each run is the page's own unload logic
-    /// on a page that lives on).
+    /// Hidden pages whose `beforeunload` asked, once, right before a discard: they stay until shown, and their handlers
+    /// do not run again on every replan (each run is the page's own unload logic on a page that lives on).
     private var askedBeforeUnload: Set<String> = []
     private let deadline = DemandTimer(owner: "BrowserHibernation")
     /// Hidden pages frozen now (`browser.freezeHiddenTabs`); they thaw when shown or driven.
@@ -108,6 +98,8 @@ final class BrowserHibernation {
     var restoredCount = 0
     /// Each pane's tab order and shown tab, from its `PaneController`.
     private var neighbors = NeighborTabs()
+    /// A switch's neighbor refresh and replan, run once at its end (`batch`), and the replans' counts (tests).
+    private(set) var replans = ReplanBatch()
     /// Tabs kept awake now because they sit beside a shown tab.
     private(set) var awakeNeighbors: Set<String> = []
     /// When the pointer last rested on each hidden tab: its strip cell, or a sidebar row of its workspace
@@ -125,9 +117,8 @@ final class BrowserHibernation {
     /// The clock hidden, grace and backoff times are read from (tests set it, as for
     /// `AgentPageHibernation.now`). The probe's own deadlines stay on the wall clock.
     var now: () -> ContinuousClock.Instant = { .now }
-    /// How long a hidden page has to answer the probe or say whether its `beforeunload` asks
-    /// (a seam: tests that do not check a silent page set it longer, so a starved test machine is not
-    /// a page that did not answer).
+    /// How long a hidden page has to answer the probe or say whether its `beforeunload` asks (a seam: tests that do not
+    /// check a silent page set it longer, so a starved test machine is not a page that did not answer).
     var pageDeadline: Duration = .seconds(2)
     private let lowPower: LowPowerMode
     private var lowPowerObservation: LowPowerModeObservation?
@@ -287,10 +278,9 @@ final class BrowserHibernation {
     /// Shows of tab `key` within `FocusHistory.window` of `now`.
     func recentFocusCount(_ key: String, now: ContinuousClock.Instant) -> Int { focusHistory.count(key, now: now) }
 
-    /// An agent acted on tab `key` (`cmux browser`, MCP, the browser REPL):
-    /// a hidden page's clock starts again, so a page an agent drives in the
-    /// background does not hibernate between two of its calls, and a page an
-    /// agent woke sleeps again once the agent leaves it alone that long.
+    /// An agent acted on tab `key` (`cmux browser`, MCP, the browser REPL): a hidden page's clock starts again, so a
+    /// page an agent drives in the background does not hibernate between two of its calls, and a page an agent woke
+    /// sleeps again once the agent leaves it alone that long.
     func noteAgentUse(_ key: String) {
         guard let cache, cache.browsers[key] != nil else { return }
         agentUsedAt[key] = now()
@@ -335,6 +325,15 @@ final class BrowserHibernation {
     func paneDidChange(_ pane: ObjectIdentifier, order: [String], selected: String?) {
         neighbors.set(pane, order: order, selected: selected)
         refreshNeighbors()
+    }
+
+    /// Runs `body` (a workspace switch) with one neighbor refresh and one replan at its end, on the state as it is then:
+    /// each pane's report inside it only records the pane's tabs (each one refreshed the neighbors and replanned).
+    func batch(_ body: () -> Void) {
+        replans.open()
+        body()
+        guard let waited = replans.close() else { return }
+        if (waited.neighbors && refreshNeighbors(replans: false)) || waited.replan { replan() } else if waited.freezeOnly { replan(freezeOnly: true) }
     }
 
     /// The pane is gone: its tabs are no longer anyone's neighbors.
@@ -404,11 +403,13 @@ final class BrowserHibernation {
 
     /// Recomputes the awake neighbors; a new neighbor wakes now (thaws, or
     /// restores in the background), and one that stops being a neighbor
-    /// starts its hidden clock again, so it sleeps `freezeSeconds` later.
-    private func refreshNeighbors(replans: Bool = true) {
-        guard let cache else { return }
+    /// starts its hidden clock again, so it sleeps `freezeSeconds` later. Returns whether the neighbors changed.
+    @discardableResult
+    private func refreshNeighbors(replans: Bool = true) -> Bool {
+        guard !self.replans.isOpen else { self.replans.neighbors = true; return false }
+        guard let cache else { return false }
         let next = neighbors.awake(radius: neighborRadius).filter { cache.browsers[$0] != nil }
-        guard next != awakeNeighbors else { return }
+        guard next != awakeNeighbors else { return false }
         let left = awakeNeighbors.subtracting(next)
         let joined = next.subtracting(awakeNeighbors)
         awakeNeighbors = next
@@ -419,6 +420,7 @@ final class BrowserHibernation {
         }
         for key in joined { warm(key, cause: "neighbor") }
         if replans { replan() }
+        return true
     }
 
     /// Wakes a hidden page early: thaws a frozen one, and restores a hibernated one in the
@@ -463,11 +465,15 @@ final class BrowserHibernation {
 
     /// Hibernates every due page and arms one deadline for the next. `freezeOnly` plans the
     /// freezes alone (a probe that kept a page: planning its discard again would ask it at once).
+    /// Reads the pages with a hidden clock, not every tab's content: the same pages, as only those can be candidates.
     func replan(freezeOnly: Bool = false) {
+        guard !replans.isOpen else { if freezeOnly { replans.freezeOnly = true } else { replans.replan = true }; return }
         guard let cache else { return }
         let now = self.now()
         var graceEnds: Double?
-        let candidates = cache.lifecycle.keys(in: .mountedHidden).compactMap { key -> HibernationPlanner.Candidate? in
+        let hidden = hiddenAt.keys.filter { cache.lifecycle.phase($0) == .mountedHidden }
+        (replans.runs, replans.visits) = (replans.runs + 1, replans.visits + hidden.count)
+        let candidates = hidden.compactMap { key -> HibernationPlanner.Candidate? in
             guard let at = hiddenAt[key], !probing.contains(key), let entry = cache.browsers[key] else { return nil }
             // Beside a shown tab or just hovered: stays awake for an instant switch.
             if awakeNeighbors.contains(key) {
@@ -546,10 +552,9 @@ final class BrowserHibernation {
         }
     }
 
-    /// Asks the page for playing media, Web Audio, capture, WebRTC and open devices, then freezes it
-    /// if it is still the same hidden page. A page that plays, or that still gets the
-    /// benefit of the doubt (`PageProbeHistory`), stays awake and is asked again after
-    /// `freezeSeconds`.
+    /// Asks the page for playing media, Web Audio, capture, WebRTC and open devices, then freezes it if it is still the
+    /// same hidden page. A page that plays, or that still gets the benefit of the doubt (`PageProbeHistory`), stays
+    /// awake and is asked again after `freezeSeconds`.
     private func freeze(_ key: String) {
         guard let cache, let tab = cache.browsers[key]?.tab, let page = freezer(tab),
               let generation = cache.lifecycle.record(key)?.generation, freezeProbing.insert(key).inserted else { return }
@@ -577,8 +582,7 @@ final class BrowserHibernation {
         }
     }
 
-    /// No agent called the hidden page within `agentGrace` or holds its lease, and it is no
-    /// neighbor or hovered tab.
+    /// No agent called the hidden page within `agentGrace` or holds its lease, and it is no neighbor or hovered tab.
     private func mayFreeze(_ key: String) -> Bool {
         if let used = agentUsedAt[key], (now() - used).seconds < Self.agentGrace { return false }
         // An agent holds its lease: its next call would wait on a thaw.
@@ -657,13 +661,11 @@ final class BrowserHibernation {
         return nil
     }
 
-    /// Its workspace hibernates (plans/cmux-next/workspace-hibernation-DESIGN.md): hidden page `key`
-    /// is discarded unless the page check keeps it (edited fields, media, capture, a device, a
-    /// `beforeunload` handler, an agent lease) or cmux.json turned `browser.hibernation` off. Unlike
-    /// the timeout this runs without `browser.hibernation` set: the person's workspace setting asked.
-    /// Returns why not, or nil when it started.
-    /// `byPerson`: the person's Hibernate Workspace; like Hibernate Tab, its pages then restore only when
-    /// shown or woken, never on a hover.
+    /// Its workspace hibernates (plans/cmux-next/workspace-hibernation-DESIGN.md): hidden page `key` is discarded
+    /// unless the page check keeps it (edited fields, media, capture, a device, a `beforeunload` handler, an agent
+    /// lease) or cmux.json turned `browser.hibernation` off. Unlike the timeout this runs without `browser.hibernation`
+    /// set: the person's workspace setting asked. Returns why not, or nil when it started. `byPerson`: the person's
+    /// Hibernate Workspace; like Hibernate Tab, its pages then restore only when shown or woken, never on a hover.
     @discardableResult
     func hibernateForWorkspace(_ key: String, byPerson: Bool = false) -> HibernationPlanner.Exemption? {
         guard let cache, let entry = cache.browsers[key] else { noteWorkspacePage("no_page"); return .disabled }
