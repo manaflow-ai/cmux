@@ -167,7 +167,9 @@ enum TerminalHandlers {
 /// action stays available. Settings are read at invocation time, including changes after launch.
 extension TerminalHandlers {
     static func bindComments(into registry: ActionRegistry, context ctx: AppActionContext) {
-        let commentsEnabled = { ctx.services.settings?.snapshot.commentThreads == true }
+        let commentsEnabled: @MainActor @Sendable () -> Bool = {
+            ctx.services.settings?.snapshot.commentThreads == true
+        }
         let threads = TerminalCommentThreads(terminal: { ctx.services.cache.existingTerminal($0)?.session }, refuse: { ctx.refuse($0) })
         TerminalCommentAction.decorateSelection(in: registry, enabled: commentsEnabled,
                                                 targetReason: { commentTarget($0, ctx).refusal }) { invocation in
