@@ -56,9 +56,10 @@ final class CEFExtensionPopupDismissal {
     }
 
     /// A press the app is about to dispatch: in `window`, on `hit` (the view AppKit gives it to). Every open popup closes
-    /// unless the press is inside one of Chromium's own windows or on an extension's toolbar button.
+    /// unless the press is inside one of Chromium's own windows or on the toolbar button of an open popup.
     func pressed(window: NSWindow?, hit: NSView?) {
-        guard Self.closes(pressIn: window, hit: hit, isChromiumWidget: isChromiumWidget) else { return }
+        let shown = Set(open.values.compactMap { $0.tab?.openExtensionPopup })
+        guard Self.closes(pressIn: window, hit: hit, openActions: shown, isChromiumWidget: isChromiumWidget) else { return }
         for entry in Array(open.values) {
             guard let tab = entry.tab, tab.openExtensionPopup != nil else { continue }
             closedByPress += 1
@@ -69,14 +70,15 @@ final class CEFExtensionPopupDismissal {
     }
 
     /// Whether a press in `window` on `hit` closes the open action popups. Not for a press in one of Chromium's own
-    /// windows (the popup itself, its menus, a Chromium bubble), nor on an extension's toolbar button: the button's own
-    /// action toggles its popup (Chrome's `ExtensionActionViewController` hides a showing popup), and closing first
-    /// would open it again. Every other press is outside: the page, cmux's toolbar and sidebar, another pane, another
-    /// cmux window.
-    static func closes(pressIn window: NSWindow?, hit: NSView?,
+    /// windows (the popup itself, its menus, a Chromium bubble), nor on the toolbar button of a popup in `openActions`:
+    /// that button's own action toggles its popup (Chrome's `ExtensionActionViewController` hides a showing popup), and
+    /// closing first would open it again. Every other press is outside: the page, cmux's toolbar and sidebar, another
+    /// pane, another cmux window, and another extension's button (its popup replaces the open one, as in Chrome).
+    static func closes(pressIn window: NSWindow?, hit: NSView?, openActions: Set<String>,
                        isChromiumWidget: @MainActor (NSWindow) -> Bool) -> Bool {
         if let window, isChromiumWidget(window) { return false }
-        if let hit, sequence(first: hit, next: \.superview).contains(where: { $0 is ExtensionActionButton }) { return false }
+        if let hit, let button = sequence(first: hit, next: \.superview).lazy.compactMap({ $0 as? ExtensionActionButton }).first,
+           openActions.contains(button.actionID) { return false }
         return true
     }
 
@@ -86,10 +88,11 @@ final class CEFExtensionPopupDismissal {
         return window.isKind(of: widget)
     }
 
-    /// The view AppKit gives `event` to: the hit test of its window's frame view.
+    /// The view AppKit gives `event` to: the hit test of its window's frame view. `hitTest` takes a point in the view's
+    /// superview's coordinates, and the frame view has none: window coordinates, as AppKit's own dispatch passes.
     private static func hitView(of event: NSEvent) -> NSView? {
         guard let frame = event.window?.contentView?.superview else { return nil }
-        return frame.hitTest(frame.convert(event.locationInWindow, from: nil))
+        return frame.hitTest(event.locationInWindow)
     }
 
     private func stopIfIdle() {

@@ -343,8 +343,9 @@ extension CEFTab {
     }
 
     public func hideExtensionPopups() {
-        guard let browserID, let shim = runtime.shim, let open = openExtensionPopup else { return }
-        shim.extActionHidePopup(browserID, open)
+        guard let open = openExtensionPopup else { return }
+        // A tab whose browser is gone has no popup on screen: its state still ends, or the press monitor stays.
+        if let browserID, let shim = runtime.shim { shim.extActionHidePopup(browserID, open) }
         openExtensionPopup = nil
         runtime.extensionPopupDismissal.closed(self)
     }

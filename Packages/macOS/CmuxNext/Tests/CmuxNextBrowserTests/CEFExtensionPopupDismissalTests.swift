@@ -10,7 +10,7 @@ import Testing
 /// own. With in-tree pages the page's Chromium window is headless and never becomes key or active (the fork's one-window
 /// patch, cef 46a061b9; in cmux by #47146 and on by default since #72530), so nothing closed the popup. cmux closes it on
 /// a press outside it: in the page, in cmux's own chrome, in another window. A press in the popup itself (one of
-/// Chromium's windows) or on an extension's toolbar button (whose action toggles the popup) leaves it open.
+/// Chromium's windows) or on its own toolbar button (whose action toggles the popup) leaves it open.
 @MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct CEFExtensionPopupDismissalTests {
     nonisolated enum Spy {
         nonisolated(unsafe) static var hidden: [String] = []
@@ -126,5 +126,41 @@ import Testing
         #expect(Spy.hidden.isEmpty, "a press inside the popup or on the toolbar button closed it: \(Spy.hidden)")
         #expect(tab.openExtensionPopup == "vault")
         #expect(runtime.extensionPopupDismissal.isMonitoring)
+    }
+
+    /// A press on another extension's button is outside the open popup: it closes, and that extension's own popup
+    /// replaces it, as in Chrome. Before, every toolbar button was exempt, and the first popup stayed open, no longer
+    /// tracked once the second one opened.
+    @Test func aPressOnAnotherExtensionsButtonClosesTheOpenPopup() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 340), styleMask: .titled, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        let tab = try Self.tab(runtime, in: window)
+        let other = ExtensionActionButton(actionID: "notes")
+        try #require(window.contentView).addSubview(other)
+        try Self.openPopup(tab)
+
+        runtime.extensionPopupDismissal.pressed(window: window, hit: other)
+
+        #expect(Spy.hidden == ["vault"], "a press on another extension's button left the open popup on screen")
+        #expect(tab.openExtensionPopup == nil)
+        #expect(!runtime.extensionPopupDismissal.isMonitoring)
+    }
+
+    /// The browser closes while its action popup is open: the popup goes with it, and so do its state and the press
+    /// monitor. Before, the tab kept its open popup and every later press in the app ran the monitor.
+    @Test func aBrowserThatClosesWithItsPopupOpenEndsThePressMonitor() throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 340), styleMask: .titled, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        let tab = try Self.tab(runtime, in: window)
+        try Self.openPopup(tab)
+
+        tab.browserDidClose(closesTab: false)
+
+        #expect(tab.openExtensionPopup == nil)
+        #expect(!runtime.extensionPopupDismissal.isMonitoring, "the press monitor outlived the browser")
     }
 }

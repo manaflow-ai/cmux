@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live check: in-tree Chromium pages and the windows around them (CMUX-1255, 1256, 1257, 1271, 1272).
 
-  scripts/cmux-next/intree-windows-live.py --app PATH.app --out DIR [--onscreen BIN]
+  scripts/cmux-next/intree-windows-live.py --app PATH.app --out DIR --onscreen BIN
 
 Launches the tagged DEV app (activated: window keys and page focus are what it checks) with two test extensions: the
 passkey probe of tests/passkeys/extension-fallback (it takes a WebAuthn get the way Bitwarden does and opens a
@@ -43,7 +43,7 @@ from state_wait import wait_stable
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
 parser.add_argument("--out", required=True)
-parser.add_argument("--onscreen", help="the built tests/intree-windows/onscreen.swift (window server samples)")
+parser.add_argument("--onscreen", required=True, help="the built tests/intree-windows/onscreen.swift (window server samples; rows 1257, 1271 and 1272 measure with it)")
 parser.add_argument("--record", action="store_true", help="debug.window_record each row (frames under --out)")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
@@ -231,7 +231,7 @@ try:
     step("activate", active=wait(lambda: (rpc("debug.focus") or {}).get("app_active"), 10), focus=focus())
     wait(lambda: page_point("#open"), 20)
     MAIN["id"] = main_window().get("id")
-    TAB = (opened or {}).get("created", [None])[0] if isinstance((opened or {}).get("created"), list) else None
+    TAB = ((opened or {}).get("created") or [None])[0] if isinstance((opened or {}).get("created"), list) else None
     step("in tree", status=main_window().get("in_tree"), page_views=len(main_window().get("page_views") or []), window=MAIN["id"], tab=TAB)
 
     # The app's windows on screen before any popup (1257 reads what lingers past it).
@@ -422,6 +422,39 @@ try:
             app_active=report.get("app_active"), key_window=report.get("key_window"),
             appkit=mine.get("appkit"), in_tree=report.get("in_tree"))
     guarded("1256 click-behind-window", row_window)
+
+    # 1256 in a split: a press on the page of the pane that is not focused focuses that pane and its page.
+    def row_split():
+        record("split")
+        def mine():
+            r = rpc("debug.focus") or {}
+            w = next((w for w in r.get("windows") or [] if w.get("id") == MAIN["id"]), {})
+            a = w.get("appkit") or {}
+            return {"is_key": w.get("is_key"), "first_responder": a.get("first_responder"), "classified": a.get("classified")}
+        p = page_point(at=(60, 420))
+        press(p)
+        wait(lambda: js("document.hasFocus()", tab=TAB) is True, 5)
+        page_pane = mine().get("classified")
+        step("split", page_pane=page_pane, reply=rpc("action.run", {"action": "splitRight"}))
+        wait_stable(lambda: json.dumps([v.get("frame_in_window") for v in main_window().get("page_views") or []]), "the split",
+                    timeout=5, interval=0.1, reads=8, raise_on_timeout=False)
+        window = main_window()
+        views = [v for v in window.get("page_views") or [] if not v.get("parked")]
+        x0, _, w, _ = views[0]["frame_in_window"]
+        width, height = window["frame"][2], window["frame"][3]
+        other = {"x": x0 + w + (width - x0 - w) / 2 if width - x0 - w > 80 else x0 / 2, "y": height / 2, "window": window.get("id")}
+        step("press the other pane", point=other, reply=press(other))
+        wait_stable(lambda: json.dumps(mine()), "focus in the other pane", timeout=5, interval=0.1, reads=8, raise_on_timeout=False)
+        away = mine()
+        p = page_point(at=(60, 420))
+        step("press the page", point=p, reply=press(p))
+        wait_stable(lambda: json.dumps(mine()) + str(js("document.hasFocus()", tab=TAB)), "focus after the press", timeout=5,
+                    interval=0.1, reads=8, raise_on_timeout=False)
+        back, has = mine(), js("document.hasFocus()", tab=TAB)
+        row("1256 split-press-focuses-pane", away.get("classified") != page_pane and back.get("classified") == page_pane
+            and back.get("first_responder") == "RenderWidgetHostViewCocoa" and has is True,
+            page_pane=page_pane, away=away, back=back, page_has_focus=has, in_tree=(rpc("debug.focus") or {}).get("in_tree"))
+    guarded("1256 split-press-focuses-pane", row_split)
 
 finally:
     with open(os.path.join(opts.out, "result.json"), "w") as f:
