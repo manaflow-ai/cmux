@@ -160,6 +160,13 @@ class Upgrade(Basics):
             # the single-instance lock, what the owner record says, and the app's own launch log lines.
             "instance_lock": "for f in ~/Library/'Application Support'/com.cmuxterm.app.nightly/instance.*; do "
                              "echo \"== $f\"; cat \"$f\" 2>/dev/null; echo; lsof \"$f\" 2>&1 | head; done",
+            # A launch that exits 0 after a minute may be the updater: the build under test is older than the
+            # channel's newest, so the app can download that one and restart into it (15.3.2, 14.5, 2026-12-04).
+            # Which build sits at the path now, and what the updater and the app wrote in their own logs.
+            "bundle_version": f"/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' {app}/Contents/Info.plist 2>&1; "
+                              f"ls -ld {app} ~/Library/Caches/com.cmuxterm.app.nightly/org.sparkle-project.Sparkle 2>&1",
+            "updater_log": "ls -lt ~/Library/Logs/cmux-next 2>&1 | head; tail -n 60 ~/Library/Logs/cmux-next/*updater*.log "
+                           "2>&1 | cut -c1-300",
             "launch_log": "log show --last 5m --style compact --predicate 'subsystem == \"com.cmuxterm.app.next\" "
                           "AND category == \"launch\"' 2>/dev/null | tail -40",
             "unified_log": "log show --last 4m --style compact --predicate "

@@ -232,7 +232,13 @@ class RFB:
 
 
 def parse_chord(spec: str) -> list[str]:
-    """Turn "⇧⌘D" or "cmd+shift+d" into ["shift", "cmd", "d"]."""
+    """Turn "⇧⌘D" or "cmd+shift+d" into ["shift", "cmd", "d"], and a named key ("return", "esc") into itself.
+
+    A bare name is one key, never its letters: read as glyphs, "return" pressed r, e, t, u, n at once and typed
+    "retun", so no palette step ran its command and every Escape typed "esc" (2026-10-19 to 2026-12-04).
+    """
+    if spec.strip().lower() in KEYSYM:
+        return [spec.strip().lower()]
     if "+" in spec and len(spec) > 1:
         return [p.strip().lower() for p in spec.split("+") if p.strip()]
     names: list[str] = []
