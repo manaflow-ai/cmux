@@ -1440,11 +1440,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// One request to this chat's acpmux, its refusal as the Mac's own words.
     private func call(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
         let ready: Bool
-        // A channel left down with nothing reopening it is asked to come back (I62).
+        // A channel left down with nothing reopening it is asked to come back (I62), and the
+        // request waits for it as a new chat's start does (``LiveWorkspaceCreationBackend/agentsWait``)
+        // rather than saying at once that agents aren't connected.
         if let hub, !hub.isReady, hub.connection == nil { hub.onDown?() }
-        if let hub { ready = hub.isReady ? true : await hub.waitUntilReady(timeout: hub.readyGrace, clock: ContinuousClock()) } else { ready = false }
+        if let hub {
+            ready = hub.isReady ? true : await hub.waitUntilReady(timeout: max(hub.readyGrace, LiveWorkspaceCreationBackend.agentsWait),
+                                                                  clock: ContinuousClock())
+        } else { ready = false }
         guard let hub, ready else {
-            throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) aren't connected. Try again in a moment."))
+            throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) didn't answer. Try again in a moment."))
         }
         do {
             return try await hub.request(method, .object(params))

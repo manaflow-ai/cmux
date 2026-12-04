@@ -61,7 +61,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// How long a start waits for this Mac's agents channel to come back before it says why (I62):
     /// the coordinator reopens a channel that failed or closed (``AcpmuxHub/onDown``), and a Mac app
     /// that just restarted its agents answers again within seconds.
-    static let agentsWait: Duration = .seconds(30)
+    nonisolated static let agentsWait: Duration = .seconds(30)
 
     /// This Mac's acpmux once ready, waiting for it, bounded, instead of refusing at once; nil when
     /// it did not come back. A hub left down with nothing reopening it is asked to (``AcpmuxHub/onDown``).
@@ -156,14 +156,19 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let (session, cwd) = taskSessions.removeValue(forKey: workspace.id) else {
             throw WorkspaceCreationError("The chat for this task isn't on the Mac.", isForPerson: true)
         }
-        guard let acpmux, acpmux.isReady else {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected.", isForPerson: true)
-        }
+        guard let acpmux else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         acpmux.beginFirstPrompt(session)
         // The chat's own prompt builder (photos inline, files uploaded to the session's folder and
         // linked), with no chat source: the chat's own is made when its page opens.
         let macName = link.target?.name ?? "the Mac"
         Task {
+            // The agents channel may be coming back (I62): the task waits for it, bounded, as a
+            // start does, instead of being refused at once.
+            guard await self.readyAgents() != nil else {
+                acpmux.endFirstPrompt(session)
+                failed(.notSent(Self.agentsAway))
+                return
+            }
             let blocks: [JSONValue]
             do {
                 blocks = try await AcpmuxSessionSource.promptBlocks(text: task.prompt, attachments: Self.taskAttachments(task),
