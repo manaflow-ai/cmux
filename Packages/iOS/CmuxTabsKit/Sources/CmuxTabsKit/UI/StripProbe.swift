@@ -4,7 +4,8 @@ import QuartzCore
 import SwiftUI
 
 /// DEBUG rigs drive the strip through this (only with `-cmux-strip-probe`).
-public enum TabsKitStripProbe {
+public struct TabsKitStripProbe {
+    public init() {}
     /// Post with `userInfo["option"]` = a New Tab option id: the screen picks it as the New Tab
     /// menu does (the live pair rig's new-tab leg, which has no touches).
     public static let pickNotification = Notification.Name("tabs.strip.probe.pick")
