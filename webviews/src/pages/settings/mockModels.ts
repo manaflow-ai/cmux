@@ -223,7 +223,7 @@ export const mockModels = {
     ...macLogins,
     personal: {
       ...macLogins.personal,
-      connections: [chatgptPlan, claudeLogin, claudeToken, grokLogin, googleKey],
+      connections: [{ ...chatgptPlan, label: "ChatGPT plan" }, claudeLogin, claudeToken, grokLogin, googleKey],
     },
     moves: placesRows,
   } satisfies ModelsState,
