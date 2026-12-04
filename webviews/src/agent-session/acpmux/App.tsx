@@ -138,7 +138,8 @@ import { goalHatPlace } from "./goalHat.experiment";
 import { jumpLatestPlace } from "./jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
-import { githubFolder, githubFolderRepo, isCloneFolder } from "./githubRepos";
+import { cloudV2GitHubCall } from "./cloudV2GitHub";
+import { githubFolder, githubFolderRepo, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
@@ -609,7 +610,7 @@ import {
   cloudV2Terminal,
   isCloudV2Chat,
 } from "./cloudV2";
-import { cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
+import { CLOUD_V2_OPTION, cloudV2Meta, cloudV2Offload, splitCloudV2Options } from "./cloudV2Moves";
 import { type QuickActionMode } from "./header/quickActions";
 import {
   useAutoCloudKey,
@@ -5036,6 +5037,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudFolderGrant,
     ),
   );
+  /// Cloud v2 behind Add project's GitHub repository picker (cloudV2GitHub.ts): this Mac's gh login, read by the bridge.
+  useEffect(() => {
+    routeGitHubPicker(
+      cloudV2GitHubCall(
+        {
+          on: () => cloudV2On(catalogRef.current),
+          ask: (value) =>
+            directClient.current?.cloudV2Ask(CLOUD_V2_HARNESS, CLOUD_V2_OPTION.github, value) ??
+            Promise.reject(new Error("")), // l10n-allow: never shown.
+        },
+        postNative,
+      ),
+    );
+    return () => routeGitHubPicker(undefined);
+  }, []);
   /// Cloud v2 (cloudV2.ts), on only while acpmux lists the `cloud-v2` harness: the start then opens a chat on that
   /// harness through the harness switch and sends the prompt there. Off, `startCloud` is called as it was.
   const [startCloudOrV2] = useState(() =>

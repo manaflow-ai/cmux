@@ -16757,6 +16757,26 @@ export class AcpmuxDirectClient {
     if (!sessionId) return undefined;
     return this.request("session/set_config_option", { sessionId, configId, value });
   }
+  /// Asks Cloud v2's bridge with no chat on screen (cloudV2GitHub.ts: the repository picker): a session of
+  /// `harness` nobody sees, the one option, the bridge's whole answer, and the session ended. The ticket is taken
+  /// first: the session's start would spend the press it rides on.
+  async cloudV2Ask(harness: string, configId: string, value: string): Promise<unknown> {
+    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
+      intent: { method: "session/set_config_option", params: { configId, value } },
+    }).then(
+      (reply) => reply?.ticket,
+      () => undefined,
+    );
+    const made = await this.request("session/new", newSessionParams({}, harness, true));
+    const sessionId = typeof made?.sessionId === "string" ? made.sessionId : undefined;
+    // l10n-allow: never shown.
+    if (!sessionId) throw new Error("no session");
+    try {
+      return await this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(ticket) });
+    } finally {
+      this.discard(sessionId);
+    }
+  }
   /// Sets chat `sessionId`'s own icon in acpmux (`_acpmux/rename` `newIcon`: an agent mark id, an emoji, an SF
   /// Symbol), which every surface draws in place of its harness mark. A Cloud v2 chat takes its agent's mark
   /// (cloudV2.ts `cloudV2Icon`).
