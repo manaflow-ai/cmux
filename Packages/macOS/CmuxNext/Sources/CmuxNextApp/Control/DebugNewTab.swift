@@ -80,8 +80,8 @@ enum DebugNewTab {
             "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null, "memory_pressure": .bool(pool.pressured), // no spare until a warm reads normal
             "cef_pages_total": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef }.count)),
             "cef_pages_with_webkit": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef && $0.webKitViewIfLoaded != nil }.count)),
-            // How many times the app made the JSON text of a New Tab context's shared part since its launch.
-            "context_encodes": .number(Double(services.agentTabs.paneShared.newTabText.encodes)),
+            "context_encodes": .number(Double(services.agentTabs.paneShared.newTabText.encodes)), /* JSON texts of the shared New Tab context made since launch */ "new_tab_frames": .array(AgentPaneNewTabFrame.shared.sizesHeld.map { .string("\(Int($0.width))x\(Int($0.height))") }), // the New Tab pictures held, and where one would draw:
+            "focused_content_size": .string(services.windows.active?.content?.focusedPane.map { "\(Int($0.view.contentHost.bounds.width))x\(Int($0.view.contentHost.bounds.height))" } ?? "none"),
             // What a New Tab page opened now would suggest: its open tabs, other workspaces, and recent pages (address, has an icon).
             "omnibar_tabs": .array(omnibar.tabs.map { .object(["title": .string($0.title), "workspace": $0.workspace.map(JSONValue.string) ?? .null]) }),
             "omnibar_workspaces": .array(omnibar.workspaces.map { .object(["id": .string($0.id), "name": .string($0.name)]) }), "omnibar_history": .array(omnibar.recentPageIcons.map { .object(["url": .string($0.url), "icon": .bool($0.icon)]) }),

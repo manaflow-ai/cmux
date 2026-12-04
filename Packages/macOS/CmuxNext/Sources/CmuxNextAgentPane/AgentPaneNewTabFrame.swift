@@ -22,6 +22,8 @@ public final class AgentPaneNewTabFrame {
     }
 
     public private(set) var content = Content()
+    /// The sizes of the frames held with today's content (`debug.new_tab state`).
+    public var sizesHeld: [CGSize] { frames.filter { $0.generation == generation }.map(\.size) }
     /// Bumped on every content change: a frame from an older generation shows old content.
     public private(set) var generation: UInt64 = 0
     private var frames: [(image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64)] = []
