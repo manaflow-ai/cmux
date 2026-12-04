@@ -28,6 +28,7 @@ use cmux_projection::git_swap::SWAP_MARKER;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::git_read::bounded;
 use super::remote::Remote;
 use super::{Manifest, names};
 
@@ -45,8 +46,8 @@ pub(super) struct GitBase {
     pub staged: String,
 }
 
-/// The git state of the working copy at `folder`, read by [`bounded`] gits: never a
-/// lazy fetch, each one stopped after [`READ_DEADLINE`].
+/// The git state of the working copy at `folder`, read by [`super::git_read::bounded`] gits: never a
+/// lazy fetch, each one stopped after [`super::git_read::READ_DEADLINE`].
 pub(super) fn base_of(folder: &Path) -> anyhow::Result<GitBase> {
     let text = |file: File| -> anyhow::Result<String> {
         let mut text = String::new();
@@ -70,62 +71,6 @@ pub(super) fn base_of(folder: &Path) -> anyhow::Result<GitBase> {
     staged_file.seek(SeekFrom::Start(0))?;
     let staged = digest_reader(&mut staged_file)?;
     Ok(GitBase { head_ref, head, staged })
-}
-
-/// The longest one [`bounded`] git may run. A read of HEAD in a partial clone
-/// whose commit was missing fetched it from the remote first: such reads
-/// ran minutes at about 1 GB each, one per nested repository, and with them
-/// the link server that waited on them.
-const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
-
-/// Runs `git -C folder ARGS`, a git that only reads, and stops it with
-/// everything it started once [`READ_DEADLINE`] passes. Confined as
-/// [`cmux_git::run::confine_read`] confines its runs: no lazy fetch from a
-/// promisor remote (a partial clone's missing object is an error, not a
-/// download), no transport, fsmonitor or hook, no `GIT_*` of the caller's,
-/// no optional lock. Its stdout and stderr go to scratch files, never into
-/// memory or a pipe. Its exit code with its stdout (code 0 or 1) or its
-/// stderr (any other), rewound.
-pub(super) fn bounded(folder: &Path, args: &[&str]) -> anyhow::Result<(i32, File)> {
-    let mut out = tempfile::tempfile().context("cannot create git scratch")?;
-    let mut err = tempfile::tempfile().context("cannot create git scratch")?;
-    let mut command = cmux_process::Command::new(cmux_git::run::PROGRAM);
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C"])
-        .arg(folder)
-        .args(args)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(cmux_process::Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(err.try_clone()?)
-        .process_group(0);
-    let name = format!("git {}", args.first().copied().unwrap_or("?"));
-    let status = crate::link::spans::time(&name, || -> std::io::Result<_> {
-        // It leads its own process group: a kill or drop ends what it started too.
-        let mut child = command.spawn()?;
-        let status = child.wait_timeout(READ_DEADLINE)?;
-        if status.is_none() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        Ok(status)
-    })
-    .context("cannot run git")?;
-    let Some(status) = status else {
-        bail!("{name} did not finish within {} s", READ_DEADLINE.as_secs());
-    };
-    let code = status.code().unwrap_or(-1);
-    let mut file = if matches!(code, 0 | 1) { out } else { err };
-    file.seek(SeekFrom::Start(0))?;
-    Ok((code, file))
 }
 
 /// This working copy's `core.hooksPath` as its own settings give it; None

@@ -28,6 +28,7 @@ mod base;
 pub(super) mod fence;
 pub(super) mod fetch;
 mod git_back;
+mod git_read;
 mod hashes;
 mod history;
 mod left_note;
