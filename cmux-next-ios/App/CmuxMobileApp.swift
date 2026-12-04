@@ -115,11 +115,11 @@ struct CmuxMobileApp: App {
             } else if TerminalDemoRoot.isRequested || DeveloperOptions.launchDemo == "terminal" {
                 TerminalDemoRoot()
             } else {
-                RootView(auth: auth, store: .mock())
+                RootView(auth: auth, store: .mock(groupFolds: .standard))
             }
             #else
             // Release and Production: no sample data; live data fills it once signed in.
-            RootView(auth: auth, store: AppStore(teams: [], activeTeamID: "", workspaces: [], feed: []))
+            RootView(auth: auth, store: AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], groupFolds: .standard))
             #endif
             }
             #if DEBUG
