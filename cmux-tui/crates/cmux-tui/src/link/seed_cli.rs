@@ -783,7 +783,7 @@ pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyh
         SeedError::new("sync_failed", format!("cannot open {}: {error}", local.display()))
     })?;
     let machine = Machine::read(socket)?;
-    if let Some(on) = sync_cli::project::projected_at(remote)
+    if let Some(on) = sync_cli::project::projected_at(machine.id.as_deref(), remote)
         && on.local == canonical
         && machine.id.as_deref().unwrap_or_default() == on.machine
     {

@@ -145,7 +145,7 @@ enum AgentHandlers {
                 // action-wait-allow: the saved approvals live in cmux Remote's Computer Use worker, another process.
                 return .waiting(.externalProcess) {
                     do { try await remote.editComputerUseApproval(appID: app, decision: id == "computerUse.approval.set" ? decision : nil) } catch {
-                        return ActionWorkFailure(String(describing: error))
+                        return ActionWorkFailure(log: String(describing: error), reason: PlainErrorText.words(error))
                     }
                     return nil
                 }
