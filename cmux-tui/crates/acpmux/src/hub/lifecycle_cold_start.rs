@@ -780,6 +780,14 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
+            // An Antigravity chat saved in its stand-in backing mode (`auto`, which was its full
+            // access before the synthetic row) comes back in Full access while new chats start
+            // there (Leo 2026-12-01: "make the gemini all on turbo mode").
+            let mode = if off.allows_full_access() {
+                self.standin_to_full_access(&session.meta(), mode).await.unwrap_or(mode)
+            } else {
+                mode
+            };
             let wire_standin = {
                 let meta = session.meta();
                 let family = crate::web_modes::family_of(&meta);
@@ -798,7 +806,11 @@ impl Hub {
                 let last =
                     session.applied.lock().unwrap_or_else(|e| e.into_inner()).replay_mark.clone();
                 let mut writes = vec![ModeWrite::CurrentMode(json!(mode))];
-                if last.as_deref() == Some(mode) {
+                // cmux moved a stand-in to Full access (`standin_to_full_access`): its own mark,
+                // as a start's; otherwise the mark comes back only for the mode cmux last set.
+                if mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID
+                    || last.as_deref() == Some(mode)
+                {
                     writes.push(ModeWrite::MarkSetByCmux(mode.to_owned()));
                 }
                 self.write_mode_state(session, writes);

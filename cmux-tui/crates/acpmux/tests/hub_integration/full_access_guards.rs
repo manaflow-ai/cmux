@@ -711,3 +711,31 @@ async fn an_antigravity_question_still_asks_in_the_standin() {
         c.send(method::SESSION_PROMPT, prompt(&id, "agy-question: which branch?", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
 }
+
+/// An Antigravity chat saved in `auto`, which was its full access before the synthetic row
+/// (cmux#69088), resumes in `full-access` while new chats start in full access, and answers plain
+/// tool asks again (Leo 2026-12-01: "make the gemini all on turbo mode").
+#[tokio::test]
+async fn an_antigravity_chat_left_in_auto_resumes_in_full_access() {
+    let (hub, mut c) = agy_hub("fullAccess").await;
+    let id = chat_in(&mut c, "auto").await;
+    let session = hub.resolve(&id).unwrap();
+    hub.detach_child(&session).await;
+    c.request(method::SESSION_PROMPT, guard(&id)).await.unwrap();
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "full-access", "{info}");
+    assert_eq!(hub.session_summary(&session)["preview"], "chose once");
+}
+
+/// Below the full-access start level, the same chat resumes in `auto` and still asks.
+#[tokio::test]
+async fn an_antigravity_chat_in_auto_resumes_in_auto_below_full_access() {
+    let (hub, mut c) = agy_hub("standard").await;
+    let id = chat_in(&mut c, "auto").await;
+    let session = hub.resolve(&id).unwrap();
+    hub.detach_child(&session).await;
+    let rid = c.send(method::SESSION_PROMPT, guard(&id)).await;
+    asks_the_person(&mut c, &hub, &id, rid).await;
+    let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
+    assert_eq!(info["modes"]["currentModeId"], "auto", "{info}");
+}
