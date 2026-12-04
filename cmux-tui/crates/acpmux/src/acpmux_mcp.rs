@@ -104,6 +104,8 @@ mod machine;
 mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
+#[path = "acpmux_mcp_machine_resize.rs"]
+mod machine_resize;
 #[path = "acpmux_mcp_race.rs"]
 mod race;
 #[path = "acpmux_mcp_send.rs"]
@@ -147,6 +149,7 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(machine_resize::tool());
         list.push(keep_warm::tool());
         list.push(machine_preview::tool());
         list.push(worktree::tool());
@@ -552,6 +555,7 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        machine_resize::NAME => machine_resize::call(daemon, &args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
         machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {
