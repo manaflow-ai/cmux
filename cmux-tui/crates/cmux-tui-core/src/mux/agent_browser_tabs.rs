@@ -154,7 +154,7 @@ pub(crate) fn valid_agent_name(agent: &str) -> bool {
 impl Mux {
     /// The agent tab table, kept beside the idle-close tracker on its lock.
     fn agent_tabs(&self) -> AgentTabsGuard<'_> {
-        AgentTabsGuard(self.idle_close.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        AgentTabsGuard(self.idle_close.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// A name `--agent` may give a tab (`browser.profile.open {agent}`).
@@ -250,7 +250,7 @@ impl Mux {
 }
 
 /// The idle-close tracker's lock, read as the agent tab table.
-struct AgentTabsGuard<'a>(std::sync::MutexGuard<'a, super::IdleCloseTracker>);
+struct AgentTabsGuard<'a>(MutexGuard<'a, IdleCloseTracker>);
 
 impl std::ops::Deref for AgentTabsGuard<'_> {
     type Target = AgentBrowserTabs;
