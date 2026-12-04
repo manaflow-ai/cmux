@@ -1,6 +1,7 @@
-import { memo, useId, useRef, type ReactNode, type Ref, useState } from "react";
+import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
+import { labsGateOf } from "../labsGates";
 import { Editor, editorFace } from "../editors/Editor";
 import { MenuFace, SwitchFace, useFaceWake, type WakeHandlers } from "../editors/EditorFace";
 import { Switch } from "../editors/ToggleEditor";
@@ -50,7 +51,7 @@ const TEXT_FIELDS =
 
 /** One setting: title and its one short summary line on the left, its editor on the right. It
  * renders when its props or its own key's state change, never for another key's change. */
-export const SettingRow = memo(function SettingRow({
+const SettingRowBody = memo(function SettingRowBody({
   row,
   focused = false,
   filtered = false,
@@ -155,6 +156,17 @@ export const SettingRow = memo(function SettingRow({
       {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );
+});
+
+/**
+ * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts): AutoCloud's
+ * rows (`cloud.autoCloud`, `cloud.autoCloudEnroll`) show only with `labs.autoCloud` on.
+ */
+export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
+  const gate = labsGateOf(props.row.key);
+  const flag = useRowState(gate ?? props.row.key);
+  if (gate && flag.value !== true) return null;
+  return <SettingRowBody {...props} />;
 });
 
 /**

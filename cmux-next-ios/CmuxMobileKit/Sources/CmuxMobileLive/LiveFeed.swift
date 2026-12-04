@@ -46,6 +46,12 @@ public final class LiveFeed: FeedActions {
     var fullReplies: [String: String] = [:]
     /// The transcript read of each turn item whose reply is being read (one per item).
     var replyReads: [String: Task<Void, Never>] = [:]
+    /// Whether finished turns become Feed cards (each reading its whole reply) and a connect
+    /// reads the Mac's history of them. Off while the Feed is hidden (``FeedGate``, read live):
+    /// those cards show nowhere else. Asks are kept either way (``waitingFor``, their answers).
+    var cards: Bool { cardsOverride ?? FeedGate.isEnabled() }
+    /// A fixed answer for ``cards`` (tests, a coordinator that names one).
+    var cardsOverride: Bool?
 
     /// Whether `itemID` is an ask this feed put in the Feed (its Mac answers it).
     func owns(_ itemID: String) -> Bool { askSessions[itemID] != nil }
@@ -101,7 +107,7 @@ public final class LiveFeed: FeedActions {
                 for id in asks { askKinds[id] = nil }
                 for id in asks { store.resolveElsewhere(id, text: "Answered") }
             }
-            guard recordKind == "turn_result" else { return }
+            guard recordKind == "turn_result", cards else { return }
             let item = turnItem(session, fallbackKey: "\(seq)", at: now())
             store.upsert(item, atTop: true)
             readFullReply(of: item, sessionID: session.id, turnID: session.lastTurnID, through: seq)
@@ -122,6 +128,7 @@ public final class LiveFeed: FeedActions {
     /// turns become cards, and only the newest `fullReplyReads` of those read
     /// their whole reply (older cards keep the summary's preview).
     func hydrate(_ sessions: [AcpmuxSession]) {
+        guard cards else { return }
         let turns = sessions.compactMap { session -> (FeedItem, AcpmuxSession)? in
             guard session.lastTurnStatus != nil, let turnID = session.lastTurnID else { return nil }
             return (turnItem(session, fallbackKey: turnID, at: session.lastTurnEndedAt ?? session.updatedAt ?? now()), session)

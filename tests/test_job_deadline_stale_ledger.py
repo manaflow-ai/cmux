@@ -22,18 +22,22 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import job_deadline  # noqa: E402
 
 
+JOB_IDS = ("RUNNER_TRACKING_ID", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB")
+
 class StaleLedger(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        (Path(self.tmp.name) / "gh-budget-wait").mkdir()
-        self.ledger = Path(self.tmp.name) / "gh-budget-wait" / "deadline"
         self.now = int(time.time())
         self.env = {"RUNNER_TEMP": self.tmp.name, "JOB_END_EPOCH": str(self.now + 3600)}
+        # The bare ledger directory (no runner job id: the CI runner's own is dropped below, or the readers would look
+        # in that job's directory, job_deadline.ledger_dir): a file left from before the per-job directory.
+        self.ledger = job_deadline.ledger_dir(self.env) / "deadline"
+        self.ledger.parent.mkdir(parents=True)
 
     def sh_epoch(self) -> int:
         out = subprocess.run(["bash", "-c", "source scripts/ci/job_deadline.sh; job_deadline_epoch"], cwd=ROOT,
-                             env={**os.environ, **self.env}, capture_output=True, text=True, check=True).stdout
+                             env={**{k: v for k, v in os.environ.items() if k not in JOB_IDS}, **self.env}, capture_output=True, text=True, check=True).stdout
         return int(out.strip())
 
     def test_past_file_is_ignored(self):

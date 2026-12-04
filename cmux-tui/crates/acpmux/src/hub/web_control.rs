@@ -259,6 +259,9 @@ impl Hub {
                         m.config_options = Some(v.into());
                     }
                     ModeWrite::MarkSetByCmux(mode) => {
+                        // A mode set on the chat ends any mode it held for its next agent
+                        // (`held_mode.rs`): the newer choice wins.
+                        m.mode_held = None;
                         mark_mode = Some(mode);
                     }
                 }

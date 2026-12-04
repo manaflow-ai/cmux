@@ -201,7 +201,16 @@ public final class BrowserTabModel: BrowserTabState {
         watch(\.canGoForward) { model, value in model.canGoForward = value }
         watch(\.isLoading) { model, value in model.isLoading = value }
         watch(\.estimatedProgress) { model, value in model.progress = value }
+        // The page's own top color (its theme-color, else its top background, iOS 15's
+        // `underPageBackgroundColor`): the horizontal tabs' band under the top bar takes it.
+        watch(\.themeColor) { model, value in model.themeColor = value }
+        watch(\.underPageBackgroundColor) { model, value in model.underPageColor = value }
     }
+
+    private var themeColor: UIColor?
+    private var underPageColor: UIColor?
+    /// The color at the page's top edge, or nil before a page draws.
+    public var topColor: UIColor? { themeColor ?? underPageColor }
 
     public var host: String { url.map(TabsKitAddress.displayLabel(for:)) ?? "" }
 
@@ -399,13 +408,20 @@ struct BrowserPage: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.backgroundColor = .systemBackground
         let web = model.webView
+        // The new container starts at the web view's own size, not zero: a web view laid out at
+        // zero for a frame clamps its scroll offset to the top, so a page brought back (a strip
+        // swipe, the grid) landed at another scroll place than the card it slid in as (Aziz,
+        // 2026-11-28: "flicker into a different scroll position or frame once the drag ends").
+        let container = UIView(frame: CGRect(origin: .zero, size: web.bounds.size))
+        container.backgroundColor = .systemBackground
+        let offset = web.scrollView.contentOffset
         web.removeFromSuperview()
         web.frame = container.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(web)
+        // And it keeps the place it was read at, which its card's picture shows.
+        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
         context.coordinator.attach(web.scrollView)
         return container
     }
