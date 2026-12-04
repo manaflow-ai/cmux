@@ -8,6 +8,7 @@
     "cmux-macos-vm-5",
     "cmux-lawrence-2"
   ],
+  "base": "cmux-lawrence-2",
   "affinity": {
     "27": "cmux-macos-vm-1",
     "26": "cmux-macos-vm-1",

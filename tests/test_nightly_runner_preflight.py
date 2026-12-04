@@ -210,13 +210,16 @@ class VmPoolRoute(unittest.TestCase):
         state, routes = self.route(set())
         self.assertEqual((state, routes), ("offline", {}))
 
-    def test_an_unknown_census_routes_by_affinity_with_the_ring_fallback(self) -> None:
-        state, routes = self.route(None)
+    def test_an_unknown_census_routes_every_leg_to_the_served_base_label(self) -> None:
+        # Run 47336874707: no census, legs routed by affinity to labels no runner carried, queued 40+ min.
+        e = env(CI_RUNNER_STATE="")
+        state, routes, lines = preflight.vm_routes(e, NOW, POOL, IMAGES)
         self.assertEqual(state, "unknown")
-        self.assertEqual({k: v for k, v in routes["15"].items() if k != "i"},
-                         {"major": "15", "host": "cmux-macos-vm-2", "slots": 1, "leg": "primary",
-                          "fallback": "cmux-macos-vm-3", "fallback_slots": 1})
-        self.assertEqual(routes["14.0"]["fallback"], "cmux-macos-vm-5")
+        self.assertEqual(len(routes), len(IMAGES["images"]))
+        for r in routes:
+            self.assertEqual((r["host"], r["slots"], r["fallback"], r["fallback_slots"]), (POOL["base"], 1, "", 0))
+        self.assertTrue(any("::warning" in l and POOL["base"] in l for l in lines), "said in the log")
+        self.assertIn(POOL["base"], RING)
 
     def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
         extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
@@ -262,7 +265,7 @@ class VmPoolRoute(unittest.TestCase):
 
     def test_the_pool_names_runner_labels_only(self) -> None:
         # Private by default: which Mac carries a label, and its specs, stay in the fleet's own notes.
-        self.assertEqual(set(POOL) - {"$comment"}, {"ring", "affinity"})
+        self.assertEqual(set(POOL) - {"$comment"}, {"ring", "base", "affinity"})
         for label in RING:
             self.assertRegex(label, r"^(cmux-macos-vm-\d+|cmux-lawrence-2)$")
         self.assertTrue(set(POOL["affinity"].values()) <= set(RING))
