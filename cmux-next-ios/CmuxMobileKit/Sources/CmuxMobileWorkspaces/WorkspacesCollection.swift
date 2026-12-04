@@ -418,8 +418,26 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 : collectionView.dequeueConfiguredReusableCell(using: otherCell, for: indexPath, item: id)
         }
         collectionView = view
+        #if DEBUG
+        ListApplyProbe.shared.shownRows["workspaces"] = { [weak self] in self?.shownRowsForProbe() ?? [] }
+        #endif
         return view
     }
+
+    #if DEBUG
+    /// The row cells on screen and the workspace each was filled with (the volatility bench).
+    private func shownRowsForProbe() -> [ListApplyProbe.ShownRow] {
+        guard let collectionView else { return [] }
+        return collectionView.visibleCells.compactMap { cell -> ListApplyProbe.ShownRow? in
+            guard let cell = cell as? WorkspacesListCell, let indexPath = collectionView.indexPath(for: cell),
+                  let id = dataSource?.itemIdentifier(for: indexPath), items[id]?.isRow == true else { return nil }
+            guard let last = shown[ObjectIdentifier(cell)], last.id == id, case let .row(model) = last.item else {
+                return ListApplyProbe.ShownRow(id: id, value: nil)
+            }
+            return ListApplyProbe.ShownRow(id: id, value: AnyHashable(model.workspace))
+        }
+    }
+    #endif
 
     /// Fills a cell with its item's current value, and remembers what it shows.
     private func configure(_ cell: WorkspacesListCell, _ id: String) {
@@ -565,9 +583,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
            changedItems != nil || Self.sameRows(shownSections, sections) {
             deferredSections = sections
             deferredReorderCount += 1
+            #if DEBUG
+            ListApplyProbe.shared.onHeld?("workspaces")
+            #endif
             noteReorderCounts()
             watchForRest()
-            reconfigureShown(plan.reconfigure)
+            reconfigureShown(plan.reconfigure, keepingReader: true)
             return
         }
         // At rest, or the model's order is the one shown again: nothing stays held.
@@ -582,7 +603,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
         // snapshot re-solved the whole list's layout for each change.
-        reconfigureShown(plan.reconfigure)
+        reconfigureShown(plan.reconfigure, keepingReader: !animated)
     }
 
     /// Shows `sections`: the moved items alone (`moved`, a patched model's, or a few found by
@@ -640,6 +661,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 dataSource.apply(snapshot, animatingDifferences: animated)
             }
             applyCount += 1
+            #if DEBUG
+            if !shownSections.isEmpty { ListApplyProbe.shared.onStructure?("workspaces", animated, plan.membershipChanged) }
+            #endif
             if !resting, isScrolling(now: CACurrentMediaTime()), !plan.membershipChanged { movedWhileScrollingCount += 1 }
             if let anchor { restore(anchor, excluding: travelled) }
         }
@@ -730,6 +754,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         probe.count("ws.apply.redrawn", reconfigureCount - configuredBefore)
         layoutIfNeededForProbe()
         let ms = (CACurrentMediaTime() - started) * 1000
+        probe.onApplyTime?("workspaces", ms)
         if ms > 4 {
             probe.onSlowApply?(String(format: "ws-apply ms=%.1f redrawn=%d moved=%d patched=%d whole_items=%d sections=%d",
                                       ms, reconfigureCount - configuredBefore, lastMovedCount, lastWasPatched ? 1 : 0,
@@ -749,15 +774,32 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         dataSource?.snapshot().itemIdentifiers(inSection: section) ?? []
     }
 
-    /// The changed rows on screen take their new value in place.
-    private func reconfigureShown(_ ids: [String]) {
-        guard let dataSource else { return }
+    /// The changed rows on screen take their new value in place. `keepingReader`: a row that grows
+    /// or shrinks with it (its status line comes or goes, a name wraps) leaves the row being read
+    /// where it is on screen, in the same frame; rows below it move, and rows off screen change
+    /// silently when they come on (option B of the Workspaces list rewrite, Aziz 2026-12-03). Before,
+    /// a row above the reader gaining its status line pushed the row being read down a line.
+    private func reconfigureShown(_ ids: [String], keepingReader: Bool) {
+        guard let dataSource, !ids.isEmpty else { return }
+        let anchor = keepingReader ? readingAnchor() : nil
+        var redrawn = false
+        #if DEBUG
+        var redrawnIDs: [String] = []
+        defer {
+            if !redrawnIDs.isEmpty { ListApplyProbe.shared.onValues?("workspaces", redrawnIDs, UIView.inheritedAnimationDuration > 0) }
+        }
+        #endif
         for id in ids {
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView?.cellForItem(at: indexPath) as? WorkspacesListCell else { continue }
             configure(cell, id)
             reconfigureCount += 1
+            redrawn = true
+            #if DEBUG
+            redrawnIDs.append(id)
+            #endif
         }
+        if redrawn, let anchor { restore(anchor, excluding: []) }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -879,14 +921,25 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// under the bar; nil at the top of the list (there a new row shows at the top). After an
     /// apply, the first one still listed that did not move keeps its place: nothing off screen,
     /// and no row the reader is not looking at, moves what the reader sees.
+    /// Also while the list is out of the window (another tab shown, a workspace pushed over it): it
+    /// keeps applying what the Mac sends, and the person comes back to the rows they left. Then the
+    /// rows are the layout's in the list's bounds (it lays out there but draws no cells).
     func readingAnchor() -> ReadingAnchor? {
-        guard let collectionView, let dataSource, collectionView.window != nil else { return nil }
+        guard let collectionView, let dataSource, collectionView.bounds.height > 0 else { return nil }
         let offset = collectionView.contentOffset.y
         let top = offset + collectionView.adjustedContentInset.top
         guard top > 0.5 else { return nil }
         var reading: [(id: String, delta: CGFloat)] = []
         var peeking: [(id: String, delta: CGFloat)] = []
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+        let shown: [IndexPath]
+        if collectionView.window != nil {
+            shown = collectionView.indexPathsForVisibleItems
+        } else {
+            collectionView.layoutIfNeeded()
+            shown = (collectionView.collectionViewLayout.layoutAttributesForElements(in: collectionView.bounds) ?? [])
+                .filter { $0.representedElementCategory == .cell }.map(\.indexPath)
+        }
+        for indexPath in shown.sorted() {
             guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame, frame.maxY > top,
                   let id = dataSource.itemIdentifier(for: indexPath) else { continue }
             if frame.midY > top { reading.append((id, frame.minY - offset)) } else { peeking.append((id, frame.minY - offset)) }
@@ -948,7 +1001,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        pullToRefresh?.endedDecelerating()
         applyDeferredOrder(ended: true)
     }
 
@@ -958,11 +1010,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         applyDeferredOrder(ended: true)
-    }
-
-    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        pullToRefresh?.willEndDragging(targetContentOffset: targetContentOffset)
     }
 
     // MARK: Rows

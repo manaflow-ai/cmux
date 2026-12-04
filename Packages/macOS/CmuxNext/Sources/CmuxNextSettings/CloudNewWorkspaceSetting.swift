@@ -18,8 +18,9 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     }
 
     /// Whether AutoCloud is on (`cloud.autoCloud`, Settings > Machines); a missing or non-boolean value is off.
+    /// AutoCloud is gated behind `labs.autoCloud` until launch: with that flag off, `cloud.autoCloud` reads as off.
     public func autoCloud(in root: JSONValue) -> Bool {
-        root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault
+        CmuxConfigSnapshot.autoCloudLab(in: root) && (root.value(at: Self.autoCloudPath)?.boolValue ?? Self.autoCloudDefault)
     }
 
     /// Whether a Cloud chat saves a whole-machine checkpoint between turns (`cloud.turnCheckpoints`);

@@ -25,8 +25,9 @@ fn each_harnesss_last_model_is_kept_beside_the_global_pick() {
 fn a_malformed_or_oversized_harness_list_refuses_the_whole_set() {
     let gate = PersonGate::default();
     assert!(gate.set_new_chat_picks(&json!({"harnesses": [{"harness": "claude"}]})).is_err());
-    let many: Vec<_> =
-        (0..=MAX_PICK_HARNESSES).map(|i| json!({"harness": format!("h{i}"), "model": "m"})).collect();
+    let many: Vec<_> = (0..=MAX_PICK_HARNESSES)
+        .map(|i| json!({"harness": format!("h{i}"), "model": "m"}))
+        .collect();
     assert!(gate.set_new_chat_picks(&json!({"harnesses": many})).is_err());
     assert!(gate.new_chat_picks().is_none());
     // An app from before per-harness picks sends none: nothing to show.
