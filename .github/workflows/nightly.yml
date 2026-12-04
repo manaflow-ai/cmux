@@ -3194,6 +3194,11 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
+      - name: Restore the seeded shelf cargo build from R2
+        timeout-minutes: 8
+        continue-on-error: true
+        uses: ./.github/actions/shelf-cargo-seed
       - name: Every Discover listing installs and shows something, on the build commit
         id: shelf
         run: bash scripts/ci/app-store-shelf-check.sh
