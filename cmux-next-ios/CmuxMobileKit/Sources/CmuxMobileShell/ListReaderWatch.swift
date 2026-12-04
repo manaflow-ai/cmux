@@ -25,8 +25,13 @@ import CoreGraphics
 ///
 /// A counted frame's shift is how far the reader's move on screen (its move in content less the
 /// offset's) differs from the finger's. A row drawn away from its laid-out place on screen once the
-/// offset is still (`slide`: an animated apply sliding it under bounds that do not move with it) is
-/// a shift too.
+/// offset and the row's own place are still (`slide`: an animated apply sliding it under bounds that
+/// do not move with it) is a shift too. Not while either moved this frame: what is drawn is the last
+/// frame committed, which that move has not reached yet (a row moved in content by the finger's
+/// move, the offset unchanged, is drawn a frame behind its new place, stress run p1b-ss7). Not in the
+/// `topFrames` frames after the list was at its top either: there a row arriving moves the rows on
+/// screen (a new row shows at the top), and their animation may still run once a finger takes the
+/// list off the top (each fast stress case's second sample, with the switch on and off).
 ///
 /// The reader is the list's rule (`WorkspacesListController.restore`): the first row at or below
 /// the one being read that kept its place in the list order. A row that itself left for another
@@ -46,6 +51,9 @@ struct ListReaderWatch: Equatable {
     static let shiftBar: CGFloat = 0.5
     /// Still frames after UIKit's or the finger's last move before still frames count.
     static let quietFrames = 2
+    /// Frames after the list was at its top in which a row drawn away from its place is not counted:
+    /// a structure animation's 0.3 s at 120 Hz.
+    static let topFrames = 40
     /// The reader's neighbours each side kept to tell a row that moved from rows that kept order.
     static let around = 3
 
@@ -66,6 +74,8 @@ struct ListReaderWatch: Equatable {
     private var lastAbove = 0
     private var lastOffset: CGFloat = 0
     private var quiet = 0
+    /// Frames since the list was last at its top (no reader); `Int.max` when it never was.
+    private var sinceTop = Int.max
 
     /// One display frame. `offset`: the content offset now. `order`: the list's rows in order now.
     /// `reader`: the row being read now (nil at the top of the list, where a new row shows at the
@@ -94,9 +104,11 @@ struct ListReaderWatch: Equatable {
             if case .dragging = motion { draggedSamples += 1 }
             let onScreen = (now - offset) - (measured.y - lastOffset)
             var shift = abs(onScreen - finger)
-            // Drawn away from its place only once the offset is still (the frame on screen is the
-            // last one committed, which an offset change this frame has not reached yet).
-            if abs(offset - lastOffset) < 0.01, let drawn = slide(id) { shift = max(shift, abs(drawn)) }
+            // Drawn away from its place only once the offset and the row's place are still (the frame
+            // on screen is the last one committed, which a move this frame has not reached yet), and
+            // not while an animation that began at the top of the list may still run.
+            if abs(offset - lastOffset) < 0.01, abs(now - measured.y) < 0.01, sinceTop > Self.topFrames,
+               let drawn = slide(id) { shift = max(shift, abs(drawn)) }
             if shift > maxShift {
                 let how: String
                 switch motion {
@@ -125,6 +137,7 @@ struct ListReaderWatch: Equatable {
         } else {
             window = []
         }
+        sinceTop = reader == nil ? 0 : (sinceTop == .max ? .max : sinceTop + 1)
         lastOffset = offset
     }
 

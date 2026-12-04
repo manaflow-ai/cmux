@@ -160,6 +160,13 @@ struct WorkspacesCollection: UIViewRepresentable {
 final class WorkspacesCollectionView: UICollectionView {
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
     var accessibilityRefresh: (() -> Bool)?
+    /// After each layout pass (the live structure's settle: `WorkspacesListController.settleShownCells`).
+    var didLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        didLayout?()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -399,6 +406,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// Cells `settleShownCells` found off their row's laid-out frame after a live apply, and the
     /// first one (tests).
     private(set) var settledCells = 0
+    /// Of `settledCells`, the ones a layout pass after the apply found (`WorkspacesCollectionView.didLayout`).
+    private(set) var settledInLayout = 0
     private(set) var firstSettledCell = ""
     /// Copies of leaving rows still in the list, and when each one's animation ends (each goes then).
     private var leavingCopies: [(view: UIView, ends: CFTimeInterval)] = []
@@ -483,6 +492,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         view.allowsSelection = false
         view.delegate = self
         view.accessibilityIdentifier = "workspaces.list"
+        view.didLayout = { [weak self] in
+            guard let self, self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
+            self.settleShownCells(inLayout: true)
+        }
 
         // Rows reuse row cells only: a reused cell keeps its SwiftUI graph and updates it in place.
         let rowCell = UICollectionView.CellRegistration<WorkspacesListCell, String> { [weak self] cell, _, id in
@@ -903,23 +916,32 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         leavingCopies.removeAll { $0.ends <= now }
     }
 
-    /// Puts each cell on screen at the frame the layout gives its row. After the unanimated apply
-    /// and the offset that keeps the row being read in place, UIKit can leave a cell where its row
-    /// was in the content before the apply (the kit's coasting case: a cell 104 pt below its row's
-    /// place, the height of the two rows that went above it), while the layout and the offset have
-    /// moved on; the screen then shows every row a few rows off. Counted (tests).
-    private func settleShownCells() {
+    /// Puts each cell the list draws at the frame the layout gives its row. After the unanimated
+    /// apply and the offset that keeps the row being read in place, UIKit can leave a cell where its
+    /// row was in the content before the apply (the kit's coasting case: the cell of a row that had
+    /// just gone off the top, 104 pt below its row's place, the height of the two rows that went
+    /// above it, back on screen over another row), and its later passes do not move a cell whose row
+    /// is laid out off screen. Every cell the list shows (its visible cells, and any other cell not
+    /// hidden), after the apply and after each layout pass while the live structure is on. Counted
+    /// (tests): `settledCells`, `settledInLayout`.
+    private func settleShownCells(inLayout: Bool = false) {
         guard let collectionView else { return }
+        var cells = collectionView.visibleCells
+        for case let cell as UICollectionViewCell in collectionView.subviews where !cell.isHidden && !cells.contains(cell) {
+            cells.append(cell)
+        }
         UIView.performWithoutAnimation {
-            for indexPath in collectionView.indexPathsForVisibleItems {
-                guard let cell = collectionView.cellForItem(at: indexPath),
+            for cell in cells {
+                guard let indexPath = collectionView.indexPath(for: cell),
                       let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
                       abs(cell.frame.minY - frame.minY) > 0.25 || abs(cell.frame.height - frame.height) > 0.25 else { continue }
                 settledCells += 1
+                if inLayout { settledInLayout += 1 }
                 if firstSettledCell.isEmpty {
-                    firstSettledCell = String(format: "item=%ld cell=%.1f+%.1f laid=%.1f+%.1f offset=%.1f",
-                                              indexPath.item, Double(cell.frame.minY), Double(cell.frame.height),
-                                              Double(frame.minY), Double(frame.height), Double(collectionView.contentOffset.y))
+                    firstSettledCell = String(format: "%@ item=%ld cell=%.1f+%.1f laid=%.1f+%.1f offset=%.1f",
+                                              inLayout ? "layout" : "apply", indexPath.item, Double(cell.frame.minY),
+                                              Double(cell.frame.height), Double(frame.minY), Double(frame.height),
+                                              Double(collectionView.contentOffset.y))
                 }
                 cell.frame = frame
             }
@@ -1068,10 +1090,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Where the row `id` is drawn on screen this frame: its cell's top in the list's visible
     /// bounds, both as the render shows them mid-animation (presentation layers); nil when the row
-    /// has no cell (tests, the live structure probe).
+    /// has no cell, or its cell is hidden (UIKit keeps some cells it does not draw) (tests, the live
+    /// structure probe).
     func drawnTop(of id: String) -> CGFloat? {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: id),
-              let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+              let cell = collectionView.cellForItem(at: indexPath), !cell.isHidden else { return nil }
         // Both from the same committed frame: a cell made since the last commit has no presentation
         // yet, and the list's presentation then still holds the offset from before it.
         if let cellLayer = cell.layer.presentation(), let listLayer = collectionView.layer.presentation() {
