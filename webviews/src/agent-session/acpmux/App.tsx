@@ -799,6 +799,7 @@ import { defaultRegistry } from "./rows/registry";
 import { chatRowsState } from "./rows/chatSource";
 import { ReadOnlyRecapRow } from "./rows/RecapRow";
 import { oneRecap } from "./conversation/oneRecap";
+import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/recapDismissed";
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
 import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
@@ -2259,6 +2260,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               return readChatAccounts(await client.routes(sessionId));
             },
             set: switchRoute,
+            setDefault: async (family, routeId) => {
+              const client = directClient.current;
+              if (!client) throw new Error("acpmux.notConnected");
+              await client.setFamilyRoute(family, routeId);
+            },
             add: async (account) => {
               await postNative("account.add", account);
               // A new route can serve other models: acpmux reads the harnesses again (cmux#68911).
@@ -2725,6 +2731,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // as running until acpmux says whether it runs (direct.ts `tailMidTurn`), so the attach moves no
   // row. Composer, Stop and clock read `isWorking`.
   const rowsWorking = snapshot.isWorking || snapshot.tailMidTurn === true;
+  // A recap dismissed with no client to drop its row (a sleeping Cloud chat) leaves the list here.
+  const recapsDismissed = useSyncExternalStore(subscribeRecapDismissed, dismissedRecapKeys, dismissedRecapKeys);
   const allSourceRows = useMemo(() => {
     const groups = snapshot.permissionGroups;
     const groupedIds = new Set(groups?.groups.flatMap((group) => group.items.map((item) => item.permissionId)));
@@ -2742,8 +2750,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
-    return shapeThoughts(oneRecap(rows), rowsWorking, chatThoughts);
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts]);
+    return shapeThoughts(
+      oneRecap(rows, () => recapsDismissed),
+      rowsWorking,
+      chatThoughts,
+    );
+  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts, recapsDismissed]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);

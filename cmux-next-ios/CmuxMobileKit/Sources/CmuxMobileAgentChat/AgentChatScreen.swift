@@ -418,6 +418,12 @@ public struct AgentChatScreen: View {
         self.store = store
     }
 
+    /// A chat on a surface its host prepared (the DEBUG gallery's draft, attachments and open rows).
+    init(store: AgentChatStore, surface: AgentChatSurface) {
+        self.store = store
+        _surface = State(initialValue: surface)
+    }
+
     public var body: some View {
         // The transcript hosts the composer itself, docked to the keyboard
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
