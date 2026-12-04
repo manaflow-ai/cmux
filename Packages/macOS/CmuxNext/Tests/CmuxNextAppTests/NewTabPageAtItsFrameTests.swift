@@ -417,7 +417,8 @@ struct NewTabPageAtItsFrameTests {
             try await clock.waitForSleeper()
             #expect(ends.isEmpty, "at its limit the hold of a tab that is no longer selected ended: the strip showed \(ends.first?.cell ?? []) while the pane showed \(ends.first?.shown ?? "none")")
             await Self.frame(services)
-            #expect(ends.allSatisfy(\.agrees), "a hold ended with the strip's selected cell \(ends.map(\.cell)) while the pane shows \(ends.map { $0.shown ?? "none" })")
+            let allAgree = ends.allSatisfy { $0.agrees }
+            #expect(allAgree, "a hold ended with the strip's selected cell \(ends.map(\.cell)) while the pane shows \(ends.map { $0.shown ?? "none" })")
         }
     }
 
