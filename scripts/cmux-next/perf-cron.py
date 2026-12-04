@@ -74,6 +74,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ISSUE_TITLE = "cmux-next perf regression"
 ISSUE_MARK = "<!-- cmux-next-perf-cron -->"
 BENCH_WORKER = "cmux20-bench"
+# Every bench host: a controller worker (labels bench, measure) that runs no CI job. BENCH_WORKER first (its app cache).
+BENCH_HOSTS = (BENCH_WORKER, "cmux18-bench")
 # A row's name carries the host that measured it ("panes.1x2.split.frame@cmux20-bench"): the controller runs a part on
 # any idle measure worker (lead decision 2026-10-24), every part of one measurement on the host that built its app, and
 # a row is only ever compared with values of the same host. A diff row carries the GitHub runner class instead.
@@ -282,8 +284,16 @@ PARTS = [
     # so once due it goes right after the build (part_order). Without it the part kept its PARTS place behind every
     # stale Mac part: at tips 12aa19c228 and b767035490 (2026-11-23..25) the build was stored and the tip was given up
     # for a newer one before memory-agents ran, so the row went without a reading from 2026-11-23 19:17Z on.
+    # goal_rows and harness (goal_harness_fixed, goal_product_fixed): tip cb15b277 (committed 2026-12-04 00:58Z) ran
+    # memory-agents at 03:38Z and 05:06Z with bench_memory.py from before cmux#73877 (merged 01:22Z: "opened 1 of 10
+    # chat workspaces", every acp new went to Chief's acpmux daemon), so NOW's idle-gpu-disk and memory-per-chat
+    # read no value while the tip kept the Mac for its 24 other Mac parts.
     {"name": "memory-agents", "args": [*MEASURE, "--config=bench", "--suite=memory-agents", "--agents=10"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-agents", "goal": "memory-per-chat",
+     "goal_rows": r"memory\.app_agents\.(ratio_vs_empty|breakdown\.idle_gpu_disk_settled_windows)@",
+     "harness": [f"scripts/cmux-next/{m}" for m in (
+         "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
+         "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
      "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
@@ -299,10 +309,16 @@ PARTS = [
      "goal": "terminal-throughput", "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
     # Late frames and the frame's commit time while a pane divider drags and the window zooms beside a Chromium page
     # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the build as it ships): cef_resize.<action>.<layout>
-    # .missed (budget 0) and .commit_p95_ms (budget half a display frame), from plans/cmux-next/cef-layer-hosting-DESIGN.md
-    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames.
-    {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize",
+    # .missed (budget 0) and .commit_p95_ms (budget half a display frame; in tree the window's own resize one frame,
+    # rounded up, at least 8 ms: CEFInTreeHosting.fenceTimeoutMs), from plans/cmux-next/cef-layer-hosting-DESIGN.md
+    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. Since
+    # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it), and the part asks for them
+    # (cef-resize-cron.py's `--in-tree` is on unless a caller names another mode; a run of another mode gives no rows).
+    # `--in-tree=on` here names it; the rows' part_config carries the mode the report names (`mode_in_config`,
+    # part_rows_named), so in-tree rows rebase instead of being compared with layer-hosted ones, a commit from before
+    # cmux#72530 measured under these args included. The controller's perfCronParts mirror need not carry it.
+    {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize", "--in-tree=on"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize", "mode_in_config": True,
      "run_seconds": 1800},  # 156 s with the bench app cached (step 5574ba49fb74, 2026-11-19); a cold bench build adds ~800 s
     # Terminal key to echo (scripts/cmux-next/typing-frame-bench.py, the cron's run of bench-typing.py's probe): one
     # key at a time typed into a `zsh -f` prompt, from the key event's timestamp to the frame Ghostty reports shown on
@@ -1825,11 +1841,21 @@ def last_tip_product_superseded(state):
     return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
 
 
+def goal_code(part):
+    """The files a goal part's reading depends on (pure): its product code (PARTS "product") and its bench (PARTS
+    "harness"). A fix to either, merged after the tip in flight and before the part ran, makes the tip's reading one
+    of the code from before the fix."""
+    return [*(part.get("product") or []), *(part.get("harness") or [])]
+
+
 def goal_product_fixed(state, cur, newest, changed=None):
-    """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
-    due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows stored at a commit
-    without the product change either), and whose product code a commit after it up to newest changed: the part would
-    otherwise time the code from before the fix the goal waits on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    """The goal parts (PARTS "goal" and "product" or "harness", goal_code) of the tip measurement in flight that have
+    not run there yet, are due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows
+    stored at a commit without the change either), and whose product code or bench a commit after it up to newest
+    changed: the part would otherwise time the code, or run the bench, from before the fix the goal waits on.
+    2026-12-04: cmux#73877 fixed memory-agents' bench (bench_memory.py) 24 min after tip cb15b277 was committed;
+    the part had not run there and failed at it twice with "opened 1 of 10 chat workspaces" (goal idle-gpu-disk:
+    no value for 44 h). goal_harness_fixed covers only a part that ran. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
     (last_tip_product_superseded).
 
     2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
@@ -1846,14 +1872,15 @@ def goal_product_fixed(state, cur, newest, changed=None):
     out = []
     for name in cur.get("parts_todo") or []:
         part = PART_BY_NAME.get(name, {})
-        if not (part.get("goal") and part.get("product")) or is_linux_part(name):
+        code = goal_code(part)
+        if not (part.get("goal") and code) or is_linux_part(name):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
         diff = changed or harness_changed
         due = (not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
-               or not e.get("sha") or diff(e["sha"], newest, part["product"]))
-        if due and diff(cur["sha"], newest, part["product"]):
+               or not e.get("sha") or diff(e["sha"], newest, code))
+        if due and diff(cur["sha"], newest, code):
             out.append(name)
     return out
 
@@ -2060,9 +2087,16 @@ def part_order(state, todo, t, tail_by_age=False):
     # otherwise stay first in every measurement, since a failure stores nothing. On 2026-11-24 seven such Linux parts
     # (coord-sim with no shapes file, web-ui-flat timing out, ...) were ahead of web-ui-god, whose rows were 2.6 days
     # old and which two measurements in a row ended at their bound before reaching.
-    failing = ran_failed(state)
+    # A stale part whose newest outcome is a failure newer than its newest rows (state['part_outcomes']) goes behind
+    # the due parts that did not fail too. Only never-stored parts were held back, and only by the newest tip entry, so
+    # a part that kept failing led every measurement: memory-agents (stored 2026-11-28) failed at its 45 min cap on
+    # 2026-11-30 (1b98b229) and again on 2026-12-01 22:40Z (b2d586f1, step 1f2e1a14, then its cap retry), first of 26
+    # Mac parts each time, and tabs (goal tabs-keep-speed) stored no row for 30 h behind it; a superseded tip in
+    # between (c369efe5, nothing ran) also wiped the newest entry's ran_failed.
+    failing = ran_failed(state) | outcome_failed(state)
     stale_names = [n for _, _, n in sorted(stale)]
-    first = [n for n in never if n not in failing] + stale_names + [n for n in never if n in failing]
+    first = [n for n in never if n not in failing] + [n for n in stale_names if n not in failing] \
+        + [n for n in never if n in failing] + [n for n in stale_names if n in failing]
     # A due part that feeds an open goal's row (PARTS "goal") goes next, ahead of the other due parts, so a measurement
     # that ends early still reads it (chat-anim, 2026-11-25: 20th of 22 Mac parts, no reading for 8 days). Only a part
     # with no row anywhere (that did not just fail) goes before it: its row has never been read at all.
@@ -2114,6 +2148,23 @@ def ran_failed(state):
         why = entry.get("failed_why") if isinstance(entry.get("failed_why"), dict) else {}
         return {n for n, w in why.items() if RAN_FAILED_WHY.match(str(w))}
     return set()
+
+
+def outcome_failed(state):
+    """The parts whose newest outcome (state['part_outcomes'], note_part_outcomes) is a run that failed on a worker,
+    newer than the part's newest stored rows (pure). A part that never ran (superseded, build_failed) is not one."""
+    outcomes = state.get("part_outcomes") if isinstance(state.get("part_outcomes"), dict) else {}
+    stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    failed = set()
+    for name, o in outcomes.items():
+        if not isinstance(o, dict) or o.get("state") != "failed" or not o.get("worker"):
+            continue
+        at = parse_iso(o.get("at"))
+        e = stored.get(name)
+        kept = parse_iso(e.get("at")) if isinstance(e, dict) else None
+        if at and (not kept or at > kept):
+            failed.add(name)
+    return failed
 
 
 def measurement_id(cur):
@@ -2346,7 +2397,7 @@ def note_host_refusal(cur, host_whys, t):
     request in flight. Untouched when the feed was not read (host_whys None). Pure on cur."""
     if host_whys is None:
         return
-    host = cur.get("host") or BENCH_WORKER
+    host = cur.get("host") or cur.get("bench_asked") or BENCH_WORKER
     if cur.get("host_asked_since") and host_whys.get(host) in HOST_REFUSING_WHYS:
         cur.setdefault("host_refused_since", iso(t))
         cur["host_refused_why"] = host_whys[host]
@@ -2373,8 +2424,24 @@ def refused_note(cur, t):
     """The give-up reason's note when the host refused the step all along (host_refused_long), else '' (pure)."""
     if not host_refused_long(cur, t):
         return ""
-    host = cur.get("host") or BENCH_WORKER
+    host = cur.get("host") or cur.get("bench_asked") or BENCH_WORKER
     return f" ({host} read \"{cur.get('host_refused_why') or 'refusing'}\" on the controller since {cur['host_refused_since']})"
+
+
+def bench_host(state, cur, t, host_whys=None):
+    """The bench host (BENCH_HOSTS) a Mac part goes to while GitHub is busy, or None (pure). A measurement pinned to a
+    bench host keeps it; one pinned elsewhere gets none. Unpinned, the first that is not unreachable or retired, best
+    first: idle on the hosts feed and not avoided (host_avoided) nor given up by this measurement, then not avoided,
+    then any. A given-up host is still asked when no other is left: the give-up is for trying another host."""
+    pinned = cur.get("host")
+    hosts = [h for h in ((pinned,) if pinned else BENCH_HOSTS) if h in BENCH_HOSTS
+             and not host_unreachable(state, h, t) and not host_retired(state, h)]
+    if len(hosts) < 2:
+        return hosts[0] if hosts else None
+    gave_up = {g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict)}
+    rank = lambda h: (host_avoided(state, h, t) or h in gave_up,
+                      host_whys is not None and host_whys.get(h) != "idle", BENCH_HOSTS.index(h))
+    return min(hosts, key=rank)
 
 
 def give_up_host(state, t):
@@ -2414,15 +2481,20 @@ def give_up_host(state, t):
 def no_host_for_tip(state, t):
     """End the Mac parts still to do of the tip measurement in flight as 'no_host' when no measure host took one for
     HOST_WAIT_HOURS while any host could (cur['host_asked_since']: the first request since the last Mac part result):
-    the measurement is unpinned, or it gave a host up before (give_up_host) and the host it is pinned to again went
-    silent. A pinned tip that never gave its host up goes to give_up_host first (any idle host may take it). The
+    the measurement is unpinned. A pinned tip goes to give_up_host first (any idle host may take it), whatever host it
+    gave up before: a tip is pinned again only by a Mac part that ran there (the host is alive), so a stale give-up
+    must not skip the unpinned wait. The
     measurement then finishes with the parts that ran: their rows are stored as usual, a no_host part's rows keep
     their last value and age (the measurement is incomplete, so the stale clock keeps running), and the next tick
     starts a newer tip, whose parts run wherever they can. Returns why, or None.
 
     2026-11-16 00:59Z: tip 83b6f50f waited on cmux20-bench (reserved, given up twice) for memory-agents and throughput
     until the 48 h ABANDON_WALL_HOURS cap, and no newer tip started meanwhile: chat_100k_flat_ratio_max never got a
-    row although cmux#44161 fixed its Linux part on a newer commit, and every other row went stale with it."""
+    row although cmux#44161 fixed its Linux part on a newer commit, and every other row went stale with it.
+
+    2026-12-03 05:58Z (hq#47805): tip b2d586f1 carried a give-up of cmux20-bench from 12-02 06:30Z; a part ran there at
+    01:18Z, which pinned it again, and when agent steps then held the bench for 4.2 h this ended its 5 Mac parts as
+    no_host at once. cmux18-bench (bench, measure) sat idle all along and was never asked."""
     cur = state.get("current")
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur):
         return None
@@ -2431,7 +2503,7 @@ def no_host_for_tip(state, t):
     if not (asked and hours_between(asked, t) > wait):
         return None
     host = cur.get("host")
-    if host and not cur.get("gave_up"):
+    if host:
         return None
     tried = sorted({g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict) and g.get("host")} | {host} - {None})
     why = (f"no measure host took a Mac part for {round(wait, 1):g} h" + (f" (gave up {', '.join(tried)})" if tried else "")
@@ -2601,8 +2673,15 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # HOST_GONE_HOURS clause assumes Mac parts ran elsewhere meanwhile, and with the bench host the only measure host
     # none did. From 2026-11-18 cmux20-bench refused every claim (not isolated) for 3.5 days; once repaired, it was
     # "gone" by silence, so every tick a nightly waited for a Mac held its parts back and no Mac row could refresh.
-    bench_only = bool(github_busy and fleet and cur.get("host") in (None, BENCH_WORKER)
-                      and not host_unreachable(state, BENCH_WORKER, t) and not host_retired(state, BENCH_WORKER))
+    # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
+    # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
+    # idle (hq#47805).
+    bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    bench_only = bool(bench)
+    if bench and not cur.get("host"):
+        cur["bench_asked"] = bench  # note_host_refusal reads the host asked
+    else:
+        cur.pop("bench_asked", None)
     if github_busy and fleet and not bench_only:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
@@ -2617,11 +2696,11 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     what = " and ".join(x for x in (fleet, ", ".join(linux)) if x)
     waits = f"; {tree_wait}" if tree_wait else ""
     if github_busy and bench_only:
-        waits = f"; only on {BENCH_WORKER}, which runs no CI job: {github_busy}"
+        waits = f"; only on {bench}, which runs no CI job: {github_busy}"
     elif github_busy and linux:
         waits = f"; the Mac parts wait: {github_busy}"
     return {"action": "part", "sha": cur["sha"], "kind": cur["kind"], "part": fleet, "linux_parts": linux,
-            "worker": (BENCH_WORKER if bench_only else cur.get("host") or "") if fleet else "",
+            "worker": (bench if bench_only else cur.get("host") or "") if fleet else "",
             "reason": f"{cur['kind']} measurement of {cur['sha'][:12]}: part {what} ({done})" + waits}
 
 
@@ -5803,6 +5882,14 @@ def part_rows_named(cur, name, p, report, mod, budgets, worker):
             if isinstance(cur.get("measure_version"), int):
                 row.setdefault("measure_version", cur["measure_version"])
     config = (cur.get("configs") or {}).get(name) if isinstance(cur.get("configs"), dict) else None
+    # A part with `mode_in_config` (cef-resize): the page mode its app reported (report.json `in_tree`,
+    # cef-resize-cron.py) is part of the config. The stamped config is this file's args, not the measured commit's, so
+    # a commit from before in-tree pages measured under the new args (its report names no mode) would otherwise share a
+    # config with the in-tree rows after it. Other parts' reports may carry their own `in_tree` (typing-load: per
+    # session), which says nothing about their config.
+    mode = report.get("in_tree") if PART_BY_NAME[name].get("mode_in_config") and isinstance(report, dict) else None
+    if isinstance(config, str) and isinstance(mode, str):
+        config = f"{config}+in_tree={mode.split(':', 1)[0]}"
     if isinstance(config, str):
         for row in part_rows.values():
             row.setdefault("part_config", config)

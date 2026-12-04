@@ -40,6 +40,13 @@ Other readers already treat `required tests did not run` as a run that is not wh
 
 The fleet suite lanes print the same line for a suite whose cases skipped for the missing cmux-tui (`package-test-lane.sh`, #26870).
 
+## Each case's time
+
+A case starts only when its hang limit and the margin (`JOB_DEADLINE_LEAVE_SECONDS`) fit before the earlier of the job's deadline and the step's timeout:
+
+- The limit is 300 s, except for a test that takes arguments: it runs every argument case in one process, so it keeps 900 s (`CLOUD_BRING_BACK_ARGUMENTS_HANG_SECONDS`).
+- `swift-test-with-hang-sampler.sh` runs a startup hang once more with at least 300 s. When the limit fits but the limit plus that retry does not, the case starts with the retry off (`CMUX_NEXT_TEST_STARTUP_RETRY=0`).
+
 ## Known gap: the fleet route
 
 On the fleet route, GitHub sees only the job "cmux-next swift test (build fleet)", whose failing step is the unnamed waiter, "Run bash scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh". Attribution reads that step as a check, so a no-verdict red there can be traced to the range. The route was off for every tip run on 2026-12-02: the fleet job was skipped.

@@ -8,4 +8,4 @@ heavy="$(python3 scripts/cmux-next/main-thread-heavy-suites.py Packages/macOS/Cm
 echo "CMUX_NEXT_MAIN_THREAD_HEAVY=$heavy" >> "$GITHUB_ENV"
 suites="$(python3 scripts/cmux-next/main-thread-heavy-suites.py Packages/macOS/CmuxNext/Tests --targets "$SWIFT_TARGETS" --list)"
 echo "CMUX_NEXT_MAIN_THREAD_HEAVY_SUITES=${suites//$'\n'/ }" >> "$GITHUB_ENV"
-while read -r suite; do [[ -z "$suite" ]] || echo "main-thread heavy: $suite"; done <<< "$suites"
+while read -r suite; do [[ -z "$suite" ]] || echo "main-thread heavy: $suite"; done < <(printf '%s\n' "$suites")

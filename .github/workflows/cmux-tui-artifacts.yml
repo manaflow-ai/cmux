@@ -481,6 +481,7 @@ jobs:
       pull-requests: read
     outputs:
       darwin_builder: ${{ steps.darwin-builder.outputs.builder }}
+      nightly_build_runner: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-owned-build-x64-64vcpu' || '' }}
       # What each build call builds (lto, target_set, artifact_prefix, the
       # Windows legs), from scripts/cmux-next/cmux-tui-build-profiles.json, a
       # tree-key input: a change to what gets built moves the key, and a
@@ -1923,6 +1924,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -1987,6 +1989,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout: |
             /scripts/ci/cmux-tui-compile-beside.sh
+            /.gitmodules
             /scripts/ci/head-compile.sh
             /scripts/ci/api_call_log/
           sparse-checkout-cone-mode: false
@@ -2084,6 +2087,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2160,6 +2164,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       # Raw R2 artifacts are not npm releases and must never claim that an
       # older published package can reproduce their source contents.
       version: 0.0.0-r2.sha-${{ github.sha }}
@@ -2632,6 +2637,7 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.tree-preflight.outputs.nightly_build_runner }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -7283,7 +7289,7 @@ jobs:
           name: cmux-next-tree-notify-pending
           path: ${{ runner.temp }}/tree-notify-pending/pending.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
 
@@ -7346,7 +7352,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, supersede-feat-runs, tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff]
+    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, coalesce-ended, supersede-feat-runs, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.

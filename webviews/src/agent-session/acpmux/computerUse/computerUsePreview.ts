@@ -6,12 +6,11 @@
 // it and sends clicks as `chat.computerUsePreview {action}` (`open`: Agent Activity on the session,
 // `close`: hide). A module store, so a push arriving before the chat mounts is kept.
 //
-// The card never covers the chat: while shown, the column's end moves in by
-// `computerUsePreviewReserve` (`--cv-inset-end`). Its size follows the pane: small is a share of the
-// pane's width (`computerUsePreviewWidth`), enlarged a larger share of its width and height. A pane too narrow for that shows no card. With
-// Session Info open, the card sits under its card (session-info/underSessionInfo.ts). Floating, the
-// column keeps its room, so Session Info never reflows the chat; Settings Push always's column keeps
-// the chat clear of both.
+// The card floats over the chat and never moves or narrows it (2026-12-02: the column's reserve for it
+// shifted the chat as the card came, moved or went). Its size follows the pane: small is a share of the
+// pane's width (`computerUsePreviewWidth`), enlarged a larger share of its width and height. A pane
+// too narrow for that shows no card. With Session Info open, the card sits under its card
+// (session-info/underSessionInfo.ts).
 //
 // The person can drag, enlarge, fill the pane and dismiss it (Leo, 2026-11-22, asked where the preview
 // of the running situation was, and for "the ability to drag it around and" hide it). Dismissed, it is
@@ -35,8 +34,6 @@ import { usePaneView, viewStore } from "../paneViewStore";
 export const COMPUTER_USE_PREVIEW_WIDTH = { min: 180, share: 0.28, max: 320 } as const;
 /// The narrowest width the person can drag-resize the preview card down to.
 export const COMPUTER_USE_PREVIEW_MIN_WIDTH = 140;
-/// The room the card keeps beyond its width: 12px from the pane edge and a 12px gap to the column.
-const COMPUTER_USE_PREVIEW_MARGINS = 24;
 
 /// The small card's width in a pane `paneWidth` px wide.
 export function computerUsePreviewWidth(paneWidth: number): number {
@@ -44,11 +41,7 @@ export function computerUsePreviewWidth(paneWidth: number): number {
   return Math.round(Math.min(max, Math.max(min, paneWidth * share)));
 }
 
-/// The card's room at the chat's right in a pane `paneWidth` px wide: its width and margins.
-export function computerUsePreviewReserve(paneWidth: number): number {
-  return Math.round(computerUsePreviewWidth(paneWidth) + COMPUTER_USE_PREVIEW_MARGINS);
-}
-/// The narrowest pane that shows the card; narrower leaves too narrow a column.
+/// The narrowest pane that shows the card; narrower, the card would cover most of the chat.
 export const COMPUTER_USE_PREVIEW_MIN_PANE = 600;
 
 export type ComputerUsePreview = {
@@ -432,7 +425,7 @@ export function moveComputerUsePreview(
 export const computerUsePreviewPlace = (preview: ComputerUsePreview): ComputerUsePreviewPlace =>
   preview.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE;
 
-/// Whether the card sits where the column keeps its room (top right, small, default width, shown); moved, larger, resized or hidden, the column reclaims it. With Labs controls off (`movable` false) the column keeps room at either size.
+/// Whether the card sits at its resting place (top right, small, default width, shown), drawn by the CSS's own top right with no `--cu-x`/`--cu-y`. With Labs controls off (`movable` false) it always does.
 export function computerUsePreviewDocked(preview: ComputerUsePreview, movable = true): boolean {
   if (preview.hidden) return false;
   if (!movable) return true;
@@ -518,18 +511,6 @@ const hasRoom = () => typeof window === "undefined" || !window.matchMedia || win
 /// Whether the pane is wide enough for the card beside the column.
 export function useComputerUsePreviewRoom(): boolean {
   return useSyncExternalStore(subscribeRoom, hasRoom, hasRoom);
-}
-
-const subscribeWidth = (listener: () => void) => {
-  if (typeof window === "undefined") return () => undefined;
-  window.addEventListener("resize", listener);
-  return () => window.removeEventListener("resize", listener);
-};
-const paneReserve = () => computerUsePreviewReserve(typeof window === "undefined" ? 0 : window.innerWidth);
-
-/// The card's room at the column's end for this pane (one chat a page: the window is the pane, as the CSS's vw).
-export function useComputerUsePreviewReserve(): number {
-  return useSyncExternalStore(subscribeWidth, paneReserve, paneReserve);
 }
 
 /// Turns moving and full size on or off (Labs > Show Preview Features, paneSnapshot.ts applyPreview).

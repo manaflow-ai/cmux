@@ -435,6 +435,7 @@ on:
       - scripts/ghostty-zig-version.sh
       - scripts/cmux-next/cef-license/LICENSE.txt
       - scripts/ci/macho_minos.py
+      - scripts/ci/macos-floor/swift-exports-14.bin
       - scripts/ci/macos-floor/swift-exports-15.bin
       - scripts/ci/cmux_tui_tree_key.py
       - scripts/ci/lib/signing-runtime-guard.sh
@@ -866,7 +867,6 @@ env:
   # Why: note-357
   CMUX_NEXT_SIDE_ROUTE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'cmux-mac')) }}
   # Why: note-468
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
@@ -988,7 +988,6 @@ jobs:
             fi
           fi
           echo "current=$current" >> "$GITHUB_OUTPUT"
-
   # Why: note-368
   path_route:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
@@ -1387,7 +1386,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Give the deferred same-tree tiers a run that fills them
         env:
@@ -1488,7 +1486,6 @@ jobs:
           fi
           echo "Waiting ${wait}s so a push within ${QUIET_SECONDS}s of $PUSHED_AT replaces this run before its Mac jobs start."
           sleep "$wait"
-
       # Why: note-530
       - name: Check out the trusted placement
         timeout-minutes: 1
@@ -1655,24 +1652,7 @@ jobs:
           FIRST_JOBS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'release-compile' || '' }}
           # Why: note-394
           FRESH_JOBS: ${{ (github.run_attempt == 1 || contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'release-compile' || github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && 'cmux-scheme-compile') || '' }}
-        run: |
-          # Why: note-449
-          if [ "$GITHUB_RUN_ATTEMPT" != 1 ] && ! grep -q '^def rerun_main' scripts/ci/side_lane_placement.py; then
-            echo "side-lane placement: the trusted placement predates re-run placement; the re-run keeps its route"
-            exit 0
-          fi
-          python3 scripts/ci/side_lane_placement.py
-          # Why: note-471
-          route="$(awk -F= '$1 == "runner" { value=substr($0, index($0, "=") + 1) } END { print value }' "$GITHUB_OUTPUT")"
-          # Why: note-531
-          if [ -z "$route" ] && [[ "$SIDE_LABEL" == glaeda-side-* ]] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
-            printf 'runner=glaeda-%s\n' "${SIDE_LABEL#glaeda-side-}" >> "$GITHUB_OUTPUT"
-          fi
-          # Why: note-395
-          gui="$(awk -F= '($1 == "gui_runner" || $1 == "gui_overflow") && substr($0, index($0, "=") + 1) != "" { found=1 } END { print found + 0 }' "$GITHUB_OUTPUT")"
-          if [ "$gui" = 0 ] && [[ "$SIDE_LABEL" == glaeda-side-* ]] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
-            printf 'gui_overflow=%s\n' "$GUI_LAST_RESORT" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash -e scripts/ci/cmux-next-steps/macos-placement-place-the-macos-jobs.sh
       # Why: note-427
       - name: Scheduler grants for named Mac jobs
         id: grant
@@ -1683,15 +1663,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          # Why: note-472
-          set +e
-          tip="$RUNNER_TEMP/grant-tip/scripts/ci"; mkdir -p "$tip"; src=scripts/ci
-          for f in mac_grants.py mac-grants.json; do
-            curl -fsS --max-time 10 -o "$tip/$f" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$BASE_REF/scripts/ci/$f" || rm -f "$tip/$f"
-          done
-          [ -f "$tip/mac_grants.py" ] && [ -f "$tip/mac-grants.json" ] && src="$tip"
-          if [ -f "$src/mac_grants.py" ] && [ -f "$src/mac-grants.json" ]; then python3 "$src/mac_grants.py"; fi
+        run: bash -e scripts/ci/cmux-next-steps/macos-placement-scheduler-grants-for-named-mac-jobs.sh
       - name: Check whether this job read the pool snapshot
         id: pool-snapshot-fetched
         if: ${{ !cancelled() }}
@@ -1710,12 +1682,7 @@ jobs:
         id: marker
         if: startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && github.event_name != 'push' && github.run_attempt == 1
         continue-on-error: true
-        run: |
-          set -euo pipefail
-          marker="$RUNNER_TEMP/macos-pool-persistent.json"
-          echo '{}' > "$marker"
-          echo "path=$marker" >> "$GITHUB_OUTPUT"
-
+        run: bash -e scripts/ci/cmux-next-steps/macos-placement-mark-a-run-on-the-minis.sh
       # Why: 2026-11-24-macos-placement-5.md, note-125
       - name: Upload the owned-pool watch marker
         timeout-minutes: 1
@@ -1825,22 +1792,14 @@ jobs:
         continue-on-error: true
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-        run: |
-          base=()
-          [[ "$EVENT_NAME" == pull_request ]] && base=(--base HEAD^1)
-          python3 -I scripts/cmux-next/check-react-pages.py ${base[@]+"${base[@]}"} "$GITHUB_WORKSPACE"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-react-pages-are-listed-native-chrome-and-home-are-swift.sh
       # Why: note-431
       - name: UI text says only what you can act on
         id: ui-text-budget
         continue-on-error: true
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-        run: |
-          base=()
-          [[ "$EVENT_NAME" == pull_request ]] && base=(--base HEAD^1)
-          python3 -I scripts/cmux-next/check-ui-text-budget.py ${base[@]+"${base[@]}"} "$GITHUB_WORKSPACE"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
       # Why: note-138
       - name: No new SwiftUI (macOS UI is AppKit)
         id: no-swiftui
@@ -1892,29 +1851,17 @@ jobs:
         continue-on-error: true
         env:
           FULL_CI: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
-        run: |
-          if [[ "$FULL_CI" != true ]]; then
-            echo "Crash ratchet is a batch cadence check; ordinary PRs receive the fast tier only."
-            exit 0
-          fi
-          scripts/cmux-next/check-crash-safety.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-crash-safety.sh
       # Why: 2026-11-29-private-kvc-check.md
       - name: Private KVC is checked
         id: raw-kvc
         continue-on-error: true
-        run: |
-          python3 -I scripts/cmux-next/test_check_raw_kvc.py
-          python3 -I scripts/cmux-next/check-raw-kvc.py "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-private-kvc-is-checked.sh
       # Why: cmux#71504/#72356 (MenuFieldEditor trapped on every right-click via _swift_stdlib_reportUnimplementedInitializer)
       - name: AppKit subclasses carry no unimplemented-initializer traps
         id: appkit-init-traps
         continue-on-error: true
-        run: |
-          python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
-          python3 -I scripts/cmux-next/check-appkit-init-traps.py --root "$GITHUB_WORKSPACE"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-appkit-subclasses-carry-no-unimplemented-initializer-traps.sh
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center
         id: test-notification-centers
@@ -1934,11 +1881,7 @@ jobs:
         continue-on-error: true
         env:
           L10N_STYLE_WARN_MAX: 100
-        run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/ratchet-debt"
-          scripts/cmux-next/check-l10n.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/ratchet-debt/l10n.log"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-string-tables-21-languages.sh
       - name: Module resource bundles
         id: module-resources
         continue-on-error: true
@@ -1950,11 +1893,7 @@ jobs:
         continue-on-error: true
         env:
           SCROLLBARS_WARN_MAX: 10
-        run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/ratchet-debt"
-          scripts/cmux-next/check-scrollbars.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/ratchet-debt/scrollbars.log"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-scrollbars-thin-one-style.sh
       # Why: note-509
       - name: Buttons round as tabs
         id: button-radius
@@ -1983,10 +1922,7 @@ jobs:
       - name: Reduce Motion audit
         id: reduce-motion
         continue-on-error: true
-        run: |
-          python3 -I scripts/cmux-next/test_reduce_motion_audit.py
-          python3 -I scripts/cmux-next/reduce-motion-audit.py --root "$GITHUB_WORKSPACE" --check
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-reduce-motion-audit.sh
       # Why: note-144
       - name: Overlays are glass, never solid
         id: overlay-glass
@@ -2028,14 +1964,7 @@ jobs:
         continue-on-error: true
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-        run: |
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            git fetch --no-recurse-submodules --no-tags --quiet --depth=200 origin "$GITHUB_SHA" || true
-            python3 -I scripts/cmux-next/check-ui-font.py --rev HEAD --base HEAD^1
-          else
-            python3 -I scripts/cmux-next/check-ui-font.py --rev HEAD
-          fi
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-ui-font-the-system-font.sh
       # Why: 2026-11-24-checks-37.md, note-145
       - name: Motion scale
         id: motion-scale
@@ -2107,12 +2036,7 @@ jobs:
       - name: Ghostty resources bundle
         id: ghostty-resources-bundle
         continue-on-error: true
-        run: |
-          bash scripts/ci/init-submodule.sh ghostty-next
-          bash scripts/cmux-next/tests/bundle-ghostty-resources.test.sh
-          # Why: 2026-11-24-checks-41.md
-          bash scripts/cmux-next/tests/bundle-resources-layout.test.sh
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-ghostty-resources-bundle.sh
       # Why: 2026-11-24-checks-42.md, note-153
       - name: Bundled terminfo
         id: bundled-terminfo
@@ -2129,22 +2053,12 @@ jobs:
       - name: Browser chrome icons
         id: browser-chrome-icons
         continue-on-error: true
-        run: |
-          python3 scripts/icons/chromium_icons.py --check
-          python3 scripts/icons/build_pack.py --check
-          python3 scripts/cmux-next/lint-browser-chrome-icons.py
-          python3 -I scripts/icons/check_native_symbols.py
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-browser-chrome-icons.sh
       # Why: 2026-11-24-checks-43.md, note-156
       - name: App Store review rules (cmux-next-ios intents, Info.plist)
         id: app-store-rules
         continue-on-error: true
-        run: |
-          python3 tests/test_app_store_rules.py
-          python3 tests/test_cmux_next_ios_test_notes_retry.py
-          python3 tests/test_testflight_build_checkers.py
-          python3 -I scripts/cmux-next/check-app-store-rules.py --source .
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-app-store-review-rules-cmux-next-ios-intents-info-plist.sh
       # Why: note-435
       - name: Perf source guard (no window capture or CATransaction.flush)
         id: perf-source-guard
@@ -2202,12 +2116,7 @@ jobs:
       - name: Web update pointer
         id: web-ota-pointer
         continue-on-error: true
-        run: |
-          python3 tests/test_web_ota_publication_contract.py
-          python3 tests/test_web_ota_pointer_openssl.py
-          bash tests/test_web_ota_pointer.sh
-          bash tests/test_web_pieces_file.sh
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-web-update-pointer.sh
       # Why: note-498
       - name: Companion workflows
         id: companion-workflows
@@ -2385,10 +2294,7 @@ jobs:
             ${{ steps.app-capability-references.outcome }}|App capability references are listed
             ${{ steps.fixture-daemon-capabilities.outcome }}|Test stand-in daemons advertise what their commands need
             ${{ steps.pushed-commits.outcome }}|Pushed commits add no violations
-        run: |
-          v="$(GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 /usr/bin/git cat-file blob "$GITHUB_SHA:scripts/ci/cmux_next_checks_verdict.sh")"
-          /bin/bash -c "$v"
-
+        run: bash -e scripts/ci/cmux-next-steps/checks-fail-on-any-red-check.sh
   # Why: 2026-11-24-checks-53.md, note-32
   web-bundles:
     needs: path_route
@@ -2760,13 +2666,7 @@ jobs:
           ROUTE_TOKEN_FALLBACK: ${{ steps.route-token-fallback.outputs.token }}
           GATEWAY_LABEL: ${{ vars.CI_COMPILE_CHECK_GATEWAY }}
           GATEWAY_JOBS: app-compile-fleet
-        run: |
-          if ! grep -q '^def app_compile_gateway_main' scripts/ci/side_lane_placement.py; then
-            echo "app compile placement: the trusted placement predates it; app-compile-fleet skips"
-            exit 0
-          fi
-          python3 scripts/ci/side_lane_placement.py
-
+        run: bash -e scripts/ci/cmux-next-steps/app-compile-placement-place-the-app-compile-on-an-idle-gateway-runner.sh
   # Why: note-370
   app-compile-fleet:
     needs: [path_route, push-head-preflight, app-compile-placement]
@@ -2831,7 +2731,6 @@ jobs:
             echo
             echo "Superseded push: the build fleet checks the newest feat-cmux-next tip instead (swift-canary-fleet), and a red there names the commits it covers."
           } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Report the build fleet compile verdict
         if: ${{ needs.swift-canary-fleet.outputs.verdict == 'pass' }}
         run: |
@@ -2841,7 +2740,6 @@ jobs:
             echo
             echo "The build fleet compiled and linked the cmux-next app at this commit (swift-canary-fleet), so this canary did not take a Mac."
           } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: &clear-stale-git-locks |
@@ -2900,11 +2798,7 @@ jobs:
         env:
           # Why: 2026-11-26-mac-github-403.md
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py link "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
-
+        run: bash -e scripts/ci/cmux-next-steps/swift-canary-keep-swift-package-builds-on-this-owned-mac.sh
       - name: Type-check changed CmuxNext targets
         if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) }}
         working-directory: Packages/macOS/CmuxNext
@@ -2991,16 +2885,7 @@ jobs:
           ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) }}
           ROUTE_TOKEN_FALLBACK: ${{ steps.route-token-fallback.outputs.token }}
           GATEWAY_LABEL: ${{ vars.CI_COMPILE_CHECK_GATEWAY }}
-        run: |
-          if ! grep -q '^def rerun_fleet_main' scripts/ci/side_lane_placement.py; then
-            echo "fast tier re-run placement: the trusted placement predates it; the tier keeps its route"
-            exit 0
-          fi
-          # Why: note-537
-          FAST_TIER_STATUS="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name == "cmux-next fast tier") | .status] | first // empty')" || FAST_TIER_STATUS=""
-          export FAST_TIER_STATUS
-          python3 scripts/ci/side_lane_placement.py
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-rerun-placement-place-the-fast-tier-s-re-run.sh
       # Why: note-429
       - name: Check whether this job read the pool snapshot
         id: pool-snapshot-fetched
@@ -3201,12 +3086,7 @@ jobs:
           # Why: note-440
           SIDE_LABEL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_SIDE_LANE_RUNNER }}
           FAST_LABEL: ${{ vars.CI_FAST_LANE_RUNNER }}
-        run: |
-          if ! grep -q '^def handback_main' scripts/ci/side_lane_placement.py; then
-            echo "fast tier hand-back placement: the trusted placement predates it; the tier takes Blacksmith 6 vCPU"
-            exit 0
-          fi
-          python3 scripts/ci/side_lane_placement.py
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-handback-placement-place-the-fast-tier-s-hand-back.sh
       # Why: note-429
       - name: Check whether this job read the pool snapshot
         id: pool-snapshot-fetched
@@ -3274,7 +3154,6 @@ jobs:
           if [[ $RESULT == cancelled ]] && superseded_push "fast tier"; then exit 0; fi
           echo "::error::no verdict: fast tier: fleet $RESULT, verdict ${VERDICT:-none}; re-run"
           exit 3
-
       # Why: 2026-11-24-fast-tier-2.md, note-199
       - name: Give this job its own acpmux home
         if: env.CMUX_FAST_TIER_FLEET != 'report'
@@ -3370,10 +3249,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
-        run: |
-          echo "::notice title=cmux-next fast tier reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
-          echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-reuse-that-pass.sh
       # Why: 2026-11-24-fast-tier-4.md, note-41, note-385
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
@@ -3435,11 +3311,7 @@ jobs:
           PREFIX: ${{ steps.fast-cache-key.outputs.swift-prefix }}
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
           ROOT: ${{ steps.spm-root.outputs.root }}
-        run: |
-          echo "commit=${MATCHED##*-}" >> "$GITHUB_OUTPUT"
-          echo "home-key=${MATCHED/-swift-/-home-}" >> "$GITHUB_OUTPUT"
-          if [[ "$SEED_ROOT" == 1 ]]; then python3 scripts/ci/owned_spm_scratch.py seeded "$ROOT" "$MATCHED"; fi
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-name-the-restored-seed.sh
       - name: Restore the CmuxHomeRender build of that seed
         if: ${{ (steps.fast-cache-seed.outputs.commit != '') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
@@ -3642,10 +3514,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
-        run: |
-          echo "::notice title=cmux-next fast tier (cargo) reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
-          echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-reuse-that-pass.sh
       # Why: 2026-11-24-fast-tier-cargo-1.md, note-44
       - name: Verify planner promotion evidence
         id: planner-evidence
@@ -3653,11 +3522,7 @@ jobs:
         continue-on-error: true
         env:
           CI_REBUILD_MIRROR_EVIDENCE: ${{ vars.CI_REBUILD_MIRROR_EVIDENCE }}
-        run: |
-          python3 -I scripts/ci/rebuild_mirror.py verify-evidence \
-            --root . --rev "$GITHUB_SHA" --job fast-tier-cargo \
-            --evidence-json "$CI_REBUILD_MIRROR_EVIDENCE" >> "$GITHUB_OUTPUT"
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-verify-planner-promotion-evidence.sh
       # Why: 2026-11-24-fast-tier-cargo-2.md, note-209
       - name: Look for a trusted planner pass
         id: planner-reuse
@@ -3666,11 +3531,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reuse-token.outputs.token || github.token }}
           KEY: ${{ steps.reuse-key.outputs.candidate_key }}
-        run: |
-          python3 -I scripts/ci/job_reuse.py lookup --key "$KEY" \
-            --trusted-branch feat-cmux-next --trusted-event push \
-            --trusted-workflow .github/workflows/cmux-next.yml >> "$GITHUB_OUTPUT"
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-look-for-a-trusted-planner-pass.sh
       - name: Reuse the trusted planner pass
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit == 'true' }}
         env:
@@ -3808,11 +3669,7 @@ jobs:
         id: r2-cargo-ws-apply
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.r2-cargo-key.outputs.ws-key != '' }}
         continue-on-error: true
-        run: |
-          set -euo pipefail
-          scripts/ci/cargo-target-delta.sh apply cmux-tui/target "$RUNNER_TEMP/cargo-delta" \
-            "$RUNNER_TEMP/cargo-delta.stamp" host | tee -a "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-apply-the-workspace-delta.sh
       - name: Run the fast tier (cargo and script entries)
         id: fast-tier
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
@@ -3821,10 +3678,7 @@ jobs:
           # Why: note-513
           FIXIT_COMPILE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         # Why: note-559
-        run: |
-          python3 -I scripts/cmux-next/fast-tier.py --kind cargo --kind script \
-            ${PATHS_FILE:+--changed-files "$PATHS_FILE"} --receipt "$RUNNER_TEMP/cmux-next-fast-tier-cargo.json"
-
+        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-run-the-fast-tier-cargo-and-script-entries.sh
       # Why: 2026-11-29-pack-workspace-delta.md, 2026-11-26-fast-tier-cargo-delta.md
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
@@ -4154,10 +4008,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
-        run: |
-          echo "::notice title=cmux-next swift test reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
-          echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/swift-test-reuse-that-pass.sh
       # Why: 2026-11-24-swift-test-3.md, note-223, note-385
       - name: Keep Swift package builds on this owned Mac
         if: ${{ (contains(runner.name, '-glaeda') || contains(runner.name, '-cv2-')) && steps.reuse.outputs.hit != 'true' }}
@@ -4165,11 +4016,7 @@ jobs:
         env:
           # Why: 2026-11-26-mac-github-403.md
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py link "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
-
+        run: bash -e scripts/ci/cmux-next-steps/swift-test-keep-swift-package-builds-on-this-owned-mac.sh
       # Why: note-374
       - name: Compute the fast-tier seed keys
         id: seed-key
@@ -4195,10 +4042,7 @@ jobs:
       - name: Replay the seed's input times
         if: ${{ steps.seed-restore.outputs.cache-matched-key != '' && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py drop-bundles Packages/macOS/CmuxNext/.build
-          python3 -I scripts/ci/e2e_warm_derived_data.py replay "$GITHUB_WORKSPACE" Packages/macOS/CmuxNext/.build/cmux-fast-tier-input-mtimes.json
-
+        run: bash -e scripts/ci/cmux-next-steps/swift-test-replay-the-seed-s-input-times.sh
       # Why: 2026-11-24-swift-test-4.md, note-224
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
         if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
@@ -4689,10 +4533,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
-        run: |
-          echo "::notice title=cmux-next daemon tests reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
-          echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/daemon-test-reuse-that-pass.sh
       # Why: note-251, note-385
       # Why: 2026-11-25-daemon-test-seed-root.md
       - name: Keep Swift package builds on this owned Mac
@@ -5093,7 +4934,8 @@ jobs:
     needs: [path_route, push-head-preflight, generated-files-base-red]
     if: ${{ (!cancelled() && format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && needs.generated-files-base-red.outputs.base_red != 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     container:
       image: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -5374,10 +5216,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
-        run: |
-          echo "::notice title=cmux-next generated files reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
-          echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/generated-files-reuse-that-pass.sh
       # Why: 2026-11-24-swift-test-3.md, note-271, note-385, note-410
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
@@ -5699,7 +5538,6 @@ jobs:
               echo "::error::$HOST ($HOST_RESULT) gave no generated files verdict: its package build failed or it stopped before the checks. Fix or re-run $HOST."
               exit 1 ;;
           esac
-
   # Why: 2026-11-24-generated-verdict-1.md, note-280
   release-compile-fast:
     needs: [path_route, push-head-preflight, macos-placement, compile-status, pure-checks-coalesce]
@@ -5967,10 +5805,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
-        run: |
-          echo "::notice title=cmux-next Release compile (Xcode 26) reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
-          echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/release-compile-reuse-that-pass.sh
       # Why: 2026-11-24-release-compile-1.md, note-67
       - name: Release compile
         if: ${{ steps.reuse.outputs.hit != 'true' }}
@@ -5981,11 +5816,7 @@ jobs:
           CMUX_NEXT_RELEASE_FLEET_CAS: ${{ vars.CMUX_NEXT_RELEASE_FLEET_CAS == 'off' && 'off' || 'read' }}
           # Why: 2026-11-29-package-fetch-as-job-a.md
           CMUX_GITHUB_GIT_TOKEN: ${{ github.token }}
-        run: |
-          derived_data="$(scripts/cmux-next/release-derived-data-path.sh release-compile Release)"
-          [[ "$CMUX_NEXT_RUNNER" == glaeda-* ]] || export CMUX_NEXT_RELEASE_FLEET_CAS=off
-          scripts/cmux-next/release-compile-fleet-cas.sh "$derived_data"
-
+        run: bash -e scripts/ci/cmux-next-steps/release-compile-release-compile.sh
       # Why: 2026-11-24-release-compile-2.md, note-290
       - name: Warn on missing Release bundle notices
         if: ${{ always() && steps.reuse.outputs.hit != 'true' }}
@@ -6188,13 +6019,7 @@ jobs:
           BLACKSMITH_CANDIDATE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.MACOS_RUNNER_26 }}
           GAP_REPO: ${{ runner.temp }}/dev-compile-history
           GAP_REMOTE: ${{ github.server_url }}/${{ github.repository }}
-        run: |
-          set -uo pipefail
-          git init -q --bare "$GAP_REPO"
-          timeout 60 git -C "$GAP_REPO" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 --depth=300 \
-            "$GAP_REMOTE" "$SHA" || echo "::warning::no history for the cache distances"
-          python3 -I scripts/ci/dev_landing_place.py >> "$GITHUB_OUTPUT"
-
+        run: bash -e scripts/ci/cmux-next-steps/dev-daily-place-place-the-dev-compile-on-the-nearest-cache.sh
   # Why: 2026-11-26-cmux-scheme-compile-fleet.md
   cmux-scheme-compile-fleet:
     needs: [path_route, push-head-preflight, dev-daily-tree-wait]
@@ -6817,7 +6642,6 @@ jobs:
               [[ $COMPILE == failure ]] || { echo "::error::no verdict: crash gate: compile ${COMPILE:-none}"; exit 3; }
               echo "crash gate: not run, the scheme compile ended $COMPILE before it" ;;
           esac
-
   # Why: 2026-11-24-crash-ends-app-1.md, note-80
 
   # Why: note-352
@@ -7199,7 +7023,6 @@ jobs:
       contents: read
     steps:
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the handoff token
@@ -7254,7 +7077,6 @@ jobs:
           set -euo pipefail
           gh workflow run cmux-next-dev-daily.yml --repo "$GH_REPO" --ref main -f "source_run_id=$SOURCE_RUN_ID"
           echo "Requested cmux NEXT DEV publication for source run $SOURCE_RUN_ID (manaflow-glaeda-route token)"
-
       # Why: 2026-11-26-request-cmux-next-dev-publish-dispatch-with-github-token-wai.md
       - name: Dispatch with GITHUB_TOKEN, waiting through a rate limit
         if: steps.app-dispatch.outcome != 'success'
@@ -7298,7 +7120,6 @@ jobs:
             waited=$(( waited + wait ))
           done
           exit 1
-
   # Why: 2026-11-24-request-cmux-next-dev-publish-2.md, note-340
   pr-red-checks:
     needs: [checks]
@@ -7399,10 +7220,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ steps.read-token.outputs.token }}
-        run: |
-          python3 scripts/ci/cmux_next_compile_revert.py --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
-            --sha "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-
+        run: bash -e scripts/ci/cmux-next-steps/release-compile-revert-find-the-one-merge-to-revert.sh
       - name: Mint the revert PR token
         id: app-token
         if: ${{ steps.find.outputs.pr != '' && vars.GLAEDA_ROUTE_APP_ID != '' }}
@@ -7467,7 +7285,6 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token
@@ -7535,7 +7352,6 @@ jobs:
             scripts/ci
 
       - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
       - name: Mint the cmux-bot status token

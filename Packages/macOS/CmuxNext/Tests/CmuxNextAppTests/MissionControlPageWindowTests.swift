@@ -12,7 +12,7 @@ import Testing
 /// 100 000 points outside the cmux window. Mission Control laid that window out too, fit a layout 100 000 points wide on
 /// the screen, and every window shrank to nothing. Real AppKit windows ordered on screen; the stand-in page window
 /// carries the fork's embedded flag.
-@MainActor @Suite(.serialized, .closesItsWindows) struct MissionControlPageWindowTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct MissionControlPageWindowTests {
     final class StandInPageWindow: NSWindow {
         var embedded = true
         @objc dynamic func isEmbeddedInParentView() -> Bool { embedded }

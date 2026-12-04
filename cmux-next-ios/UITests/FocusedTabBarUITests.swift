@@ -40,6 +40,8 @@ final class FocusedTabBarUITests: XCTestCase {
         if !restore { app.launchArguments += ["-cmux-mobile-no-restore"] }
         // The app's DEBUG tab bar probe: the real UITabBar's state, not the accessibility tree's.
         app.launchArguments += ["-cmux-mobile-tabbar-probe"]
+        // The address capsule this test drives (Settings › Horizontal tabs off).
+        app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         app.launch()
         app.passFirstRunSetup()
         return app
