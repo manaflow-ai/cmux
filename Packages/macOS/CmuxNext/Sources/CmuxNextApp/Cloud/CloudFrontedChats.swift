@@ -32,6 +32,7 @@ extension CloudFrontedChats {
             // task-owner: one main hop; it shows nothing once the app's services went
             Task { [weak services] in if let services { showSelected(mac.key, services: services) } }
         }
+        fronts.chatReady = { [weak services] front in services?.machines.session(front.machine).map { CloudFrontedChatAvailability.pageReady(connected: $0.daemon.connection != nil, store: $0.daemon.store, tab: front.key) } ?? false }
         fronts.restore()
         fronts.installObservers(
             machine: CloudFrontedChatAvailability.observeMachines(
@@ -79,6 +80,7 @@ extension CloudFrontedChats {
     /// stays tracked in its store, so its close ends the chat (``AgentTabStore/release(_:machine:)``).
     static func view(of mac: AgentTabKey, _ front: Front, in tabs: AgentTabStore) -> AgentPaneView? {
         if tabs.tabStores[mac] == nil, let (_, store) = tabs.record(for: mac) { tabs.track(mac.key, in: store, machine: mac.machine) }
+        if let view = tabs.views[front.tab] { return view }; guard tabs.frontedChats.chatReady(front) else { return nil } // a paused or unconnected machine: its notice (``unavailableNotice``) until the chat lists
         return tabs.view(for: front.key, machine: front.machine)
     }
 
@@ -97,9 +99,7 @@ extension CloudFrontedChats {
             for pane in controller.content?.panes.values.map({ $0 }) ?? [] where pane.currentTabKey == key { pane.showSelected() }
         }
     }
-}
 
-extension CloudFrontedChats {
     /// The Cloud tab Mac tab `tab` shows in place, as its machine's store lists it (nil once that machine is gone).
     static func shown(by tab: TabModel, services: AppServices) -> TabModel? {
         let tabs = services.agentTabs
@@ -140,6 +140,8 @@ extension CloudStartChat {
 
     /// Mac tab `mac` shows the started chat `front` from now on: its own page goes, and each pane listing it draws the chat's.
     @MainActor static func front(_ mac: AgentTabKey, with front: CloudFrontedChats.Front, services: AppServices) {
+        // The start began on a provisional tab whose creation answered meanwhile: the tab it became shows the chat (cmux#73990).
+        let mac = services.agentTabs.frontedChats.current(mac)
         services.agentTabs.release(mac.key, machine: mac.machine)
         services.agentTabs.frontedChats.front(mac, with: front)
         CloudFrontedChats.showSelected(mac.key, services: services)
