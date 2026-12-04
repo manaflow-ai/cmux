@@ -1428,7 +1428,7 @@ async fn codex_signs_in_with_chatgpt_in_the_browser_by_default() {
         "acpmux",
         &format!(
             "printf '%s|%s\\n' \"$1\" \"$CODEX_HOME\" > {seen}\n\
-             printf 'Sign in with ChatGPT to use Codex in cmux. Open this link:\\n\\n{link}\\n\\n'\n\
+             printf 'Sign in with ChatGPT to use Codex in cmux. Open this link:\\n\\n%s\\n\\n' '{link}'\n\
              \"$BROWSER\" '{link}'\n\
              i=0; while [ ! -e {approve} ]; do i=$((i+1)); [ $i -gt 300 ] && exit 3; sleep 0.05; done\n\
              printf '{{\"auth_mode\":\"chatgpt\",\"tokens\":{{\"id_token\":\"x\"}}}}' > \"$CODEX_HOME/auth.json\"\n",
