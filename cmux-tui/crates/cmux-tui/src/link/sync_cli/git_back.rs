@@ -28,7 +28,7 @@ use cmux_projection::git_swap::SWAP_MARKER;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::git_read::bounded;
+use self::git_read::bounded;
 use super::remote::Remote;
 use super::{Manifest, names};
 
@@ -46,8 +46,8 @@ pub(super) struct GitBase {
     pub staged: String,
 }
 
-/// The git state of the working copy at `folder`, read by [`super::git_read::bounded`] gits: never a
-/// lazy fetch, each one stopped after [`super::git_read::READ_DEADLINE`].
+/// The git state of the working copy at `folder`, read by [`git_read::bounded`] gits: never a
+/// lazy fetch, each one stopped after [`git_read::READ_DEADLINE`].
 pub(super) fn base_of(folder: &Path) -> anyhow::Result<GitBase> {
     let text = |file: File| -> anyhow::Result<String> {
         let mut text = String::new();
@@ -835,6 +835,9 @@ fn digest_reader(reader: &mut dyn std::io::Read) -> anyhow::Result<String> {
     std::io::copy(reader, &mut hash)?;
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
+
+#[path = "git_read.rs"]
+pub(super) mod git_read;
 
 #[cfg(test)]
 #[path = "git_back_tests.rs"]

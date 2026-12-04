@@ -1,6 +1,6 @@
 //! git that only reads a working copy's state, bounded: the link server's
 //! reads of HEAD, the branch, the index and the dirty set
-//! ([`super::git_back::base_of`], [`super::project_hot::dirty`]).
+//! ([`super::base_of`], `project_hot::dirty`).
 
 use std::fs::File;
 use std::io::{Seek as _, SeekFrom};
@@ -13,7 +13,7 @@ use anyhow::{Context as _, bail};
 /// HEAD ran minutes at about 1 GB each, one per nested repository, and the
 /// server waited on them; in a partial clone missing HEAD's commit such a
 /// read fetched it from the remote first.
-pub(super) const READ_DEADLINE: Duration = Duration::from_secs(20);
+pub(in crate::link::sync_cli) const READ_DEADLINE: Duration = Duration::from_secs(20);
 
 /// Runs `git -C folder ARGS`, a git that only reads, and stops it with
 /// everything it started once [`READ_DEADLINE`] passes. Confined as
@@ -23,7 +23,10 @@ pub(super) const READ_DEADLINE: Duration = Duration::from_secs(20);
 /// no optional lock. Its stdout and stderr go to scratch files, never into
 /// memory or a pipe. Its exit code with its stdout (code 0 or 1) or its
 /// stderr (any other), rewound.
-pub(super) fn bounded(folder: &Path, args: &[&str]) -> anyhow::Result<(i32, File)> {
+pub(in crate::link::sync_cli) fn bounded(
+    folder: &Path,
+    args: &[&str],
+) -> anyhow::Result<(i32, File)> {
     let mut out = tempfile::tempfile().context("cannot create git scratch")?;
     let mut err = tempfile::tempfile().context("cannot create git scratch")?;
     let mut command = cmux_process::Command::new(cmux_git::run::PROGRAM);
