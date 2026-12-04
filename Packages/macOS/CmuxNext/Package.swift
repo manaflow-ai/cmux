@@ -809,6 +809,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
                 "CmuxNextWindowRules",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
                 .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows"),
             ],
