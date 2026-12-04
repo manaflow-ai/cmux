@@ -56,7 +56,10 @@ APP_ARTIFACT = re.compile(r"unsigned-app|prepared-app|signed-app|signed-unnotari
 
 
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    # nightly_text(): decide's github-script is read back from scripts/ci/nightly-steps/decide.cjs.
+    sys.path.insert(0, str(ROOT / "tests"))
+    from nightly_workflow_text import nightly_text
+    return yaml.safe_load(nightly_text())
 
 
 def one_line(value) -> str:
