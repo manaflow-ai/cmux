@@ -1322,7 +1322,7 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
 
     // An id at or below the newest opened one is never opened again.
     mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1, pausing: false }).await;
-    mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2 }).await;
+    mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2, pausing: false }).await;
     loop {
         let (kind, stream, _) = mux_receive(&mut mux_socket).await;
         // Stream 2's own CLOSE (the relay ending it) may still arrive; a reply to the Ping may not.
