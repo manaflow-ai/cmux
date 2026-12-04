@@ -8124,6 +8124,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ...(!cloudPicked && autoPicked && { cloudPicker: true as const }),
       // Its permission mode pick, for the harness the chat starts on (cloudModePick.ts).
       ...(cloudPicked && cloudModePick !== undefined && { cloudStartMode: cloudModePick }),
+      // A Cloud chat that no longer starts from here: the start this page sent (its card shows, also once
+      // the page moved to the machine and before the chat's first page draws) or a chat on a Cloud machine.
+      // Its Mode chip names the mode the start carried until the agent reports its own (ComposerPickers
+      // `cloudAttached`), never a bare "Mode" (Austin 2026-12-02: "the in between state not showing up the
+      // perms properly").
+      ...(!cloudPicked && (cloudStartShown || cloudMachineID !== undefined) && { cloudChat: true as const }),
+      ...(!cloudPicked && cloudStartShown && cloudStartPickShown?.mode && { cloudStartMode: cloudStartPickShown.mode }),
     };
     // Prompts awaiting a new chat follow acpmux's queue, then the folder-trust holds (trustHeld.ts).
     // The first is the transcript's row (`withStartingPrompt`).
@@ -8151,6 +8158,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudPicked,
     autoPicked,
     cloudModePick,
+    cloudStartShown,
+    cloudMachineID,
     listShown,
   ]);
   // What the composer draws from: the same object until something it shows changes
