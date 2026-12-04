@@ -4785,6 +4785,30 @@ fileprivate struct FfiConverterOptionInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -5324,6 +5348,62 @@ public func classicCleanupVersion() -> Int64  {
 })
 }
 /**
+ * Whether this build reads the remote flag at all. A release build always
+ * does; a developer build only with the `coming-soon` switch at `remote`.
+ */
+public func comingSoonFetches(devSwitch: String?, readsDevSwitch: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_coming_soon_fetches(
+        FfiConverterOptionString.lower(devSwitch),
+        FfiConverterBool.lower(readsDevSwitch),$0
+    )
+})
+}
+/**
+ * The flag's value in a client-config answer (`{"featureFlags": {...}, ...}`):
+ * `Some(true)` or `Some(false)` when the answer says, `None` when it cannot
+ * be read (not JSON, no `featureFlags` object, or the flag missing from an
+ * answer whose flags failed to compute). A flag missing from a complete
+ * answer is off: the flag does not exist yet or was deleted.
+ */
+public func comingSoonFlagFromConfig(body: String) -> Bool?  {
+    return try!  FfiConverterOptionBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_coming_soon_flag_from_config(
+        FfiConverterString.lower(body),$0
+    )
+})
+}
+/**
+ * The flag's key, for Swift.
+ */
+public func comingSoonFlagKey() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_coming_soon_flag_key($0
+    )
+})
+}
+/**
+ * Whether the app shows Coming Soon now.
+ *
+ * `fetched` is this launch's answer (`None` until one is read), `cached` the
+ * last answer an earlier launch stored (`None` on a first launch). `exempt`:
+ * the signed-in account is the App Review demo account. In a developer build
+ * (`reads_dev_switch`) the `coming-soon` switch decides: `on` acts as if the
+ * flag were on, `remote` reads it as a release build does, anything else
+ * (`off`, unset, unknown) is off. The exemption applies in every case.
+ */
+public func comingSoonShows(fetched: Bool?, cached: Bool?, exempt: Bool, devSwitch: String?, readsDevSwitch: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_coming_soon_shows(
+        FfiConverterOptionBool.lower(fetched),
+        FfiConverterOptionBool.lower(cached),
+        FfiConverterBool.lower(exempt),
+        FfiConverterOptionString.lower(devSwitch),
+        FfiConverterBool.lower(readsDevSwitch),$0
+    )
+})
+}
+/**
  * Which device opens `url`, a link the person opened on the phone.
  */
 public func linkOpenSide(url: String) -> LinkOpenSide  {
@@ -5477,6 +5557,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_version() != 33020) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_coming_soon_fetches() != 52552) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_coming_soon_flag_from_config() != 8886) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_coming_soon_flag_key() != 63718) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_coming_soon_shows() != 59196) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_link_open_side() != 2441) {

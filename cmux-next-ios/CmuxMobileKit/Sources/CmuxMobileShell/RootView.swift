@@ -134,6 +134,15 @@ public struct RootView: View {
     @State private var billing: BillingModel?
     /// DEBUG `devswitch.billing.enabled` (``BillingGate``); release builds ignore it.
     @AppStorage(BillingGate.switchKey) private var billingSwitch: String?
+    /// The App Store pause (``ComingSoonGate``): its flag, read from launch on.
+    @State private var comingSoon = ComingSoonGate.shared
+    /// DEBUG `devswitch.coming-soon`; release builds ignore it.
+    @AppStorage(ComingSoonGate.switchKey) private var comingSoonSwitch: String?
+    /// DEBUG `devswitch.coming-soon.style`: which Coming Soon look draws (captures).
+    @AppStorage(DevSwitches.key("coming-soon.style")) private var comingSoonStyle: String?
+    /// Coming Soon's "Sign In" was tapped: Welcome shows over it until sign-in or Back.
+    @State private var comingSoonSignIn = false
+    @Environment(\.scenePhase) private var scenePhase
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
@@ -155,9 +164,17 @@ public struct RootView: View {
         #endif
     }
 
-    private enum Destination: Hashable { case welcome, setup, shell }
+    private enum Destination: Hashable { case comingSoon, welcome, setup, shell }
+
+    /// Whether Coming Soon covers the app now: the flag (``ComingSoonGate``, decided in Rust), with
+    /// the App Review demo account exempt. It covers sign-in too, with its own "Sign In" way through,
+    /// so the reviewer (or any account the flag service exempts) still gets in.
+    private var comingSoonShows: Bool {
+        comingSoon.shows(exempt: auth.isSignedIn && auth.isReviewDemo, devSwitch: comingSoonSwitch)
+    }
 
     private var destination: Destination {
+        if comingSoonShows, auth.isSignedIn || !comingSoonSignIn { return .comingSoon }
         guard auth.isSignedIn else { return .welcome }
         if setupFinished { return .shell }
         return accountSetupComplete && !options.forceSetup ? .shell : .setup
@@ -177,8 +194,18 @@ public struct RootView: View {
             if launchFinished {
                 Group {
                     switch destination {
+                    case .comingSoon:
+                        ComingSoonView(
+                            style: ComingSoonView.Style(rawValue: comingSoonStyle ?? "") ?? .lockup,
+                            account: auth.isSignedIn ? (auth.user?.email ?? auth.user?.name) : nil,
+                            signIn: { comingSoonSignIn = true },
+                            signOut: { Task { await auth.signOut() } }
+                        )
                     case .welcome:
-                        WelcomeView(auth: auth, playsLaunchIntro: welcomeCut, initialEmail: options.initialEmail)
+                        WelcomeView(auth: auth, playsLaunchIntro: welcomeCut && !comingSoonShows, initialEmail: options.initialEmail)
+                            .overlay(alignment: .topLeading) {
+                                if comingSoonShows { comingSoonBack }
+                            }
                     case .setup:
                         SetupFlow(
                             steps: setupSteps, auth: auth, store: store,
@@ -255,8 +282,10 @@ public struct RootView: View {
                 ManagedPreviewFile.removeStaleCopies()
             }.value
         }
-        .task(id: auth.isResolved) {
-            guard auth.isResolved, !launchFinished else { return }
+        // A first launch (no stored Coming Soon answer) holds the launch mark until the flag's
+        // answer or its 1.5 s deadline, so Coming Soon never flashes in over Welcome.
+        .task(id: auth.isResolved && comingSoon.isSettled) {
+            guard auth.isResolved, comingSoon.isSettled, !launchFinished else { return }
             if !auth.isSignedIn, !auth.isMock { AccountSignOut().settleLaunchSignedOut() }
             syncTeams()
             if destination == .welcome {
@@ -299,7 +328,7 @@ public struct RootView: View {
         // Signed in (or out): live data and the team list follow the account.
         // The review demo flag is part of the key: a cached identity from before the
         // flag, refreshed with it, switches between live data and the demo space.
-        .task(id: auth.isResolved ? auth.user.map { "\($0.id)|\(auth.isReviewDemo)" } : nil) {
+        .task(id: auth.isResolved ? auth.user.map { "\($0.id)|\(auth.isReviewDemo)|\(comingSoonShows)" } : nil) {
             // A reply a cold background launch is sending holds the device's one
             // signaling socket: let it finish before this coordinator dials.
             await PushReplies.shared.headlessFinished()
@@ -348,11 +377,34 @@ public struct RootView: View {
             asksNotifications = await SetupFlow.asksForNotifications()
         }
         .onChange(of: auth.isSignedIn) { _, signedIn in
+            comingSoonSignIn = false
             if signedIn { theme.haptics.success() } else { signedOut() }
+        }
+        // The pause's flag is asked again when the app comes back after a while.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { comingSoon.refreshIfStale() }
         }
         .onChange(of: settings.appearance, initial: true) { _, mode in
             applyAppearance(mode)
         }
+    }
+
+    /// Welcome over Coming Soon (its "Sign In"): Back returns to Coming Soon.
+    private var comingSoonBack: some View {
+        Button {
+            comingSoonSignIn = false
+        } label: {
+            Image(systemName: "chevron.backward")
+                .font(.system(size: theme.metrics.glassSymbol, weight: .semibold))
+                .foregroundStyle(theme.colors.label)
+                .frame(width: theme.metrics.glassButton, height: theme.metrics.glassButton)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(Text("Back"))
+        .accessibilityIdentifier("comingSoon.back")
+        .padding(.leading, theme.metrics.sideMargin - 4)
+        .padding(.top, 4)
     }
 
     private func open(_ opened: OpenedURL) {
@@ -618,6 +670,12 @@ public struct RootView: View {
             live?.stop()
             live = nil
             setupPlan = nil
+            return
+        }
+        // Coming Soon covers the app: nothing dials a Mac or loads the account's data until it lifts.
+        if comingSoonShows {
+            live?.stop()
+            live = nil
             return
         }
         // The App Review demo account: its demo Mac and workspaces, and no live

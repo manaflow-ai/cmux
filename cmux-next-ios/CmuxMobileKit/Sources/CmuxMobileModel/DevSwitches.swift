@@ -73,6 +73,15 @@ public enum DevSwitches {
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
         ]),
+        // The App Store pause (ComingSoonGate): off in every developer build unless set here; `remote`
+        // reads the production flag as release builds do. The review demo account is exempt either way.
+        DevSwitch("coming-soon", title: "Coming Soon", default: "off", [
+            "off": "Off", "on": "On (as if the flag were on)", "remote": "Remote flag (as release)",
+        ]),
+        // Coming Soon's look while its variants are compared (captures only).
+        DevSwitch("coming-soon.style", title: "Coming Soon Style", default: "lockup", [
+            "lockup": "Lockup", "mark": "Mark", "prompt": "Prompt",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

@@ -26,6 +26,14 @@ export type FeatureFlagDefinition = {
 };
 
 export const FEATURE_FLAGS = {
+  iosComingSoon: {
+    key: "ios-coming-soon-enabled-release",
+    owner: "azooz2003-bit",
+    description:
+      "Shows Coming Soon instead of the cmux iPhone app (cmux-next-ios ComingSoonGate) until launch. The App Review demo account is exempt in the app.",
+    reviewBy: "2027-03-01",
+    defaultWhenUnavailable: false,
+  },
   iosArtifactChip: {
     key: "ios-artifact-chip-enabled-release",
     owner: "lawrencecchen",

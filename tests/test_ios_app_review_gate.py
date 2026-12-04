@@ -194,6 +194,15 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("metadata.decoration", rules)
         self.assertIn("metadata.competitor-terms", rules)
 
+    def test_only_the_app_store_pause_may_say_coming_soon(self) -> None:
+        # The pause screen (behind a remote flag, never shown to the review account) says it on
+        # purpose; the same words anywhere else still block.
+        write(self.root, gate.COMING_SOON_SCREEN, 'Text("Coming soon")\n')
+        write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/Labs.swift", 'Text("Coming soon")\n')
+        lint = self.run_lint()
+        self.assertEqual([f.where for f in lint.findings if f.rule == "copy.unfinished"],
+                         ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/Labs.swift:1"])
+
     def test_the_real_app_asks_before_sharing_with_ai_and_can_report(self) -> None:
         lint = gate.Lint(ROOT, "appstore")
         lint.check_sources()

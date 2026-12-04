@@ -80,6 +80,8 @@ SEVERITY_ORDER = {"blocker": 0, "warning": 1, "info": 2}
 # Packages/iOS/CmuxConversation package the kit depends on. The classic app
 # (ios/cmux, Packages/iOS's other packages) is not judged here.
 APP_DIR = "cmux-next-ios"
+# The App Store pause screen, exempt from copy.unfinished (check_ai_and_copy).
+COMING_SOON_SCREEN = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/ComingSoon.swift"
 PROJECT_YML = "cmux-next-ios/project.yml"
 IOS_SOURCE_DIRS = (
     "cmux-next-ios/App",
@@ -616,7 +618,11 @@ class Lint:
             for lineno, line in enumerate(text.splitlines(), 1):
                 if line.lstrip().startswith("//"):
                     continue
-                if unfinished.search(line):
+                # The App Store pause (ComingSoon.swift) says "Coming soon" on purpose: it is the
+                # whole app's placeholder behind a remote flag that is off by default and is never
+                # shown to the review demo account (Rust coming_soon_shows; reviewer-setup.md
+                # "Coming Soon"). It is not a feature shown unfinished, so only that file is exempt.
+                if unfinished.search(line) and self.rel(path) != COMING_SOON_SCREEN:
                     self.add("copy.unfinished", "2.1", "blocker",
                              "user-facing copy says the feature is unfinished; ship it finished or leave it out",
                              f"{self.rel(path)}:{lineno}")
