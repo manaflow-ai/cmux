@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 
 import { phoneSends, s4Detail, type S4Result } from "./auto-journey-s4.ts";
 import { Api, CHAT_START_SIZE, STACK, directExec, http, listAllMachines, passwordSignIn, resolveBackend, scrub, sleep, staleJourneyInstalls, staleJourneyMachines, waitRunning } from "./cloud-journey.ts";
+import { guestScript, writeGuestHarnessProfile } from "./guest-harness-profile";
 
 type Step = { step: string; status: "pass" | "fail" | "skip"; ms: number; detail: string };
 type View = { id: string; holder: string; epoch: number; version: number; lastSeq: number; snapshot: number; standby: string[]; auto: boolean; move?: unknown; leaseExpiresAt?: number };
@@ -55,6 +56,8 @@ type View = { id: string; holder: string; epoch: number; version: number; lastSe
 const MOVE_BUDGET_MS = 6 * 60_000;
 const TURN_BUDGET_MS = 4 * 60_000;
 const HARNESS = "auto-journey";
+/** The Mac stops with no move, this many times (auto-journey-sleep.ts); 0, the default, skips the leg. */
+const SLEEP_TRIES = Math.max(0, Math.min(20, Number(process.env.AUTO_JOURNEY_SLEEP_TRIES) || 0));
 /** S4's phone sends a run (auto-journey-s4.ts); AUTO_JOURNEY_S4_SENDS changes it. */
 const S4_SENDS = Math.max(1, Math.min(100, Number(process.env.AUTO_JOURNEY_S4_SENDS) || 20));
 /** cmux NEXT's config folder on this side: `cmux-next` on macOS (cmux-config NEXT_DIR, location.rs; #53567), where the
@@ -81,7 +84,7 @@ const turnFailure = (records: Array<{ seq: number; record: unknown }>): string =
 const agentScript = (side: "mac" | "vm") => `#!/bin/sh
 p="$(cat | tr '\\n' ' ' | cut -c1-200)"
 printf '%s\\n' "side=${side} prompt=$p" >> ${RAN_FILE}
-echo "AUTO_JOURNEY_REPLY side=${side} prompt=$p"
+${side === "mac" ? 'case "$p" in *slow*) sleep 150;; esac\n' : ""}echo "AUTO_JOURNEY_REPLY side=${side} prompt=$p"
 `;
 const harnessProfile = (cmuxTui: string, script: string) =>
   `schema = 1\nid = "${HARNESS}"\nprotocol = "acp"\ncommand = ${JSON.stringify(cmuxTui)}\nargs = ["acp", "cli-agent", "--", ${JSON.stringify(script)}]\n`;
@@ -411,9 +414,10 @@ async function main(): Promise<number> {
       return r.stdout.trim().split("\n").join(" / ").slice(-2500) || "no turn lines";
     };
     await J.step("stand-in harness on the machine", async () => {
-      const script = "$HOME/.cmux/auto-journey-agent.sh";
-      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.config/cmux/harnesses"; cat > "${script}" <<'AJ_AGENT'\n${agentScript("vm")}AJ_AGENT\nchmod 755 "${script}"; ` +
-        `printf '%s\\n' 'schema = 1' 'id = "${HARNESS}"' 'protocol = "acp"' "command = \\"$c\\"" "args = [\\"acp\\", \\"cli-agent\\", \\"--\\", \\"${script.replace("$HOME", "'\"$HOME\"'")}\\"]" > "$HOME/.config/cmux/harnesses/${HARNESS}.toml"; ` +
+      const scriptRel = ".cmux/auto-journey-agent.sh";
+      const script = guestScript(scriptRel);
+      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.cmux"; cat > "${script}" <<'AJ_AGENT'\n${agentScript("vm")}AJ_AGENT\nchmod 755 "${script}"; ` +
+        writeGuestHarnessProfile(HARNESS, scriptRel) +
         `"$c" acp daemon reload >/dev/null 2>&1 || true; "$c" --version 2>/dev/null | head -1; echo "@@ok"`;
       const r = await exec(cmd, 120_000);
       if (!/@@ok/.test(r.stdout)) throw new Error(`exit ${r.code}: ${(r.stdout + r.stderr).slice(-400)}`);
@@ -498,6 +502,14 @@ async function main(): Promise<number> {
       const v = await until(id, "the turn's copy reaches the store", (v) => v.holder === device && v.lastSeq > 0, TURN_BUDGET_MS);
       return { value: null, detail: `answered side=mac; store lastSeq ${v.lastSeq}` };
     });
+
+    // 5b. Opt-in: the Mac stops with no move, before any explicit move, so a red move leg does not hide it.
+    if (SLEEP_TRIES > 0) {
+      const { sleepTries } = await import("./auto-journey-sleep.ts");
+      const r = await sleepTries({ id, device, machine, work, tag, ranFile: RAN_FILE, out, daemon: daemon as unknown as ChildProcess, sock: S, store, view, until, events, record: (s) => J.record(s), sleep }, SLEEP_TRIES);
+      Object.assign(meta, r.summary);
+      if (r.rows.some((x) => !x.ok)) s4Failed = true;
+    }
 
     // 6. To the Cloud, and a turn there.
     await J.step("move to the Cloud (POST move {to: cloud})", async () => {

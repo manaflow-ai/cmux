@@ -265,6 +265,7 @@ struct SubagentTranscriptScreen: View {
     /// DEBUG rig: measures how far from the end a following reader gets (`FollowProbe`).
     let probe: FollowProbe?
     @State private var nested: String?
+    @State private var filePreview: FilePreviewRequest?
     /// The "↓ N new" pill: counted and jumped by the transcript host, drawn here.
     @State private var newRows = SubagentNewRows()
 
@@ -275,9 +276,17 @@ struct SubagentTranscriptScreen: View {
         self.probe = probe
     }
 
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
+    private var openFile: OpenFileAction {
+        let source = store.source.artifactSource
+        return OpenFileAction { path, line in
+            filePreview = FilePreviewRequest(reference: path, source: source, line: line)
+        }
+    }
+
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, newRows: newRows) { nested = $0 }
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile, newRows: newRows) { nested = $0 }
                 .ignoresSafeArea(.container, edges: .bottom)
                 // Over the transcript's bottom, above the home indicator (the overlay keeps the
                 // safe area the transcript reaches under).
@@ -291,6 +300,7 @@ struct SubagentTranscriptScreen: View {
                 }
                 .background(Color.cmuxMobileBackground)
                 .chatDemoReceiver(store: store, surface: surface)
+                .filePreview($filePreview)
                 .navigationTitle(agent.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(item: $nested) { id in
@@ -614,28 +624,11 @@ struct HandoffScreen: View {
     }
 }
 
-/// A round agent mark: the harness glyph on a raised circle (as Feed avatars).
+/// A round agent mark, as the Feed's avatars (`AgentAvatarMark`): the agent's own mark on its tinted circle.
 struct AgentGlyph: View {
     let harness: String
 
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .frame(width: 32, height: 32)
-            .background(Color.cmuxMobileSurfaceRaised, in: .circle)
-            .accessibilityHidden(true)
-    }
-
-    private var symbol: String {
-        switch harness {
-        case "claude": "asterisk"
-        case "codex": "chevron.left.forwardslash.chevron.right"
-        case "cursor": "cursorarrow.rays"
-        case "gemini": "sparkles"
-        case "opencode": "curlybraces"
-        default: "sparkle"
-        }
-    }
+    var body: some View { AgentAvatar(harness: harness, side: 32) }
 }
 
 /// Review of one continuation: what it carries, the capsule text, the checkpoint attestation.
