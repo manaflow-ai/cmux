@@ -123,6 +123,8 @@ extension AgentPaneRequest {
                   let data = try? JSONSerialization.data(withJSONObject: params),
                   let text = String(data: data, encoding: .utf8) else { self = .unsupported(method); return }
             self = .uiPointerReport(text)
+        case "newTab.shown":
+            self = (params?["shown"] as? Bool).map(Self.newTabShown) ?? .unsupported(method)
         case "newTab.toolbarMenu":
             let number: (String) -> Double? = { key in
                 guard let value = params?[key], !(value is Bool), let double = (value as? NSNumber)?.doubleValue, double.isFinite else { return nil }

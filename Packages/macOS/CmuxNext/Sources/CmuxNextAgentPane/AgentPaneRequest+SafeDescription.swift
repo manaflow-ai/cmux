@@ -37,6 +37,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .rememberNewTab: "rememberNewTab"
         case .editNewTab: "setNewTabTemplate"
         case .touched: "touched"
+        case .newTabShown: "newTabShown"
         case .newTabContext: "newTabContext"
         case .newTabCloudPick: "newTabCloudPick"
         case .newTabInputReady: "newTabInputReady"
