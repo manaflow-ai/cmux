@@ -54,7 +54,7 @@ extension SidebarUpdatedCardHost {
                       let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
                       !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
                 keptPictureKey = key
-                pictures.save(image, for: key)
+                await pictures.save(image, for: key)
             }
         }
     }
