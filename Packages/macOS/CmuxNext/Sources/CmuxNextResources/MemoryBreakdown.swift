@@ -14,6 +14,8 @@ public struct MemoryBreakdown: Sendable, Equatable {
         public var processes: [ProcessKey]
         /// The tab that holds most of the group's memory (Show reveals it).
         public var tabID: String?
+        /// The group's processes Stop may end: every one but a terminal's own shell (its tab ends with it).
+        public var stoppable: [ProcessKey]
 
         public var count: Int { processes.count }
     }
@@ -37,7 +39,11 @@ public struct MemoryBreakdown: Sendable, Equatable {
     public init(_ set: ResourceSampleSet, alsoOwn: Set<ProcessKey> = []) {
         func local(_ key: ProcessKey) -> Bool { key.host == ProcessKey.localHost }
         var own = Set(set.shared.map(\.key)).union(alsoOwn).filter(local)
-        for tab in set.tabs { own.formUnion(tab.ownedByApp.filter(local)) }
+        var shells = Set<ProcessKey>()
+        for tab in set.tabs {
+            own.formUnion(tab.ownedByApp.filter(local))
+            shells.formUnion(tab.shells)
+        }
         var counted = Set<ProcessKey>()
         // Per program name: each process and the tab that lists it first.
         var byName: [String: [(key: ProcessKey, bytes: UInt64, tab: String)]] = [:]
@@ -50,14 +56,16 @@ public struct MemoryBreakdown: Sendable, Equatable {
                 byName[name, default: []].append((key, sample.memoryBytes, tab.tabID))
             }
         }
+        // A tab's estimate (a mounted terminal surface) is memory of the app process, already in its footprint.
         let appBytes = own.reduce(UInt64(0)) { $0 + (set.samples[$1]?.memoryBytes ?? 0) }
-            + set.tabs.reduce(UInt64(0)) { $0 + $1.estimatedAppBytes }
         let groups = byName.map { name, members -> Group in
             let sorted = members.sorted { $0.bytes > $1.bytes }
             var perTab: [String: UInt64] = [:]
             for member in sorted { perTab[member.tab, default: 0] += member.bytes }
             let tab = perTab.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
-            return Group(name: name, bytes: sorted.reduce(0) { $0 + $1.bytes }, processes: sorted.map(\.key), tabID: tab)
+            let keys = sorted.map(\.key)
+            return Group(name: name, bytes: sorted.reduce(0) { $0 + $1.bytes }, processes: keys, tabID: tab,
+                         stoppable: keys.filter { !shells.contains($0) })
         }
         self.init(appBytes: appBytes, programBytes: programBytes,
                   groups: groups.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes })

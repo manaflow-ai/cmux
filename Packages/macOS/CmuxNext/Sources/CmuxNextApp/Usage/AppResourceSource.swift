@@ -87,7 +87,7 @@ final class AppResourceSource: ResourceSampleSource {
 
         // Terminals: one request per daemon.
         for query in resolved.daemons {
-            let request = TerminalResourcesRequest(surfaces: query.terminals.map(\.surface))
+            let request = TerminalResourcesRequest(surfaces: resolved.includesAppShare ? nil : query.terminals.map(\.surface)) // nil starts no parked tab
             guard query.supported, let connection = query.connection,
                   let response = try? await connection.request(request, timeout: .seconds(1)) else {
                 for terminal in query.terminals { if let index = tabIndex[terminal.tabID] { tabs[index].available = false } }

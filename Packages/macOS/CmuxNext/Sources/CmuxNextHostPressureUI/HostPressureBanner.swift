@@ -1,4 +1,4 @@
-import CmuxNextDesign
+public import CmuxNextDesign
 
 /// The critical banner a window's host pressure indicator shows (an untilClosed toast). It ends
 /// itself when released, on the main actor, so a banner never outlives its indicator, even one

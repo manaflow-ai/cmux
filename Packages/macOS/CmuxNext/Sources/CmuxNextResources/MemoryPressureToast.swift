@@ -31,11 +31,9 @@ public protocol MemoryPressureToastHost: AnyObject {
 @MainActor
 public final class MemoryPressureToast {
     static let toastID = "memory-pressure"
-    /// Program names Stop never offers: a terminal's own shell ends with its tab.
-    static let shells: Set<String> = ["zsh", "-zsh", "bash", "-bash", "fish", "-fish", "sh", "-sh", "login", "tmux", "screen"]
 
     private weak var host: (any MemoryPressureToastHost)?
-    /// The level the toast last answered; nil once the level is normal again.
+    /// The highest level the toast answered in this spell; nil once the level is normal again.
     private var answered: MemoryPressureLevel?
     private var sampling: Task<Void, Never>?
 
@@ -51,9 +49,11 @@ public final class MemoryPressureToast {
     private func levelChanged(_ level: MemoryPressureLevel) {
         guard level != .normal else {
             answered = nil
+            sampling?.cancel()
             return
         }
-        guard answered != level else { return }
+        // Once per spell, and again only when it worsens (warning, then critical).
+        guard answered == nil || (answered == .warning && level == .critical) else { return }
         answered = level
         show(level: level)
     }
@@ -89,8 +89,8 @@ public final class MemoryPressureToast {
         let message = MemoryPressureToastStrings.message(app: ResourceFormat.memory(breakdown.appBytes),
                                                         programs: ResourceFormat.memory(breakdown.programBytes),
                                                         groups: ListFormatter.localizedString(byJoining: parts))
-        let stoppable = !Self.shells.contains(top.name)
-        let label = MemoryPressureToastStrings.group(top.name, count: top.count)
+        let stoppable = !top.stoppable.isEmpty
+        let label = MemoryPressureToastStrings.group(top.name, count: top.stoppable.count)
         let show = CmuxToast.Action(title: MemoryPressureToastStrings.show)
         let toast = CmuxToast(id: Self.toastID, message: message, detail: MemoryPressureToastStrings.detail,
                               action: stoppable ? CmuxToast.Action(title: MemoryPressureToastStrings.stop(label)) : show,
@@ -101,7 +101,7 @@ public final class MemoryPressureToast {
         let name = top.name, tab = top.tabID
         let reveal: () -> Void = { [weak host] in if let tab { host?.memoryRevealTab(tab) } }
         if stoppable {
-            handle.onAction = { [self] in stop(name, label: label, in: window) }
+            handle.onAction = { [self] in stop(name, in: window) }
             handle.onSecondaryAction = reveal
         } else {
             handle.onAction = reveal
@@ -110,7 +110,7 @@ public final class MemoryPressureToast {
 
     /// Samples again and asks the processes named `name` that run in cmux now to quit. Each must pass Kill
     /// Process's rule (a running local process the app or a daemon started, never the app or a daemon).
-    private func stop(_ name: String, label: String, in window: NSWindow) {
+    private func stop(_ name: String, in window: NSWindow) {
         // task-owner: one sample and one signal per click; it ends when the result toast shows
         Task { [self] in
             guard let breakdown = await breakdown(), let host else { return }
@@ -118,9 +118,11 @@ public final class MemoryPressureToast {
             let policy = TaskManagerKillPolicy(appPID: getpid(), daemonPIDs: host.memoryLocalDaemonPIDs,
                                                bundlePath: bundle.pathExtension == "app" ? bundle.path : nil)
             let lineage = SystemProcessLineage(), signaler = SystemProcessSignaler()
-            let keys = breakdown.groups.first { $0.name == name }?.processes ?? []
+            let keys = breakdown.groups.first { $0.name == name }?.stoppable ?? []
             let stopped = keys.filter { policy.refusal(for: $0, lineage: lineage) == nil && signaler.terminate($0.pid) }.count
-            let message = stopped > 0 ? MemoryPressureToastStrings.stopped(label) : MemoryPressureToastStrings.notRunning(name)
+            let label = MemoryPressureToastStrings.group(name, count: stopped)
+            let message = stopped > 0 ? MemoryPressureToastStrings.stopped(label)
+                : keys.isEmpty ? MemoryPressureToastStrings.notRunning(name) : MemoryPressureToastStrings.notStopped(name)
             _ = CmuxToastCenter.shared.show(CmuxToast(id: Self.toastID, message: message, tone: stopped > 0 ? .success : .neutral,
                                                       oneWindow: true, cause: .person, placement: .bottomLeading), in: window)
         }
@@ -154,6 +156,10 @@ enum MemoryPressureToastStrings {
     static func stop(_ group: String) -> String { String(format: t("memoryPressure.toast.stop", "Stop %@"), group) }
     static var show: String { t("memoryPressure.toast.show", "Show") }
     static func stopped(_ group: String) -> String { String(format: t("memoryPressure.toast.stopped", "Asked %@ to quit."), group) }
+    static func notStopped(_ name: String) -> String {
+        String(format: t("memoryPressure.toast.notStopped", "cmux could not stop %@."), name)
+    }
+
     static func notRunning(_ name: String) -> String {
         String(format: t("memoryPressure.toast.notRunning", "%@ is no longer running."), name)
     }

@@ -27,6 +27,12 @@ public struct TabResourceSources: Sendable, Equatable {
     /// Those of ``processes`` that are cmux's own (a terminal's host, a page's renderer or WebContent
     /// process), not a program the person runs in the tab (a shell and what it starts, an agent).
     public var ownedByApp: Set<ProcessKey>
+    /// A terminal's shell, the first of ``processes`` after its host (its tree's root): a program, but the
+    /// tab ends with it, so no Stop ends it.
+    public var shells: Set<ProcessKey> {
+        guard kind == .terminal, let shell = processes.first(where: { !ownedByApp.contains($0) }) else { return [] }
+        return [shell]
+    }
 
     public init(tabID: String, title: String, kind: TabResourceKind, processes: [ProcessKey],
                 estimatedAppBytes: UInt64 = 0, available: Bool = true, ownedByApp: Set<ProcessKey> = []) {
