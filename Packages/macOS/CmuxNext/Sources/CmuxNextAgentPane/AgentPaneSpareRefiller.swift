@@ -43,12 +43,10 @@ public final class AgentPaneSpareRefiller {
     /// Runs its work once the page a chat adopted drew that chat.
     public typealias Painted = (@escaping @MainActor () -> Void) -> Void
 
-    /// The idle time after an open settled, or after an adopted page drew its chat, before the replacement is made:
-    /// the one wait of every refill. The open's own follow-up frames (the pane's cover goes, the page's settled
-    /// paint, the tab strip's motion) pass first, so the make's main-thread tasks land in none of them; and it is
-    /// short enough that the pool has a page again before a person's next open after a pause. The value was set for
-    /// Cmd-T (PACING TRIAGE #32910). It is not tuned by a measure of chat opens yet.
-    public static let settle: Duration = .milliseconds(250)
+    /// The idle time after an open settled before the replacement is made:
+    /// runs after `AfterFrameCommit` + tab-strip `whenStill` + `afterNextFrame`, so the make never lands
+    /// in the open's own frames or tab-strip animation, while refilling fast enough for burst opens/splits.
+    public static let settle: Duration = .milliseconds(80)
     /// The same wait after an adopted page drew its chat: past its reveal fade (at most 150 ms, the page's
     /// CHAT_OPEN_FADE_MS), so the make lands in none of its frames, and sooner than ``settle`` so the next spare
     /// is loading when a person opens another chat (`cmux app chat perf --page-source`, 2026-12-01: 11 of 11 chat

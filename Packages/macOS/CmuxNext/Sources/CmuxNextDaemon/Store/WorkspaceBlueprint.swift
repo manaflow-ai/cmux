@@ -1,35 +1,51 @@
-import CmuxNextDaemon
-import Foundation
+public import Foundation
 
 /// A workspace's shape without its processes: screens, columns, the split
 /// tree, and per pane the tabs (a terminal's directory, a page's URL).
 /// Duplicate Workspace captures one and builds a new workspace from it with
 /// new terminals (`WorkspaceBlueprintBuilder`); a duplicate never shares a
 /// running terminal.
-nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
-    var name: String
-    var color: String?
-    var icon: String?
-    var screens: [Screen]
+public nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
+    public var name: String
+    public var color: String?
+    public var icon: String?
+    public var screens: [Screen]
 
-    nonisolated struct Screen: Hashable, Sendable, Codable {
-        var name: String?
+    public init(name: String, color: String?, icon: String?, screens: [Screen]) {
+        self.name = name
+        self.color = color
+        self.icon = icon
+        self.screens = screens
+    }
+
+    public nonisolated struct Screen: Hashable, Sendable, Codable {
+        public var name: String?
         /// Scrolling columns left to right; one entry for a split screen.
-        var columns: [Column]
+        public var columns: [Column]
+
+        public init(name: String?, columns: [Column]) {
+            self.name = name
+            self.columns = columns
+        }
     }
 
-    nonisolated struct Column: Hashable, Sendable, Codable {
+    public nonisolated struct Column: Hashable, Sendable, Codable {
         /// Fraction of the viewport; nil for a split screen's only column.
-        var width: Double?
-        var root: Node
+        public var width: Double?
+        public var root: Node
+
+        public init(width: Double?, root: Node) {
+            self.width = width
+            self.root = root
+        }
     }
 
-    nonisolated indirect enum Node: Hashable, Sendable, Codable {
+    public nonisolated indirect enum Node: Hashable, Sendable, Codable {
         case pane([Tab])
         case split(direction: SplitDirection, ratio: Double, a: Node, b: Node)
     }
 
-    nonisolated enum Tab: Hashable, Sendable, Codable {
+    public nonisolated enum Tab: Hashable, Sendable, Codable {
         /// `replay`: a file of saved output the new shell prints once above
         /// its first prompt (`CMUX_RESTORE_SCROLLBACK_FILE`); only the
         /// classic import sets it.
@@ -38,14 +54,14 @@ nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
         /// duplicate reopens the page in the same profile.
         case browser(url: String, engine: BrowserEngine?, profile: String? = nil)
 
-        var isTerminal: Bool {
+        public var isTerminal: Bool {
             if case .terminal = self { return true }
             return false
         }
     }
 
     /// The first terminal's directory: where the new workspace starts.
-    var firstDirectory: String? {
+    public var firstDirectory: String? {
         for tab in screens.lazy.flatMap({ $0.columns }).flatMap({ $0.root.tabs }) {
             if case .terminal(let cwd?, _) = tab { return cwd }
         }
@@ -55,7 +71,7 @@ nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
     /// The same shape without browser tabs: a pane left with no tab goes
     /// away and its split collapses into the sibling. With nothing left, one
     /// terminal in `fallbackDirectory`.
-    func withoutBrowserTabs(fallbackDirectory: String?) -> WorkspaceBlueprint {
+    public func withoutBrowserTabs(fallbackDirectory: String?) -> WorkspaceBlueprint {
         var copy = self
         copy.screens = screens.compactMap { screen in
             let columns = screen.columns.compactMap { column in column.root.keepingTerminals.map { Column(width: column.width, root: $0) } }
@@ -68,7 +84,7 @@ nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
     }
 }
 
-nonisolated extension WorkspaceBlueprint.Node {
+public nonisolated extension WorkspaceBlueprint.Node {
     /// Tabs in depth-first pane order.
     var tabs: [WorkspaceBlueprint.Tab] {
         switch self {
@@ -129,7 +145,7 @@ nonisolated extension WorkspaceBlueprint.Node {
 }
 
 @MainActor
-extension WorkspaceBlueprint {
+public extension WorkspaceBlueprint {
     /// The blueprint of `workspace` as the store mirrors it now.
     init(_ workspace: WorkspaceModel) {
         name = workspace.displayName

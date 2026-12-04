@@ -138,7 +138,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     private func isTrusted(_ message: WKScriptMessage) -> Bool {
         guard let view else { return false }
-        return message.webView === view.webView && message.frameInfo.isMainFrame
+        return message.webView === view.webKitViewIfLoaded && message.frameInfo.isMainFrame
             && view.source.isTrusted(message.frameInfo.request.url)
     }
 

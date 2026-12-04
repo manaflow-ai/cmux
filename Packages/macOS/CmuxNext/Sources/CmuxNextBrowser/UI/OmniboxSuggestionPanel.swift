@@ -18,7 +18,7 @@ final class OmniboxSuggestionPanel {
     /// Pointer over row (nil: left the rows), in screen points.
     var onHover: ((Int?, CGPoint) -> Void)?
 
-    private let content = SuggestionCardView()
+    private lazy var content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
     private(set) var overlay: OverlayHandle?
     /// The bar's window rect the card was last placed at, and on which side,

@@ -11,13 +11,17 @@ extension PageWebView {
         endHeldCrashRetry(resetBackoff: true)
         _ = claimState.end()
         router.close()
-        bridge.uninstall()
+        webKitBridge?.uninstall()
         endChromium()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: PagePaintProbe.handlerName, contentWorld: .page)
-        PageAccessibilityPress.uninstall(from: webView)
-        resumeLoadWaiters()
-        webView.stopLoading()
-        WebViewRetirement.retire(webView)
+        if let loadedWebView = webViewIfLoaded {
+            loadedWebView.configuration.userContentController.removeScriptMessageHandler(forName: PagePaintProbe.handlerName, contentWorld: .page)
+            PageAccessibilityPress.uninstall(from: loadedWebView)
+            resumeLoadWaiters()
+            loadedWebView.stopLoading()
+            WebViewRetirement.retire(loadedWebView)
+        } else {
+            resumeLoadWaiters()
+        }
         healthFeed?.pageClosed(self)
     }
 

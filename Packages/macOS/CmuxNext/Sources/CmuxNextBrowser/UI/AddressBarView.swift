@@ -153,12 +153,15 @@ public final class AddressBarView: NSView {
     /// The tab this omnibar belongs to: never offered as its own Switch to Tab row.
     public var tabKey: String?
 
-    var resolver: OmniboxResolver {
+    var resolver: OmniboxResolver { resolver(includingExtensionKeywords: true) }
+
+    func resolver(includingExtensionKeywords: Bool) -> OmniboxResolver {
         var resolver = suggestionEngine.resolver
         resolver.urlResolver.allowsChromiumSchemes = allowsChromiumSchemes
         // Extension keywords first (an extension's own keyword wins), then
         // the search engines' (Chrome's tab to search).
-        resolver.keywords = keywordSource() + OmnibarKeyword.searchEngines(default: resolver.searchEngine)
+        let extensionKeywords = includingExtensionKeywords ? keywordSource() : []
+        resolver.keywords = extensionKeywords + OmnibarKeyword.searchEngines(default: resolver.searchEngine)
         return resolver
     }
 
@@ -166,6 +169,9 @@ public final class AddressBarView: NSView {
         self.suggestionEngine = suggestionEngine
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        controller.resolverForInput = { [weak self, suggestionEngine] input in
+            self?.resolver(includingExtensionKeywords: input.mayMatchExtensionKeyword) ?? suggestionEngine.resolver
+        }
         controller.onEffect = { [weak self] effect in self?.perform(effect) }
         controller.onStep = { [weak self] in self?.updateChrome() }
 
