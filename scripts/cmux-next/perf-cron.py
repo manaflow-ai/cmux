@@ -299,10 +299,16 @@ PARTS = [
      "goal": "terminal-throughput", "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
     # Late frames and the frame's commit time while a pane divider drags and the window zooms beside a Chromium page
     # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the build as it ships): cef_resize.<action>.<layout>
-    # .missed (budget 0) and .commit_p95_ms (budget half a display frame), from plans/cmux-next/cef-layer-hosting-DESIGN.md
-    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames.
-    {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize"],
-     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize",
+    # .missed (budget 0) and .commit_p95_ms (budget half a display frame; in tree the window's own resize one frame,
+    # rounded up, at least 8 ms: CEFInTreeHosting.fenceTimeoutMs), from plans/cmux-next/cef-layer-hosting-DESIGN.md
+    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. Since
+    # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it), and the part asks for them
+    # (cef-resize-cron.py's `--in-tree` is on unless a caller names another mode; a run of another mode gives no rows).
+    # `--in-tree=on` here names it; the rows' part_config carries the mode the report names (`mode_in_config`,
+    # part_rows_named), so in-tree rows rebase instead of being compared with layer-hosted ones, a commit from before
+    # cmux#72530 measured under these args included. The controller's perfCronParts mirror need not carry it.
+    {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize", "--in-tree=on"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize", "mode_in_config": True,
      "run_seconds": 1800},  # 156 s with the bench app cached (step 5574ba49fb74, 2026-11-19); a cold bench build adds ~800 s
     # Terminal key to echo (scripts/cmux-next/typing-frame-bench.py, the cron's run of bench-typing.py's probe): one
     # key at a time typed into a `zsh -f` prompt, from the key event's timestamp to the frame Ghostty reports shown on
@@ -2060,9 +2066,16 @@ def part_order(state, todo, t, tail_by_age=False):
     # otherwise stay first in every measurement, since a failure stores nothing. On 2026-11-24 seven such Linux parts
     # (coord-sim with no shapes file, web-ui-flat timing out, ...) were ahead of web-ui-god, whose rows were 2.6 days
     # old and which two measurements in a row ended at their bound before reaching.
-    failing = ran_failed(state)
+    # A stale part whose newest outcome is a failure newer than its newest rows (state['part_outcomes']) goes behind
+    # the due parts that did not fail too. Only never-stored parts were held back, and only by the newest tip entry, so
+    # a part that kept failing led every measurement: memory-agents (stored 2026-11-28) failed at its 45 min cap on
+    # 2026-11-30 (1b98b229) and again on 2026-12-01 22:40Z (b2d586f1, step 1f2e1a14, then its cap retry), first of 26
+    # Mac parts each time, and tabs (goal tabs-keep-speed) stored no row for 30 h behind it; a superseded tip in
+    # between (c369efe5, nothing ran) also wiped the newest entry's ran_failed.
+    failing = ran_failed(state) | outcome_failed(state)
     stale_names = [n for _, _, n in sorted(stale)]
-    first = [n for n in never if n not in failing] + stale_names + [n for n in never if n in failing]
+    first = [n for n in never if n not in failing] + [n for n in stale_names if n not in failing] \
+        + [n for n in never if n in failing] + [n for n in stale_names if n in failing]
     # A due part that feeds an open goal's row (PARTS "goal") goes next, ahead of the other due parts, so a measurement
     # that ends early still reads it (chat-anim, 2026-11-25: 20th of 22 Mac parts, no reading for 8 days). Only a part
     # with no row anywhere (that did not just fail) goes before it: its row has never been read at all.
@@ -2114,6 +2127,23 @@ def ran_failed(state):
         why = entry.get("failed_why") if isinstance(entry.get("failed_why"), dict) else {}
         return {n for n, w in why.items() if RAN_FAILED_WHY.match(str(w))}
     return set()
+
+
+def outcome_failed(state):
+    """The parts whose newest outcome (state['part_outcomes'], note_part_outcomes) is a run that failed on a worker,
+    newer than the part's newest stored rows (pure). A part that never ran (superseded, build_failed) is not one."""
+    outcomes = state.get("part_outcomes") if isinstance(state.get("part_outcomes"), dict) else {}
+    stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    failed = set()
+    for name, o in outcomes.items():
+        if not isinstance(o, dict) or o.get("state") != "failed" or not o.get("worker"):
+            continue
+        at = parse_iso(o.get("at"))
+        e = stored.get(name)
+        kept = parse_iso(e.get("at")) if isinstance(e, dict) else None
+        if at and (not kept or at > kept):
+            failed.add(name)
+    return failed
 
 
 def measurement_id(cur):
@@ -5803,6 +5833,14 @@ def part_rows_named(cur, name, p, report, mod, budgets, worker):
             if isinstance(cur.get("measure_version"), int):
                 row.setdefault("measure_version", cur["measure_version"])
     config = (cur.get("configs") or {}).get(name) if isinstance(cur.get("configs"), dict) else None
+    # A part with `mode_in_config` (cef-resize): the page mode its app reported (report.json `in_tree`,
+    # cef-resize-cron.py) is part of the config. The stamped config is this file's args, not the measured commit's, so
+    # a commit from before in-tree pages measured under the new args (its report names no mode) would otherwise share a
+    # config with the in-tree rows after it. Other parts' reports may carry their own `in_tree` (typing-load: per
+    # session), which says nothing about their config.
+    mode = report.get("in_tree") if PART_BY_NAME[name].get("mode_in_config") and isinstance(report, dict) else None
+    if isinstance(config, str) and isinstance(mode, str):
+        config = f"{config}+in_tree={mode.split(':', 1)[0]}"
     if isinstance(config, str):
         for row in part_rows.values():
             row.setdefault("part_config", config)

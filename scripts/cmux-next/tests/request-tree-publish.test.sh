@@ -32,7 +32,9 @@ run_case() { # <name> [flag files...]
   local stub="$TMP/$1"; mkdir -p "$stub"; shift
   local f; for f in "$@"; do touch "$stub/$f"; done
   status=0
-  out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRIPT="$TMP/pin.sh" \
+  # The job token the nightly step passes (GH_TOKEN: github.token), set here so the runner's own environment
+  # (a checks job has no GH_TOKEN; request-tree-publish.sh skips an empty token) never decides a case.
+  out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRIPT="$TMP/pin.sh" GH_TOKEN=job GH_TOKEN_SPARES= \
     CMUX_TUI_TREE_REQUEST_GRACE_SECONDS=1 CMUX_TUI_TREE_REQUEST_POLL_SECONDS=1 \
     bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" "$key" "$commit" 2>&1) || status=$?
   dispatched=$(cat "$stub/dispatched" 2>/dev/null || true)
@@ -47,8 +49,8 @@ run_case requested request-starts-run
 [[ "$status" == 0 && "$dispatched" == "workflow run cmux-tui-tree-request.yml --repo o/r --ref feat-cmux-next -f commit=$commit" ]] \
   || fail "a missing tree with no publisher requests it through cmux-tui-tree-request.yml only"
 run_case never-ran
-[[ "$status" == 0 ]] && grep -q "^workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next$" <<<"$dispatched" \
-  && grep -q "^workflow run cmux-tui-tree-request.yml" <<<"$dispatched" \
+[[ "$status" == 0 ]] && grep -q "^workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next$" < <(printf '%s\n' "$dispatched") \
+  && grep -q "^workflow run cmux-tui-tree-request.yml" < <(printf '%s\n' "$dispatched") \
   || fail "no publisher after the request: one artifacts dispatch on feat-cmux-next"
 run_case refused refuse
 [[ "$status" == 1 ]] || fail "both dispatches refused: exit 1"
@@ -58,8 +60,8 @@ out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRI
   GH_TOKEN_SPARES="second third" CMUX_TUI_TREE_REQUEST_GRACE_SECONDS=1 CMUX_TUI_TREE_REQUEST_POLL_SECONDS=1 \
   bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" "$key" "$commit" 2>&1) || status=$?
 dispatched=$(cat "$stub/dispatched" 2>/dev/null || true)
-[[ "$status" == 0 ]] && grep -qx "token=second" "$stub/tokens" && grep -q "API rate limit exceeded" <<<"$out" \
-  && ! grep -q "needs actions: write" <<<"$out" || fail "a spent GH_TOKEN must fall over to GH_TOKEN_SPARES and say why"
+[[ "$status" == 0 ]] && grep -qx "token=second" "$stub/tokens" && grep -q "API rate limit exceeded" < <(printf '%s\n' "$out") \
+  && ! grep -q "needs actions: write" < <(printf '%s\n' "$out") || fail "a spent GH_TOKEN must fall over to GH_TOKEN_SPARES and say why"
 run_case bad-args
 status=0; bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" nope nope >/dev/null 2>&1 || status=$?
 [[ "$status" == 2 ]] || fail "bad arguments exit 2"

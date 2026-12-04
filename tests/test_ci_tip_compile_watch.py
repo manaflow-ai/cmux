@@ -18,6 +18,10 @@ spec = importlib.util.spec_from_file_location("tip_compile_watch", SCRIPT)
 watch = importlib.util.module_from_spec(spec)
 sys.modules["tip_compile_watch"] = watch
 spec.loader.exec_module(watch)
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 E0433 = """    Checking cmux-redact v0.1.0
 error[E0433]: cannot find module or crate `contract` in this scope
@@ -117,8 +121,8 @@ class WatchInARepository(unittest.TestCase):
         out = Path(self.dir.name) / "result.json"
         done = subprocess.run([sys.executable, str(SCRIPT), "watch", "--repo", str(self.repo), "--out", str(out),
                                "--logs", str(Path(self.dir.name) / "logs"), *extra], capture_output=True, text=True,
-                              env={"PATH": os.environ["PATH"], "HOME": self.dir.name,
-                                   "TIP_COMPILE_COMMAND": command or self.command})
+                              env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": self.dir.name,
+                                                               "TIP_COMPILE_COMMAND": command or self.command}))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return json.loads(out.read_text())
 

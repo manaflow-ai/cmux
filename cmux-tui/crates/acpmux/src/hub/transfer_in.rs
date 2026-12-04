@@ -35,6 +35,9 @@ use cmux_json::JsonSet as _;
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
 #[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_harness_family_tests.rs"]
+mod harness_family_tests;
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
 #[cfg(all(test, acpmux_tests_hub))]
@@ -508,9 +511,15 @@ impl Hub {
             Some(g) => Some(Guard::parse(g).await?),
             None => None,
         };
-        let as_harness = as_harness_of(params);
-        self.receive_admission(&manifest, guard.as_ref(), as_harness, true).await?;
+        let lands =
+            self.receive_admission(&manifest, guard.as_ref(), as_harness_of(params), true).await?;
+        let as_harness = lands.as_deref();
         let mut answer = json!({"takes": true, "sessionId": manifest.get("sessionId")});
+        // The chat's harness is not here by name: it lands on this machine's harness for the
+        // same agent (`received_harness`), said before the source freezes anything.
+        if let Some(name) = as_harness {
+            answer.set("landsOn", json!(name));
+        }
         // The recorded env a start here would lack, said before the source freezes anything
         // (`transfer_env_ask.rs`): a statement, never a refusal.
         let lacking = self.env_lacking_here(&manifest, as_harness).await;
@@ -523,14 +532,15 @@ impl Hub {
     /// Every refusal this daemon can give a chat from its manifest alone, before one byte of the
     /// bundle: the one check behind `transfer_receive` and `transfer_preflight`, so a dry run
     /// and the move it previews hear the same answer. `preflight`: the source has not begun the
-    /// move, so a manifest without an epoch has none yet and is not judged stale.
+    /// move, so a manifest without an epoch has none yet and is not judged stale. Answers the
+    /// harness here the chat lands on when it is not its own name's (`received_harness`).
     async fn receive_admission(
         &self,
         manifest: &Value,
         guard: Option<&Guard>,
         as_harness: Option<&str>,
         preflight: bool,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Option<String>, RpcError> {
         let incoming_epoch = manifest_epoch(manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         let schema = manifest["schema"].as_str().unwrap_or("");
@@ -584,17 +594,18 @@ impl Hub {
         }
         // `--as`: the chat lands on this machine's own harness for the same agent.
         let family = manifest["harnessFamily"].as_str();
-        {
+        let agent = manifest["harnessAgent"].as_str();
+        let lands = {
             let cfg = self.config.read().await;
             // A dry run's manifest comes from the chat's info, which does not say the agent its
             // harness runs: with `--as` and neither side knowing it, only the name is checked
             // here, and `transfer_receive` checks the agent with the real manifest.
             let unknown = preflight && family.is_none() && cfg.family(harness).is_none();
             match as_harness.filter(|_| unknown) {
-                Some(name) if cfg.family(name).is_some() => {}
-                _ => received_harness(&cfg, harness, as_harness, family)?,
+                Some(name) if cfg.family(name).is_some() => Some(name.to_owned()),
+                _ => received_harness(&cfg, harness, as_harness, family, agent)?,
             }
-        }
+        };
         let files = manifest["files"].as_array().cloned().unwrap_or_default();
         for f in &files {
             inside(Path::new("/"), f["path"].as_str().unwrap_or(""))?;
@@ -608,7 +619,7 @@ impl Hub {
         if let Some(g) = guard {
             self.guarded_receive_check(g, manifest).await?;
         }
-        Ok(())
+        Ok(lands)
     }
 
     pub(super) async fn transfer_receive(&self, params: &Value) -> Result<Value, RpcError> {
@@ -630,8 +641,9 @@ impl Hub {
             (None, Some(g)) => Some(Guard::parse(g).await?),
             (None, None) => None,
         };
-        let as_harness = as_harness_of(params);
-        self.receive_admission(&manifest, guard.as_ref(), as_harness, false).await?;
+        let lands =
+            self.receive_admission(&manifest, guard.as_ref(), as_harness_of(params), false).await?;
+        let as_harness = lands.as_deref();
         let id = manifest["sessionId"].as_str().unwrap_or("");
         // A delta bundle comes with the prefix staged for it (`transfer_precopy.rs`), never alone.
         let stage_id = params.get("stageId").and_then(Value::as_str);
@@ -1174,58 +1186,70 @@ impl Hub {
     }
 }
 
-/// Whether a chat on the source's harness `source` (running the agent `family`, when the source
-/// says) may land here, on `as_harness` (`session move --as`) or else on its own name. `--as`
-/// names a harness configured here that runs the same agent; with no `--as`, a missing name's
-/// refusal names this machine's harness for the same agent.
 fn as_harness_of(params: &Value) -> Option<&str> {
     params.get("asHarness").and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
+/// Where a chat on the source's harness `source` (of the family `family` and running the agent
+/// program `agent`, when the source says) lands here: on `as_harness` (`session move --as`),
+/// else on its own name, else on this machine's profile for the same agent. A custom profile
+/// (`claude-router`, Claude Code through a router; `codex-work`) is the source
+/// machine's own: the move runs the same agent on this machine's profile for it, under the
+/// owner's login (`transfer_finish`), on any target (a Cloud machine, a VM, another Mac). The
+/// agent is the source's word (`config::base_agent`), else its family, else the name's first
+/// word. `Ok(None)`: it lands on its own name. `Ok(Some(name))`: on `name`, as `--as name`
+/// would. Refused only when nothing here runs that agent.
 pub(super) fn received_harness(
     cfg: &crate::config::Config,
     source: &str,
     as_harness: Option<&str>,
     family: Option<&str>,
-) -> Result<(), RpcError> {
+    agent: Option<&str>,
+) -> Result<Option<String>, RpcError> {
     let missing = |name: &str, hint: String| {
-        // What to do next, for whoever reads it on the source: the chat runs under that
-        // harness, so the machine it moves to must have a profile of that name.
+        // What to do next, for whoever reads it on the source: nothing here runs that agent,
+        // so the machine it moves to needs a profile for it.
         let e = transfer_error(
             "harness",
             format!(
                 "agent {name:?} is not configured here: this machine needs a harness profile \
-                 named {name:?} (a `harnesses` entry in its acpmux config) before the chat can \
-                 move to it{hint}"
+                 named {name:?}, or one for the same agent (a `harnesses` entry in its acpmux \
+                 config), before the chat can move to it{hint}"
             ),
         );
         e.with_data(json!({"harness": name}))
     };
     let Some(name) = as_harness else {
         if cfg.harnesses.contains_key(source) {
-            return Ok(());
+            return Ok(None);
         }
-        let same: Vec<String> = family
-            .and_then(|f| cfg.families().remove(f))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|n| n != source)
-            .collect();
-        let hint = match same.as_slice() {
-            [] => String::new(),
-            [one] => format!("; this machine has {one:?} for the same agent: move with --as {one}"),
-            [first, ..] => format!(
-                "; this machine has {} for the same agent: move with --as {first}",
-                same.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")
-            ),
-        };
-        return Err(missing(source, hint));
+        let named = crate::config::name_agent(source);
+        for want in [agent, family, Some(named.as_str())].into_iter().flatten() {
+            // Profiles here, by name, that run that agent.
+            let same: Vec<&String> = cfg
+                .harnesses
+                .iter()
+                .filter(|(n, p)| crate::config::base_agent(n, p) == want)
+                .map(|(n, _)| n)
+                .collect();
+            let Some(first) = same.first() else { continue };
+            // The family's preferred profile here (`acpmux defaults FAMILY prefer=…`), else the
+            // one named like the agent, else the first by name.
+            let lands = cfg
+                .resolve_harness(want)
+                .ok()
+                .filter(|n| same.contains(&n))
+                .or_else(|| same.iter().find(|n| n.as_str() == want).map(|n| (*n).clone()))
+                .unwrap_or_else(|| (*first).clone());
+            return Ok(Some(lands));
+        }
+        return Err(missing(source, String::new()));
     };
     let Some(theirs) = cfg.family(name) else {
         return Err(missing(name, String::new()));
     };
     if name == source {
-        return Ok(());
+        return Ok(None);
     }
     // A source that does not say which agent runs its harness: judged by the same name here.
     let Some(ours) = family.map(str::to_owned).or_else(|| cfg.family(source)) else {
@@ -1237,7 +1261,11 @@ pub(super) fn received_harness(
         );
         return Err(e.with_data(json!({"harness": source, "as": name})));
     };
-    if ours != theirs {
+    // A custom profile's own family (`claude-router`) still runs the agent `theirs` runs.
+    let same_agent = agent.or(Some(ours.as_str())).is_some_and(|a| {
+        cfg.harnesses.get(name).is_some_and(|p| crate::config::base_agent(name, p) == a)
+    });
+    if ours != theirs && !same_agent {
         let e = transfer_error(
             "harness",
             format!(
@@ -1246,5 +1274,5 @@ pub(super) fn received_harness(
         );
         return Err(e.with_data(json!({"harness": source, "as": name, "family": ours})));
     }
-    Ok(())
+    Ok(Some(name.to_owned()))
 }

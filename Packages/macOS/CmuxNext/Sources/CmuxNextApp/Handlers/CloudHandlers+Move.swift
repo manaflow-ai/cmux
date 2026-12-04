@@ -72,9 +72,9 @@ extension CloudHandlers {
         if services.cloud.placeDriver == nil { services.cloud.placeDriver = place; place.start() }
         for id in [AppServices.placeSet, AppServices.prioritySet, AppServices.placeRetry, AppServices.placeEvacuate, AppServices.placeCancel, AppServices.placeEvacuateCancel, AppServices.placeBringBackAll] {
             let cancels = id == AppServices.placeCancel || id == AppServices.placeEvacuateCancel
-            // A cancel is never refused.
-            let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() ?? CloudMoveStrings.placeOff(services.settings?.snapshot.experimentSwitches) }, modes = { services.settings?.snapshot.placeModes ?? [] }, perChat: @MainActor () -> String? = { reason() ?? (modes().isEmpty ? CloudMoveStrings.placeExperimentOff : nil) } // perChat: AutoCloud alone offers a chat's pick, Retry
-            bind(id, registry, reason: cancels ? allowed : [AppServices.placeSet, AppServices.placeRetry].contains(id) ? perChat : gated) { invocation in
+            // A cancel is never refused; the rest only for why this chat cannot move now (`reason`), never an experiment switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
+            let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() }, modes = { services.settings?.snapshot.placeModes ?? [] }
+            bind(id, registry, reason: cancels ? allowed : gated) { invocation in
                 guard !invocation.isAgentRun, !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
                 let tab = context.daemonTab(invocation)?.0.id, named = CloudPlaceDriver.named(invocation["sessions"]?.stringValue), row = CloudPlaceDriver.row(named)
                 switch id {

@@ -30,6 +30,8 @@ const SHARED: Readonly<Record<string, string>> = {
   "cmux.agents.cmux_models_signed_out": "error.cmuxModelsSignedOut",
   "cmux.agents.cmux_models_off": "error.cmuxModelsOff",
   "cmux.agents.cmux_models_empty": "error.cmuxModelsEmpty",
+  // retry-prompt-ok: both answer the person's own add of a cmux models endpoint (its model list check),
+  // which only they redo; busy is the router's rate limit, which they wait out.
   "cmux.agents.cmux_models_busy": "error.cmuxModelsBusy",
   "cmux.agents.cmux_models_down": "error.cmuxModelsDown",
 };

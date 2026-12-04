@@ -221,6 +221,8 @@ struct PagedListModelGuardTests {
         #expect(model.valuesInMemory <= 200)
     }
 
+    // Sections (`PagedListSection`) come with the UIKit list, iOS only.
+    #if os(iOS)
     /// MEM-CAP for a list in sections (Workspaces: Needs You, Pinned, Recent): 10,000 rows in one
     /// windowed model, each carrying its section, with the sections built from the window. However
     /// deep the reader goes, the rows held, across every section, stay within the window; the first
@@ -269,6 +271,7 @@ struct PagedListModelGuardTests {
         #expect(sections.map(\.header) == ["H a", "H b", "H a", "H c"])
         #expect(sections.map(\.footer) == [nil, nil, nil, "F"])
     }
+    #endif
 
     /// The list asks for the next rows on every scroll step near the edge: asking twice before the
     /// first answer lands must not move the window twice, past the row being read.

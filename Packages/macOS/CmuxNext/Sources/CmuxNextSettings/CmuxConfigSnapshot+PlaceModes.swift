@@ -1,19 +1,14 @@
-/// The choices every chat's place control offers (`place.modes` in `pane.tabState`), read again each time
-/// it changes. Settings > Experiments' Cloud Toggle (`experiments.cloudToggle`): Local, Cloud and Auto.
-/// Else AutoCloud (`cloud.autoCloud`, Settings > Machines): Local, AutoCloud (Auto) or Cloud forced onto the VM
-/// for this one chat, every way while it lives (Leo, 2026-11-29: "the toggle for moving chats from local to
-/// autocloud/forced cloud should be near the top in session info"). A chat with no pick stays Local: AutoCloud is an option per chat,
-/// never every chat's default (Leo, 2026-11-27: "we're not putting autocloud as THE DEFAULT OPTION FOR
-/// EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION."; "remember we need to be able to toggle a chat
-/// on and off of autocloud"). Neither: none, and the control is hidden.
+/// The choices every chat's place control offers (`place.modes` in `pane.tabState`): Local, Cloud forced onto the VM
+/// for this one chat, and AutoCloud (Auto), for every chat with no setting (Leo, 2026-12-01: "this is not an
+/// experiment. dont do off by default"; 2026-11-29: "the toggle for moving chats from local to autocloud/forced cloud
+/// should be near the top in session info"). Whether a person may pick Cloud or AutoCloud is the plan's gate (Rust
+/// `priority::control`'s `blocked`), which Session Info and the composer draw: the choices show either way. A chat
+/// with no pick stays Local: AutoCloud is an option per chat, never every chat's default (Leo, 2026-11-27: "we're not
+/// putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION.").
 extension CmuxConfigSnapshot {
-    public var placeModes: [String] {
-        Self.placeModes(cloudToggle: experimentSwitches["cloudToggle"] == true, autoCloud: CloudNewWorkspaceSetting().autoCloud(in: root))
-    }
+    public var placeModes: [String] { Self.offeredPlaceModes }
 
-    public nonisolated static func placeModes(cloudToggle: Bool, autoCloud: Bool) -> [String] {
-        cloudToggle || autoCloud ? ["local", "cloud", "auto"] : []
-    }
+    public nonisolated static let offeredPlaceModes: [String] = ["local", "cloud", "auto"]
 }
 
 /// AutoCloud's reserve (RFD 0072, `cloud.autoReservePercent`): the share of this computer Auto keeps free before it moves
