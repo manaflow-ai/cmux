@@ -92,6 +92,6 @@ pub fn polling_now() -> Vec<Polled> {
             Some(Polled { thread: slot.thread.clone(), name: name.clone(), for_: from.elapsed() })
         })
         .collect();
-    out.sort_by(|a, b| b.for_.cmp(&a.for_));
+    out.sort_by_key(|p| std::cmp::Reverse(p.for_));
     out
 }

@@ -205,11 +205,15 @@ fn a_task_stuck_in_its_poll_is_named_from_another_thread() {
     let scope = runtime.block_on(async { Scope::new("test") });
     let (inside, entered) = std::sync::mpsc::channel();
     let (release, held) = std::sync::mpsc::channel::<()>();
-    let task = scope.spawn_named("holds-the-worker", async move {
-        inside.send(()).expect("send");
-        // Blocks the worker inside this one poll, as a blocking read on the runtime does.
-        held.recv().expect("release");
-    });
+    let task = {
+        // A scope spawns onto the runtime it is entered in.
+        let _entered = runtime.enter();
+        scope.spawn_named("holds-the-worker", async move {
+            inside.send(()).expect("send");
+            // Blocks the worker inside this one poll, as a blocking read on the runtime does.
+            held.recv().expect("release");
+        })
+    };
     entered.recv().expect("entered");
     std::thread::sleep(Duration::from_millis(50));
     let stuck = polling::polling_now();
