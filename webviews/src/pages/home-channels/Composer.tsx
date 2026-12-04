@@ -13,6 +13,7 @@
 // the text and the staged files on one line (attachmentUndo.ts).
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { pastedImageFiles, pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
+import { pastePlan } from "../../agent-session/acpmux/composer/composerCopy";
 import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
 import type { MarkdownFormat } from "../../agent-session/acpmux/markdownFormat";
 import type { EmojiTable } from "../../icon-picker/emojiData";
@@ -413,6 +414,18 @@ export function Composer({
       onPasteCapture={(event) => {
         // Pasted files (a screenshot, files copied in a file manager) attach; text still pastes as text.
         if (!attachments) return;
+        // A composer's copy pasted where the engine gives only its files (Chromium hides the text
+        // beside file URLs): its text comes back from the copy kept here, then its files attach.
+        // With text or HTML the field reads the text itself (pasteText.ts).
+        const data = event.clipboardData;
+        const filesOnly = data.files.length > 0 && !data.getData("text/plain") && !data.getData("text/html");
+        const plan = filesOnly ? pastePlan(data, () => false) : undefined;
+        if (plan) {
+          event.preventDefault();
+          editor.current?.insertText(plan.flatMap((part) => ("text" in part ? [part.text] : [])).join(""));
+          addFiles(plan.flatMap((part) => ("file" in part ? [part.file] : [])));
+          return;
+        }
         if (event.clipboardData.files.length === 0) {
           // Images copied as HTML or `![…](data:…)` text (a composer's copy of a draft with images, a
           // page's Copy Image) attach too; the field pastes the text without them (issue 74005).

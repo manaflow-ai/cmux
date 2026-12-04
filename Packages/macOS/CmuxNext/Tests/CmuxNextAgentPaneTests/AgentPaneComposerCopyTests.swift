@@ -166,7 +166,10 @@ struct AgentPaneComposerCopyTests {
         ])
         #expect(Self.errorCode(reply) == nil, "\(reply)")
         let items = try #require(effects.copied.first)
-        #expect(items.count == 2)
+        // Issue 74005: text with pictures only is one item, no file URL (Chromium gives a page only
+        // the files of a paste that holds file URLs): the pictures go in its HTML and RTFD.
+        #expect(items.count == 1)
+        #expect(items[0].string(forType: .fileURL) == nil)
         #expect(items[0].string(forType: .string) == "line one\nline two")
         let rtfd = try #require(items[0].data(forType: .rtfd))
         let document = try #require(NSAttributedString(rtfd: rtfd, documentAttributes: nil))
@@ -176,7 +179,35 @@ struct AgentPaneComposerCopyTests {
             if let data = (value as? NSTextAttachment)?.fileWrapper?.regularFileContents { pictures.append(data) }
         }
         #expect(pictures == [Self.png])
-        #expect(items[1].data(forType: .png) == Self.png)
+        let html = try #require(items[0].string(forType: .html))
+        // The marker leads (a paste reads it from the HTML's start), then the picture.
+        #expect(html.hasPrefix("<span data-cmux-composer-copy="))
+        #expect(html.contains("<img src=\"data:image/png;base64,\(Self.png.base64EncodedString())\">"))
+    }
+
+    // Issue 74005: a paste of text with a PDF or a text file beside it keeps its file items (only
+    // pictures fit in HTML); a picture copied alone stays a file a Finder paste can take.
+    @Test func textWithAFileThatIsNoPictureKeepsEveryFileItem() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (model, effects) = Self.model(folder)
+
+        let reply = await Self.ask(model, [
+            "text": "see",
+            "items": [
+                ["name": "shot.png", "mimeType": "image/png", "data": Self.png.base64EncodedString()],
+                ["name": "report.pdf", "mimeType": "application/pdf", "data": Data("%PDF-1.4".utf8).base64EncodedString()],
+            ],
+        ])
+        #expect(Self.errorCode(reply) == nil, "\(reply)")
+        let items = try #require(effects.copied.first)
+        #expect(items.count == 3)
+        #expect(items[0].string(forType: .html)?.contains("<img") == false)
+        #expect(items.dropFirst().allSatisfy { Self.fileURL($0) != nil })
+        // Each file's size, so the page knows its copy again when the engine gives only the files.
+        let written = try #require((reply["value"] as? [String: Any])?["files"] as? [[String: Any]])
+        #expect(written.map { $0["size"] as? Int } == [Self.png.count, 8])
+        #expect(written.allSatisfy { (($0["modified"] as? Double) ?? 0) > 0 })
     }
 
     @Test func anImageCopiedAloneKeepsItsNameAsTextAndNoRichDocument() async throws {
@@ -206,7 +237,10 @@ struct AgentPaneComposerCopyTests {
         #expect(Self.errorCode(reply) == nil)
         let html = try #require(effects.copied.first?.first?.string(forType: .html))
         #expect(html.contains("&lt;img src=x onerror=alert(1)&gt; &amp; &lt;/span&gt;"))
-        #expect(!html.contains("<img"))
+        #expect(!html.contains("<img src=x"))
+        // The only picture is the copy's own, as data.
+        #expect(html.components(separatedBy: "<img").count == 2)
+        #expect(html.contains("<img src=\"data:image/png;base64,"))
     }
 
     @Test func twoAttachmentsOfOneNameKeepItAndLandApart() async throws {

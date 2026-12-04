@@ -40,6 +40,7 @@ const keys = [
   "requestAnimationFrame",
   "cancelAnimationFrame",
   "IS_REACT_ACT_ENVIRONMENT",
+  "localStorage",
 ];
 const saved = new Map(keys.map((key) => [key, scope[key]]));
 Object.assign(scope, {
@@ -55,6 +56,7 @@ Object.assign(scope, {
   requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
   cancelAnimationFrame: (id: number) => clearTimeout(id),
   IS_REACT_ACT_ENVIRONMENT: true,
+  localStorage: dom.window.localStorage,
 });
 afterAll(async () => {
   await settleReact();
@@ -186,5 +188,52 @@ test("Chief's composer attaches the images of a copy's HTML and pastes its text"
   await settle();
   expect(uploads).toEqual(["image/png"]);
   expect(element.acpmuxMarkdownField!.value()).toContain("the menu bar");
+  await act(async () => root.unmount());
+});
+
+// Issue 74005: Chromium gives a paste of file URLs only its files. A composer's copy pasted so
+// into Chief's composer brings its text back from the copy kept on this origin.
+test("Chief's composer brings back a composer copy's text when the paste has only its files", async () => {
+  const { composerCopy, rememberCopy } = await import("../src/agent-session/acpmux/composer/composerCopy");
+  const modified = Date.now() - 2_000;
+  const image = { id: "x", kind: "image" as const, name: "shot.png", mimeType: "image/png", size: 3, data: "cG5n" };
+  const copy = composerCopy([{ id: "x" }, { text: "the menu bar" }], false, [image])!;
+  rememberCopy(copy, ["shot.png"], dom.window.localStorage, "copy-1", [{ size: 3, modified }]);
+  const container = dom.window.document.getElementById("root")!;
+  const uploads: string[] = [];
+  const service = {
+    async upload(_conversation: string, file: File) {
+      uploads.push(file.name);
+      return { type: "attachment", hash: file.name, name: file.name, mimeType: file.type, byteCount: file.size };
+    },
+  };
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <Composer
+        strings={strings}
+        placeholder="Message"
+        label="Message"
+        onSend={async () => true}
+        attachments={{ service: service as never, conversation: "c1" }}
+      />,
+    );
+  });
+  await settle();
+  const element = [...container.querySelectorAll<MarkdownFieldElement>("*")].find((node) => node.acpmuxMarkdownField)!;
+  const editable = container.querySelector<HTMLElement>('[contenteditable="true"]')!;
+  await act(async () => element.acpmuxMarkdownField!.focus());
+  const file = new dom.window.File(["png"], "shot.png", {
+    type: "image/png",
+    lastModified: modified,
+  }) as unknown as File;
+  const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: clipboard([file], "") });
+  await act(async () => {
+    editable.dispatchEvent(event);
+  });
+  await settle();
+  expect(uploads).toEqual(["shot.png"]);
+  expect(element.acpmuxMarkdownField!.value()).toBe("the menu bar");
   await act(async () => root.unmount());
 });

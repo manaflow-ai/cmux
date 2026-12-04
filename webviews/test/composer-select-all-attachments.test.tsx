@@ -597,3 +597,66 @@ test("immediateCopyHtml: each image with bytes in order with the text; none with
   const svg = { ...IMAGE, id: "svg", mimeType: "image/svg+xml" };
   expect(immediateCopyHtml(composerCopy([{ id: "svg" }], false, [svg])!)).toBeUndefined();
 });
+
+// Issue 74005, the other half: "sometimes we only copy the image". Chromium (the chat pages'
+// engine) gives a paste of file URLs only its files: no text, no HTML, so no copy marker. The copy
+// made here is known again by each file's name, size and modification time, which the host says.
+test("pastePlan: a paste of only the copy's files (Chromium) brings its text back, a look-alike does not", () => {
+  const store = dom.window.localStorage;
+  const copy = composerCopy([{ text: "a " }, { id: "x" }, { text: " b" }], false, [{ ...IMAGE, id: "x" }])!;
+  const modified = Date.now() - 5_000;
+  rememberCopy(copy, ["Screenshot.png"], store, crypto.randomUUID(), [{ size: PNG.length, modified }]);
+  const filesOnly = (files: File[]) => ({ files, types: ["Files"], getData: () => "" }) as unknown as DataTransfer;
+  const file = new File([PNG], "Screenshot.png", { type: "image/png", lastModified: modified });
+  expect(pastePlan(filesOnly([file]), () => false, store)).toEqual([{ text: "a " }, { file }, { text: " b" }]);
+  // Another picture of that name (a new screenshot): another size or time.
+  const other = new File([PNG, PNG], "Screenshot.png", { type: "image/png", lastModified: modified });
+  expect(pastePlan(filesOnly([other]), () => false, store)).toBeUndefined();
+  const later = new File([PNG], "Screenshot.png", { type: "image/png", lastModified: modified + 60_000 });
+  expect(pastePlan(filesOnly([later]), () => false, store)).toBeUndefined();
+  // A host that said no sizes: files alone are never enough.
+  rememberCopy(copy, ["Screenshot.png"], store, crypto.randomUUID());
+  expect(pastePlan(filesOnly([file]), () => false, store)).toBeUndefined();
+});
+
+test("a copy with a file pasted where the engine gives only its files brings the text and the file", async () => {
+  const modified = Date.now() - 1_000;
+  (dom.window as unknown as { webkit: unknown }).webkit = {
+    messageHandlers: {
+      agentSession: {
+        postMessage: (message: { method: string; params: { items?: { name: string }[] } }) => ({
+          ok: true,
+          value:
+            message.method === "composer.copy"
+              ? {
+                  copyID: crypto.randomUUID(),
+                  files: (message.params.items ?? []).map((item, index) => ({
+                    item: index,
+                    name: item.name,
+                    size: PNG.length,
+                    modified,
+                  })),
+                }
+              : {},
+        }),
+      },
+    },
+  };
+  const first = await openComposer();
+  await act(async () => first.current!.restore(`${inlineToken(IMAGE.id)} the menu bar`, [IMAGE]));
+  await until(() => Boolean(field().querySelector("[data-inline-attachment]")), "the placed attachment");
+  await act(async () => markdownField().selectAll());
+  await clip("copy");
+  await until(() => (dom.window.localStorage.getItem("cmux.composer.copy.v1") ?? "").includes('"stats"'), "the reply");
+  act(() => root?.unmount());
+  root = undefined;
+  const second = await openComposer();
+  const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+  const file = new File([PNG], "Screenshot.png", { type: "image/png", lastModified: modified });
+  Object.defineProperty(event, "clipboardData", { value: { files: [file], types: ["Files"], getData: () => "" } });
+  await act(async () => {
+    field().dispatchEvent(event);
+  });
+  await until(() => (second.current!.wakeState().attachments ?? []).length === 1, "the pasted image");
+  expect(markdownField().plainText().trim()).toBe("the menu bar");
+});
