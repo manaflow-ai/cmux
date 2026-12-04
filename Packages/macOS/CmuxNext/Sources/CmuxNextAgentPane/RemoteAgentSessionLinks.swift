@@ -45,11 +45,11 @@ public final class RemoteAgentSessionLinks {
     /// Notes the parent of each summary (`sessionId` with `startedBy`, else `spawnedBy`).
     /// A host-qualified note keeps identical ids from separate remote daemons distinct.
     public func note(_ summaries: [[String: Any]], host: String? = nil) {
-        note(Self.parentLinks(from: summaries), host: host)
+        note(links: Self.parentLinks(from: summaries), host: host)
     }
 
     /// Notes pre-extracted `(child, parent)` links on the main actor.
-    func note(_ pairs: [ParentLink], host: String? = nil) {
+    func note(links pairs: [ParentLink], host: String? = nil) {
         var parents: [String: String]
         if let host { parents = parentsByHost[host] ?? [:] } else { parents = self.parents }
         for pair in pairs {

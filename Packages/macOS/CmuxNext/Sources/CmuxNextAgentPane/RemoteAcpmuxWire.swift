@@ -743,9 +743,9 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         let remoteHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
         Task { @MainActor in
             let links = RemoteAgentSessionLinks.shared
-            links.note(pairs, host: remoteHost)
+            links.note(links: pairs, host: remoteHost)
             if let alias {
-                links.note(pairs, host: alias)
+                links.note(links: pairs, host: alias)
                 if let remoteHost { links.noteAliases(remoteHost, alias) }
             }
         }
