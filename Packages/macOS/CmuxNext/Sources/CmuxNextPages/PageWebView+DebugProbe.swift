@@ -80,13 +80,5 @@ extension PageWebView {
         members["frame"] = .string("\(Int(frame.width))x\(Int(frame.height))")
         return .object(members)
     }
-
-    /// `debug.page`'s actions served here: `reload` reloads the page in place as a web update does
-    /// (`WebUpdates.look()`), wherever it lies (cmux#73974). Nil for any other action.
-    public func debugAction(_ action: String?) -> JSONValue? {
-        guard action == "reload" else { return nil }
-        WebBundleServedViews.swapReload([webKitView])
-        return ["ok": true]
-    }
 }
 #endif
