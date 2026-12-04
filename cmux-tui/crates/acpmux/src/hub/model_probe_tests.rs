@@ -436,7 +436,7 @@ async fn an_upgraded_acp_binary_turns_its_model_list_stale_once() {
 /// above had no fingerprint to compare and an update waited for the 15 min age bound (#74400).
 /// The binary that probe ran now stands in: updating it is probed again at once, once.
 #[tokio::test]
-async fn an_updated_acp_binary_whose_probe_failed_is_probed_again_once() {
+async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("agy");
     std::fs::write(&bin, b"agy-1.4.12").unwrap();
