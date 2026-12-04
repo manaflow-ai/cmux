@@ -45,7 +45,8 @@ password field to fill.
    the "Account" section at the top, right under the row with the account's
    email; no scrolling), then "Delete Account" in "Delete your cmux account?".
    The app deletes the account and signs out to the welcome screen. The
-   Account page (that email row) has the same button. Before 2026-12-03 it was only there, and App Review did not find it
+   Account page (that email row) has the same button. The app is iPhone-only;
+   on iPad it runs in iPhone compatibility mode and the steps are the same. Before 2026-12-03 it was only there, and App Review did not find it
    (5.1.1(v), `rejection-history.json`).
 
 The reviewer never has Tailscale, a VPN or a Mac: every step above, the
