@@ -79,7 +79,9 @@ final class ActionWakesSession {
     }
 
     private static func chat(_ surface: SurfaceID, session: String?) -> TabSnapshot {
-        var chat = TabSnapshot(surface: surface, kind: .conversation, title: "chat", browserRenderer: "frontend")
+        // Titled as a chat's record is: the address of the page that draws it (TabSearchFactsBuilder), so its name
+        // comes from the title rule's fallback (New Tab page, Cloud start, subagent, chat title, workspace name).
+        var chat = TabSnapshot(surface: surface, kind: .conversation, title: "about:blank", browserRenderer: "frontend")
         chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "install:test", session: session, harness: nil))
         return chat
     }

@@ -67,9 +67,11 @@ extension ActionWakesSession {
         try await newTab(.newTerminalTab, into: &counts)
         try await newTab(.newBrowserTab, into: &counts)
 
-        // Cmd-W on the tab the select step showed: the tab leaves in the key's turn, the daemon's `tab-closed` settles it.
-        let close = ClientTransactionID.generate()
-        counts[.closeTab] = try await measure { store.intend(.closeTabs(surfaces: [s(2)]), transaction: close) }
+        // Cmd-W on the tab the select step showed: the pane's local half of every tab close (`prepareClose`, what
+        // `PaneController.close` runs before it sends), then the daemon's `tab-closed` and the reply's settle.
+        let closed = try tab(s(2)).id
+        counts[.closeTab] = try await measure { _ = try pane(Session.p1).prepareClose([StripTabID(closed)]) }
+        let close = try closeTransaction(s(2))
         counts[.closeTabEcho] = try await measure {
             apply([.tabClosed(tabDelta(Session.p1, s(2), Self.terminalEntity(s(2)), transaction: close))])
             store.noteSettled(close, at: sequence)
@@ -86,8 +88,9 @@ extension ActionWakesSession {
         }
 
         // Pane 13's only tab closes: the tab leaves in the key's turn; the daemon closes the pane and lays the screen out.
-        let last = ClientTransactionID.generate()
-        counts[.closeLastTab] = try await measure { store.intend(.closeTabs(surfaces: [s(7)]), transaction: last) }
+        let only = try tab(s(7)).id
+        counts[.closeLastTab] = try await measure { _ = try pane(Session.p3).prepareClose([StripTabID(only)]) }
+        let last = try closeTransaction(s(7))
         counts[.closeLastTabEcho] = try await measure {
             apply([.tabClosed(tabDelta(Session.p3, s(7), Self.terminalEntity(s(7)), transaction: last)),
                    .paneClosed(paneDelta(Session.p3)),
@@ -143,6 +146,12 @@ extension ActionWakesSession {
             store.noteSettled(transaction, at: sequence)
         }
         try #require(store.tab(surface: made) != nil, "fixture: the daemon's \(step.rawValue) is not listed")
+    }
+
+    /// The transaction of the pending close of `surface` (the close intent `prepareClose` made).
+    private func closeTransaction(_ surface: SurfaceID) throws -> ClientTransactionID {
+        try #require(store.intentLog.entries.last { if case .closeTabs(let surfaces) = $0.kind { surfaces.contains(surface) } else { false } }?.transaction,
+                     "fixture: no close intent for tab \(surface.rawValue)")
     }
 
     private static func terminalEntity(_ surface: SurfaceID) -> TabSnapshot { TabSnapshot(surface: surface, title: "zsh") }
