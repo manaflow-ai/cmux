@@ -72,10 +72,7 @@ struct SimulatedServiceExtension {
             content.body = alert["body"] as? String ?? ""
         } else if let payload = PushPayload(userInfo: body) {
             // No alert given: the text the Worker writes for this payload (`PushBanner` matches its `alert`).
-            let banner = PushBanner(payload: payload)
-            content.title = banner.title
-            content.subtitle = banner.subtitle ?? ""
-            content.body = banner.body
+            PushPresentation.apply(payload, to: content)
         }
         // An unsealed push keeps the category APNs delivers it under, so its long look is the content extension's.
         if let category = aps?["category"] as? String { content.categoryIdentifier = category }

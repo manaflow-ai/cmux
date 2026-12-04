@@ -123,13 +123,17 @@ public struct PushPayload: Codable, Sendable, Equatable {
     public var personInstance: String?
     /// When the Mac posted it (Unix seconds; sealed pushes): an old one replayed later gets no buttons.
     public var postedAt: Int?
+    /// What it is about (the command, the file, the last message, the folder and branch):
+    /// only inside a sealed box (PROTOCOL.md "Sealed push context").
+    public var context: PushContext?
 
     public init(v: Int = 2, mac: String?, macName: String? = nil, kind: PushKind, eventId: String? = nil, agent: String? = nil,
                 place: String? = nil, workspace: String? = nil, workspaceId: String? = nil, tabId: String? = nil,
                 sessionId: String? = nil, permissionId: String? = nil, conversationId: String? = nil, notificationId: String? = nil,
                 title: String? = nil, body: String? = nil, options: [PushOption] = [], questions: [PushQuestion] = [],
                 tail: [String] = [], state: State? = nil, previews: Bool = true, replyable: Bool = false,
-                decisionNonce: String? = nil, personInstance: String? = nil, postedAt: Int? = nil) {
+                decisionNonce: String? = nil, personInstance: String? = nil, postedAt: Int? = nil,
+                context: PushContext? = nil) {
         self.v = v
         self.mac = mac
         self.macName = macName
@@ -155,12 +159,13 @@ public struct PushPayload: Codable, Sendable, Equatable {
         self.decisionNonce = decisionNonce
         self.personInstance = personInstance
         self.postedAt = postedAt
+        self.context = context
     }
 
     enum CodingKeys: String, CodingKey {
         case v, mac, macName, kind, eventId, agent, place, workspace, workspaceId, tabId, sessionId, permissionId, conversationId
         case notificationId, title, body, options, questions, tail, state, previews, replyable, decisionNonce, personInstance
-        case postedAt
+        case postedAt, context
     }
 
     public init(from decoder: any Decoder) throws {
@@ -203,6 +208,7 @@ public struct PushPayload: Codable, Sendable, Equatable {
         decisionNonce = text(.decisionNonce)
         personInstance = text(.personInstance)
         postedAt = try? c.decodeIfPresent(Int.self, forKey: .postedAt)
+        context = try? c.decodeIfPresent(PushContext.self, forKey: .context)
     }
 
     /// Reads `userInfo["cmuxMobile"]`; nil for any other notification.
