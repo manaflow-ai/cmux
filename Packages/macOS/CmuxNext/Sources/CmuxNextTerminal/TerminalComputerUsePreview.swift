@@ -31,19 +31,22 @@ public final class TerminalComputerUsePreview: NSView {
         /// The agent's cursor as a fraction of the window (0...1 from the top left), and its clicks.
         public var pointer: CGPoint?
         public var clicks: Int
+        /// The window's width in points: the cursor is drawn at the window's scale, as the chat's.
+        public var windowWidth: Double?
         /// Where the daemon keeps the card; nil from a daemon that keeps none.
         public var place: Place?
         /// The person hid the card: it shows as the chip.
         public var hidden: Bool
 
         public init(session: String, app: String, done: Bool, frame: String, pointer: CGPoint? = nil, clicks: Int = 0,
-                    place: Place? = nil, hidden: Bool = false) {
+                    windowWidth: Double? = nil, place: Place? = nil, hidden: Bool = false) {
             self.session = session
             self.app = app
             self.done = done
             self.frame = frame
             self.pointer = pointer
             self.clicks = clicks
+            self.windowWidth = windowWidth
             self.place = place
             self.hidden = hidden
         }
@@ -54,10 +57,12 @@ public final class TerminalComputerUsePreview: NSView {
                   let frame = json["frame"] as? String, frame.hasPrefix("data:image/") else { return nil }
             var pointer: CGPoint?
             var clicks = 0
+            var windowWidth: Double?
             if let p = json["pointer"] as? [String: Any], let x = (p["x"] as? NSNumber)?.doubleValue,
                let y = (p["y"] as? NSNumber)?.doubleValue, (0...1).contains(x), (0...1).contains(y) {
                 pointer = CGPoint(x: x, y: y)
                 clicks = (p["click"] as? NSNumber)?.intValue ?? 0
+                windowWidth = (p["windowWidth"] as? NSNumber)?.doubleValue
             }
             var place: Place?
             if let p = json["place"] as? [String: Any], let x = (p["x"] as? NSNumber)?.doubleValue,
@@ -65,7 +70,8 @@ public final class TerminalComputerUsePreview: NSView {
                 place = Place(x: x, y: y, size: (p["size"] as? String).flatMap(Size.init(rawValue:)) ?? .small)
             }
             self.init(session: session, app: json["app"] as? String ?? "", done: json["done"] as? Bool ?? false,
-                      frame: frame, pointer: pointer, clicks: clicks, place: place, hidden: json["hidden"] as? Bool ?? false)
+                      frame: frame, pointer: pointer, clicks: clicks, windowWidth: windowWidth, place: place,
+                      hidden: json["hidden"] as? Bool ?? false)
         }
     }
 
@@ -102,21 +108,45 @@ public final class TerminalComputerUsePreview: NSView {
         }
     }
 
-    /// The close button's fill: a dark translucent circle readable over a light or a dark window,
-    /// as the agent chat's card draws it (`--cu-preview-close-fill`).
+    /// The close and expand buttons' fills, as the agent chat's card draws them
+    /// (`--cu-preview-close-fill`, `-hover`, `-press`): a dark translucent circle readable over a
+    /// light or a dark window.
     static let closeFill = NSColor.black.withAlphaComponent(0.52)
+    static let closeHover = NSColor(white: 0.24, alpha: 0.66)
+    static let closePress = NSColor.black.withAlphaComponent(0.64)
 
-    /// The small card's width; the enlarged one takes up to ``expandedFraction`` of the pane.
+    /// The narrowest a manual resize makes the card (the chat's `COMPUTER_USE_PREVIEW_MIN_WIDTH`).
     public static let minWidth: CGFloat = 140
-    public static let width: CGFloat = 180
-    public static let expandedWidth: CGFloat = 560
-    public static let expandedFraction: CGFloat = 0.6
+    /// The small card's width: a share of the pane's width within bounds (the chat's
+    /// `COMPUTER_USE_PREVIEW_WIDTH`, `--cu-preview-small`); its height is at most
+    /// ``smallHeightShare`` of the pane's.
+    public static let smallWidth = (min: CGFloat(180), share: CGFloat(0.28), max: CGFloat(320))
+    static let smallHeightShare: CGFloat = 0.4
+    /// The enlarged card: up to this share of the pane's width and height (the chat's `data-expanded`).
+    public static let expandedShare: CGFloat = 0.6
+    /// The narrowest pane that shows the card (the chat's `COMPUTER_USE_PREVIEW_MIN_PANE`).
+    public static let minPaneWidth: CGFloat = 600
+    /// The small card's width in a pane `paneWidth` wide.
+    public static func smallWidth(paneWidth: CGFloat) -> CGFloat {
+        min(smallWidth.max, max(smallWidth.min, paneWidth * smallWidth.share)).rounded()
+    }
+
+    /// The agent's cursor box in the window's points (the chat's `CURSOR_POINTS`), the least it is
+    /// drawn and its width without a known window width (`CURSOR_MIN_PX`, `CURSOR_FALLBACK_PX`).
+    static let cursorPoints: CGFloat = 19
+    static let cursorMinWidth: CGFloat = 8
+    static let cursorFallbackWidth: CGFloat = 12
+
+    /// The chat card's motion (`--agent-motion-in`, `-move`, `-out`): in, a fade over `in` and a
+    /// rise and scale from ``enterScale`` over `move`; out, a fade and scale down over `out`.
+    static let motionIn: CFTimeInterval = 0.12
+    static let motionMove: CFTimeInterval = 0.18
+    static let motionOut: CFTimeInterval = 0.08
+    static let enterScale: CGFloat = 0.96
 
     /// How long a done card stays (dimmed, with its check) before it goes by itself: the agent
     /// chat's `COMPUTER_USE_PREVIEW_DONE_LINGER_MS` (webviews computerUsePreview.ts), for parity.
     public static let doneLinger: Duration = .seconds(3)
-    /// The fade of a card that goes by itself, in seconds.
-    static let leaveSeconds: TimeInterval = 0.2
 
     /// A press that moves less than this is a click, more a drag.
     static let dragSlop: CGFloat = 4
@@ -156,7 +186,7 @@ public final class TerminalComputerUsePreview: NSView {
             guard oldValue != movable else { return }
             sizeChanged()
             layoutContents()
-            if gone { isHidden = true } else if isHidden, frameLayer.contents != nil { isHidden = false }
+            updateShown()
         }
     }
     /// The place drawn: ``place``, or with the controls off the top right at small or large.
@@ -168,12 +198,20 @@ public final class TerminalComputerUsePreview: NSView {
     private var hiddenCard: Bool { card != nil && (hiddenHere || card?.hidden == true) }
     /// Dismissed, or done and lingered out: completely hidden with no "Show Preview" chip left behind.
     private var gone: Bool { hiddenCard || (card != nil && settled == card?.session) }
-    /// The width of the pane the card sits in (the host sets it on layout).
-    var paneWidth: CGFloat = 800 { didSet { if oldValue != paneWidth { invalidateIntrinsicContentSize() } } }
+    /// The size of the pane the card sits in (the host sets it on layout). A pane narrower than
+    /// ``minPaneWidth`` shows no card, as the chat's.
+    var paneWidth: CGFloat = 800 {
+        didSet {
+            guard oldValue != paneWidth else { return }
+            invalidateIntrinsicContentSize()
+            updateShown()
+        }
+    }
+    var paneHeight: CGFloat = 600 { didSet { if oldValue != paneHeight { invalidateIntrinsicContentSize() } } }
     /// Where the card may go in its host: the pane less its margins and the find bar (the host
     /// sets it on layout).
     var area: CGRect = CGRect(x: 12, y: 12, width: 776, height: 576) {
-        didSet { if oldValue.size != area.size, expanded || customWidth != nil { invalidateIntrinsicContentSize() } }
+        didSet { if oldValue.size != area.size { invalidateIntrinsicContentSize() } }
     }
 
     private let frameLayer = CALayer()
@@ -185,53 +223,62 @@ public final class TerminalComputerUsePreview: NSView {
     private var cursorPositioned = false
     private let badge = CAShapeLayer()
     private let checkmark = CAShapeLayer()
-    private let closeButton = NSButton()
-    private let fullButton = NSButton()
+    private let closeButton = PreviewChromeButton()
+    private let fullButton = PreviewChromeButton()
     private var aspect: CGFloat = 0.625
     private var decoding: String?
 
-    /// The cursor's size in the card: the preview shows a scaled-down window.
-    static let cursorScale: CGFloat = 0.6
+    /// The cursor's scale in the card: the window's (``cursorPoints`` in the window's points is
+    /// the card's share of its width), at least ``cursorMinWidth`` wide; without a window width,
+    /// ``cursorFallbackWidth`` wide. The chat's `cursorStyle` (cursorArtModel.ts).
+    var cursorScale: CGFloat {
+        let width: CGFloat = if let window = card?.windowWidth, window > 0, bounds.width > 0 {
+            max(Self.cursorMinWidth, Self.cursorPoints / CGFloat(window) * bounds.width)
+        } else {
+            Self.cursorFallbackWidth
+        }
+        return width / Self.cursorPointerWidth
+    }
+    /// The shared cursor's pointer width at scale 1.
+    static var cursorPointerWidth: CGFloat { AgentCursorKite.pointerSize.width }
 
     public init() {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowOpacity = 0.28
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
+        // The chat card's window shadow: its two elevation steps (0 1 2 at 7%, 0 2 6 at 11%) as one.
+        layer?.shadowOpacity = 0.16
+        layer?.shadowRadius = 3
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+        // The window alone, as the chat draws it: no edge and no corners of the card's own.
         frameLayer.masksToBounds = true
-        frameLayer.cornerRadius = 10
         frameLayer.contentsGravity = .resizeAspectFill
-        frameLayer.borderWidth = Metrics.lineWidth(1)
-        dim.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
-        dim.isHidden = true
+        // Done darkens the window (the chat's `brightness(0.45)`), never fades it.
+        dim.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        dim.opacity = 0
         frameLayer.addSublayer(dim)
-        agentCursor.root.transform = CATransform3DMakeScale(Self.cursorScale, Self.cursorScale, 1)
         agentCursor.root.isHidden = true
         frameLayer.addSublayer(agentCursor.root)
-        badge.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 24, height: 24), transform: nil)
-        badge.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
-        badge.fillColor = NSColor.systemGreen.cgColor
-        badge.strokeColor = NSColor.white.cgColor
-        badge.lineWidth = 1.5
+        // A 24 pt success disc with a 2 pt ring in the page's color outside it (the chat's check).
+        badge.path = CGPath(ellipseIn: CGRect(x: 1, y: 1, width: 26, height: 26), transform: nil)
+        badge.bounds = CGRect(x: 0, y: 0, width: 28, height: 28)
+        badge.lineWidth = 2
         badge.isHidden = true
         checkmark.path = Self.check
         checkmark.frame = badge.bounds
         checkmark.fillColor = nil
-        checkmark.strokeColor = NSColor.white.cgColor
-        checkmark.lineWidth = 2.2
+        checkmark.lineWidth = 1.5
         checkmark.lineCap = .round
         checkmark.lineJoin = .round
         badge.addSublayer(checkmark)
         frameLayer.addSublayer(badge)
         layer?.addSublayer(frameLayer)
-        closeButton.image = NSImage.icon(.actionClose, size: 10)
+        closeButton.image = NSImage.icon(.actionClose, size: 12)
         closeButton.contentTintColor = .white
         closeButton.bezelStyle = .circular
         closeButton.isBordered = false
         closeButton.wantsLayer = true
-        closeButton.layer?.cornerRadius = 9 // radius-allow: an 18 pt circle (bezelStyle .circular) floating over the window preview, not a toolbar button
+        closeButton.layer?.cornerRadius = 10 // radius-allow: a 20 pt circle (bezelStyle .circular) floating over the window preview, not a toolbar button
         closeButton.target = self
         closeButton.action = #selector(close)
         // On the press, as the card's own click: live, the release of a click on the card went
@@ -239,12 +286,12 @@ public final class TerminalComputerUsePreview: NSView {
         closeButton.sendAction(on: .leftMouseDown)
         closeButton.setAccessibilityLabel(String(localized: "terminal.computerUsePreview.close", defaultValue: "Hide Preview", bundle: .localizedModule))
         addSubview(closeButton)
-        fullButton.image = NSImage.icon(.viewExpand, size: 10)
+        fullButton.image = NSImage.icon(.viewExpand, size: 12)
         fullButton.contentTintColor = .white
         fullButton.bezelStyle = .circular
         fullButton.isBordered = false
         fullButton.wantsLayer = true
-        fullButton.layer?.cornerRadius = 9 // radius-allow: the 18 pt circle beside the close button, the same chrome
+        fullButton.layer?.cornerRadius = 10 // radius-allow: the 20 pt circle beside the close button, the same chrome
         fullButton.target = self
         fullButton.action = #selector(toggleFull)
         fullButton.sendAction(on: .leftMouseDown)
@@ -266,13 +313,13 @@ public final class TerminalComputerUsePreview: NSView {
         self.card = card
         guard let card else {
             isHidden = true
+            layer?.removeAllAnimations()
             place = Place()
             customWidth = nil
             pending = nil
             hiddenHere = false
             settled = nil
             endLinger()
-            alphaValue = 1
             cursorPositioned = false
             agentCursor.body.removeAllAnimations()
             agentCursor.clearEffects()
@@ -308,12 +355,107 @@ public final class TerminalComputerUsePreview: NSView {
         if previous?.done != card.done || previous?.pointer != card.pointer || clicked {
             layoutContents(animateCursor: sameSession && previous?.pointer != card.pointer, clicked: clicked)
         }
-        if gone {
+        if card.done, previous?.done != true { landDone() }
+        updateShown()
+    }
+
+    /// Whether the card shows: a card with a decoded frame, not dismissed or lingered out, in a
+    /// pane wide enough. It eases in when it comes; ``leave()`` plays its exit.
+    private var shouldShow: Bool {
+        card != nil && !gone && frameLayer.contents != nil && paneWidth >= Self.minPaneWidth
+    }
+
+    private func updateShown() {
+        if shouldShow {
+            layer?.removeAnimation(forKey: "cu-leave-opacity")
+            layer?.removeAnimation(forKey: "cu-leave-transform")
+            guard isHidden else { return }
+            isHidden = false
+            superview?.needsLayout = true
+            enter()
+        } else if !isHidden {
             isHidden = true
-        } else {
-            if alphaValue < 1 { alphaValue = 1 }
-            if isHidden, frameLayer.contents != nil { isHidden = false }
+            superview?.needsLayout = true
         }
+    }
+
+    private var motion: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// `scale` about the card's center, raised by `rise` points (AppKit grows up).
+    private func scaledTransform(_ scale: CGFloat, rise: CGFloat = 0) -> CATransform3D {
+        let size = bounds.size == .zero ? intrinsicContentSize : bounds.size
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        var t = CATransform3DMakeTranslation(center.x, center.y + rise, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        return CATransform3DTranslate(t, -center.x, -center.y, 0)
+    }
+
+    /// The chat card's entry: a fade, a 4 pt rise and a scale from ``enterScale``.
+    private func enter() {
+        guard motion, let layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = Self.motionIn
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let rise = CABasicAnimation(keyPath: "transform")
+        rise.fromValue = NSValue(caTransform3D: scaledTransform(Self.enterScale, rise: -4))
+        rise.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        rise.duration = Self.motionMove
+        rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(fade, forKey: "cu-enter-opacity")
+        layer.add(rise, forKey: "cu-enter-transform")
+    }
+
+    /// The chat card's exit: a fade and scale down over ``motionOut``, then hidden; with motion
+    /// off, hidden at once.
+    private func leave() async {
+        if motion, !isHidden, let layer {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            let shrink = CABasicAnimation(keyPath: "transform")
+            shrink.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+            shrink.toValue = NSValue(caTransform3D: scaledTransform(Self.enterScale))
+            for animation in [fade, shrink] {
+                animation.duration = Self.motionOut
+                animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animation.fillMode = .forwards
+                animation.isRemovedOnCompletion = false
+            }
+            layer.add(fade, forKey: "cu-leave-opacity")
+            layer.add(shrink, forKey: "cu-leave-transform")
+            try? await Task.sleep(for: .milliseconds(Int(Self.motionOut * 1000)))
+        }
+        // A card that came back during the exit stays (``updateShown()`` took the exit off).
+        guard !shouldShow else { return }
+        layer?.removeAnimation(forKey: "cu-leave-opacity")
+        layer?.removeAnimation(forKey: "cu-leave-transform")
+        isHidden = true
+        superview?.needsLayout = true
+    }
+
+    /// Done: the window darkens and the check scales in, as the chat's (`data-done`).
+    private func landDone() {
+        guard motion else { return }
+        let darken = CABasicAnimation(keyPath: "opacity")
+        darken.fromValue = 0
+        darken.toValue = 1
+        darken.duration = Self.motionMove
+        darken.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        dim.add(darken, forKey: "cu-done")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = Self.motionIn
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.8
+        grow.toValue = 1
+        grow.duration = Self.motionMove
+        // The chat's landing curve: fast to full size and never past it.
+        grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        badge.add(fade, forKey: "cu-done-opacity")
+        badge.add(grow, forKey: "cu-done-scale")
     }
 
     /// Starts the linger of a done card, or ends it (and shows the session again) when it runs
@@ -347,19 +489,7 @@ public final class TerminalComputerUsePreview: NSView {
         guard linger?.session == session, card?.session == session, card?.done == true else { return }
         linger = nil
         settled = session
-        guard !isHidden else { return }
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Self.leaveSeconds
-                animator().alphaValue = 0
-            }
-            try? await Task.sleep(for: .seconds(Self.leaveSeconds))
-        }
-        // A card that ran again during the fade stays (``show(_:)`` put its alpha back).
-        guard settled == session, card?.session == session else { return }
-        isHidden = true
-        alphaValue = 1
-        superview?.needsLayout = true
+        await leave()
     }
 
     /// Whether the daemon's `place` has every part of the person's `move`.
@@ -388,7 +518,7 @@ public final class TerminalComputerUsePreview: NSView {
     }
 
     private func updateFullLabel() {
-        let enlarged = expanded || (customWidth.map { $0 > Self.width + 8 } ?? false)
+        let enlarged = expanded || (customWidth.map { $0 > Self.smallWidth(paneWidth: paneWidth) + 8 } ?? false)
         fullButton.setAccessibilityLabel(enlarged
             ? String(localized: "terminal.computerUsePreview.exitFullSize", defaultValue: "Exit Full Size", bundle: .localizedModule)
             : String(localized: "terminal.computerUsePreview.fullSize", defaultValue: "Full Size", bundle: .localizedModule))
@@ -427,8 +557,8 @@ public final class TerminalComputerUsePreview: NSView {
             CATransaction.setDisableActions(true)
             self.frameLayer.contents = image
             CATransaction.commit()
-            if self.card != nil, !self.gone { self.isHidden = false }
             if resized { self.invalidateIntrinsicContentSize() }
+            self.updateShown()
             self.superview?.needsLayout = true
         }
     }
@@ -457,8 +587,15 @@ public final class TerminalComputerUsePreview: NSView {
             let width = min(maxWidthInArea, max(Self.minWidth, customWidth))
             return NSSize(width: width.rounded(), height: (width * aspect).rounded())
         }
-        let target = expanded ? min(Self.expandedWidth, max(Self.width, paneWidth * Self.expandedFraction)) : Self.width
-        let width = min(maxWidthInArea, target)
+        // The window fits a box, as the chat's image fits its max width and height: small, a share
+        // of the pane's width and at most a share of its height; enlarged, a larger share of both.
+        let box: CGSize = if expanded {
+            CGSize(width: paneWidth * Self.expandedShare, height: min(paneHeight * Self.expandedShare, area.height))
+        } else {
+            CGSize(width: Self.smallWidth(paneWidth: paneWidth),
+                   height: min(Self.smallWidth(paneWidth: paneWidth), paneHeight * Self.smallHeightShare))
+        }
+        let width = max(1, min(maxWidthInArea, box.width, box.height / max(aspect, 0.01)))
         return NSSize(width: width.rounded(), height: (width * aspect).rounded())
     }
 
@@ -488,18 +625,19 @@ public final class TerminalComputerUsePreview: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         frameLayer.frame = bounds
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        layer?.shadowPath = CGPath(rect: bounds, transform: nil)
         dim.frame = frameLayer.bounds
         let done = card?.done ?? false
-        dim.isHidden = !done
+        dim.opacity = done ? 1 : 0
         badge.isHidden = !done
+        let scale = cursorScale
+        agentCursor.root.transform = CATransform3DMakeScale(scale, scale, 1)
         badge.position = CGPoint(x: bounds.midX, y: bounds.midY)
         if let pointer = card?.pointer, !done {
             agentCursor.root.isHidden = false
             // AppKit layers grow up; the pointer's y is from the top. The cursor's root is scaled,
             // so its points are the frame's divided by the scale.
-            let target = CGPoint(x: pointer.x * bounds.width / Self.cursorScale,
-                                 y: (1 - pointer.y) * bounds.height / Self.cursorScale)
+            let target = CGPoint(x: pointer.x * bounds.width / scale, y: (1 - pointer.y) * bounds.height / scale)
             let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if animateCursor, cursorPositioned, !reduceMotion {
                 agentCursor.glide(to: target, animated: true, speed: 1)
@@ -514,18 +652,23 @@ public final class TerminalComputerUsePreview: NSView {
             agentCursor.place(at: agentCursor.tip ?? .zero)
         }
         CATransaction.commit()
-        closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
-        fullButton.frame = CGRect(x: max(28, bounds.width - 24), y: bounds.height - 24, width: 18, height: 18)
+        // The chat's buttons: 20 pt circles 8 pt in from the window's top corners.
+        closeButton.frame = CGRect(x: 8, y: bounds.height - 28, width: 20, height: 20)
+        fullButton.frame = CGRect(x: max(32, bounds.width - 28), y: bounds.height - 28, width: 20, height: 20)
         performWithTheme {
-            frameLayer.borderColor = Palette.separator.cgColor
-            closeButton.layer?.backgroundColor = Self.closeFill.cgColor
-            fullButton.layer?.backgroundColor = Self.closeFill.cgColor
+            // The check's ring and glyph are the page's opaque color, never a fixed white: a dark
+            // theme's success green is light (the chat's `--acpmux-base`, `--agent-page-bg`).
+            badge.fillColor = Palette.success.cgColor
+            badge.strokeColor = Palette.pageBackground.cgColor
+            checkmark.strokeColor = Palette.pageBackground.cgColor
+            closeButton.paint()
+            fullButton.paint()
         }
     }
 
     /// Where the cursor's tip is drawn in the card's frame (tests).
     var cursorTip: CGPoint? {
-        agentCursor.tip.map { CGPoint(x: $0.x * Self.cursorScale, y: $0.y * Self.cursorScale) }
+        agentCursor.tip.map { CGPoint(x: $0.x * cursorScale, y: $0.y * cursorScale) }
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -645,7 +788,7 @@ public final class TerminalComputerUsePreview: NSView {
     /// one shrinks back to resting size. Never takes over the whole pane.
     public func toggleExpanded() {
         guard card != nil else { return }
-        let enlarged = expanded || (customWidth.map { $0 > Self.width + 8 } ?? false)
+        let enlarged = expanded || (customWidth.map { $0 > Self.smallWidth(paneWidth: paneWidth) + 8 } ?? false)
         customWidth = nil
         move(Move(size: enlarged ? .small : .large))
     }
@@ -661,9 +804,9 @@ public final class TerminalComputerUsePreview: NSView {
         guard let session = card?.session else { return }
         endLinger()
         hiddenHere = true
-        isHidden = true
-        superview?.needsLayout = true
         onClose?(session)
+        // task-owner: the card's exit; a card shown again meanwhile stays (``leave()``).
+        Task { [weak self] in await self?.leave() }
     }
 
     private static func label(_ card: Card) -> String {
@@ -678,12 +821,54 @@ public final class TerminalComputerUsePreview: NSView {
             : String(localized: "terminal.computerUsePreview.running", defaultValue: "\(app), live", bundle: .localizedModule)
     }
 
-    /// The white check on the green disc (24 pt).
+    /// The check on the disc: the chat's 12 pt check icon, centered in the 28 pt badge (y up).
     private static let check: CGPath = {
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 7, y: 12.5))
-        path.addLine(to: CGPoint(x: 10.5, y: 9))
-        path.addLine(to: CGPoint(x: 17, y: 15.5))
+        path.move(to: CGPoint(x: 10, y: 14))
+        path.addLine(to: CGPoint(x: 12.5, y: 11.5))
+        path.addLine(to: CGPoint(x: 18, y: 17))
         return path
     }()
+}
+
+/// The card's close and expand buttons: the chat's dark circles, lighter under the pointer and
+/// darker while pressed (`--cu-preview-close-hover`, `-press`).
+final class PreviewChromeButton: NSButton {
+    private var hovering = false
+    private var pressed = false
+    private var hoverArea: NSTrackingArea?
+
+    func paint() {
+        let fill = pressed ? TerminalComputerUsePreview.closePress : hovering ? TerminalComputerUsePreview.closeHover
+            : TerminalComputerUsePreview.closeFill
+        layer?.backgroundColor = fill.cgColor
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        paint()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        paint()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        paint()
+        super.mouseDown(with: event)
+        pressed = false
+        paint()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

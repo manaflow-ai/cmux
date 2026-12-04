@@ -33,6 +33,7 @@ struct TerminalComputerUsePreviewTests {
                                    "frame": Self.frame, "pointer": ["x": 0.5, "y": 0.25, "click": 3, "windowWidth": 400]]
         let card = try #require(TerminalComputerUsePreview.Card(json: json))
         #expect(card.app == "Calculator" && !card.done && card.pointer == CGPoint(x: 0.5, y: 0.25) && card.clicks == 3)
+        #expect(card.windowWidth == 400)
         #expect(TerminalComputerUsePreview.Card(json: ["session": "s", "frame": "https://example.com/x.jpg"]) == nil)
         #expect(TerminalComputerUsePreview.image(fromDataURL: Self.frame)?.width == 40)
     }
@@ -49,15 +50,16 @@ struct TerminalComputerUsePreviewTests {
         for _ in 0..<200 where card.isHidden { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!card.isHidden)
         host.layoutSubtreeIfNeeded()
-        #expect(card.frame.width == TerminalComputerUsePreview.width)
-        #expect(abs(card.frame.height - 112.5) <= 1) // 40x25 at 180 wide
+        // Small: 28% of the 1000 pt pane (the chat's --cu-preview-small), 40x25 at 280 wide.
+        #expect(card.frame.width == 280)
+        #expect(abs(card.frame.height - 175) <= 1)
         #expect(card.frame.maxY > host.bounds.height - 40 && card.frame.maxX > host.bounds.width - 60) // top-trailing
         card.toggleExpanded()
         host.layoutSubtreeIfNeeded()
-        #expect(card.frame.width == TerminalComputerUsePreview.expandedWidth)
+        #expect(card.frame.width == 600, "enlarged: 60% of the pane's width (its height allows 672)")
         card.toggleExpanded()
         host.layoutSubtreeIfNeeded()
-        #expect(card.frame.width == TerminalComputerUsePreview.width)
+        #expect(card.frame.width == 280)
         // Done keeps the frame; a new session's card starts small.
         card.toggleExpanded()
         card.show(Self.card(done: true))
@@ -155,7 +157,7 @@ struct TerminalComputerUsePreviewTests {
         card.show(Self.card())
         card.toggleFull()
         #expect(card.expanded && !card.full && sizes == [.large])
-        #expect(card.intrinsicContentSize.width <= TerminalComputerUsePreview.expandedWidth)
+        #expect(card.intrinsicContentSize.width <= card.paneWidth * TerminalComputerUsePreview.expandedShare)
         card.toggleExpanded()
         #expect(card.place.size == .small && sizes == [.large, .small])
     }
@@ -246,6 +248,53 @@ struct TerminalComputerUsePreviewTests {
         host.layoutSubtreeIfNeeded()
         #expect(card.frame.origin == dragged, "the card stays under the pointer")
         #expect(moves.isEmpty, "the App hears the move on release, not on every drag event")
+    }
+
+    /// The chat card's sizes (computerUsePreview.css): small is 28% of the pane's width within
+    /// 180...320 and at most 40% of its height; a tall window fits that height.
+    @Test func theSmallCardFollowsThePaneAsTheChatsDoes() {
+        #expect(TerminalComputerUsePreview.smallWidth(paneWidth: 500) == 180)
+        #expect(TerminalComputerUsePreview.smallWidth(paneWidth: 1000) == 280)
+        #expect(TerminalComputerUsePreview.smallWidth(paneWidth: 2000) == 320)
+        let card = TerminalComputerUsePreview()
+        card.area = CGRect(x: 12, y: 12, width: 976, height: 676)
+        card.paneWidth = 1000
+        card.paneHeight = 500
+        card.show(Self.card())
+        // A 40x25 window: the 280 pt box's height is 200 (40% of 500), so 280 wide fits it.
+        #expect(card.intrinsicContentSize == NSSize(width: 280, height: 175))
+        card.paneHeight = 300
+        // 120 pt high at most: 192 wide.
+        #expect(card.intrinsicContentSize == NSSize(width: 192, height: 120))
+    }
+
+    /// A pane narrower than the chat's COMPUTER_USE_PREVIEW_MIN_PANE shows no card; wider again, it shows.
+    @Test func aNarrowPaneShowsNoCard() async throws {
+        let card = TerminalComputerUsePreview()
+        card.show(Self.card())
+        for _ in 0..<200 where card.isHidden { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!card.isHidden)
+        card.paneWidth = 599
+        #expect(card.isHidden)
+        card.paneWidth = 600
+        #expect(!card.isHidden)
+    }
+
+    /// The cursor is drawn at the window's scale, as the chat's (cursorArtModel.ts cursorStyle).
+    @Test func theCursorIsDrawnAtTheWindowsScale() {
+        let card = TerminalComputerUsePreview()
+        card.frame = CGRect(x: 0, y: 0, width: 400, height: 250)
+        var shown = Self.card()
+        shown.windowWidth = 800
+        card.show(shown)
+        let pointer = TerminalComputerUsePreview.cursorPointerWidth
+        #expect(abs(card.cursorScale * pointer - 9.5) < 0.001, "19 pt in an 800 pt window drawn 400 wide")
+        shown.windowWidth = 4000
+        card.show(shown)
+        #expect(abs(card.cursorScale * pointer - 8) < 0.001, "never under 8 pt")
+        shown.windowWidth = nil
+        card.show(shown)
+        #expect(abs(card.cursorScale * pointer - 12) < 0.001, "12 pt without a window width")
     }
 
     /// The tip is drawn in the scaled cursor's points, so it comes back within rounding.

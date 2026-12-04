@@ -194,6 +194,6 @@ public final class ComputerUsePreviewRouter {
         let place = chat.place.map { TerminalComputerUsePreview.Place(x: $0.x, y: $0.y, size: .init(rawValue: $0.size.rawValue) ?? .small) }
         return TerminalComputerUsePreview.Card(session: chat.session, app: chat.app, done: chat.done, frame: chat.frame ?? "",
                                                pointer: chat.pointer.map { CGPoint(x: $0.x, y: $0.y) }, clicks: Int(chat.pointer?.click ?? 0),
-                                               place: place, hidden: chat.hidden)
+                                               windowWidth: chat.pointer?.windowWidth, place: place, hidden: chat.hidden)
     }
 }

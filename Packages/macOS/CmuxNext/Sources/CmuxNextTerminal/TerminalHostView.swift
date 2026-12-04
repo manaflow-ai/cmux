@@ -527,8 +527,11 @@ public final class TerminalHostView: NSView {
             }
             if !bar.isHidden { findBottom = min(findBottom, frame.minY) }
         }
+        // The pane's size first, even while the card is hidden: a pane too narrow for it shows none,
+        // and one that grows wide enough shows it again.
+        computerUsePreview?.paneWidth = bounds.width
+        computerUsePreview?.paneHeight = bounds.height
         if let computerUsePreview, !computerUsePreview.isHidden {
-            computerUsePreview.paneWidth = bounds.width
             let top = findBottom < bounds.height ? findBottom - inset : bounds.height - inset
             // Where the person dragged it inside the pane; a new card at the top-trailing corner.
             computerUsePreview.area = CGRect(x: inset, y: inset, width: max(0, bounds.width - scrollerWidth - inset * 2),
