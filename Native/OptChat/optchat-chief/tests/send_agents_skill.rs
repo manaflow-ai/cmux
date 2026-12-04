@@ -143,7 +143,14 @@ fn the_agent_harnesses_skill_learns_models_and_approval_modes() {
     ] {
         assert!(text.contains(needle), "agent-harnesses lacks {needle:?}");
     }
-    for word in ["claude-opus-", "claude-sonnet-", "gpt-", "gemini-", "sr2", "/Users/"] {
+    for word in [
+        "claude-opus-",
+        "claude-sonnet-",
+        "gpt-",
+        "gemini-",
+        "sr2",
+        "/Users/",
+    ] {
         assert!(!text.contains(word), "agent-harnesses names {word:?}");
     }
 }
