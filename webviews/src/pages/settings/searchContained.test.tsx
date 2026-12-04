@@ -38,10 +38,13 @@ test("a search marks the sidebar, never the page's root", async () => {
 });
 
 test("the two-column sidebar is a contained box; the stacked one is not", () => {
-  const css = readFileSync(join(import.meta.dir, "layout.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const wide = /@media not all and \(max-width: 600px\)\s*\{\s*\.settings > \.sidebar\s*\{([^}]*)\}/.exec(css);
+  const read = (name: string) => readFileSync(join(import.meta.dir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const layout = read("layout.css");
+  const wide = /@media \(min-width: 601px\)\s*\{\s*\.settings > \.sidebar\s*\{([^}]*)\}\s*\}/.exec(layout);
   expect(wide?.[1] ?? "").toContain("contain: strict");
-  // Only the two-column layout: no rule outside that media block contains the sidebar.
-  const outside = css.replace(wide?.[0] ?? "", "");
-  expect(/\.sidebar\s*\{[^}]*contain:/.test(outside)).toBe(false);
+  // Only the two-column layout: no other rule in the page's stylesheets contains the sidebar.
+  for (const name of ["styles.css", "layout.css", "refined.css", "look.css"]) {
+    const css = name === "layout.css" ? layout.replace(wide?.[0] ?? "", "") : read(name);
+    expect({ name, contained: /\.sidebar\s*\{[^}]*contain:/.test(css) }).toEqual({ name, contained: false });
+  }
 });

@@ -50,8 +50,8 @@
    box would lay out the category page beside it too, the largest part of the page. In two columns
    the grid gives the sidebar its size (its track's width, the page's height), so it can be a
    contained box. Stacked under 600 px it takes its height from its content, so it is not
-   (searchContained.test). */
-@media not all and (max-width: 600px) {
+   (searchContained.test). The breakpoint is the one the two-column tone rules use (look.css). */
+@media (min-width: 601px) {
   .settings > .sidebar {
     contain: strict;
   }
