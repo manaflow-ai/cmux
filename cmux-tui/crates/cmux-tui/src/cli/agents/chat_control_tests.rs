@@ -48,18 +48,6 @@ fn a_peer_chat_names_the_peer_and_carries_no_env() {
     assert!(parse_new(&["--peer="]).is_err());
 }
 
-/// A chat `chat new` starts here opens as one of the person's chats (cmux#74099): it asks acpmux
-/// to start it as New Agent Chat's (`openedForPerson`), so Chief's chats take the warm spare and
-/// the person's gateway class. A peer ignores the ask from another daemon, so none goes there.
-#[test]
-fn a_chat_here_is_opened_for_the_person() {
-    let key = "0123456789abcdef0123456789abcdef";
-    let here = parse_new(&["--harness", "claude", "--", "go"]).unwrap();
-    assert_eq!(session_meta(&here, key).get("openedForPerson"), Some(&json!(true)));
-    let there = parse_new(&["--peer", "studio", "--", "go"]).unwrap();
-    assert_eq!(session_meta(&there, key).get("openedForPerson"), None);
-}
-
 /// `--role topic:T` (repeatable, `cmux chat --topic`) goes in `_meta.acpmux.roles`, here and on
 /// a peer alike, so the daemon that starts it claims the address at the start.
 #[test]

@@ -954,14 +954,14 @@ impl Hub {
             cwd,
             // A fork sees what its parent saw, but never its own folder twice.
             additional_directories: fork_dirs,
-            // A fork is the person's new chat: its parent's stop condition (a Chief's goal) and
-            // whether an agent opened it for the person stay with the parent.
+            // A fork is the person's new chat: its parent's stop condition (a Chief's goal) stays
+            // with the parent.
             stop_condition: None,
             stop_condition_sent: false,
             // A fork of a read-only chat stays read-only (`restricted.rs`).
             restricted: parent_meta.restricted,
-            opened_for_person: false,
-            // A new chat: never its parent's native session ids (parent_id reaches its history).
+            // A fork is a new chat. Its parent transcript is authorized through parent_id; it
+            // must not inherit the parent's historical native session ids as its own.
             previous_agent_session_ids: Vec::new(),
             retired_agent_session_ids: Vec::new(),
             // The id was produced by this fork's actual harness, not by the parent's creation

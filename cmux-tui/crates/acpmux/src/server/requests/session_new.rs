@@ -134,9 +134,6 @@ pub(super) async fn create(
     // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
     let restricted = crate::hub::restricted::requested(meta)?;
     let policy = if restricted { crate::hub::restricted::start_policy(policy)? } else { policy };
-    // Opened in the app as one of the person's chats (`hub/host_level.rs`): `cmux agents chat
-    // new`. Only from this machine: a Web or peer connection's ask is ignored.
-    let opened_for_person = opened_for_person(meta)? && !conn.origin.web_class();
     // Its parent is the session this connection proved it runs in (`hub/lineage.rs`):
     // an agent's `acpmux new`. An adopted chat or an ephemeral run is nobody's child.
     let parent_ask = crate::hub::lineage::parent_ask(meta)?;
@@ -264,7 +261,6 @@ pub(super) async fn create(
         additional_directories,
         stop_condition,
         restricted,
-        opened_for_person,
         person: person_asks(conn),
         wait_start: asks_to_wait_on_its_harness(conn, &params),
         // Purged by its creator after its work (Chief compactor nodes): its prompt
@@ -342,18 +338,3 @@ pub(super) async fn create(
         "_meta": {"acpmux": summary},
     }))
 }
-
-/// `_meta.acpmux.openedForPerson`: absent, null or false is no; anything but a boolean is refused.
-pub(crate) fn opened_for_person(meta: Option<&Value>) -> Result<bool, RpcError> {
-    match meta.and_then(|m| m.get(OPENED_FOR_PERSON)) {
-        None | Some(Value::Null) => Ok(false),
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => {
-            Err(RpcError::invalid_params(format!("{OPENED_FOR_PERSON}: must be true or false"))
-                .with_data(json!({"reason": "opened_for_person.invalid"})))
-        }
-    }
-}
-
-/// The `_meta.acpmux` field of a chat opened in the app for the person, asked and answered.
-pub(crate) const OPENED_FOR_PERSON: &str = "openedForPerson";

@@ -116,7 +116,6 @@ impl Hub {
             additional_directories,
             stop_condition,
             restricted,
-            opened_for_person,
             person,
             wait_start,
             throwaway,
@@ -350,7 +349,7 @@ impl Hub {
         if restricted && !super::restricted::kept_by(&profile) {
             return Err(super::restricted::unsupported(&meta.harness));
         }
-        (meta.restricted, meta.opened_for_person) = (restricted, opened_for_person);
+        meta.restricted = restricted;
         meta.vm_boundary = remote && vm_boundary;
         meta.subsession = subsession;
         meta.lineage = lineage;
@@ -362,16 +361,18 @@ impl Hub {
         // A pooled session of exactly this shape (`pool/`) gives the session its id; `ensure_child`
         // then takes it instead of starting cold. Never with this session's own env, route or
         // disallowed tools, nor in a folder a sub-session start checked: a pooled harness started
-        // wherever the path led. Only the person's chat, or one an agent opened for them
-        // (`host_level.rs`): Claude Code and the Codex bridge take the person's suggestion setting
-        // at start. Each unmet rule is named (`startPoolWhy`: what kept a Cloud start off it).
+        // wherever the path led. Never for an agent's create (`starter`): the warm agent is kept
+        // for the person's next chat, which never waits behind a lane's start. Claude Code
+        // and the Codex app-server bridge pick the person's prompt suggestion setting when
+        // the pooled process starts, so only a person's chat can take those processes.
+        // Every rule a create fails names why it is unshaped (`startPoolWhy`), so a Cloud
+        // start's row says what kept it off the pool (goal `cloud-instant-start`).
         let failed: Vec<&str> = [
             (fixed_id.is_some(), "fixed_id"),
             (adopt.is_some(), "adopt"),
-            (starter.is_some() && !opened_for_person, "agent_starter"),
+            (starter.is_some(), "agent_starter"),
             (
                 super::pool::uses_prompt_suggestions(&profile)
-                    && !opened_for_person
                     && !super::host_level::pool_serves_person(
                         meta.created_by.as_ref(),
                         person,
@@ -380,7 +381,7 @@ impl Hub {
                 "not_person",
             ),
             // A Cloud chat's Claude auth choice keys its entry (`PrewarmShape::claude_auth`).
-            (!crate::session_env::pool_shape_ok(&meta.session_env), "session_env"),
+            (!crate::claude_cloud_auth::only_auth_choice(&meta.session_env), "session_env"),
             (route.is_some(), "route"),
             (!meta.tools.off.is_empty(), "tools_off"),
             (!meta.additional_directories.is_empty(), "additional_directories"),
@@ -412,8 +413,7 @@ impl Hub {
         };
         // Only a shape with no credential of its own is remembered for a spare or the last-used
         // role: those start with no credential, so they never hold one.
-        let claimable =
-            shaped && credential.is_none() && crate::session_env::bare(&meta.session_env);
+        let claimable = shaped && credential.is_none() && meta.session_env.is_empty();
         // Every way out of here (an error, or this future dropped) before
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));
@@ -757,8 +757,8 @@ impl Hub {
             creation_guard.disarm();
             return Err(e);
         }
-        // An agent's create warms nothing but one opened for the person: the pool is theirs.
-        if adopt.is_none() && (starter.is_none() || opened_for_person) {
+        // An agent's create warms nothing: the pool is the person's (`pool/`).
+        if adopt.is_none() && starter.is_none() {
             self.pool_note_used(&session, claimable);
         }
         creation_guard.disarm();

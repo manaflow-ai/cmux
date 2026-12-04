@@ -367,7 +367,6 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         stop_condition: None,
         stop_condition_sent: false,
         restricted: false,
-        opened_for_person: false,
         agent_session_id: d.agent_session_id,
         previous_agent_session_ids: Vec::new(),
         retired_agent_session_ids: Vec::new(),
