@@ -19143,6 +19143,10 @@
       }
     },
     "request:update-frontend-browser-tab": {
+      "/engine": {
+        "ty": "string",
+        "nullable": true
+      },
       "/favicon_url": {
         "ty": "string",
         "nullable": true

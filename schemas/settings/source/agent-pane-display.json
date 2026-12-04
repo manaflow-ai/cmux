@@ -1580,7 +1580,9 @@
             "thoughts",
             "reasoning",
             "tool output",
-            "tools"
+            "tools",
+            "hooks",
+            "ctrl+o"
           ]
         },
         {
