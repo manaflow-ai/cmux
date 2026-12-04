@@ -40,9 +40,7 @@ extension DebugMouse {
     }
 
     /// An in-tree page (its view is in the cmux window): the press and release go to the view under the point in
-    /// `content` (`x`,`y` top-left points in the page, default its center), as AppKit hands them on in a key window,
-    /// after the agent panes' gesture monitors judged the press as the local monitor does a real one: a person's click
-    /// on a chat link opens it (https://github.com/manaflow-ai/cmux/issues/74662).
+    /// `content` (`x`,`y` top-left points in the page, default its center), as AppKit hands them on in a key window (the pane monitors first).
     private static func clickInTreePage(_ content: NSView, in window: NSWindow, params: [String: JSONValue],
                                         windowID: String, services: AppServices) -> JSONValue {
         let size = content.bounds.size
@@ -56,8 +54,7 @@ extension DebugMouse {
               target === content || target.isDescendant(of: content) else {
             return .object(["error": .string("no page view under the point")])
         }
-        DebugNativeInput.runPaneMonitors(events[0], in: window, services: services)
-        SyntheticInput.click(target, down: events[0], up: events[1])
+        DebugNativeInput.runPaneMonitors(events[0], in: window, services: services); SyntheticInput.click(target, down: events[0], up: events[1])
         return .object(["window": .string(windowID), "x": .number(local.x), "y": .number(local.y), "in_tree": .bool(true),
                         "view": .string(String(describing: type(of: target))), "delivered": .number(2)])
     }

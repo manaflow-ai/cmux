@@ -109,7 +109,7 @@ public final class LinkRouter {
 
     /// `program`: a terminal program asked for the link (``openTerminalLink``), so a background tab still shows (``openProgramLink``).
     private func open(_ url: URL, otherTarget: Bool, explicit: Bool, background: Bool, source: String?, program: Bool) -> LinkRouting.Target? {
-        if appLink(url, Click(otherTarget: otherTarget, explicit: explicit, background: background, source: source)) { return nil }
+        if openApp(url, Click(otherTarget: otherTarget, explicit: explicit, background: background, source: source)) { return nil }
         let target = target(for: url, otherTarget: otherTarget, explicit: explicit)
         open(url, in: target, background: background, source: source, program: program)
         return target
@@ -193,6 +193,13 @@ public final class LinkRouter {
     public func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Opens a cmux app link in the app (``appLink``), recording `cmux:<url>` (DEBUG); false when it is no app link.
+    public func openApp(_ url: URL, _ click: Click = Click()) -> Bool {
+        guard appLink(url, click) else { return false }
+        record("cmux:" + url.absoluteString)
+        return true
     }
 
     /// Records `entry` (DEBUG); true when the open must not happen (a recording run).
