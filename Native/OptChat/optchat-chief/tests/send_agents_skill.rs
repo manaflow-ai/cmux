@@ -104,6 +104,17 @@ fn shipped_skill(name: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+#[test]
+fn opencode_auto_is_listed_as_skipping_every_prompt() {
+    let text = shipped_skill("agent-harnesses");
+    let row = text
+        .split("| OpenCode |")
+        .nth(1)
+        .and_then(|r| r.split(" | ").nth(2))
+        .expect("an OpenCode row with three levels");
+    assert!(row.contains("`--auto`"), "{row}");
+}
+
 /// Models and permission flags go stale, so the shipped harness skill names no model id,
 /// gives every agent's three approval levels, asks the person once per agent and keeps
 /// to the answer, and fixes its notes when a flag or model is refused.
@@ -119,9 +130,11 @@ fn the_agent_harnesses_skill_learns_models_and_approval_modes() {
         "`--yolo`",
         "`--mode auto`",
         "`--auto`",
-        "`--policy approve-all`",
+        "`permissions.<family>=yolo`",
+        "names the level it runs at now and every option in full",
+        "pass no `--mode` or `--policy` over it",
         "Ask once per agent the person uses",
-        "Never pick the skip-all level yourself.",
+        "Never choose a level above these yourself.",
         "Never go above it",
         "When a flag is gone or renamed",
         "ask the person again which level they want",

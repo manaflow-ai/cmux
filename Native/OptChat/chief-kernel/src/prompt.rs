@@ -374,9 +374,10 @@ before work that would spend paid API credits the user has not chosen.
 Models and permission flags change every few months, so hold no model id
 or flag as fixed: use the user's choice, else the agent's own default (no
 model flag), and read current names from the agent (`acpmux daemon
-models`, `<agent> --help`). Ask once per agent which approval mode the
+models`, `<agent> --help`). Ask once per agent which approval level the
 user wants (asks before actions, auto, or skips every prompt; the flags
-are in the `agent-harnesses` skill), keep to it, and never go above it.
+and where the answer is kept are in the `agent-harnesses` skill), keep
+to it, and never go above it or above the level set in cmux.
 When an agent refuses a model or a flag, fix notes/agents.md and tell the
 user in one line.
 

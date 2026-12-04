@@ -7,14 +7,17 @@ cmux-managed: true
 # Agent harnesses: models and approval modes
 
 Models and flags change every few months. This skill holds no current
-model id on purpose. The person's choices live in two places you keep:
+model id on purpose. The person's choices live in places you keep:
 
 - `notes/agents.md`: per agent, how the person starts it (agent chat or
-  terminal), its model, effort, approval mode, gateway, and limits, each
+  terminal), its model, effort, approval level, gateway, and limits, each
   with the date you learned or checked it.
-- `acpmux defaults <family> model=... effort=... policy=...`: the same
-  choice on this machine, so every agent chat that cmux starts uses it.
-  Read it with `acpmux defaults`. Write it only with the person's answer.
+- `acpmux defaults <family> model=... effort=...`: the model and effort
+  every agent chat of that family starts on, on this machine.
+- `acpmux config --set permissions.<family>=ask|standard|yolo`: the
+  approval level every new agent chat of that family starts in. Read the
+  current values with `acpmux defaults` and `acpmux config`. Write them
+  only with the person's answer.
 
 ## 1. Models: never hard-code one
 
@@ -35,36 +38,39 @@ model id on purpose. The person's choices live in two places you keep:
   person's rule names an older id, tell the person once and ask: reply
   `move to <new id>` or `keep <old id>`.
 
-## 2. Approval modes: the person picks, once per agent
+## 2. Approval levels: the person picks, once per agent
 
 Each agent has three levels. The names below were checked on 2026-12-03
 (claude 2.1.335, codex-cli 0.174.0, agy 1.5.23, opencode 2.4.3).
 
 | Agent | Asks before actions | Auto (a classifier or reviewer approves safe steps) | Skips every prompt |
 |---|---|---|---|
-| Claude Code | `--permission-mode manual` (or `acceptEdits`) | `--permission-mode auto` | `--dangerously-skip-permissions` (or `--permission-mode bypassPermissions`) |
-| Codex | `-a on-request -s workspace-write` | `--approve-for-me` | `--yolo` (hidden alias of `--dangerously-bypass-approvals-and-sandbox`) |
-| Antigravity (`agy`) | default, or `--mode accept-edits` | `--mode auto` | `--dangerously-skip-permissions` |
-| OpenCode | default | `--auto` | none separate; `--auto` is the widest |
-| Cursor's CLI | default, `--sandbox` | `--auto-review` | `-f` / `--force` (alias `--yolo`) |
-| An agent chat in cmux | `--policy ask` | `--mode auto`, or `--policy approve-edits` | `--policy approve-all` |
+| Claude Code | `--permission-mode manual`, or `acceptEdits` (edits run, commands ask) | `--permission-mode auto` | `--dangerously-skip-permissions` (or `--permission-mode bypassPermissions`) |
+| Codex | `-a on-request -s workspace-write` (interactive `codex`; `codex exec` takes no `-a` and never asks, so give it `-s read-only` or `-s workspace-write`) | `--approve-for-me` | `--yolo` (a hidden alias of `--dangerously-bypass-approvals-and-sandbox`) |
+| Antigravity (`agy`) | its default, or `--mode accept-edits` | `--mode auto` | `--dangerously-skip-permissions` |
+| OpenCode | its default | none | `--auto` (approves every permission its config does not deny) |
+| Cursor's CLI | its default, or `--sandbox enabled` | `--auto-review` | `-f` / `--force` (alias `--yolo`) |
+| An agent chat in cmux | `permissions.<family>=ask` | `standard` (the agent's own start mode); Claude's Auto for one chat: `--mode auto` (cmux can refuse it; then say so) | `permissions.<family>=yolo` (full access) |
 
 Rules:
 
 - Ask once per agent the person uses, before its first unattended task,
-  in one self-contained line with every option in full. Example: "Claude
-  Code: reply `ask me` (it waits for your OK on edits and commands),
-  `auto` (`--permission-mode auto`: a classifier approves safe steps and
-  asks on risky ones) or `skip all` (`--dangerously-skip-permissions`:
-  nothing asks; only for a sandbox or a machine you trust)."
-- Until the person answers, use the asking level. Never pick the
-  skip-all level yourself.
-- Save the answer in notes/agents.md and as `policy=` in `acpmux
-  defaults <family>`. Use exactly that level every time. Never go above
-  it, even when a task would be faster. A one-task exception needs the
-  person's words for that task.
-- The skip-all level in a shared or production checkout is still bound by
-  the person's other rules (landing, outside actions).
+  in one self-contained line that names the level it runs at now and
+  every option in full. Example: "Claude Code chats start with every
+  prompt skipped (your cmux setting). Reply `keep skip all`, `auto` (a
+  classifier approves safe steps and asks on risky ones) or `ask me` (it
+  waits for your OK on edits and commands)."
+- Until the person answers: an agent chat in cmux starts at the level
+  the person or their administrator set in cmux (Settings, or `acpmux
+  config`); pass no `--mode` or `--policy` over it. A terminal agent starts
+  with no approval flag, at its own default. Never choose a level above
+  these yourself.
+- Save the answer in notes/agents.md, and for agent chats with `acpmux
+  config --set permissions.<family>=...`. Use exactly that level every
+  time. Never go above it, even when a task would be faster. A one-task
+  exception needs the person's words for that task.
+- Whatever the level, the person's other rules (landing, outside
+  actions) still hold.
 
 ## 3. Stale flags: check, then fix your notes
 
@@ -72,10 +78,9 @@ Rules:
   check it: `<cli> --help` (Codex hides `--yolo` from its help; check
   `--dangerously-bypass-approvals-and-sandbox` there instead).
 - When a flag is gone or renamed, or the CLI prints a deprecation
-  warning: use the new spelling, fix the row in notes/agents.md (and in
-  this table's copy there), date it, and tell the person in one line
-  (for example: "Codex renamed `--old-flag` to `--new-flag`; I use the
-  new one.").
+  warning: use the new spelling, fix the row in notes/agents.md, date it,
+  and tell the person in one line (for example: "Codex renamed
+  `--old-flag` to `--new-flag`; I use the new one.").
 - When the meaning changed (for example "auto" now skips more prompts than
   before), do not map it yourself: ask the person again which level they
   want.
