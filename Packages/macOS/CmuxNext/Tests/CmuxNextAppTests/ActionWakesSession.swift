@@ -188,10 +188,25 @@ final class ActionWakesSession {
         }
     }
 
+    /// The state every step starts from: the queued hops and the publisher's frames done (`settle`), and the window's
+    /// sidebar at rest (`WindowController.settleSidebar`: its passes and row trackings armed again, the row feed's flush
+    /// run now, not on a display frame), twice, so the hops the sidebar's own writes queued are done too. Before, the
+    /// row feed flushed on the app's display link: a row tracking that one step woke was armed again before the next
+    /// step in one session and after it in the other, and its wake moved between the steps (zoom in one session,
+    /// unzoom in the other) while the totals over the run stayed near each other.
+    func rest() async {
+        for _ in 0..<2 {
+            await settle()
+            controller.settleSidebar()
+        }
+    }
+
     /// The wakes of `action` (its own turn, then the hops it queued and the control snapshot build of the read after it,
-    /// all in the task the counter is set for), and the cache entries that publish built again.
+    /// all in the task the counter is set for), and the cache entries that publish built again. It starts at rest
+    /// (`rest()`) with no suspension before the action. The sidebar is not driven inside the count: its deferred flush
+    /// runs on a display frame, outside the counted task, so none of its writes is counted in any step.
     func measure(_ action: () throws -> Void) async throws -> ActionWakesCount {
-        await settle()
+        await rest()
         probe()
         let cache = publisher.workspaceInfos
         let (titles, infos) = (cache.tabTitles.builds, cache.entryBuilds)
