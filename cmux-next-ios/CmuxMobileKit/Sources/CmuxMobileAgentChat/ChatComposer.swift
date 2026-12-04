@@ -26,9 +26,6 @@ struct ChatComposer: View {
     var placeholderOverride: String?
     /// Sending answers the pending permission with a denial plus this message.
     var denyingPermission = false
-    /// Window y the slash-command list may not rise above (under the chat's header and
-    /// what the bottom stack shows over the composer); nil when the host does not say.
-    var suggestionsCeiling: CGFloat?
     /// The cmux commands this chat offers (`/status`, `/fork`, `/continue`), listed before the
     /// agent's own, and what runs one when it is sent alone: nil when it ran, else the refusal
     /// shown over the composer (the draft stays). Empty: none offered.
@@ -51,8 +48,8 @@ struct ChatComposer: View {
     /// Set by a tap on the collapsed capsule: the text field only exists
     /// when expanded, so focus can only move into it after it is built.
     @State private var expandRequested = false
-    /// The slash-command list's bottom edge, window y (its height bound's floor).
-    @State private var suggestionsBottom: CGFloat?
+    /// Accessibility sizes put a slash command's description under its name.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasContent: Bool { !trimmed.isEmpty || !attachments.isEmpty }
@@ -67,7 +64,10 @@ struct ChatComposer: View {
     @State private var placedCollapsible: Bool?
 
     var body: some View {
-        VStack(spacing: 8) {
+        // The list over the card, sized from the height the composer is offered (the bottom
+        // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
+        // height alone (`ComposerSuggestionsLayout`); the @ mention list keeps its own height.
+        ComposerSuggestionsLayout(spacing: 8) {
             if !slashMatches.isEmpty {
                 slashSuggestions
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -81,7 +81,7 @@ struct ChatComposer: View {
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 let (files, refused) = Self.readFiles(urls)
@@ -261,8 +261,10 @@ struct ChatComposer: View {
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
+                // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
                 if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty || !voice.isAvailable { primaryButton }
+                if primaryState != .empty { primaryButton }
             }
             .padding(.horizontal, 8)
             // CMUX-46: the collapsed "Reply to <agent>" capsule is the 44 pt row plus 2 pt each
@@ -671,40 +673,53 @@ struct ChatComposer: View {
         return prefix.isEmpty ? commands.filter { $0.name.lowercased().contains(query) } : prefix
     }
 
-    /// Every matching command, in a list as tall as its rows while they fit between the
-    /// ceiling and the composer card, scrolling past that (`SlashSuggestionsBound`).
+    /// Every matching command, in a list as tall as its rows while they fit in the room over
+    /// the composer card, scrolling past that (`ComposerSuggestionsLayout`).
     private var slashSuggestions: some View {
-        let bound = SlashSuggestionsBound(ceiling: suggestionsCeiling, bottom: suggestionsBottom)
-        return CappedHeightLayout(maxHeight: bound.maxHeight) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(slashMatches) { command in
-                        Button {
-                            text = "/\(command.name) "
-                        } label: {
-                            HStack {
-                                Text("/\(command.name)").font(.body.monospaced())
-                                Text(command.description).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                Spacer()
-                            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(slashMatches) { command in
+                    Button {
+                        text = "/\(command.name) "
+                    } label: {
+                        slashRow(command)
                             .padding(.horizontal, 16)
                             .frame(minHeight: SlashSuggestionsBound.minRowHeight)
                             .contentShape(.rect)
-                        }
-                        .buttonStyle(.cmuxPressFill)
                     }
+                    .buttonStyle(.cmuxPressFill)
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
-        // The card's top, which only the keyboard or the resting place moves (the
-        // stack is bottom-aligned), so the list's own height never feeds back here.
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { bottom in
-            if suggestionsBottom != bottom { suggestionsBottom = bottom }
-        }
         .padding(.horizontal, 12)
+        .layoutValue(key: CappedSuggestionList.self, value: true)
+    }
+
+    /// A command's name stays whole on one line (it shrinks before it would break), and its
+    /// description gives way first: truncated beside the name, or under it at accessibility
+    /// sizes, where "/status" broke into "sta-" and "tus" (I35 audit).
+    @ViewBuilder
+    private func slashRow(_ command: ACPAvailableCommand) -> some View {
+        let name = Text("/\(command.name)").font(.body.monospaced())
+            .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
+        let description = Text(command.description).font(.footnote).foregroundStyle(.secondary)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                description.lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } else {
+            HStack {
+                name
+                description.lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private func mentionMatches(_ mention: ComposerMention) -> [TerminalArtifact] {

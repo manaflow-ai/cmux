@@ -26,7 +26,6 @@ extension EnvironmentValues {
 struct ToolRowView: View {
     let call: ACPToolCall
     @State private var localExpanded = false
-    @Environment(\.openSessionFile) private var openFile
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -54,19 +53,6 @@ struct ToolRowView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        // The files the call read or wrote open in the preview (long press).
-        .contextMenu {
-            if openFile.isAvailable {
-                ForEach(Array(call.locations.prefix(5).enumerated()), id: \.offset) { _, location in
-                    Button("Open \((location.path as NSString).lastPathComponent)", systemImage: "doc.text.magnifyingglass") {
-                        openFile(location.path, line: location.line)
-                    }
-                }
-            }
-            if let path = call.locations.first?.path {
-                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
-            }
-        }
     }
 
     private var header: some View {
@@ -103,6 +89,10 @@ struct ToolRowView: View {
                 }
             }
             Spacer(minLength: 4)
+            // A call that returned images shows the first at its edge until the row opens to them.
+            if !expanded, !call.isRunning, let image = call.images.first {
+                ToolImageEdge(image: image)
+            }
             if call.isRunning {
                 CmuxSpinner().controlSize(.mini)
             } else {
@@ -127,8 +117,13 @@ struct ToolOutputView: View {
     @State private var loadFailed = false
 
     var body: some View {
+        let images = call.images
         VStack(alignment: .leading, spacing: 4) {
-            card
+            // The images it returned come first, as on the Mac (ToolRow.tsx `ToolImages`).
+            if !images.isEmpty {
+                ToolImageStrip(images: images).padding(.leading, 26).padding(.bottom, 4)
+            }
+            card(hasImages: !images.isEmpty)
             if call.outputCut != nil {
                 if loadFailed {
                     Button("Couldn't load the full output. Try Again") {
@@ -151,8 +146,9 @@ struct ToolOutputView: View {
         }
     }
 
+    /// `hasImages`: the call returned images, so a call with no text shows them alone.
     @ViewBuilder
-    private var card: some View {
+    private func card(hasImages: Bool) -> some View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
@@ -160,6 +156,8 @@ struct ToolOutputView: View {
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
+        } else if hasImages {
+            EmptyView()
         } else {
             Text(call.isRunning ? "Loading output…" : "No output.")
                 .font(.footnote)
@@ -304,6 +302,8 @@ struct ThoughtRow: View {
                     .lineLimit(choice.chosen == true ? nil : 3)
                     // Wrapped, the tail can be more than three lines: cut its start, never its newest words.
                     .truncationMode(.head)
+                    // A hold selects the thinking's text (no transcript row has a long-press menu).
+                    .textSelection(.enabled)
                     .padding(.leading, 26)
                     .transition(.disclosureReveal)
             }
@@ -319,7 +319,6 @@ struct DiffSnippet: View {
     let previews: [ChatDiffCache.EditPreview]?
     /// The turn's changes, built when the diff opens (not per body), off the main thread.
     let changeSet: () async -> DiffChangeSet
-    @Environment(\.openSessionFile) private var openFile
     @Environment(\.openDiff) private var openDiff
     @Environment(\.chatDisclosures) private var disclosures
     @State private var localShowAll = false
@@ -401,6 +400,8 @@ struct DiffSnippet: View {
                 }
                 .font(.system(size: codeSize, design: .monospaced))
                 .lineSpacing(4)
+                // A hold selects the diff's text; the card's Open Diff is its header.
+                .textSelection(.enabled)
                 .fixedSize(horizontal: !wrapCode, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.bottom, preview.remaining > 0 ? 4 : 16)
@@ -426,13 +427,6 @@ struct DiffSnippet: View {
         .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
-        }
-        .contextMenu {
-            Button("Open Diff", systemImage: "arrow.up.right.square") { open(file.id) }
-            if openFile.isAvailable, file.status != .deleted {
-                Button("Open File", systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
-            }
-            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
         }
     }
 

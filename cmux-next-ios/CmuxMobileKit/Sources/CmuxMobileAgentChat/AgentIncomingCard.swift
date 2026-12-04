@@ -57,8 +57,8 @@ struct AgentIncomingCard: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
                 .background(Color(uiColor: .systemBlue), in: .rect(cornerRadius: 20, style: .continuous))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu { menu }
+                // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
+                .textSelection(.enabled)
         }
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.8 }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -72,18 +72,6 @@ struct AgentIncomingCard: View {
     static func inlineMarkdown(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-    }
-
-    @ViewBuilder private var menu: some View {
-        Section(AgentTurn.menuTimestamp(at)) {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = incoming.text }
-            Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(incoming.text) }
-            // The prompt the agent got, envelope and all.
-            Button("Copy as Sent", systemImage: "envelope") { UIPasteboard.general.string = incoming.raw }
-            if let id = incoming.messageID {
-                Button("Copy Message ID \(id)", systemImage: "number") { UIPasteboard.general.string = id }
-            }
-        }
     }
 
     private var card: some View {
@@ -108,8 +96,7 @@ struct AgentIncomingCard: View {
         .background(Color.cmuxMobileBubble.opacity(0.55), in: .rect(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 16, style: .continuous))
-        .contextMenu { menu }
+        .textSelection(.enabled)
         .accessibilityElement(children: .contain)
     }
 
