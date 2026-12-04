@@ -35,9 +35,6 @@ import Testing
     func store(_ ids: [String]) -> AgentChatStore {
         let store = AgentChatStore(source: Silent())
         store.nextFrame = nil
-        // These count applies and row builds over a transcript wholly in memory; the window that
-        // sends older items to disk has its own tests (SubagentWindowTests).
-        store.subagentWindowLimit = nil
         for id in ids { store.apply(.subagent(AgentSubagentChange(id: id, name: id, task: "task \(id)", state: .running, at: Self.at))) }
         return store
     }

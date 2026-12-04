@@ -357,7 +357,10 @@ class Journey:
             try:
                 process.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass  # the group is gone (macOS answers EPERM, not ESRCH, when only a zombie is left)
                 process.wait()
         (repo / "a.txt").write_text("".join(f"changed line {i}\n" for i in range(DIFF_LINES)), encoding="utf-8")
         return doc, repo

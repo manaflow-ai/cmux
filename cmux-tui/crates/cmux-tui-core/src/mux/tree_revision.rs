@@ -68,6 +68,7 @@ pub(super) fn changes_tree(event: &MuxEvent) -> bool {
         | MuxEvent::FeedViewChanged { .. }
         | MuxEvent::FeedReportsChanged { .. }
         | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
         | MuxEvent::KeybindingsChanged(_)
         // A chat's link shares (agent_session_shares.rs): not in list-workspaces.
         | MuxEvent::AgentSessionShareChanged { .. }

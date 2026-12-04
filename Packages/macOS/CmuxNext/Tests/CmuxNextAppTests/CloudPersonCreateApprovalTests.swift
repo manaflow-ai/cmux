@@ -20,6 +20,7 @@ import Testing
         var closedElsewhere = false
         var answersAfterClose = true
         var sent: [JSONValue] = []
+        var keys: [String] = []
     }
 
     private nonisolated static let machine: JSONValue = .object(["id": .string("vm_00000000000000000009"), "status": .string("provisioning")])
@@ -76,6 +77,31 @@ import Testing
         }
         await #expect(throws: CloudAppOpFailure.self) { try await plan.create(name: nil, startedByPerson: true) }
         #expect(refused.ops == ["cloud.machine.place"])
+    }
+
+    /// Proof runs 46857805735, 46864699156: the place was held for approval, approved, and its run answered `unknown op
+    /// cloud.machine.place`, stored under the key; a create sent with that key got the stored refusal back and never ran.
+    /// The fallback create goes with its own key (the place's key with `:create`), and is answered.
+    @Test func anApprovedPlaceThatWasUnknownFallsBackToCreateWithItsOwnKey() async throws {
+        let calls = Calls()
+        var create = flow(calls)
+        create.newKey = { "k-1" }
+        create.run = { op, _, key, _ in
+            await MainActor.run { calls.ops.append(op); calls.keys.append(key ?? "<no key>") }
+            if op == "cloud.machine.place" {
+                if await MainActor.run(body: { calls.pending }) {
+                    throw CloudAppOpFailure(code: CloudAppOpFailure.approvalPending, message: "", details: .object(["request": .string("apr_1")]))
+                }
+                throw CloudAppOpFailure(code: "cmux.cloud.invalid_args", message: "unknown op cloud.machine.place")
+            }
+            // The server's stored answer for the place key is its refusal: only another key reaches the create.
+            if key == "k-1" { throw CloudAppOpFailure(code: "cmux.cloud.invalid_args", message: "unknown op cloud.machine.place") }
+            return .object(["machine": Self.machine])
+        }
+        #expect(try await create.create(name: nil, startedByPerson: true) == Self.machine)
+        #expect(calls.approved == ["apr_1"])
+        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place", "cloud.machine.create"])
+        #expect(calls.keys == ["k-1", "k-1", "k-1:create"])
     }
 
     @Test func aBackendCapabilityRefusalSendsNoCreateOrApproval() async throws {

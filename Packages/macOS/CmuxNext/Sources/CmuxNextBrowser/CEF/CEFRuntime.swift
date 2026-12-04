@@ -23,7 +23,7 @@ final class CEFRuntime {
         case shutDown
     }
 
-    var state: State = .idle
+    var state: State = .idle, refusedAsSecondCopy = false  // the latter: `CEFSecondCopy`, whatever language `state` says it in
     private(set) var shim: CEFShimLibrary?
     /// Whether first-party pages serve the live web loop (``setLivePages(_:)``), kept until the shim loads.
     var livePages = false
@@ -87,7 +87,7 @@ final class CEFRuntime {
                 return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients)
             }
         },
-        heapUsed: { [weak self] browser in await self?.rendererHeapUsed(browser) },
+        heapUsed: { [weak self] browser in await CEFPageRendererGC.heapUsed(of: browser, in: self) },
         collect: { [weak self] browser in
             guard let tab = self?.tabsByBrowser[browser] else { return }
             _ = try? await tab.devTools(method: "HeapProfiler.collectGarbage", params: [:], timeout: .seconds(10))
@@ -452,6 +452,7 @@ final class CEFRuntime {
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
+        await stores.pageCapture.prepareLocation(engine: try? loaded.get().shim.capture)  // before Chromium starts
         if await Self.waitForInitializeGate(initializeAfter) { CEFStartSteps.shared.point("first_frame_waited") }
         // Another awaiter finished first, or the app began to quit.
         if let error = startError() { throw error }
@@ -670,7 +671,7 @@ final class CEFRuntime {
             gate: pumpGate
         )
         self.pump = pump
-        pump.start()
+        pump.start(shim: shim, environment: environment)
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
@@ -680,11 +681,13 @@ final class CEFRuntime {
             forkAPIVersion: shim.forkAPIVersion(), rendererPaths: CEFForkFeatures(shim).rendererPaths,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             environment: environment,
-            builtInExtensions: builtInPlan.folders, keepsUnpackedEnabled: builtInPlan.keepsUnpackedEnabled,
+            builtInExtensions: builtInPlan.folders,
             // Debug Settings (DEV and NIGHTLY), read when Chromium starts: on the first page, well after
             // the override file loaded; Release keeps the default.
             asyncLiveResize: true,
-            initialProfileDirectory: storage.initialProfileDirectory
+            initialProfileDirectory: storage.initialProfileDirectory,
+            // Latched at launch, before the first page (`DebugSettingsService.start`): the engine's in-tree switches.
+            inTreePages: InTreePages.shared.isRequested
         )
         // Chromium's key in cmux's own keychain item, never the shared "Chromium Safe Storage" one (CEFKeychainItem).
         let keychainItem = CEFKeychainItem.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
@@ -698,6 +701,7 @@ final class CEFRuntime {
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
         launchSwitches = (switchSet.noFrameRateLimit ? CEFFramePacing.switches.sorted() : [])
             + (switchSet.forcesRendererAccessibility ? [CEFSwitches.forceRendererAccessibility] : [])
+            + switchSet.inTreeFrameSwitches
         if switchSet.forcesRendererAccessibility {
             logger.notice("page accessibility forced on from launch (\(AssistiveClientRequests.environmentKey, privacy: .public)=1)")
         }
@@ -776,15 +780,6 @@ final class CEFRuntime {
                 CEFRuntime.shared.logger.error("CEF still running at willTerminate; skipping CefShutdown")
             }
         }
-    }
-
-    /// The used heap of the renderer behind `browser`, for ``pageRendererGC``: one `Runtime.getHeapUsage` call,
-    /// its reply decoded off the main actor (`CEFPageRendererGC.usedSize`). A method, not code in the lazy
-    /// initializer, which may not reference both main-actor and nonisolated declarations.
-    private func rendererHeapUsed(_ browser: Int32) async -> Int? {
-        guard let tab = tabsByBrowser[browser],
-              let reply = try? await tab.devTools(method: "Runtime.getHeapUsage", params: [:]) else { return nil }
-        return await CEFPageRendererGC.usedSize(reply)
     }
 
     /// The request context key of a pane's store (`CEFProfileStorage.contextKey`).

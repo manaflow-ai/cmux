@@ -44,6 +44,12 @@ on:
       - scripts/ci/tip_compile_watch.py
       - .github/scripts/cmux-tui-clippy-changed.py
       - .github/workflows/cmux-next-tip-compile.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/apt-ensure.sh
+      - scripts/ci/clippy-base-seed.sh
+      - scripts/ci/init-submodule.sh
+      - scripts/install-zig-ci.sh
 
 permissions: {}
 
@@ -170,7 +176,7 @@ jobs:
         with:
           name: tip-compile-result
           path: ${{ runner.temp }}/tip-compile-result.json
-          retention-days: 7
+          retention-days: 1  # retention-class: handoff
 
       - name: Red when the tip does not compile
         if: ${{ steps.watch.outputs.verdict != 'green' }}
@@ -236,6 +242,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/tip_compile_watch.py
+            .gitmodules
             scripts/ci/gh_pages.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

@@ -9,6 +9,7 @@ import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
 import { harnessIcon } from "../shared/harnessIcons";
+import { newestFirst } from "./modelRank";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 
 /// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
@@ -154,6 +155,9 @@ export type QuickModel = {
   /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
   /// up first (installs or signs it in), 2 that harness lists the feed's models until it runs.
   rank?: number;
+  /// A search row's match strength (modelRank.ts `matchStrength`, 0 strongest): a family's
+  /// matches list stronger ones first, then each line's higher versions.
+  match?: number;
   /// Why a pick sets the row's harness up first ("Not installed", "Signed out"): its search
   /// heading says so.
   setupNote?: string;
@@ -338,9 +342,10 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   );
 }
 
-/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
-/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
-/// is available in the same tab.
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled and
+/// unavailable sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity is available in
+/// the same tab. Installed signed-out sibling routes stay visible so the person can switch to or
+/// sign in to them from the account card.
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
   const hasWorkingAntigravity =
@@ -354,7 +359,6 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.notInstalled &&
       !route.setUp &&
       !route.unavailable &&
-      !route.logIn &&
       !(hasWorkingAntigravity && route.id === "gemini"),
   );
 }
@@ -442,7 +446,15 @@ export function searchGroups(
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {
       const note = rows.find((row) => row.setupNote)?.setupNote;
-      return { id, name, ...(note ? { note } : {}), rows };
+      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
+      const ordered = [
+        ...newestFirst(
+          rows,
+          (row) => row.name,
+          (row) => row.match ?? 0,
+        ),
+      ];
+      return { id, name, ...(note ? { note } : {}), rows: ordered };
     })
     .map((group, index) => ({ group, index, rank: rank(group) }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
