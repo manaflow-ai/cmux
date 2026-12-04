@@ -10,7 +10,9 @@ import SwiftUI
 /// looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
-/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
+/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone), `reread` (the
+/// first page lands, then is read again over the kept rows, as a reopened screen does; the second
+/// read takes 30 s, so a test sees the list while it rereads).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
     /// Held here: the model keeps its backend weakly, as the app's workspace source owns the real one.
@@ -53,7 +55,13 @@ public struct AgentChatsGallery: View {
                 }
             }
         }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            guard backend.scenario == "reread" else { return }
+            // motion: not an animation; a reopened screen reads its first page again a moment later.
+            do { try await Task.sleep(for: .milliseconds(1_500)) } catch { return }
+            await model.load()
+        }
     }
 }
 
@@ -79,6 +87,11 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         // motion: not an animation; the gallery's Mac answers after a network-like delay.
+        if scenario == "reread", cursor == nil {
+            firstReads += 1
+            // motion: not an animation; the reread is slow, so it can be looked at.
+            if firstReads > 1 { try await Task.sleep(for: .seconds(30)) }
+        }
         try await Task.sleep(for: cursor == nil ? .milliseconds(600)
                              : scenario == "stall" ? .seconds(600) : scenario == "slow" ? .seconds(6) : .milliseconds(600))
         if scenario == "firstfail" { throw Refused() }
