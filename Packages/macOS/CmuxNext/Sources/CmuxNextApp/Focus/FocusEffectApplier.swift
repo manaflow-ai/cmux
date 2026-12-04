@@ -53,7 +53,7 @@ final class FocusEffectApplier: FocusEffectApplying {
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
             observers.append(MainActorObservation(name, center: center) { [weak self] in
                 self?.controller.focus.send(.appActive(active))
-                if active { self?.reclaimKeyAfterActivation() }
+                if active { self?.reclaimKeyAfterActivation() } else { self?.content?.panes.values.forEach { if case .browser(let e)? = $0.currentContent { (e.tab as? CEFTab)?.hideExtensionPopups() } } }
             })
         }
         controller.services.input.observeFocus(of: controller)

@@ -26,8 +26,6 @@ final class ChromiumWindowGuard {
     /// A window's occlusion changed (``ChromiumPageWindowVisibility/parentOcclusionChanged(_:post:)`` passes it on to
     /// the window's embedded page windows).
     var onOcclusionChanged: ((NSWindow) -> Void)?
-    /// The app resigned active (used to dismiss open extension action popups).
-    var onAppResignedActive: (() -> Void)?
     private let logger: Logger
     /// True when `window` is a DevTools window cmux placed on purpose.
     private let isPlacedDevTools: (NSWindow) -> Bool
@@ -46,12 +44,8 @@ final class ChromiumWindowGuard {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
-                     NSWindow.didChangeOcclusionStateNotification, NSApplication.didResignActiveNotification] {
+                     NSWindow.didChangeOcclusionStateNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                if note.name == NSApplication.didResignActiveNotification {
-                    MainActor.assumeIsolated { self?.onAppResignedActive?() } // main-proof: observer on queue: .main
-                    return
-                }
                 guard let window = note.object as? NSWindow else { return }
                 let becameKey = note.name == NSWindow.didBecomeKeyNotification
                 let occlusion = note.name == NSWindow.didChangeOcclusionStateNotification

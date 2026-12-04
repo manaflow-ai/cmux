@@ -219,7 +219,7 @@ import Testing
         Spy.ran = []
         try Self.openPopup(tab)
         let pressesBeforeResign = runtime.extensionPopupDismissal.closedByPress
-        runtime.windowGuard.onAppResignedActive?()
+        runtime.extensionPopupDismissal.dismissAll()
         #expect(Spy.hidden == ["vault", "vault", "vault"], "app deactivation left the popup open")
         #expect(runtime.extensionPopupDismissal.closedByPress == pressesBeforeResign, "app deactivation must not inflate closedByPress")
         #expect(!runtime.extensionPopupDismissal.isMonitoring)
