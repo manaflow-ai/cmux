@@ -13,9 +13,9 @@ import CmuxNextTabs
 /// or blank page's address, falls back to "New Tab".
 @MainActor
 struct TabTitleResolver {
-    /// Whether a tab shows the New Tab page (`RestoredNewTabPages`: one opened as it, or
-    /// one restored after a relaunch that has not shown yet).
-    var showsNewTabPage: @MainActor (TabModel) -> Bool
+    /// Whether a tab, in the workspace given when known, shows the New Tab page (`RestoredNewTabPages`: opened as it, or restored, not shown yet).
+    var showsNewTabPage: @MainActor (TabModel, WorkspaceHandle?) -> Bool
+    var workspace: WorkspaceHandle? // the workspace of every asked tab, when known: `showsNewTabPage` then reads no store list (a tab open or close writes them)
     /// A New Tab page tab's own title (`AgentHistoryPage.title`), if it has one.
     var newTabPageTitle: @MainActor (TabModel) -> String? = { _ in nil }
     /// A subagent pane's own name (``SubagentTabTitles``), nil for any other tab.
@@ -37,11 +37,10 @@ struct TabTitleResolver {
     /// Fallback title for a Mac tab fronting a Cloud chat whose machine is not connected yet (never "New Tab").
     var frontedFallbackTitle: @MainActor (TabModel) -> String? = { _ in nil }
 
-    /// The app's live sources. `workspace`: the one workspace every asked tab is in, when the
-    /// caller knows it (a pane snapshot: `RestoredNewTabPages.shows` then looks nothing up).
+    /// The app's live sources; `workspace`: ``workspace`` (a pane snapshot knows it).
     init(services: AppServices, workspace: WorkspaceHandle? = nil) {
-        let agentTabs = services.agentTabs; cloudStarts = services.cloudStartTitles
-        showsNewTabPage = { [weak agentTabs] tab in agentTabs.map { RestoredNewTabPages.shows(tab, in: $0, workspace: workspace) } ?? false }
+        let agentTabs = services.agentTabs; cloudStarts = services.cloudStartTitles; self.workspace = workspace
+        showsNewTabPage = { [weak agentTabs] tab, workspace in agentTabs.map { RestoredNewTabPages.shows(tab, in: $0, workspace: workspace) } ?? false }
         newTabPageTitle = { [weak services] tab in services.flatMap { AgentHistoryPage.title(tab.id, machine: $0.agentTabs.daemonListing(tab)?.machineID, $0) } }
         conversationTitle = { [weak services] tab in services?.home.tabTitle(for: tab) ?? Strings.untitledBrowser }
         page = { [weak services] tab in
@@ -61,18 +60,18 @@ struct TabTitleResolver {
     /// The agent tabs' New Tab pages and `pages`' page tabs (tests).
     init(agentTabs: AgentTabStore, pages: InternalPageTabStore? = nil) {
         self.init(pages: pages)
-        showsNewTabPage = { RestoredNewTabPages.shows($0, in: agentTabs) }
+        showsNewTabPage = { tab, _ in RestoredNewTabPages.shows(tab, in: agentTabs) }
     }
 
     /// Fixed sources (tests).
     init(newTabPages: Set<String> = [], pages: InternalPageTabStore? = nil) {
-        showsNewTabPage = { newTabPages.contains($0.id) }
+        showsNewTabPage = { tab, _ in newTabPages.contains(tab.id) }
         if let pages { page = { tab in tab.page != nil ? pages.storeTabItem(tab) : nil } }
     }
 
     /// Whether `tab` is a New Tab page (an agent tab still on that page).
     func isNewTabPage(_ tab: TabModel) -> Bool {
-        tab.agentSession != nil && fronted(tab) == nil && frontedFallbackTitle(tab) == nil && showsNewTabPage(tab)
+        tab.agentSession != nil && fronted(tab) == nil && frontedFallbackTitle(tab) == nil && showsNewTabPage(tab, workspace)
     }
 
     /// The name `tab` shows when its program or page gave none (`fallback`

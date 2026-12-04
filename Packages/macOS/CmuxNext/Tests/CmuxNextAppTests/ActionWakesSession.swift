@@ -232,7 +232,7 @@ final class ActionWakesSession {
             ("fronted fallback", { _ = resolver.frontedFallbackTitle(chat) }),
             ("page", { _ = resolver.page(chat)?.title }),
             ("incognito", { _ = resolver.incognitoTitle(chat, nil) }),
-            ("shows New Tab page", { _ = resolver.showsNewTabPage(chat) }),
+            ("shows New Tab page", { _ = resolver.showsNewTabPage(chat, far.handle) }),
             ("New Tab page title", { _ = resolver.newTabPageTitle(chat) }),
             ("subagent title", { _ = resolver.subagentTitle(chat) }),
             ("chat title", { _ = resolver.chatTitle(chat) }),

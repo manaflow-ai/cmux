@@ -27,6 +27,7 @@ enum TabSearchFactsBuilder {
         var result: [String: String] = [:]
         for workspace in workspaces {
             resolver.workspaceName = AgentChatTabTitle.workspaceName(workspace)
+            resolver.workspace = workspace.handle // a New Tab page's test then reads no store list: every tab open or close rebuilt it
             for screen in workspace.screens {
                 for pane in screen.panes {
                     for tab in pane.tabs where tab.agentSession != nil {
