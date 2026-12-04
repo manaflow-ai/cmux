@@ -145,3 +145,79 @@ test("a chat's open reads one prompt-index page; the rail's ask reads the rest",
     AcpmuxDirectClient.scheduleFrame = undefined;
   }
 }, 120_000);
+
+// Leo, 2026-12-04: "THESE NEVER LOAD IN THE SCROLL RAIL WHY THEY NEED TO BE ABLE TO LOAD" / "i mean previews past
+// the first page". The rail's ask joined the open's one-page read and answered true there; the rail kept that
+// answer, so ticks past the first page stayed pending under a skeleton card. An ask answers true only once the
+// whole index is read.
+test("the rail's ask during the open's one-page read answers only once the whole index is read", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  let target = "";
+  let indexReads = 0;
+  class LongChat extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/attach") {
+          const result = (await answer(method, params)) as Record<string, unknown>;
+          target = params.sessionId;
+          const events: EventRecord[] = [];
+          for (let seq = TOTAL - ATTACH + 1; seq <= TOTAL; seq += 1) events.push(recordAt(target, seq));
+          return { ...result, events, hasMore: true, lastSeq: TOTAL, pageThrough: TOTAL, turnOpener: null };
+        }
+        if (method === "_acpmux/events" && params.sessionId === target && params.promptIndex === true) {
+          indexReads += 1;
+          // The newest INDEX_PAGE prompts before `beforeSeq`, oldest first, as `prompt_index` pages them.
+          const events: EventRecord[] = [];
+          let seq = Math.floor((params.beforeSeq - 2) / TURN) * TURN + 1;
+          for (; seq >= 1 && events.length < INDEX_PAGE; seq -= TURN) events.unshift(recordAt(target, seq));
+          return { events, hasMore: (events[0]?.seq ?? 1) > 1, lastSeq: TOTAL };
+        }
+        if (method === "_acpmux/events" && params.sessionId === target && typeof params.beforeSeq === "number") {
+          const end = params.beforeSeq - 1;
+          const start = Math.max(1, end - Number(params.limit ?? 400) + 1);
+          const events: EventRecord[] = [];
+          for (let seq = start; seq <= end; seq += 1) events.push(recordAt(target, seq));
+          return { events, hasMore: start > 1, lastSeq: TOTAL };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+  const frames: (() => void)[] = [];
+  AcpmuxDirectClient.scheduleFrame = (run) => void frames.push(run);
+  const flush = () => {
+    for (const run of frames.splice(0)) run();
+  };
+  type Snapshot = { earlierPrompts?: { length: number }; promptCount?: number };
+  let snapshot: Snapshot = {};
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (next) => (snapshot = next as unknown as Snapshot),
+    undefined,
+    () => new LongChat() as unknown as WebSocket,
+  );
+  const pane = client as unknown as { events: EventRecord[]; summary?: Record<string, unknown> };
+  try {
+    expect(await settle(() => target !== "" && pane.events.length >= ATTACH, 60_000)).toBe(true);
+    // The open's read waits for paint (frames not run yet): the rail asks now, and joins it.
+    let answered: boolean | undefined;
+    void client.loadPromptIndex().then((named) => (answered = named));
+    expect(
+      await settle(() => {
+        flush();
+        return answered !== undefined;
+      }, 30_000),
+    ).toBe(true);
+    expect(answered).toBe(true);
+    expect(indexReads).toBe(TOTAL / TURN / INDEX_PAGE);
+    flush();
+    expect(snapshot.earlierPrompts?.length ?? 0).toBeGreaterThan(10 * INDEX_PAGE);
+  } finally {
+    client.close?.();
+    AcpmuxDirectClient.scheduleFrame = undefined;
+  }
+}, 120_000);

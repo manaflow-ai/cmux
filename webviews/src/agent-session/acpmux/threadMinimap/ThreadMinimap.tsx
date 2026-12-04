@@ -1297,7 +1297,10 @@ function ThreadMinimapView({
   }, []);
   useEffect(() => {
     if (!cardPending) return;
-    return retryIndexWhileOpen(askPromptIndex);
+    // An answer, true or not, ends nothing while this tick is still pending: a true can come from a read that
+    // named other prompts (a one-page read, an older client), and only the tick being named (cardPending
+    // false) or the card closing stops the asks. A whole index answers from memory, so they cost no read.
+    return retryIndexWhileOpen(() => askPromptIndex()?.then(() => false));
   }, [cardPending, sessionId, askPromptIndex, cardRetries]);
   /// Focus is inside the card (its bookmark button): Escape there closes it, as on a row.
   // A card closed with focus in it (Escape, a click elsewhere) takes no blur: it starts unfocused.
