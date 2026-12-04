@@ -87,6 +87,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var tuiCoverStill = 0
     private var tuiCoverLast: (time: CFTimeInterval, top: CGFloat)?
     private var tuiCoverArmedHeight: CGFloat = -1
+    private var tuiCoverArmedAt: CFTimeInterval = 0
     /// Clips the area's height (`tuiHost`): rows the surface shifts above it
     /// (the cursor row kept on screen while a taller grid is fed behind the
     /// held still) never show in the sub-row band over row 1. As wide as
@@ -4130,21 +4131,23 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         if tuiHeader.isHidden { tuiHeader.isHidden = false }
     }
 
-    /// The body's row-0 top from the area's top: where the layout puts it,
-    /// or (`shown`) where it is on screen now, mid-animation.
-    private func tuiBodyRowTop(shown: Bool) -> CGFloat? {
+    /// The body's row-0 top, from the area's top and in the host's own
+    /// coordinates: where the layout puts it, or (`shown`) where it is on
+    /// screen now, mid-animation.
+    private func tuiBodyRowTop(shown: Bool) -> (area: CGFloat, host: CGFloat)? {
         guard let frameLayer = surface.layer.sublayers?.first else { return nil }
-        let y = surface.frame.minY + frameLayer.frame.minY
-        guard shown else { return tuiHost.convert(CGPoint(x: 0, y: y), to: view).y - tuiClip.frame.minY }
-        let host = tuiHost.layer.presentation() ?? tuiHost.layer
-        let clip = tuiClip.layer.presentation() ?? tuiClip.layer
-        let root = view.layer.presentation() ?? view.layer
-        return host.convert(CGPoint(x: 0, y: y), to: root).y - clip.convert(clip.bounds.origin, to: root).y
+        let inHost = surface.frame.minY + frameLayer.frame.minY
+        let laid = (area: tuiHost.convert(CGPoint(x: 0, y: inHost), to: view).y - tuiClip.frame.minY, host: inHost)
+        guard shown, let row = frameLayer.presentation(), let host = tuiHost.layer.presentation(),
+              let clip = tuiClip.layer.presentation(), let root = view.layer.presentation() else { return laid }
+        return (area: row.convert(row.bounds, to: root).minY - clip.convert(clip.bounds, to: root).minY,
+                host: row.convert(row.bounds, to: host).minY)
     }
 
     private func armTUIBodyCover() {
         tuiCoverStill = 0
         tuiCoverLast = nil
+        tuiCoverArmedAt = CACurrentMediaTime()
         guard tuiCoverLink == nil else { return }
         let link = CADisplayLink(target: DisplayLinkProxy(owner: self) { [weak self] in
             self?.stepTUIBodyCover()
@@ -4169,16 +4172,17 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
     /// One frame of the body sliding under the header (`tuiBodyCover`).
     private func stepTUIBodyCover() {
         guard tuiHeaderRows > 0, !tuiHeader.isHidden, cell.height > 0, view.window != nil, surface.superview === tuiHost,
-              let frameLayer = surface.layer.sublayers?.first,
               let laid = tuiBodyRowTop(shown: false), let shown = tuiBodyRowTop(shown: true) else {
             return stopTUIBodyCover()
         }
         let now = CACurrentMediaTime()
-        let velocity: CGFloat = tuiCoverLast.map { now > $0.time ? (shown - $0.top) / CGFloat(now - $0.time) : 0 } ?? 0
-        tuiCoverLast = (now, shown)
+        // The keyboard's animation is well under a second: never follow longer.
+        guard now - tuiCoverArmedAt < 1.5 else { return stopTUIBodyCover() }
+        let velocity: CGFloat = tuiCoverLast.map { now > $0.time ? (shown.area - $0.top) / CGFloat(now - $0.time) : 0 } ?? 0
+        tuiCoverLast = (now, shown.area)
         // Still where the layout put it: the header's own band already ends
         // on the body's row boundary (`headerBand`); a few still frames, then off.
-        if abs(shown - laid) < 0.25, abs(velocity) < 1 {
+        if abs(shown.area - laid.area) < 0.25, abs(velocity) < 1 {
             tuiCoverStill += 1
             if !tuiBodyCover.isHidden || tuiHeaderRule.isHidden {
                 CATransaction.begin()
@@ -4194,10 +4198,10 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         let frameTime = CGFloat(max(1.0 / 120, (tuiCoverLink?.duration ?? 1.0 / 60)))
         let ahead = CGFloat(max(0, min((tuiCoverLink?.targetTimestamp ?? now) - now, 1.0 / 30)))
         let end = TerminalGridSizing(cellHeight: cell.height)
-            .coverEnd(edge: tuiHeader.frame.height, bodyRowTop: shown, velocity: velocity, ahead: ahead, frame: frameTime)
+            .coverEnd(edge: tuiHeader.frame.height, bodyRowTop: shown.area, velocity: velocity, ahead: ahead, frame: frameTime)
         // In the body's own coordinates: the cover ends `end` below its row
         // top there, and moves with it. Tall enough to reach under the header.
-        let bottom = surface.frame.minY + frameLayer.frame.minY + end
+        let bottom = shown.host + end
         let height = end + 2 * cell.height
         let left = view.convert(CGPoint(x: tuiHeader.frame.minX, y: 0), to: tuiHost).x
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
