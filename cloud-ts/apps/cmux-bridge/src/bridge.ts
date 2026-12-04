@@ -538,6 +538,13 @@ export class Bridge {
           this.announce(s);
         }
         const folder = brings && s.cwd ? await folderStart(this.client, s.cwd, (l) => this.log(l)) : undefined;
+        // Stopped while the folder was read: no thread is asked for, and nothing was sent.
+        const stopped = () => turn.cancelled || s.turn !== turn;
+        if (stopped()) {
+          s.stage = undefined;
+          this.endTurn(s, "cancelled");
+          return done;
+        }
         const req: CreateThreadRequest = {
           prompt: text,
           agent: s.agent,
