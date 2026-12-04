@@ -23,7 +23,7 @@ public struct CloudSettingsPlanPage {
 }
 
 /// What the Settings page's Cloud cards ask the app (`cmux.settings.environments.*`,
-/// `cmux.settings.cloud.allotment.get`), answered here so the app target only routes the op.
+/// `cmux.settings.cloud.allotment.get`, `cmux.settings.cloud.spending.*`), answered here so the app target only routes the op.
 extension CloudEnvironmentsSettings {
     /// `cmux.settings.environments.state`: the state is read here, encoded off the main actor.
     public func pageState() async -> JSONValue {
@@ -56,7 +56,8 @@ extension CloudEnvironmentsSettings {
 /// `cmux.cloud.allotment_off`) is one refusal; the page reads it as no view and draws the card's
 /// unavailable line.
 @MainActor
-public struct CloudAllotmentPage {
+public final class CloudAllotmentPage: CloudSettingsPart {
+    public static let ops = ["cmux.settings.cloud.allotment.get"]
     private let available: @MainActor () -> Bool
     private let get: @MainActor () async throws -> Data
 
@@ -75,5 +76,77 @@ public struct CloudAllotmentPage {
         return view
     }
 
+    public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        guard op == "cmux.settings.cloud.allotment.get" else { throw PageError.unknownOp(op) }
+        return try await read()
+    }
+
     static let unavailable = PageError(code: "cmux.page.unavailable", message: "team compute is unavailable")
+}
+
+/// Settings → Cloud → Spending (RFD 0080 "Spend controls"), behind `cmux.cloud.spendingWrite` (default off:
+/// `defaults write … cmux.cloud.spendingWrite -bool YES`). Off or signed out, both ops refuse and the card draws
+/// nothing. The save is the person's own: the app posts `usage.cap.set` with their session; Rust words the answer.
+@MainActor
+public final class CloudSpendingPage: CloudSettingsPart {
+    /// The defaults key of the switch; nothing sets it.
+    public static let flag = "cmux.cloud.spendingWrite"
+    public static let ops = ["cmux.settings.cloud.spending.state", "cmux.settings.cloud.spending.set"]
+    private let available: @MainActor () -> Bool
+    private let save: @MainActor (_ overageUsd: Double?, _ key: String) async -> Data
+
+    /// `signedIn`: the person is signed in to Cloud (the page adds the ``flag`` switch). `save`: the outcome's JSON
+    /// (`CloudSpendingWrite`).
+    public init(signedIn: @escaping @MainActor () -> Bool, save: @escaping @MainActor (_ overageUsd: Double?, _ key: String) async -> Data) {
+        self.available = { UserDefaults.standard.bool(forKey: Self.flag) && signedIn() }
+        self.save = save
+    }
+
+    public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        switch op {
+        case "cmux.settings.cloud.spending.state": return try state()
+        case "cmux.settings.cloud.spending.set": return try await set(params, context: context)
+        default: throw PageError.unknownOp(op)
+        }
+    }
+
+    /// `cmux.settings.cloud.spending.state`: `{available: true}`, or the refusal the card reads as nothing to draw.
+    public func state() throws -> JSONValue {
+        guard available() else { throw Self.unavailable }
+        return ["available": .bool(true)]
+    }
+
+    /// `cmux.settings.cloud.spending.set {overage_usd, key}`, on the person's own gesture: the outcome
+    /// (`{kind: saved|invalid|refused, …}`).
+    public func set(_ params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        guard available() else { throw Self.unavailable }
+        guard context.userGesture || context.isConfirmedUser else {
+            throw PageError(code: PageNativeOp.userOnlyCode, message: "the overage limit changes only on the person's own click")
+        }
+        guard let key = params["key"]?.stringValue, !key.isEmpty else { throw PageError.invalidParams("key is required") }
+        let usd: Double?
+        switch params["overage_usd"] {
+        case nil, .null?: usd = nil
+        case let value?:
+            guard let number = value.doubleValue else { throw PageError.invalidParams("overage_usd is a number or null") }
+            usd = number
+        }
+        return (try? JSONValue.parse(await save(usd, key))) ?? ["kind": "refused", "code": "unknown", "retry": false]
+    }
+
+    static let unavailable = PageError(code: "cmux.page.unavailable", message: "spending is unavailable")
+}
+
+/// A Cloud settings page that answers its own ``ops`` through the Settings provider's `parts`, so the app target
+/// registers it in one line and keeps no per-op case.
+@MainActor
+public protocol CloudSettingsPart: PageProvider {
+    static var ops: [String] { get }
+}
+
+extension CloudSettingsPart {
+    /// Answers each of ``ops`` in `parts` (the Settings provider's per-op registry).
+    public func register(in parts: inout [String: any PageProvider]) {
+        Self.ops.forEach { parts[$0] = self }
+    }
 }

@@ -40,6 +40,7 @@ export const CATEGORY_CARDS = [
   "notices",
   "server",
   "cloudCompute",
+  "cloudSpending",
   "billing",
   "cloudModels",
   "cloudEnvironments",

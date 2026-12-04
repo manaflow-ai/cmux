@@ -30,6 +30,8 @@ import {
   type AccountsCmux,
   type AccountsRow,
   type AccountsRun,
+  type AllotmentSet,
+  type AllotmentView,
   type AgentsRun,
   type AgentsState,
   type ChannelsProgress,
@@ -40,6 +42,8 @@ import {
   type DevicesRelay,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type LibraryListing,
+  type LibraryRun,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -62,37 +66,33 @@ import {
   type ThemeOverride,
   type WorkspaceBackground,
   type CustomizeTryOn,
-  type ComputerUseApproval,
-  type LooksGallery,
-  type LooksRun,
   type KeysState,
+  type ModelsAccessResult,
+  type ModelsRun,
+  type ModelsState,
+  type ComputerUseApproval,
   type AgentToolsCardRun,
   type AgentToolsCardState,
   type McpServersRun,
   type McpServersState,
-  type LibraryListing,
-  type LibraryRun,
-  type ModelsRun,
-  type ModelsState,
-  type AgentMcpRun,
-  type AgentMcpState,
-  type AllotmentSet,
-  type AllotmentView,
-  type BillingSummary,
+  type HubRun,
+  type HubState,
   type AgentSkillsRun,
   type AgentSkillsState,
+  type AgentMcpRun,
+  type AgentMcpState,
   type AgentHooksRun,
   type AgentHooksState,
   type AgentConfigAgent,
   type AgentConfigRun,
   type AgentConfigState,
   type AccountsRunReply,
-  type AgentSkillRow,
-  type HubRun,
-  type HubState,
   type DoctorReport,
   type DoctorRun,
   type LibraryAnswer,
+  type AgentSkillRow,
+  type LooksGallery,
+  type LooksRun,
   type AutocloudAction,
   type AutocloudState,
   type ConnectionsRun,
@@ -104,7 +104,8 @@ import {
   type HistoryMutationResult,
   type DeveloperTokensRun,
   type DeveloperTokensState,
-  type ModelsAccessResult,
+  type SpendingSaveOutcome,
+  type BillingSummary,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -943,6 +944,16 @@ export class MockSettingsProvider {
         this.worktreeReadHold
           ? this.worktreeReadHold.then(() => this.readWorktree(params as { path: string }))
           : this.readWorktree(params as { path: string }),
+      "cmux.settings.cloud.spending.state": () => {
+        if (!this.spending) throw new ProtocolError("cmux.page.unavailable", "spending is unavailable");
+        return { available: true };
+      },
+      "cmux.settings.cloud.spending.set": (params) => {
+        const save = params as { overage_usd: number | null; key: string };
+        this.spendingSaves.push(save);
+        if (!this.spending) throw new ProtocolError("cmux.page.unavailable", "spending is unavailable");
+        return this.spending(save);
+      },
       "cmux.settings.billing.summary": () => {
         if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
         return this.billing;
@@ -1454,6 +1465,11 @@ export class MockSettingsProvider {
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);
   /** Compute gestures the page sent, in order. */
   readonly allotmentRuns: AllotmentSet[] = [];
+  /** Settings > Cloud > Spending's save, as the app answers it; null is the switch off (the default): the card draws
+   * nothing. */
+  spending: ((save: { overage_usd: number | null; key: string }) => SpendingSaveOutcome) | null = null;
+  /** Spending saves the page sent, in order. */
+  readonly spendingSaves: { overage_usd: number | null; key: string }[] = [];
 
   /** Settings > Models as the app serves it (mockModels.ts); null is a host without the part. */
   models: ModelsState | null = structuredClone(mockModels.macLogins);
