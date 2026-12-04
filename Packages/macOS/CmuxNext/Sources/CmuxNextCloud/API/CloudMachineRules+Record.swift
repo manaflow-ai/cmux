@@ -82,12 +82,14 @@ extension CloudMachine {
         return entry
     }
 
-    /// The name a new machine gets when the person typed none: `base` when no title in `taken`
-    /// is it, else the first free `numbered(n)` from 2.
-    public static func defaultName(taken: some Sequence<String>, base: String, numbered: (Int) -> String) -> String {
+    /// The name a new machine gets when the person typed none: the chat's repo or folder name when it is made for
+    /// a chat in `folder` ("cmux", then "cmux 2"; cmux-cloud-machine `rules::default_name_for`), else `base` when
+    /// no title in `taken` is it, else the first free `numbered(n)` from 2. Leo, 2026-12-03, on a move chip
+    /// that said "Cloud Machine 7": "why is it called cloud machine 7 anyways".
+    public static func defaultName(taken: some Sequence<String>, base: String, numbered: (Int) -> String, folder: String? = nil) -> String {
         let taken = Array(taken)
         let candidates = [base] + (2...(taken.count + 2)).map(numbered)
-        let reply = CloudMachineRules().call("cloud_machine_default_name", DefaultNameRequest(taken: taken, candidates: candidates),
+        let reply = CloudMachineRules().call("cloud_machine_default_name", DefaultNameRequest(taken: taken, candidates: candidates, folder: folder),
                                              as: DefaultNameReply.self)
         return reply?.name ?? base
     }
@@ -105,6 +107,7 @@ extension Collection<CloudMachine> {
 private struct DefaultNameRequest: Encodable {
     var taken: [String]
     var candidates: [String]
+    var folder: String?
 }
 
 private struct DefaultNameReply: Decodable { var name: String? }

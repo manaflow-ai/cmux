@@ -29,9 +29,10 @@ export type StackBox = { left: number; top: number; right: number; bottom: numbe
 const NOT_STACK = ".acpmux-home-area";
 
 /// The union of the dock's drawn parts (the dock is `display: contents` outside the floating
-/// layout, so its own box is empty there), or none when no part takes room. Parts matching `skip`
-/// are not the stack.
+/// layout, so its own box is empty there), or none when no part takes room or the dock is inert
+/// (parked under a New Tab page, PaneBody.tsx). Parts matching `skip` are not the stack.
 export function bottomStackBox(dock: Element, skip: string = NOT_STACK): StackBox | undefined {
+  if (dock.closest("[inert]")) return undefined;
   let box: StackBox | undefined;
   for (const part of dock.children) {
     if (part.matches(skip)) continue;
@@ -53,11 +54,12 @@ export function bottomStackBox(dock: Element, skip: string = NOT_STACK): StackBo
   return { left: round(shown.left), top: round(shown.top), right: round(shown.right), bottom: round(shown.bottom) };
 }
 
-/// One element's own box (a composer card), or none while it takes no room.
+/// One element's own box (a composer card), or none while it takes no room or is inert.
 export function elementBox(element: Element | null | undefined): StackBox | undefined {
-  const layout = element?.getBoundingClientRect();
-  if (!layout || !(layout.width > 0 && layout.height > 0)) return undefined;
-  const rect = onVisualViewport(layout, element?.ownerDocument.defaultView);
+  if (!element || element.closest("[inert]")) return undefined;
+  const layout = element.getBoundingClientRect();
+  if (!(layout.width > 0 && layout.height > 0)) return undefined;
+  const rect = onVisualViewport(layout, element.ownerDocument.defaultView);
   const round = (value: number) => Math.round(value);
   return { left: round(rect.left), top: round(rect.top), right: round(rect.right), bottom: round(rect.bottom) };
 }
@@ -107,7 +109,7 @@ export function watchToastAvoidance(
     observeParts();
     schedule();
   });
-  parts.observe(dock, { childList: true });
+  parts.observe(dock, { childList: true, attributes: true, attributeFilter: ["inert"] });
   observeParts();
   view.addEventListener("resize", schedule);
   // A trackpad pinch moves where the stack shows (onVisualViewport) without a window resize.

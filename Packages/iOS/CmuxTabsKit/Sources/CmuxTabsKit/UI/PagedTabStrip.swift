@@ -1,0 +1,507 @@
+#if os(iOS)
+import SwiftUI
+
+/// One page of the paged strip: a tab, or the trailing New Tab chip.
+enum StripEntry: Hashable, Identifiable {
+    case tab(TabsKitTab)
+    case newTab
+
+    var id: String {
+        switch self {
+        case .tab(let tab): tab.id
+        case .newTab: PagedTabStrip.newTabID
+        }
+    }
+
+    var isNewTab: Bool { if case .newTab = self { true } else { false } }
+
+    /// The chip's view identity (`TabsKitTab.viewID`): a tab that took over another's views keeps
+    /// its chip, and its measured width.
+    var viewID: String {
+        switch self {
+        case .tab(let tab): tab.viewID
+        case .newTab: PagedTabStrip.newTabID
+        }
+    }
+}
+
+/// Conductor's horizontal tabs (`TabsKitToolbarStyle.pagedTabs`): the active tab's pane's tabs as
+/// glass chips in one row, the active chip centered on the screen. The row tracks the finger 1:1
+/// (rubber-banding past either end), and a release pages it one chip at most (`StripPaging`) on
+/// the toolbar's swipe spring. Its position, a fractional page, drives the page under it 1:1
+/// while the finger is down (`onMove`); a release or a tapped chip hands the page it goes to to
+/// the parent (`onRelease`), which runs the page on the same spring, so strip and page land
+/// together. Its ends fade out before Back and Tabs (the soft scroll edge effect).
+struct PagedTabStrip: View {
+    static let newTabID = "tabs.strip.new"
+
+    var entries: [StripEntry]
+    var activeID: String?
+    var restToken: Int = 0
+    /// The strip's frame in the toolbar (screen points) and the screen width: the active chip is
+    /// centered on the screen.
+    var frame: CGRect
+    var screenWidth: CGFloat
+    /// The finger moved the strip: the page it shows, as a fractional index into `entries`.
+    var onMove: (CGFloat) -> Void
+    /// The strip is heading to `entries[index]` on the swipe spring (a release or a tapped chip);
+    /// the active page itself when a drag springs back.
+    var onRelease: (Int) -> Void
+    /// The active chip was tapped (the page menu, or the address field of a web page).
+    var onActiveTap: () -> Void
+    /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`); else a swipe stops at
+    /// the last tab and the New Tab chip only takes a tap.
+    var newTabIsPage = false
+    /// The New Tab chip's menu, open while non-nil: the new-tab kinds, in a popover anchored to the
+    /// chip (Aziz, 2026-12-02: "once we roll to the new tab chip, the new tab chip surfaces a menu
+    /// with options to choose from for the new tab").
+    var newTabMenu: [TabsKitNewTabOption]? = nil
+    var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
+    /// The menu went away without a pick (a tap outside it).
+    var onNewTabMenuDismiss: () -> Void = {}
+    /// The quick slide that jumps many tabs at once (`TabsKitQuickSlide`); nil: off.
+    var quick: QuickSlideContext? = nil
+
+    @Environment(\.tabsKitTheme) private var theme
+    @State private var widths: [String: CGFloat] = [:]
+    /// The row's scroll offset: page `i` is `paging.offset(i)`.
+    @State private var x: CGFloat = 0
+    /// The offset the finger's drag started from (nil: no drag).
+    @State private var dragBase: CGFloat?
+    /// What the strip last did, for UI tests (its accessibility value).
+    @State private var trace = ""
+    /// True while the drag gesture is live; SwiftUI resets it when the system cancels the drag (a
+    /// navigation swipe that takes the touch), which never calls `onEnded`.
+    @GestureState private var dragLive = false
+    /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
+    @State private var dragEnded = Date.distantPast
+    /// The quick slide's hold-and-scrub gesture is live (reset when the system cancels it).
+    @GestureState private var scrubLive = false
+    /// The drag being tracked is the drawer's pull (`drop`), fixed on its first move.
+    @State private var dragPulls: Bool?
+
+    private var quickMode: TabsKitQuickSlide { quick?.mode ?? .off }
+    /// A hold on the strip opens the quick slide (the scrubber, the dock).
+    private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
+
+    private var activeIndex: Int { entries.firstIndex { $0.id == activeID } ?? 0 }
+
+    private var paging: StripPaging {
+        let m = theme.metrics
+        return StripPaging(widths: entries.map { widths[$0.viewID] ?? estimate($0) }, gap: m.stripChipGap,
+                           anchor: screenWidth / 2 - frame.minX, viewport: frame.width)
+    }
+
+    var body: some View {
+        let p = paging
+        let at = p.position(offset: x)
+        HStack(spacing: theme.metrics.stripChipGap) {
+            ForEach(Array(entries.enumerated()), id: \.element.viewID) { index, entry in
+                chip(entry, index: index, emphasis: max(0, 1 - abs(CGFloat(index) - at)))
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { w in
+                        if widths[entry.viewID] != w { widths[entry.viewID] = w }
+                    }
+            }
+        }
+        .fixedSize()
+        .offset(x: p.leadingPad - x)
+        .frame(width: frame.width, height: frame.height, alignment: .leading)
+        // One glass capsule held at the anchor: the chips slide under it and it takes the width of
+        // the chip in the middle, so only that chip is lit while the row moves (Aziz, 2026-11-28:
+        // every chip lighting up during a drag looked wrong).
+        .background(alignment: .leading) {
+            Capsule()
+                .fill(.clear)
+                .frame(width: p.highlightWidth(position: at), height: theme.metrics.stripChipHeight)
+                .glassEffect(.regular, in: .capsule)
+                .offset(x: p.anchor - p.highlightWidth(position: at) / 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .contentShape(.rect)
+        .clipped()
+        .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
+        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
+        .highPriorityGesture(drag, isEnabled: !holdOpens)
+        .onChange(of: scrubLive) { _, live in
+            guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+            DispatchQueue.main.async {
+                // The system took the touch: close with no jump.
+                guard !scrubLive, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                q.state.frames.stop()
+                withAnimation(.easeOut(duration: 0.15)) { q.state.dockOpen = 0 }
+                q.state.end()
+            }
+        }
+        .onChange(of: activeID) { old, _ in
+            guard dragBase == nil else { return }
+            // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
+            // the swipe spring rather than jump.
+            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } } else { rest() }
+        }
+        .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
+        .onChange(of: restToken) { _, _ in withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } }
+        .onChange(of: dragLive) { _, live in
+            // A cancelled drag leaves `dragBase` set: the row would stop following the active tab.
+            // Spring back to the active chip (and the page with it), as a short release would.
+            guard !live else { return }
+            DispatchQueue.main.async {
+                if !dragLive, let q = quick, q.state.phase == .dropping || q.state.phase == .flinging {
+                    q.state.end()
+                    q.state.trace = "cancelled"
+                }
+                if !dragLive { dragPulls = nil }
+                guard !dragLive, dragBase != nil else { return }
+                dragBase = nil
+                trace = "cancelled at \(Int(x)) -> \(activeIndex)"
+                go(to: activeIndex)
+            }
+        }
+        .onAppear { rest() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tabs.strip")
+        // The last drag or tap, and where the row rests: `centered` when its offset puts the active
+        // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2).
+        .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex)"
+                            + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
+    }
+
+    /// Puts the active chip in the middle (no animation unless the caller animates).
+    private func rest() { x = paging.offset(activeIndex) }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named(quickSlideSpace))
+            .updating($dragLive) { _, live, _ in live = true }
+            .onChanged { v in
+                if dragPulls == nil {
+                    // `drop`: a first move mostly downward is the drawer's pull, not a page.
+                    let down = quickMode == .drop && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width)
+                    dragPulls = down
+                    if down { quick?.state.begin(.dropping, hover: nil) }
+                }
+                if dragPulls == true, let q = quick { return pull(v.location, q) }
+                let p = paging
+                let base = dragBase ?? x
+                if dragBase == nil { dragBase = base }
+                // `fling` drags on out onto New Tab; otherwise the last tab is the end.
+                let high = quickMode == .fling ? p.offset(entries.count - 1) : p.offset(lastDragPage)
+                x = StripPaging.clamp(base - v.translation.width, low: 0, high: high)
+                let at = p.position(offset: x)
+                if quickMode == .fling, let q = quick {
+                    if q.state.phase != .flinging { q.state.begin(.flinging, hover: activeIndex) }
+                    q.state.flingPosition = at
+                    q.state.setHover(Int(at.rounded()))
+                }
+                onMove(at)
+            }
+            .onEnded { v in
+                let pulled = dragPulls == true
+                dragPulls = nil
+                if pulled, let q = quick { return pullEnded(v, q) }
+                let p = paging
+                let base = dragBase ?? x
+                dragBase = nil
+                dragEnded = Date()
+                let start = Int(p.position(offset: base).rounded())
+                let page: Int
+                if quickMode == .fling, let q = quick {
+                    let newTab = entries.last?.id == Self.newTabID ? entries.count - 1 : nil
+                    page = QuickSlideFling.target(
+                        position: p.position(offset: x),
+                        projected: p.position(offset: QuickSlideFling.projectedOffset(offset: x, predictedTravel: v.predictedEndTranslation.width - v.translation.width)),
+                        velocity: -v.velocity.width, lastTab: lastTabPage, newTab: newTab)
+                    q.state.end()
+                    q.state.trace = "fling from \(start) v \(Int(-v.velocity.width)) -> \(page) of \(entries.count) ticks \(q.state.ticks)"
+                    if abs(page - start) > 1 { q.state.didJump() }
+                } else {
+                    page = min(lastDragPage, p.target(start: start, projected: base - v.predictedEndTranslation.width, velocity: -v.velocity.width))
+                }
+                trace = "release from \(start) at \(Int(x)) v \(Int(-v.velocity.width)) -> \(page)"
+                go(to: page)
+            }
+    }
+
+    // MARK: Quick slide
+
+    /// `scrub`: hold the strip still for a moment, then slide along it; lift on a tab.
+    private var scrub: some Gesture {
+        LongPressGesture(minimumDuration: 0.3, maximumDistance: 10)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(quickSlideSpace)))
+            .updating($scrubLive) { _, live, _ in live = true }
+            .onChanged { value in
+                guard let q = quick else { return }
+                switch value {
+                // The hold is done (a long press's own change fires at touch-down, so not there).
+                case .second(true, nil):
+                    openHold(q, finger: nil)
+                case .second(true, let drag?):
+                    openHold(q, finger: drag.location)
+                    q.state.finger = drag.location
+                    if q.mode == .dock {
+                        let fisheye = q.geometry.dockFisheye
+                        q.state.setHover(q.geometry.dockTrack.index(at: drag.location.x))
+                        // The fisheye follows the finger on a spring (Reduce Motion: it is the finger).
+                        let focus = fisheye.focus(forFinger: drag.location.x)
+                        if UIAccessibility.isReduceMotionEnabled {
+                            q.state.dockFocus = focus
+                        } else {
+                            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { q.state.dockFocus = focus }
+                        }
+                    } else {
+                        q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
+                    }
+                default:
+                    break
+                }
+            }
+            .onEnded { value in
+                guard let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                let track = q.mode == .dock ? q.geometry.dockTrack : q.geometry.scrubTrack
+                let index: Int = if case .second(true, let drag?) = value {
+                    track.index(at: drag.location.x)
+                } else {
+                    q.state.hover ?? activeIndex
+                }
+                dragEnded = Date()
+                let frames = q.state.frames.stop()
+                q.state.trace = "\(q.mode.rawValue) -> \(index) of \(entries.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
+                if q.mode == .dock {
+                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`).
+                    q.state.didJump()
+                    q.state.landingTarget = index
+                    q.state.phase = .landing
+                    return
+                }
+                q.state.end()
+                if index != activeIndex {
+                    q.state.didJump()
+                    q.onJump(index)
+                }
+            }
+    }
+
+    /// The hold finished: the scrubber or the dock opens once, counting frames from here.
+    private func openHold(_ q: QuickSlideContext, finger: CGPoint?) {
+        let phase: QuickSlideState.Phase = q.mode == .dock ? .docking : .scrubbing
+        guard q.state.phase != phase else { return }
+        q.state.begin(phase, hover: activeIndex)
+        q.state.frames.start()
+        guard q.mode == .dock else { return }
+        let lastTab = entries.lastIndex { !$0.isNewTab } ?? 0
+        q.state.detentIndices = [0, lastTab, entries.count - 1]
+        let fisheye = q.geometry.dockFisheye
+        var t = Transaction()
+        t.disablesAnimations = true
+        // It opens centered on the tab the strip shows, wherever the finger came down.
+        withTransaction(t) {
+            q.state.dockFocus = fisheye.track.center(of: activeIndex)
+            q.state.landProgress = 0
+            q.state.landingTarget = nil
+        }
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+            q.state.dockOpen = 1
+            if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x) }
+        }
+    }
+
+    /// `drop`: the finger pulled the strip down and slides over the drawer's tiles.
+    private func pull(_ location: CGPoint, _ q: QuickSlideContext) {
+        q.state.finger = location
+        q.state.setHover(q.geometry.dropGrid.index(at: location))
+    }
+
+    /// The pull lifted: on a tile it jumps there; a short pull leaves the drawer open for taps;
+    /// a long one that lifts on no tile closes it.
+    private func pullEnded(_ v: DragGesture.Value, _ q: QuickSlideContext) {
+        dragEnded = Date()
+        if let index = q.geometry.dropGrid.index(at: v.location) {
+            q.state.trace = "drop -> \(index) of \(entries.count) ticks \(q.state.ticks)"
+            q.state.end()
+            q.state.didJump()
+            q.onJump(index)
+        } else if v.location.y < q.geometry.dropGrid.frame.minY {
+            q.state.begin(.dropOpen, hover: nil)
+            q.state.trace = "drop open"
+        } else {
+            q.state.end()
+            q.state.trace = "drop cancelled"
+        }
+    }
+
+    /// Springs the row to `index` and tells the parent, which springs the page with it.
+    private func go(to index: Int) {
+        withAnimation(theme.motion.resolve(theme.motion.swipe)) {
+            x = paging.offset(index)
+        }
+        onRelease(index)
+    }
+
+    /// VoiceOver's value for the chip at `index`: "Current tab", or how far left or right of it.
+    private func position(of index: Int) -> LocalizedStringKey {
+        let d = index - activeIndex
+        if d == 0 { return "Current tab" }
+        return d < 0 ? "\(abs(d)) to the left" : "\(d) to the right"
+    }
+
+    /// The last page a drag reaches: the New Tab chip after the last tab (`newTabIsPage`; Aziz,
+    /// 2026-12-01: "the new tab functionality comes up after the last tab"), else the last tab.
+    private var lastDragPage: Int {
+        let last = entries.count - 1
+        if !newTabIsPage, last > 0, case .newTab = entries[last] { return last - 1 }
+        return max(0, last)
+    }
+
+    /// The last real tab's page (New Tab, a page or not, comes after it).
+    private var lastTabPage: Int {
+        let last = entries.count - 1
+        if last > 0, case .newTab = entries[last] { return last - 1 }
+        return max(0, last)
+    }
+
+    private var chipMaxWidth: CGFloat {
+        StripPaging.chipMaxWidth(viewport: frame.width, gap: theme.metrics.stripChipGap, cap: theme.metrics.stripChipMaxWidth)
+    }
+
+    private func estimate(_ entry: StripEntry) -> CGFloat {
+        let m = theme.metrics
+        let title: String = if case .tab(let tab) = entry { tab.title } else { "New Tab" }
+        let text = CGFloat(title.count) * m.stripChipFont * 0.55
+        return min(chipMaxWidth, 2 * m.stripChipPadding + 16 + m.stripChipIconGap + text)
+    }
+
+    // MARK: Chips
+
+    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, emphasis: CGFloat) -> some View {
+        let m = theme.metrics
+        let isActive = entry.id == activeID
+        Button {
+            guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
+            if isActive {
+                // The New Tab chip the strip rests on opens its menu again.
+                if entry.isNewTab { go(to: index) } else { onActiveTap() }
+            } else {
+                trace = "tap \(index) from \(activeIndex)"
+                go(to: index)
+            }
+        } label: {
+            HStack(spacing: m.stripChipIconGap) {
+                switch entry {
+                case .tab(let tab):
+                    Image(systemName: tab.systemImage)
+                        .font(.system(size: m.stripChipFont - 1, weight: .medium))
+                        .opacity(0.75)
+                    Text(tab.title.isEmpty ? "Untitled" : tab.title)
+                        .font(.system(size: m.stripChipFont, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                case .newTab:
+                    Image(systemName: "plus")
+                        .font(.system(size: m.stripChipFont + 2, weight: .regular))
+                    Text("New Tab")
+                        .font(.system(size: m.stripChipFont, weight: .medium))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(theme.colors.label)
+            .padding(.horizontal, m.stripChipPadding)
+            .frame(height: m.stripChipHeight)
+            .frame(maxWidth: chipMaxWidth)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(GlassContentButtonStyle())
+        // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
+        // title brightens as it nears the middle and dims as it leaves, active or not.
+        .opacity(0.38 + 0.62 * Double(emphasis))
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: chipMaxWidth)
+        .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
+        .accessibilityLabel(label(entry))
+        // Where the chip sits from the current tab. It changes on every page, and that is what makes
+        // iOS 27.2 refresh each chip's accessibility frame: a chip whose attributes stayed the same kept
+        // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
+        .accessibilityValue(Text(position(of: index)))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
+                                 onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
+    }
+
+    private func label(_ entry: StripEntry) -> String {
+        switch entry {
+        case .tab(let tab): tab.title.isEmpty ? "Untitled" : tab.title
+        case .newTab: "New Tab"
+        }
+    }
+}
+
+/// The New Tab chip's menu: a popover anchored to the chip, one row per new-tab kind (the rows
+/// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
+struct NewTabChipMenu: ViewModifier {
+    static let identifier = "tabs.newTabMenu"
+
+    var isNewTab: Bool
+    var options: [TabsKitNewTabOption]?
+    var onPick: (TabsKitNewTabOption) -> Void
+    var onDismiss: () -> Void
+
+    @Environment(\.tabsKitTheme) private var theme
+
+    func body(content: Content) -> some View {
+        if isNewTab {
+            content.popover(isPresented: Binding(get: { options != nil }, set: { if !$0 { onDismiss() } }),
+                            attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                menu.presentationCompactAdaptation(.popover)
+            }
+        } else {
+            content
+        }
+    }
+
+    private var menu: some View {
+        VStack(spacing: 0) {
+            ForEach(Array((options ?? []).enumerated()), id: \.element.id) { index, option in
+                if index > 0 { Divider().padding(.leading, 52) }
+                Button { onPick(option) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: option.systemImage)
+                            .font(.system(size: 17, weight: .regular))
+                            .frame(width: 24)
+                        Text(option.title)
+                            .font(.system(size: 17))
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                    }
+                    .foregroundStyle(theme.colors.label)
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("\(Self.identifier).\(option.id)")
+            }
+        }
+        .frame(width: 270)
+        .padding(.vertical, 6)
+        .onAppear { StripProbe.note { log, now in log.newTabMenuShown(keeping: StripProbe.shared?.keptID, at: now) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(Self.identifier)
+    }
+}
+
+/// The strip's ends fade out over `fade` points, so a chip slides out under Back and Tabs
+/// instead of being cut at the strip's edge.
+struct StripEdgeFade: View {
+    var width: CGFloat
+    var fade: CGFloat
+
+    var body: some View {
+        let f = width > 0 ? min(0.45, fade / width) : 0
+        LinearGradient(stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .black, location: f),
+            .init(color: .black, location: 1 - f),
+            .init(color: .clear, location: 1),
+        ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+#endif
