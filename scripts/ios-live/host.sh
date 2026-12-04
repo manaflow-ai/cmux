@@ -876,10 +876,15 @@ except Exception: print(0)' "$root/state.json")" ;;
 
   swift)  # swift OWNER BASE PATCH: apply the patch's Swift files live (no build, no relaunch)
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
-    has_live_code && [[ "$(state_get build_kind)" == live-code ]] || die "the running app is not a live code build: use swap"
+    has_live_code || die "this base has no live code (scripts/live-code/ios-sim.sh): use swap"
+    # A slot that is not a live code build at BASE yet (a fresh slot, one left plain, or another base) gets one swap
+    # here, which builds it live; every later swift is live. No dead end that says "use swap" and runs nothing.
     live_base="$(state_get base)"
     want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
-    [[ "$want" == "$live_base" ]] || die "your base ${ref:0:12} is not the running app's ${live_base:0:12}: swap once (or rebase onto it), then swift"
+    if [[ "$(state_get build_kind)" != live-code || -z "$want" || "$want" != "$live_base" ]]; then
+      echo "ios-live: the running app is not a live code build at ${ref:0:12}: one swap builds it; later swift edits are live" >&2
+      rebuild "$owner" swap "$ref" "$patch"; exit
+    fi
     t0=$(now_ms)
     live_patch_apply "$patch"
     cp "$patch" "$root/current.patch"

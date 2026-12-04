@@ -262,4 +262,14 @@ IOS_LIVE_WARM_SLOTS=1 IOS_LIVE_SUPERVISE=0 bash "$HOST_SH" supervise >/dev/null 
 [[ ! -e "$IOS_LIVE_ROOT/logs/warm.stamp" ]] || fail "the warm keeper ran with IOS_LIVE_SUPERVISE=0"
 pass "the warm keeper is off with IOS_LIVE_SUPERVISE=0"
 
+# --- swift on an app that is not a live code build swaps once instead of a dead end -----------------------
+# Leo, 2026-11-30 (ask c-7ad32b0e51): changes should ship onto a running simulator at once, no rebuild-and-restart
+# loop. A fresh slot is a plain build, and `swift` there used to stop at "use swap" with nothing run.
+printf '{"base": "%s", "bundle_id": "dev.cmux.test", "app": "/nowhere/App.app", "build_kind": "plain"}\n' "$base" >"$aziz/state.json"
+echo 'let a = 9' >"$src/cmux-next-ios/A.swift"; git -C "$src" diff >"$WORK/edit.patch"; git -C "$src" checkout -q -- .
+out="$(IOS_LIVE_PERSON=aziz bash "$HOST_SH" swift aziz "$base" "$WORK/edit.patch" 2>&1)" || true
+[[ "$out" == *"one swap builds it; later swift edits are live"* ]] || fail "swift on a plain build did not swap: $out"
+[[ "$out" != *"use swap"* ]] || fail "swift still stops at use swap: $out"
+pass "swift on a plain build swaps once instead of stopping"
+
 echo "PASS: ios-live person slots and supervision"
