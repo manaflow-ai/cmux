@@ -148,6 +148,25 @@ import Testing
         #expect(keys.map { $0["commands"] as? [String] } == [["pasteAndMatchStyle"], nil, ["pasteAndMatchStyle"], nil])
         // ⇧⌘V (Meta 4 + Shift 8): the key the page reads as Paste and Match Style (plainPaste.ts).
         #expect(keys.allSatisfy { $0["modifiers"] as? Int == 12 && $0["code"] as? String == "KeyV" })
+        // The real keys: the page takes them before Chromium does (on the transcript Chromium's own path never reached
+        // the Edit item). Cmd-V and keys outside a cmux page go on to Chromium.
+        func press(_ characters: String, _ modifiers: NSEvent.ModifierFlags, keyCode: UInt16 = 9) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)
+        }
+        let route = ChromiumPasteAndMatchStyleRoute()
+        #expect(route.takesKey(try #require(press("V", [.command, .shift])), in: window))
+        #expect(route.takesKey(try #require(press("◊", [.command, .shift, .option])), in: window))
+        #expect(!route.takesKey(try #require(press("v", [.command])), in: window))
+        #expect(!route.takesKey(try #require(press("V", [.command, .shift, .control])), in: window))
+        let elsewhere = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        elsewhere.isReleasedWhenClosed = false
+        defer { elsewhere.close() }
+        let webPage = ChromiumPageProbe()
+        elsewhere.contentView = webPage
+        #expect(elsewhere.makeFirstResponder(webPage))
+        #expect(!route.takesKey(try #require(press("V", [.command, .shift])), in: elsewhere))
+        #expect(chromium.calls.filter { $0.method == "Input.dispatchKeyEvent" }.count == 8)
     }
 
     /// The item follows the page view's own validation of Chrome's selector: disabled
