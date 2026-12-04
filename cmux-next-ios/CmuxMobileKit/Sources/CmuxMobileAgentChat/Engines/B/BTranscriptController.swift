@@ -821,10 +821,12 @@ final class BTranscriptController: UIViewController, UIScrollViewDelegate, ChatT
 
     var benchScrollView: UIScrollView? { listView }
 
+    /// The rows drawn this frame. A node whose pixels have not landed yet is left out, so the bench's
+    /// hole meter sees a blank row as the hole it is.
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
         let visible = listView.drawnRect
         return listView.nodes.compactMap { id, node -> ChatBenchRow? in
-            guard !node.isHidden, node.frame.intersects(visible) else { return nil }
+            guard !node.isHidden, node.hasContents, node.frame.intersects(visible) else { return nil }
             return ChatBenchRow(id: id, frame: ChatBenchRows.drawnFrame(node, in: window))
         }.sorted { $0.frame.minY < $1.frame.minY }
     }
