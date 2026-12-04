@@ -129,12 +129,32 @@ import UIKit
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "one way: \(path)")
     }
 
+    @Test func aReloadThatMeasuresRowsAboveLandsAtOnce() async throws {
+        // The first store change after the opening measures the rows the list had estimated: the
+        // content shrinks by thousands of points above the screen (17 Pro run, 2026-12-04: 11,870
+        // pt). Held as room under the last row, that showed blank and then came back in one frame.
+        let transcript = try await transcript()
+        defer { transcript.window.isHidden = true }
+        let before = transcript.scroll.contentSize.height
+        transcript.store.apply(.batch(SmoothChatTests.turn(120)))
+        let path = await transcript.frames(1.0)
+        let room = transcript.scroll.contentOffset.y - transcript.bottomY
+        #expect(abs(room) < 1, "rests on the newest row with no room held: \(room) (content \(before) -> \(transcript.scroll.contentSize.height))")
+        // Never more room under the last row than a share of the screen (`ChatFollowChase.maxHoldShare`).
+        let limit = transcript.scroll.bounds.height * ChatFollowChase.maxHoldShare + 1
+        #expect(path.allSatisfy { $0 - transcript.bottomY <= limit }, "held room past \(limit): \(path.map { $0 - transcript.bottomY })")
+    }
+
     @Test func aNewTurnRisesIntoViewInsteadOfJumping() async throws {
         let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
+        // Past the first store change, which measures the rows the list had estimated
+        // (`aReloadThatMeasuresRowsAboveLandsAtOnce`): the turn judged here only adds a turn.
+        transcript.store.apply(.batch(SmoothChatTests.turn(120)))
+        _ = await transcript.frames(1.5)
         let before = transcript.scroll.contentOffset.y
         #expect(abs(before - transcript.bottomY) < 1, "on the newest row")
-        transcript.store.apply(.batch(SmoothChatTests.turn(120)))
+        transcript.store.apply(.batch(SmoothChatTests.turn(121)))
         let path = [before] + (await transcript.frames(1.5))
         let bottom = transcript.bottomY
         #expect(bottom - before > 60, "the new turn is taller than a line: \(bottom - before)")

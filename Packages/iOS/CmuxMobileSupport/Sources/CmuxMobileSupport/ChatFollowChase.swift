@@ -52,6 +52,9 @@ public struct ChatFollowChase: Sendable, Equatable {
     /// The most the follow trails its target, as a share of the viewport: a block landing further
     /// below (a whole screen of history arriving at once) moves the excess at once.
     public static let maxLagShare: CGFloat = 0.75
+    /// The most room the follow holds under the last row, as a share of the viewport: more is rows
+    /// above measured again (a reload), not a row drawing shorter, and lands at once.
+    public static let maxHoldShare: CGFloat = 0.25
     /// A frame gap longer than this (a hitch) advances the chase as if it were this long, so the
     /// motion goes on from where it was drawn instead of jumping ahead.
     public static let maxFrameSeconds: Double = 1.0 / 30

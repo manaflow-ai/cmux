@@ -631,7 +631,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 chase?.switchMode(to: .rise)
             }
             return y
-        case .holds:
+        case .holds(let room):
+            // More room than a share of the screen is not a row drawing shorter but rows above
+            // measured again (a reload): held, it would show that much blank under the last row.
+            // Landing at once there moves nothing the reader sees.
+            if room > view.bounds.height * ChatFollowChase.maxHoldShare, chase?.mode != .jump {
+                stopChase()
+                return target
+            }
             if chase?.mode == .rise { stopChase() }
             return y
         }
@@ -738,6 +745,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         switch ChatFollowStep(y: y, target: target) {
         case .rests where chase.isAtRest(y, target: target):
             stopChase()
+        case .holds(let room) where chase.mode == .rise && room > view.bounds.height * ChatFollowChase.maxHoldShare:
+            stopChase()
+            UIView.performWithoutAnimation { place(target) }
+            lastOffsetY = scrollView.contentOffset.y
+            updateJump()
         case .holds where chase.mode == .rise:
             // Rows drew shorter under the rise: their room is held.
             stopChase()
