@@ -230,6 +230,48 @@ import Testing
         try await waitUntil { !model.results.isEmpty }
     }
 
+    @Test(.timeLimit(.minutes(1))) func aRegexThatBacktracksOnAWindowNameGivesWayToTheNextKeystroke() async throws {
+        // `(a+)+$` against 40 a's and a "!" backtracks for far longer than anyone waits.
+        // Matched on the main actor, typing it would hang the app inside the setter below.
+        let stuck = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: String(repeating: "a", count: 40) + "!", order: 0)
+        let build = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "build", order: 1)
+        let model = RemoteTmuxFindWindowModel(environment: .init(
+            candidates: { [stuck, build] },
+            readText: { _, _ in nil },
+            jump: { _ in }
+        ))
+        model.open()
+        model.options.syntax = .regex
+
+        model.query = "(a+)+$"
+        model.query = "build"
+
+        try await waitUntil { model.results.map(\.candidate.windowName) == ["build"] }
+        model.close()
+    }
+
+    @Test func aRegexKeystrokeKeepsTheSelectionOnAResultThatStillMatches() async throws {
+        let first = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "build", order: 0)
+        let second = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "builder", order: 1)
+        let model = RemoteTmuxFindWindowModel(environment: .init(
+            candidates: { [first, second] },
+            readText: { _, _ in nil },
+            jump: { _ in }
+        ))
+        model.open()
+        model.options.syntax = .regex
+        model.query = "buil"
+        try await waitUntil { model.results.count == 2 }
+        model.moveSelection(by: 1)
+        #expect(model.selectedResult?.candidate.windowName == "builder")
+
+        // The list empties while the new pattern runs, then the selection returns to "builder".
+        model.query = "build"
+        try await waitUntil { model.results.count == 2 }
+        #expect(model.selectedResult?.candidate.windowName == "builder")
+        model.close()
+    }
+
     @Test func theSlotClosesItsModelWhenAnotherOverlayTakesOver() {
         let model = RemoteTmuxFindWindowModel(environment: .init(
             candidates: { [] },
