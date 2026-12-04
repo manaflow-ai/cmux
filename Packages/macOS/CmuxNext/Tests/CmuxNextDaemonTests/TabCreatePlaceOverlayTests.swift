@@ -146,7 +146,7 @@ struct TabCreatePlaceOverlayTests {
         // 4 rapid Cmd-T presses starting on A: each chains via `after_creation`.
         store.intend(.createTab(pane: Self.pane, provisional: s1, place: .after(a)), transaction: tx1)
         #expect(pane.tabs.map(\.surface) == [a, s1.surface, b, c])
-        #expect(store.creations.creationTransaction(ofStandIn: s1.tabResourceID!.rawValue) == tx1)
+        #expect(store.creations.creationTransaction(ofStandIn: try #require(s1.tabResourceID?.rawValue)) == tx1)
 
         store.intend(.createTab(pane: Self.pane, provisional: s2, place: .afterCreation(tx1)), transaction: tx2)
         #expect(pane.tabs.map(\.surface) == [a, s1.surface, s2.surface, b, c])

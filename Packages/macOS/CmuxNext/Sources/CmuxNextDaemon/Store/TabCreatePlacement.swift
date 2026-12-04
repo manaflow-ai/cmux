@@ -85,12 +85,12 @@ import Foundation
         case .end: return Landing(index: tabs.count, group: nil)
         }
         let index = min(max(raw, floor), tabs.count)
-        let anchorGroup = anchorIndex.flatMap { tabs[$0].tabGroup }
+        let anchorGroup = anchorIndex.flatMap { tabs[checked: $0]?.tabGroup }
         if joins, let group = anchorGroup {
             return Landing(index: index, group: group)
         }
-        let left = tabs[..<index]
-        let right = tabs[index...]
+        let left = tabs.prefix(index)
+        let right = tabs.dropFirst(index)
         let around = left.compactMap(\.tabGroup).first { group in right.contains { $0.tabGroup == group } }
         guard let around else { return Landing(index: index, group: nil) }
         if before {
