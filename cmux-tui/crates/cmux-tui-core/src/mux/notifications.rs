@@ -283,9 +283,12 @@ impl Mux {
         // unread "finished" listed as read.
         let unread = match (&notification.terminal_id, notification.surface) {
             (Some(terminal_id), _) => self.terminal_notification(terminal_id),
-            (None, Some(surface)) => {
-                self.placement_notifications.lock().unwrap().get(&surface).copied()
-            }
+            (None, Some(surface)) => self
+                .placement_notifications
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&surface)
+                .copied(),
             (None, None) => None,
         }
         .is_some_and(|marker| marker.unread);
