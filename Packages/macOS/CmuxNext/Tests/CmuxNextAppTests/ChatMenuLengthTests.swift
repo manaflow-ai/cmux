@@ -52,7 +52,8 @@ import Testing
         }
         // The ledger arm is real: the moved chat is the one with Bring Back Local and Move to Another Machine.
         let moved = try #require(kinds[2].record)
-        #expect(CloudMove.hiddenMenuItems(moved) == [CloudMove.action], "the moved chat does not offer its two rows")
+        // Transfer to This Mac (#40159) is for a chat that started on the machine; the moved one has Bring Back Local.
+        #expect(CloudMove.hiddenMenuItems(moved) == [CloudMove.action, CloudTransferLocal.action], "the moved chat does not offer its two rows")
         #expect(mostCloudRows == 2)
     }
 }
