@@ -54,10 +54,10 @@ pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
-pub mod fleet_pause;
 pub mod fork_merge;
 pub mod local_share;
 pub(crate) mod move_targets;
+pub mod placement_hold;
 pub mod reach;
 mod role_holders;
 pub use role_holders::fold_role_holders;
@@ -469,12 +469,12 @@ pub(crate) fn lane_hosts_with(
     now_ms: u64,
     drains: &[hold::Hold],
 ) -> Option<Vec<(Vec<String>, Value)>> {
-    // The fleet pause holds a host as a registry hold does (`fleet_pause.rs`), read once here.
-    lane_hosts_paused(registry, now_ms, drains, fleet_pause::load().as_ref())
+    // A configured placement hold holds a host as a registry hold does (`placement_hold.rs`), read once here.
+    lane_hosts_held(registry, now_ms, drains, placement_hold::load().as_ref())
 }
 
-/// [`lane_hosts_with`] with the fleet pause document `pause` (`fleet_pause::load`).
-pub(crate) fn lane_hosts_paused(
+/// [`lane_hosts_with`] with the placement hold document `pause` (`placement_hold::load`).
+pub(crate) fn lane_hosts_held(
     registry: Option<&Value>,
     now_ms: u64,
     drains: &[hold::Hold],
@@ -490,7 +490,7 @@ pub(crate) fn lane_hosts_paused(
                 let mut lanes = m.get("lanes").cloned().unwrap_or(Value::Null);
                 let why = held_at(registry, m, &names, now_ms)
                     .or_else(|| hold::of(drains, &names).map(hold::why))
-                    .or_else(|| pause.and_then(|p| fleet_pause::host_paused(p, name, now_ms)));
+                    .or_else(|| pause.and_then(|p| placement_hold::host_held(p, name, now_ms)));
                 if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
                     l.insert(HELD.into(), json!(why));
                 }
@@ -674,15 +674,15 @@ pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
 }
 
 /// Why `name` (by name or alias) takes no placed work now: the registry's `hold` or an active
-/// reservation (`held_at`), a drain, or the fleet pause (`fleet_pause.rs`). `None`: not held,
+/// reservation (`held_at`), a drain, or the configured placement hold (`placement_hold.rs`). `None`: not held,
 /// not listed, or no registry and no pause.
 pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
-    registry_held(registry, name).or_else(|| fleet_pause::paused_now(&canonical(name)))
+    registry_held(registry, name).or_else(|| placement_hold::held_now(&canonical(name)))
 }
 
-/// [`held`] without the fleet pause: the registry's hold or reservation, or a drain. The wake
-/// placer asks it of the host it runs on: a paused host's running chats drain where they are, as the
-/// pause says, and are not moved off it.
+/// [`held`] without the placement hold: the registry's hold or reservation, or a drain. The wake
+/// placer asks it of the host it runs on: a held host's running chats drain where they are, as the
+/// hold says, and are not moved off it.
 pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
     let want = canonical(name);
     let drains = hold::read(&hold::path());
