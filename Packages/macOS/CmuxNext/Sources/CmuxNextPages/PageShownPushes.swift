@@ -28,22 +28,14 @@ final class PageShownPushes {
     private(set) var hidden = true
     /// Pushes that waited because the page was hidden (tests).
     private(set) var heldCount = 0
-    private var uiScale: Task<Void, Never>?
-    private var statusLook: Task<Void, Never>?
+    /// Cancelled when replaced or when this is released (``OwnedTask``).
+    private var uiScale: OwnedTask?
+    private var statusLook: OwnedTask?
     /// Reduce Motion and the motion switches: not observable through Observation.
     private var motion: [MainActorObservation] = []
 
     init(_ page: PageWebView) {
         self.page = page
-    }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            uiScale?.cancel()
-            statusLook?.cancel()
-        }
     }
 
     /// Names of the pushes owed (tests).
@@ -53,13 +45,13 @@ final class PageShownPushes {
     func follow() {
         page?.router.holdsPushes = hidden
         followUIScale()
-        // task-owner: this page's status look; cancelled in deinit
+        // task-owner: this page's status look; cancelled when this is released
         statusLook = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.statusIndicator.animation, SidebarRowTokens.current.card) }) {
                 guard let self else { return }
                 self.pushStatusLook()
             }
-        }
+        }.owned()
         motion = [
             MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
                 self?.pushStatusLook()
@@ -80,14 +72,14 @@ final class PageShownPushes {
     func followUIScale() {
         uiScale?.cancel()
         let chatZoom = page?.followsChatZoom ?? false
-        // task-owner: this page's interface scale; cancelled by the next follow and in deinit
+        // task-owner: this page's interface scale; cancelled by the next follow and when this is released
         uiScale = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, chatZoom ? DesignSettings.shared.agentPaneZoom : 1, DesignSettings.shared.pageMetrics) }) {
                 guard let self else { return }
                 self.push("uiScale") { $0.applyUIScale() }
                 if self.hidden { self.page?.onZoomChange?() }
             }
-        }
+        }.owned()
     }
 
     /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar cards' sizes
