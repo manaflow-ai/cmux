@@ -348,9 +348,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // An agent page draws nothing until it paints: what this pane showed stays until then
         // (`beginPaintHold`), not an empty pane. Not a browser whose header band the strip leaves
         // now (its header would jump while it stays). While an earlier switch waits, what shows is the content it keeps.
-        let kept = paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil }
-        let shown = kept ?? hosted
-        let holds = !isBandActive && PanePaintHold.holds(view, replacing: shown)
+        let kept = keptView, shown = kept ?? hosted, holds = holdsForPaint(view) // the strip's cell waits for the same moment
         // The strip's band pins end before the browser leaves (R109).
         if hosted !== view { releaseBand() }
         if holds, kept != nil {

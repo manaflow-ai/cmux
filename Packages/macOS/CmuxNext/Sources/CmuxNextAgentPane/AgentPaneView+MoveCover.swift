@@ -249,10 +249,16 @@ extension AgentPaneView {
 /// A page moved here that waits for its frame at its new pane's size (``movedPageWaits``: a chat that waited drawn
 /// while its tab moved to a pane that showed another chat) lies outside the window for that wait already: the hold
 /// keeps the tab before it until the wait is over, and brings the page back as it ends.
+///
+/// A page that never painted (a cold New Tab page, a chat's first open) draws its first frame out of sight the same
+/// way. In place under the hold it was hidden to Chromium and drew nothing, so its hold always ran to its 500 ms limit
+/// (a cold Cmd-T showed the new tab 540 to 600 ms after the key, its field ready 10 to 180 ms after that; the same
+/// page with no hold over it was ready at 224 to 415 ms). A page held away until it paints already (over its picture,
+/// ``holdChromiumPageUntilPainted(rebuilt:)``) draws there and stays as it is.
 extension AgentPaneView: PanePaintHoldUnseen {
     public func drawUnseenForPaintHold() -> Bool {
-        guard pageDrawsOverCovers, model.hasPainted, !drawsUnseenForHold else { return false }
-        if movedPageWaits {
+        guard pageDrawsOverCovers, !drawsUnseenForHold else { return false }
+        if movedPageWaits { // only a page that painted
             drawsUnseenForHold = true
             guard !holdsPageAway else { return true }
             // Away now, before the hold clears its pane: a page in place under a clear pane is hidden to Chromium.

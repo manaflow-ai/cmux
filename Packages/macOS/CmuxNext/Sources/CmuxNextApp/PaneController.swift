@@ -492,7 +492,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
-        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: true) } } // strip + content: one transaction (L4); ends the strip's hold for this content
+        if view.stripView.window != nil { let held = view.holdsForPaint(content?.view); if held { view.stripView.holdUntilContentShows() }; BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(withContent: !held) } } // strip + content: one transaction (L4); content that keeps what showed until it paints keeps the new cell out too, until the hold's end (`beginPaintHold`)
         DebugTabSwitch.mark(self, "stripSync")
         // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
         // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,

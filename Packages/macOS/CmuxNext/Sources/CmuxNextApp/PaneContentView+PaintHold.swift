@@ -41,9 +41,12 @@ extension PaneContentView {
         PageWebView.syncChromiumVisibility(in: content)
     }
 
-    /// `incoming` stays invisible until it paints; `outgoing` stays shown until then.
-    /// A strip that hides with this swap stays, and `outgoing` keeps its place under it: the pane changes in
-    /// one frame, when the swap shows (cx-f6i7).
+    var keptView: NSView? { paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil } } // what a hold keeps on screen here
+    /// Whether ``show(_:)`` of `view` keeps what shows until `view` paints; asked before the strip syncs, whose cell then waits
+    /// for the hold's end too (one hold, one release: the cell and the page's first frame in one transaction).
+    func holdsForPaint(_ view: NSView?) -> Bool { !isBandActive && PanePaintHold.holds(view, replacing: keptView ?? content.flatMap { $0.superview === contentHost ? $0 : nil }) }
+    /// `incoming` stays invisible until it paints; `outgoing` and the strip's cells stay shown until then.
+    /// A strip that hides with this swap stays, and `outgoing` keeps its place under it (cx-f6i7).
     func beginPaintHold(outgoing: NSView, incoming: NSView) {
         if hidesStrip, !stripView.isHidden, !isBandActive, outgoing.frame.height > 0 {
             holdKeepsStrip = true
@@ -55,8 +58,9 @@ extension PaneContentView {
             retire(outgoing)
             (outgoing as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
         }, ended: { [weak self] in
-            // The strip, ring and corners change with the swap, in its transaction.
+            // The strip (its cell for the shown tab too), ring and corners change with the swap, in its transaction.
             guard let self else { return }
+            if stripView.window != nil { stripView.syncFromModel(withContent: true) }; BenchSpans.mark((content as? AgentPaneView)?.model.hasPainted == false ? "pane.holdEnd.unpainted" : "pane.holdEnd.painted")
             let keptStrip = holdKeepsStrip
             holdKeepsStrip = false
             refreshContentFrame()
