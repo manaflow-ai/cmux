@@ -196,6 +196,230 @@
         "ko": {"stringUnit": {"state": "translated", "value": "Mobile을 다시 활성화하거나 해당 Mac에서 다시 로그인하세요."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Mobile を再び有効にするか、その Mac で再度サインインしてください。"}}
       }
+    },
+    "mobile.developer.listStorage.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "List Storage"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Listenspeicher"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Stockage des listes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تخزين القوائم"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Almacenamiento de listas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "列表儲存空間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "列表存储空间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "목록 저장 공간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "リストのストレージ"}}
+      }
+    },
+    "mobile.developer.listStorage.measuring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Measuring…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gemessen …"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Mesure en cours…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ القياس…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Midiendo…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在測量…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在测量…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "측정 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "計測中…"}}
+      }
+    },
+    "mobile.developer.listStorage.sharedHeader": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Shared list cache"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gemeinsamer Listen-Cache"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cache partagé des listes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ذاكرة التخزين المؤقت المشتركة للقوائم"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Caché compartida de listas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "共用列表快取"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享列表缓存"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "공유 목록 캐시"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "共有リストキャッシュ"}}
+      }
+    },
+    "mobile.developer.listStorage.sharedFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "In Caches, so iOS may purge it. The least recently used rows go first; it trims on low disk and memory warnings, and sign-out empties it."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Liegt in „Caches“, iOS darf ihn also löschen. Die am längsten nicht genutzten Zeilen gehen zuerst; bei wenig Speicherplatz und Speicherwarnungen wird er verkleinert, und das Abmelden leert ihn."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Dans Caches : iOS peut donc le vider. Les lignes utilisées le moins récemment partent en premier ; il est réduit quand le disque est presque plein et lors des alertes mémoire, et la déconnexion le vide."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "موجودة في Caches، لذا قد يحذفها iOS. تُحذف الصفوف الأقل استخدامًا مؤخرًا أولًا، ويُقلَّص حجمها عند انخفاض مساحة التخزين وتحذيرات الذاكرة، ويفرغها تسجيل الخروج."}},
+        "es": {"stringUnit": {"state": "translated", "value": "En Caches, así que iOS puede vaciarla. Las filas usadas hace más tiempo se eliminan primero; se recorta con poco espacio en disco y con avisos de memoria, y cerrar sesión la vacía."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "位於 Caches，因此 iOS 可能會清除它。最久未使用的列會最先移除；在儲存空間不足或記憶體警告時會縮減，登出時會清空。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "位于 Caches，因此 iOS 可能会清除它。最久未使用的行会最先移除；在存储空间不足或内存警告时会缩减，退出登录时会清空。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Caches에 있으므로 iOS가 삭제할 수 있습니다. 가장 오래 사용하지 않은 행부터 삭제되며, 저장 공간이 부족하거나 메모리 경고가 있으면 줄어들고, 로그아웃하면 비워집니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Caches にあるため、iOS が削除することがあります。最も長く使われていない行から削除され、ストレージ不足やメモリ警告の際に縮小され、サインアウトすると空になります。"}}
+      }
+    },
+    "mobile.developer.listStorage.savedHeader": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Saved chats"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gespeicherte Chats"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Discussions enregistrées"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الدردشات المحفوظة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Chats guardados"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已儲存的聊天"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已保存的聊天"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "저장된 채팅"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "保存されたチャット"}}
+      }
+    },
+    "mobile.developer.listStorage.savedFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "In Application Support, each under its own cap; iOS does not purge them. Sign-out empties them."}},
+        "de": {"stringUnit": {"state": "translated", "value": "In „Application Support“, jeweils mit eigener Obergrenze; iOS löscht sie nicht. Das Abmelden leert sie."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Dans Application Support, chacun avec sa propre limite ; iOS ne les vide pas. La déconnexion les vide."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "موجودة في Application Support، ولكل منها حد خاص بها، ولا يحذفها iOS. يفرغها تسجيل الخروج."}},
+        "es": {"stringUnit": {"state": "translated", "value": "En Application Support, cada uno con su propio límite; iOS no los vacía. Cerrar sesión los vacía."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "位於 Application Support，各有其上限；iOS 不會清除。登出時會清空。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "位于 Application Support，各有其上限；iOS 不会清除。退出登录时会清空。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Application Support에 있으며 각각 자체 한도가 있고, iOS가 삭제하지 않습니다. 로그아웃하면 비워집니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Application Support にあり、それぞれ独自の上限があります。iOS は削除しません。サインアウトすると空になります。"}}
+      }
+    },
+    "mobile.developer.listStorage.total": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Total"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gesamt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Au total"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الإجمالي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "En total"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "總計"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "总计"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "합계"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "合計"}}
+      }
+    },
+    "mobile.developer.listStorage.usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ of %2$@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ von %2$@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ sur %2$@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%1$@ من %2$@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ de %2$@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@／%2$@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@/%2$@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%2$@ 중 %1$@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%2$@ 中 %1$@"}}
+      }
+    },
+    "mobile.developer.listStorage.chiefTranscripts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief transcripts"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief-Verläufe"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Transcriptions de Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "نصوص Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Transcripciones de Chief"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 對話記錄"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 对话记录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief 대화 기록"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の会話記録"}}
+      }
+    },
+    "mobile.developer.listStorage.agentTranscripts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agent transcripts"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Agent-Verläufe"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Transcriptions d’agents"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "نصوص الوكلاء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Transcripciones de agentes"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式對話記錄"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体对话记录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트 대화 기록"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントの会話記録"}}
+      }
+    },
+    "mobile.developer.listStorage.feed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Feed"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Feed-Ereignisse"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Flux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الخلاصة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Novedades"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "動態"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "动态"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "피드"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィード"}}
+      }
+    },
+    "mobile.developer.listStorage.workspaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Workspaces"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Arbeitsbereiche"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Espaces de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مساحات العمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Espacios de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "작업 공간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペース"}}
+      }
+    },
+    "mobile.developer.listStorage.windowSpill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Window spill"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ausgelagerte Fensterzeilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Lignes hors fenêtre"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "صفوف خارج النافذة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Filas fuera de la ventana"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "視窗外的列"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "窗口外的行"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "창 밖으로 내보낸 행"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ウィンドウ外の行"}}
+      }
+    },
+    "mobile.developer.listStorage.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Other lists"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Andere Listen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Autres listes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قوائم أخرى"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Otras listas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "其他列表"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "其他列表"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "기타 목록"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "その他のリスト"}}
+      }
+    },
+    "mobile.developer.listStorage.chiefHistory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Chief history"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chief-Verlauf"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Historique de Chief"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سجل Chief"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Historial de Chief"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 歷史記錄"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 历史记录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief 기록"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の履歴"}}
+      }
+    },
+    "mobile.developer.listStorage.agentTranscriptCache": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agent transcript cache"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Cache der Agent-Verläufe"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Cache des transcriptions d’agents"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "ذاكرة نصوص الوكلاء المؤقتة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Caché de transcripciones de agentes"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "代理程式對話記錄快取"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "智能体对话记录缓存"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트 대화 기록 캐시"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェント会話記録のキャッシュ"}}
+      }
     }
   },
   "version": "1.0"

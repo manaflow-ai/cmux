@@ -1,5 +1,6 @@
 import CmuxConversationCore
 import CmuxMobileAgentChat
+import CmuxMobileListKit
 import Foundation
 import os
 
@@ -174,6 +175,16 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         terminalChats.removeAll()
         let directory = directory
         queue.async { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// The bytes every kept chat takes on disk (its files and head files), the size ``totalBytes``
+    /// caps: Settings › Developer shows it against the cap. Measured on the queue, after the writes
+    /// already made.
+    public func storedBytes() async -> Int {
+        let directory = directory
+        return await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: ListStorageReport.directoryBytes(directory)) }
+        }
     }
 
     /// Makes every waiting write now and returns once the queue is done (tests, never main-thread code).

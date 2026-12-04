@@ -5,6 +5,7 @@ import CmuxMobileBrowserStream
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileFeed
+import CmuxMobileListKit
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
@@ -372,7 +373,7 @@ public final class LiveCoordinator {
         // Events past the Feed's window wait on disk while the app runs, not in memory. While the
         // Feed is hidden no spill is set up: rows past the window (only asks reach the store then)
         // are dropped, nothing goes to disk.
-        feedStore.useSpill(feedShown ? .inCaches("feed", scope: userID) : nil)
+        feedStore.useSpill(feedShown ? .forThisRun("feed", scope: userID, quota: .feed) : nil)
         feedStore.replaceAll(archive?.load() ?? [])
         // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
         // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.

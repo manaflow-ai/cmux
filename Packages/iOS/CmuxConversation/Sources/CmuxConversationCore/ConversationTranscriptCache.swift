@@ -163,6 +163,19 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         try? await run(scope) { try $0.syncedRange(key) }
     }
 
+    /// The active account's history database's size in bytes (pages in use), the size ``byteLimit``
+    /// caps: Settings › Developer shows it against the cap. 0 when it can't be read.
+    public func storedBytes() async -> Int {
+        let scope = scope
+        // Measuring never makes a database: a signed-out or emptied cache stays without one.
+        let file = directory.appending(path: Self.fileName(account: scope.account)).path(percentEncoded: false)
+        let exists: Bool = await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: FileManager.default.fileExists(atPath: file)) }
+        }
+        guard exists else { return 0 }
+        return (try? await run(scope) { try $0.byteCount() }) ?? 0
+    }
+
     /// How many messages of `key` are stored (tests, diagnostics).
     public func storedCount(_ key: String) async -> Int {
         (try? await run(scope) { try $0.count(key) }) ?? 0

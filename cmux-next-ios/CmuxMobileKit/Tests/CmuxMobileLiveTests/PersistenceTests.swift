@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileFeed
+import CmuxMobileListKit
 import CmuxMobileModel
 import CmuxMobileTransport
 import CryptoKit
@@ -244,7 +245,7 @@ import Testing
                  keptChats: @escaping @MainActor () -> Void = {}) -> AccountSignOut {
         AccountSignOut(snapshots: f.snapshots, feedStore: f.feed, feedArchive: f.archive, readMarks: f.marks,
                        preferences: AccountPreferences(defaults: f.defaults), discardChiefTranscripts: chief,
-                       discardKeptChats: keptChats)
+                       discardKeptChats: keptChats, listCache: ListDiskCache(directory: f.directory.appending(path: "lists")))
     }
 
     /// The Home rows, Agent Chats lists and agent chat messages kept to show at once leave

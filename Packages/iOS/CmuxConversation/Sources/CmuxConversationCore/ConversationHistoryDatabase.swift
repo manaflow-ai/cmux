@@ -257,7 +257,43 @@ final class ConversationHistoryDatabase {
             }
             guard try byteCount() > byteLimit else { break }
         }
-        try exec("PRAGMA incremental_vacuum")
+        // The cap is hard (cmux-next-ios/docs/infinite-lists.md, rule 7): when the newest `keepingNewest`
+        // of every conversation still do not fit, the conversations written longest ago lose the rest of
+        // their messages, all but the one written last; then that one shrinks below `keepingNewest`.
+        if try byteCount() > byteLimit {
+            for conversation in order.dropLast() {
+                try dropOldest(of: conversation, keeping: 0)
+                guard try byteCount() > byteLimit else { break }
+            }
+        }
+        if try byteCount() > byteLimit, let last = order.last {
+            while try byteCount() > byteLimit, try count(last) > 0 {
+                try dropOldest(of: last, keeping: try count(last) / 2)
+            }
+        }
+        // The file shrinks to what is kept: each step of `incremental_vacuum` frees one page, so it
+        // runs to the end, and the write-ahead log goes back into the file and is truncated.
+        try execToEnd("PRAGMA incremental_vacuum")
+        try exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
+    /// Deletes `conversation`'s oldest messages down to its newest `keeping`, and moves its synced
+    /// range up to the oldest kept (no longer complete).
+    private func dropOldest(of conversation: String, keeping: Int) throws {
+        let excess = try count(conversation) - keeping
+        guard excess > 0 else { return }
+        try transaction {
+            try exec("""
+            DELETE FROM messages WHERE conversation = ?1 AND id IN
+            (SELECT id FROM messages WHERE conversation = ?1 ORDER BY seq ASC LIMIT ?2)
+            """, [.text(conversation), .integer(Int64(excess))])
+            try exec("""
+            UPDATE conversations SET complete = 0,
+            oldest_seq = (SELECT MIN(seq) FROM messages WHERE conversation = ?1),
+            newest_seq = CASE WHEN EXISTS (SELECT 1 FROM messages WHERE conversation = ?1) THEN newest_seq END
+            WHERE conversation = ?1 AND oldest_seq IS NOT NULL
+            """, [.text(conversation)])
+        }
     }
 
     /// What is stored of a message: no image bytes picked on the phone (the server has them).
@@ -295,6 +331,15 @@ final class ConversationHistoryDatabase {
         defer { sqlite3_finalize(statement) }
         let result = sqlite3_step(statement)
         guard result == SQLITE_DONE || result == SQLITE_ROW else { throw Failure.statement("\(lastError): \(sql)") }
+    }
+
+    /// Steps `sql` until it is done (a pragma that does one unit of work a row).
+    private func execToEnd(_ sql: String) throws {
+        let statement = try prepare(sql, [])
+        defer { sqlite3_finalize(statement) }
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW { result = sqlite3_step(statement) }
+        guard result == SQLITE_DONE else { throw Failure.statement("\(lastError): \(sql)") }
     }
 
     private func queryInt(_ sql: String, _ values: [Value] = []) throws -> Int? {

@@ -52,9 +52,10 @@ public struct PagedListMemory: Sendable, Equatable {
     /// Every row stays in memory (short lists).
     public static let unbounded = PagedListMemory(window: nil)
 
-    /// About `rows` rows around the reader stay in memory and in the list; the rest wait in a file
-    /// on disk (``PagedListSpillBudget``, 1 GB for every list together) and come back, in a few
-    /// milliseconds, as the reader nears them. At least ``ListWindow/minimumRows`` (``ListWindow/bounded(_:)``).
+    /// About `rows` rows around the reader stay in memory and in the list; the rest wait on disk in
+    /// the shared list cache (``ListDiskCache``, its window-spill quota, 32 MB for every list together)
+    /// and come back, in a few milliseconds, as the reader nears them. At least
+    /// ``ListWindow/minimumRows`` (``ListWindow/bounded(_:)``).
     public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: ListWindow.bounded(rows).rows) }
 }
 

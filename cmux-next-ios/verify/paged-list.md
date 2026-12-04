@@ -126,12 +126,14 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 `PagedListModel(direction:source:memory: .window(N))` (rows that are `Codable`) holds every row's id in
 order (`PagedListOrder`, a linked list: a change anywhere is O(1)) but only about N values, the rows
 around the reader (at least 120). As the reader moves, the window recenters on them (when they leave
-its middle half); values that leave go to the list's spill file (`PagedListSpill`, one append-only
-file in Caches, an index in memory, one serial queue off the main thread) and values that enter are
-read back from it. The list shows the contiguous run in memory and an edge (spinner) at a side still
-reading from disk, the same edge a page read shows. All lists' files share a 1 GB cap
-(`PagedListSpillBudget`); past it a row stays in memory, so nothing is lost. Files go with their model,
-and an earlier launch's files are deleted when the first windowed list is made. A live arrival beyond
+its middle half; the rules are `ListWindow` in CmuxMobileListKit); values that leave go to the list's spill
+(`PagedListSpill`: chunks of rows in the window-spill quota of the shared list disk cache, `ListDiskCache`,
+an index in memory, one serial queue off the main thread) and values that enter are read back from it.
+The list shows the contiguous run in memory and an edge (spinner) at a side still reading from disk, the
+same edge a page read shows. Every list's spill shares the quota's 32 MB cap: past it, and on a memory
+warning or low disk, the cache evicts the chunks used longest ago, and their rows read back as lost (the
+model drops them, `lostRows`). A chunk left at most half live is written again with only its live rows,
+so dead rows never hold the quota. Chunks go with their model, and the quota starts empty on each launch. A live arrival beyond
 the window counts toward the indicator's `unseen`; the jump brings the newest rows back first.
 
 The window's own guards:
