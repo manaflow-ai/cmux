@@ -1218,8 +1218,13 @@ pub(crate) fn read_only_kept(read_only: bool, answer: &Value) -> anyhow::Result<
 /// its stat alone ([`super::project_kept`]), whose bytes are never served.
 #[cfg(test)]
 fn list(folder: &Path) -> anyhow::Result<Listed> {
-    let set = local::listed(folder, local::Rules::Copy, None)?.0;
-    fitted(folder, set, Vec::new(), None)
+    list_with_carry(folder, None)
+}
+
+#[cfg(test)]
+fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
+    let (set, _) = local::listed(folder, local::Rules::Copy, None)?;
+    fitted(folder, set, Vec::new(), carry)
 }
 
 /// [`from_set`] of a whole folder, its listing first fitted to what a machine takes
