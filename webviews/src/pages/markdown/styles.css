@@ -1045,11 +1045,18 @@ body {
   inset-block-start: 0;
   inset-inline-end: 0;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 150ms ease-out;
 }
 
 .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active):is(:hover, :focus-within) .md-raw-label {
   opacity: 1;
+  pointer-events: auto;
+}
+
+/* The title row keeps the label's corner free, so the label never covers a chip. */
+.md-raw-frontmatter .md-frontmatter-head {
+  padding-inline-end: 8em;
 }
 
 .md-raw-frontmatter.md-raw-has-preview:is(.md-open, .md-active) .md-raw-preview {
@@ -1096,16 +1103,18 @@ body {
   min-width: 0;
 }
 
+/* A chip holds only short values (frontmatter.ts, CHIP_TEXT) and never truncates; in a pane too
+   narrow for one it wraps inside its own box. */
 .md-frontmatter-chip {
   display: inline-flex;
-  gap: 5px;
-  max-width: 40ch;
+  flex-wrap: wrap;
+  column-gap: 5px;
+  max-width: 100%;
   padding: 0 7px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-control);
   background: var(--cmux-md-accent-background);
   font-size: 0.846em;
   line-height: 1.6;
-  white-space: nowrap;
 }
 
 .md-frontmatter-chip-key {
@@ -1113,8 +1122,6 @@ body {
 }
 
 .md-frontmatter-chip-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--cmux-md-text-color);
 }
 
@@ -1152,7 +1159,7 @@ body {
   display: inline-block;
   margin: 0 4px 2px 0;
   padding: 0 7px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-control);
   background: var(--cmux-md-accent-background);
 }
 

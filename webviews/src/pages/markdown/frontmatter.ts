@@ -98,9 +98,12 @@ function indentOf(line: string): number {
 const TITLE_KEYS = ["title", "name"];
 /** Keys whose value says what the document is: the line under the title. */
 const DESCRIPTION_KEYS = ["description", "summary", "subtitle", "excerpt"];
-/** A scalar this short (and a list this small) reads as a chip, not a row. */
-const CHIP_TEXT = 32;
-const CHIP_ITEMS = 6;
+/** A key and value this short together (a list's items joined) read as a chip, not a row: a chip
+ * never truncates, so whatever fits here is shown in full. */
+const CHIP_TEXT = 36;
+/** YAML 1.1 booleans, any case; a chip shows them as the key alone (true) or struck through (false). */
+const TRUE_WORDS = new Set(["true", "yes", "on"]);
+const FALSE_WORDS = new Set(["false", "no", "off"]);
 
 /** Front matter sorted for a header: a title, a description, chips for short values, rows for the rest. */
 export interface FrontmatterParts {
@@ -115,18 +118,21 @@ export interface FrontmatterParts {
 /** Sorts `rows` into the header's parts. Empty values are dropped; nothing else is. */
 export function frontmatterParts(rows: readonly FrontmatterRow[]): FrontmatterParts {
   const parts: FrontmatterParts = { chips: [], rows: [] };
-  const pick = (keys: string[]) =>
-    rows.find((row) => keys.includes(row.key.toLowerCase()) && typeof row.value === "string" && row.value) as
-      | (FrontmatterRow & { value: string })
-      | undefined;
+  // The first key in priority order (`title` before `name`), not the first in the file.
+  const pick = (keys: string[]) => {
+    for (const key of keys) {
+      const row = rows.find((row) => row.key.toLowerCase() === key && typeof row.value === "string" && row.value);
+      if (row) return row as FrontmatterRow & { value: string };
+    }
+    return undefined;
+  };
   parts.title = pick(TITLE_KEYS);
   parts.description = pick(DESCRIPTION_KEYS);
   for (const row of rows) {
     if (row === parts.title || row === parts.description) continue;
     if (Array.isArray(row.value) ? !row.value.length : !row.value) continue;
-    const short = Array.isArray(row.value)
-      ? row.value.length <= CHIP_ITEMS && row.value.every((item) => item.length <= CHIP_TEXT)
-      : row.value.length <= CHIP_TEXT;
+    const text = Array.isArray(row.value) ? row.value.join(", ") : row.value;
+    const short = row.key.length + text.length <= CHIP_TEXT;
     (short ? parts.chips : parts.rows).push(row);
   }
   return parts;
@@ -151,12 +157,14 @@ function valueNode(value: string | string[], className: string): HTMLElement {
   return node;
 }
 
-/** One chip: `true` shows the key alone, `false` the key struck through; other values after the key. */
+/** One chip: a true boolean shows the key alone, a false one the key struck through; other values
+ * after the key. */
 function chip(row: FrontmatterRow): HTMLElement {
   const node = el("span", "md-frontmatter-chip");
   node.title = `${row.key}: ${Array.isArray(row.value) ? `[${row.value.join(", ")}]` : row.value}`;
-  if (row.value === "true" || row.value === "false") {
-    node.classList.add(row.value === "true" ? "md-frontmatter-on" : "md-frontmatter-off");
+  const word = Array.isArray(row.value) ? "" : row.value.toLowerCase();
+  if (TRUE_WORDS.has(word) || FALSE_WORDS.has(word)) {
+    node.classList.add(TRUE_WORDS.has(word) ? "md-frontmatter-on" : "md-frontmatter-off");
     node.append(el("span", "md-frontmatter-chip-key", row.key));
     return node;
   }
@@ -179,9 +187,13 @@ function list(rows: readonly FrontmatterRow[]): HTMLDListElement {
   return dl;
 }
 
-/** The header for `rows`: title and chips on one line, the description under it, then the long rows. */
-export function frontmatterHeader(rows: readonly FrontmatterRow[]): HTMLElement {
+/**
+ * The header for `rows`: title and chips on one line, the description under it, then the long rows.
+ * Null when every value is empty: the folded source and its label stay, so the block is never blank.
+ */
+export function frontmatterHeader(rows: readonly FrontmatterRow[]): HTMLElement | null {
   const parts = frontmatterParts(rows);
+  if (!parts.title && !parts.description && !parts.chips.length && !parts.rows.length) return null;
   const root = el("div", "md-frontmatter");
   if (parts.title || parts.chips.length) {
     const head = el("div", "md-frontmatter-head");

@@ -1590,8 +1590,9 @@ class RawBlockView {
     if (text === this.html) return;
     this.html = text;
     const rows = frontmatterRows(text);
-    this.preview.replaceChildren(...(rows ? [frontmatterHeader(rows)] : []));
-    this.dom.classList.toggle("md-raw-has-preview", !!rows);
+    const header = rows && frontmatterHeader(rows);
+    this.preview.replaceChildren(...(header ? [header] : []));
+    this.dom.classList.toggle("md-raw-has-preview", !!header);
   }
 
   update(node: ProseNode): boolean {

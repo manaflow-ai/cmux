@@ -63,29 +63,52 @@ test("the name or title heads the view, the description sits under it, short val
   const plan = frontmatterParts(frontmatterRows(YAML)!);
   expect(plan.title?.value).toBe("Search rollout: phase 2");
   expect(plan.description?.value).toBe("Ships behind a flag, one region at a time.");
-  expect(plan.chips.map((row) => row.key)).toEqual(["status", "owners", "tags", "review"]);
+  expect(plan.chips.map((row) => row.key)).toEqual(["status", "owners", "tags"]);
+  // Key and value past what a chip shows in full: a row.
+  expect(plan.rows.map((row) => row.key)).toEqual(["review"]);
   // An empty value shows nothing.
   expect([...plan.chips, ...plan.rows].some((row) => row.key === "empty")).toBe(false);
 });
 
-test("long values and long lists stay rows; no title or description key leaves them out", () => {
+test("long values, long lists and long keys stay rows; no title or description key leaves them out", () => {
   const long = "x".repeat(80);
-  const parts = frontmatterParts(frontmatterRows(`id: 7\nnote: ${long}\nitems: [a, b, c, d, e, f, g]`)!);
+  const parts = frontmatterParts(
+    frontmatterRows(
+      `id: 7\nnote: ${long}\nreviewers: [alice-longname, bob-longname, carol-longname]\n` +
+        "enable-experimental-feature-flag-for-rollout: true",
+    )!,
+  );
   expect(parts.title).toBeUndefined();
   expect(parts.description).toBeUndefined();
   expect(parts.chips.map((row) => row.key)).toEqual(["id"]);
-  expect(parts.rows.map((row) => row.key)).toEqual(["note", "items"]);
+  expect(parts.rows.map((row) => row.key)).toEqual([
+    "note",
+    "reviewers",
+    "enable-experimental-feature-flag-for-rollout",
+  ]);
 });
 
-test("the header shows a boolean as its key alone, struck through when false, with no table", () => {
-  const header = frontmatterHeader(frontmatterRows(`${SKILL}\ndraft: false\nversion: 0.42.0`)!);
+test("title wins over name, whatever their order in the file", () => {
+  const parts = frontmatterParts(frontmatterRows("name: Jane Doe\ntitle: Quarterly plan")!);
+  expect(parts.title?.value).toBe("Quarterly plan");
+  expect(parts.chips).toEqual([{ key: "name", value: "Jane Doe" }]);
+});
+
+test("front matter whose values are all empty has no header, so its folded source stays", () => {
+  expect(frontmatterRows("tags: []\ndraft:")).not.toBeNull();
+  expect(frontmatterHeader(frontmatterRows("tags: []\ndraft:")!)).toBeNull();
+});
+
+test("the header shows a boolean (any YAML spelling) as its key alone, struck through when false", () => {
+  const header = frontmatterHeader(frontmatterRows(`${SKILL}\ndraft: False\nversion: 0.42.0\nlisted: yes`)!)!;
   expect(header.querySelector("table")).toBeNull();
   expect(header.querySelector(".md-frontmatter-title")?.textContent).toBe("agent-harnesses");
   expect(header.querySelector(".md-frontmatter-description")?.textContent).toStartWith("Choose the model");
   const chips = [...header.querySelectorAll(".md-frontmatter-chip")];
-  expect(chips.map((chip) => chip.textContent)).toEqual(["cmux-managed", "draft", "version0.42.0"]);
+  expect(chips.map((chip) => chip.textContent)).toEqual(["cmux-managed", "draft", "version0.42.0", "listed"]);
   expect(chips[0]!.classList.contains("md-frontmatter-on")).toBe(true);
   expect(chips[1]!.classList.contains("md-frontmatter-off")).toBe(true);
+  expect(chips[3]!.classList.contains("md-frontmatter-on")).toBe(true);
   // The chip's tooltip keeps the exact key and value.
   expect(chips[2]!.getAttribute("title")).toBe("version: 0.42.0");
 });
