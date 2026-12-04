@@ -83,7 +83,7 @@ pub const MENUS: &[HandBuiltMenu] = &[
     menu("notificationRow", "CmuxNextApp/Notifications/Panel/NotificationsPanelController.swift", &[
         "notificationOpen", "notificationCopy", "notificationToggleRead", "notificationDismiss", "settings.customizeMenus",
     ]),
-    menu("agentPaneMessage", "CmuxNextAgentPane/AgentPaneContextMenu.swift", &["agentPane.togglePointerInspector"])
+    menu("agentPaneMessage", "CmuxNextAgentPane/AgentPaneContextMenu.swift", &[])
         .contexts(&["agentChat"])
         .pointer_rows("rows on the message, image, code, path or link part or selection under the pointer, which the palette cannot name"),
     menu("browserReload", "CmuxNextBrowser/UI/BrowserReloadMenu.swift", &["browserReload", "browserHardReload"]),
