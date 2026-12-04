@@ -58,7 +58,8 @@ class Wait(unittest.TestCase):
             return answer
         with tempfile.NamedTemporaryFile("r+", suffix=".out") as out:
             env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_OUTPUT": out.name,
-                   "PICK_HOST": "cmux15", "PICK_PIN": CMUX15, "HEDGE_HOST": "ultra1", "HEDGE_PIN": ULTRA,
+                   "PICK": json.dumps({"host": "cmux15", "pin": CMUX15, "hedge_host": "ultra1", "hedge_pin": ULTRA,
+                                       "attempt": "2"}),
                    **(env_extra or {})}
             self.assertEqual(place_mod.main(env, get=get, sleep=lambda _s: None), 0)
             values = dict(line.split("=", 1) for line in out.read().splitlines())
@@ -80,6 +81,10 @@ class Wait(unittest.TestCase):
         self.assertEqual((values["host"], values["pin"]), ("", ""))
         self.assertEqual(len(calls), place_mod.MAX_FAILED_READS)
 
+    def test_a_missing_pick_means_no_hedge(self):
+        values, _ = self.run_main([jobs("ultra1-glaeda-1", "in_progress")], {"PICK": "not json"})
+        self.assertEqual((values["host"], values["pin"]), ("", ""))
+
     def test_still_queued_after_the_wait_means_no_hedge(self):
         ticks = iter(range(0, 10_000, 100))
         found, why = place_mod.wait_for_one(lambda _p: jobs(), "o/r", "7", "1", sleep=lambda _s: None,
@@ -99,6 +104,7 @@ class Wiring(unittest.TestCase):
         place_job = place_job[:place_job.index("\n  nightly-next-hedge:\n")]
         self.assertIn("nightly_next_hedge_place.py", place_job)
         self.assertIn("actions: read", place_job)
+        self.assertIn("toJSON(needs.pick-nightly-next-signer.outputs)", place_job)
 
     def test_the_pick_runs_beside_resolve(self):
         text = WORKFLOW.read_text()

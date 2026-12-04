@@ -24,7 +24,7 @@ running, so no needs output can carry its runner (tests/test_ci_no_github_token_
 is logged with GitHub's reason (github_refusal.describe). The script never fails its job.
 
 usage: nightly_next_hedge_place.py   (env: GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN,
-       PICK_HOST, PICK_PIN, HEDGE_HOST, HEDGE_PIN)
+       PICK: pick-nightly-next-signer's outputs as JSON (host, pin, hedge_host, hedge_pin))
 Writes host=..., pin=... and reason=... to $GITHUB_OUTPUT (host and pin empty: no hedge).
 """
 from __future__ import annotations
@@ -117,15 +117,25 @@ def wait_for_one(get: Callable[[str], Any], repo: str, run_id: str, attempt: str
         sleep(POLL_SECONDS)
 
 
+def pick_outputs(env: Mapping[str, str]) -> dict[str, str]:
+    """pick-nightly-next-signer's outputs from PICK (JSON); {} when it is missing or not an object."""
+    try:
+        outputs = json.loads(env.get("PICK") or "{}")
+    except ValueError:
+        return {}
+    return {str(k): str(v or "") for k, v in outputs.items()} if isinstance(outputs, dict) else {}
+
+
 def main(env: Mapping[str, str] = os.environ, get: Callable[[str], Any] | None = None,
          sleep: Callable[[float], None] = time.sleep) -> int:
     host = pin = ""
     try:
+        picked = pick_outputs(env)
         found, why = wait_for_one(get or reader(env.get("GITHUB_TOKEN", "")), env["GITHUB_REPOSITORY"],
                                   env["GITHUB_RUN_ID"], env.get("GITHUB_RUN_ATTEMPT") or "1", sleep)
         if found:
-            host, pin, why = place(found, env.get("PICK_HOST", ""), env.get("PICK_PIN", ""),
-                                   env.get("HEDGE_HOST", ""), env.get("HEDGE_PIN", ""))
+            host, pin, why = place(found, picked.get("host", ""), picked.get("pin", ""),
+                                   picked.get("hedge_host", ""), picked.get("hedge_pin", ""))
         elif not why.startswith("no hedge"):
             why = f"no hedge: {why}"
     except Exception as error:  # noqa: BLE001 - the hedge is a signal; its placement never fails the run
