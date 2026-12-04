@@ -44,6 +44,67 @@ final class ChatSelectTextUITests: XCTestCase {
         }
     }
 
+    /// A code block (the rich turn's bash card): a hold selects its code; its Copy button morphs to
+    /// a checkmark and back.
+    @MainActor
+    func testHoldSelectsCodeAndCopyMorphs() {
+        for mode in ["light", "dark"] {
+            XCUIDevice.shared.orientation = .portrait
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", mode,
+                                    "-cmux-mobile-demo", "kbd-chat-empty"]
+            app.launch()
+            let bar = app.buttons["agentChat.composer.collapsed"]
+            XCTAssertTrue(bar.waitForExistence(timeout: 30), "the empty chat's composer\n\(app.debugDescription)")
+            bar.tap()
+            let field = app.textViews["chat.composer.field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer opens\n\(app.debugDescription)")
+            for _ in 0..<5 where !((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false) {
+                field.tap()
+                _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 2)
+            }
+            field.typeText("Add a transport switch")
+            app.buttons["Send"].firstMatch.tap()
+            let stop = app.buttons["Stop"].firstMatch
+            let ended = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: stop)
+            XCTAssertEqual(XCTWaiter.wait(for: [ended], timeout: 90), .completed, "the turn ends\n\(app.debugDescription)")
+            // Close the keyboard: a hold is the transcript's, not the composer's.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+
+            let code = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "nx-remote -- swift test")).firstMatch
+            let window = app.windows.firstMatch
+            let barBottom = app.navigationBars.firstMatch.frame.maxY
+            func clear() -> Bool { code.exists && code.frame.minY > barBottom + 8 && code.frame.maxY < window.frame.maxY - 140 }
+            for _ in 0..<12 where !clear() {
+                let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let up = code.exists && code.frame.minY < barBottom + 8
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? 140 : -140)))
+            }
+            XCTAssertTrue(clear(), "the bash card is on screen\n\(app.debugDescription)")
+            let selection = app.textViews["chat.inPlaceSelection"]
+            code.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).press(forDuration: 1.0)
+            XCTAssertTrue(selected(selection, in: app), "a hold on code selects in place\n\(app.debugDescription)")
+            assertNoMenu(app)
+            attach(app, "code-\(mode)-hold")
+            dismiss(selection, in: app)
+
+            // The card's Copy: a checkmark ("Copied"), then the copy glyph again.
+            let copy = app.buttons.matching(NSPredicate(format: "label == 'Copy code'")).allElementsBoundByIndex
+                .first { $0.frame.midY > code.frame.minY - 60 && $0.frame.midY < code.frame.minY }
+            if let copy {
+                copy.tap()
+                let copied = app.buttons["Copied"].firstMatch
+                XCTAssertTrue(copied.waitForExistence(timeout: 2), "the copy button shows it copied\n\(app.debugDescription)")
+                attach(app, "code-\(mode)-copied")
+                let back = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: copied)
+                XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 5), .completed, "the copy glyph comes back")
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor
     func testHoldSelectsTextWithNoMenuSwiftUIRows() {
         run(name: "swiftui", mode: "light", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]) { app, paragraph in
