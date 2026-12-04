@@ -211,6 +211,10 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
     /// measure tells it from a scroll).
     var corrected: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
+    /// Whether a view that starts at or below the reader's top edge is still corrected by the offset:
+    /// the list's header above every section, for a `.down` list resting at its top
+    /// (``PagedListController/absorbsAtTop(_:)``).
+    var absorbs: ((UICollectionViewLayoutAttributes) -> Bool)?
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
@@ -226,7 +230,7 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
         // The row starts above the reader's top edge: everything the reader sees is below it and would
         // move by `delta`. Move the viewport with it.
         let readerTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        guard original.frame.minY < readerTop - 0.5 else { return context }
+        guard original.frame.minY < readerTop - 0.5 || absorbs?(original) == true else { return context }
         context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         corrections += 1
         corrected?(delta, preferred)
@@ -520,6 +524,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var keeping = false
     /// A layout pass runs (an inset it changes calls back into it).
     private var laying = false
+    /// The offset took up a change of the list header's height at the top (``absorbsAtTop(_:)``).
+    private var absorbedHeader = false
     /// A snapshot is being applied and the reader put back: its layout passes are not frames anyone
     /// sees (the frame-shift measure samples once, after it).
     private var updating = false
@@ -609,6 +615,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView = PagedListCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init()
         box.section = { [weak self] index, environment in self?.layoutSection(index, environment) }
+        layout.absorbs = { [weak self] attributes in self?.absorbsAtTop(attributes) ?? false }
         layout.corrected = { [weak self] delta, attributes in
             guard let self else { return }
             self.ledger.corrected(delta, item: self.ledgerKey(attributes))
@@ -1440,6 +1447,29 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else {
             keepReader()
         }
+        if absorbedHeader {
+            absorbedHeader = false
+            // The header shrank with the list at its top: the rows stayed and the offset went above the
+            // top. The list slides back to its top on its spring, a move of its own.
+            if direction == .down, followsNewest, !spring.isRunning, !collectionView.isTracking,
+               collectionView.contentOffset.y < newestOffset - 0.5 {
+                spring.run(from: collectionView.contentOffset.y)
+            }
+        }
+    }
+
+    /// A `.down` list resting at its newest end (its top) whose list header changes height: the offset
+    /// takes up the change, as it does for a row above the reader, so the rows under the header stay
+    /// where they are read. Otherwise UIKit moved every row on screen by the change (stress run
+    /// 47307589448, down-medium-sections: the lab's tiles header went from 184 to 96 pt and the rows
+    /// moved 88 pt). Not while the person scrolls or the list slides: those move the rows anyway.
+    private func absorbsAtTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
+        guard direction == .down, followsNewest, loaded, !updating, !spring.isRunning,
+              !collectionView.isTracking, !collectionView.isDecelerating,
+              attributes.representedElementCategory == .cell,
+              dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader else { return false }
+        absorbedHeader = true
+        return true
     }
 
     /// The layer's layout ended: a correction the layout made in UIKit's own work after the pass (its
