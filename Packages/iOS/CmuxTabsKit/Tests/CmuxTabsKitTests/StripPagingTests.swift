@@ -16,6 +16,29 @@ struct StripPagingTests {
         #expect(abs(paging.offset(2) - (paging.contentWidth - paging.viewport)) < 0.001)
     }
 
+    /// A tap finds the chip under it wherever the row sits; the gap splits between its two chips.
+    @Test func indexAtAPointIsTheChipUnderIt() {
+        for page in 0..<paging.count {
+            let x = paging.offset(page)
+            // The chip on the anchor is the page's own.
+            #expect(paging.index(at: paging.anchor, offset: x) == page)
+            for i in 0..<paging.count {
+                let center = paging.center(i) - x
+                #expect(paging.index(at: center, offset: x) == i)
+                #expect(paging.index(at: center - paging.widths[i] / 2 + 1, offset: x) == i)
+                #expect(paging.index(at: center + paging.widths[i] / 2 - 1, offset: x) == i)
+            }
+        }
+        // The gap between chips 0 and 1 at offset 0 (5 pt each side of its middle).
+        let gapMid = paging.center(0) + 176 / 2 + 5
+        #expect(paging.index(at: gapMid, offset: 0) == 1)
+        #expect(paging.index(at: gapMid - 0.5, offset: 0) == 0)
+        // Past either end of the row: no chip.
+        #expect(paging.index(at: paging.leadingPad - 6, offset: 0) == nil)
+        let last = paging.offset(2)
+        #expect(paging.index(at: paging.center(2) - last + 75 + 6, offset: last) == nil)
+    }
+
     @Test func positionIsFractionalBetweenPages() {
         #expect(paging.position(offset: paging.offset(1)) == 1)
         let mid = (paging.offset(1) + paging.offset(2)) / 2

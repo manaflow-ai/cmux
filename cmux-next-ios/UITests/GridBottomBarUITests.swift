@@ -75,14 +75,20 @@ final class GridBottomBarUITests: XCTestCase {
         let new = button("label == 'New' OR label == 'New Tab'")
         let text = n == 1 ? "1 Tab" : "\(n) Tabs"
         let count = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", text)).allElementsBoundByIndex.first(where: onBar)
-        let done = button("label == 'Done'")
+        var done = button("label == 'Done'")
+        // Done's accessibility frame can read as the whole bar's for a moment after the grid opens
+        // (the pre-#73872 build does it too; the screenshot has it at the bottom-right): read again.
+        for _ in 0..<8 where (done?.frame.width ?? 0) > screen.width / 2 {
+            pause(0.5)
+            done = button("label == 'Done'")
+        }
         print("CMUX_GRID_BAR \(p) new=\(new?.frame ?? .zero) count=\(count?.frame ?? .zero) done=\(done?.frame ?? .zero)")
         guard let new, let count, let done else {
             return XCTFail("\(p): the bottom bar's (+), \"\(text)\" and Done\n\(app.debugDescription)")
         }
         XCTAssertLessThan(new.frame.maxX, screen.width * 0.3, "\(p): (+) at the bottom-left")
         XCTAssertEqual(count.frame.midX, screen.midX, accuracy: 4, "\(p): the count in the middle")
-        XCTAssertGreaterThan(done.frame.minX, screen.width * 0.7, "\(p): Done at the bottom-right")
+        XCTAssertGreaterThan(done.frame.minX, screen.width * 0.7, "\(p): Done at the bottom-right\n\(app.debugDescription)")
         XCTAssertEqual(new.frame.midY, done.frame.midY, accuracy: 1, "\(p): (+) and Done on one row")
         XCTAssertEqual(count.frame.midY, done.frame.midY, accuracy: 2, "\(p): the count on that row")
         // The top row keeps More; neither (+) nor Done is up there.

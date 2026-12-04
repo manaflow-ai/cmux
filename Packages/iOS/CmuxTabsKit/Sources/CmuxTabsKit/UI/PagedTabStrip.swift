@@ -126,9 +126,10 @@ struct PagedTabStrip: View {
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
-        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
-        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
-        .highPriorityGesture(drag, isEnabled: !holdOpens)
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before; a tap
+        // that does neither is the chip's (`chipTap`).
+        .highPriorityGesture(scrub.exclusively(before: drag).exclusively(before: chipTap), isEnabled: holdOpens)
+        .highPriorityGesture(drag.exclusively(before: chipTap), isEnabled: !holdOpens)
         .onChange(of: scrubLive) { _, live in
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
             DispatchQueue.main.async {
@@ -174,6 +175,31 @@ struct PagedTabStrip: View {
 
     /// Puts the active chip in the middle (no animation unless the caller animates).
     private func rest() { x = paging.offset(activeIndex) }
+
+    /// A tap on the strip, run by the strip's own gesture once the hold and the drag have failed:
+    /// the chip under the finger. The hold (`scrub`) is live from touch-down, and as a high-priority
+    /// gesture it cancelled the chips' own buttons, so a tap on a chip did nothing (Aziz's phone,
+    /// DEV 40f58042: "Tapping a tab in the horizontal paged scroll doesn't give me a context
+    /// menu"). The buttons keep VoiceOver's activate.
+    private var chipTap: some Gesture {
+        SpatialTapGesture(coordinateSpace: .local)
+            .onEnded { v in
+                guard let index = paging.index(at: v.location.x, offset: x), entries.indices.contains(index) else { return }
+                tapChip(entries[index], index: index)
+            }
+    }
+
+    /// A chip's tap: the current tab's chip opens the tab's menu (the New Tab chip, its own menu);
+    /// another chip pages to its tab, and a second tap then opens that tab's menu.
+    private func tapChip(_ entry: StripEntry, index: Int) {
+        guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
+        if entry.id == activeID {
+            if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
+        } else {
+            trace = "tap \(index) from \(activeIndex)"
+            go(to: index)
+        }
+    }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .named(quickSlideSpace))
@@ -381,15 +407,7 @@ struct PagedTabStrip: View {
         let m = theme.metrics
         let isActive = entry.id == activeID
         Button {
-            guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
-            if isActive {
-                // The New Tab chip the strip rests on opens its menu again; a tab's chip opens the
-                // tab's menu (natively, from the chip).
-                if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
-            } else {
-                trace = "tap \(index) from \(activeIndex)"
-                go(to: index)
-            }
+            tapChip(entry, index: index)
         } label: {
             HStack(spacing: m.stripChipIconGap) {
                 switch entry {
@@ -416,18 +434,6 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
-        .background {
-            if isActive, !entry.isNewTab {
-                // Under the chip, so the chip's own button keeps the touch (a swipe from it pages).
-                ChipMenuAnchor(request: menuRequest, groups: activeMenu) { native in
-                    trace = native ? "menu native" : "menu fallback"
-                    if !native { onActiveTap() }
-                }
-                // The chip's own button takes the tap; the anchor only presents (ChipMenuAnchor).
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not.
         .opacity(0.38 + 0.62 * Double(emphasis))
@@ -440,6 +446,18 @@ struct PagedTabStrip: View {
         // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        // After the chip's accessibility, which it would otherwise take as a second element.
+        .background {
+            if isActive, !entry.isNewTab {
+                // Under the chip; it takes no touch (the strip's tap asks it to present).
+                ChipMenuAnchor(request: menuRequest, groups: activeMenu) { native in
+                    trace = native ? "menu native" : "menu fallback"
+                    if !native { onActiveTap() }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
         .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
                                  onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }

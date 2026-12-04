@@ -3,7 +3,11 @@ import XCTest
 /// A tap on the active tab's chip in the top bar opens that tab's menu, a native menu, for every tab
 /// kind; on a web page it never opens the address field (Aziz, 2026-12-03: "on browser view on iOS,
 /// clicking the tab item of the browser in the top toolbar shouldn't open the omnibar; it should show
-/// the context menu for the tab"). Light and dark, each state a screenshot:
+/// the context menu for the tab"). Each tab is reached the way a person does it: a tap on the chip next
+/// to the current one pages to it, and a second tap, on the now current chip, opens its menu. With the
+/// quick slide on (the DEV default), whose hold is live from touch-down, those taps once did nothing
+/// (DEV 40f58042: "Tapping a tab in the horizontal paged scroll doesn't give me a context menu").
+/// Light and dark, each state a screenshot:
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=ChipTabMenuUITests --arg video --artifact artifacts/ios-sim/evidence.zip
@@ -43,7 +47,7 @@ final class ChipTabMenuUITests: XCTestCase {
         pause(1.5)
 
         for (id, kind) in Self.kinds {
-            guard select(app, id) else {
+            guard select(app, id, a) else {
                 XCTFail("\(a) \(kind): could not make \(id) the active tab\n\(app.debugDescription)")
                 continue
             }
@@ -59,6 +63,8 @@ final class ChipTabMenuUITests: XCTestCase {
             // The strip's trace says whether the tap ran and how the menu came up ("menu native" or "menu fallback").
             print("CMUX_CHIP_MENU \(a) \(kind): after tap strip=\(strip.value as? String ?? "-")")
             XCTAssertTrue(opened, "\(a) \(kind): the tab's menu opened (strip: \(strip.value as? String ?? "-"))\n\(app.debugDescription)")
+            // The native menu from the chip, not the kit's fallback.
+            XCTAssertTrue((strip.value as? String ?? "").hasPrefix("menu native"), "\(a) \(kind): a native menu (strip: \(strip.value as? String ?? "-"))")
             // Never the address field.
             XCTAssertFalse(app.keyboards.firstMatch.exists, "\(a) \(kind): the tap opened no address field (keyboard)")
             XCTAssertFalse(app.textFields.matching(NSPredicate(format: "value CONTAINS[c] 'developer.apple.com'")).firstMatch.exists,
@@ -87,21 +93,28 @@ final class ChipTabMenuUITests: XCTestCase {
         }
     }
 
-    /// Makes `id` the active tab with a tap on its chip (a neighbor's tap pages to it), up to six pages.
+    /// Makes `id` the active tab the way a person does: a tap on the chip next to the current one,
+    /// toward `id`, pages one tab (the strip's trace: "tap N from M"); up to six pages.
     @MainActor
-    private func select(_ app: XCUIApplication, _ id: String) -> Bool {
+    private func select(_ app: XCUIApplication, _ id: String, _ a: String) -> Bool {
         let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
+        let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
         for _ in 0..<6 {
             if chip.exists, chip.isSelected { return true }
             let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
-            let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
-            let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
             let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
                 .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
-            let from = active.flatMap { order.firstIndex(of: $0) } ?? 0, to = order.firstIndex(of: id) ?? 0
-            let dx: CGFloat = to > from ? -120 : 120
-            center.press(forDuration: 0.02, thenDragTo: center.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: 2000, thenHoldForDuration: 0)
+            guard let from = active.flatMap({ order.firstIndex(of: $0) }), let to = order.firstIndex(of: id) else { return false }
+            let next = app.buttons["tabs.strip.chip.\(order[from + (to > from ? 1 : -1)])"].firstMatch
+            guard next.exists else { return false }
+            // The middle of its visible part: a neighbor sits partly under the strip's edge fade.
+            let f = next.frame, s = strip.frame
+            let x = (max(f.minX, s.minX) + min(f.maxX, s.maxX)) / 2
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: s.midY)).tap()
             pause(1.0)
+            let trace = strip.value as? String ?? "-"
+            print("CMUX_CHIP_MENU \(a) page tap toward \(id) at \(Int(x)): strip=\(trace)")
+            XCTAssertTrue(trace.hasPrefix("tap "), "\(a): a tap on the chip next to the current one pages to it (strip: \(trace))")
         }
         return chip.exists && chip.isSelected
     }

@@ -9,11 +9,9 @@ import UIKit
 /// button under the chip whose primary action is the menu, to present it. The menu is built when it
 /// opens (`UIDeferredMenuElement`), not on each frame of a strip drag.
 ///
-/// The anchor never takes a touch itself: a UIKit view under SwiftUI content is what UIKit's hit test
-/// finds, so an interactive anchor took the chip's tap and neither menu opened (Aziz's phone,
-/// 2026-12-04: "tapping a tab in the horizontal paged scroll doesn't give me a context menu"). It
-/// takes touches only while its menu is up, and it is out of the accessibility tree (it had made a
-/// second element with the chip's identifier).
+/// The anchor takes no touch: the strip's own tap asks it to present (`PagedTabStrip.chipTap`), and
+/// an interactive UIKit button under the chip would be what UIKit's hit test finds there. It takes
+/// touches only while its menu is up.
 struct ChipMenuAnchor: UIViewRepresentable {
     /// Bumped by each tap on the active chip: a new value presents the menu.
     var request: Int
