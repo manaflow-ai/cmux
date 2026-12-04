@@ -209,18 +209,33 @@ public nonisolated final class CoalescingFileWriter: Sendable {
                 let files = FileManager.checked
                 try files.createDirectory(at: job.url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if !files.fileExists(atPath: job.url.path) { _ = files.createFile(atPath: job.url.path, contents: nil) }
-                let added = chunks.reduce(Data(), +)
-                let handle = try FileHandle(forWritingTo: job.url)
-                let size = try handle.seekToEnd()
-                if let rotation, size > 0, size + UInt64(added.count) > rotation.limit {
+                var handle = try FileHandle(forWritingTo: job.url)
+                var size = try handle.seekToEnd()
+                guard let rotation else {
+                    try handle.write(contentsOf: chunks.reduce(Data(), +))
                     try handle.close()
-                    try? files.removeItem(at: rotation.older)
-                    try files.moveItem(at: job.url, to: rotation.older)
-                    _ = files.createFile(atPath: job.url.path, contents: added)
-                } else {
-                    try handle.write(contentsOf: added)
-                    try handle.close()
+                    state.withLock { $0.diskWrites += 1 }
+                    return
                 }
+                // The ring is checked per append, not per coalesced write: a window of appends past the limit
+                // rotates where it crosses it, so the file stays under its limit.
+                var pending = Data()
+                for chunk in chunks {
+                    if size > 0, size + UInt64(chunk.count) > rotation.limit {
+                        try handle.write(contentsOf: pending)
+                        try handle.close()
+                        pending = Data()
+                        try? files.removeItem(at: rotation.older)
+                        try files.moveItem(at: job.url, to: rotation.older)
+                        _ = files.createFile(atPath: job.url.path, contents: nil)
+                        handle = try FileHandle(forWritingTo: job.url)
+                        size = 0
+                    }
+                    pending.append(chunk)
+                    size += UInt64(chunk.count)
+                }
+                try handle.write(contentsOf: pending)
+                try handle.close()
                 state.withLock { $0.diskWrites += 1 }
             }
         } catch {
