@@ -65,6 +65,9 @@ await requireBrowserLane("popover-close-trace.test.ts", async () => {
     "title tooltip": `<div class="ui-title-tooltip ui-glass">Context window</div>`,
   };
 
+  /// The surfaces that close with the system menu's fade (ui/popupSurface.css `.ui-popup[data-ending-style]`).
+  const FADES = new Set(["popover", "menu"]);
+
   async function open(surface: string): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 480, height: 320 }, deviceScaleFactor: 1 });
     await page.setContent(
@@ -125,14 +128,17 @@ await requireBrowserLane("popover-close-trace.test.ts", async () => {
             // raf-read: waits for the frame the close paints in; reads nothing from layout.
             await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           });
-          // The close's first frame is the surface as it was: a fade, never a cut or a jump (Lawrence,
+          // A menu or popover's close starts as the surface was: a fade, never a cut or a jump (Lawrence,
           // 2026-12-03: menus "disappear with fade opacity", as the system menu does; MenuDismissMotion).
+          // A tooltip or hover card still leaves at once: its first close frame is the bare page.
           const first = pixels(await page.screenshot(), rect);
-          const firstWorst = first.reduce((most, value, index) => Math.max(most, Math.abs(value - shown[index]!)), 0);
-          expect({ name, reducedMotion, first: firstWorst <= 12 ? "whole" : firstWorst }).toEqual({
+          const fades = FADES.has(name);
+          const against = fades ? shown : bare;
+          const firstWorst = first.reduce((most, value, index) => Math.max(most, Math.abs(value - against[index]!)), 0);
+          expect({ name, reducedMotion, first: firstWorst <= (fades ? 12 : 2) ? "as expected" : firstWorst }).toEqual({
             name,
             reducedMotion,
-            first: "whole",
+            first: "as expected",
           });
           // Once the fade's 225 ms have run, nothing of the surface stays: no channel more than 2 levels
           // from the bare page (no trace, no glass, no shadow).
