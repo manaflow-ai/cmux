@@ -170,28 +170,25 @@ struct PageHiddenPushesTests {
         let (themes, scales, envelopes) = (document.themeScripts().count, document.scaleScripts().count, document.envelopes().count)
         #expect(themes > 0 && scales == 1)
         let userScripts = page.webView.configuration.userContentController.userScripts.map(\.source)
+        // The function that asked for each theme build through `applyTheme` (its `caller`), for the failure messages.
+        // A build outside `applyTheme` (the document-start theme, a navigation) counts in `builds` with no caller.
+        var callers: [String] = []
         #if DEBUG
-        // One line per theme build through `applyTheme`: who asked, then the calls under it. A step whose count
-        // passes its lines had a build outside `applyTheme` (the document-start theme, a navigation).
-        page.themePlacement.onBuild = { caller in
-            print("THEME-BUILD \(caller) <- " + Thread.callStackSymbols.dropFirst(3).prefix(3).joined(separator: " <- "))
-        }
+        page.themePlacement.onBuild = { callers.append("\($0)") }
         defer { page.themePlacement.onBuild = nil }
         #endif
 
         for trip in 0..<2 {
-            let builds = page.themeScripts.builds
-            print("THEME-BUILD-STEP trip \(trip) leave")
+            let (builds, asked) = (page.themeScripts.builds, callers.count)
             page.removeFromSuperview()
-            print("THEME-BUILD-STEP trip \(trip) leave built \(page.themeScripts.builds - builds)")
             #expect(page.shownPushes.hidden && page.router.holdsPushes)
-            #expect(page.themeScripts.builds == builds, "a page leaving its window built its theme")
-            print("THEME-BUILD-STEP trip \(trip) join")
+            #expect(page.themeScripts.builds == builds,
+                    "trip \(trip): a page leaving its window built its theme \(page.themeScripts.builds - builds) times, asked by \(Array(callers.dropFirst(asked)))")
             content.addSubview(page)
-            print("THEME-BUILD-STEP trip \(trip) join built \(page.themeScripts.builds - builds)")
             #expect(!page.shownPushes.hidden && !page.router.holdsPushes)
             // Once, where the move ran it twice (the window move and the superview move); an appearance change may add one.
-            #expect(page.themeScripts.builds - builds <= 1, "one move built the theme \(page.themeScripts.builds - builds) times")
+            #expect(page.themeScripts.builds - builds <= 1,
+                    "trip \(trip): one move built the theme \(page.themeScripts.builds - builds) times, asked by \(Array(callers.dropFirst(asked)))")
         }
         #expect(page.themeScripts.encodes == encodes, "the theme was encoded again with nothing changed")
         #expect(document.themeScripts().count == themes, "the theme went to the page again")
