@@ -79,11 +79,13 @@ public nonisolated final class FocusMachine {
                                        tab_count: UInt32(tabs.count) - start))
         }
         for (index, screen) in topology.screens.enumerated() {
-            for column in screen {
+            // A zoom's hidden panes go last, as one column flagged `reserved = 1`: not a column of the layout (close-focus.md, "Zoom").
+            let hidden = topology.hidden.indices.contains(index) && !topology.hidden[index].isEmpty ? [FocusTopology.Column(id: screen.first?.id ?? "zoom", panes: topology.hidden[index])] : []
+            for (column, reserved) in screen.map({ ($0, UInt32(0)) }) + hidden.map({ ($0, UInt32(1)) }) {
                 let start = UInt32(columnPanes.count)
                 for pane in column.panes { columnPanes.append(wire.put(pane)); siblings.append(wire.put(column.siblings[pane])) }
                 columns.append(CmuxFocusColumn(id: wire.put(column.id), screen: UInt32(index), pane_start: start,
-                                               pane_count: UInt32(columnPanes.count) - start, reserved: 0))
+                                               pane_count: UInt32(columnPanes.count) - start, reserved: reserved))
             }
         }
         let workspace = wire.put(topology.workspace)
@@ -100,10 +102,8 @@ public nonisolated final class FocusMachine {
                             encoded.tabs = tabs.baseAddress
                             encoded.columns = columns.baseAddress
                             encoded.column_panes = columnPanes.baseAddress; encoded.column_siblings = siblings.baseAddress
-                            encoded.pane_count = UInt32(panes.count)
-                            encoded.tab_count = UInt32(tabs.count)
-                            encoded.column_count = UInt32(columns.count)
-                            encoded.column_pane_count = UInt32(columnPanes.count)
+                            (encoded.pane_count, encoded.tab_count) = (UInt32(panes.count), UInt32(tabs.count))
+                            (encoded.column_count, encoded.column_pane_count) = (UInt32(columns.count), UInt32(columnPanes.count))
                             encoded.screen_count = screenCount
                             return call { cmux_input_focus_set_topology($0, $1, $2, &encoded, bytes.baseAddress, bytes.count) }
                         }
