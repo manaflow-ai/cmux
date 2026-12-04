@@ -811,6 +811,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         ListApplyProbe.shared.applied("feed")
         lastCommitAt = CACurrentMediaTime()
         #endif
+        let probing = insertingHead
+        var probeT = CACurrentMediaTime()
+        func probeMark(_ what: String) {
+            guard probing else { return }
+            let now = CACurrentMediaTime()
+            trace(String(format: "PROBE commit %@ %.0f ms", what, (now - probeT) * 1000))
+            probeT = now
+        }
         var plan = FeedListPlan(oldOrder: shownOrder, shown: shownKeys, new: keys, unchanged: unchanged)
         if reconfigureAll { plan.reconfigure = keys.map(\.0).filter { shownKeys[$0] != nil } }
         for item in next where !unchanged.contains(item.id) { items[item.id] = item }
@@ -879,6 +887,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if let old = shownHeights[id], abs(old - height) > 0.25 { heightChanged = true }
             shownHeights[id] = height
         }
+        probeMark("plan+items+heights")
         var snapshot = dataSource.snapshot()
         if snapshot.numberOfSections == 0 {
             snapshot = NSDiffableDataSourceSnapshot<Section, String>()
@@ -916,7 +925,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // probe 6a060406 on ios-live), and the jump waited the whole time. A reload lays out the screen at the
             // moved offset: the reader's rows, where they were. Not with a reply being written or a row's actions
             // open: a reload would take the field's keyboard down and close the actions.
+            probeMark("snapshot edit")
             let ahead = shift == 0 ? anchor.map { offsetAhead(of: $0, order: shownOrder) } ?? 0 : 0
+            probeMark("ahead \(Int(ahead))")
             let reloads = ahead != 0 && openRow == nil && !states.values.contains { $0.replying }
             UIView.performWithoutAnimation {
                 if ahead != 0 { moveAhead(ahead) }
@@ -927,9 +938,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 } else {
                     dataSource.apply(snapshot, animatingDifferences: false)
                 }
+                probeMark("dataSource.apply \(reloads ? "reload" : "update")")
                 // A shown row has a new height: the table reads the heights again.
                 if heightChanged { collectionView.performBatchUpdates(nil) { [weak self] _ in self?.restoreAfterUpdate() } }
+                probeMark("heights batch \(heightChanged)")
                 if let anchor { restore(anchor) }
+                probeMark("restore")
                 continueJumpToTop()
             }
         }
@@ -943,8 +957,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         } else {
             _ = FeedListPlan.fresh(plan.inserted, seen: &everShown)
         }
+        probeMark("settle+count")
         if !plan.inserted.isEmpty || !plan.reconfigure.isEmpty { scheduleWarmUp(plan.inserted + plan.reconfigure) }
         scheduleSpare()
+        probeMark("warm+spare")
         // Rows that left the list: only when some did (an insert or a move removes none).
         if plan.orderChanged, previousOrder.count + plan.inserted.count != shownOrder.count {
             let present = shownSet
