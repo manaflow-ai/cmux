@@ -31,7 +31,8 @@ public struct PagedListLabRoot: View {
     let scenario: PagedLabScenario
     let scheme: ColorScheme?
     let clean: Bool
-    /// `agentchats:SCENARIO`: the Chats list itself (``AgentChatsGallery``) instead of the lab's rows.
+    /// `agentchats:SCENARIO`: the Chats list itself (``AgentChatsGallery``) instead of the lab's rows;
+    /// `agentchats:screen` draws it under the screen's top bar (``AgentChatsScreenGallery``).
     let agentChats: String?
     /// `grouped:paged|form`: the grouped look's gallery instead of the lab's rows.
     let grouped: String?
@@ -80,7 +81,10 @@ public struct PagedListLabRoot: View {
     }
 
     public var body: some View {
-        if let agentChats {
+        if agentChats == "screen" {
+            // The list under the screen's own top bar (``AgentChatsScreenGallery``).
+            AgentChatsScreenGallery().preferredColorScheme(scheme)
+        } else if let agentChats {
             AgentChatsGallery(scenario: agentChats).preferredColorScheme(scheme)
         } else if let grouped {
             PagedListGroupedGallery(form: grouped == "form").preferredColorScheme(scheme)
