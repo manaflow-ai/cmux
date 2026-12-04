@@ -2154,6 +2154,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_heavy_builds_own_vm.py
 
+      - name: Validate registered ci acpmux builds take highmem
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_acpmux_builds_take_highmem.py
+
       - name: Validate registered ci ios verify auto mint proxy
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_verify_auto_mint_proxy.py
