@@ -163,16 +163,25 @@ private nonisolated struct WindowMarkInputs: Equatable, Sendable {
 /// A switcher menu row that runs its handler (AppKit calls menu actions on the main thread).
 nonisolated final class SwitcherMenuItem: NSMenuItem {
     /// Nil for a row that only opens its submenu.
-    let handler: (@MainActor @Sendable () -> Void)?
+    private(set) var handler: (@MainActor @Sendable () -> Void)?
 
-    init(title: String, handler: (@MainActor @Sendable () -> Void)?) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, handler: (@MainActor @Sendable () -> Void)?) {
+        self.init(title: title, action: #selector(SwitcherMenuItem.fire), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError() }
+    /// A copy runs the same handler, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? SwitcherMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
     @objc func fire() {
         guard Thread.isMainThread, let handler else { return } // main-proof: returns off the main thread

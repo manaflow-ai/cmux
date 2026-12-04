@@ -130,8 +130,8 @@ extension FeedWebEngineBoundTests {
     /// its drawing from the first frame, in the same web view: no text stand-in and no new web view.
     @Test func aFeedThatLeavesItsWindowShowsItsDrawingsAtOnceWhenItComesBack() async {
         await Self.withRig(rows: 30, "return") { rig in
-            let rested = await Self.restingWithRowsShown(rig)
-            #expect(rested, "before the Feed left its window, a row on screen showed no painted web view at rest within 8 s")
+            let rest = await Self.restingWithRowsShown(rig)
+            #expect(rest.rested, "before the Feed left its window, the Feed was not at rest within 8 s: \(rest.why)")
             let table = rig.table
             let shown = Self.onScreenCells(table).compactMap { cell in Self.webHost(in: cell).map { (cell, $0) } }
             let views = shown.map { Self.heldView($0.1) }
@@ -153,7 +153,7 @@ extension FeedWebEngineBoundTests {
             let same = zip(shown, views).filter { pair in pair.1 != nil && Self.heldView(pair.0.1) === pair.1 }.count
             let after = Self.renderer.census
             Attachment.record(lines.joined(separator: "\n"), named: "webbound-return-frames.txt")
-            Self.report("return", "rows=\(shown.count) keptAway=\(keptAway) sameView=\(same) made=\(after.created - before.created) standIn=\(standIn.prefix(6))")
+            Self.report("return", "rest=\(rest.line) rows=\(shown.count) keptAway=\(keptAway) sameView=\(same) made=\(after.created - before.created) standIn=\(standIn.prefix(6))")
             let heldBefore = views.filter { $0 != nil }.count
             #expect(!shown.isEmpty && heldBefore == shown.count, "\(shown.count - heldBefore) of \(shown.count) rows on screen held no web view before leaving")
             #expect(keptAway == shown.count, "\(shown.count - keptAway) rows gave their web views up when the Feed left the window")

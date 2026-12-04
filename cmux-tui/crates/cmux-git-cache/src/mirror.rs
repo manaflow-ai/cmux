@@ -49,12 +49,10 @@ pub fn git() -> Command {
     isolated(Command::new("git"))
 }
 
-/// `git` under `nice -n 19 ionice -c 2 -n 7`: background work yields CPU and disk to clones and
-/// the chats on the machine (`exec` chains, so a timeout's kill still reaches git).
+/// `git` under `nice -n 19` (plus `ionice -c 2 -n 7` on Linux when present): background work yields
+/// CPU and disk to clones and chats (`exec` chains, so a timeout's kill still reaches git).
 fn low_priority_git() -> Command {
-    let mut cmd = Command::new("nice");
-    cmd.args(["-n", "19", "ionice", "-c", "2", "-n", "7", "git"]);
-    isolated(cmd)
+    isolated(crate::low_priority::command())
 }
 
 fn isolated(mut cmd: Command) -> Command {
@@ -1486,6 +1484,13 @@ mod tests {
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            // A fetch starts a detached `git maintenance run --auto`, which can repack or mark
+            // packs behind the test's back and race its pack counts. Tests count packs, so off.
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "maintenance.auto")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "gc.auto")
+            .env("GIT_CONFIG_VALUE_1", "0")
             .output()
             .unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));

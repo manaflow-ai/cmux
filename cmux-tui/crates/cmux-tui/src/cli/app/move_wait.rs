@@ -51,7 +51,9 @@ pub(super) fn still_going(error: &Value) -> bool {
 /// `params` as the join of its own run: the same key, `join_only`.
 pub(super) fn join_params(params: &Value) -> Value {
     let mut again = params.clone();
-    again["join_only"] = json!(true);
+    if let Some(fields) = again.as_object_mut() {
+        fields.insert("join_only".to_owned(), json!(true));
+    }
     again
 }
 

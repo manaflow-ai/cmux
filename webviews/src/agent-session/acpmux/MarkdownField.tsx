@@ -278,11 +278,14 @@ export type MarkdownFieldProps = {
   /// A copy or cut (Cmd-C, Cmd-X, menu): text runs and placed attachments in order, the field's
   /// copy text, and whether it holds the whole draft. True when the surface wrote the pasteboard;
   /// the field then removes a cut's selection. `commitCut` deletes the captured selection after an
-  /// async copy commits; `"pending"` leaves the draft untouched until it succeeds.
+  /// async copy commits; `"pending"` leaves the draft untouched until it succeeds. `writeHtml` puts
+  /// HTML beside the text in the copy event itself, on the pasteboard at once (composerCopy.ts
+  /// `immediateCopyHtml`).
   onCopy?(
     copy: { parts: SelectionPart[]; text: string; whole: boolean },
     cut: boolean,
     commitCut: () => boolean,
+    writeHtml: (html: string) => void,
   ): boolean | "pending";
   /// Whether the selection holds the whole draft (Select All), as it changes, so the surface marks
   /// its other shown parts (strip attachments) selected too.
@@ -1072,11 +1075,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       );
       return true;
     };
-    const result = surface(copy, cut, commitCut);
+    let html: string | undefined;
+    const result = surface(copy, cut, commitCut, (value) => (html = value));
     if (result === false) return false;
     event.preventDefault();
-    // The text at once; the surface's own write (the host's, later) replaces it whole.
+    // The text at once, and the surface's HTML (its pictures) with it; the surface's own write (the
+    // host's, later) replaces it whole.
     event.clipboardData?.setData("text/plain", copy.text);
+    if (html) event.clipboardData?.setData("text/html", html);
     if (cut && result !== "pending") commitCut();
     return true;
   };

@@ -60,9 +60,6 @@ import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { headerState, useHeaderState } from "./headerState";
 import { PullRequestChip } from "./PullRequestChip";
 import { TopRightLayouts } from "./TopRightLayouts";
-import { WorktreePill } from "./WorktreePill";
-import { useWorktree } from "./worktreePillModel";
-import { useWorktreeOps } from "./worktreeOps";
 import { usePullRequestOps } from "./pullRequestOps";
 import type { PullRequestAction } from "./usePullRequestActions";
 import type { MergeResult } from "./PullRequestMerge";
@@ -143,11 +140,6 @@ function ChatHeaderToolsView({
   onMergePullRequest,
   onPullRequestAction,
   pullRequestScope,
-  folder,
-  readStatus,
-  statusKey,
-  onApplyWorktree,
-  onRemoveWorktree,
   sessionInfo,
   inbox,
   inboxRelevant = true,
@@ -202,15 +194,6 @@ function ChatHeaderToolsView({
   onMergePullRequest?: (pullRequest: { number: number; url: string }) => Promise<MergeResult>;
   onPullRequestAction?: PullRequestAction;
   pullRequestScope?: string;
-  /// The chat's folder on this Mac and its `git.status`: shows a worktree chat's branch (cx-lyqio.3b),
-  /// reread when `statusKey` changes.
-  folder?: string;
-  readStatus?: (cwd: string) => Promise<unknown>;
-  statusKey?: unknown;
-  /// Apply on the worktree pill (cx-lyqio.4): `git.worktree.apply` for the chat's session.
-  onApplyWorktree?: (key: string) => Promise<unknown>;
-  /// Remove on the worktree pill (cx-lyqio.5): `git.worktree.remove` for the chat's session.
-  onRemoveWorktree?: (key: string, discard: boolean) => Promise<unknown>;
   /// Session Info's toggle (Debug Settings `agent.sessionInfo`, session-info/SessionInfo.tsx): when set,
   /// the right-side panel toggle replaces the summary, as the first icon.
   sessionInfo?: ReactNode;
@@ -256,8 +239,6 @@ function ChatHeaderToolsView({
     glassLook === "off"
       ? savedActions
       : [...GLASS_CAPSULE_ACTIONS].reduce((list, id) => withShown(list, id, true), savedActions);
-  const worktree = useWorktree(folder, readStatus, statusKey);
-  const worktreeOps = useWorktreeOps(worktree, folder, onApplyWorktree, onRemoveWorktree);
   const pullRequestOps = usePullRequestOps(pullRequest, onMergePullRequest, onPullRequestAction, pullRequestScope);
   const nativeNeedsYouMenu = nativeNeedsYou?.nativeMenu === true;
   const [needsYouFailure, setNeedsYouFailure] = useState<NativeRowNeedsYou["failure"]>();
@@ -489,7 +470,6 @@ function ChatHeaderToolsView({
         : []),
     ],
     extras: {
-      worktree: worktree ? { value: worktree, ops: worktreeOps } : undefined,
       pullRequest: pullRequest && pullRequestChip !== false ? { value: pullRequest, ops: pullRequestOps } : undefined,
       needsYou: nativeNeedsYouForTools,
     },
@@ -661,9 +641,6 @@ function ChatHeaderToolsView({
         data-glass-toolbar={glassLook}
         onPointerEnter={onPointerEnter}
       >
-        {!native && worktree && (
-          <WorktreePill ops={worktreeOps} worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />
-        )}
         {!native && pullRequest && pullRequestChip !== false && (
           <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
         )}
@@ -693,7 +670,6 @@ function ChatHeaderToolsView({
   if (trio)
     return (
       <div ref={toolsRef} className="acpmux-header-tools" data-header-controls="trio" onPointerEnter={onPointerEnter}>
-        {worktree && <WorktreePill worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />}
         {pullRequest && pullRequestChip !== false && (
           <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
         )}
@@ -720,9 +696,6 @@ function ChatHeaderToolsView({
     >
       {preview && <HeaderToolPreview target={preview} />}
       {dormant}
-      {!native && worktree && (
-        <WorktreePill ops={worktreeOps} worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />
-      )}
       {!native && pullRequest && pullRequestChip !== false && (
         <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
       )}

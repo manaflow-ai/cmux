@@ -378,6 +378,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // The app reports only who is signed in; acpmux decides the enroll, its retry and the leave
     // (`server/sign_in_follow.rs`). A literal id, which the app's reference check reads.
     Capability { id: "machine-signed-in-v1", wire: &[method::MUX_MACHINE_SIGNED_IN] },
+    // A join the CLI wrote is taken live, with no daemon restart (`server/machine_enroll.rs`,
+    // `acpmux host join --apply`): the Cloud's mesh enroll asks it before it restarts anything.
+    Capability { id: "machine-join-live-v1", wire: &[method::MUX_MACHINE_JOIN_APPLY] },
     Capability { id: SESSION_MESSAGES, wire: &[method::MUX_MESSAGE] },
     Capability { id: PROMPT_LINK_WAIT, wire: &[method::SESSION_PROMPT, method::MUX_PROMPT_HELD] },
     // Agent byte channels (`server/channels.rs`): a peer daemon opens one only on a peer that

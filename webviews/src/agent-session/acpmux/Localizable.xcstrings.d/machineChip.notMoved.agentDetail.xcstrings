@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "machineChip.notMoved.agentDetail" : {
+      "comment" : "Agent pane: machine chip menu detail under the not-moved line. {agent} is the chat's agent profile name (claude-sr2), {machine} the destination, {from} where the chat still runs",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تستخدم هذه الدردشة ملف الوكيل «{agent}» غير الموجود على {machine}. ما زالت الدردشة على {from}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj chat koristi profil agenta „{agent}“, koji {machine} nema. Chat je i dalje na {from}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chat bruger agentprofilen “{agent}”, som {machine} ikke har. Chatten er stadig på {from}."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Chat nutzt das Agentenprofil „{agent}“, das {machine} nicht hat. Der Chat bleibt auf {from}."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chat uses the agent profile “{agent}”, which {machine} doesn't have. The chat is still on {from}."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat usa el perfil de agente «{agent}», que {machine} no tiene. El chat sigue en {from}."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette discussion utilise le profil d’agent « {agent} », que {machine} n’a pas. La discussion reste sur {from}."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa chat usa il profilo agente “{agent}”, che {machine} non ha. La chat è ancora su {from}."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このチャットはエージェントプロファイル「{agent}」を使っていますが、{machine} にはありません。チャットは {from} のままです。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែកនេះប្រើប្រវត្តិរូបភ្នាក់ងារ “{agent}” ដែល {machine} មិនមាន។ ការជជែកនៅតែនៅលើ {from}។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 채팅은 에이전트 프로필 “{agent}”을(를) 사용하지만 {machine}에는 없습니다. 채팅은 계속 {from}에 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chatten bruker agentprofilen «{agent}», som {machine} ikke har. Chatten er fortsatt på {from}."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten czat używa profilu agenta „{agent}”, którego {machine} nie ma. Czat nadal jest na {from}."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat usa o perfil de agente “{agent}”, que {machine} não tem. O chat continua em {from}."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот чат использует профиль агента «{agent}», которого нет на {machine}. Чат остаётся на {from}."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชทนี้ใช้โปรไฟล์เอเจนต์ “{agent}” ซึ่ง {machine} ไม่มี แชทยังอยู่บน {from}"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sohbet “{agent}” ajan profilini kullanıyor; {machine} bu profile sahip değil. Sohbet hâlâ {from} üzerinde."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей чат використовує профіль агента «{agent}», якого немає на {machine}. Чат і далі на {from}."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện này dùng hồ sơ tác nhân “{agent}”, mà {machine} không có. Cuộc trò chuyện vẫn ở {from}."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此对话使用代理配置“{agent}”，而 {machine} 上没有它。对话仍在 {from} 上。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此對話使用代理設定檔「{agent}」，但 {machine} 上沒有。對話仍在 {from} 上。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

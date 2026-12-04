@@ -173,7 +173,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
     public var isLoading: Bool
     /// An online Mac in scope is linking and its list has not arrived (cached rows may show).
     public var isUpdating: Bool
-    /// Rows from a Mac's last-known list (not the Mac's live answer): full strength,
+    /// Rows from a Mac's last-known list (not the Mac's live answer): dimmed,
     /// and their agent state is not shown (it may be stale).
     public var stale: Set<String>
     /// Scope is All and every Mac is offline.
@@ -270,12 +270,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
             default: return false
             }
         }
-        // Loading means nothing known yet: a Mac still dialing for its first answer. A Mac whose
-        // last answer was empty (`.cached` with no rows) is empty while it reconnects, as a Mac
-        // with cached rows keeps them: every redial used to bring back "Loading workspaces…"
-        // over a Mac that had already said it has none, so it never settled.
-        let firstAnswerPending = online.contains { context.listState($0.id) == .loading }
-        isLoading = firstAnswerPending && needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && !searching
+        isLoading = isUpdating && needsYou.isEmpty && pinned.isEmpty && recent.isEmpty && !searching
         showsMacNames = scope == .all && Set(recent.map(\.macID)).count > 1
         self.statuses = statuses
         var rowIndex: [String: Workspace] = [:]
@@ -383,7 +378,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// `old` (the store's in-place change), on the same Mac. O(changed rows) apart from moving a
     /// row inside its list: a busy Mac changes a few rows a frame, and a whole build ran for each.
     /// False (and `self` part-changed: patch a copy) when a change needs a whole build: a row of
-    /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order.
+    /// an offline Mac (its fold), a move in the Mac's sidebar order, a change of that order, a
+    /// change of a row's workspace group (its fold, name or color too).
     /// `order`: each workspace's first position in the list, by id, as `init` reads it.
     /// What an update did beyond changing rows in place.
     struct PatchResult: Equatable {
@@ -408,7 +404,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
             // Not in scope: in no list before or after.
             guard scope.macID == nil || scope.macID == ws.macID, let mac = byID[ws.macID] else { continue }
             guard mac.isOnline else { return nil }
-            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group?.id != ws.group?.id { return nil }
+            // Any change of the row's group (another group, or its fold, name or color) builds whole:
+            // the group's header and the rows it shows read the section's group, not the rows', and
+            // a fold hides or shows rows. Swapping only the member rows left a tapped header on its
+            // old fold, so Collapse / Expand Workspace Group did nothing (2026-12-03).
+            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group != ws.group { return nil }
             let oldStatus = statuses[id]
             let matches = Self.matches(ws, macName: mac.name, query)
             var newStatus: WorkspaceStatus?

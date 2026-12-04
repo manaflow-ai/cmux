@@ -926,7 +926,7 @@ jobs:
           fi
           # The Apple waits above can pass the keychain's short idle lock.
           ./scripts/ci/signing-keychain.sh unlock
-          /usr/bin/codesign --force --timestamp --keychain build.keychain \
+          ./scripts/codesign-retry.sh --force --timestamp --keychain build.keychain \
             --sign "$APPLE_SIGNING_IDENTITY" \
             "$DMG_RELEASE"
           /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"

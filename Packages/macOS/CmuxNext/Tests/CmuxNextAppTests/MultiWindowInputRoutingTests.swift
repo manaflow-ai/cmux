@@ -16,7 +16,7 @@ import CmuxNextTestSupport
 /// - a workspace a person picks in window A's sidebar shows in window A;
 /// - a New Tab hold never takes the key window from another window;
 /// - keys the daemon gives back go only to a terminal of the window they were typed in.
-@MainActor @Suite(.closesItsWindows, .serialized) struct MultiWindowInputRoutingTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesOff) struct MultiWindowInputRoutingTests {
     private struct Harness {
         let services: AppServices
         let a: WindowController

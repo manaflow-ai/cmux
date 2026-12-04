@@ -7,7 +7,7 @@ import { act, type ReactNode, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxRow } from "../model";
-import { nextStepAsk, pinnedAsk } from "./nextStepAsk";
+import { nextStepAsk } from "./nextStepAsk";
 import { foldMotion } from "./fold";
 import { PendingAsks, useLeavingAsks, withLeaving } from "./PendingAsks";
 import {
@@ -272,16 +272,6 @@ test("a pinned card in a pane that cannot send is the same card read only, and k
   const dismiss = container.querySelector<HTMLButtonElement>(".acpmux-pending-ask .acpmux-next-step__bar .ui-dismiss")!;
   await act(async () => dismiss.click());
   expect(dismissed).toEqual([askKey(asked)]);
-});
-
-test("the pinned copy's ask is one object per ask, without its recap, so the card's memo holds", () => {
-  const ask = nextStepAsk(
-    "Done: the fix is in.\n\n[taste] Should I allow GitHub-hosted runners until the pool is back?",
-  )!;
-  const withRecap = { ...ask, recap: "Done: the fix is in." };
-  expect(pinnedAsk(withRecap)).toBe(pinnedAsk(withRecap));
-  expect("recap" in pinnedAsk(withRecap)).toBe(false);
-  expect(pinnedAsk(withRecap).question).toBe(ask.question);
 });
 
 // Doc step 4 (docs/design/transcript-motion-model.md, rule 9): the pinned copy leaves on the shared

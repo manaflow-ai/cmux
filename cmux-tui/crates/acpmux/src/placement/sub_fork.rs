@@ -216,7 +216,6 @@ impl CloudMachines {
 }
 
 #[cfg(unix)]
-#[cfg(unix)]
 impl CloudMachines {
     /// One `POST /v1/read {op, params: {}}` as the owner (`owner.op`): the op's value, or why not.
     async fn read_op(&self, op: &str) -> Result<Value, String> {
@@ -251,6 +250,8 @@ impl super::tier_gate::Fleet for CloudMachines {
     }
 }
 
+// Windows has no CloudMachines (cmux-cloud-api is unix-only); `on_start` takes its no-fork arm there.
+#[cfg(unix)]
 impl Machines for CloudMachines {
     async fn fork(&self, machine: &str, client_key: &str) -> Result<String, String> {
         self.fork_sized(machine, client_key, None).await

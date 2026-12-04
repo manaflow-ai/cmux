@@ -120,7 +120,7 @@ class WarmCheckoutSubmodulesFromMirrorTest(unittest.TestCase):
         target = self.fleet_git / "submodules" / f"{name}.git"
         if not (target / "HEAD").is_file():
             target.mkdir(parents=True)
-            self.git(target, "init", "-q", "--bare")
+            git_fixture_env.init_repo(target, "--bare", env=self.env)
             self.git(target, "config", "glaeda.url", f"{GH}/{name}.git")
         self.git(target, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--depth=1",
                  (self.temp / "src" / name).as_uri(), f"+{pin}:refs/pins/{pin}")

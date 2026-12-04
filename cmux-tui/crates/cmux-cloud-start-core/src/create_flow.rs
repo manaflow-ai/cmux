@@ -134,8 +134,8 @@ pub const PLACE_OP: &str = "cloud.machine.place";
 pub const BOOT_OP: &str = "cloud.environment.boot";
 
 /// The op to ask instead when `op` was refused as unknown (an older app catalog, Cloud app server or
-/// API that has no `cloud.machine.place`): `cloud.machine.create` with the same args and key. Nothing
-/// ran for a refused unknown op, so the same key is safe. `None` for any other refusal.
+/// API that has no `cloud.machine.place`): `cloud.machine.create` with the same args, sent with
+/// [`fallback_key`]. `None` for any other refusal.
 pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> {
     if op != PLACE_OP {
         return None;
@@ -144,12 +144,40 @@ pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> 
     let unknown_text = [
         "has no op cloud.machine.place",
         "unknown mutation cloud.machine.place",
+        "unknown op cloud.machine.place",
         "cloud.machine.place is not a Cloud op",
         "cloud.machine.place has no handler",
     ]
     .iter()
     .any(|text| message.contains(text));
     (unknown_code || unknown_text).then_some(CREATE_OP)
+}
+
+/// The idempotency key the fallback op sends: the refused place's key with `:create` (at most 128
+/// characters, the Cloud's limit), never the place's own key.
+///
+/// Why (cloud chat proof runs 46857805735, 46864699156, 2026-12-02): a place an install sent is held
+/// for the person's approval, and the approved run stores its answer under the key. On an API whose
+/// catalog holds `cloud.machine.place` but whose Cloud owner has no handler for it, that stored
+/// answer is `unknown op cloud.machine.place`; a `cloud.machine.create` with the same key then got
+/// that stored refusal (or a key conflict) back, so the fallback was asked and never ran, and
+/// `cloud new-machine` failed with `unknown op cloud.machine.place`. A key of its own reaches the
+/// create; derived, not random, so a Retry of the place key falls back to the same create key and
+/// gets that create's answer instead of a second machine.
+pub fn fallback_key(key: &str) -> String {
+    const SUFFIX: &str = ":create";
+    const MAX: usize = 128;
+    // Whole characters while they fit, so the cut never lands inside one: no slicing, no index.
+    let room = MAX.saturating_sub(SUFFIX.len());
+    let mut kept = String::with_capacity(MAX);
+    for c in key.chars() {
+        if kept.len().saturating_add(c.len_utf8()) > room {
+            break;
+        }
+        kept.push(c);
+    }
+    kept.push_str(SUFFIX);
+    kept
 }
 
 /// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.place`

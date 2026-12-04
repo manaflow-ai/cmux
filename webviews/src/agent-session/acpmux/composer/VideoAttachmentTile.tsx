@@ -67,7 +67,9 @@ export function VideoAttachmentTile({
     <div
       className={`acpmux-attachment acpmux-attachment-image acpmux-attachment-video${loading ? ` ${PASTE_LOADING_CLASS}` : video ? "" : " acpmux-attachment-video-unread"}`}
       data-video-shape=""
-      {...(loading ? { "data-paste-look": look, "aria-busy": "true" as const } : {})}
+      // Ready to send while its poster comes (Leo, 2026-11-10: "it's 99% of the time fine for it to
+      // just to be a path"): the loading look, not busy, which says the chip is not attached yet.
+      {...(loading ? { "data-paste-look": look, "data-poster-loading": "" } : {})}
       style={videoShapeStyle(shape)}
       /* tooltip-allow: a video's poster shows no name */ title={title}
     >

@@ -38,8 +38,8 @@
 # syspolicyd, XprotectService, amfid and trustd spent across it. Before it, each binary's resident fraction
 # (t=prelaunch). Rows: LB-LOGIN, LB-COPY, LB-READ, LB-RESIDENT, LB-LAUNCH, LB-LATE (a wait whose time had passed),
 # LB-FAIL REASON (exit 3; 2 for a bad argument). The copy, probe and home live in LB_ROOT (default
-# /Users/Shared/cmux-launch-reboot), so the after step finds what the before step left: each cmux-ci step has a HOME
-# of its own (work/steps/ID/home), and a root under it was gone for every after step.
+# /Users/Shared/cmux-launch-reboot-<uid>), so the after step finds what the before step left. Not under $HOME: a fleet
+# step's HOME is its own steps/<id>/home, removed when the step ends, so the after step found no copy and no probe.
 # A sudo refusal names the step user and the rules `sudo -n -l` lists (LB-SUDO rows), so the sudoers fix is plain.
 set -uo pipefail
 
@@ -48,7 +48,7 @@ LB_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/launch-premain.sh
 source "$LB_DIR/launch-premain.sh"
 
-ROOT="${LB_ROOT:-/Users/Shared/cmux-launch-reboot}"
+ROOT="${LB_ROOT:-/Users/Shared/cmux-launch-reboot-$(id -u)}"
 CONSOLE="${LB_CONSOLE:-scripts/ci/frame-pacing/console-session.sh}"
 TIME_BIN="${LB_TIME:-/usr/bin/time}"
 PLISTBUDDY="${LB_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
@@ -203,7 +203,7 @@ plist() { "$PLISTBUDDY" -c "Print :$1" "$APP/Contents/Info.plist" 2>/dev/null; }
 bytes() { stat -L -f %z "$1"; }
 # short FILE: the binary's name with no spaces (Chromium_Embedded_Framework), for k=v rows.
 short() { basename "$1" | tr ' ' _; }
-err() { local e; e="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' <<<"$1")"; [[ -n "$e" ]] && echo " error=\"$e\""; }
+err() { local e; e="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' < <(printf '%s\n' "$1"))"; [[ -n "$e" ]] && echo " error=\"$e\""; }
 
 # binaries: FILES, the executable and the two frameworks' binaries the copy has.
 binaries() {
@@ -230,7 +230,7 @@ read_all() {
     echo "LB-READ reboot=$REBOOT arm=$ARM s_since_login=$(since) file=$(short "$f") bytes=$(bytes "$f") $(awk '
       / real / { wall = $1 * 1000; cpu = ($3 + $5) * 1000 }
       /maximum resident set size/ { rss = $1 }
-      END { printf "wall_ms=%d cpu_ms=%d maxrss=%s", wall + 0.5, cpu + 0.5, (rss == "" ? "null" : rss) }' <<<"$out")"
+      END { printf "wall_ms=%d cpu_ms=%d maxrss=%s", wall + 0.5, cpu + 0.5, (rss == "" ? "null" : rss) }' < <(printf '%s\n' "$out"))"
   done
 }
 
@@ -249,7 +249,7 @@ read_preread() {
     / real / { wall = $1 * 1000; cpu = ($3 + $5) * 1000; timed = 1 }
     /maximum resident set size/ { rss = $1 }
     END { printf "wall_ms=%s cpu_ms=%s maxrss=%s", (timed ? wall : "null"),
-      (timed ? cpu : "null"), (rss == "" ? "null" : rss) }' <<<"$out")"
+      (timed ? cpu : "null"), (rss == "" ? "null" : rss) }' < <(printf '%s\n' "$out"))"
 }
 
 # resident_all T: each binary's resident fraction (launch-premain's mincore reader, which faults nothing in).
@@ -259,7 +259,7 @@ resident_all() {
     r="$("$PROBE" resident "$f" 2>/dev/null)"
     echo "LB-RESIDENT reboot=$REBOOT arm=$ARM t=$1 s_since_login=$(since) file=$(short "$f") $(awk '
       $1 == "LP-RESIDENT" && NF == 4 { printf "resident_pct=%.1f resident_pages=%d pages=%d", $2 * 100, $3, $4; ok = 1 }
-      END { if (!ok) printf "resident_pct=null" }' <<<"$r")"
+      END { if (!ok) printf "resident_pct=null" }' < <(printf '%s\n' "$r"))"
   done
 }
 
@@ -271,7 +271,7 @@ run_open() {
 }
 
 # field KEY LINE: KEY's value in the probe's one-line JSON (sorted keys, numbers or null).
-field() { sed -n "s/.*\"$1\":\([^,}]*\).*/\1/p" <<<"$2"; }
+field() { sed -n "s/.*\"$1\":\([^,}]*\).*/\1/p" < <(printf '%s\n' "$2"); }
 
 measured_launch() {
   resident_all prelaunch

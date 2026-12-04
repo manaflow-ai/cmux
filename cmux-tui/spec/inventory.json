@@ -518,6 +518,7 @@
       "pin-workspace",
       "ping",
       "process-info",
+      "program-resume-records",
       "put-blob",
       "put-frontend-projection",
       "put-session",
