@@ -135,6 +135,7 @@
     "CmuxNextLayout/Views/DropOverlay/DropOverlayGlassRenderers.swift": "native-overlay",
     "CmuxNextLayout/Views/DropOverlay/DropOverlayPreviewRenderers.swift": "native-overlay",
     "CmuxNextLayout/Views/FloatingPaneMaterialView.swift": "debug",
+    "CmuxNextLayout/Views/LinkDragHintView.swift": "native-overlay",
     "CmuxNextMacScreen/MacScreenViewerLook+A.swift": "native-overlay",
     "CmuxNextMacScreen/MacScreenViewerLook+C.swift": "native-overlay",
     "CmuxNextNotifications/Share/AgentShareInviteCard.swift": "native-overlay",

@@ -1,0 +1,121 @@
+public import AppKit
+
+/// Shift-drag a link into a split (Lawrence 2026-12-03: "if i drag a chrome link, i want to be able to hold shift to
+/// then open it as a split ... idk if this will interfere with any websites tho?").
+///
+/// What a native drag carries, from its pasteboard types: a link, or anything else. Only a link gets the layout's
+/// Shift targets and the hint. A page that handles its own drag keeps it:
+/// - a page's own drag data (`setData` with its own types: Chromium's and WebKit's custom data) is the page's;
+/// - an image (a file promise or image data) and files are not links, even when the image sits in a link;
+/// - text is a link only when the whole selection is one web address.
+public enum LinkDragPayload: Equatable, Sendable {
+    case link(URL)
+    case other
+
+    /// Types a page's own `dataTransfer.setData` puts on the pasteboard (Chromium's web custom data, WebKit's custom
+    /// pasteboard data): the drag is the page's.
+    static func isPageData(_ type: String) -> Bool {
+        type.contains("web-custom-data") || type.contains("custom-pasteboard-data") || type.contains("data-transfer-custom-data")
+    }
+
+    /// Types an image or a file drag carries: never a link.
+    static func isImageOrFile(_ type: String) -> Bool {
+        ["public.file-url", "public.tiff", "public.png", "public.jpeg", "public.image", "NSFilenamesPboardType",
+         "com.apple.NSFilePromiseItemMetaData", "com.apple.pasteboard.promised-file-url", "com.apple.pasteboard.promised-file-content-type",
+         "Apple files promise pasteboard type", "com.apple.pasteboard.promised-suggested-file-name"].contains(type)
+    }
+
+    /// Decides from the drag's `types`; `url` reads the pasteboard's URL and `text` its plain text, each at most once.
+    public init(types: [String], url: () -> URL?, text: () -> String?) {
+        if types.contains(where: Self.isPageData) || types.contains(where: Self.isImageOrFile) {
+            self = .other
+        } else if types.contains("public.url"), let link = url(), Self.isWeb(link) {
+            self = .link(link)
+        } else if types.contains("public.utf8-plain-text"), let link = text().flatMap(Self.singleWebAddress) {
+            self = .link(link)
+        } else {
+            self = .other
+        }
+    }
+
+    /// Reads `board` (once per drag; ``LinkDragWatch`` caches it by change count).
+    public init(board: NSPasteboard) {
+        self.init(types: (board.types ?? []).map(\.rawValue),
+                  url: { (board.readObjects(forClasses: [NSURL.self], options: nil) as? [URL])?.first },
+                  text: { board.string(forType: .string) })
+    }
+
+    public var link: URL? {
+        if case .link(let url) = self { return url }
+        return nil
+    }
+
+    static func isWeb(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host?.isEmpty == false
+    }
+
+    /// The web address `text` is, when the whole text (trimmed) is exactly one: no spaces, http or https, a host.
+    static func singleWebAddress(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count < 4096, !trimmed.contains(where: \.isWhitespace),
+              let url = URL(string: trimmed), isWeb(url) else { return nil }
+        return url
+    }
+}
+
+/// Whether a native drag of a link is going on now, read where a drag is hit-tested (one per ``LayoutRootView``: its
+/// hit test and its drag destination calls).
+///
+/// A drag is live while a mouse button is down and the drag pasteboard changed since the last press the layout hit-
+/// tested: a press there, a text selection or a tab drag that tracks the mouse itself, never counts, and a drag from
+/// another app (its press is not ours) does. The pasteboard is read once per drag (its change count), never per move.
+@MainActor
+public final class LinkDragWatch {
+    private let board: NSPasteboard
+    private let buttons: () -> Int
+    private let flags: () -> NSEvent.ModifierFlags
+    /// The drag pasteboard's change count at the last press, and that press's time (one read per press).
+    private var countAtPress: Int
+    private var pressTime: TimeInterval = -1
+    private var cached: (count: Int, payload: LinkDragPayload)?
+    /// Pasteboard reads of drag contents, cumulative (`debug.drop_highlight` report), and the last drag's types.
+    public private(set) var reads = 0
+    public private(set) var lastTypes: [String] = []
+
+    /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, `NSEvent.pressedMouseButtons`
+    /// and `NSEvent.modifierFlags`).
+    public init(board: NSPasteboard = NSPasteboard(name: .drag), buttons: @escaping () -> Int = { NSEvent.pressedMouseButtons },
+                flags: @escaping () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }) {
+        self.board = board
+        self.buttons = buttons
+        self.flags = flags
+        countAtPress = board.changeCount
+    }
+
+    /// A press here (`event`, the press being hit-tested; nil in tests): a drag pasteboard written before it belongs
+    /// to an earlier drag.
+    public func pressed(_ event: NSEvent? = nil) {
+        if let event {
+            guard event.timestamp != pressTime else { return }
+            pressTime = event.timestamp
+        }
+        countAtPress = board.changeCount
+    }
+
+    /// Shift is held now.
+    public var shiftHeld: Bool { flags().contains(.shift) }
+
+    /// The link of the native drag going on now; nil when no drag is (no button down, or no drag since the last
+    /// press here) or it carries no link.
+    public func liveLink() -> URL? {
+        guard buttons() != 0 else { return nil }
+        let count = board.changeCount
+        guard count != countAtPress else { return nil }
+        if let cached, cached.count == count { return cached.payload.link }
+        reads += 1
+        lastTypes = (board.types ?? []).map(\.rawValue)
+        let payload = LinkDragPayload(board: board)
+        cached = (count, payload)
+        return payload.link
+    }
+}

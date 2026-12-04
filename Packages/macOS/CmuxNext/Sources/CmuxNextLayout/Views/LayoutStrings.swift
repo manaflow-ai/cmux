@@ -60,6 +60,10 @@ enum LayoutStrings {
     static var dropDockRight: String {
         String(localized: "layout.drop.dockRight", defaultValue: "Dock at Right", bundle: .localizedModule)
     }
+    /// A link dragged over the layout without Shift (classic's file drop hint, `fileDrop.holdShiftOpenAsSplit`).
+    static var linkDragHoldShift: String {
+        String(localized: "layout.drop.linkHoldShift", defaultValue: "Hold Shift to open as split", bundle: .localizedModule)
+    }
     static var dropMoveHere: String {
         String(localized: "layout.drop.moveHere", defaultValue: "Move Here", bundle: .localizedModule)
     }

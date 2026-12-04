@@ -12,7 +12,7 @@ that shows a local test page and a terminal pane beside it, then drags with real
 starts a native drag session from its own link, as a person's drag does). The test page logs every drag event it sees
 (dragstart, drag, dragenter, dragover, dragleave, drop, dragend, with shiftKey and the target id) into the DOM, read
 back with `browser.page.eval`. Per case it records: the page's event log, the layout's drop highlight and the drag
-hint (`debug.link_drag`, new builds) while the pointer holds, a window snapshot then, and the panes and browser tabs
+hint (`debug.drop_highlight` report's `link`, new builds) while the pointer holds, a window snapshot then, and the panes and browser tabs
 after the drop. Writes OUT/result.json, OUT/<case>-hold.png. `--clip` records the screen (screencapture -v) of the
 cases named in `--clip-cases`.
 
@@ -254,7 +254,8 @@ def shot(name):
 
 
 def hold_state():
-    return {"highlight": rpc("debug.drop_highlight", {"report": True}), "hint": rpc("debug.link_drag")}
+    report = rpc("debug.drop_highlight", {"report": True}) or {}
+    return {"highlight": report, "hint": report.get("link") if isinstance(report, dict) else None}
 
 
 def setup_case():
@@ -380,7 +381,7 @@ def run_case(name, plan, expect):
         case["panes_after"] = len(panes())
         case["new_tabs"] = [{"id": t.get("id"), "url": t.get("url")} for t in tabs() if t.get("id") not in tabs_before]
         case["page"] = page_log(tab)
-        case["after_hint"] = rpc("debug.link_drag")
+        case["after_hint"] = (rpc("debug.drop_highlight", {"report": True}) or {}).get("link")
         shot(f"{name}-after")
         if FLAGS[0]:
             shift(False)
@@ -401,7 +402,7 @@ def run_case(name, plan, expect):
 opened_link = lambda c: any("/target?case=link" in (t.get("url") or "") for t in c.get("new_tabs") or [])
 opened_url = lambda part: (lambda c: any(part in (t.get("url") or "") for t in c.get("new_tabs") or []))
 nothing_opened = lambda c: not c.get("new_tabs") and c.get("panes_after") == c.get("panes_before")
-hint_said = lambda c: "Shift" in json.dumps(((c.get("hold") or {}).get("hint") or {}))
+hint_said = lambda c: "Shift" in str(((c.get("hold") or {}).get("hint") or {}).get("hint_text") or "")
 
 
 def page_saw_shift_drop(c):

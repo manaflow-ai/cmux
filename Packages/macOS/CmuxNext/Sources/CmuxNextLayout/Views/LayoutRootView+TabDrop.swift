@@ -156,8 +156,9 @@ extension LayoutRootView {
         let board = info.draggingPasteboard
         let tab = board.string(forType: LayoutTabDrag.pasteboardType).map(TabID.init(rawValue:))
         // A URL another app (or a web page) drags here, when the App takes link drops.
+        // With Shift, a selection that is one web address counts too (`LinkDragPayload`), the link the hit test took.
         let link = linkDropHandler != nil && tab == nil
-            ? (board.readObjects(forClasses: [NSURL.self], options: nil) as? [URL])?.first : nil
+            ? (board.readObjects(forClasses: [NSURL.self], options: nil) as? [URL])?.first ?? (linkWatch.shiftHeld ? linkWatch.liveLink() : nil) : nil
         let drag = LayoutAppKitDrag(sequence: info.draggingSequenceNumber, tab: tab, link: link)
         appKitDrag = drag
         return drag
@@ -183,6 +184,11 @@ extension LayoutRootView {
     override public func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let location = sender.draggingLocation
         if let url = linkURL(from: sender) {
+            // Shift came up over a page or a terminal the layout took only for Shift: the drag goes back to it.
+            if linkDragGivesBack(sender) {
+                hideHighlight()
+                return []
+            }
             // A link from outside: the same zones as a tab; the App says which it can open.
             guard let target = updateTabDrag(TabID("link-drop"), locationInWindow: location) else {
                 hideHighlight()
@@ -208,11 +214,17 @@ extension LayoutRootView {
 
     override public func draggingEnded(_ sender: any NSDraggingInfo) {
         appKitDrag = nil
+        endLinkDragHint()
     }
 
     override public func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         defer { appKitDrag = nil }
+        endLinkDragHint()
         if let url = linkURL(from: sender) {
+            if linkDragGivesBack(sender) {
+                cancelTabDrag()
+                return false
+            }
             let target = updateTabDrag(TabID("link-drop"), locationInWindow: sender.draggingLocation)
             cancelTabDrag()
             guard let target else { return false }

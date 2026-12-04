@@ -108,6 +108,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// layout takes no link drops. Links dragged out of a Home chat track the mouse themselves and
     /// use ``updateTabDrag(_:locationInWindow:removing:edgeDwell:)`` instead.
     public var linkDropHandler: ((_ url: URL, _ target: DropTarget, _ perform: Bool) -> Bool)?
+    /// Shift-drag a link into a split (`LayoutRootView+LinkShiftDrag`): the drag watch (tests inject one), the hint, its state.
+    public var linkWatch = LinkDragWatch()
+    let linkHint = LinkDragHintView()
+    var linkShift: LinkShiftDragState
     /// What the current AppKit drag carries, read once per drag (`draggingSequenceNumber`): its
     /// pasteboard never changes mid-drag, and AppKit waits for every `draggingUpdated`, so the
     /// pasteboard server is asked once, not on every move of a Finder drag over the window.
@@ -208,6 +212,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         self.scrollFocusSignals = scrollFocusSignals
         self.pageCommandScroll = pageCommandScroll
         self.pageProbeTimer = DemandTimer(owner: "layout.page-command-scroll", clock: scrollbarClock)
+        self.linkShift = LinkShiftDragState(timer: DemandTimer(owner: "layout.link-drag-hint", clock: scrollbarClock))
         self.context = LayoutViewContext(model: model, provider: contentProvider, scrollbarClock: scrollbarClock)
         super.init(frame: .zero)
         wantsLayer = true
@@ -225,6 +230,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         context.gridHoldDidChange = { [weak self] held in self?.onTerminalGridHold?(held) }
         highlight.needsFrame = { [weak self] in self?.driver.start() }
         overlayPlane.addSubview(highlight)
+        overlayPlane.addSubview(linkHint)
         addSubview(overlayPlane)
         registerForDraggedTypes([LayoutTabDrag.pasteboardType, .URL])
         sync(snapshot())
@@ -245,6 +251,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         MainActor.assumeIsolated {
             observationTask?.cancel()
             if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+            if let monitor = linkShift.monitor { NSEvent.removeMonitor(monitor) }
             for token in keyWindowObservers { NotificationCenter.default.removeObserver(token) }
             driver.detach()
         }
@@ -279,44 +286,6 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// The hosted content view of `pane`, if it has been created.
     public func contentView(for pane: PaneID) -> NSView? {
         context.hosts[pane]?.content
-    }
-
-    /// Where a split of `pane` along `axis` would go given the current
-    /// viewport (`SplitRoom`). `removing` is a pane that disappears in the
-    /// same step (a moved tab's source pane when it was its only tab).
-    /// Returns `.split` for a pane this view does not show or has not measured.
-    public func splitPlacement(splitting pane: PaneID, axis: SplitAxis, removing: PaneID? = nil) -> SplitPlacement {
-        guard let screen = model.screen(containing: pane), let view = screenViews[screen.id] else { return .split }
-        return view.splitPlacement(splitting: pane, axis: axis, removing: removing)
-    }
-
-    /// Pane frames of the active screen for directional focus: docked
-    /// columns placed before and after the strip (one logical line).
-    public var navigationFrames: [PaneID: CGRect] {
-        guard let active = model.activeScreenID, let view = screenViews[active] else { return [:] }
-        return view.navigationFrames
-    }
-
-    /// ``navigationFrames`` of the screen that holds `pane`, active or not: a hidden screen view keeps
-    /// its geometry at the root's size, so what opens beside a pane on a screen the person switched
-    /// away from reads that screen's layout (RightColumn).
-    public func navigationFrames(ofScreenContaining pane: PaneID) -> [PaneID: CGRect] {
-        guard let screen = model.screen(containing: pane), let view = screenViews[screen.id] else { return [:] }
-        return view.navigationFrames
-    }
-
-    /// The width `pane`'s content rests at in the layout this view shows: its frame in the geometry its
-    /// screen's springs head for (the same geometry ``navigationFrames(ofScreenContaining:)`` reads),
-    /// less the pane padding. A split's or a close's panes read their final widths from the turn the
-    /// layout changes, not what a running spring shows: the source of a split keeps its old width until
-    /// the spring lands, and the new pane starts as a zero-width sliver (review of #29787 at 29861047).
-    /// No layout pass: the geometry is computed when the layout syncs. Nil for a pane no screen view
-    /// lays out, or one not sized yet.
-    public func restingContentWidth(of pane: PaneID) -> CGFloat? {
-        guard let screen = model.screen(containing: pane), let view = screenViews[screen.id], view.bounds.width > 0,
-              let cell = view.baseGeometry.panes[pane] else { return nil }
-        let width = PaneChromeGeometry.contentRect(forCell: CGRect(origin: .zero, size: cell.size), style: context.style).width
-        return width > 0 ? width : nil
     }
 
     // MARK: Observation
