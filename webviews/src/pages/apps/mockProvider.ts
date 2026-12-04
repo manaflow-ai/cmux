@@ -315,6 +315,7 @@ export class MockAppsProvider implements PageClient {
       }),
       new_tab: detail.new_tab === true,
       shelf: detail.shelf ?? "store",
+      ...(detail.scopes_digest && { scopes_digest: detail.scopes_digest }),
       install: installed
         ? {
             installed: true,

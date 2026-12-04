@@ -5076,7 +5076,8 @@ def ffi_input(path: str) -> bool:
 # changing one could make the pin error print for any change, so neither rule below excuses it (review of cmux#39194,
 # the main copy of the step-A rule). Only these: a new FFI crate also changes app-ffi-release.yml, the router and the
 # licence list (cmux#37869), which do not decide the verdict (review of cmux#39471).
-FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
+FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/cmux-next/check_app_ffi_ops.py",
+                      "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
                       "scripts/ci/base_red_excuse.py", ".github/workflows/cmux-next.yml")
 # Generated Swift that is data only, never a call into the app FFI: step A's "changes Swift" rule ignores it. A step-A
 # Rust PR that changes the daemon's request schema regenerates it in the same PR (generated-files.json keeps it fresh),
@@ -5787,6 +5788,46 @@ def superseded_by_green(repo: str, sha: str, job: dict, github, seen: dict) -> l
     return [check for _, check in reds]
 
 
+# A failed job a newer fresh run of its workflow passed (2026-12-03). cmux#71776 at 33f9dcdf: pr-router's synchronize
+# run 47201132623 failed 'Swift logic ratchet / Swift logic + mirror does not grow' because the PR body had no
+# Swift-growth line yet; once the body was edited, the `edited` run 47210986822 of the same workflow passed that job at
+# the same head. land-judge drops such a red (its _superseded_reds, leo-workspace#16729), but run 47201132623 also held
+# 'pr pipeline / linux', so it still came here as `--run 47201132623`, and every failed job of it was judged again: the
+# ratchet stopped the land red_not_excused. A rerun of the old run replays its old payload (the old body), so nothing
+# but the newer run can clear it. The rule is land-judge's: for a pull_request(_target) run, the newest completed run of
+# the same workflow (its workflow_id), event and head SHA that holds a job of the name is that job's verdict. "Newest"
+# is the run id (GitHub numbers runs as it creates them), never an attempt's start or a job id: a rerun of the old run
+# starts later and still judges the old payload. That run's job must be success; a newer failure, a skip, a cancel or
+# a run still going keeps the red, as does any run the head's list cannot place (fail closed).
+FRESH_RUN_EVENTS = ("pull_request", "pull_request_target")
+
+
+def superseding_fresh_run(repo: str, sha: str, job: dict, github, seen: dict) -> dict | None:
+    """The green job of failed JOB's name in the newest run at SHA of JOB's run's workflow and event, newer than JOB's
+    run, by the rule above (with its run under "run_id"); None when JOB's run is no fresh-event run the head's list
+    names, no newer run of it holds a job of the name, or the newest one that does is not a finished success."""
+    runs = head_runs(repo, sha, github, seen)
+    mine = runs.get(job.get("run_id"))
+    if (not isinstance(mine, dict) or mine.get("event") not in FRESH_RUN_EVENTS or mine.get("head_sha") != sha
+            or not isinstance(mine.get("workflow_id"), int)):
+        return None
+    newer = sorted((run for run in runs.values()
+                    if isinstance(run, dict) and isinstance(run.get("id"), int) and run["id"] > mine["id"]
+                    and run.get("head_sha") == sha and run.get("event") == mine["event"]
+                    and run.get("workflow_id") == mine["workflow_id"]), key=lambda run: run["id"], reverse=True)
+    for run in newer:
+        if run.get("status") != "completed":
+            return None  # the newest run of the workflow has no verdict yet: the red stays
+        found = [other for other in last_real_jobs(repo, run["id"], github) if other.get("name") == job.get("name")]
+        if not found:
+            continue  # this run never had the job (another route): an older newer run may hold it
+        newest = max(found, key=lambda other: int(other.get("id") or 0))
+        if newest.get("status") == "completed" and newest.get("conclusion") == "success":
+            return {**newest, "run_id": run["id"]}
+        return None
+    return None
+
+
 # A derived status (2026-11-11): a commit status whose red is a function of the head's other checks, never a verdict
 # of its own. next-autoland's 'next-autoland / verdict' reads "its own red: WORKFLOW / JOB (and N more red, not
 # probed)" when a head has reds it calls its own; on cmux#40984 at a6698ad5 judge() looked for a job or a base
@@ -6152,6 +6193,16 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
                     jobs.update((child["id"], child) for child in found)
                     continue
                 jobs[job["id"]] = job
+                continue
+            if (job.get("status") == "completed" and job.get("conclusion") in VERDICT_REDS
+                    and (fresh := superseding_fresh_run(repo, sha, job, github, seen)) is not None):
+                # A newer pull_request(_target) run of its workflow passed it at this head (cmux#71776): that run is
+                # the verdict, and a rerun of this one would only replay its old payload.
+                if ignored is not None:
+                    ignored.append(f"ignored '{job.get('name', '')}': its {job['conclusion']} job {job.get('id')} in "
+                                   f"run {run} is superseded by job {fresh.get('id')} in the newer "
+                                   f"run {fresh['run_id']} of the same workflow and event, success on {sha}; the "
+                                   "newest completed run is the verdict")
                 continue
             if is_aggregate(job.get("name", ""), repo):
                 if job.get("conclusion") not in ("success", "skipped", "neutral", None):
@@ -9917,12 +9968,66 @@ def batch_check(repo: str, base: str, file: str, name: str, github) -> str | Non
     return None
 
 
+# A routed callee is its own base workflow (2026-12-03). pr-router.yml (and any pull-request-only caller) runs each
+# routed workflow as a `workflow_call` job, so a PR's red is '<caller name> / <job>' in a run of the caller, which never
+# runs on a base push. 15 of the router's 24 callees run on `push` to feat-cmux-next themselves, as '<job>'. Before
+# this only hand-kept maps (BASE_CHECK_FOR, BASE_WORKFLOW_FOR) pointed a caller's check at a base workflow, so every
+# other callee's red was refused as having no base verdict: cmux#73693 at 239968de and cmux#71132 at 56710e75 on
+# 'iOS link FFI on Linux / Swift to Rust FFI on Linux', while ios-link-ffi-linux.yml's own feat-cmux-next push runs
+# failed the same job. called_push_check derives the pair from the workflows: the caller job whose check prefix NAME
+# carries, the local workflow it `uses`, and that workflow's literal `on.push.branches` holding BASE. A callee with no
+# such push (pr-pipeline.yml, size budget) gets None and keeps the other routes (peers, BASE_DISPATCH). Detector:
+# RoutedCalleeIsItsOwnBase (tests/test_base_red_excuse.py).
+def called_push_check(repo: str, base: str, file: str, name: str, github) -> tuple[str, str] | None:
+    """(callee workflow file, its check) when NAME is '<P> / J' of a job of workflow FILE checked as 'P / ...' that calls
+    a local workflow whose `on.push.branches` lists BASE literally: that workflow's base push runs check J under J.
+    None for any other job, an unread workflow, or a callee that does not run on pushes to BASE."""
+    if " / " not in name:
+        return None
+    for job_id, job in workflow_jobs(repo, base, file, github).items():
+        uses = job.get("uses") if isinstance(job, dict) else None
+        if not isinstance(uses, str) or not uses.startswith("./.github/workflows/"):
+            continue
+        try:
+            prefixes = _check_matcher(str(job_id), job, f".github/workflows/{file}")["prefixes"]
+        except Refused:
+            continue
+        prefix = next((p for p in prefixes if name.startswith(p)), None)
+        if prefix is None:
+            continue
+        callee = uses.removeprefix("./.github/workflows/").split("@", 1)[0]
+        if callee == file:
+            return None
+        try:
+            if (WORKFLOWS / callee).is_file():
+                yaml = yaml_module()
+                try:
+                    doc = yaml.safe_load((WORKFLOWS / callee).read_text())
+                except yaml.YAMLError:
+                    doc = None
+            elif github is not None and hasattr(github, "blob"):
+                doc = workflow_doc(repo, base, f".github/workflows/{callee}", github)
+            else:
+                doc = None
+        except Refused:
+            doc = None
+        triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+        spec = triggers.get("push") if isinstance(triggers, dict) else None
+        branches = spec.get("branches") if isinstance(spec, dict) else None
+        branches = [branches] if isinstance(branches, str) else branches
+        if isinstance(branches, list) and base in branches:
+            return callee, name.removeprefix(prefix)
+        return None
+    return None
+
+
 def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tuple[str, str] | None:
     """(workflow file, check name) of the base's verdict for job NAME when RUN's own workflow no longer runs it on
     BASE: the post-merge batch tier's (batch_check), else a base-push job named in BASE_CHECK_FOR, else the workflow
     that runs the same called job on pushes to
-    BASE (BASE_WORKFLOW_FOR, a pull-request-only caller of the same reusable workflow) under NAME itself; None for any
-    other job, base, repo or unread workflow path."""
+    BASE (BASE_WORKFLOW_FOR, a pull-request-only caller of the same reusable workflow) under NAME itself, else the
+    called workflow itself when it runs on pushes to BASE (called_push_check); None for any other job, base, repo or
+    unread workflow path."""
     path = run.get("path") if isinstance(run, dict) else None
     if repo != HOME_REPO or not isinstance(path, str) or not path.startswith(".github/workflows/"):
         return None
@@ -9933,7 +10038,9 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
         return renamed
     caller = next((caller for (branch, pr_file, job_id), caller in BASE_WORKFLOW_FOR.items()
                    if branch == base and pr_file == file and name.startswith(f"{job_id} / ")), None)
-    return None if caller is None else (caller, name)
+    if caller is not None:
+        return caller, name
+    return called_push_check(repo, base, file, name, github)
 
 
 def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None) -> str | None:

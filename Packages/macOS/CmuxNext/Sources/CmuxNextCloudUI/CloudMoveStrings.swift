@@ -75,7 +75,7 @@ public struct CloudMoveStrings {
     /// `cloud.startChat`: the machine list of the account signed in now could not be read.
     public static func startChatCloudNotConnected(_ reason: String) -> String {
         String(format: String(localized: "cloud.startChat.cloudNotConnected",
-                              defaultValue: "Cloud isn't connected in this app (%@), so this chat stays on this Mac. If this keeps happening, quit and reopen cmux.",
+                              defaultValue: "Cloud isn't connected (%@). If this keeps happening, quit and reopen cmux.",
                               table: "Cloud", bundle: .localizedModule), reason)
     }
 
