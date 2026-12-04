@@ -74,11 +74,11 @@ enum ScreenCommands {
                                  hasTabs: { $0.panes.contains { !$0.tabs.isEmpty } })
         if !plan.bulk.isEmpty {
             let ids = plan.bulk.map(\.id)
-            daemon.send("close-screens") { try await $0.state.closeBulk(.screen, ids: ids) }
+            services.registry.track(services.machines.reopenCoordinator.runTrackedClose(on: daemon, label: "close-screens") { try await $0.state.closeBulk(.screen, ids: ids) })
         }
         for screen in plan.each {
             let handle = screen.handle
-            daemon.send("close-screen") { try await $0.closeScreen(handle) }
+            services.registry.track(services.machines.reopenCoordinator.runTrackedClose(on: daemon, label: "close-screen") { try await $0.closeScreen(handle) })
         }
     }
 
