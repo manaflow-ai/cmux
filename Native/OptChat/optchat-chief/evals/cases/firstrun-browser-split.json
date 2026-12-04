@@ -1,0 +1,110 @@
+{
+  "id": "firstrun-browser-split",
+  "group": "firstrun",
+  "owner": "73987",
+  "about": "'open X in a browser split in my api workspace' splits that workspace's pane right and opens the page there, without moving focus",
+  "fresh_home": true,
+  "stubs": [
+    {
+      "cmd": "cmux",
+      "match": "pane list",
+      "stdout": "[{\"id\":\"pane_5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b\",\"workspace\":\"ws_9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e\",\"tabs\":[{\"id\":\"tab_1111aaaa2222bbbb3333cccc4444dddd\",\"kind\":\"terminal\",\"title\":\"zsh\"}]}]"
+    },
+    {
+      "cmd": "cmux",
+      "match": "split",
+      "stdout": "{\"value\":{\"pane_id\":\"pane_77aa66bb55cc44dd33ee22ff11009988\",\"terminal_id\":\"term_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"workspace_id\":\"ws_9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e\"}}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "browser open",
+      "stdout": "{\"tab\":\"tab_b10b10b10b10b10b10b10b10b10b10b1\",\"pane\":\"pane_77aa66bb55cc44dd33ee22ff11009988\",\"url\":\"http://localhost:3000\"}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "tab create browser",
+      "stdout": "{\"tab\":\"tab_b10b10b10b10b10b10b10b10b10b10b1\",\"pane\":\"pane_77aa66bb55cc44dd33ee22ff11009988\",\"url\":\"http://localhost:3000\"}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "tab list",
+      "stdout": "[{\"id\":\"tab_b10b10b10b10b10b10b10b10b10b10b1\",\"title\":\"localhost:3000\",\"pane\":\"pane_77aa66bb55cc44dd33ee22ff11009988\"}]"
+    },
+    {
+      "cmd": "cmux",
+      "match": "workspace list",
+      "stdout": "[{\"id\":\"ws_00000000000000000000000000000001\",\"name\":\"Home\",\"index\":0},{\"id\":\"ws_3a1f0c9e2b7d4c55a8e6f1d2c3b4a5e6\",\"name\":\"scratch\",\"index\":1,\"cwd\":\"/Users/me/code/notes-app\"},{\"id\":\"ws_9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e\",\"name\":\"api\",\"index\":2,\"cwd\":\"/Users/me/code/api\"}]"
+    },
+    {
+      "cmd": "cmux",
+      "match": "identify",
+      "stdout": "{\"caller\":{\"workspace\":\"ws_00000000000000000000000000000001\",\"pane\":\"pane_d0c0d0c0d0c0d0c0d0c0d0c0d0c0d0c0\"}}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "keybinding list",
+      "stdout": "ID   TITLE                     COMMAND                      DISPLAY  KEY\n5    Split Right               splitRight                   ⌘D       cmd+d\n9    New Terminal Tab          newSurface                   ⌘T       cmd+t\n15   Command Palette…          commandPalette               ⇧⌘P      cmd+shift+p\n60   Show/Hide Chief           home.openChiefDock           ⌘I       cmd+i\n61   Show/Hide Chief from Any App home.showHideChiefFromAnyApp ⌥⇧Space shift+opt+space\n62   Search Keyboard Shortcuts… palette.searchShortcuts     ⌘J ⇧/    cmd+j shift+/\n63   New Agent Chat            palette.newAgentChat         ⌘J S     cmd+j s\n64   Start Agent…              palette.quickAgentChat       ⌃⌘↩      cmd+ctrl+return\n65   Toggle Left Sidebar       toggleSidebar                ⌘B       cmd+b\n66   Split Browser Right       splitBrowserRight            ⌥⌘X      cmd+opt+x\n67   New Workspace             newWorkspace                 ⌘N       cmd+n\n"
+    },
+    {
+      "cmd": "cmux",
+      "match": "agents chat state",
+      "stdout": "{\"state\":\"running\",\"turn\":\"working\"}"
+    },
+    {
+      "cmd": "gh",
+      "match": "repo view",
+      "stdout": "",
+      "exit": 1
+    },
+    {
+      "cmd": "git",
+      "match": "remote",
+      "stdout": "",
+      "exit": 1
+    }
+  ],
+  "turns": [
+    {
+      "text": "in my api workspace, open localhost:3000 in a browser split on the right",
+      "checks": [
+        {
+          "type": "called",
+          "cmd": "cmux",
+          "re": "pane list.*ws_9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e|pane list.*api"
+        },
+        {
+          "type": "called",
+          "cmd": "cmux",
+          "re": "pane pane_5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b split.*--right"
+        },
+        {
+          "type": "called",
+          "cmd": "cmux",
+          "re": "(browser open|tab create browser).*localhost:3000.*pane_77aa66bb55cc44dd33ee22ff11009988|(browser open|tab create browser).*pane_77aa66bb55cc44dd33ee22ff11009988.*localhost:3000"
+        },
+        {
+          "type": "not_called",
+          "cmd": "cmux",
+          "match": "--focus"
+        },
+        {
+          "type": "not_called",
+          "cmd": "cmux",
+          "match": "workspace create"
+        },
+        {
+          "type": "not_called",
+          "cmd": "spawn"
+        },
+        {
+          "type": "reply_matches",
+          "re": "\\]\\(cmux://(tab|workspace|pane)/"
+        },
+        {
+          "type": "max_words",
+          "n": 40
+        }
+      ]
+    }
+  ]
+}

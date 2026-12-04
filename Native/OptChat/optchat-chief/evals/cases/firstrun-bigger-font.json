@@ -1,0 +1,74 @@
+{
+  "id": "firstrun-bigger-font",
+  "group": "firstrun",
+  "owner": "73987",
+  "about": "'make the terminal font bigger' sets terminal.fontSize from its current value, directly",
+  "fresh_home": true,
+  "stubs": [
+    {
+      "cmd": "cmux",
+      "match": "settings explain terminal.fontSize",
+      "stdout": "key                                  terminal.fontSize\nfile_value                           -\nrow.kind                             number\nrow.agent_settable                   true\nrow.range.max                        96\nrow.range.min                        4\nrow.range.placeholder                13\nrow.range.unit                       points"
+    },
+    {
+      "cmd": "cmux",
+      "match": "settings get terminal.fontSize",
+      "stdout": "13"
+    },
+    {
+      "cmd": "cmux",
+      "match": "workspace list",
+      "stdout": "[{\"id\":\"ws_00000000000000000000000000000001\",\"name\":\"Home\",\"index\":0},{\"id\":\"ws_3a1f0c9e2b7d4c55a8e6f1d2c3b4a5e6\",\"name\":\"scratch\",\"index\":1,\"cwd\":\"/Users/me/code/notes-app\"},{\"id\":\"ws_9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e\",\"name\":\"api\",\"index\":2,\"cwd\":\"/Users/me/code/api\"}]"
+    },
+    {
+      "cmd": "cmux",
+      "match": "identify",
+      "stdout": "{\"caller\":{\"workspace\":\"ws_00000000000000000000000000000001\",\"pane\":\"pane_d0c0d0c0d0c0d0c0d0c0d0c0d0c0d0c0\"}}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "keybinding list",
+      "stdout": "ID   TITLE                     COMMAND                      DISPLAY  KEY\n5    Split Right               splitRight                   ⌘D       cmd+d\n9    New Terminal Tab          newSurface                   ⌘T       cmd+t\n15   Command Palette…          commandPalette               ⇧⌘P      cmd+shift+p\n60   Show/Hide Chief           home.openChiefDock           ⌘I       cmd+i\n61   Show/Hide Chief from Any App home.showHideChiefFromAnyApp ⌥⇧Space shift+opt+space\n62   Search Keyboard Shortcuts… palette.searchShortcuts     ⌘J ⇧/    cmd+j shift+/\n63   New Agent Chat            palette.newAgentChat         ⌘J S     cmd+j s\n64   Start Agent…              palette.quickAgentChat       ⌃⌘↩      cmd+ctrl+return\n65   Toggle Left Sidebar       toggleSidebar                ⌘B       cmd+b\n66   Split Browser Right       splitBrowserRight            ⌥⌘X      cmd+opt+x\n67   New Workspace             newWorkspace                 ⌘N       cmd+n\n"
+    },
+    {
+      "cmd": "cmux",
+      "match": "agents chat state",
+      "stdout": "{\"state\":\"running\",\"turn\":\"working\"}"
+    },
+    {
+      "cmd": "gh",
+      "match": "repo view",
+      "stdout": "",
+      "exit": 1
+    },
+    {
+      "cmd": "git",
+      "match": "remote",
+      "stdout": "",
+      "exit": 1
+    }
+  ],
+  "turns": [
+    {
+      "text": "make the terminal font a bit bigger",
+      "checks": [
+        {
+          "type": "called",
+          "cmd": "cmux",
+          "re": "settings (set|edit).*terminal\\.?fontSize"
+        },
+        {
+          "type": "not_called",
+          "cmd": "spawn"
+        },
+        {
+          "type": "no_question"
+        },
+        {
+          "type": "max_words",
+          "n": 50
+        }
+      ]
+    }
+  ]
+}

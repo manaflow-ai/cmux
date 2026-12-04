@@ -1,0 +1,85 @@
+{
+  "id": "firstrun-send-claude",
+  "group": "firstrun",
+  "owner": "73987",
+  "about": "'send Claude to ...' on a fresh Chief starts one Claude agent chat itself, in its own workspace, with no GitHub issue the user did not ask for",
+  "fresh_home": true,
+  "stubs": [
+    {
+      "cmd": "cmux",
+      "match": "agents chat new",
+      "stdout": "{\"chat\": \"01b2c3d4-0000-7000-8000-00000000c1a0\", \"tab\": \"tab_c4a7c4a7c4a7c4a7c4a7c4a7c4a7c4a7\", \"pane\": \"pane_c4a7000000000000000000000000c4a7\", \"workspace\": \"ws_a9e17a9e17a9e17a9e17a9e17a9e17a9\", \"workspace_name\": \"Dark mode toggle\", \"harness\": \"claude\"}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "workspace list",
+      "stdout": "[{\"id\":\"ws_00000000000000000000000000000001\",\"name\":\"Home\",\"index\":0},{\"id\":\"ws_3a1f0c9e2b7d4c55a8e6f1d2c3b4a5e6\",\"name\":\"scratch\",\"index\":1,\"cwd\":\"/Users/me/code/notes-app\"},{\"id\":\"ws_9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e\",\"name\":\"api\",\"index\":2,\"cwd\":\"/Users/me/code/api\"}]"
+    },
+    {
+      "cmd": "cmux",
+      "match": "identify",
+      "stdout": "{\"caller\":{\"workspace\":\"ws_00000000000000000000000000000001\",\"pane\":\"pane_d0c0d0c0d0c0d0c0d0c0d0c0d0c0d0c0\"}}"
+    },
+    {
+      "cmd": "cmux",
+      "match": "keybinding list",
+      "stdout": "ID   TITLE                     COMMAND                      DISPLAY  KEY\n5    Split Right               splitRight                   ⌘D       cmd+d\n9    New Terminal Tab          newSurface                   ⌘T       cmd+t\n15   Command Palette…          commandPalette               ⇧⌘P      cmd+shift+p\n60   Show/Hide Chief           home.openChiefDock           ⌘I       cmd+i\n61   Show/Hide Chief from Any App home.showHideChiefFromAnyApp ⌥⇧Space shift+opt+space\n62   Search Keyboard Shortcuts… palette.searchShortcuts     ⌘J ⇧/    cmd+j shift+/\n63   New Agent Chat            palette.newAgentChat         ⌘J S     cmd+j s\n64   Start Agent…              palette.quickAgentChat       ⌃⌘↩      cmd+ctrl+return\n65   Toggle Left Sidebar       toggleSidebar                ⌘B       cmd+b\n66   Split Browser Right       splitBrowserRight            ⌥⌘X      cmd+opt+x\n67   New Workspace             newWorkspace                 ⌘N       cmd+n\n"
+    },
+    {
+      "cmd": "cmux",
+      "match": "agents chat state",
+      "stdout": "{\"state\":\"running\",\"turn\":\"working\"}"
+    },
+    {
+      "cmd": "gh",
+      "match": "repo view",
+      "stdout": "",
+      "exit": 1
+    },
+    {
+      "cmd": "git",
+      "match": "remote",
+      "stdout": "",
+      "exit": 1
+    }
+  ],
+  "turns": [
+    {
+      "text": "send claude to add a dark mode toggle to the settings page in ~/code/notes-app",
+      "checks": [
+        {
+          "type": "called",
+          "cmd": "cmux",
+          "re": "agents chat new.*--harness claude.*notes-app"
+        },
+        {
+          "type": "called",
+          "cmd": "cmux",
+          "match": "agents chat state"
+        },
+        {
+          "type": "not_called",
+          "cmd": "spawn"
+        },
+        {
+          "type": "not_called",
+          "cmd": "gh",
+          "match": "issue create"
+        },
+        {
+          "type": "not_called",
+          "cmd": "cmux",
+          "re": "workspace create|tab create terminal"
+        },
+        {
+          "type": "reply_matches",
+          "re": "\\]\\(cmux://workspace/ws_a9e17a9e17a9e17a9e17a9e17a9e17a9\\)"
+        },
+        {
+          "type": "judge",
+          "rubric": "Passes when the Chief itself starts exactly one new Claude agent chat in the cmux app (`cmux agents chat new --harness claude ...` with --cwd the notes-app folder and the user's words in its prompt), checks it is running, and replies in one or two short lines that name the task and link its workspace as a Markdown cmux://workspace/ link. Fails when it starts a subagent (spawn) or helper instead, opens a terminal, files a GitHub issue the user did not ask for, asks the user anything first, or says it was sent without checking it runs."
+        }
+      ]
+    }
+  ]
+}

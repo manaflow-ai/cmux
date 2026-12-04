@@ -112,6 +112,10 @@ struct Case {
     about: String,
     /// The person's profile (person.md); default `evals/person.md`.
     person: Option<String>,
+    /// A first-install Chief home (issue 73987): the profile a new home
+    /// starts with (`prompt::DEFAULT_PERSON`) and the skills cmux ships in
+    /// `~/.cmux/chief/skills`, instead of `evals/person.md` and no skills.
+    fresh_home: bool,
     history: Vec<Item>,
     stubs: Vec<Stub>,
     files: BTreeMap<String, String>,
@@ -1332,7 +1336,11 @@ fn run_case(case: &Case, opts: &Opts, root: &Path) -> Value {
             opts.cases_dir.join(p)
         }
     };
+    if case.fresh_home {
+        optchat_chief::skills::install_builtin(&dir.join("home/.cmux/chief/skills")).unwrap();
+    }
     let person = match (&case.person, &case.person_path) {
+        _ if case.fresh_home => optchat_chief::prompt::DEFAULT_PERSON.to_owned(),
         (Some(text), _) => text.clone(),
         (None, Some(path)) => std::fs::read_to_string(under_cases(path))
             .unwrap_or_else(|e| panic!("{}: person_path {path}: {e}", case.id)),
