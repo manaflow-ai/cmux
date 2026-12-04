@@ -106,8 +106,10 @@ final class GridsMemCapProofUITests: UIStateCaptureCase {
             Self.pause(2)
             attachShot(group: Self.group, id: id + "-preview", look: look, miss: nil)
             mark("\(id) \(look.rawValue) pop back")
-            let back = app.navigationBars.firstMatch.buttons.firstMatch
-            if back.exists, back.isHittable {
+            // The sheet's own back button (titled after the browser, or "Back"); the chat's, under the sheet, is not hittable.
+            let back = [app.buttons["Files and Artifacts"], app.buttons["Back"], app.buttons["BackButton"]]
+                .flatMap { $0.allElementsBoundByIndex }.first { $0.isHittable }
+            if let back {
                 back.tap()
             } else {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
