@@ -59,8 +59,14 @@ fn shipped_prompts() -> Vec<(String, String)> {
         json!({"record": {"display_name": "Chief", "is_default": true}}).to_string();
     let tool_modes = [
         ("claude", json!({"mode": "mcp"})),
-        ("claude", json!({"mode": "mcp", "profile_tool": true, "chiefs_tool": true})),
-        ("codex", json!({"mode": "cli", "chief": "/h/optchat/bin/chief"})),
+        (
+            "claude",
+            json!({"mode": "mcp", "profile_tool": true, "chiefs_tool": true}),
+        ),
+        (
+            "codex",
+            json!({"mode": "cli", "chief": "/h/optchat/bin/chief"}),
+        ),
         (
             "pi-durable",
             json!({"mode": "cloud", "offered": ["send", "reply", "react", "stop", "spawn", "tell", "sleep", "zoom", "date"]}),
@@ -69,7 +75,10 @@ fn shipped_prompts() -> Vec<(String, String)> {
     for profile in ["{}", person.as_str(), default_record.as_str()] {
         for (engine, tools) in &tool_modes {
             let text = chief_kernel::render_system(profile, engine, &tools.to_string()).unwrap();
-            out.push((format!("the Chief prompt ({engine}, {tools}, {profile})"), text));
+            out.push((
+                format!("the Chief prompt ({engine}, {tools}, {profile})"),
+                text,
+            ));
         }
     }
     for tools in [
@@ -82,7 +91,10 @@ fn shipped_prompts() -> Vec<(String, String)> {
             kernel::subagent_system_text(Some(prompt::DEFAULT_PERSON), &tools),
         ));
     }
-    out.push(("the compactor prompt".into(), kernel::compactor_system_text()));
+    out.push((
+        "the compactor prompt".into(),
+        kernel::compactor_system_text(),
+    ));
     out.push(("CLAUDE.md".into(), kernel::claude_md(None)));
     out.push(("the turn checks".into(), chief_kernel::TURN_CHECKS.into()));
     for subagent in [false, true] {
@@ -135,7 +147,10 @@ fn flat(text: &str) -> String {
 fn the_chief_asks_for_the_repository_when_it_does_not_know_it() {
     for (engine, tools) in [
         ("claude", r#"{"mode": "mcp"}"#),
-        ("codex", r#"{"mode": "cli", "chief": "/h/optchat/bin/chief"}"#),
+        (
+            "codex",
+            r#"{"mode": "cli", "chief": "/h/optchat/bin/chief"}"#,
+        ),
     ] {
         let text = flat(&chief_kernel::render_system("{}", engine, tools).unwrap());
         for rule in [
@@ -145,7 +160,10 @@ fn the_chief_asks_for_the_repository_when_it_does_not_know_it() {
             "unless the user asks for one or names one, and then only in their repository",
             "A write goes only where the user's work is",
         ] {
-            assert!(text.contains(rule), "the {engine} Chief prompt lost {rule:?}");
+            assert!(
+                text.contains(rule),
+                "the {engine} Chief prompt lost {rule:?}"
+            );
         }
     }
     let send = skills::BUILTIN
