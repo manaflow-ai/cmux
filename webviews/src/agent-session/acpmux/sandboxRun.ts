@@ -30,15 +30,7 @@ export type RunModeRows = {
 /// The Auto row's state: whether picked, its pick, and how it draws. `cloud` (autoCloud.ts): the
 /// plan and `cloud.autoCloud` allow Auto's Cloud leg, so the row is a chevron opening Auto, Cloud
 /// only and Machine…; absent, one row.
-export type AutoRow = {
-  picked: boolean;
-  onPick(on: boolean): void;
-  look: AutoLook;
-  cloud?: boolean;
-  /// Hybrid's row (hybrid/chatStartMode.ts), beside Auto's: the chat starts on this Mac on Cloud's picker, and is the
-  /// one kind of chat that can later move to Cloud and back. Absent: no Hybrid row.
-  hybrid?: { picked: boolean; onPick(on: boolean): void };
-};
+export type AutoRow = { picked: boolean; onPick(on: boolean): void; look: AutoLook; cloud?: boolean };
 
 /// The receipt parts the chat shows; any field may be missing from an older server.
 export type SandboxReceipt = {

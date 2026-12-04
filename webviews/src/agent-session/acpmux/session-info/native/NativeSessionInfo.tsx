@@ -69,7 +69,6 @@ import { useLiveSummary } from "../../liveSummary";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
-import { useChatStartMode, withHybridGate } from "../../hybrid/chatStartMode";
 import { machineChipActions } from "../../machine/machineChipActions";
 import { machineWhere } from "../../machine/machineChipModel";
 import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
@@ -361,8 +360,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const header = useHeaderState();
   const machineTitle = useMachineName(machineNow.kind, machineNow.name).name;
   const sessionForMenu = summary?.sessionId;
-  // A This Mac chat's Move to Cloud is greyed, as the composer's chip greys it (hybrid/chatStartMode.ts).
-  const startMode = useChatStartMode(sessionForMenu);
   const machineMenu = useMemo(() => {
     if (!sessionForMenu) return undefined;
     const place =
@@ -380,7 +377,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         onCloud: where.kind === "cloud",
         place,
         offloads,
-        offloadReasons: withHybridGate(offloadReasonsOf(offloads, header.moveReasons), startMode, t),
+        offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
         actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
         ...(props.machineName ? { localName: props.machineName } : {}),
         ...(cloud?.modes?.length
@@ -394,7 +391,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     header.place,
     header.moves,
     header.moveReasons,
-    startMode,
     props.cloud,
     machineNow.kind,
     machineNow.name,

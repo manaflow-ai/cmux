@@ -190,18 +190,18 @@ test("the chat's cloud controls draw only while Settings > Experiments' Cloud To
   expect(off.textContent).toBe("");
 });
 
-test("with AutoCloud on in Settings and Cloud Toggle off, the chip offers this chat AutoCloud off and on, both ways", async () => {
-  // Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud" and
-  // "we're not putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION."
+test("AutoCloud's choices alone draw no place chip: only Cloud Toggle does; its two choices pick both ways", async () => {
+  // Austin, 2026-12-03: "i like it without any of the pickers and stuff". Leo, 2026-11-27: a chat can still turn
+  // AutoCloud off and on, under Cloud Toggle.
   expect(placeOf({ mode: "local", at: "local", modes: ["auto", "bogus", "local"] })?.modes).toEqual(["local", "auto"]);
   expect(placeOf({ mode: "local", at: "local" })?.modes).toBeUndefined();
   setExperimentSwitches({});
-  setHeaderState({ place: { mode: "local", at: "local" } });
+  setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } });
   const chip = await draw(<PlaceChip session="s1" />);
   expect(chip.textContent).toBe("");
-  await act(async () => setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } }));
-  expect(chip.textContent).not.toBe("");
+  await act(async () => setExperimentSwitches({ cloudToggle: true }));
   expect(chip.querySelector('button[data-menu="Place"]')?.textContent).toBe("Local");
+  await act(async () => setExperimentSwitches({}));
   await act(async () => root!.unmount());
   root = undefined;
   // The two choices, picked both ways: AutoCloud on, then off again.

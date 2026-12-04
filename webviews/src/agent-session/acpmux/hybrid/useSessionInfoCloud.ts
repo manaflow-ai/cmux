@@ -21,7 +21,8 @@ export function useSessionInfoCloud(
   return useMemo(() => {
     if (!place || !session) return undefined;
     const modes = place.modes?.length ? place.modes : undefined;
-    if (!toggle && !modes) return undefined;
+    // Only under Cloud Toggle (Austin, 2026-12-03: "i like it without any of the pickers and stuff").
+    if (!toggle) return undefined;
     const actions = placeActions(session, say);
     const keep = toggle ? place.keep : undefined;
     // The move is this chat's only: the header's place follows the tab, and a move names its own chat.

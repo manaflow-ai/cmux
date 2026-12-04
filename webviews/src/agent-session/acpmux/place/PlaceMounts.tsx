@@ -3,7 +3,6 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
 import { MoveProgress, type MoveProgressLook } from "./MoveProgress";
 import { PlaceControl, type PlaceControlLook } from "./PlaceControl";
-import type { PlaceState } from "./placeModel";
 import { placeActions, type PlaceClaims } from "./usePlace";
 import { useHeaderState } from "../header/headerState";
 import { AutoStatusLine } from "../auto/AutoStatusLine";
@@ -18,11 +17,11 @@ import { errorMessage } from "../transportErrors";
 const SHIPPED_CONTROL: PlaceControlLook = "menu";
 const SHIPPED_MOVE: MoveProgressLook = "card";
 
-/// Whether the place controls draw: Cloud Toggle's switch, or a `place` whose app offers choices
-/// (`place.modes`: AutoCloud on lets each chat turn AutoCloud on or off, without the experiment).
-function useOffered(place: PlaceState | undefined): boolean {
-  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
-  return on || (place?.modes?.length ?? 0) > 0;
+/// Whether the place controls draw: only under Cloud Toggle's switch (Settings > Experiments, off by default). Austin,
+/// 2026-12-03: "i like it without any of the pickers and stuff"; AutoCloud's `place.modes` alone no longer draws the
+/// place chip, the move card over the composer or the status line.
+function useOffered(): boolean {
+  return useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
 }
 
 /// The chat's place control, reading `pane.tabState`'s `place`; nothing while the app reports none.
@@ -39,7 +38,7 @@ export function PlaceChip({
   look?: PlaceControlLook;
 }) {
   const { place } = useHeaderState();
-  const on = useOffered(place);
+  const on = useOffered();
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
   if (!on || !place || !actions) return null;
   return <PlaceControl place={place} look={look} onMode={actions.setMode} />;
@@ -60,7 +59,7 @@ function MoveDockView({
 }) {
   const { place } = useHeaderState();
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
-  const on = useOffered(place);
+  const on = useOffered();
   const move = place?.move;
   if (!on || !move || !actions || (move.session && session && move.session !== session)) return null;
   return <MoveProgress move={move} look={look} onCancel={actions.cancel} onRetry={actions.retry} />;
@@ -84,7 +83,7 @@ export function ComputerStatusLine({
   claims?: () => PlaceClaims;
 }) {
   const { place } = useHeaderState();
-  const on = useOffered(place);
+  const on = useOffered();
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
   const status = place?.status;
   const ticking = on && status !== undefined && statusTicks(status);

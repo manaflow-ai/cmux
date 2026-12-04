@@ -10,13 +10,7 @@
 /// new chat is Auto too, and its Send asks where.
 import type { RunLocation } from "./runLocationDefault";
 
-export type PickedPlace =
-  | { kind: "local" }
-  | { kind: "cloud" }
-  | { kind: "auto" }
-  /// Hybrid (hybrid/chatStartMode.ts): this Mac on Cloud's picker, so the chat can move to Cloud and back.
-  | { kind: "hybrid" }
-  | { kind: "machine"; peer: string };
+export type PickedPlace = { kind: "local" } | { kind: "cloud" } | { kind: "auto" } | { kind: "machine"; peer: string };
 
 export type PlaceStore = {
   getItem(name: string): string | null;
@@ -38,8 +32,7 @@ export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): P
   try {
     const value: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
     if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
-    if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto" || value.kind === "hybrid")
-      return { kind: value.kind };
+    if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
     if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
       return { kind: "machine", peer: value.peer };
   } catch {
@@ -67,7 +60,6 @@ export function placeOfRunMode(mode: "persistent" | "cloud" | "sandboxed"): Pick
 /// no run location: the daemon picks on Send, and until then the folder's default holds.
 export function pickedRunLocation(place: PickedPlace | undefined): RunLocation | undefined {
   if (!place || place.kind === "auto") return undefined;
-  // Hybrid runs on this Mac until it is moved.
   return place.kind === "cloud" ? "cloud" : "local";
 }
 

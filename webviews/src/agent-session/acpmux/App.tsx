@@ -345,13 +345,6 @@ import {
 } from "./session-info/subagentScope";
 import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
 import { SubagentTray } from "./subagents/SubagentTray";
-import {
-  rememberChatStart,
-  useChatStartMode,
-  withHybridGate,
-  HYBRID_LANDING,
-  type ChatStartMode,
-} from "./hybrid/chatStartMode";
 import { tuckTray } from "./subagents/trayPullTabModel";
 import { agentProgressSource } from "./subagents/agentProgressSource";
 import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
@@ -4697,42 +4690,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     } else cloudReservation.abandon();
   };
   /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
-  const [autoPick, setAutoPick] = useState<{ page: number; on: boolean; hybrid?: boolean }>();
-  /// Auto or Hybrid remembered (Hybrid: Auto's Cloud picker, always started here; hybrid/chatStartMode.ts).
+  const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
   const autoRemembered = useMemo(
-    () => {
-      const kind = lastNewChatPlace()?.kind;
-      return kind === "auto" || kind === "hybrid" ? kind : undefined;
-    },
+    () => lastNewChatPlace()?.kind === "auto",
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
     [newTabGeneration, newTabAdoptions],
   );
-  const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered !== undefined;
-  const hybridOn =
-    autoPick?.page === newTabAdoptions ? autoPick.on && autoPick.hybrid === true : autoRemembered === "hybrid";
+  const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
   const autoOffered = cloudOfferable && !onOtherMachinePage;
-  /// Auto or Hybrid picked: both draw Cloud's picker and start on its pick (`startAutoHereOnPick`).
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
-  /// Hybrid (hybrid/chatStartMode.ts): Auto's start that never asks where; the chat starts here and may move to
-  /// Cloud and back later. Auto itself (`autoPlacePicked`) asks the daemon on Send.
-  const hybridPicked = autoPicked && hybridOn;
-  const autoPlacePicked = autoPicked && !hybridOn;
-  const hybridPickedNow = useRef(hybridPicked);
-  hybridPickedNow.current = hybridPicked;
   /// Read by the Where effect (sandbox.mode): with Auto picked, a non-Cloud mode keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);
   autoPickedNow.current = autoPicked;
-  const pickAuto = (on: boolean, hybrid = false) => {
+  const pickAuto = (on: boolean) => {
     setAutoArrival(undefined);
     autoDecided.current = undefined;
-    setAutoPick({ page: newTabAdoptions, on, ...(on && hybrid ? { hybrid: true } : {}) });
+    setAutoPick({ page: newTabAdoptions, on });
     // Off by another row's pick, which remembers its own place.
-    rememberNewChatPlace(on ? { kind: hybrid ? "hybrid" : "auto" } : { kind: "local" });
-    // Hybrid always starts here: no Cloud machine to lease.
-    if (hybrid) {
-      if (on) cloudReservation.abandon();
-      return;
-    }
+    rememberNewChatPlace(on ? { kind: "auto" } : { kind: "local" });
     // Picking Auto (AutoCloud) leases a warm Cloud machine now, as a Cloud pick does, so a Send waits for nothing (Leo, 2026-11-25: "the new tab page. so when you select cloud/autocloud.
     // that's when it can start."). Local prewarm continues. Auto deciding this Mac, or another row's pick, returns the machine (effect on `autoPicked` below). Off with CLOUD_LEASE_ON_OPEN=0.
     if (on && cloudLeaseOnOpen && cloudOffered && autoSignedIn !== false)
@@ -4744,11 +4719,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const autoCloud = autoCloudOn({ key: useAutoCloudKey(), plan: useCloudPlan() });
   const autoRow: AutoRow | undefined = autoOffered
     ? {
-        picked: autoPlacePicked,
+        picked: autoPicked,
         onPick: (on) => pickAutoRef.current(on),
         look: AUTO_LOOK,
         ...(autoCloud ? { cloud: true } : {}),
-        hybrid: { picked: hybridPicked, onPick: (on) => pickAutoRef.current(on, true) },
       }
     : undefined;
   /// Where Auto put this page's chat, shown on the arrival line (AutoArrival): `deciding` until the daemon answers. Kept for its page.
@@ -4897,7 +4871,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       sandboxOffered,
       autoRow !== undefined,
       autoPicked,
-      hybridPicked,
     ],
   );
   /// A Sandboxed send: text only. A page-side refusal returns its code (prompt stays); false: nothing sent.
@@ -5450,7 +5423,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudOpenEligible = cloudPicked && cloudOfferable;
   /// A New Tab page opening with Auto (AutoCloud) remembered leases too (Leo, 2026-11-25: "the new tab page. so
   /// when you select cloud/autocloud. that's when it can start."); its local prewarm continues, as Auto may run here.
-  const autoOpenEligible = !cloudOpenEligible && autoPlacePicked && cloudOffered && autoSignedIn !== false;
+  const autoOpenEligible = !cloudOpenEligible && autoPicked && cloudOffered && autoSignedIn !== false;
   useEffect(() => {
     if (!cloudLeaseOnOpen || runModePicked.current) return;
     if (cloudOpenEligible) {
@@ -5523,21 +5496,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const decideAutoSend = () => {
     const page = newTabGeneration;
-    // Hybrid never asks: it starts here, on the chips' pick (Cloud's), as Auto's start here does.
-    if (hybridPickedNow.current) {
-      const landing = { went: "here" as const, code: HYBRID_LANDING };
-      autoDecided.current = { page, landing };
-      autoSend.current = { page, went: "here" };
-      cloudReservation.abandon();
-      startAutoHereOnPick();
-      // Its arrival says nothing (`autoArrivalShown`); setting it runs the send below once the mode is this Mac's.
-      setAutoArrival({ page, landing });
-      if (sandbox.mode !== "persistent") {
-        runModePicked.current = true;
-        sandbox.setMode("persistent");
-      }
-      return;
-    }
     const decision = { page };
     autoDecided.current = decision;
     setAutoArrival({ page, landing: "deciding" });
@@ -5566,22 +5524,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }
     });
   };
-  /// How the new chat this page sends starts (`autoSendGate.holds`), recorded on its chat once it has one and until its
-  /// first turn (hybrid/chatStartMode.ts): a This Mac chat cannot move to Cloud, a Hybrid or Auto one can.
-  const chatStarting = useRef<{ page: number; mode: ChatStartMode } | undefined>(undefined);
-  const startedTurns = snapshot.summary?.turnCount ?? 0;
-  useEffect(() => {
-    const starting = chatStarting.current;
-    const session = snapshot.sessionId;
-    if (!starting) return;
-    if (starting.page !== newTabGeneration) {
-      chatStarting.current = undefined;
-      return;
-    }
-    if (!session) return;
-    rememberChatStart(session, starting.mode);
-    if (startedTurns > 0 || snapshot.isWorking === true) chatStarting.current = undefined;
-  }, [snapshot.sessionId, startedTurns, snapshot.isWorking, newTabGeneration]);
   /// The composer's Send: the decision Auto made is kept only if the send goes (whenSendRefused).
   /// Auto picked, not yet decided: the daemon says where first; the prompt stays.
   const autoSendGate = {
@@ -5595,23 +5537,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }
       if (autoPicked && autoSend.current !== undefined) return true;
       // The send goes now. Only Auto's start here may wait for a machine being added (acpmux
-      // `autoPlace`); an explicit pick never does, nor Hybrid's.
+      // `autoPlace`); an explicit pick never does.
       directClient.current?.holdAutoPlace(
-        autoPlacePicked &&
-          autoDecided.current?.page === newTabGeneration &&
-          autoDecided.current?.landing?.went === "here",
+        autoPicked && autoDecided.current?.page === newTabGeneration && autoDecided.current?.landing?.went === "here",
       );
-      // A new chat on this Mac: how it starts decides whether it may move to Cloud later (hybrid/chatStartMode.ts).
-      if (
-        !cloudPicked &&
-        !onOtherMachinePage &&
-        sandbox.mode === "persistent" &&
-        (!snapshot.sessionId || emptyLocalChat)
-      )
-        chatStarting.current = {
-          page: newTabGeneration,
-          mode: hybridPicked ? "hybrid" : autoPicked ? "auto" : "local",
-        };
       return false;
     },
     cloudStart: () => {
@@ -9035,9 +8964,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
-    autoArrival?.page === newTabGeneration &&
-    (!autoArrival.session || autoArrival.session === snapshot.sessionId) &&
-    (autoArrival.landing === "deciding" || autoArrival.landing.code !== HYBRID_LANDING)
+    autoArrival?.page === newTabGeneration && (!autoArrival.session || autoArrival.session === snapshot.sessionId)
       ? autoArrival.landing
       : undefined;
   const autoArrivalMove =
@@ -9055,12 +8982,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (landing) setAutoArrival({ page: newTabGeneration, session: snapshot.sessionId, landing });
   }, [autoCloudStartKey, cloudRouteHostKind, newTabGeneration, snapshot.sessionId]);
   // Why each offered move would refuse now: the picker greys its row and says it.
-  // A This Mac chat's Move to Cloud is closed: only a Hybrid (or Auto) chat runs Cloud's setup (hybrid/chatStartMode.ts).
-  const startMode = useChatStartMode(snapshot.sessionId);
-  const offloadReasons = useMemo(
-    () => withHybridGate(offloadReasonsOf(offloads, moveReasons), startMode, t),
-    [offloads, moveReasons, startMode, t],
-  );
+  const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
   const toggleSideTabs = () =>
     ignoreFailure(
       callNative<{ shown?: boolean }>("pane.action", { id: "sideTabs" }).then((result) =>
@@ -11355,14 +11277,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!newTabHybridShown) return undefined;
     return (
       <NewTabHybridChip
-        where={{ autoPicked: autoPlacePicked, mode: sandbox.mode }}
+        where={{ autoPicked, mode: sandbox.mode }}
         writes={{
           pickAuto: (on) => pickAutoRef.current(on),
           onMode: (mode) => newTabWhereMode.current(mode),
         }}
       />
     );
-  }, [newTabHybridShown, autoPlacePicked, sandbox.mode]);
+  }, [newTabHybridShown, autoPicked, sandbox.mode]);
   const composer = drawPaneComposer({
     held,
     cloudLast,
