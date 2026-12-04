@@ -382,7 +382,7 @@
     },
     "workspaces::CloseFacts": {
       "swift": "WindowRules.CloseFacts",
-      "init": "count, programs, askWithoutUndo, incognito, titled"
+      "init": "count, programs, askWithoutUndo, incognito, titled, pinned"
     },
     "workspaces::ClosePrompt": {
       "swift": "WindowRules.ClosePrompt",

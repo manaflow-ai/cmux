@@ -138,6 +138,11 @@ path = "tests/test_ios_placeholder_bounds.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_registry_files.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_registry_files.py"
+
+[[test]]
 path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
