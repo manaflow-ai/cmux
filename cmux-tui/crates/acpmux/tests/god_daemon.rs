@@ -772,6 +772,18 @@ impl Daemon {
         profile: Option<&Path>,
         session: &str,
     ) -> (u64, u64, Value) {
+        // The run before this wrote a fixture of up to 1.2 GB and the daemon its journal; a
+        // runner's disk still flushing that makes every fsync of the stop and the new start wait
+        // (run 47244232091: shutdown 1473 ms, the startup marks between "owner return" and
+        // "carrier" 750 ms, all of it fsync-bound writes). The flush is not the daemon's restart,
+        // so it is done first and reported as `flushMs`.
+        let flush = Instant::now();
+        #[cfg(unix)]
+        // SAFETY: sync(2) takes no arguments and touches no memory.
+        unsafe {
+            libc::sync()
+        };
+        let flush_ms = ms(flush);
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
@@ -802,8 +814,8 @@ impl Daemon {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (phases, marks) = startup_axes(&status["gauges"]);
         let split = json!({
-            "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
-            "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
+            "flushMs": flush_ms, "shutdownMs": shutdown_ms, "startMs": start_ms,
+            "initializeMs": initialized_ms, "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
         });
         (total_ms, shutdown_ms, split)
     }
@@ -2218,8 +2230,9 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
-        // The order alternates so neither daemon always answers first; the blocks differ in it.
-        #[allow(clippy::if_same_then_else)]
+        // The order alternates: whichever side goes first sets the pace, and `&&` skips the
+        // second after a failed first. Clippy reads the two `&&`s as the same block.
+        #[allow(clippy::if_same_then_else, reason = "the two blocks call in opposite orders")]
         let ok = if round % 2 == 0 {
             low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
                 && sized.take(rpc, method, round, prepared, params(round))

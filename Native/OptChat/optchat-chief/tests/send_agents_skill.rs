@@ -1,7 +1,8 @@
 //! The Chief's send-agents skill (https://github.com/manaflow-ai/cmux/issues/52990):
 //! "send Claude" and "send Codex" start agent chats in the app, each in its own
-//! `<issue#>: <liner>` workspace at the top, Claude on Opus 5.5 at medium effort
-//! (https://github.com/manaflow-ai/cmux/issues/57789), an issue filed first, and every
+//! workspace at the top named for its work, Claude on Opus 5.5 at medium effort
+//! (https://github.com/manaflow-ai/cmux/issues/57789), no GitHub issue unless the person
+//! asks (issue 73987), a follow-up line with the workspace link, and every
 //! agent is told to open its pull request in the right split and keep going until it is
 //! ready. It names no one person's setup.
 
@@ -35,10 +36,14 @@ fn the_send_agents_skill_ships_with_the_whole_recipe() {
         "--effort medium",
         "Claude runs on Opus 5.5 at medium effort",
         "--harness codex",
-        "file one first (`gh issue create`)",
+        "No GitHub issue by default",
+        "only when the person asks for one",
         "never the person's raw prompt",
-        "exactly `<issue#>: <3-5 word liner>`",
-        "never a `#`",
+        "`<issue#>: <3-5 words>`",
+        "the issue number with no `#`",
+        "No repository search, issue lookup, skill reading or memory note before the start",
+        "send one follow-up message, on its own, that links the workspace",
+        "Never end the turn before that line posted.",
         "`PR #<number>: <3-5 words>`",
         "Never `cmux workspace create` first (it adds a terminal)",
         "no helper chat, subagent or workspace",

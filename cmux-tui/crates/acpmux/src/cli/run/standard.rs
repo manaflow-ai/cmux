@@ -29,7 +29,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Compare { .. }
             | Command::Preset { .. }
             | Command::Models { .. }
-            | Command::WarmHome { .. }
+            | Command::WarmHome(..)
             | Command::SpareShapes
             | Command::Reload
             | Command::Schema
@@ -233,29 +233,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             Ok(())
         }
-        Command::WarmHome { wait, shapes } => {
+        Command::WarmHome(args) => {
             let client = connect(true).await?;
-            // `HARNESS[:MODEL]`: the model is everything after the first colon.
-            let shapes: Vec<Value> = shapes
-                .iter()
-                .map(|s| match s.split_once(':') {
-                    Some((h, m)) => json!({"harness": h, "model": m}),
-                    None => json!({"harness": s}),
-                })
-                .collect();
-            let v = client
-                .request(
-                    method::MUX_PREWARM,
-                    json!({"reserveHome": true, "wait": wait, "shapes": shapes}),
-                )
-                .await?;
-            if json_out {
-                print_json(&v);
-            } else {
-                let state = v.get("state").and_then(Value::as_str).unwrap_or("not accepted");
-                println!("home chat warm: {state}");
-            }
-            Ok(())
+            crate::cli::warm_home::run(client.as_ref(), args, json_out).await
         }
         Command::SpareShapes => {
             // Read from this machine's own file, no daemon: the shapes a Cloud spare warms for
@@ -880,15 +860,31 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     let outcome =
                         collect_reply(client.clone(), route_id, &text, opts, &prompt).await;
                     if ephemeral {
-                        let _ = before_deadline(
+                        let purge = json!({"sessionId": route_id, "purge": true});
+                        let killed = before_deadline(
                             deadline,
                             route_id,
-                            client.request(
-                                method::MUX_KILL,
-                                json!({"sessionId": route_id, "purge": true}),
-                            ),
+                            client.request(method::MUX_KILL, purge.clone()),
                         )
                         .await;
+                        // A restart during the turn closed this connection, and the turn went on
+                        // in the next daemon: the purge goes there, or the session stays for good.
+                        if let Err(e) = &killed
+                            && crate::cli::output::daemon_closed_error(e)
+                            && let Ok(next) = before_deadline(
+                                deadline,
+                                route_id,
+                                crate::cli::output::reconnect_after_update(),
+                            )
+                            .await
+                        {
+                            let _ = before_deadline(
+                                deadline,
+                                route_id,
+                                next.request(method::MUX_KILL, purge),
+                            )
+                            .await;
+                        }
                     }
                     let r = outcome?;
                     if json_out {
@@ -1693,11 +1689,10 @@ fn announce_machine_wake_value(info: &Value) {
     }
 }
 
+/// config.json's `machineWake` alone: a whole load cost each send 0.4-0.7 s (`file_section.rs`).
 fn machine_wake_enabled() -> bool {
-    crate::config::Config::load()
-        .ok()
-        .and_then(|config| config.machine_wake)
-        .is_some_and(|config| config.enabled)
+    let wake = crate::config::Config::section::<Option<crate::config::MachineWakeConfig>>;
+    wake("machineWake").flatten().is_some_and(|config| config.enabled)
 }
 
 async fn dispatch(client: Arc<Client>, args: DispatchArgs, json_out: bool) -> Result<()> {

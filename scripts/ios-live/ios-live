@@ -94,7 +94,7 @@ else
   pool_hosts="aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33"
   default_hosts="$preview_hosts,$pool_hosts"
   [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 ]] || default_hosts="aws-m4pro-1,$pool_hosts"
-  IFS=', ' read -r -a hosts <<<"${IOS_LIVE_HOSTS:-$default_hosts}"
+  IFS=', ' read -r -a hosts < <(printf '%s\n' "${IOS_LIVE_HOSTS:-$default_hosts}")
   [[ ${#hosts[@]} -gt 0 ]] || die "IOS_LIVE_HOSTS names no host"
   # IOS_LIVE_SLOTS_PER_HOST: N for every host, or HOST=N,...[,*=N] per host. Unnamed: 6 on a preview host
   # (measured headroom on a 48 GB mini), 3 elsewhere. host_sh passes the host's own count to host.sh.
@@ -170,7 +170,7 @@ list_people() {
   for h in "${hosts[@]}"; do
     host="$h"; person=""
     out="$(host_sh people)" || { echo "$h unreachable" >&2; continue; }
-    grep . <<<"$out" | sed "s|^|$h/|" || true
+    grep . < <(printf '%s\n' "$out") | sed "s|^|$h/|" || true
   done
   person="$p"
 }
@@ -247,6 +247,7 @@ BOOT
 # refused there ("the broker relay carries no stdin", c-7ad32b0e51), and it keeps 262144 bytes of stdout, so one part is
 # 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts.
 pull_file() {
+  rm -f "$2"  # a failed pull never leaves an earlier copy to read as this one
   rsync -q -e reach "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
   pull_parts "$1" "$2"
 }
@@ -255,7 +256,7 @@ pull_parts() {
   : >"$tmp" || return 1
   while (( size < 0 || off < size )); do
     part="$(host_sh pull-part "$remote" "$off")" || { rm -f "$tmp"; return 1; }
-    b64="$(sed -n 1p <<<"$part")"; size="$(sed -n 2p <<<"$part")"
+    b64="$(sed -n 1p < <(printf '%s\n' "$part"))"; size="$(sed -n 2p < <(printf '%s\n' "$part"))"
     [[ "$size" =~ ^[0-9]+$ && -n "$b64" ]] || { rm -f "$tmp"; return 1; }
     printf %s "$b64" | perl -MMIME::Base64 -0777 -ne 'print decode_base64($_)' >>"$tmp" || { rm -f "$tmp"; return 1; }
     got="$(wc -c <"$tmp" | tr -d ' ')"
@@ -294,8 +295,8 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
     die "the host command would be $bytes bytes; the broker relay takes at most $cmd_max"
   fi
   out="$(on_host "$cmd" </dev/null)" || true
-  rc="$(sed -n 's/^__ios_live_rc=\([0-9]*\)$/\1/p' <<<"$out" | tail -n 1)"
-  grep -v '^__ios_live_rc=' <<<"$out" || true
+  rc="$(sed -n 's/^__ios_live_rc=\([0-9]*\)$/\1/p' < <(printf '%s\n' "$out") | tail -n 1)"
+  grep -v '^__ios_live_rc=' < <(printf '%s\n' "$out") || true
   return "${rc:-70}"
 }
 
@@ -330,7 +331,7 @@ slot_take() {
     for h in "${order[@]}"; do
       host="$h"; slot=""; rc=0
       n="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
-      n="$(grep . <<<"$n" | tail -n 1 | tr -d '[:space:]' || true)"
+      n="$(grep . < <(printf '%s\n' "$n") | tail -n 1 | tr -d '[:space:]' || true)"
       if [[ "$rc" == 0 && "$n" =~ ^[0-9]+$ ]]; then
         mkdir -p "$(dirname "$held_file")"
         echo "$h $n" >"$held_file"
@@ -399,30 +400,31 @@ signin_host() {
 
 # --- pairs: an always-on Mac and iPhone, paired and signed in -------------------------------------------------------
 # IOS_LIVE_PAIRS (default below): HOST/N, the pairs in the order a take tries them. Each is one GUI user's pair.
-pairs_default="aws-m4pro-7/1"
+pairs_default="aws-m4pro-7/1,cmux10s-mac-mini/1,cmux11s-mac-mini/1"
 pair=""
 pair_held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/pair-held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
-pair_list() { IFS=', ' read -r -a pairs <<<"${IOS_LIVE_PAIRS:-$pairs_default}"; }
+pair_list() { IFS=', ' read -r -a pairs < <(printf '%s\n' "${IOS_LIVE_PAIRS:-$pairs_default}"); }
 pair_at() { host="${1%/*}"; pair="${1##*/}"; slot=""; person=""; [[ "$pair" =~ ^[1-9]$ ]] || die "bad pair $1 (HOST/N)"; }
 # pair_take [MIN]: yours again (a renewal), else the first free pair; every pair busy: wait in turn, up to
 # IOS_LIVE_PAIR_WAIT seconds (default 900), retrying every 10 s, oldest waiter first (each waiter retries at the
 # same pace, so none overtakes another for long). Prints HOST/N.
 pair_take() {
-  local minutes="${1:-15}" p order=() rc deadline
+  local minutes="${1:-15}" p order=() rc deadline err
   pair_list
+  err="$(mktemp)"  # the last refusal, shown when the wait runs out
   if [[ -s "$pair_held_file" ]]; then order+=("$(cat "$pair_held_file")"); fi
   for p in "${pairs[@]}"; do [[ " ${order[*]} " == *" $p "* ]] || order+=("$p"); done
   deadline=$(( $(date +%s) + ${IOS_LIVE_PAIR_WAIT:-900} ))
   while :; do
     for p in "${order[@]}"; do
       pair_at "$p"; rc=0
-      host_sh pair-take "$owner" "$minutes" >/dev/null 2>"${TMPDIR:-/tmp}/ios-live-pair-take.$$" || rc=$?
+      host_sh pair-take "$owner" "$minutes" >/dev/null 2>"$err" || rc=$?
       if [[ "$rc" == 0 ]]; then
-        mkdir -p "$(dirname "$pair_held_file")"; echo "$p" >"$pair_held_file"; rm -f "${TMPDIR:-/tmp}/ios-live-pair-take.$$"
+        mkdir -p "$(dirname "$pair_held_file")"; echo "$p" >"$pair_held_file"; rm -f "$err"
         echo "$p"; return 0
       fi
     done
-    (( $(date +%s) < deadline )) || { cat "${TMPDIR:-/tmp}/ios-live-pair-take.$$" >&2; die "every pair is held (ios-live pair list); waited ${IOS_LIVE_PAIR_WAIT:-900} s"; }
+    (( $(date +%s) < deadline )) || { cat "$err" >&2; rm -f "$err"; die "every pair is held (ios-live pair list); waited ${IOS_LIVE_PAIR_WAIT:-900} s"; }
     echo "ios-live: every pair is held; waiting your turn" >&2
     sleep 10
   done
@@ -480,7 +482,8 @@ pair_main() {
     setup)  # setup HOST/N: sign the host in (when it is not), build the pair at the tip and start it
       pair_at "${1:?pair setup HOST/N}"
       host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
-      pair_at "$1"; host_sh pair-up ios-live-pair-keeper ;;
+      # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
+      pair_at "$1"; host_sh pair-start ;;
     *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|tree|video|grid|reserve|setup]" ;;
   esac
 }
@@ -526,7 +529,7 @@ case "$cmd" in
     [[ -z "$person" ]] || remote_shot="ios-live/people/$person/shot.png"
     # Under set -e a bare failing host_sh exited here with no word (c-7ad32b0e51): say the host's answer and its rc.
     shot_out="$(host_sh shot "$remote_shot")" \
-      || { rc=$?; die "the shot failed on $host/${slot:-$person} (rc $rc): $(grep . <<<"$shot_out" | tail -n 3 | tr '\n' ' ')"; }
+      || { rc=$?; die "the shot failed on $host/${slot:-$person} (rc $rc): $(grep . < <(printf '%s\n' "$shot_out") | tail -n 3 | tr '\n' ' ')"; }
     pull_file "$remote_shot" "$out" || die "could not copy $host:$remote_shot here (rsync and the base64 pull both failed)"
     echo "$out" ;;
   slots) die "slots are off: IOS_LIVE_HOST is set and IOS_LIVE_HOSTS is not" ;;
@@ -569,7 +572,7 @@ case "$cmd" in
       # Hold the slot for as long as the run takes.
       host_sh lease beat "$owner" 30 >/dev/null 2>&1 || true
     done
-    read -r _ trc wait_s run_s <<<"$st"
+    read -r _ trc wait_s run_s < <(printf '%s\n' "$st")
     host_sh test-summary "$id" || true
     dest="artifacts/ios-live-test/$id"; mkdir -p "$dest"
     rroot="ios-live"; [[ -z "$slot" ]] || rroot="ios-live/slots/$slot"; [[ -z "$person" ]] || rroot="ios-live/people/$person"
@@ -587,12 +590,12 @@ case "$cmd" in
         t0="$(now)"
         out="$(host_sh phone-build "$owner")" || { rc=$?; echo "$out"; exit "$rc"; }
         echo "$out"
-        app="$(sed -n 's/^phone-app //p' <<<"$out" | tail -n 1)"
+        app="$(sed -n 's/^phone-app //p' < <(printf '%s\n' "$out") | tail -n 1)"
         [[ "$app" == *-iphoneos/CmuxMobileApp.app ]] || die "the slot's Mac printed no phone app"
         mkdir -p "$phone_out/fleet/Demo-iphoneos"
         rsync -a --delete -e reach "$host:$app/" "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app/" 2> >(quiet)
         echo "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app" >"$phone_out/app-path"
-        sed -n 's/^phone-base //p' <<<"$out" | tail -n 1 >"$phone_out/base"
+        sed -n 's/^phone-base //p' < <(printf '%s\n' "$out") | tail -n 1 >"$phone_out/base"
         echo "ios-live: phone build (slot's Mac build + pull): $(since "$t0") s; next: ios-live phone run UDID" ;;
       run) shift; bash "$device_sh" run "$phone_out" "$@" ;;
       patch)
@@ -602,7 +605,7 @@ case "$cmd" in
         out="$(host_sh --patch "$tmp" phone-patch "$owner" "$base")" || { rc=$?; rm -f "$tmp"; echo "$out"; exit "$rc"; }
         rm -f "$tmp"
         echo "$out"
-        dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' <<<"$out" | tail -n 1)"
+        dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' < <(printf '%s\n' "$out") | tail -n 1)"
         [[ -n "$dylib" ]] || die "the slot's Mac printed no patch"
         pulled="$(mktemp -d)"
         rsync -a -e reach "$host:$dylib" "$host:${dylib%.dylib}.json" "$pulled/" 2> >(quiet) \
@@ -636,7 +639,7 @@ case "$cmd" in
       out="$(host_sh measure-status "$id")" || true
       st="$(python3 -c 'import json,sys
 try: print(json.loads(sys.stdin.read()).get("state", "?"))
-except Exception: print("?")' <<<"$out")"
+except Exception: print("?")' < <(printf '%s\n' "$out"))"
       case "$st" in done|failed) echo "$out"; [[ "$st" == done ]]; exit ;; esac
       sleep "${IOS_LIVE_MEASURE_POLL:-30}"
     done ;;

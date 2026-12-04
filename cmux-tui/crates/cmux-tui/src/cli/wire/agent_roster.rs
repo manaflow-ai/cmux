@@ -127,6 +127,29 @@ pub(super) fn with_terminals(
     roster
 }
 
+/// `where` of a row on this machine.
+const HERE: &str = "this machine";
+
+/// Where an acpmux chat runs: [`HERE`], `cloud` (another of the person's Cloud machines, as
+/// the hub's book says) or `device` (another of their own computers: a hub or ssh peer).
+fn where_of(session: &Value) -> &'static str {
+    match session.get("peer").and_then(Value::as_str).filter(|peer| !peer.is_empty()) {
+        None => HERE,
+        Some(_) if session.get("where").and_then(Value::as_str) == Some("cloud") => "cloud",
+        Some(_) => "device",
+    }
+}
+
+/// The WHERE cell: `this machine`, or the machine's name, with `(Cloud)` for a Cloud machine.
+fn where_cell(agent: &Value) -> String {
+    let machine = agent.get("machine").and_then(Value::as_str).filter(|m| !m.is_empty());
+    match (machine, agent.get("where").and_then(Value::as_str)) {
+        (Some(machine), Some("cloud")) => format!("{} (Cloud)", sanitize_human_cell(machine)),
+        (Some(machine), _) => sanitize_human_cell(machine),
+        (None, _) => HERE.to_owned(),
+    }
+}
+
 /// The session route of `plan`'s request, for the reads that join it.
 fn route_of(plan: &RequestPlan) -> Map<String, Value> {
     plan.params.as_object().map(super::super::resolve::route).unwrap_or_default()
@@ -152,13 +175,18 @@ fn workspace_key(value: &str) -> String {
 /// Whether the acpmux chat `session` runs in one of `workspaces`: the
 /// workspace it was created from (`createdBy.workspace`; the app names its
 /// pane's workspace, an agent's chat its creator's). `None` takes every chat.
+/// A chat on another of the person's machines (`peer`: an ssh peer or a hub machine, among them
+/// their Cloud machines) is always in it: it has no workspace here, and seeing it is how agents
+/// find each other (Leo, 2026-12-01: "how are you going to get your agents to be able to
+/// recognize and talk to each other through the VMs").
 fn chat_in_scope(session: &Value, workspaces: Option<&HashSet<String>>) -> bool {
-    workspaces.is_none_or(|keys| {
-        session
-            .pointer("/createdBy/workspace")
-            .and_then(Value::as_str)
-            .is_some_and(|workspace| keys.contains(&workspace_key(workspace)))
-    })
+    session.get("peer").and_then(Value::as_str).is_some_and(|peer| !peer.is_empty())
+        || workspaces.is_none_or(|keys| {
+            session
+                .pointer("/createdBy/workspace")
+                .and_then(Value::as_str)
+                .is_some_and(|workspace| keys.contains(&workspace_key(workspace)))
+        })
 }
 
 /// Add the address and delivery metadata shared by terminal and acpmux rows.
@@ -185,6 +213,7 @@ fn merge_sources(
         if let Some(object) = row.as_object_mut() {
             object.insert("address".into(), Value::String(address.clone()));
             object.insert("kind".into(), json!("terminal"));
+            object.insert("where".into(), json!(HERE));
             object.insert(
                 "queued_messages".into(),
                 json!(queued.get(&address).copied().unwrap_or(0)),
@@ -215,6 +244,8 @@ fn merge_sources(
             "agent_session_id": session.get("agentSessionId").cloned().unwrap_or(Value::Null),
             "updated_at_ms": session.get("updatedAt").cloned().unwrap_or(json!(0)),
             "queued_messages": queued.get(&address).copied().unwrap_or(0),
+            "where": where_of(session),
+            "machine": session.get("peer").cloned().unwrap_or(Value::Null),
         }));
     }
     Value::Array(rows)
@@ -467,12 +498,16 @@ fn roster_text(result: &Value, home: Option<&str>) -> String {
 
     let sessions = agents.iter().any(|agent| agent.get("session").is_some());
     let names = agents.iter().any(|agent| agent.get("name").and_then(Value::as_str).is_some());
+    let elsewhere = agents.iter().any(|agent| agent.get("machine").is_some_and(Value::is_string));
     let mut header = Vec::new();
     if sessions {
         header.push("SESSION");
     }
     if names {
         header.push("NAME");
+    }
+    if elsewhere {
+        header.push("WHERE");
     }
     header.extend(["STATE", "AGE", "AGENT", "TITLE", "FOLDER", "TERMINAL"]);
     let rows = agents
@@ -484,6 +519,9 @@ fn roster_text(result: &Value, home: Option<&str>) -> String {
             }
             if names {
                 row.push(cell(agent.get("name").filter(|name| !name.is_null())));
+            }
+            if elsewhere {
+                row.push(where_cell(agent));
             }
             row.push(status_word(agent).to_owned());
             row.push(agent["age_ms"].as_u64().map_or_else(|| "-".to_owned(), age_text));

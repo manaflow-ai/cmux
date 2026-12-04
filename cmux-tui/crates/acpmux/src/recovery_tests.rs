@@ -152,6 +152,16 @@ fn a_sign_in_failure_is_typed_and_a_transport_error_is_not() {
             false,
             Some(kind::AUTH_EXPIRED),
         ),
+        (
+            "Failed to authenticate: OAuth session expired and could not be refreshed",
+            false,
+            Some(kind::AUTH_EXPIRED),
+        ),
+        (
+            "HTTP 503: Failed to authenticate: OAuth session expired and could not be refreshed",
+            false,
+            None,
+        ),
         ("API Error: Connection error.", false, None),
         ("HTTP 503: authentication_failed", false, None),
         ("HTTP 502: authentication_failed", false, None),

@@ -533,7 +533,7 @@ fn daemon_cost_per_local_chat() {
             let listed = app.call("_acpmux/watch", json!({"enabled": true}));
             let list_ms = started.elapsed().as_millis() as u64;
             let list_bytes = listed.to_string().len();
-            let _app = [app.drain(lines.clone(), bytes.clone())];
+            let _app = app.drain(lines.clone(), bytes.clone());
             std::thread::sleep(settle);
             let mut cold = settled(&daemon);
             cold["firstListMs"] = json!(list_ms);

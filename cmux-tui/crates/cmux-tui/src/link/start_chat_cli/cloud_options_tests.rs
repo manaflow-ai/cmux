@@ -4,6 +4,8 @@
 use serde_json::{Value, json};
 
 use super::*;
+// `tests`' own `use super::*` does not carry these on: they are the CLI module's private types.
+use super::super::{CloudOptions, PlanRequest};
 
 /// A plan whose Cloud options are well formed plans as before, and never binds the compose's warm spare.
 #[test]

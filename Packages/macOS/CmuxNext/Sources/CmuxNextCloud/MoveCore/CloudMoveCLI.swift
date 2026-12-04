@@ -222,13 +222,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         case refused(StartChatPreflightRefusal)
         /// `bytes`: what the copy sends (`estimate_bytes`); `size`: the chat size that holds it (`needed_size`), nil past
         /// the largest. Both nil when the preflight could not read the folder (a cmux-tui that answers no size).
-        case passed(bytes: Int64?, size: CloudChatSize?)
+        /// `footprint`: the least size a projected folder wants for its whole listing and reads (`footprint_size`,
+        /// cmux-tui `preflight::footprint_size`), which a first pass's bytes do not show; nil for a folder an `sm`
+        /// machine serves, one that is copied, or a cmux-tui that answers none.
+        case passed(bytes: Int64?, size: CloudChatSize?, footprint: CloudChatSize? = nil)
 
         /// The answer an object names: a refusal (``StartChatPreflightRefusal``), else a pass with its fields.
         public init(answer: [String: Any]) {
             if let refusal = StartChatPreflightRefusal(answer: answer) { self = .refused(refusal); return }
             let bytes = (answer["estimate_bytes"] as? NSNumber)?.int64Value
-            self = .passed(bytes: bytes, size: (answer["needed_size"] as? String).flatMap(CloudChatSize.init(rawValue:)))
+            let footprint = (answer["projected"] as? Bool) == true
+                ? (answer["footprint_size"] as? String).flatMap(CloudChatSize.init(rawValue:)) : nil
+            self = .passed(bytes: bytes, size: (answer["needed_size"] as? String).flatMap(CloudChatSize.init(rawValue:)), footprint: footprint)
         }
 
         /// The size to ask the machine's create for (nil: the chat size), or the start's refusal: a folder the largest
@@ -237,9 +242,9 @@ public nonisolated struct CloudMoveCLI: Sendable {
         public func size(folder: String) throws -> CloudChatSize? {
             switch self {
             case .refused(let refusal): throw refusal
-            case .passed(let bytes?, nil):
+            case .passed(let bytes?, nil, _):
                 throw StartChatPreflightRefusal(message: "\(folder) is too big for a Cloud machine", folder: folder, bytes: Double(bytes))
-            case .passed(_, let size): return size
+            case .passed(_, let size, _): return size
             }
         }
     }
@@ -310,6 +315,13 @@ public nonisolated struct CloudMoveCLI: Sendable {
         }
         return try await run(Call(from: from, surface: surface, to: to, cwd: cwd, sync: sync, thenSync: thenSync, askFirst: askFirst,
                                   vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
+    }
+
+    /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
+    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318), nil when the move goes on (Leo's 40+ s, 2026-12-03).
+    public func refusalBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> String? {
+        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
+        return try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight").refusal
     }
 
     /// `cmux link machine update`: updates the machine's cmux-tui to this app's own pinned build when it is outdated;
@@ -659,16 +671,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         var plan: StartChatPlan?
         var copy: Copy?
         var trust: Trust?
+        var refusal: String?
         /// The reservation's answer object, as JSON.
         var object: Data?
 
-        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, object }
+        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, object }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             answer = try container.decode(Answer.self, forKey: .answer)
             plan = try container.decodeIfPresent(StartChatPlan.self, forKey: .plan)
             copy = try container.decodeIfPresent(Copy.self, forKey: .copy)
             trust = try container.decodeIfPresent(Trust.self, forKey: .trust)
+            refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
             object = try container.decodeIfPresent(JSONValue.self, forKey: .object).flatMap { try? JSONEncoder().encode($0) }
         }
 

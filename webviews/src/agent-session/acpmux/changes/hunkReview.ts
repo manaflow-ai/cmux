@@ -12,21 +12,6 @@ export type HunkReview = {
 /// `label` names the hunk for its buttons, so a screen reader can tell one hunk's Reject from
 /// another's.
 export type HunkAnchor = { key: string; label: string; keys: readonly string[] };
-/// The hunk whose action the reader just took; its next button takes focus, since the one
-/// pressed is replaced.
-export type FocusAfter = { current: string | undefined };
-
-/// Every review key in a turn's files, each with its original patch, in file order.
-export function turnHunks(files: TurnFile[]) {
-  return files.flatMap((file) =>
-    file.edits.flatMap((edit, editIndex) =>
-      edit.hunks.flatMap((hunk, hunkIndex) => {
-        const key = hunkKey(file, editIndex, hunkIndex);
-        return (hunk.reviewKeys ?? [key]).map((reviewKey) => ({ key: reviewKey, patch: hunkPatch(file, edit, hunk) }));
-      }),
-    ),
-  );
-}
 
 /// Restore decisions that were marked requested when a revert request failed.
 export function restoredDecisions(

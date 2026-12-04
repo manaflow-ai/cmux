@@ -134,6 +134,10 @@ public protocol PageChromiumPage: AnyObject {
     func startDevTools(_ method: String, params: [String: any Sendable]) -> @MainActor () async throws -> String
     /// Runs a bounded long-lived evaluation (a DEBUG DOM waiter) beyond the ordinary short-call deadline.
     func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String
+    /// Calls the function text `declaration` with `texts` as its one array argument in the page's main world, without
+    /// a DevTools envelope for the main thread to parse (RFD 0226). False when this host cannot (the caller uses
+    /// `Runtime.callFunctionOn`); throws when the page did not answer or the function did not run.
+    func pageCall(_ declaration: String, texts: [String]) async throws -> Bool
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Posts native AppKit input to this page, in view points from its top-left. False when no page window is shown.
     func debugPress(at point: NSPoint) -> Bool
@@ -217,6 +221,9 @@ extension PageChromiumPage {
     public func devTools(_ method: String, params: [String: any Sendable], timeout: Duration) async throws -> String {
         try await devTools(method, params: params)
     }
+
+    /// Hosts without page calls push over DevTools.
+    public func pageCall(_ declaration: String, texts: [String]) async throws -> Bool { false }
 
     #if DEBUG || CMUX_BENCH_HOOKS
     /// A host must explicitly provide native input; a placement view is not necessarily the renderer's input view.

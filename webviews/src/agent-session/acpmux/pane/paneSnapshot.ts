@@ -1,3 +1,4 @@
+import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
@@ -55,9 +56,6 @@ import { paneContext } from "../paneContext";
 import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
-import { cloudLastPick } from "../cloudLastPick";
-import { lastPick } from "../lastPick";
-import { newChatModeFor } from "../newChatMode";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
@@ -175,6 +173,7 @@ import {
   lostRetryStep,
   reconnectRefusalStarts,
   RETRY_FIRST_MS,
+  retryWaitsForShow,
 } from "../hostRetry";
 import {
   acpmuxSendsReady,
@@ -737,6 +736,8 @@ export function paneSnapshotEffect({
           "nextBookmarkedPrompt",
           // Search Files… (palette; no default key, Cmd-P is native Go to): opens the composer file search.
           "searchFiles",
+          // Show Verbose Transcript (palette): the chat on screen goes to Verbose and back (chatDetailChoice.ts).
+          "toggleVerboseTranscript",
         ].includes(name)
       ) {
         window.dispatchEvent(new CustomEvent(`cmux-acpmux-${name}`));
@@ -1149,6 +1150,9 @@ export function paneSnapshotEffect({
     setLinkDown(false);
     setHostErrorShown(false);
   };
+  /// Nobody sees the pane (hostRetry.ts `retryWaitsForShow`): it rests as a paused machine's chat
+  /// does, with no timer and nothing said, and its next show asks (`wake`, `visibilitychange`).
+  const restUntilShown = () => restAsleep();
   /// Retry asked during an in-flight attempt; run a full one when it ends.
   let retryPending = false;
   // A seeded first prompt (onboarding's first task). Swift hands it out once, so keep it until a
@@ -1561,6 +1565,9 @@ export function paneSnapshotEffect({
           }
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
+          // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
+          const hidden = document.visibilityState === "hidden";
+          if (retryWaitsForShow(step, hidden, sendsHeldForHost.get())) return restUntilShown();
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = lost.next;
         },
@@ -2307,34 +2314,10 @@ export function paneSnapshotEffect({
                     ),
                   )
                 : {};
-            // Remembered effort, Fast and mode from the selected chat carry into the new start
-            // without overriding anything explicitly picked on this page (`defaultMode`/`defaultOptions`).
-            const origin = snapshotRef.current?.origin;
-            const onOwnerCloud = origin === "remote" && snapshotRef.current?.ownerCloud === true;
-            const onLocal = origin !== "remote" && origin !== "peer";
-            const remembered = onOwnerCloud ? cloudLastPick() : onLocal ? lastPick(folder) : undefined;
-            const matchedRemembered = remembered?.harness === String(harness) ? remembered : undefined;
-            const rememberedFast =
-              matchedRemembered && "fast" in matchedRemembered && typeof matchedRemembered.fast === "string"
-                ? matchedRemembered.fast
-                : undefined;
-            const defaultOptions: Record<string, string> = {
-              ...(matchedRemembered?.effort && matchedRemembered.effort !== start?.effort
-                ? { [HELD_EFFORT_ID]: matchedRemembered.effort }
-                : {}),
-              ...(rememberedFast ? { [HELD_FAST_ID]: rememberedFast } : {}),
-            };
-            const defaultMode = onOwnerCloud
-              ? newChatModeFor("cloud", String(harness))
-              : onLocal
-                ? newChatModeFor("local", String(harness))
-                : undefined;
             return harnessSwitch.switchTo(String(harness), chosen, {
               deferred: deferred === true,
               ...(picked ? { model: picked } : {}),
               ...(Object.keys(held).length > 0 ? { options: held } : {}),
-              ...(defaultMode ? { defaultMode } : {}),
-              ...(Object.keys(defaultOptions).length > 0 ? { defaultOptions } : {}),
             });
           }
           harnessSwitch.cancel();
@@ -3194,6 +3177,8 @@ export function paneSnapshotEffect({
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
         const refusal = chatOpenRefusal(error);
+        // A browser with no device signs in (BrowserSignIn.tsx) instead of reading a refusal.
+        noteBrowserChatRefusal(refusal);
         if (requestedSession && refusal) {
           stopHostTail?.();
           stopHostTail = undefined;
@@ -3261,7 +3246,10 @@ export function paneSnapshotEffect({
         stopped = step.kind === "retry" && step.slow === true;
         // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
         if (step.kind === "rest") restAsleep();
-        if (step.kind === "retry" && restartGate.mayAsk()) {
+        // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
+        else if (retryWaitsForShow(step, document.visibilityState === "hidden", sendsHeldForHost.get()))
+          restUntilShown();
+        else if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
             retryDelay,
@@ -3326,6 +3314,19 @@ export function paneSnapshotEffect({
   };
   for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
+  // A browser that just signed in connects now, not at the retry loop's next tick.
+  const unwatchSignIn = subscribeBrowserSignIn(() => {
+    if (cancelled || directClient.current || browserSignInNeeded() !== undefined) return;
+    retryHost.current?.();
+  });
+  // A send held for the link asks now, also in a pane resting out of sight (`restUntilShown`).
+  const unsubscribeHeldSends = sendsHeldForHost.subscribe(() => {
+    if (!sendsHeldForHost.get() || cancelled || connecting || !stopped || directClient.current) return;
+    if (cloudAsleep.current === true || !restartGate.mayAsk()) return;
+    if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    retryTimer = undefined;
+    void connectHost();
+  });
   void connectHost();
   return () => {
     cancelled = true;
@@ -3337,6 +3338,8 @@ export function paneSnapshotEffect({
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
+    unwatchSignIn();
+    unsubscribeHeldSends();
     window.removeEventListener(NEW_TAB_CLOSE_EVENT, discardUnsent);
     harnessSwitch.disconnect();
     setStartModeSource(undefined);

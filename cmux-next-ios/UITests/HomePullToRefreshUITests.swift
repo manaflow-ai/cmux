@@ -1,0 +1,92 @@
+import XCTest
+
+/// The user, 2026-11-23: "the Chiefs list should have swipe to refresh just like the Workspaces
+/// list does." Home's pull to refresh: idle, a short pull, a full pull that refreshes, then done,
+/// in light and in dark.
+final class HomePullToRefreshUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    private func launch(_ demo: String, mode: String = "light", refreshSeconds: Double? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        // The app's own Appearance setting (Settings > Appearance), which overrides the system's.
+        app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        if let refreshSeconds { app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "\(refreshSeconds)" }
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
+        app.launch()
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 5) { app.buttons.element(boundBy: 0).tap() }
+        return app
+    }
+
+    private let modes = ["light", "dark"]
+
+    /// Workspaces' pull to refresh on the Chiefs list: idle, a short pull that springs back,
+    /// a full pull that refreshes (the wheel turns over the rows under the search field, and the
+    /// rows spring back to where they were: no slot opens above them), then done.
+    @MainActor
+    func testPullToRefresh() throws {
+        for mode in modes {
+            let app = launch("home-pull-refresh", mode: mode, refreshSeconds: 8)
+            let first = app.buttons["home.row.stress-4"]
+            XCTAssertTrue(first.waitForExistence(timeout: 30), "rows\n\(app.debugDescription)")
+            sleep(1)
+            attach(app, "ptr-1-idle-\(mode)")
+            let top = first.frame.minY
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: top + 20))
+            // A short pull: the ticks fill in but it never refreshes, and the list springs back.
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 110)),
+                        withVelocity: .slow, thenHoldForDuration: 0.6)
+            sleep(1)
+            // The pull also opens the search drawer above the list (as on Workspaces), which stays.
+            let rest = first.frame.minY
+            XCTAssertLessThan(rest - top, 80, "a short pull never refreshes: at most the search drawer opened")
+            attach(app, "ptr-1b-after-short-pull-\(mode)")
+            // A full pull, top of the list to the bottom of the screen: UIKit's rubber band turns
+            // it into the 186 pt that starts a refresh (420 pt of drag gives only about 180 pt).
+            fullPull(app)
+            // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
+            let refreshingAt = first.frame.minY
+            attach(app, "ptr-2-refreshing-\(mode)")
+            XCTAssertTrue(readout(app).contains("began=1"), "the full pull did not refresh; \(readout(app))")
+            // The refresh runs (8 s) with the rows where they were: under the search field, or at
+            // the list's top with the search drawer tucked away again. A slot held them 60 pt down.
+            XCTAssertTrue(abs(refreshingAt - rest) < 2 || abs(refreshingAt - top) < 2,
+                          "the rows moved down for the refresh (\(refreshingAt), rest \(rest)); \(readout(app))")
+            sleep(10)
+            // Done: the rows are still under the search field, or at the list's top.
+            XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2,
+                          "the rows moved when the refresh ended (\(first.frame.minY)); \(readout(app))")
+            attach(app, "ptr-3-done-\(mode)")
+            app.terminate()
+        }
+    }
+
+    /// The pull control's own state (DEBUG, with the rig's refresh): attached, furthest pull, refreshes.
+    @MainActor
+    private func readout(_ app: XCUIApplication) -> String {
+        let element = app.descendants(matching: .any)["list.pullToRefresh.readout"]
+        return element.exists ? "readout: \(element.value as? String ?? "?")" : "readout: missing (the probe never found the list)"
+    }
+
+    /// From the top of the list to the bottom of the screen, slowly, then let go.
+    @MainActor
+    private func fullPull(_ app: XCUIApplication) {
+        // In the list (the pinned grid's gap between tiles), not on the bars: a drag that starts
+        // on the toolbar or the search field barely moves the list.
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.25))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.995))
+        top.press(forDuration: 0.1, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    @MainActor
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}

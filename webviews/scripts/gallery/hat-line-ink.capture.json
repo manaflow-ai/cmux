@@ -1,13 +1,7 @@
 {
   "envs": [
-    [
-      "light",
-      "none"
-    ],
-    [
-      "dark",
-      "none"
-    ]
+    ["light", "none"],
+    ["dark", "none"]
   ],
   "shots": [
     {

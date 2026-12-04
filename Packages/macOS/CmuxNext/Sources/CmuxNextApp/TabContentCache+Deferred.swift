@@ -27,15 +27,15 @@ extension TabContentCache {
     }
 }
 
-/// A Chromium tab in a process whose Chromium failed to start is shown as "Chromium unavailable"; its URL never
-/// loads in WebKit (`CEFUnavailableReason.keepsChromiumTabsOutOfWebKit`). The notice asks for a restart of cmux;
-/// Reload asks the engine again. A new tab never gets here as Chromium once the failure is known: the engine
-/// resolver gives it WebKit when it opens.
+/// A Chromium tab in a process whose Chromium failed to start, or whose profile another copy holds, waits unloaded;
+/// its URL never loads in WebKit (`CEFUnavailableReason.keepsChromiumTabsOutOfWebKit`). Its notice says why and asks
+/// for a restart of cmux (`CEFUnavailableReason.waitingNotice`); Reload asks the engine again. A new tab never gets
+/// here as Chromium once the failure is known: the engine resolver gives it WebKit when it opens.
 extension TabContentCache {
     private static let unavailableLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser.engine")
 
-    /// The page of Chromium record `tab` when Chromium is unavailable for `reason`: the "Chromium unavailable"
-    /// stand-in when Chromium failed to start, else the WebKit fallback.
+    /// The page of Chromium record `tab` when Chromium is unavailable for `reason`: a waiting stand-in that names
+    /// `reason` when Chromium failed to start or another copy holds its profile, else the WebKit fallback.
     func chromiumUnavailable(_ tab: TabModel, url: URL?, reason: CEFUnavailableReason) -> BrowserEntry {
         guard reason.keepsChromiumTabsOutOfWebKit else {
             return fallBack(tab, url: url, reason: reason)
@@ -52,7 +52,7 @@ extension TabContentCache {
         page.onStart = { [weak self, weak entry] requested in
             self?.retryChromium(entry?.state.tabKey ?? key, shown: requested, typed: requested != url)
         }
-        entry.state.showNotice(BrowserEngineStrings.chromiumUnavailableRestoredTab)
+        entry.state.showNotice(reason.waitingNotice, untilResolved: true)  // the page waits until cmux restarts
         return entry
     }
 

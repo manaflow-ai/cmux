@@ -15,12 +15,12 @@ public enum TransportCloseReason: Sendable, Equatable {
 
 /// One JSON Lines connection to a cmux-tui Unix socket (raw protocol v12).
 ///
-/// A dedicated reader thread splits lines and routes them without touching
-/// any actor: responses resume their waiter by `id` (FIFO fallback for the
+/// The app's reader pool (``LineReaderPool``, a few threads for every
+/// socket) splits lines and routes them without touching any actor: responses resume their waiter by `id` (FIFO fallback for the
 /// id-less `bad request` envelope, which is safe because commands start
 /// serially per connection; a plain `identify` and `ping` are answered before
 /// the queue, #32724, but always carry an id), and events go to `onEvent` on
-/// the reader thread.
+/// the pool's thread, which other sockets share: a handler never blocks, it pauses (``pauseReading()``).
 /// The server drops slow readers (4,096-event mailbox, 2 s write deadline),
 /// so the reader never blocks on the main actor.
 final class LineTransport: Sendable {
@@ -131,7 +131,13 @@ final class LineTransport: Sendable {
     }
 
     private let state = Mutex(State())
+    /// ``onFirstPending(_:)``'s handler.
+    private let firstPending = Mutex<(@Sendable () -> Void)?>(nil)
     private let socket: Mutex<Socket>
+    /// Reads this socket among the app's others.
+    private let readerPool: LineReaderPool
+    /// This socket's place in ``readerPool``, once started.
+    let reading = Mutex<LineReaderHandle?>(nil)
     /// Nonblocking, ordered writes (never parks the calling actor's thread).
     private let writer: SocketWriter
     /// When bytes last moved for this connection's requests: a request's deadline is silence since then.
@@ -148,7 +154,8 @@ final class LineTransport: Sendable {
 
     /// - Parameter writerLimit: The most bytes the writer queues before it refuses a write (``SocketWriter``).
     init(path: String, bridge: DaemonBridge? = nil, latency: DaemonRequestLatency? = nil, slowLog: SlowRequestLog? = nil,
-         writerLimit: Int = 64 << 20) throws(DaemonError) {
+         writerLimit: Int = 64 << 20, readerPool: LineReaderPool = .shared) throws(DaemonError) {
+        self.readerPool = readerPool
         self.latency = latency
         self.slowLog = slowLog
         self.path = path
@@ -212,15 +219,13 @@ final class LineTransport: Sendable {
         }
     }
 
-    /// Starts the reader thread. Call once.
+    /// Starts reading the socket on the app's reader pool (``LineReaderPool``). Call once.
     func start(onEvent: @escaping EventHandler, onClose: @escaping CloseHandler) {
         let fd = socket.withLock { $0.fd }
-        let thread = Thread { [self] in
-            readLoop(fd: fd, onEvent: onEvent, onClose: onClose)
+        readerPool.register(fd: fd) { handle in
+            reading.withLock { $0 = handle }
+            return SocketReader(transport: self, onEvent: onEvent, onClose: onClose)
         }
-        thread.name = "cmux-tui reader \(path)"
-        thread.qualityOfService = .userInteractive
-        thread.start()
     }
 
     var isClosed: Bool { state.withLock { $0.closed != nil } }
@@ -321,16 +326,24 @@ final class LineTransport: Sendable {
         slot.resolve(.failure(DaemonError.timedOut("\(cmd) (no progress for \(timeout))")))
     }
 
-    /// Sends one command without waiting. The response is consumed and
-    /// dropped; `onError` sees an `ok:false` answer. Writes reach the socket
-    /// in call order.
+    /// Sends one command without waiting; the reply is discarded (`onError` sees `ok:false`).
     func sendNoReply(cmd: String, onError: (@Sendable (DaemonError) -> Void)? = nil, _ body: (UInt64) throws -> Data) throws {
         if case .failure(let error) = submit(.discard(cmd: cmd, onError: onError), body) { throw error }
     }
 
-    /// Writes one line that has no `id` and gets no reply (`loopback-data`
-    /// and the other stream lines of `loopback-forward-v1`). Ordered with
-    /// every other write. False once the socket failed or closed.
+    /// Sends one command without registering a waiter (e.g. `no_reply: true` input where `cmux-remote` suppresses the ack).
+    func sendOneWay(_ body: (UInt64) throws -> Data) throws {
+        if case .failure(let error) = submit(nil, body) { throw error }
+    }
+
+    /// Pending waiter count: requests that wait on a reply (the heartbeat asks a local daemon only while one does).
+    var pendingWaiterCount: Int { state.withLock { $0.pending.count } }
+
+    /// Called (outside every lock) when a request starts waiting on a reply while none did: the heartbeat's
+    /// wake from an idle connection (``ConnectionHeartbeat``). Nil stops.
+    func onFirstPending(_ handler: (@Sendable () -> Void)?) { firstPending.store(handler) }
+
+    /// Writes one id-less line (`loopback-forward-v1`) ordered with every other write.
     func sendLine(_ payload: Data) -> Bool {
         socket.withLock { socket in
             guard socket.fd >= 0, state.withLock({ $0.closed == nil }) else { return false }
@@ -340,14 +353,12 @@ final class LineTransport: Sendable {
         }
     }
 
-    /// Allocates the id, registers the waiter, and writes, all under the
-    /// socket lock so `state.order` equals wire order. On failure before
-    /// registration the waiter is resumed here; after it, `failAll` owns it.
-    /// Returns the request id once the waiter is registered.
+    /// Allocates the id, registers `waiter` (when non-nil), and writes under the socket lock.
     @discardableResult
-    func submit(_ waiter: Waiter, _ body: (UInt64) throws -> Data) -> Result<UInt64, any Error> {
+    func submit(_ waiter: Waiter?, _ body: (UInt64) throws -> Data) -> Result<UInt64, any Error> {
         var writeFailure: String?
         var submittedID: UInt64 = 0
+        var wasIdle = false
         let early: (any Error)? = socket.withLock { socket -> (any Error)? in
             let id: UInt64
             switch state.withLock({ state -> Result<UInt64, DaemonError> in
@@ -360,10 +371,13 @@ final class LineTransport: Sendable {
             }
             let payload: Data
             do { payload = try body(id) } catch { return error }
-            state.withLock { state in
-                state.pending.updateValue(waiter, forKey: id)
-                state.order.append(id)
-                state.eventCountAtSend[id] = state.eventCount
+            if let waiter {
+                state.withLock { state in
+                    wasIdle = state.pending.isEmpty
+                    state.pending.updateValue(waiter, forKey: id)
+                    state.order.append(id)
+                    state.eventCountAtSend[id] = state.eventCount
+                }
             }
             submittedID = id
             var line = payload
@@ -371,21 +385,17 @@ final class LineTransport: Sendable {
             if socket.fd < 0 {
                 writeFailure = "socket closed"
             } else if let failure = writer.write(line) {
-                // A refused connection is closed right after its one line: a write can fail
-                // (broken pipe) before the reader routes that line. Keep it a busy refusal.
                 let refused = state.withLock { $0.sawBusyRefusal } || Self.hasPendingBusyRefusal(fd: socket.fd)
                 writeFailure = refused ? Self.busyRefusal : failure.description
             }
             return nil
         }
         if let early {
-            if case .reply(_, let slot) = waiter { slot.resolve(.failure(early)) }
+            if case .reply(_, let slot)? = waiter { slot.resolve(.failure(early)) }
             return .failure(early)
         }
+        if wasIdle, let handler = firstPending.load() { handler() }
         if let writeFailure {
-            // The socket shuts down too, so the reader reads EOF, the connection ends and its owner reconnects. Failing
-            // only the pending requests left the reader in `read` on an open socket: no `onClose`, a dead transport kept
-            // as ready, and a live peer the heartbeat never closes (follow-up of #28654).
             end(.lost(writeFailure))
             return .failure(DaemonError.connectionClosed(reason: writeFailure))
         }
@@ -404,6 +414,8 @@ final class LineTransport: Sendable {
         socket.withLock { socket in
             if socket.fd >= 0 { Darwin.shutdown(socket.fd, SHUT_RDWR) }
         }
+        // A paused reader must read the EOF to end the connection.
+        resumeReading()
         child?.terminate()
     }
 
@@ -458,29 +470,8 @@ final class LineTransport: Sendable {
         }
     }
 
-    private func readLoop(fd: Int32, onEvent: EventHandler, onClose: CloseHandler) {
-        let decoder = JSONDecoder()
-        var lines = LineSplitter()
-        var chunk = [UInt8](repeating: 0, count: 256 * 1024)
-        var closeDetail = "EOF"
-        // wakeup-allow: blocking read on a dedicated thread; EOF, errors and oversize lines end it, EINTR retries
-        reading: while true {
-            let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
-            if count == 0 { break }
-            if count < 0 {
-                if errno == EINTR { continue }
-                closeDetail = "read: \(String(cString: strerror(errno)))"
-                break
-            }
-            lines.append(chunk.prefix(count), line: { route($0, decoder: decoder, onEvent: onEvent) },
-                         frame: { routeFrame($0, onEvent: onEvent) })
-            // Part of a line is still on its way: a reply arriving is progress for the requests waiting on it.
-            if !lines.pending.isEmpty { progress.note() }
-            if lines.pending.count > Self.maxLineBytes {
-                closeDetail = "line exceeds \(Self.maxLineBytes) bytes"
-                break reading
-            }
-        }
+    /// The socket's reader stopped (EOF, a read error, an oversize line): fail what waits, close, tell the owner.
+    func readerEnded(detail closeDetail: String, onClose: CloseHandler) {
         let reason: TransportCloseReason = state.withLock { state in
             if let closed = state.closed { return closed }
             if state.sawShutdown { return .daemonShutdown }
@@ -508,7 +499,7 @@ final class LineTransport: Sendable {
 
     /// An `attach-frames-v1` binary frame (header and payload): an event named ``outputFrameEvent``, in
     /// wire order with the lines. The daemon counts it in `lines_written` like a line.
-    private func routeFrame(_ frame: Data, onEvent: EventHandler) {
+    func routeFrame(_ frame: Data, onEvent: EventHandler) {
         let index = state.withLock { state -> UInt64 in
             state.lineCount += 1
             return state.noteEvent(line: state.lineCount)
@@ -516,7 +507,7 @@ final class LineTransport: Sendable {
         onEvent(Self.outputFrameEvent, frame, index)
     }
 
-    private func route(_ line: Data, decoder: JSONDecoder, onEvent: EventHandler) {
+    func route(_ line: Data, decoder: JSONDecoder, onEvent: EventHandler) {
         let lineNumber = state.withLock { state -> UInt64 in
             state.lineCount += 1
             return state.lineCount

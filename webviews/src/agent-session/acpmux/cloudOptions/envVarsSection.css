@@ -61,11 +61,24 @@
 }
 
 .acpmux-cloud-env-list label,
-.acpmux-cloud-env-all {
+.acpmux-cloud-env-all,
+.acpmux-cloud-env-secret-row {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+.acpmux-cloud-env-secret-lock {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--agent-muted);
+}
+
+.acpmux-cloud-env-secret-row button {
+  margin-inline-start: auto;
+  flex: none;
 }
 
 .acpmux-cloud-env-list code {

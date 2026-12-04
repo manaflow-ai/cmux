@@ -406,9 +406,7 @@ impl Hub {
         // next start reads it back (`restore_kept_credential`), so it is delivered without
         // waking the agent. Waking it here made every resend of the same credential start a
         // hibernated agent that went back to sleep two minutes later.
-        if kept
-            && session.status() != SessionStatus::Closed
-            && session.child.lock().await.is_none()
+        if kept && session.status() != SessionStatus::Closed && session.child.lock().await.is_none()
         {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
@@ -465,9 +463,64 @@ impl Hub {
                 return Ok(());
             }
             if tokio::time::timeout_at(deadline, set).await.is_err() {
-                tracing::warn!(session = %session.id, "no owner's credential: the chat waits for the Mac");
-                return Err(needs_mac(&session.meta().harness));
+                return self.start_with_nothing_carried(session).await;
             }
+        }
+    }
+
+    /// A start whose owner's credential did not come ([`Self::owner_credential_ready`]). A Codex
+    /// chat on a machine of the person's own goes on with the machine's own Codex sign-in when it
+    /// has one, waits on a device code sign-in already pending there, and is else refused naming
+    /// that sign-in (`codex_device_sign_in.rs`): one device step per machine, never one per
+    /// launch. Any other chat, and every chat on a team machine, is refused as before
+    /// ([`needs_mac`]).
+    async fn start_with_nothing_carried(&self, session: &Session) -> Result<(), RpcError> {
+        use crate::agent_login::{self as login, Agent};
+        let harness = session.meta().harness;
+        let refused = || {
+            tracing::warn!(session = %session.id, "no owner's credential: the chat waits for the Mac");
+            Err(needs_mac(&harness))
+        };
+        if self.credential_family(&harness).await != "codex" {
+            return refused();
+        }
+        let machine = login::Machine {
+            root: self.vm_marker_root(),
+            home: dirs::home_dir().unwrap_or_default(),
+        };
+        if machine.shared() {
+            return refused();
+        }
+        let Some(store) = crate::server::login_store(self, session, Agent::Codex).await else {
+            return refused();
+        };
+        let stops = session.stops.load(Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + crate::codex_device_sign_in::WAIT;
+        let mut waited = false;
+        loop {
+            let set = session.credential_set.notified();
+            // The Mac came back meanwhile: the carry is still the default.
+            if session.credential.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                return Ok(());
+            }
+            if login::signed_in_at(Agent::Codex, &store) {
+                tracing::info!(session = %session.id, waited, code = "codex.machine_sign_in", "no owner's credential: codex starts on this machine's own sign-in");
+                return Ok(());
+            }
+            let stopped = session.stops.load(Ordering::SeqCst) != stops;
+            if stopped
+                || !login::pending(Agent::Codex, &store)
+                || tokio::time::Instant::now() >= deadline
+            {
+                tracing::warn!(session = %session.id, waited, stopped, code = "codex.device_sign_in_needed", "no owner's credential and no codex sign-in on this machine: the start names the device code sign-in");
+                return Err(crate::codex_device_sign_in::needed(
+                    &crate::hand::pair::hostname(),
+                    &harness,
+                    &session.id,
+                ));
+            }
+            waited = true;
+            let _ = tokio::time::timeout(crate::codex_device_sign_in::POLL, set).await;
         }
     }
 
@@ -711,3 +764,7 @@ mod tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "credentials_resume_tests.rs"]
 mod resume_tests;
+
+#[cfg(all(test, acpmux_tests_hub, unix))]
+#[path = "credentials_device_sign_in_tests.rs"]
+mod device_sign_in_tests;
