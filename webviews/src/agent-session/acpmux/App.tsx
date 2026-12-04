@@ -10553,12 +10553,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.loadOlder
                                                                       : !childRows
-                                                                        ? (fill: boolean, rising: boolean) =>
+                                                                        ? (
+                                                                            fill: boolean,
+                                                                            rising: boolean,
+                                                                            near: boolean,
+                                                                          ) =>
                                                                             directClient.current?.loadOlder(
                                                                               undefined,
                                                                               fill,
                                                                               rising,
-                                                                              true,
+                                                                              !near,
                                                                             ) ?? Promise.resolve()
                                                                         : undefined
                                                                   }
