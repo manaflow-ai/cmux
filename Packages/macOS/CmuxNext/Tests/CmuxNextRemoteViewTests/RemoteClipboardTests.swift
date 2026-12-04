@@ -164,6 +164,25 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
         bridge.stop()
     }
 
+    /// The timer reads the pasteboard only while the remote view is in use (the key view): a copy made on the Mac
+    /// meanwhile goes when the view is used again, at once, not on the next tick.
+    @Test func thePasteboardIsReadOnlyWhileTheRemoteViewIsInUse() {
+        let pasteboard = FakePasteboard()
+        let channel = FakeChannel()
+        let bridge = RemoteClipboardBridge(channel: channel, pasteboard: pasteboard, holdsControl: { true })
+        bridge.start()
+        #expect(bridge.polls)
+        bridge.inUse = false
+        #expect(!bridge.polls, "the pasteboard is read while no remote view is in use")
+        pasteboard.copyElsewhere("copied on the Mac")
+        #expect(channel.offered.isEmpty)
+        bridge.inUse = true
+        #expect(channel.offered == [.text("copied on the Mac")], "the copy waited for the timer")
+        #expect(bridge.polls)
+        bridge.stop()
+        #expect(!bridge.polls)
+    }
+
     @Test func aCopyWhileViewOnlyIsNeverSentLater() {
         let pasteboard = FakePasteboard()
         let channel = FakeChannel()
