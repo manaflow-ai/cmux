@@ -362,8 +362,12 @@ struct PagedTabStrip: View {
                 guard tapStart == nil else { return }
                 tapStart = v.time
                 stripTouchAt = Date()
-                tapDown = paging.index(at: v.startLocation.x, offset: x)
-                    .flatMap { shown.indices.contains($0) ? ($0, shown[$0].id == activeID) : nil }
+                let p = paging
+                tapDown = p.index(at: v.startLocation.x, offset: x)
+                    // The New Tab chip takes no tap while it is faded out (`allowsHitTesting`
+                    // below): the strip's tap skips it too.
+                    .flatMap { shown.indices.contains($0) && (!shown[$0].isNewTab || 1 - abs(CGFloat($0) - p.position(offset: x)) > 0.1) ? $0 : nil }
+                    .map { ($0, shown[$0].id == activeID) }
             }
             .onEnded { v in
                 let held = v.time.timeIntervalSince(tapStart ?? v.time)
@@ -659,8 +663,12 @@ struct PagedTabStrip: View {
         }
         .buttonStyle(GlassContentButtonStyle())
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
-        // title brightens as it nears the middle and dims as it leaves, active or not.
-        .opacity(0.38 + 0.62 * Double(emphasis))
+        // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
+        // chip shows only as the row comes to it: dimmed beside the last tab it was a lone faint
+        // "+" by the Tabs button, clipped by the edge fade, that read as a disabled control
+        // (Aziz, 2026-12-03). A swipe past the last tab still brings it in, and VoiceOver lists it.
+        .opacity(entry.isNewTab ? Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
+        .allowsHitTesting(!entry.isNewTab || emphasis > 0.1)
         .frame(width: width)
         .frameProbeMarker("chip.\(entry.viewID)")
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
