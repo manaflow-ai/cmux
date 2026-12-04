@@ -2,6 +2,7 @@ import CmuxNextDaemon
 import CmuxNextPages
 import Foundation
 import Observation
+import CmuxNextCompat
 
 /// Tells a page when its owner link (the local daemon) goes up or down, on the page's
 /// `cmux.page.connection` stream (the Settings lead's page pattern). Event driven: it re-arms an
@@ -19,7 +20,7 @@ final class PageConnectionWatch {
     func start() {
         guard let page, let store else { return }
         page.setConnected(Self.isConnected(store.connectionState))
-        withObservationTracking {
+        SingleArmedTracking().track(shape: []) {
             _ = store.connectionState
         } onChange: { [self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the page

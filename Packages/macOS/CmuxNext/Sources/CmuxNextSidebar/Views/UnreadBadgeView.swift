@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextDesign
 import Observation
 import QuartzCore
+import CmuxNextCompat
 
 /// Unread badge: a count in a quiet small-radius rectangle as tall as the
 /// status glyph (tabular digits, no hairline), or a round dot, drawn
@@ -64,7 +65,7 @@ final class UnreadBadgeView: NSView {
     private func observedLook() -> NotificationBadgeLook {
         guard !observesLook else { return NotificationBadgeLook.tunable.value }
         observesLook = true
-        return withObservationTracking {
+        return SingleArmedTracking().track(shape: []) {
             NotificationBadgeLook.tunable.value
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
