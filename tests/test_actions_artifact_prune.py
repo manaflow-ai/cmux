@@ -195,6 +195,7 @@ class Workflow(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         routes = {
             "actions-artifacts": ("37 * * * *", "actions-artifacts"),
+            "actions-scratch-artifacts": ("17 */6 * * *", "actions-scratch-artifacts"),
             "r2-cache": ("23 * * * *", "r2-cache"),
             "r2-binaries": (("53 7 * * *", "53 1,4,10,13,16,19,22 * * *"), "r2-binaries"),
             "r2-census-binaries": ("41 6 * * 1", "r2-census"),
