@@ -215,6 +215,9 @@ function UnreadLooks({
             // under it. Here the box is that tall too, and the margin under it gives the height
             // back to the grid; `alignSelf: start` keeps the grid from stretching it.
             ...(task && { marginTop: -8, alignSelf: "start", height: 34, marginBottom: -34 }),
+            // With a recap the row takes room and the transcript's turn gap above it, which the
+            // words over the card's top end lie in (unread.css, B over a recap).
+            ...(recap && !none && { marginTop: gap - 8 }),
             "--cv-since-gap": `${gap}px`,
           } as React.CSSProperties
         }
