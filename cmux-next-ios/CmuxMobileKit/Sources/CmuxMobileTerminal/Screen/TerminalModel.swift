@@ -770,7 +770,7 @@ public final class TerminalModel {
         // Keys that leave the terminal (classic: paste, zoom, compose, hide)
         // first turn off an armed modifier, so it cannot linger unseen.
         let resetsModifiers: Bool = switch key {
-        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher: true
+        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher, .custom: true
         default: false
         }
         if resetsModifiers { surface.input.sticky.reset() }
@@ -798,6 +798,19 @@ public final class TerminalModel {
         case .zoomOut, .zoomIn: zoom(larger: key == .zoomIn)
         case .composer: composeKeyTapped()
         case .hideChrome: setChromeHidden(true)
+        case .function(let number):
+            if let usage = KeyBarStroke.functionKey("f\(number)") { surface.sendKey(usage: usage) }
+        case .custom(let custom):
+            switch custom.kind {
+            case .text:
+                if !custom.value.isEmpty { surface.perform([.text(custom.value)]) }
+                if custom.pressesReturn { surface.sendKey(usage: TerminalHIDUsage.enter) }
+            case .keys:
+                // Each stroke as written, with no sticky modifier mixed in.
+                if case .success(let strokes) = KeyBarStroke.parse(custom.value) {
+                    surface.perform(strokes.flatMap(\.actions))
+                }
+            }
         }
         sticky = surface.input.sticky
     }
