@@ -16,27 +16,35 @@ pub(crate) struct Line {
 }
 
 /// Lines split at LF, CRLF and CR. A final newline does not add an empty line.
+///
+/// Each line's scalars are allocated once at their final size: a line's byte length bounds its
+/// scalar count, so `Vec::with_capacity` replaces the 4, 8, 16, ... regrowth a line pushed into
+/// an empty `Vec` paid (about five reallocations and copies for an 80-column line).
 pub(crate) fn split_lines(text: &str) -> Vec<Line> {
-    let mut out = Vec::new();
-    let mut cur = Vec::new();
-    let mut it = text.chars().peekable();
-    let mut open = false;
-    while let Some(c) = it.next() {
-        if c == '\n' || c == '\r' {
-            out.push(Line { s: std::mem::take(&mut cur) });
-            open = false;
-            if c == '\r' && it.peek() == Some(&'\n') {
-                it.next();
-            }
-            continue;
-        }
-        cur.push(c);
-        open = true;
+    let lf = text.bytes().filter(|&b| b == b'\n').count();
+    let mut out = Vec::with_capacity(lf.saturating_add(1));
+    let mut rest = text;
+    while let Some(pos) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
+        let Some((line, tail)) = rest.split_at_checked(pos) else {
+            break;
+        };
+        out.push(line_of(line));
+        rest = tail
+            .strip_prefix("\r\n")
+            .or_else(|| tail.strip_prefix('\n'))
+            .or_else(|| tail.strip_prefix('\r'))
+            .unwrap_or_default();
     }
-    if open {
-        out.push(Line { s: cur });
+    if !rest.is_empty() {
+        out.push(line_of(rest));
     }
     out
+}
+
+fn line_of(s: &str) -> Line {
+    let mut v = Vec::with_capacity(s.len());
+    v.extend(s.chars());
+    Line { s: v }
 }
 
 impl Line {
@@ -434,7 +442,9 @@ fn parse_in(
 }
 
 fn join_lines(lines: &[Line]) -> String {
-    let mut s = String::new();
+    let len: usize =
+        lines.iter().map(|l| l.s.iter().map(|c| c.len_utf8()).sum::<usize>() + 1).sum();
+    let mut s = String::with_capacity(len);
     for (n, l) in lines.iter().enumerate() {
         if n > 0 {
             s.push('\n');

@@ -537,12 +537,15 @@ async fn the_chats_page_finds_a_chat_by_what_was_said_within_150_ms_a_keystroke(
     // Detector: the 2nd and 3rd key of a phrase stay inside the goal's 31 ms. They are the keys
     // whose short prefix matches the most chats, so they cost most (key2/key3 ran 33 and 38 ms
     // before the title ranker kept its work across keystrokes); a regression fails here, by key.
+    let mut slow_keys = Vec::new();
     for (label, at) in [("key2", 1), ("key3", 2)] {
         let mut v: Vec<f64> = by_position.iter().filter_map(|t| t.get(at).copied()).collect();
         v.sort_by(f64::total_cmp);
         let p = nearest_rank(&v, 0.95);
         println!("  {label} p95 {p:.1} ms");
-        assert!(p <= 31.0, "{label} p95 {p:.1} ms is above the 31 ms goal");
+        if p > 31.0 {
+            slow_keys.push(format!("{label} p95 {p:.1} ms is above the 31 ms goal"));
+        }
     }
     row("chat_search.keystroke", times, found, planted.len());
 
@@ -551,7 +554,10 @@ async fn the_chats_page_finds_a_chat_by_what_was_said_within_150_ms_a_keystroke(
     let (t, hit) = type_into_scan(&mut conn, phrase, key).await;
     row("chat_search.scan_keystroke", t, usize::from(hit), 1);
 
-    // After the rows, so a miss is still a number on the board (10,000 ms a key) and also a red part.
+    // The asserts come after the rows, so a slow key or a miss still puts a number on the board
+    // (a miss reads 10,000 ms a key) and also fails the part. A slow key2/key3 once failed before
+    // the keystroke row was printed, and the perf cron got no row at all (NOW stayed stale).
+    assert!(slow_keys.is_empty(), "{}", slow_keys.join("; "));
     assert_eq!(
         found,
         planted.len(),

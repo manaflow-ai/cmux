@@ -186,6 +186,12 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub created_by: Option<crate::store::CreatedBy>,
+    /// A one-shot session purged when the connection that made it closes (`acpmux run
+    /// --ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client
+    /// never draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub ephemeral: bool,
     /// The pull request URLs its `gh pr create` calls printed, oldest first;
     /// absent from a peer on an older acpmux.
     #[serde(default)]
@@ -331,6 +337,10 @@ pub struct SessionSummary {
     /// The harness's current reasoning effort, when it reports one.
     /// Additive for older clients and peers.
     pub effort: Option<String>,
+    /// The resolved effort this new chat will start on, until the harness reports its options.
+    /// Unlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_effort: Option<String>,
     pub policy: Option<String>,
     #[schemars(with = "Enforcement")]
     pub enforcement: Value,

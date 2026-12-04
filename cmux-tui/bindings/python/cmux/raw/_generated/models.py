@@ -1390,6 +1390,25 @@ class ProcessInfoResult:
 
 
 @dataclass(frozen=True)
+class ProgramResumeRecord:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecord'
+    terminal_id: str
+    accepted_at_ms: int
+    argv: List[str]
+    cwd: Union[str, None]
+    cwd_from_key: bool
+    exited_at_ms: Union[int, None]
+    owner_pid: int
+    state: str
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecordsResult:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecordsResult'
+    records: List[ProgramResumeRecord]
+
+
+@dataclass(frozen=True)
 class ProviderWorkspaceMutationResult:
     __cmux_schema_path__: ClassVar[str] = 'types/ProviderWorkspaceMutationResult'
     workspace: Id
@@ -4380,6 +4399,13 @@ class ListWorkspacesRequest:
 
 
 @dataclass(frozen=True)
+class LiveAutoRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/live-auto/request'
+    op: str
+    worktree: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class MachineListeningTcpRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/machine-listening-tcp/request'
     pass
@@ -4863,6 +4889,12 @@ class ProcessCensusRequest:
 class ProcessInfoRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/process-info/request'
     surface: Id
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecordsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/program-resume-records/request'
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -5776,6 +5808,7 @@ class UpdateBrowserProfileRequest:
 class UpdateFrontendBrowserTabRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/update-frontend-browser-tab/request'
     surface: Id
+    engine: Union[str, None, MissingType] = field(default=MISSING)
     favicon_url: Union[str, None, MissingType] = field(default=MISSING)
     owner: Union[str, None, MissingType] = field(default=MISSING)
     profile_id: Union[str, None, MissingType] = field(default=MISSING)
@@ -7186,6 +7219,8 @@ __all__ = [
     'PhoneLinkOfferResult',
     'PingResult',
     'ProcessInfoResult',
+    'ProgramResumeRecord',
+    'ProgramResumeRecordsResult',
     'ProviderWorkspaceMutationResult',
     'ReadScreenResult',
     'ReadScrollbackResult',
@@ -7511,6 +7546,7 @@ __all__ = [
     'ListTerminalsRequest',
     'ListWorkspaceGroupsRequest',
     'ListWorkspacesRequest',
+    'LiveAutoRequest',
     'MachineListeningTcpRequest',
     'MachineUsageRequest',
     'MarkWorkspacesProviderManagedRequest',
@@ -7560,6 +7596,7 @@ __all__ = [
     'PingRequest',
     'ProcessCensusRequest',
     'ProcessInfoRequest',
+    'ProgramResumeRecordsRequest',
     'PutBlobRequest',
     'PutFrontendProjectionRequest',
     'PutSessionRequest',

@@ -162,7 +162,8 @@ PERSON_ACTIONS = re.compile(
     r"|\bButton\s*[({]|\bNSButton\b|\.onTapGesture\b|\baddAction\b|#selector\(|\bUIAction\b|\.swipeActions\b"  # Swift
     r"|\baction:\s*\{|\bactions:\s*\[|\baction:\s*\."
     # A Swift model that names the person's action for its state (`var action: Action?`), drawn by a view.
-    r"|\bvar\s+action\s*:\s*\w*Action\?"
+    # The type may be qualified (`var action: HomeChiefConnection.Action?`, a Rust view's row in Swift, #70307).
+    r"|\bvar\s+action\s*:\s*(?:\w+\.)*\w*Action\?"
     # A sidebar section's click handler for its own rows (`func activate(_ id: LayoutItemID) -> Bool`).
     r"|\bfunc\s+activate\s*\(\s*_\s+\w+\s*:\s*LayoutItemID\b"
     # A web list row's click handler (`run: () => goTo("github")`, `run: github.onRetry`): the person picks the row.
@@ -171,8 +172,8 @@ PERSON_ACTIONS = re.compile(
     r"|\brun:\s*(?:\(\s*\)\s*=>(?!\s*(?:void|Promise\b|unknown\b))|\w+(?:\.\w+)*\.on[A-Z]\w*\b))"
 )
 # A literal piece of every PERSON_ACTIONS match: text with none of them skips its (slow, unanchored) search.
-PERSON_ACTION_STEMS = ("onClick", "onPress", "Button", "button", "Action", "action", "#selector(", ".onTapGesture",
-                       "activate", "run:")
+PERSON_ACTION_STEMS = ("onClick", "onPress", "onSubmit", "Button", "button", "Action", "action", "#selector(",
+                       ".onTapGesture", "activate", "run:")
 # Lines that are not UI text: logs, errors, assertions.
 NOT_UI_LINE = re.compile(
     r"\b(log(?:ger)?\.\w+|Logger|os_log|NSLog|print|debugPrint|console\.\w+|fatalError|precondition\w*|assert\w*"

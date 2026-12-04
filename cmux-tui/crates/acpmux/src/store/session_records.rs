@@ -23,6 +23,7 @@ pub struct ApprovedPlan {
 
 /// One line in the session event log.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(Default))]
 #[serde(rename_all = "camelCase")]
 pub struct EventRecord {
     pub seq: u64,
@@ -273,6 +274,19 @@ pub(crate) enum ClaudeTokenRecovery {
     // A saved setup-token rejection, including metadata written before chat-scoped recovery.
     #[serde(rename = "rejected")]
     LegacyRejected,
+}
+
+/// The mode a chat keeps for its next agent because its last agent did not take it at its start
+/// (`SessionMeta::mode_held`, cmux#74355).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldMode {
+    /// The mode id, as the chat recorded it (cmux's synthetic `full-access` included).
+    pub mode: String,
+    /// cmux had set it (`SessionMeta::mode_set_by_cmux`): the agent that takes it gets the mark
+    /// back with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_by_cmux: bool,
 }
 
 /// A chat's model switch for a sustained overload (`SessionMeta::capacity_fallback`).

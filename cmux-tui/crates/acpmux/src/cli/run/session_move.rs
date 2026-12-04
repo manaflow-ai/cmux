@@ -76,6 +76,9 @@ mod preflight;
 use link::SLOW_COPY;
 #[path = "session_move_files.rs"]
 mod files;
+#[path = "session_move_folder.rs"]
+mod folder;
+use folder::prepare;
 #[path = "session_move_lane.rs"]
 mod lane;
 #[cfg(test)]
@@ -85,6 +88,11 @@ pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
 mod secret_offer;
 #[path = "session_move_snapshot.rs"]
 pub(crate) mod snapshot;
+#[path = "session_move_stages.rs"]
+mod stages;
+#[path = "session_move_steps.rs"]
+mod steps;
+use steps::move_steps;
 #[path = "session_move_target_ask.rs"]
 mod target_ask;
 
@@ -432,6 +440,8 @@ struct Outcome {
     interrupts: Option<Value>,
     /// The recorded env names a start on the target would lack (`target_ask`, RFD 0181 B7).
     env_lacking: Vec<String>,
+    /// Where the move spent its time (`session_move_stages.rs`).
+    stages: stages::Stages,
 }
 
 impl Outcome {
@@ -453,6 +463,7 @@ impl Outcome {
             preflight: preflight::Preflight::default(),
             interrupts: None,
             env_lacking: Vec::new(),
+            stages: stages::Stages::default(),
         }
     }
 }
@@ -461,7 +472,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     if args.from_snapshot {
         return snapshot::run(args, json_out).await;
     }
-    let local = connect(true).await?;
+    let mut local = connect(true).await?;
     // A move from this machine whose client went away is ended first (`move_end.rs`).
     super::move_end::reclaim_dead_moves(&super::move_end::journal_dir()).await;
     let peers = local.request("_acpmux/peers", json!({})).await?;
@@ -477,7 +488,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         from_hub_machine(&mut args, &from);
     }
     // `--from`: the chats' daemon is the peer's, reached through a forward of its local socket.
-    let (src, source, home, _src_forward) = match &args.from {
+    let (mut src, source, home, _src_forward) = match &args.from {
         None => {
             let home =
                 dirs::home_dir().ok_or_else(|| anyhow!("this machine has no home folder"))?;
@@ -538,12 +549,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
-        Some(hub::resolve(&src, &args.host).await.map_err(|e| {
-            anyhow!(
-                "{} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})",
-                args.host
-            )
-        })?)
+        Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
     } else {
         None
     };
@@ -563,8 +569,9 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     } else {
         None
     };
-    let over_hub = hub_target.is_some() || holders.iter().any(Option::is_some);
-    if let Some(why) = secret_offer::refusal(&args.send_env, over_hub, |k| std::env::var(k).ok()) {
+    let from_holder = holders.iter().any(Option::is_some);
+    if let Some(why) = secret_offer::refusal(&args.send_env, from_holder, |k| std::env::var(k).ok())
+    {
         bail!(why);
     }
     let mut outcomes = Vec::new();
@@ -574,7 +581,12 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         let row = if let Some((holder, session)) = holder {
             hub::ask_holder(&local, &holder, &session, &args, &here).await
         } else if let Some(target) = &hub_target {
-            hub::one(&src, key, &args, &home, target).await
+            // Always this machine's daemon (`hub_target` needs `Source::Here`): a restart of
+            // it is dialed again, and the chats after it move on the next one.
+            let redial = crate::cli::output::reconnect_after_update;
+            let row = hub::one_across_restart(&mut src, key, &args, &home, target, redial).await;
+            local = src.clone();
+            row
         } else {
             let targets = targets.as_mut().context("missing move target")?;
             let o = move_one_from(&src, &source, key, &args, &home, targets).await;
@@ -609,7 +621,8 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
                 json!({"sessionId": o.session, "name": o.name, "host": o.host, "cwd": o.cwd,
                        "moved": o.moved, "dryRun": args.dry_run, "carried": o.carried,
                        "error": o.error, "errorCode": o.error_code,
-                       "preflight": o.preflight, "interrupts": o.interrupts, "envLacking": o.env_lacking, "targetSessionId": o.there, "reachable": o.reachable})
+                       "preflight": o.preflight, "interrupts": o.interrupts, "envLacking": o.env_lacking, "targetSessionId": o.there, "reachable": o.reachable,
+                       "stagesMs": o.stages.json(), "frozenMs": o.stages.frozen_ms()})
             })
             .collect();
         rows.splice(0..0, local_rows);
@@ -846,484 +859,6 @@ async fn move_one_from(
         o.error = Some(format!("{e:#}"));
     }
     o
-}
-
-async fn move_steps(
-    src: &Client,
-    source: &Source,
-    key: &str,
-    args: &MoveArgs,
-    home: &Path,
-    targets: &mut Targets,
-    o: &mut Outcome,
-) -> Result<()> {
-    let id = resolve_id(src, key).await?;
-    o.session = id.clone();
-    let info = src.request(method::MUX_INFO, json!({"sessionId": id})).await?;
-    o.preflight.running = plan::running(&info);
-    o.name = info.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
-    // What the move would interrupt, said before anything begins (RFD 0063 item 6). A failed
-    // ask never stops the move: it is a statement, not a gate.
-    if info.get("peer").is_none_or(Value::is_null) {
-        o.interrupts = interrupts::ask(src, &id).await.unwrap_or_else(|e| {
-            tracing::debug!("move: what {id} interrupts was not read: {e:#}");
-            None
-        });
-        for line in interrupts::text(&o.name, o.interrupts.as_ref(), args.dry_run) {
-            eprintln!("{line}");
-        }
-    }
-    if info.get("peer").is_some_and(|p| !p.is_null()) {
-        bail!(
-            "it runs on {}, not here: move it from there",
-            info.get("peer").unwrap_or(&Value::Null)
-        );
-    }
-    let cwd = PathBuf::from(info.get("cwd").and_then(Value::as_str).unwrap_or_default());
-    // With --cwd nothing of the folder here is carried, so it need not exist any more.
-    let cwd = if args.cwd.is_some() {
-        cwd
-    } else if let Source::Peer { name, .. } = source {
-        // That machine's own path, as its daemon reports it; its checkout is read there.
-        let path = cwd.to_string_lossy();
-        if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
-            bail!("its folder {path:?} on {name} is not a plain absolute path: pass --cwd");
-        }
-        cwd
-    } else {
-        cwd.canonicalize().map_err(|_| {
-            anyhow!("its folder {} is gone here; there is nothing to carry", cwd.display())
-        })?
-    };
-    let checkout = checkout_unless_named(&cwd, args, source).await?;
-    o.preflight.dirty = Some(checkout.as_ref().is_some_and(|c| c.dirty));
-    // A dry run is the preflight: it names a running turn even with --after-turn, so the caller
-    // can offer Move after this turn or Move now. A real move goes on: by default it takes the
-    // turn along between its tool calls (`transfer.rs` `begin_move_live`), with --after-turn
-    // transfer_begin waits for the turn under its lock.
-    let running_ok = args.interrupt || !args.dry_run;
-    // A real move of a moving chat goes on to transfer_begin, which arbitrates it: it can safely
-    // reclaim a dead driver's incomplete bundle, where refusing here strands the mark until the
-    // background lease watcher. A dry run still names the move in progress.
-    let arbitrated = !args.dry_run && info.get("moving").and_then(Value::as_bool) == Some(true);
-    if !arbitrated && let Some(why) = plan::refusal(&info, running_ok) {
-        o.error_code = preflight::session_refusal_code(&info, running_ok);
-        bail!("{why}");
-    }
-    let home = match source {
-        Source::Here => home.canonicalize().unwrap_or_else(|_| home.to_path_buf()),
-        Source::Peer { .. } => home.to_path_buf(),
-    };
-    let group = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
-    // What the move writes on the target: a fresh checkout of the branch (its tracked tree at
-    // HEAD); a plain folder is made empty there.
-    let need = match &checkout {
-        // Its tree is on the other machine; placement goes by free disk alone.
-        Some(_) if source.ssh().is_some() => 0,
-        Some(c) => tokio::task::spawn_blocking({
-            let top = c.top.clone();
-            move || tree_bytes(&top)
-        })
-        .await?
-        .unwrap_or(0),
-        None => 0,
-    };
-    let harness = info.get("harness").and_then(Value::as_str).unwrap_or_default().to_owned();
-    // The chat's own history lands there too, and its copy over the link is what takes long.
-    let history = info.get("historyBytes").and_then(Value::as_u64).unwrap_or(0);
-    let wire = link::wire_bytes(history);
-    let pick = targets.pick(src, &group, need.saturating_add(history), &harness, wire);
-    let target = waiting(&o.name, "choosing the machine", pick).await?;
-    o.host = Some(target.name.clone());
-    let mut remote = match target.probed.clone() {
-        Some(r) => r,
-        None => waiting(&o.name, "asking the target about itself", target.remote()).await?,
-    };
-    if remote.copy_secs.is_none() && wire > link::PROBE_OVER && !target.ssh.is_empty() {
-        let ssh = target.ssh.clone();
-        remote.rate = tokio::task::spawn_blocking(move || link::probe_rate(&ssh)).await?;
-        remote.copy_secs = remote.rate.map(|r| link::copy_secs(wire, r));
-    }
-    if let (Some(secs), Some(rate)) = (remote.copy_secs, remote.rate) {
-        let text = format!(
-            "copying its {:.2} GB history to {} takes about {} at {} (the chat keeps running)",
-            history as f64 / 1e9,
-            target.name,
-            super::transfer::live::duration_text(secs),
-            link::rate_text(rate)
-        );
-        if secs > SLOW_COPY.as_secs_f64() && !args.slow_ok {
-            o.error_code = Some("slow_link");
-            bail!(
-                "{text}: over the {} bound; pass --slow-ok, or pick a better-connected machine",
-                super::transfer::live::duration_text(SLOW_COPY.as_secs_f64())
-            );
-        }
-        if secs > link::WARN_COPY.as_secs_f64() {
-            eprintln!("move: {text}");
-        }
-    }
-    if let Some(why) = remote.lacks(&harness) {
-        bail!("{} cannot take it: {why}", target.name);
-    }
-    let target_cwd = args.cwd.as_deref();
-    let planned = plan::plan_folder(
-        &cwd,
-        &home,
-        checkout.as_ref(),
-        &remote.home,
-        args.leave_dirty || args.carry_changes,
-        target_cwd,
-    )
-    .map_err(|e| {
-        // Only classify a dirty refusal when accepting dirt makes this same plan valid.
-        // A detached HEAD or missing origin must never be shown as a proceed button.
-        if o.preflight.dirty == Some(true)
-            && !args.leave_dirty
-            && !args.carry_changes
-            && plan::plan_folder(&cwd, &home, checkout.as_ref(), &remote.home, true, target_cwd)
-                .is_ok()
-        {
-            o.error_code = Some("dirty_worktree");
-        }
-        anyhow!(e)
-    })?;
-    // The target is asked what `transfer_receive` will ask, before anything is frozen or copied:
-    // a refusal it can give without the bytes ends the move (and the dry run) here, in its words.
-    let opened =
-        waiting(&o.name, "opening the target's daemon", target_ask::open(&target, &remote)).await?;
-    let ask = target_ask::ask(&opened.dst, &id, &info, args.as_harness.as_deref());
-    let asked = waiting(&o.name, "asking the target to take it", ask).await;
-    let mut offer = crate::chat_secrets::Offered::default();
-    let answer = match asked {
-        Ok(answer) => {
-            if let target_ask::Answer::Takes { lacking } = &answer {
-                if let Some(line) = target_ask::lacking_text(&o.name, &target.name, lacking) {
-                    eprintln!("{line}");
-                }
-                o.env_lacking = lacking.clone();
-                let env = |k: &str| std::env::var(k).ok();
-                let (sent, refused) = secret_offer::offered(&args.send_env, lacking, env);
-                refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
-                offer = sent;
-            }
-            answer
-        }
-        Err(e) => {
-            o.error_code = target_ask::refusal_code(&e);
-            opened.close().await;
-            return Err(e);
-        }
-    };
-    if args.dry_run {
-        opened.close().await;
-        if answer == target_ask::Answer::Unasked {
-            // An older acpmux there: nothing says the move would land, so the dry run does not.
-            o.error_code = Some("target_unasked");
-            bail!(
-                "{} could not be asked whether it takes this chat: its acpmux is older than \
-                 this check (update acpmux there; a move without --dry-run still asks it at \
-                 the copy)",
-                target.name
-            );
-        }
-        o.cwd = Some(match &planned {
-            Folder::Plain { cwd } => cwd.clone(),
-            Folder::Worktree { repo, branch, subdir, snapshot: false, .. } => {
-                format!("a worktree of {repo} {branch}{}", sub_text(subdir))
-            }
-            Folder::Worktree { repo, branch, subdir, snapshot: true, .. } => format!(
-                "a detached checkout of {repo} at this {branch}'s HEAD{} ({branch} is shared: \
-                 never pushed; the commit goes under {SNAPSHOT_REFS}, outside refs/heads)",
-                sub_text(subdir)
-            ),
-            Folder::Bundle { top, branch, subdir, .. } => format!(
-                "{top} on {branch}{} (no owner/name origin to push to: its branches go as a git bundle)",
-                sub_text(subdir)
-            ),
-        });
-        return Ok(());
-    }
-    // Frozen from here: no prompt, turn or agent write changes the chat while its folder is
-    // made, and every failure below gives it back.
-    // The peer's name too: a move the watch ends records where it went, for `resolve`.
-    // A source on another machine reaches neither this one nor the target by these ssh names:
-    // no watch. A move whose client goes away then stays frozen there until it is ended.
-    let watch = match source {
-        Source::Here => {
-            Some(json!({"socket": remote.socket, "ssh": target.ssh, "host": target.name}))
-        }
-        Source::Peer { .. } => None,
-    };
-    // The target's daemon: the chat's history is staged there before the freeze when both
-    // daemons can (`transfer::precopy`), so the freeze moves only what follows.
-    let name = o.name.clone();
-    // Its client is the one the target was asked on above, before anything froze.
-    let target_ask::Opened { forward, dst: dst_client, init: dst_init } = opened;
-    // Both ends come back after a dropped forward or a daemon swap mid-move (`move_end.rs`).
-    let dst_reach = if target.ssh.is_empty() {
-        Reach::Socket { path: PathBuf::from(&remote.socket) }
-    } else {
-        Reach::Ssh { host: target.ssh.clone(), socket: remote.socket.clone() }
-    };
-    let mut src_end = MoveEnd::new("source", src, source.reach());
-    let mut dst_end = MoveEnd::new("target", &dst_client, Some(dst_reach));
-    // Live (`transfer_live.rs`): rounds while the chat runs, resumed from what the target holds,
-    // and stopped once its estimate is past the bound the placement set (`--slow-ok`: none).
-    let live = super::transfer::Live {
-        max_copy: (!args.slow_ok).then_some(SLOW_COPY),
-        target: target.name.clone(),
-        verbose: true,
-    };
-    let staged =
-        super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live).await?;
-    if staged.is_none() {
-        super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
-    }
-    let mut begun = begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await?;
-    begun.as_harness = args.as_harness.clone();
-    let prepared = waiting(
-        &name,
-        "making its folder on the target",
-        prepare(&cwd, &home, &target, &remote, args, source, o),
-    )
-    .await;
-    let record = match prepared {
-        Ok(record) => record,
-        Err(e) => {
-            super::transfer::abort_move(&mut src_end, &id, &begun).await;
-            return Err(e);
-        }
-    };
-    let (record, same_folder) = record;
-    let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
-        cwd: cwd.to_owned(),
-        same_folder,
-        offer,
-    });
-    let finished = waiting(
-        &name,
-        "copying the chat to the target",
-        super::transfer::finish_move(
-            &mut src_end,
-            &mut dst_end,
-            &dst_init,
-            &id,
-            &begun,
-            there,
-            None,
-            record,
-        ),
-    )
-    .await;
-    src_end.close().await;
-    let moved = match finished {
-        Ok(moved) => moved,
-        Err(e) => {
-            dst_end.close().await;
-            return Err(e);
-        }
-    };
-    targets.placed(&target.name);
-    o.moved = true;
-    o.there = moved.get("sessionId").and_then(Value::as_str).map(str::to_owned);
-    if let Some(there) = o.there.clone() {
-        o.arrival_key = Some(arrival_key(&target, &there));
-    }
-    if args.resume_there
-        && let Some(there) = o.there.clone()
-    {
-        // Moved whatever this says: a failed resume leaves the chat there with its queue held.
-        let dst = dst_end.client();
-        let resumed = match dst.request(method::MUX_INFO, json!({"sessionId": there})).await {
-            Ok(info) => super::extra::resume_held(dst, &there, &info).await,
-            Err(e) => Err(e),
-        };
-        o.resumed = resumed.map_err(|e| format!("{e:#}"));
-    }
-    dst_end.close().await;
-    if let Some(forward) = forward {
-        forward.close().await;
-    }
-    if let Some(name) = moved.get("name").and_then(Value::as_str) {
-        o.name = name.to_owned();
-    }
-    Ok(())
-}
-
-/// The frozen chat's folder made on the target: the checkout read again (it may have changed
-/// before the freeze), its branch pushed, the folder made there. Returns the move's record
-/// (`movedTo`) and whether the folder there is the chat's own (`plan::same_folder`). The client of the target's daemon is `target_ask::open`'s, from before the freeze.
-async fn prepare(
-    cwd: &Path,
-    home: &Path,
-    target: &Target,
-    remote: &RemoteDaemon,
-    args: &MoveArgs,
-    source: &Source,
-    o: &mut Outcome,
-) -> Result<(Value, bool)> {
-    let checkout = checkout_unless_named(cwd, args, source).await?;
-    let mut folder = plan::plan_folder(
-        cwd,
-        home,
-        checkout.as_ref(),
-        &remote.home,
-        args.leave_dirty || args.carry_changes,
-        args.cwd.as_deref(),
-    )
-    .map_err(|e| anyhow!(e))?;
-    let mut record = json!({"host": target.name});
-    let mut carry = None;
-    let mut at = None;
-    let mut bundle = None;
-    let mut packed: Option<Vec<u8>> = None;
-    // The folder's files went (`packed` is moved into the unpack below).
-    let mut packed_files = false;
-    // The commit the target's folder is made at, whether the folder has uncommitted work, and
-    // its checkout's top folder on the source.
-    let mut base: Option<(String, bool, PathBuf)> = None;
-    if let (Folder::Bundle { branch, dirty, .. }, Some(c)) = (&folder, &checkout) {
-        // No origin: the repository goes itself, read after the freeze.
-        let read = tokio::task::spawn_blocking({
-            let (top, ssh) = (c.top.clone(), source.ssh().map(str::to_owned));
-            move || read_bundle(ssh.as_deref(), &top)
-        })
-        .await??;
-        record.set("branch", json!(branch));
-        record.set("commit", json!(read.0));
-        record.set("bundled", json!(true));
-        base = Some((read.0.clone(), *dirty, c.top.clone()));
-        bundle = Some(read);
-    }
-    if let (Folder::Plain { .. }, None, None) = (&folder, &checkout, &args.cwd) {
-        // Not in a git checkout, and the folder is not named on the target: its files go too
-        // (never the home folder itself).
-        if cwd != home {
-            let read = tokio::task::spawn_blocking({
-                let (dir, ssh) = (cwd.to_path_buf(), source.ssh().map(str::to_owned));
-                move || files::pack_folder(ssh.as_deref(), &dir)
-            })
-            .await??;
-            match read {
-                files::Packed::Files(bytes) => {
-                    record.set("filesCopied", json!(bytes.len()));
-                    packed_files = true;
-                    packed = Some(bytes);
-                }
-                files::Packed::TooBig(n) => bail!(
-                    "{} is {n} bytes packed, over the {} a move carries: pass --cwd to run the chat in a folder that is already there, or send the folder with `cmux link seed`",
-                    cwd.display(),
-                    files::MAX_BYTES
-                ),
-                files::Packed::Missing => {}
-            }
-        }
-    }
-    if let (Folder::Worktree { branch, dirty, snapshot, .. }, Some(c)) = (&mut folder, &checkout) {
-        // A shared branch (main, master, origin's HEAD) is never pushed: its HEAD goes under a ref
-        // of this move's own, and the target checks that commit out detached.
-        let dest = if *snapshot { snapshot_ref() } else { format!("refs/heads/{branch}") };
-        let (dest, commit) = tokio::task::spawn_blocking({
-            let (top, dest, ssh) = (c.top.clone(), dest.clone(), source.ssh().map(str::to_owned));
-            let lane = lane_of(&o.name);
-            let prefix = branch_prefix();
-            move || {
-                push_or_prefixed(&dest, prefix.as_deref(), |to| match &ssh {
-                    None => push_branch(&top, to, lane.as_deref()),
-                    Some(ssh) => push_branch_on(ssh, &top, to, lane.as_deref()),
-                })
-            }
-        })
-        .await??;
-        if let Some(lane_branch) =
-            dest.strip_prefix("refs/heads/").filter(|b| *b != branch.as_str())
-        {
-            record.set("pushedAs", json!(lane_branch));
-            *branch = lane_branch.to_owned();
-        }
-        record.set("branch", json!(branch));
-        record.set("commit", json!(commit));
-        if *snapshot {
-            record.set("snapshotRef", json!(dest));
-            record.set("detached", json!(true));
-            at = Some((dest, commit.clone(), c.top.clone()));
-        }
-        base = Some((commit, *dirty, c.top.clone()));
-    }
-    if let Some((commit, dirty, top)) = base {
-        if args.carry_changes {
-            // Read after the freeze and push even when display status looks clean:
-            // submodule.<name>.ignore can hide work the carry must refuse.
-            let read = tokio::task::spawn_blocking({
-                let (top, ssh) = (top.clone(), source.ssh().map(str::to_owned));
-                move || match ssh {
-                    None => carry::snapshot(&|script, input| run_here(script, input), &top, true),
-                    Some(ssh) => carry::snapshot(
-                        &|script, input| {
-                            crate::cli::hosts::Remote::exec(
-                                &crate::cli::hosts::SshRemote(&ssh),
-                                script,
-                                Some(input),
-                            )
-                        },
-                        &top,
-                        false,
-                    ),
-                }
-            })
-            .await??;
-            carry::check_base(&read, &commit)?;
-            record.set("uncommittedCarried", read.record());
-            o.carried = Some(read.record());
-            carry = Some(read);
-        } else if dirty {
-            let left_on = match source {
-                Source::Here => crate::pairing::machine_name(),
-                Source::Peer { name, .. } => name.clone(),
-            };
-            record.set("uncommittedLeftOn", json!(left_on));
-        }
-    }
-    let there = tokio::task::spawn_blocking({
-        let (host, folder) = (target.ssh.clone(), folder.clone());
-        let pin = at.as_ref().map(|(r, c, _)| (r.clone(), c.clone()));
-        move || match (&folder, bundle) {
-            (Folder::Plain { cwd }, None) if packed.is_some() => {
-                files::unpack_folder(&host, cwd, packed.as_deref().unwrap_or_default())
-            }
-            (Folder::Bundle { top, branch, subdir, .. }, Some((commit, bytes))) => {
-                unbundle_folder(&host, top, branch, subdir, &commit, &bytes)
-            }
-            _ => {
-                prepare_folder(&host, &folder, pin.as_ref().map(|(r, c)| (r.as_str(), c.as_str())))
-            }
-        }
-    })
-    .await;
-    if let Some((dest, _, top)) = at {
-        // The target has the commit (or failed to): the move's own ref is not left on origin.
-        let (ssh, lane) = (source.ssh().map(str::to_owned), lane_of(&o.name));
-        let _ = tokio::task::spawn_blocking(move || match ssh {
-            None => drop_ref(&top, &dest, lane.as_deref()),
-            Some(ssh) => drop_ref_on(&ssh, &top, &dest, lane.as_deref()),
-        })
-        .await;
-    }
-    let there = there??;
-    if let Some(carry) = carry.filter(|c| {
-        !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
-    }) {
-        tokio::task::spawn_blocking({
-            let (host, there) = (target.ssh.clone(), there.clone());
-            move || apply_carry(&host, &there, &carry)
-        })
-        .await??;
-    }
-    o.cwd = Some(there.clone());
-    record.set("cwd", json!(there));
-    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carry_changes);
-    Ok((record, same))
 }
 
 /// The checkout `cwd` is in, unless `--cwd` names the folder there (no checkout is carried).
@@ -1713,12 +1248,16 @@ struct RemoteDaemon {
 }
 
 impl RemoteDaemon {
-    /// Why this target cannot run a chat of `harness`: it listed its harnesses and that one is
-    /// not among them. A target that listed none (an older build, no answer) is not refused
-    /// here; its `transfer_receive` still is.
+    /// Why this target cannot run a chat of `harness`: it listed its harnesses and neither that
+    /// one nor one named for its agent (`claude-router` -> `claude`) is among them; the chat lands on
+    /// the target's profile for the same agent (`hub/transfer_in.rs` `received_harness`). A
+    /// target that listed none (an older build, no answer) is not refused here; its
+    /// `transfer_receive` still is.
     fn lacks(&self, harness: &str) -> Option<String> {
         let listed = self.harnesses.as_ref()?;
-        (!harness.is_empty() && !listed.iter().any(|h| h == harness)).then(|| {
+        let agent = crate::config::name_agent(harness);
+        let runs = |h: &String| h == harness || crate::config::name_agent(h) == agent;
+        (!harness.is_empty() && !listed.iter().any(runs)).then(|| {
             format!("agent {harness:?} is not configured there (`acpmux harness list` there)")
         })
     }
@@ -1797,6 +1336,11 @@ else
   mkdir -p -- "$base" || exit 1
   dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
   git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
+fi
+# Its submodules, as the chat had them: a fresh worktree or clone leaves them empty.
+if [ -f "$dir/.gitmodules" ]; then
+  git -C "$dir" submodule update --init --recursive -q >/dev/null 2>&1 \
+    || echo "acpmux move: its submodules were not checked out: run git submodule update --init there" >&2
 fi
 # A sparse checkout may leave the chat's subfolder out: check it out too.
 if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
@@ -2016,13 +1560,13 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: moving there is what a move off one
-        // avoids (`server/place.rs`). A named one is the caller's choice.
+        // A machine a person works at is never a target: a move off one avoids it
+        // (`server/place.rs`). A named one is the caller's choice.
         let observer = self.observer.as_deref().unwrap_or(src);
         let verdict = observer
             .request(
                 "_acpmux/place",
-                json!({"work": "agent", "offInteractive": true, "outdatedOk": true}),
+                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
             )
             .await?;
         let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();

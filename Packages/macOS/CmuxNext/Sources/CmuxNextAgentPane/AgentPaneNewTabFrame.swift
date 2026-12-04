@@ -116,6 +116,7 @@ public final class AgentPaneNewTabFrame {
         let picked = pick.agent + "/" + (pick.model ?? "") + (pick.dismissesHarnessHint ? "/hint-dismissed" : "")
             + (pick.started.map { "/started:" + $0 } ?? "")
             + (pick.forCloud ? "/cloud/" + (pick.effort ?? "") : "")
+            + (pick.newChatMode.map { "/mode:\($0.bucket)/\($0.harness)/\($0.mode)\($0.forget ? "/forget" : "")" } ?? "")
         pages[ObjectIdentifier(model), default: Page(model: model)].picked = picked
         update(\.model, picked)
     }

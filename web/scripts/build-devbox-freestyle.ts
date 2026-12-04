@@ -101,6 +101,7 @@ import {
 } from "../services/vms/drivers/cmuxTuiDaemon";
 import {
   retryFreestyleOverload,
+  isFreestyleTransient,
   devboxBakeStepBudgetMs,
   devboxDaemonUnit,
   CMUX_TUI_STATE_IMAGE_PATH,
@@ -132,6 +133,7 @@ import {
   devboxJournalResetCommand,
   devboxParkDaemonCommand,
   devboxSettleBeforeSnapshotCommand,
+  devboxClaudeBakeStateResetCommand,
   devboxClaudeTeamOnboardingCheckCommand,
   devboxClaudeSettingsDefaultsCommand,
   devboxWorkUserCmuxConfigDirCommand,
@@ -780,11 +782,13 @@ try {
   // not with the base's boot as `freestyle-vm`.
   // The interactive bake probes above ran login shells for root and the work
   // user before the model-plane env was baked, so their ~/.claude.json seeds
-  // lack the placeholder key approval. Replace those bake-owned seeds using
+  // lack the placeholder key approval, and a Claude any daemon path started in
+  // team mode rewrote its team config with that one install's ids
+  // (devboxClaudeBakeStateResetCommand). Replace those bake-owned seeds using
   // the final public model env, including Claude's isolated team config home.
   // (The static codex config those shells wrote
   // is the same bytes on every machine and stays; the verifier checks it.)
-  await step("clean", `rm -rf /var/lib/apt/lists/* /root/.npm/_cacache ${WORK_HOME}/.npm/_cacache 2>/dev/null; rm -f /root/.claude.json ${WORK_HOME}/.claude.json; ${devboxJournalResetCommand}; sync; true`);
+  await step("clean", `rm -rf /var/lib/apt/lists/* /root/.npm/_cacache ${WORK_HOME}/.npm/_cacache 2>/dev/null; ${devboxClaudeBakeStateResetCommand()}; ${devboxJournalResetCommand}; sync; true`);
   await step("claude-onboarding", `. ${VM_GUEST_MODEL_PLANE_ENV_PATH} && python3 -I /etc/cmux/claude-onboarding.py /root/.claude.json /root/.config/cmux/claude-team/.claude.json && sudo -n -u ${WORK_USER} env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 -I /etc/cmux/claude-onboarding.py ${WORK_HOME}/.claude.json ${WORK_HOME}/.config/cmux/claude-team/.claude.json && echo claude-onboarding-seeded`);
   await step("claude-settings-defaults", devboxClaudeSettingsDefaultsCommand());
   // After the bake's last shell: the timer is enabled but stopped and the
@@ -803,7 +807,10 @@ try {
 // Snapshot slugless first (the sh-… id is the pointer), then attach the slug.
 // A slug already held by another snapshot only moves with --replace-slug.
 const displayName = `cmux devbox ${slug} (epoch ${preflight.epoch}, ${preflight.sha.slice(0, 10)})`;
-const snap = await vm.snapshot({ displayName });
+// A server error on the snapshot ask is the provider's, not the image's: a
+// bake whose every step passed was lost to one. Ask again; a snapshot a
+// failed ask did make carries the cmux-devbox-ci-* name, so prune reaps it.
+const snap = await retryFreestyleOverload("bake snapshot", () => vm.snapshot({ displayName }), 5 * 60_000, 15_000, isFreestyleTransient);
 const snapshotId = snap.snapshotId;
 console.log("SNAPSHOT_RESULT", JSON.stringify(snap));
 if (!snapshotId) {

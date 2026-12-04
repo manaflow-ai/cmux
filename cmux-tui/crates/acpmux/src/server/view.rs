@@ -42,7 +42,9 @@ pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
         Some(Value::Bool(false)) => false,
         _ if !a_person(conn) => false,
         Some(Value::Bool(true)) => true,
-        _ => conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME,
+        _ => {
+            conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME
+        }
     }
 }
 
@@ -58,7 +60,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: 
     conn.bind_mailbox_receipt(crate::session_identity::SessionReceipt::new(
         crate::session_identity::LOCAL_HOST_ID,
         s.id.clone(),
-        s.meta().agent_session_id,
+        s.read_meta(|m| m.agent_session_id.clone()),
         hub.started_at,
     ));
     // A person's client shows it, here or through a peer's link (whose own subscriptions are
@@ -80,7 +82,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: 
     conn.interest.attach(&s.id);
     // Its live stream starts after the chat's last record now; read under the subscriptions'
     // lock, so a lap's catch-up never reads from before it (`stream_cursor.rs`).
-    conn.stream_cursors.start(&s.id, s.meta().last_seq);
+    conn.stream_cursors.start(&s.id, s.read_meta(|m| m.last_seq));
     match subs.insert(s.id.clone(), opts) {
         // A peer's chat of the same raw id counted nothing here: this attachment is new.
         None => count_new(hub),
@@ -97,6 +99,8 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: 
     if open(conn) {
         let _ = hub.presence.view(&s.id, &conn.id, &Who::of(None), !hidden);
     }
+    let rows = conn.sync_list_hidden_locked(hub, &subs);
+    conn.send_hidden_list_catchup(rows);
 }
 
 /// Whether presence may still change for `conn`; read under its subscriptions' lock, as every
@@ -169,6 +173,8 @@ pub(super) fn subscribe_remote(
     next.idle = false;
     conn.interest.attach(id);
     subs.insert(id.to_owned(), next);
+    let rows = conn.sync_list_hidden_locked(hub, &subs);
+    conn.send_hidden_list_catchup(rows);
 }
 
 /// Subscribe `conn` to this daemon's chat `s` with default options, counting it attached when
@@ -181,7 +187,7 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
         None => {
             // A lap catches this ACP subscription up from here too (`stream_cursor.rs`); a
             // later prompt keeps the cursor where its stream stands.
-            conn.stream_cursors.start(&s.id, s.meta().last_seq);
+            conn.stream_cursors.start(&s.id, s.read_meta(|m| m.last_seq));
             // A prompt, load, resume or fork is no look at the chat: held hidden, so it neither
             // reads the chat nor makes a turn that ends while it is attached a seen one
             // (cmux#66105). The person's pane says what it shows by its own attach and views.
@@ -192,7 +198,7 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
             conn.outgoing_presence.detach(hub, &s.id);
             // A chat that came back from the peer it moved to goes on from the last record of
             // it sent (`follow.rs`), not from the log's end.
-            let at = conn.follows.to_local(&s.id).unwrap_or_else(|| s.meta().last_seq);
+            let at = conn.follows.to_local(&s.id).unwrap_or_else(|| s.read_meta(|m| m.last_seq));
             conn.stream_cursors.start(&s.id, at);
             opts.remote = false;
             opts.remote_peer = None;
@@ -205,6 +211,8 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
         }
         Some(_) => {}
     }
+    let rows = conn.sync_list_hidden_locked(hub, &subs);
+    conn.send_hidden_list_catchup(rows);
 }
 
 /// A remote attachment belongs to this client; the shared peer link stays attached for others.
@@ -220,6 +228,8 @@ pub(super) fn detach_remote(hub: &Hub, conn: &Conn, id: &str) {
         conn.unbind_mailbox_receipt(id);
     }
     conn.outgoing_presence.detach(hub, id);
+    let rows = conn.sync_list_hidden_locked(hub, &subs);
+    conn.send_hidden_list_catchup(rows);
 }
 
 /// `_acpmux/detach`.
@@ -239,6 +249,34 @@ pub(super) fn detach(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
     }
     conn.incoming_presence.detach(hub, &s.id);
     hub.presence.leave(&s.id, &conn.id);
+    let rows = conn.sync_list_hidden_locked(hub, &subs);
+    conn.send_hidden_list_catchup(rows);
+}
+
+/// Updates page-level visibility (`_acpmux/view {visible}` notification): pauses other chats'
+/// list updates while hidden and emits one catch-up `_acpmux/lagged` on show.
+pub(super) fn set_page_visible(hub: &Hub, conn: &Conn, visible: bool) {
+    if a_link(conn) {
+        return;
+    }
+    let subs = conn.subs.lock().unwrap_or_else(|e| e.into_inner());
+    conn.page_hidden.store(!visible, Ordering::SeqCst);
+    let rows = conn.sync_list_hidden_locked(hub, &subs);
+    conn.send_hidden_list_catchup(rows);
+}
+
+/// Updates a remote attachment's local visibility (`_acpmux/view` forwarded to a peer) so hidden
+/// panes attached to remote chats also pause other chats' list updates and get one catch-up on show.
+pub(super) fn view_remote(hub: &Hub, conn: &Conn, id: &str, visible: bool) {
+    if a_link(conn) {
+        return;
+    }
+    let mut subs = conn.subs.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(sub) = subs.get_mut(id).filter(|sub| sub.remote) {
+        sub.hidden = !(visible && a_person(conn));
+        let rows = conn.sync_list_hidden_locked(hub, &subs);
+        conn.send_hidden_list_catchup(rows);
+    }
 }
 
 /// `_acpmux/view {sessionId, visible, attending?, seenSeq?, cutoverSeq?}`: whether this attached client shows
@@ -302,17 +340,21 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         let visible = visible && a_person(conn);
         sub.hidden = !visible;
         sub.idle = visible && !attending;
+        let after_look = look(sub);
+        let (stream, after_seq) = if visible {
+            (std::mem::take(&mut sub.left_out), std::mem::take(&mut sub.left_from))
+        } else {
+            (0, 0)
+        };
         // Shown again after its stream was left out (`SubOpts::quiet_hidden`): one lag notice,
         // queued under this lock so it goes before any record the show lets through. It names the
         // cursor before the first record left out (`afterSeq`): the turn ends and status that
         // still went out moved the client's own cursor past it, and a read from there would skip
         // every chunk left out (direct.ts `lagCursor` reads from the older of the two).
-        // Other chats' rows left out while every chat here was hidden (`Conn::leaves_out_row`) are
-        // in the same notice, as `watch: true`: the page reads the list and its asks again.
-        let rows = if visible { conn.rows_left_out.swap(0, Ordering::SeqCst) } else { 0 };
-        if visible && (sub.left_out > 0 || rows > 0) {
-            let stream = std::mem::take(&mut sub.left_out);
-            let after_seq = std::mem::take(&mut sub.left_from);
+        // Other chats' rows left out while every chat here was hidden (`Conn::sync_list_hidden_locked`)
+        // are in the same notice, as `watch: true`: the page reads the list and its asks again.
+        let rows = conn.sync_list_hidden_locked(hub, &subs);
+        if (visible && stream > 0) || rows > 0 {
             let mut notice = json!({"dropped": stream + rows, "reason": "hidden",
                 "sessionIds": if stream > 0 { json!([s.id]) } else { json!([]) }});
             if stream > 0 {
@@ -324,7 +366,7 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
             conn.send(&Message::notification("_acpmux/lagged", notice));
         }
         // Under the lock, so a detach racing this one counts the same look.
-        back = hub.look_changed(&s, before, look(sub), seen_through);
+        back = hub.look_changed(&s, before, after_look, seen_through);
     }
     Ok(match back {
         Some(back) => json!({"lastReturn": back}),
@@ -476,6 +518,6 @@ pub(super) fn release_all(hub: &Hub, conn: &Conn) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "view_seen_tests.rs"]
 mod seen_tests;

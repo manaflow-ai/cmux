@@ -175,6 +175,9 @@ of that checkout: a build fetched from another Mac could not take patches. On a 
 the fleet's build. The fleet run is `scripts/measure/live-mode-swift.sh`: an edit before start,
 a save while on, and a stop into the optimized build, counted in pixels.
 
+Measured on a fleet Mac after cmux#54531 (FSEvents watch, cached compile command): pending,
+RFD 0174 slice 6.
+
 ## What a NIGHTLY can and can't do
 
 - Can: cmux Live for the web UI (`cmux live start`), and a pull request's Swift in a copy

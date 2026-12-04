@@ -61,7 +61,7 @@ struct CloudStartSessionTests {
         var deleted = 0
         func run(made: Bool, _ error: any Error, delete: @escaping @MainActor () async throws -> Void = {}) async -> (any Error)? {
             do {
-                _ = try await start.releasing(made: made, name: "chat-1", id: "vm-chat-1", account: services.cloud.account, delete: { deleted += 1; try await delete() }) { () async throws -> Int in throw error }
+                _ = try await start.releasing(made: made, name: "chat-1", id: "vm-chat-1", account: services.cloud.account, facts: { [:] }, delete: { deleted += 1; try await delete() }) { () async throws -> Int in throw error }
                 return nil
             } catch { return error }
         }
@@ -87,6 +87,9 @@ struct CloudStartSessionTests {
         #expect(connect.hasPrefix("Machine `chat-1` didn't connect, so no agent started there. Its new machine") && !connect.contains("vm-1"), "\(connect)")
         #expect(deleted("ก (x) เรียกใช้ `cmux cloud start-session --target machine:vm-1` อีกครั้ง")?.hasPrefix("ก (x) เรียกใช้ Its") == true)
         #expect(deleted("no steps here") == nil)
+        // The check that refused the route stays last, so the CLI still names it (cmuxterm-hq run 46235580180).
+        let gated = try #require(deleted("Claude's model route isn't available on that machine. Run `cmux cloud start-session --target machine:vm-1 --agent claude` again later, or pick another agent. (route.unavailable: claude.team.no_origin)"))
+        #expect(gated.hasSuffix("Start a new chat to try again on a new machine. (route.unavailable: claude.team.no_origin)") && !gated.contains("vm-1"), "\(gated)")
     }
 
     @Test func aTargetlessStartChecksTheResolvedMachinesComputerHold() async throws {
@@ -118,7 +121,7 @@ struct CloudStartSessionTests {
             Issue.record("the signed-out fallback started without a connection")
         } catch let failure as ActionFailure {
             #expect(failure.message.contains("settings/cloud/claude?machine=\(session.machineID)"))
-            #expect(failure.message.contains("`cmux cloud start-session --agent claude`"))
+            #expect(failure.message.contains("`cmux cloud start-session --name '' --agent claude`"))  // no machine, no name: start_session.rs writes --name ''
             #expect(session.daemon.connection == nil)
         }
     }
@@ -139,7 +142,7 @@ struct CloudStartSessionTests {
         identity.capabilities.append(AgentSessionAttachClient.startEndpointCredentialsCapability)
         #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
         identity.capabilities.append(AgentSessionAttachClient.boundCredentialsCapability)
-        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini"])
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini", "opencode"])  // opencode too (8178b4d6)
         #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
         identity.capabilities.append(AgentSessionAttachClient.startSubscriptionCredentialsCapability)
         #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == ["gemini", "opencode"])
@@ -623,9 +626,9 @@ struct CloudStartSessionTests {
         #expect(!message.contains("agent_session") && !message.contains("its agent didn't"), "\(message)")
         let expired = AgentRemoteStartRefusal(code: "agent_session.sign_in_required", machine: "devbox-3", agentName: "Grok", signInExpired: true)
         #expect(CloudStartSession.startFailure(expired, name: "devbox-3", id: "vm-devbox3", agent: "grok").contains("Grok's sign-in expired"))
-        // No harness in the refusal: the agent asked for, by name.
+        // No harness in the refusal: the agent asked for, by name (the gemini harness says Antigravity, b65747df).
         let unnamed = AgentRemoteStartRefusal(code: "agent_session.sign_in_required", machine: "devbox-3")
-        #expect(CloudStartSession.startFailure(unnamed, name: "devbox-3", id: "vm-devbox3", agent: "gemini").contains("Gemini CLI isn't signed in"))
+        #expect(CloudStartSession.startFailure(unnamed, name: "devbox-3", id: "vm-devbox3", agent: "gemini").contains("Antigravity isn't signed in"))
         #expect(refused.userMessage == "Cursor isn't signed in on devbox-3. Sign it in there, then start the chat again.")
         #expect(refused.pageFacts == ["reason": "agent.sign_in_required", "errorKind": "auth.signed_out"])
         #expect(expired.pageFacts["errorKind"] == "auth.expired")

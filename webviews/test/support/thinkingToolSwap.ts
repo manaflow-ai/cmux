@@ -237,7 +237,7 @@ export async function recordSwap(
   // The composer's stand-in and the scroller's edge fade would cover the live line on this page.
   await page.addStyleTag({
     content:
-      ".acpmux-dock { visibility: hidden !important; } .acpmux-scroll, .acpmux-scroll * { mask-image: none !important; -webkit-mask-image: none !important; }",
+      ".acpmux-dock { visibility: hidden !important; } .acpmux-scroll, .acpmux-scroll *:not([data-text-roll]) { mask-image: none !important; -webkit-mask-image: none !important; }",
   });
   const frames: SwapFrame[] = [];
   let landed = -1;

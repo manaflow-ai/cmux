@@ -24,7 +24,8 @@ extension PaneCommitMotion {
     /// The pane of `change` closes from its screen's size over the panes that came back (`others`), which show at
     /// their places from this frame. Its host goes above each other pane of its screen until the motion's end.
     /// `last` shows over its content where it showed before, at its old size, not scaled, so the pane's top leading
-    /// corner keeps its picture and the moving clip cuts it; a content that keeps its own picture has none. The
+    /// corner keeps its picture and the moving clip cuts it: it is in the clip, so the clip's inset and rounded corners
+    /// cut it, not the host's square edge, a padding outside the outline; a content that keeps its own picture has none. The
     /// rings of the others come with the move, so none shows over the pane at the start.
     func closeOver(_ change: Change, last: Taken?, others: [PaneHostView], _ token: MotionSpring) {
         guard let layer = change.host.layer else { return }
@@ -34,8 +35,9 @@ extension PaneCommitMotion {
         }
         layer.zPosition = 1
         if let last, last.host === change.host {
-            let view = PaneLastFrameView(last.frame, frame: last.rect)
-            change.host.addSubview(view)
+            let clip = change.host.clipView
+            let view = PaneLastFrameView(last.frame, frame: clip.convert(last.rect, from: change.host))
+            clip.addSubview(view, positioned: .above, relativeTo: nil)
             view.layer?.zPosition = 1
             lastFrame = view
         }
@@ -59,7 +61,7 @@ extension PaneCommitMotion {
 }
 
 /// Shows a pane's last frame as it is: AppKit never draws over it, and it takes no click.
-private final class PaneLastFrameView: NSView {
+final class PaneLastFrameView: NSView {
     private let picture: Any
 
     // The layer shows the picture as it is.

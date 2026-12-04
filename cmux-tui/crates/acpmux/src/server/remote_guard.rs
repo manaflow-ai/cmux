@@ -91,6 +91,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod agent_home_folder;
+use agent_home_folder::mark_made_by_acpmux;
 mod cancel_owner;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
@@ -747,7 +749,11 @@ async fn check_inner(
         let peer_new = m == method::SESSION_NEW
             && control_of(origin, auth, params) == crate::hub::Control::Peer;
         let told = if peer_new { Some(configured_web_roots(hub).await) } else { None };
-        if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
+        // A Web chat in a workspace's own agent-home folder: made, admitted (`agent_home_folder`).
+        let new_web = web && m == method::SESSION_NEW && deferred.is_none();
+        if let Some(folder) = agent_home_folder::start_folder(new_web, params).await? {
+            params.set("cwd", Value::String(folder));
+        } else if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
             let cwd = cwd.as_str().ok_or_else(|| folder_refused("cwd"))?;
             let canonical = match canonical_dir(cwd).await {
                 Some(canonical) => Some(canonical),
@@ -1397,7 +1403,7 @@ pub(super) async fn web_starts_asking(
     }
     // A copy or a mode switch of a session at its owner's VM boundary is its owner's alone
     // (`hub/vm_boundary.rs`): a fork keeps the boundary.
-    if sets_mode || (web && copies && s.meta().vm_boundary) {
+    if sets_mode || (web && copies && s.read_meta(|m| m.vm_boundary)) {
         hub.web_control_check(&s, control, device)?;
     }
     let meta = s.meta();
@@ -1563,22 +1569,6 @@ fn peer_scratch_root() -> Result<PathBuf, RpcError> {
     })
 }
 
-/// Marks `dir`, a scratch folder this daemon just made, as made by acpmux (`trust.rs`
-/// `made_by_cmux`): the folder of a chat the person gave no folder is trusted as the app's
-/// agent-home is. A marker already there is kept; anything else in its place (a link, a folder)
-/// is no marker, so the folder is asked about as any other.
-fn mark_made_by_acpmux(dir: &std::path::Path) -> std::io::Result<()> {
-    match crate::home_fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(crate::trust::AGENT_HOME_MARKER))
-    {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
-    }
-}
-
 /// A session name as one folder name: letters, digits, `.`, `-` and `_`; anything
 /// else is `-`, and no name of dots only.
 fn scratch_name(name: &str) -> String {
@@ -1605,7 +1595,11 @@ fn outside_roots(field: &str) -> RpcError {
 /// `~/.ssh` or `~/Library` to the Web. Compared by path components.
 async fn web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<std::path::PathBuf> {
     let mut raw: Vec<String> = hub.config.read().await.web_roots.clone();
-    raw.extend(hub.sessions().iter().map(|s| s.meta().cwd.to_string_lossy().into_owned()));
+    raw.extend(
+        hub.sessions()
+            .iter()
+            .map(|s| s.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned()),
+    );
     // The folders of the workspaces the person's app lists now (its own
     // daemon's tabs, `_acpmux/workspace_roots_set`), under the same guards.
     raw.extend(hub.person.workspace_roots());
@@ -1658,6 +1652,6 @@ async fn canonical_dir(path: &str) -> Option<String> {
         .then(|| canonical.to_string_lossy().into_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "remote_guard_cloud_chat_tests.rs"]
 mod cloud_chat_tests;

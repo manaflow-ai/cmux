@@ -234,3 +234,55 @@ fn github_logins_are_checked() {
         assert!(!is_github_login(bad), "{bad}");
     }
 }
+
+#[test]
+fn resolve_gh_falls_back_to_homebrew_when_app_path_lacks_it() {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    let homebrew = Path::new("/opt/homebrew/bin/gh");
+    // Explicit override always wins.
+    assert_eq!(
+        resolve_gh_with(Some(OsString::from("/custom/gh")), None, None, |_| false),
+        OsString::from("/custom/gh")
+    );
+    // Minimal macOS GUI PATH (/usr/bin:/bin) falls back to /opt/homebrew/bin/gh.
+    assert_eq!(
+        resolve_gh_with(
+            None,
+            Some(OsString::from("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(OsString::from("/Users/test")),
+            |p| p == homebrew,
+        ),
+        OsString::from("/opt/homebrew/bin/gh")
+    );
+    // PATH wins ahead of fallback when present.
+    let shim = Path::new("/Users/test/.local/bin/gh");
+    assert_eq!(
+        resolve_gh_with(
+            None,
+            Some(OsString::from("/Users/test/.local/bin:/opt/homebrew/bin:/usr/bin")),
+            Some(OsString::from("/Users/test")),
+            |p| p == shim || p == homebrew,
+        ),
+        OsString::from("/Users/test/.local/bin/gh")
+    );
+    // Nothing found falls back to bare "gh".
+    assert_eq!(
+        resolve_gh_with(None, Some(OsString::from("/usr/bin:/bin")), None, |_| false),
+        OsString::from("gh")
+    );
+}
+
+#[test]
+fn use_github_login_never_reaches_a_teammates_machine() {
+    use super::contract::Vmk;
+    assert_eq!(
+        shared_machine_refusal(true, Some(Vmk::Team)),
+        Some(json!({"ok": false, "error_code": "shared_machine", "retryable": false}))
+    );
+    assert_eq!(shared_machine_refusal(true, Some(Vmk::Owner)), None);
+    assert_eq!(shared_machine_refusal(true, None), None);
+    // Other ops (machine secrets, a token the app holds, the lifecycle's sync) are not this rule's.
+    assert_eq!(shared_machine_refusal(false, Some(Vmk::Team)), None);
+}

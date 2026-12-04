@@ -74,6 +74,10 @@ fn refresh_rates_round_and_zero_means_unknown() {
     assert_eq!(hz_to_fps(0.0), None);
     assert_eq!(hz_to_fps(f64::NAN), None);
     assert_eq!(hz_to_fps(500.0), Some(MAX_REFRESH_FPS));
+    assert!(!raise_refresh_asked(false, None), "off by default");
+    assert!(!raise_refresh_asked(false, Some(std::ffi::OsStr::new("0"))));
+    assert!(raise_refresh_asked(false, Some(std::ffi::OsStr::new("1"))));
+    assert!(raise_refresh_asked(true, None), "the setup line's opt-in");
 }
 
 #[test]
@@ -133,4 +137,24 @@ fn dirty_points_become_clamped_pixels() {
     let rect = to_pixels((10.0, 20.0, 5.0, 5.0), 2.0, (100, 100));
     assert_eq!(rect, Some(Rect { x: 20, y: 40, width: 10, height: 10 }));
     assert_eq!(to_pixels((60.0, 60.0, 10.0, 10.0), 2.0, (100, 100)), None);
+}
+
+#[test]
+fn half_capture_is_off_by_default_and_halves_when_asked() {
+    use std::ffi::OsStr;
+    assert!(!capture_half_asked(None));
+    assert!(!capture_half_asked(Some(OsStr::new("0"))));
+    assert!(!capture_half_asked(Some(OsStr::new("yes"))));
+    assert!(capture_half_asked(Some(OsStr::new("1"))));
+    // Off: the same sizes as before.
+    assert_eq!(fit_scaled(3024, 1964, None, false), (3024, 1964));
+    assert_eq!(fit_scaled(3456, 2234, None, false), (3342, 2160));
+    // On: half of the native size, even, aspect kept.
+    assert_eq!(fit_scaled(3024, 1964, None, true), (1512, 982));
+    assert_eq!(fit_scaled(1920, 1080, None, true), (960, 540));
+    // A max_width already below half wins; above half, half wins.
+    assert_eq!(fit_scaled(3024, 1964, Some(1280), true), (1280, 830));
+    assert_eq!(fit_scaled(3024, 1964, Some(2560), true), (1512, 982));
+    // Never below the smallest even picture.
+    assert_eq!(fit_scaled(2, 2, None, true), (2, 2));
 }

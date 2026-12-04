@@ -45,6 +45,11 @@ extension TabContentCache {
     /// The pane presenting `key`, if any.
     func presenter(of key: String) -> (any SurfacePresenter)? { ledger.owner(of: key).flatMap { presenters[$0]?.value } }
 
+    /// A selection may have withdrawn the tab while its pane still keeps the view until first paint.
+    func lastPresenter(of key: String) -> (any SurfacePresenter)? {
+        presenter(of: key) ?? withdrawnBy[key]?.value
+    }
+
     func isRendering(_ key: String) -> Bool { ledger.isRendering(key) }
 
     /// `key`'s content phase (`debug.surfaces`, hibernation, the tab strip).
@@ -182,10 +187,9 @@ extension TabContentCache {
         }
         let wasShown = shownPages.remove(key) != nil
         if let entry = browsers[key] {
-            // Only a page that was on screen (one created or restored hidden has nothing worth a
-            // thumbnail), and only when it navigated or loaded since its last picture: the engine
-            // cannot picture a hidden page, so this is its last chance; a plain switch takes none.
-            if wasShown, !pagePictureIsCurrent(entry, key: key) {
+            // Only a page that was on screen (one created or restored hidden has nothing worth a thumbnail), only when it navigated or loaded
+            // since its last picture (a plain switch takes none), and never one the hide can leave unanswered (an in-tree page, `picturesAtHide`).
+            if wasShown, entry.tab.picturesAtHide, !pagePictureIsCurrent(entry, key: key) {
                 capturePagePreview(entry, key: key, token: token)
             }
             entry.tab.setContentVisible(false)

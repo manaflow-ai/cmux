@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Fuzz row g, g1: a prompt that comes while another prompt holds the chat's turn lock and has
 //! not shown its turn yet (`start_turn` runs after awaits) is accepted at once, queued next, not
 //! after that whole turn (`queue.rs` `queue_slot`, `Session::turn_claimed`).
@@ -215,6 +216,7 @@ async fn dropping_an_unaccepted_turn_lock_wait_retires_its_queue_count() {
         admitted: false,
         after_turn: false,
         steer_on_start: false,
+        agent_steer: false,
         answer_due: None,
     };
     let mut accept = |_| panic!("the prompt has not reached acceptance");

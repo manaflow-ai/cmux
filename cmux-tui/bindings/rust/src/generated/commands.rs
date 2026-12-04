@@ -2306,6 +2306,17 @@ pub struct ListWorkspacesRequest {
 pub type ListWorkspacesResult = T::Tree;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveAutoRequest {
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub worktree: Optional<String>,
+}
+
+#[rustfmt::skip]
+pub type LiveAutoResult = T::JsonValue;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct MachineListeningTcpRequest {
 }
@@ -3067,6 +3078,13 @@ pub type ProcessCensusResult = T::JsonValue;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProcessInfoRequest {
     pub surface: T::Id,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProgramResumeRecordsRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
 }
 
 #[rustfmt::skip]
@@ -4405,6 +4423,9 @@ pub type UpdateBrowserProfileResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateFrontendBrowserTabRequest {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub engine: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub favicon_url: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -5405,6 +5426,10 @@ impl CmuxClient {
         self.execute(&LIST_WORKSPACES_METADATA, &request)
     }
 
+    pub fn live_auto(&mut self, request: LiveAutoRequest) -> Result<LiveAutoResult> {
+        self.execute(&LIVE_AUTO_METADATA, &request)
+    }
+
     pub fn machine_listening_tcp(&mut self, request: MachineListeningTcpRequest) -> Result<T::MachineListeningTcpResult> {
         self.execute(&MACHINE_LISTENING_TCP_METADATA, &request)
     }
@@ -5789,6 +5814,10 @@ impl CmuxClient {
 
     pub fn process_info(&mut self, request: ProcessInfoRequest) -> Result<T::ProcessInfoResult> {
         self.execute(&PROCESS_INFO_METADATA, &request)
+    }
+
+    pub fn program_resume_records(&mut self, request: ProgramResumeRecordsRequest) -> Result<T::ProgramResumeRecordsResult> {
+        self.execute(&PROGRAM_RESUME_RECORDS_METADATA, &request)
     }
 
     pub fn put_blob(&mut self, request: PutBlobRequest) -> Result<PutBlobResult> {

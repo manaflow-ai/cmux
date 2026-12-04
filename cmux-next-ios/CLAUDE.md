@@ -9,13 +9,17 @@ Maintainers: team-specific workflow notes live in the maintainers' private docs.
 ## See your change: edit to visible
 
 Nothing builds or boots a simulator on the person's Mac (root rule). Pick the fastest route that
-covers your change:
+covers your change.
+
+Start with [docs/ios-iterate.md](../docs/ios-iterate.md): the one-page loop (take a slot, `swift`/`swap`, `test`).
 
 | Route | Edit to visible | Use it for |
 |---|---|---|
-| Simulator step: `scripts/ci/cmux-next-ios-sim.sh build` on a Mac with Xcode (evidence in `artifacts/ios-sim/evidence.zip`) | `build` takes a few minutes; the Rust FFI xcframework is cached by its inputs | PR evidence: `build`, `test` (with `only=`, `ui=`, `video`, `profile`), `bench`; modes are in the script's header |
-| Always-on simulator, `scripts/ios-live/ios-live swap` (on `feat-cmux-next` since [#45435](https://github.com/manaflow-ai/cmux/pull/45435), 2026-11-23): your checkout's diff, warm-rebuilt and relaunched | about 16 s | Any change, from any checkout, no simulator step. One driver at a time: `ios-live lease take` before anything that touches the app; `shot`, `tree`, `status`, `log` need no lease. Leave it running. See `scripts/ios-live/README.md` |
-| Swift live code, `ios-live swift` / `scripts/live-code/ios-sim.sh patch OUT FILE.swift` ([#45397](https://github.com/manaflow-ai/cmux/pull/45397), `ios-sim.sh` not on `feat-cmux-next` yet; check `ls scripts/live-code/ios-sim.sh`) | about 1.9 s once it lands | DEBUG simulator builds only. Until `ios-sim.sh` is on the branch, `ios-live swift` and `undo` refuse ("not a live code build") and `swap` is the live route. A patch that changes a `some View` type is refused; use `swap` for those |
+| Swift live code, `scripts/ios-live/ios-live swift` (on `feat-cmux-next` since [#56413](https://github.com/manaflow-ai/cmux/pull/56413), 2026-11-25) | about 2 s on the host, 5 s from another machine | Function and SwiftUI `body` edits, no rebuild or relaunch. DEBUG simulator builds only. A patch that changes a `some View` type is refused; use `swap` for those |
+| Always-on simulator, `scripts/ios-live/ios-live swap` ([#45435](https://github.com/manaflow-ai/cmux/pull/45435)): your checkout's diff, warm-rebuilt and relaunched | about 16 s | Any change, from any checkout, no simulator step. `ios-live lease take` first (it hands out an already built slot first); `shot`, `tree`, `status`, `log` need no lease. See `scripts/ios-live/README.md` |
+| A proof run on your slot's Mac: `ios-live test test only=... ui=... video` | the run's own minutes, no fleet queue | The same `cmux-next-ios-sim.sh` modes (`test`, `shots`, `build`) with warm DerivedData; evidence in `artifacts/ios-live-test/ID/`. `cmux ios verify` uses it for its shards by default |
+| A step at a SHA from anywhere (scripts, workflows): `scripts/ci/ios-sim-run --ref SHA --arg MODE ...` (`cmux-ci run`'s flags) | the run's own minutes on a slot; the fleet's queue only when no slot is free | `test`, `shots`, `build` go to a slot; other modes, pinned hosts and sign-in steps go straight to the fleet |
+| Fleet simulator step: `cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh ...` | queue 215 min p50 on 2026-11-28/29, then the run | Modes a slot does not take (`pair-e2e`, `bench`, `clips`, `release-build`, pinned hosts); modes are in the script's header |
 
 What CI runs on a PR into `feat-cmux-next` (checked against the workflows on 2026-11-23):
 
@@ -53,7 +57,7 @@ shipped). You need no other checkout to use them.
    even look at sceenshots for those". A screen that changes more than the diff threshold fails the proof
    unless the body has `Visual-change: <screen>: <why>`.
 3. **Every iOS regression fix adds a flow, in the same PR.** Add a test that fails on the broken build
-   (a UI test that saves a frame of the bad state), a `flows.json` entry whose `source` is
+   (a UI test that saves a frame of the bad state), a `FlowSuite/flows/<id>.json` file whose `source` is
    `regression:N`, and a row in the FlowSuite table. `select_flows.py --check` (in `test_select_flows.py`)
    fails a row that has no flow, or a flow that names a suite that no longer exists. Each later PR that touches
    those paths then runs the flow with no extra step.
@@ -74,12 +78,24 @@ so it shows their real data (the Demo build's rule). A build step makes only the
 `--sign-in` signs it in with the `personal` profile (first install), `--backend ORIGIN` points it at another
 Cloud backend, `try.sh status` lists the last tries and their times.
 
-Built ahead: every head of a same-repository iPhone PR into `feat-cmux-next` runs the `cmux Dev try build (ahead)`
-check (`.github/workflows/cmux-next-ios-try-ahead.yml`), the same fleet step under the same key try.sh asks for, so
-`try.sh N` then only downloads, signs and installs. In cmux Dev, Settings > Developer > Try a Pull Request lists the
+A pull request does not build the cmux Dev device app. `try.sh N` asks the fleet for that commit when someone
+runs it, then downloads, signs and installs. In cmux Dev, Settings > Developer > Try a Pull Request lists the
 open iPhone PRs (`try.sh list`) with their build state and installs one through the Mac's hostd (`try-pr`,
 PROTOCOL.md). That Mac needs the script linked once: `ln -s <checkout>/cmux-next-ios/scripts/try.sh ~/.config/cmux/try.sh`
 (or `CMUX_MOBILE_TRY_SH`), with gh signed in and the cmux-ci client installed.
+
+## Developer switches: two variants in one build
+
+Where two lanes build the same thing differently, one DEBUG/Demo build carries both and a switch picks
+one at runtime. A switch is a String in `UserDefaults.standard` under `devswitch.<name>` (dotted, e.g.
+`tabs.history`); feature code reads it with `@AppStorage("devswitch.<name>")` and treats a missing or
+unknown value as its default. Adding one is its own file,
+`CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitch+<Name>.swift`, and one `.name,` line at the end of
+`DevSwitches/DevSwitchCatalog.swift` (that list merges with the repo's insertions driver, so two lanes that each append a line both keep theirs). Flip it from Settings > Developer > Switches,
+the link `cmux-dev://switch?name=NAME&value=VALUE` (`&reset=1`, or `?reset=1` for all), or the Mac:
+`scripts/switch.sh [--tag TAG] [--sim UDID | --device UDID] list | get NAME | set NAME VALUE | reset [NAME]`.
+It applies live, without navigating. Builds without the Developer page ignore the link and remove every
+stored switch at launch.
 
 ## Hand-off command
 

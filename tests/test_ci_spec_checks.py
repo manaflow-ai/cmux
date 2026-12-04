@@ -16,6 +16,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -64,6 +71,8 @@ class TableTests(unittest.TestCase):
             "cmux-tui/bindings/codegen/generate.py --check",
             "-m unittest discover -s cmux-tui/bindings/codegen/tests",
             "scripts/cmux-next/gen-phone-lane-fields.py --check",
+            "scripts/cmux-next/check-daemon-capabilities-fresh.py",
+            "scripts/cmux-next/check-app-capability-references.py",
         ):
             self.assertIn(wanted, argvs)
         self.assertEqual(len({check.name for check in spec_checks.CHECKS}), len(spec_checks.CHECKS))
@@ -78,10 +87,13 @@ class TableTests(unittest.TestCase):
                      "cmux-tui/crates/cmux-tui-core/src/server/client_kick.rs",
                      "cmux-tui/crates/cmux-tui/src/config.rs", "cmux-tui/scripts/check-sdk-schema.py",
                      "scripts/ci/spec_checks.py", "tests/test_ci_spec_checks.py",
-                     ".github/workflows/cmux-next-guards.yml"):
+                     ".github/workflows/cmux-next-guards.yml",
+                     # The capability checks: a crate defines a capability, a Swift source gates on one (#64654).
+                     "cmux-tui/crates/acpmux/src/lib.rs", "cmux-tui/crates/cmux-tui-core/Cargo.toml",
+                     "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudAgentPrewarm.swift",
+                     "cmux-tui/spec/gui-capabilities.json", "plans/cmux-next/daemon-capabilities.json"):
             self.assertTrue(spec_checks.routed([path]), path)
-        for path in ("cmux-tui/crates/acpmux/src/lib.rs", "webviews/src/App.tsx", "docs/x.md", "README.md",
-                     "cmux-tui/crates/cmux-tui-core/Cargo.toml"):
+        for path in ("webviews/src/App.tsx", "docs/x.md", "README.md", "cmux-tui/frontends/web/src/App.tsx"):
             self.assertFalse(spec_checks.routed([path]), path)
         self.assertFalse(spec_checks.routed([]))
 

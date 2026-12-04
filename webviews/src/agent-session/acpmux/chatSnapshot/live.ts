@@ -12,9 +12,9 @@ import {
   SNAPSHOT_LIVE_GLOBAL,
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
-  SNAPSHOT_TYPED_ATTRIBUTE,
-  TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   type SnapshotLive,
+  TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
+  SNAPSHOT_TYPED_ATTRIBUTE,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -51,6 +51,27 @@ function liveSide(): SnapshotLive {
 /// Whether the boot script drew a snapshot this document still shows.
 export function showsChatSnapshot(): boolean {
   return !!shown() && typeof document !== "undefined" && !!document.querySelector(SNAPSHOT_HOST_TAG);
+}
+
+/// How far the drawn copy's bottom stack (`.acpmux-dock`) reaches over its transcript's view, in px:
+/// 0 when no copy shows. The copy draws the stack as the chat last showed it (a queued prompt with
+/// it); the live page's first frame may draw it shorter, its queue waiting for acpmux's list
+/// (direct.ts `drawTailWhileConnecting`), so the transcript keeps this room under its last row until
+/// that state comes (VirtualTranscript `copyHold`). `notices` selects, under the stack, the notices
+/// that lie over the transcript's foot (noticeSlotModel.ts `DOCK_NOTICE`): their height is returned
+/// apart, as the transcript takes it apart. One layout read, at the transcript's mount.
+export function chatSnapshotDock(notices: string): { space: number; notice: number } {
+  const none = { space: 0, notice: 0 };
+  if (!showsChatSnapshot()) return none;
+  const root = document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
+  const dock = root?.querySelector(".acpmux-dock");
+  const box = dock?.getBoundingClientRect();
+  const view = root?.querySelector(".acpmux-scroll")?.getBoundingClientRect();
+  if (!dock || !box || !view || box.height <= 0) return none;
+  const space = Math.max(0, Math.min(box.height, view.bottom - box.top));
+  let notice = 0;
+  if (space > 0) for (const line of dock.querySelectorAll(notices)) notice += line.getBoundingClientRect().height;
+  return { space, notice };
 }
 
 /// What the composer in an element shows, or undefined when it has no prompt (its editor's root; the
@@ -120,8 +141,9 @@ export function chatSnapshotTimes():
 
 /// This page's writes: how many, and what the host said to the last (`{kept}`), for the report.
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
-/// last, so a copy refused on size at the next launch names which write left it.
-const writes = { count: 0, last: "none" as string, sizes: [] as string[] };
+/// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
+/// copy was already kept (no capture).
+const writes = { count: 0, skipped: 0, last: "none" as string, sizes: [] as string[] };
 const WRITE_SIZES_KEPT = 6;
 
 /// The chat's copy as this document saw it, for `debug.agent_pane layout_watch` and the chat-open
@@ -255,6 +277,40 @@ export function liveStepsBack(doc: Document = document): boolean {
 /// Ends a takeover waiting for the live rows to fill the view (``swapChatSnapshot``).
 let stopCoverWait: (() => void) | undefined;
 
+/// Reads `step` again at the frame after the live page next changes, once: a page drawn from what it
+/// kept waits so for acpmux's answer (``swapChatSnapshot``), whose rows land as markup.
+function waitForFinal(doc: Document, root: HTMLElement, step: () => void): void {
+  const view = doc.defaultView ?? window;
+  stopCoverWait?.();
+  let frame: number | undefined;
+  const again = () => {
+    if (frame !== undefined) return;
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined;
+      stopCoverWait?.();
+      stopCoverWait = undefined;
+      step();
+    });
+  };
+  const observer = new view.MutationObserver(again);
+  observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+  answerLanded = again;
+  stopCoverWait = () => {
+    observer.disconnect();
+    if (answerLanded === again) answerLanded = undefined;
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+  };
+}
+
+/// The read a takeover waiting for acpmux's answer runs when it lands (``chatSnapshotAnswered``).
+let answerLanded: (() => void) | undefined;
+
+/// The chat under the copy now shows acpmux's answer (App.tsx): a takeover waiting for it reads the page
+/// again at the next frame, though the answer changed no markup.
+export function chatSnapshotAnswered(): void {
+  answerLanded?.();
+}
+
 /// Takes over from the copy once the live page lays out what the copy shows (swapDiff.ts
 /// `liveMatchesCopy`), at most ``SWAP_MATCH_MS`` after the page drew the chat: the live page renders
 /// under the copy, and removing the copy before a frame paints shows it in one step. Swapped at the
@@ -262,26 +318,42 @@ let stopCoverWait: (() => void) | undefined;
 /// composer) came in 50 ms later and drew every row up by its height, after each relaunch (relaunch-shift
 /// bench; Leo, 2026-11-14: "too much render shift when the thing restarts to update").
 ///
+/// The cap holds only for a page that drew the chat from acpmux's answer (`final`, App.tsx: the attach
+/// landed on this selection). A page that drew only what it kept (a kept tail, a restored tail) and does
+/// not lay out what the copy shows keeps the copy past the cap, until it does or the answer lands, then
+/// takes the cap once more: swapped at the cap, the kept rows took over with another bottom row, and the
+/// answer drew the chat again under the reader (Leo, 2026-12-01, after a restart to update: "it shows
+/// me the cached thing and then it busts it by re-rendering it ... just preserve the thing that was there
+/// before"). Read at each change of the live page, never every frame.
+///
 /// Then, a live page
 /// whose rows do not yet reach as high as the copy's (``liveStepsBack``) keeps the copy up until they
 /// do: each change of the live page is read at its next frame, and the copy goes in the frame its
 /// rows fill the view (an older page landed). Input on the copy and live.ts ``SNAPSHOT_HOLD_MS`` still
 /// end it, so the wait has the copy's own bound.
-export function swapChatSnapshot(doc: Document = document): void {
+export function swapChatSnapshot(doc: Document = document, final: () => boolean = () => true): void {
   // A copy the host answers after this draws nothing (boot.ts): the page shows the chat itself.
   if (typeof window !== "undefined") liveSide().drawn = true;
   if (!showsChatSnapshot()) return;
   const view = doc.defaultView ?? window;
   const start = performance.now();
+  // When the cap's wait began: at the call, or when a page drawn from what it kept got acpmux's answer.
+  let capFrom = final() ? start : undefined;
   // Hold until the live page lays out what the copy shows (``SWAP_MATCH_MS`` at most), one read per frame.
   const step = () => {
     const host = doc.querySelector(SNAPSHOT_HOST_TAG);
     // Gone already: a press ended it (``reportChatSnapshot``).
     if (!host) return;
     const root = doc.getElementById("root");
-    const waited = performance.now() - start;
+    const now = performance.now();
+    const waited = now - start;
     const matched = !host.shadowRoot || !root || liveMatchesCopy(host.shadowRoot, root);
-    if (!matched && waited < SWAP_MATCH_MS) {
+    if (!matched && capFrom === undefined && final()) capFrom = now;
+    if (!matched && capFrom === undefined && root) {
+      waitForFinal(doc, root, step);
+      return;
+    }
+    if (!matched && now - (capFrom ?? start) < SWAP_MATCH_MS) {
       view.requestAnimationFrame(step);
       return;
     }
@@ -461,6 +533,12 @@ export function watchChatSnapshot(
   let changedAt = 0;
   let wroteAt = 0;
   let stopped = false;
+  // What the copy the host last kept was drawn from (its theme and size), until the markup changes after it.
+  // Unset while nothing is kept, a write is in flight, or the page changed since.
+  let keptFrom: string | undefined;
+  let changes = 0;
+  let writeGeneration = 0;
+  const drawnAs = () => `${chatTheme} ${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)}`;
   const write = (cause: string) => {
     timer = undefined;
     // No theme heard yet: nothing to key a copy by, and the one kept stays.
@@ -475,6 +553,10 @@ export function watchChatSnapshot(
     if (doc.querySelector(`[${TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE}]`)) return;
     const snapshot = captureSnapshot(doc, chatTheme);
     wroteAt = performance.now();
+    const from = drawnAs();
+    const changesAtWrite = changes;
+    keptFrom = undefined;
+    const generation = ++writeGeneration;
     // Too large to keep (or no chat drawn): the host forgets the older one, which no longer shows
     // what this chat is, and keeps why, which the next document's record reads.
     writes.count += 1;
@@ -490,6 +572,8 @@ export function watchChatSnapshot(
       (reply) => {
         const kept = (reply as { kept?: unknown } | null)?.kept;
         writes.last = !snapshot ? `forgot: ${miss}` : kept === true ? "kept" : "refused";
+        // Kept, and nothing changed or wrote since it was taken: the host's copy is this markup.
+        if (snapshot && kept === true && generation === writeGeneration && changes === changesAtWrite) keptFrom = from;
       },
       (error) => {
         writes.last = `error: ${String(error)}`;
@@ -542,6 +626,8 @@ export function watchChatSnapshot(
   // find it changed and arm again (that re-arm woke a chat at rest after a switch, bench/chat-switch.bench.ts
   // idle_wakeups). One MutationObserver callback per batch of changes: a clear and a set, no wakeup.
   const changed = () => {
+    changes += 1;
+    keptFrom = undefined;
     changedAt = performance.now();
     if (idleWrite) return;
     slackTimers.cancel(timer);
@@ -572,10 +658,22 @@ export function watchChatSnapshot(
     slackTimers.cancel(timer);
     write(cause);
   };
-  const hidden = () => {
-    if (doc.visibilityState === "hidden") now("hidden");
+  // A hide (or the host's ask) whose copy is already kept writes nothing: the capture lays out and clones the
+  // whole transcript, and a switch storm hides each chat page it passes (CEF also flaps `visibilityState`, see
+  // hiddenRebuild.ts), so a long chat paid that per click with nothing new to keep. Changes the observer has
+  // not delivered yet count (`takeRecords`), as does a theme or size the kept copy was not drawn at.
+  const nowUnlessKept = (cause: string) => {
+    if (observer.takeRecords().length > 0) changed();
+    if (keptFrom !== undefined && keptFrom === drawnAs()) {
+      writes.skipped += 1;
+      return;
+    }
+    now(cause);
   };
-  const asked = () => now("asked");
+  const hidden = () => {
+    if (doc.visibilityState === "hidden") nowUnlessKept("hidden");
+  };
+  const asked = () => nowUnlessKept("asked");
   doc.addEventListener("visibilitychange", hidden);
   view.addEventListener(SNAPSHOT_WRITE_EVENT, asked);
   // A web swap reloads the page next (pages/shared/swapHandoff.ts): the copy the reload paints first is this one.

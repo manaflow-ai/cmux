@@ -371,14 +371,22 @@ struct MacScreenHubViewerTests {
     @Test func requestAnswersMoveThePhase() {
         let viewer = MacScreenHubViewer(deviceID: hostID) { nil }
         viewer.phase = .requesting(.full)
-        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full, hub: nil)
+        #expect(viewer.hubApproval == nil)
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full, hubApproval: "requested")),
+                               scope: .full, hub: nil)
         #expect(viewer.phase == .waitingForApproval(sessionID: "s1", scope: .full))
+        #expect(viewer.hubApproval == "requested")
         viewer.phase = .requesting(.view)
-        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view)), scope: .view, hub: nil)
+        viewer.requestAnswered(.success(HubSession(id: "s2", state: .approved, scope: .view, hubApproval: "permission")),
+                               scope: .view, hub: nil)
         #expect(viewer.phase == .approved(sessionID: "s2", scope: .view))
+        // A stored permission approved it: mac-screens' hub_approval reads `permission`.
+        #expect(viewer.hubApproval == "permission")
         viewer.phase = .requesting(.full)
         viewer.requestAnswered(.failure(.server(status: 403, code: .permissionNone, message: "")), scope: .full, hub: nil)
         #expect(viewer.phase == .refused(.permissionNone, requested: .full))
+        // A refused request was not approved by anything.
+        #expect(viewer.hubApproval == nil)
     }
 
     /// A ticket can arrive before the request's answer: the answer then changes nothing.

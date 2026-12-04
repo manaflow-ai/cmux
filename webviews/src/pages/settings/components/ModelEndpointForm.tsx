@@ -216,6 +216,7 @@ export function ModelEndpointForm({
           <Input
             className="field"
             type="text"
+            placeholder={provider.id === "endpoint" ? "e.g. Local vLLM" : undefined}
             value={name}
             maxLength={64}
             disabled={busy}
@@ -277,7 +278,7 @@ export function ModelEndpointForm({
             aria-describedby={showUrlProblem ? urlDescription : undefined}
             className="field"
             type="url"
-            placeholder={provider.urlHint}
+            placeholder={provider.urlHint ?? (provider.id === "endpoint" ? "https://api.example.com/v1" : undefined)}
             value={base}
             spellCheck={false}
             autoComplete="off"
@@ -315,7 +316,11 @@ export function ModelEndpointForm({
               ? "settingsWindow.models.key.field"
               : "settingsPage.agents.endpoint.apiKeyOptional",
         )}
-        placeholder={original ? undefined : providerCredentials(provider).placeholder}
+        placeholder={
+          original
+            ? undefined
+            : (providerCredentials(provider).placeholder ?? (provider.id === "endpoint" ? "e.g. sk-…" : undefined))
+        }
         help={original?.signedIn && sameUrl ? t("settingsWindow.models.key.keep") : undefined}
         value={key}
         disabled={busy}
@@ -358,7 +363,9 @@ export function ModelEndpointForm({
                 className="field"
                 type="text"
                 value={manual}
-                placeholder={cloudflare ? "vendor/model" : undefined}
+                placeholder={
+                  cloudflare ? "vendor/model" : provider.id === "endpoint" ? "e.g. llama-3.3-70b" : undefined
+                }
                 disabled={busy}
                 aria-invalid={invalidModel || duplicateModel || undefined}
                 aria-describedby={invalidModel || duplicateModel ? modelDescription : undefined}

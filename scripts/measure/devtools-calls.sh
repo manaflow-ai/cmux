@@ -61,7 +61,7 @@ check_free() {
     echo "devtools-calls: warning: $free GiB free on the home volume of $host before $1, under the $need_gib GiB floor (reload.sh's 40 GiB floor after the arm's ~2 GiB setup); running anyway" >&2
   fi
 }
-IFS=',' read -r -a arm_list <<< "$arms"
+IFS=',' read -r -a arm_list < <(printf '%s\n' "$arms")
 for arm in "${arm_list[@]}"; do
   label="${arm%%:*}" sha="${arm#*:}"
   if ! [[ "$label" =~ ^[a-z][a-z0-9]{0,11}$ && "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -76,7 +76,7 @@ for arm in "${arm_list[@]}"; do
   if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
     depth=()
     [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-    git fetch -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
+    git fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
   fi
   git worktree add -q --detach "$tree" "$sha"
   trees+=("$tree")

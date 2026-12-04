@@ -35,4 +35,35 @@ measure_fetch_commit "$t/step" "$bad" 2>"$t/err"; rc=$?
 check "a missing commit fails" '(( rc == 1 ))'
 check "the failure names no origin" 'grep -q "origin: no origin remote" "$t/err"'
 check "the failure carries git's own error" 'grep -q "file://$t/pub (try 1): .*\S" "$t/err"'
+
+# A broken partial clone (cmux18, steps debd78f3 and e55f7d29): every plain fetch dies in index-pack, and only a
+# --refetch, which leans on no local object, gets through. A git shim plays that checkout.
+realgit="$(command -v git)"; mkdir -p "$t/shim"
+cat >"$t/shim/git" <<SHIM
+#!/usr/bin/env bash
+if [[ " \$* " == *" fetch "* && " \$* " != *" --refetch "* ]]; then
+  echo "fatal: invalid index-pack output" >&2; exit 128
+fi
+exec "$realgit" "\$@"
+SHIM
+chmod +x "$t/shim/git"
+git clone -q --depth=1 "file://$t/pub" "$t/broken" 2>/dev/null
+git -C "$t/broken" remote remove origin
+PATH="$t/shim:$PATH" measure_fetch_commit "$t/broken" "$nightly" 2>"$t/err"; rc=$?
+check "a broken partial clone fetches by --refetch" '(( rc == 0 )) && git -C "$t/broken" cat-file -e "$nightly^{commit}"'
+base="$(PATH="$t/shim:$PATH" measure_merge_base "$t/broken" "$nightly" "$head" 2>"$t/err")"
+check "and deepens to the merge base by --refetch" '[[ "$base" == "$fork" ]]'
+PATH="$t/shim:$PATH" measure_fetch_commit "$t/broken" "$bad" 2>"$t/err"
+check "a refetch that fails is named in the refusal" 'grep -q "(refetch): .*\S" "$t/err"'
+# GitHub stalls (steps 89f83cfe, 61c58ce4, 2026-12-01: "curl 28 Operation too slow" deepening history): the public
+# repository fails and the controller's git proxy (CMUX_CI_GIT_PROXY, named by the fleet worker) serves the fetch.
+mkdir -p "$t/proxy/manaflow-ai"; git clone -q --bare "file://$t/pub" "$t/proxy/manaflow-ai/cmux.git"
+git -C "$t/proxy/manaflow-ai/cmux.git" config uploadpack.allowAnySHA1InWant true
+git clone -q --depth=1 "file://$t/pub" "$t/stalled" 2>/dev/null
+git -C "$t/stalled" remote remove origin
+base="$(CMUX_MEASURE_FETCH_URL="file://$t/gone" CMUX_CI_GIT_PROXY="file://$t/proxy/" measure_merge_base "$t/stalled" "$nightly" "$head" 2>"$t/err")"
+check "a dead public repository falls back to the controller's git proxy" '[[ "$base" == "$fork" ]]'
+CMUX_MEASURE_FETCH_URL="file://$t/gone" measure_fetch_commit "$t/stalled" "$bad" 2>"$t/err"
+check "with no proxy named, the refusal names the remote it tried" 'grep -q "file://$t/gone (try 1)" "$t/err"'
+check "the stall bound is the measure's own, not the worker's 300 s" 'grep -q "GIT_HTTP_LOW_SPEED_TIME=\"\${CMUX_MEASURE_FETCH_STALL_S:-60}\"" "$here/../fetch-commit.sh"'
 exit "$fail"

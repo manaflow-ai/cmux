@@ -108,6 +108,12 @@ pub struct SessionMeta {
     /// servers, and it keeps the review policy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// Opened in the app as one of the person's chats (`_meta.acpmux.openedForPerson`,
+    /// `hub/host_level.rs`): `cmux agents chat new`, which Chief runs, makes the chat New
+    /// Agent Chat makes, so it starts as the person's does (a warm spare, prompt suggestions, the
+    /// interactive class) while its creator stays the agent that asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened_for_person: bool,
     #[serde(default)]
     pub agent_session_id: Option<String>,
     /// Claude Code can replace its native session id when a chat is forked. Keep ids this
@@ -189,6 +195,13 @@ pub struct SessionMeta {
     /// folder's trust only by this (`hub/trust_wait.rs`), so a harness that claims a mode gets none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_set_by_cmux: Option<String>,
+    /// The mode the chat was in when its agent's last start refused to go back to it (an agent
+    /// that came up without it, such as an Antigravity whose account had not loaded and offered
+    /// no Auto: cmux#74355). The agent's own report (`modes`) then reads its start mode, but the
+    /// chat keeps this one: every later start and prompt puts the agent in it again
+    /// (`hub/held_mode.rs`), until one does or a mode is set on the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_held: Option<HeldMode>,
     #[serde(default)]
     pub config_options: Option<SharedValue>,
     #[serde(default)]
@@ -227,6 +240,12 @@ pub struct SessionMeta {
     /// phase says whether it paid the agent boot (goal `cloud-instant-start`). Never stored.
     #[serde(skip)]
     pub start_pool: Option<&'static str>,
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ...; for a `cold` one, which way its claim missed
+    /// (`pool_claim` `missed`: `no_entry`, `key_changed,machine`, `secrets_changed`, ...).
+    /// The answer carries it (`startPoolWhy`). Never stored.
+    #[serde(skip)]
+    pub start_pool_why: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]
@@ -245,7 +264,7 @@ pub struct SessionMeta {
     /// Claude Code's newest /context breakdown (`claude_stdio::context_breakdown`),
     /// sent after each turn; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_breakdown: Option<Value>,
+    pub context_breakdown: Option<SharedValue>,
     /// Cmux-owned additions captured when this chat was created. Older chats have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_context: Option<Vec<crate::context_inventory::ContextPart>>,

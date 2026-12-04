@@ -5,7 +5,9 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+// `move_shapes.rs` reads its run count and folder size from these (a bench run's, not a secret).
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::stand_in().keep(&["MOVE_SHAPES_RUNS", "MOVE_SHAPES_MB"]);
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -368,8 +370,16 @@ async fn a_chat_whose_folder_is_missing_on_the_target_is_refused_with_a_reason_t
 mod composer_attachments;
 #[path = "transfer_cli/first_turn_fence.rs"]
 mod first_turn_fence;
+#[path = "transfer_cli/fork_manifest_e2e.rs"]
+mod fork_manifest_e2e;
+#[path = "transfer_cli/host_drain.rs"]
+mod host_drain;
 #[path = "transfer_cli/move_matrix.rs"]
 mod move_matrix;
+#[path = "transfer_cli/move_shapes.rs"]
+mod move_shapes;
+#[path = "transfer_cli/place_cancel_matrix.rs"]
+mod place_cancel_matrix;
 #[path = "transfer_cli/place_duress.rs"]
 mod place_duress;
 #[path = "transfer_cli/place_set.rs"]
@@ -387,6 +397,8 @@ mod session_move_follow;
 mod session_move_history;
 #[path = "transfer_cli/session_move_live.rs"]
 mod session_move_live;
+#[path = "transfer_cli/session_move_manifest_e2e.rs"]
+mod session_move_manifest_e2e;
 #[path = "transfer_cli/session_move_reachable.rs"]
 mod session_move_reachable;
 #[path = "transfer_cli/session_move_return_send.rs"]

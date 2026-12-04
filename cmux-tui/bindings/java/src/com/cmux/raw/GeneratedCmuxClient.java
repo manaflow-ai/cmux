@@ -781,6 +781,11 @@ public abstract class GeneratedCmuxClient {
         return listWorkspaces(ListWorkspacesRequest.builder().build());
     }
 
+    public final Object liveAuto(LiveAutoRequest request) throws CmuxException {
+        Object result = execute(Commands.LIVE_AUTO, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final MachineListeningTcpResult machineListeningTcp() throws CmuxException {
         Object result = execute(Commands.MACHINE_LISTENING_TCP, Map.of());
         return MachineListeningTcpResult.fromWire(result);
@@ -1014,6 +1019,11 @@ public abstract class GeneratedCmuxClient {
     public final ProcessInfoResult processInfo(ProcessInfoRequest request) throws CmuxException {
         Object result = execute(Commands.PROCESS_INFO, request.toWire());
         return ProcessInfoResult.fromWire(result);
+    }
+
+    public final ProgramResumeRecordsResult programResumeRecords(ProgramResumeRecordsRequest request) throws CmuxException {
+        Object result = execute(Commands.PROGRAM_RESUME_RECORDS, request.toWire());
+        return ProgramResumeRecordsResult.fromWire(result);
     }
 
     public final Object putBlob(PutBlobRequest request) throws CmuxException {

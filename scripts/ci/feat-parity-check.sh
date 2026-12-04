@@ -103,7 +103,7 @@ finish() {
   echo "=== feat-parity-check summary (mode $mode${workspace:+, root $workspace})"
   printf '%-36s %-16s %s\n' step result seconds
   for row in ${step_rows[@]+"${step_rows[@]}"}; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-36s %-16s %s\n' "$a" "$b" "$c"
   done
   if [[ "$first_rc" -ne 0 ]]; then
@@ -165,7 +165,7 @@ if j is None:
     raise SystemExit(1)
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
-  IFS=$'\t' read -r uses_ghostty apt <<<"$needs"
+  IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -316,10 +316,10 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   # The exact commit first. A remote that refuses a fetch by SHA, or history too shallow to reach the base, gets
   # the base branch's tip and then the whole history (2026-11-20: cmux#46751 and #45681 failed with "base: cannot
   # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA).
-  have_base || git -C "$root" fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
-  have_base || git -C "$root" fetch --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
+  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
+  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
   if ! have_base && [[ "$shallow" == true ]]; then
-    git -C "$root" fetch --quiet --no-tags --unshallow "$remote" || true
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
   fi
   if ! have_base; then
     # No verdict (exit 3, setup): the pool poster requeues a setup fault on the same head, where exit 1 is the
@@ -335,9 +335,9 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   head="$(git -C "$root" rev-parse HEAD)"
   merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    git -C "$root" fetch --quiet --no-tags --deepen=200 "$remote" "$head" || true
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --deepen=200 "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
-    git -C "$root" fetch --quiet --no-tags --unshallow "$remote" "$head" || true
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   fi
   echo "base: HEAD and $base share no history here; comparing with $base itself" >&2
@@ -434,7 +434,7 @@ if [[ "$mode" == clippy-changed ]]; then
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
-        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host <<<"$changed"; then
+        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi

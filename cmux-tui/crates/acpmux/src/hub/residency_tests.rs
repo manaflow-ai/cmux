@@ -126,19 +126,19 @@ async fn residency_counts_a_detached_host_until_it_exits_but_never_a_closed_chat
     let row = hub.session_summary(&session);
     assert_eq!(row["residency"]["resident"], true);
     assert_eq!(row["residency"]["busy"], false);
-    let totals = hub.residency_status(&[session.clone()]);
+    let totals = hub.residency_status(std::slice::from_ref(&session));
     assert_eq!(totals["resident"], 1);
     assert_eq!(totals["countsForCap"], 1);
     assert_eq!(totals["busy"], 0);
 
     hub.set_status(&session, NotWaiting::Closed);
     assert_eq!(hub.session_summary(&session)["residency"]["resident"], false);
-    assert_eq!(hub.residency_status(&[session.clone()])["countsForCap"], 0);
+    assert_eq!(hub.residency_status(std::slice::from_ref(&session))["countsForCap"], 0);
     assert!(hub.test_reopen(&session.id));
     // Simulate the next read after the detached host exited, without sleeping or changing env.
     hub.store_load.residency_hosts.lock().unwrap().seed(HashSet::new());
     assert_eq!(hub.session_summary(&session)["residency"]["resident"], false);
-    assert_eq!(hub.residency_status(&[session.clone()])["resident"], 0);
+    assert_eq!(hub.residency_status(std::slice::from_ref(&session))["resident"], 0);
     hub.shutdown_all().await;
 }
 

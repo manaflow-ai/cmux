@@ -94,7 +94,7 @@ nonisolated struct HomeChiefModelMenu: Equatable {
     }
 
     /// One `{kind: "header", title}` or `{kind: "model", value, title, detail?}` entry.
-    nonisolated struct WireEntry: Decodable {
+    nonisolated struct WireEntry: Codable {
         var kind: String
         var title: String
         var value: String?

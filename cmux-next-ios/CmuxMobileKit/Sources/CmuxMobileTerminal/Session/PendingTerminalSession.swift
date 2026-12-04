@@ -1,23 +1,27 @@
 import CmuxMobileArtifacts
-import CmuxMobileDesign
-import CmuxMobileTransport
 import Foundation
 
 /// A terminal tab whose session on the Mac does not exist yet (the link or
 /// the workspace tree is still coming). It shows nothing but the connecting
 /// placeholder and drops input; the tab's host is replaced by the live
-/// session once there is one.
+/// session once there is one. A tab this phone opened before its Mac made it
+/// (`buffersInput`) keeps what is typed instead, for the live session.
 @MainActor
 public final class PendingTerminalSession: TerminalSession {
     public let programName: String
     public let macName: String?
     public var isAlternateScreen: Bool { false }
     public var connectionState: TerminalConnectionState { .connecting(mac: macName) }
+    /// Keeps input for the live session (a tab opened here before its Mac made it).
+    public let buffersInput: Bool
+    /// What was typed while waiting (`buffersInput`), in order.
+    public private(set) var buffered = Data()
 
     /// `programName`: the tab's title; a folder title (the daemon's shell
     /// tabs) or none reads "terminal", as the live session does.
-    public init(macName: String?, programName: String = "terminal") {
+    public init(macName: String?, programName: String = "terminal", buffersInput: Bool = false) {
         self.macName = macName
+        self.buffersInput = buffersInput
         let isFolder = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty
         self.programName = isFolder ? "terminal" : programName
     }
@@ -26,8 +30,16 @@ public final class PendingTerminalSession: TerminalSession {
         handler(.connection(connectionState))
     }
 
-    /// Nothing to send to: there is no terminal yet.
-    public func send(_ bytes: Data) {}
+    /// Nothing to send to yet: dropped, or kept for the live session (`buffersInput`).
+    public func send(_ bytes: Data) {
+        if buffersInput { buffered.append(bytes) }
+    }
+
+    /// Hands over what was typed while waiting, once.
+    public func takeBuffered() -> Data {
+        defer { buffered = Data() }
+        return buffered
+    }
     public func resize(columns: Int, rows: Int) {}
     public func stop() {}
 }
@@ -57,18 +69,9 @@ public enum TerminalSessionChoice {
         reviewDemo: Bool = false,
         macName: String?,
         programName: String,
-        defaults: UserDefaults = .standard
+        buffersInput: Bool = false
     ) -> any TerminalSession {
-        if let live {
-            #if os(iOS)
-            // Both phone re-wrap and a Mac resize require an explicit setting.
-            let projects = TerminalProjectingSession.isEnabled(for: live.programName, defaults: defaults)
-            let fits = TerminalFitToPhoneMemory(defaults: defaults).fitToPhone(for: live.programName)
-            live.setPreservesHostGrid(!fits && !projects)
-            if projects { return TerminalProjectingSession(inner: live) }
-            #endif
-            return live
-        }
+        if let live { return live }
         // The review demo account: the terminal opens on its last commands, ready for typing.
         if reviewDemo { return MockTerminalSession(instantIntro: true) }
         if mockDataEnabled {
@@ -76,24 +79,14 @@ public enum TerminalSessionChoice {
             // A Codex-like inline TUI streaming history (reproduction harness).
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex") { return FakeCodexSession() }
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex-idle") { return FakeCodexSession(idleRedraw: true) }
-            // `-CmuxMobileColdFrameDemo`: a tab that never attaches, over its cached frame
-            // (`TerminalColdFrameDemo`, PaneLayersUITests).
-            if ProcessInfo.processInfo.arguments.contains("-CmuxMobileColdFrameDemo") {
-                return PendingTerminalSession(macName: macName, programName: programName)
-            }
             // `-cmux-mobile-term-no-intro`: the prompt at once, no scripted commands (LaunchTTIUITests types into it).
             let intro = !ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-no-intro")
-            // `CMUX_MOBILE_MOCK_LINK`: slow answers each key a burst later; down is offline.
-            let link = MockLinkCondition.current
-            let roundTrip: Duration = link == .slow
-                ? max(MockLinkCondition.burst, .milliseconds(Self.mockRoundTripMilliseconds))
-                : .milliseconds(Self.mockRoundTripMilliseconds)
-            return MockTerminalSession(playsIntro: intro, roundTrip: roundTrip, offline: link == .down)
+            return MockTerminalSession(playsIntro: intro, roundTrip: .milliseconds(Self.mockRoundTripMilliseconds))
             #else
             return MockTerminalSession(instantIntro: true)
             #endif
         }
-        return PendingTerminalSession(macName: macName, programName: programName)
+        return PendingTerminalSession(macName: macName, programName: programName, buffersInput: buffersInput)
     }
 
     #if DEBUG

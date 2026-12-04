@@ -114,6 +114,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"holds": rules::holds_connect(&request.machine, request.origin, request.app_link)})
         }
+        b"cloud_machine_saved_chat_next" => {
+            let reads: cmux_cloud_machine::saved_chat::Reads = read(request)?;
+            json!(cmux_cloud_machine::saved_chat::next(&reads))
+        }
         b"cloud_machine_resume_dial" => {
             #[derive(Deserialize)]
             struct Request {
@@ -148,9 +152,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             struct Request {
                 taken: Vec<String>,
                 candidates: Vec<String>,
+                /// The chat's folder on this Mac, when the machine is made for a chat.
+                #[serde(default)]
+                folder: Option<String>,
             }
-            let request: Request = read(request)?;
-            json!({"name": rules::default_name(&request.taken, &request.candidates)})
+            let Request { taken, candidates, folder } = read(request)?;
+            json!({"name": rules::default_name_for(&taken, &candidates, folder.as_deref())})
         }
         // The Pause, Resume and Kill overlay: each answers the new state.
         b"cloud_machine_changes_begin" => {
@@ -452,6 +459,21 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 "command": github_setup::command(&request.identity, request.app),
                 "timeoutMs": github_setup::TIMEOUT_MS,
             })
+        }
+        // A refusal of the exec while the machine is still coming up: the wait before Set Up asks
+        // again, or null to give up (`github_setup::retry_after_ms`).
+        b"cloud_model_github_setup_retry" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                code: String,
+                attempt: u32,
+                elapsed_ms: u64,
+            }
+            let request: Request = read(request)?;
+            let wait =
+                github_setup::retry_after_ms(&request.code, request.attempt, request.elapsed_ms);
+            json!({"retryAfterMs": wait})
         }
         b"cloud_model_github_setup_read" => {
             #[derive(Deserialize)]

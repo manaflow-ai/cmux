@@ -11,13 +11,17 @@ import Testing
 ///
 /// This is that session's sidebar flush at its real size, timed: 1,104 rows, each asking its Chief's
 /// face from a ~157 KB file root, with the default Chief (the one that reads the file) on every row,
-/// the worst case. Pre-fix it costs seconds (cmux#60927 body: >6 s callbacks); a flush must stay far
-/// under one, so the bound catches any return of a whole-file read per row with margin both ways.
+/// the worst case. In the app the pre-fix callbacks ran >6 s (cmux#60927 body); here the whole-root
+/// read is ~280 ms a flush and the fix ~7 ms, so the bound catches any return of a whole-file read per
+/// row with margin both ways.
 @MainActor @Suite(.serialized) struct LargeSessionChiefFacesPerfTests {
     static let rows = 1_104
     static let chiefs = [HomeChiefAvatars.defaultChief, "agent_scout01", "agent_build02", "agent_docs03"]
-    /// One flush of `rows` rows. Fixed (no scaling by machine): pre-fix is ~5x over it on a fleet Mac.
-    static let flushBound: Duration = .milliseconds(500)
+    /// One flush of `rows` rows. Fixed (no scaling by machine). Measured on one fleet Mac (M4 Pro,
+    /// feat-cmux-next 577423906c): the whole-root read took 279 ms (default Chief every row) and 294 ms
+    /// (mixed); the narrowed read took 6.9 ms and 4.2 ms. 100 ms puts the whole-root read ~3x over and the
+    /// fix ~14x under. 500 ms passed the whole-root read too, so it caught nothing.
+    static let flushBound: Duration = .milliseconds(100)
 
     /// A settings file root the size of the one in cmux#59531: ~157 KB, `home.chiefPetMascot` set.
     static func largeFileRoot() throws -> JSONValue {
@@ -25,7 +29,7 @@ import Testing
         for index in 0..<Self.rows {
             workspaces.append([
                 "name": "workspace-\(index)",
-                "path": "/Users/someone/src/github.com/example/project-\(index)/packages/app",
+                "path": "/Users/someone/src/github.com/example-org/project-\(index)/packages/app/Sources/Main",
                 "color": "#" + String((index * 2_654_435) & 0xFFFFFF, radix: 16),
             ])
         }

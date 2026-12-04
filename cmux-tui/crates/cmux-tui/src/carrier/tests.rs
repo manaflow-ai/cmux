@@ -20,7 +20,7 @@ use super::contract::{
 };
 use super::{
     DialArgs, DialService, ServeArgs, open_failure, parse, parse_key, parse_serve, public_key_line,
-    with_team_env,
+    source, with_team_env,
 };
 
 fn words(text: &str) -> Vec<String> {
@@ -514,9 +514,13 @@ fn a_join_the_daemon_never_answers_is_redialed_in_seconds_and_backs_off() {
 fn a_handshake_the_daemon_never_answers_is_redialed_in_seconds_and_backs_off() {
     use super::client::{HANDSHAKE_REDIAL, handshake_stalled, handshake_wait};
     assert_eq!(handshake_wait(0), HANDSHAKE_REDIAL);
-    assert!(HANDSHAKE_REDIAL <= Duration::from_secs(5), "{HANDSHAKE_REDIAL:?}");
+    // The start's budget (cmux#73990): a stalled first dial costs a Cloud start at most 2 s.
+    assert!(HANDSHAKE_REDIAL <= Duration::from_secs(2), "{HANDSHAKE_REDIAL:?}");
+    // The next attempt still waits past a slow daemon's p99 (2.75 s), so it is reached.
+    assert!(handshake_wait(1) >= Duration::from_millis(2_750), "{:?}", handshake_wait(1));
     assert_eq!(handshake_wait(1), HANDSHAKE_REDIAL * 2);
-    assert_eq!(handshake_wait(2), Duration::from_secs(15));
+    assert_eq!(handshake_wait(2), HANDSHAKE_REDIAL * 4);
+    assert_eq!(handshake_wait(3), Duration::from_secs(15));
     assert_eq!(handshake_wait(40), Duration::from_secs(15));
     assert!(!handshake_stalled(&Failure::retry(Step::Handshake, "the handshake timed out")));
 }
@@ -691,15 +695,25 @@ fn the_team_comes_from_the_flag_else_the_environment_and_is_checked() {
 }
 
 #[test]
-fn the_connect_log_is_only_appended_and_stops_at_its_cap() {
+fn the_connect_log_is_appended_and_a_full_one_moves_aside_for_the_next_line() {
+    use super::route_log::{MAX_BYTES, append, previous};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("carrier").join("connect.log");
-    super::route_log::append(&path, "a\n");
-    super::route_log::append(&path, "b\n");
+    append(&path, "a\n");
+    append(&path, "b\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");
-    std::fs::write(&path, vec![b'x'; super::route_log::MAX_BYTES as usize - 1]).unwrap();
-    super::route_log::append(&path, "c\n");
-    assert_eq!(std::fs::metadata(&path).unwrap().len(), super::route_log::MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'x'; MAX_BYTES as usize - 1]).unwrap();
+    append(&path, "c\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "c\n", "a full log still takes lines");
+    assert_eq!(std::fs::metadata(previous(&path)).unwrap().len(), MAX_BYTES - 1);
+    std::fs::write(&path, vec![b'y'; MAX_BYTES as usize]).unwrap();
+    append(&path, "d\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "d\n");
+    assert_eq!(
+        std::fs::read(previous(&path)).unwrap()[0],
+        b'y',
+        "only the newest full log is kept"
+    );
 }
 
 #[test]
@@ -904,6 +918,36 @@ async fn a_park_allocated_before_any_key_asks_once_more_and_pins_only_a_key() {
     assert_eq!(failure, Failure::fatal(Step::Ticket, "the machine has no daemon key"));
 }
 
+/// The cmux API the person names with `--cloud-api` passes the egress gate in enforce
+/// mode; a host nobody named is still refused.
+#[test]
+fn the_named_cloud_api_passes_the_gate() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "cloud-api-carrier-test.org";
+    assert!(cmux_egress::check(host, "test").is_err());
+    let args = parse(&words(&format!(
+        "dial --machine {VM} --cloud-api https://{host} --cloud-token-file /t"
+    )))
+    .unwrap();
+    let _ = source(&args);
+    assert!(cmux_egress::check(host, "test").is_ok());
+    assert!(cmux_egress::check("unrelated-cloud-api-carrier-test.org", "test").is_err());
+}
+
+/// A `--cloud-api` the origin check refuses (plain http to a remote host) names nothing:
+/// its host stays refused by the egress gate.
+#[test]
+fn a_refused_cloud_api_names_nothing() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let host = "refused-cloud-api-carrier-test.org";
+    let args = parse(&words(&format!(
+        "dial --machine {VM} --cloud-api http://{host} --cloud-token-file /t"
+    )))
+    .unwrap();
+    assert!(source(&args).is_err());
+    assert!(cmux_egress::check(host, "test").is_err());
+}
+
 #[test]
 fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
     use super::answer::ticket_split;
@@ -929,4 +973,31 @@ fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
         "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r ticket_split=auth:3,scope:1400\n"
     );
     assert_eq!(with_ticket_split(line.to_owned(), None), line);
+}
+
+#[test]
+fn mux_open_role_unavailable_retries_while_role_not_taken_stays_fatal() {
+    use super::contract::mux_open_failure;
+    use cmux_remote::bridge::BridgeError;
+
+    let unavailable = mux_open_failure(
+        &BridgeError::Rejected(
+            "mux_control.role_unavailable: the session daemon did not answer the role stamp".into(),
+        ),
+        false,
+    );
+    assert!(unavailable.retryable && !unavailable.fresh_session, "{}", unavailable.detail);
+    assert_eq!(unavailable.step, Step::Handshake);
+
+    let not_taken = mux_open_failure(
+        &BridgeError::Rejected(
+            "mux_control.role_not_taken: the session daemon did not take this grant's role".into(),
+        ),
+        false,
+    );
+    assert!(!not_taken.retryable && !not_taken.fresh_session, "{}", not_taken.detail);
+    assert_eq!(not_taken.step, Step::Handshake);
+
+    let gone = mux_open_failure(&BridgeError::Rejected("closed".into()), true);
+    assert!(gone.retryable && gone.fresh_session, "{}", gone.detail);
 }

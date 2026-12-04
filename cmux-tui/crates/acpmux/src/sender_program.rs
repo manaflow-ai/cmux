@@ -326,7 +326,7 @@ impl Walks {
         }
         let walked = slot
             .get_or_init(|| async move {
-                let found = tokio::task::spawn_blocking(walk).await.ok().flatten();
+                let found = crate::stamp_pool::run(walk).await.flatten();
                 (tokio::time::Instant::now(), found)
             })
             .await;
@@ -362,6 +362,6 @@ fn lookup(_pid: u32) -> Option<ProcArgs> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "sender_program_tests.rs"]
 mod tests;

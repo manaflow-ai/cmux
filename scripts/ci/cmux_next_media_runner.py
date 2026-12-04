@@ -127,6 +127,63 @@ def pick(*, same_repo: bool, owned: str | None, owned_slots: str | None,
     return "", f"no owned pool has session or gui runners {source}"
 
 
+# The operator command that gives an Xcode's labels gui and session runners on the minis (the fleet repo).
+SET_OWNED_SLOTS = "cmuxterm-hq build-fleet/mini-ops/set-owned-slots.sh"
+XCODE_FLOOR_FILE = Path(__file__).resolve().parents[2] / ".xcode-version"
+
+
+def xcode_floor_major(path: Path = XCODE_FLOOR_FILE) -> int:
+    """The oldest Xcode major the tip builds with (.xcode-version), 0 when unreadable."""
+    try:
+        return int(path.read_text(encoding="utf-8").strip().split(".")[0])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _label_versions(owned_slots: str | None, runners: list | None) -> set[str]:
+    """Every Xcode version an owned gui or session label names, in the census (else the slots variable)."""
+    if runners is not None:
+        names = {label.get("name", "") if isinstance(label, dict) else str(label)
+                 for runner in runners for label in (runner.get("labels") or [])}
+    else:
+        names, _ = pr_runner_pool._slots(owned_slots, None)
+    versions = set()
+    for name in names:
+        role = pr_runner_pool._role_name(name) if "-xcode-" in name else ""
+        if role in ("gui", "session"):
+            versions.add(name.rsplit("-xcode-", 1)[1])
+    return versions
+
+
+def tour_xcode_app(*, same_repo: bool, owned: str | None, owned_slots: str | None, pr_xcode_app: str | None,
+                   runners: list | None = None, floor_major: int | None = None) -> tuple[str, str]:
+    """(Xcode app, note): the Xcode whose owned labels have session or gui runners, which the tour builds both
+    trees with. The pin first; else every other version an owned gui or session label names, newest first,
+    that the tip still builds with (.xcode-version's major or newer). Runs 46407060369 and 46409970234
+    (2026-11-30): CMUX_CI_XCODE_APP_PR pinned 27.2, every gui label was xcode-26.6 (one std-xcode-27.2 slot kept
+    the pin routable), and the tour was skipped with ten 26.6 gui runners online. With none, the pin and an
+    error naming SET_OWNED_SLOTS: the tour must not stop silently."""
+    pin = (pr_xcode_app or "").strip()
+    match = pr_runner_pool.XCODE_APP.search(pin)
+    if not same_repo or (owned or "").strip() != "1" or not match:
+        return pin, ""
+    floor = xcode_floor_major() if floor_major is None else floor_major
+    others = sorted((v for v in _label_versions(owned_slots, runners) if v != match.group(1)),
+                    key=pr_runner_pool._xcode_key, reverse=True)
+    for version in [match.group(1), *others]:
+        if version != match.group(1) and pr_runner_pool._xcode_key(version)[0] < floor:
+            continue
+        app = pin.replace(match.group(0), f"/Xcode_{version}.app")
+        label, _ = pick(same_repo=True, owned=owned, owned_slots=owned_slots, pr_xcode_app=app, runners=runners)
+        if label:
+            if version == match.group(1):
+                return app, ""
+            return app, (f"no session or gui runner carries Xcode {match.group(1)} (the pin); the tour builds "
+                         f"both trees with Xcode {version}, whose {label} has runners")
+    return pin, (f"no owned session or gui runner for Xcode {match.group(1)} or any Xcode {floor} or newer, so "
+                 f"the tour cannot run; give one Xcode's gui labels their minis: {SET_OWNED_SLOTS}")
+
+
 def pick_idle(*, same_repo: bool, owned: str | None, pr_xcode_app: str | None,
               runners: list[dict] | None, gui_only: bool = False) -> tuple[str, str]:
     """(label, reason) for a job that must not queue: an owned session runner idle now, else a gui one
@@ -194,14 +251,29 @@ def main(argv: list[str] | None = None) -> int:
                         help="only a runner idle now (runners read with ROUTE_TOKEN), else none")
     parser.add_argument("--gui-only", action="store_true",
                         help="with --idle-now: an idle gui runner only, never the session label")
+    parser.add_argument("--xcode-only", action="store_true",
+                        help="only write xcode_app, the Xcode the tour builds with (tour_xcode_app())")
     args = parser.parse_args(argv)
     if args.gui_only and not args.idle_now:
         parser.error("--gui-only needs --idle-now")
+    if args.xcode_only and args.idle_now:
+        parser.error("--xcode-only takes no --idle-now")
     skip = None if args.force_mac else scope_reason(read_paths(args.paths_file))
     pr_xcode_app, drift = pr_runner_pool.routable_xcode_app(os.environ.get("PR_XCODE_APP"),
                                                             os.environ.get("OWNED_SLOTS"))
     if drift:
         print(f"::warning title={pr_runner_pool.PR_XCODE_VARIABLE}::{drift}", file=sys.stderr)
+    runners = None if args.idle_now else census(os.environ)
+    if not args.idle_now:
+        pr_xcode_app, note = tour_xcode_app(same_repo=args.same_repo == "true", owned=os.environ.get("POOL_OWNED"),
+                                            owned_slots=os.environ.get("OWNED_SLOTS"), pr_xcode_app=pr_xcode_app,
+                                            runners=runners)
+        # A change with nothing to tour needs no Xcode, so it reports nothing.
+        if note and not skip and not args.xcode_only:
+            kind = "error" if SET_OWNED_SLOTS in note else "warning"
+            print(f"::{kind} title=media tour Xcode::{note}", file=sys.stderr)
+    if args.xcode_only:
+        return write_output([f"xcode_app={pr_xcode_app}"])
     if args.idle_now:
         label, reason = pick_idle(
             same_repo=args.same_repo == "true",
@@ -218,9 +290,14 @@ def main(argv: list[str] | None = None) -> int:
             owned=os.environ.get("POOL_OWNED"),
             owned_slots=os.environ.get("OWNED_SLOTS"),
             pr_xcode_app=pr_xcode_app,
-            runners=census(os.environ),
+            runners=runners,
         )
-    lines = [f"runs_on={label}", f"reason={reason}"]
+        if not label and note and SET_OWNED_SLOTS in note:
+            reason = note
+    return write_output([f"runs_on={label}", f"reason={reason}", f"xcode_app={pr_xcode_app}"])
+
+
+def write_output(lines: list[str]) -> int:
     print("\n".join(lines))
     output = os.environ.get("GITHUB_OUTPUT")
     if output:

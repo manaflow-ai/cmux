@@ -159,3 +159,41 @@ fn the_known_list_parses() {
     keys.dedup();
     assert_eq!(before, keys.len(), "a fn has two rows");
 }
+
+/// A crate whose `[lib] path` points into another crate's tree (cmux-tui-lib builds
+/// `../cmux-tui/src/main.rs`, #60340) is scanned where its code is, once: its own `src`
+/// does not exist, and a scan of a missing root is no scan at all.
+#[test]
+fn a_lib_path_into_another_crate_is_scanned_there_once() {
+    let crates = std::env::temp_dir().join(format!("visible-only-lib-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&crates);
+    let write = |rel: &str, text: &str| {
+        let path = crates.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("app/Cargo.toml", "[package]\nname = \"app\"\n\n[dependencies]\nratatui = \"1\"\n");
+    write("app/src/main.rs", "fn main() {}\n");
+    write(
+        "app-lib/Cargo.toml",
+        "[package]\nname = \"app-lib\"\n\n[lib]\nname = \"app\"\npath = \"../app/src/main.rs\"\n\n[dependencies]\nratatui = \"1\"\n",
+    );
+    write("plain/Cargo.toml", "[package]\nname = \"plain\"\n");
+    let base = crates.canonicalize().unwrap();
+    let roots = tui_crates(&crates);
+    let _ = std::fs::remove_dir_all(&crates);
+    let roots = roots.unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<String> =
+        roots.iter().map(|r| r.strip_prefix(&base).unwrap_or(r).display().to_string()).collect();
+    assert_eq!(names, ["app/src"], "{roots:#?}");
+}
+
+/// Every root the checked-in tree gives exists: CI's visible-only step scans this list.
+#[test]
+fn every_tui_crate_root_of_this_checkout_exists() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let roots = tui_crates(&crates).unwrap_or_else(|e| panic!("{e}"));
+    for root in &roots {
+        assert!(root.is_dir(), "{} is not a directory", root.display());
+    }
+}

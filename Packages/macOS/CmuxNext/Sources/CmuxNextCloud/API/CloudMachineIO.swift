@@ -2,7 +2,7 @@ public import CMUXAuthCore
 public import CmuxNextWakeups
 public import Foundation
 import CmuxNextCompat
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Darwin
 
 /// The bundled cmux-tui, through which the app's daemon Cloud calls go (`cmux cloud api`, cmux-tui
@@ -15,21 +15,26 @@ public struct CloudMachineIO: Sendable {
     public let binary: URL
     /// Where cmux-tui keeps its client sessions (0700; one 0600 file per machine and person).
     public let cacheDirectory: URL
-    /// The app's blocking-work lanes: every file call of a call (the answer's temp file and its read) runs on
-    /// `.files`, never on the cooperative pool (threading-model.md).
+    /// The app's blocking-work lanes (threading-model.md); a child's output is drained on its own reader thread.
     let work: BackgroundWork
+    /// The app's own local daemon connection (``CloudAPIDaemonLink``): a `cmux cloud api` call goes on it, with no
+    /// child process and no temp file, whenever it is connected. Nil (tests, a build without one): a child per call.
+    let daemonLink: CloudAPIDaemonLink?
+    /// The refused calls this machine IO answered, logged once a minute per call and kind (``CloudCallRefusals``).
+    let refusals = CloudCallRefusals()
 
-    public init(binary: URL, cacheDirectory: URL, work: BackgroundWork) {
+    public init(binary: URL, cacheDirectory: URL, work: BackgroundWork, daemonLink: CloudAPIDaemonLink? = nil) {
         self.binary = binary
         self.cacheDirectory = cacheDirectory
         self.work = work
+        self.daemonLink = daemonLink
     }
 
     /// The app's: the bundled cmux at `bundleResources/bin/cmux` (or the cmux-tui built from source that
     /// `environment`'s `CMUX_NEXT_TUI_BIN` names) and its client sessions in `cloudRoot/client-sessions`.
     /// It touches no file (the Cloud service makes it on the main thread at start): a build without that cmux finds
     /// out on its first call, which throws ``NoAnswer`` (`dispatched` false), never an HTTP fallback.
-    public init?(bundleResources: URL?, cloudRoot: URL, work: BackgroundWork,
+    public init?(bundleResources: URL?, cloudRoot: URL, work: BackgroundWork, daemonLink: CloudAPIDaemonLink? = nil,
                  environment: [String: String] = ProcessInfo.processInfo.environment) {
         let binary: URL
         if let override = environment[DaemonLauncher.binaryOverrideKey], !override.isEmpty {
@@ -39,7 +44,8 @@ public struct CloudMachineIO: Sendable {
             binary = resources.appendingPathComponent("bin/cmux")
         }
         self.init(binary: binary,
-                  cacheDirectory: cloudRoot.appendingPathComponent("client-sessions", isDirectory: true), work: work)
+                  cacheDirectory: cloudRoot.appendingPathComponent("client-sessions", isDirectory: true), work: work,
+                  daemonLink: daemonLink)
     }
 
     /// The child gave no answer line. `dispatched` false: it never started (no binary, a cancel first),
@@ -48,23 +54,46 @@ public struct CloudMachineIO: Sendable {
     /// operation may have run and a change must not be sent a second time.
     struct NoAnswer: Error { var dispatched: Bool }
 
-    /// One `cmux cloud api` call (cmux-tui `cli/cloud_api.rs`): `input` (the request JSON) on the child's stdin,
-    /// its stdout back (one answer line). Throws ``NoAnswer`` as ``run(_:arguments:stdin:timeout:work:)`` does.
+    /// The longest call sent on the app's daemon connection. A longer one (a Run's wait, a hand-off's long poll, a large
+    /// file) keeps its own child, so no request holds the connection's quiet hand-off for minutes.
+    static let socketCallBound: Duration = .seconds(60)
+
+    /// One `cmux cloud api` call (cmux-tui `cli/cloud_api.rs`): `input` (the request JSON), its answer line back.
+    /// On the app's daemon connection when it is up (``CloudAPISocketCall``: the same `cloud.<call>` operation the
+    /// child would send, without starting one); else on a child's stdin, as ``run(_:arguments:stdin:timeout:work:)``.
+    /// Throws ``NoAnswer`` as that does.
     @concurrent func cloudAPI(_ input: Data, timeout: Duration) async throws -> Data {
-        try await Self.run(binary, arguments: ["cloud", "api"], stdin: input, timeout: timeout, work: work)
+        if timeout <= Self.socketCallBound, let connection = daemonLink?.connection {
+            switch try await CloudAPISocketCall.send(input, on: connection, timeout: timeout) {
+            case .answer(let line): return line
+            case .noAnswer: throw NoAnswer(dispatched: true)
+            case .notSent: break
+            }
+        }
+        return try await Self.run(binary, arguments: ["cloud", "api"], stdin: input, timeout: timeout, work: work)
+    }
+
+    /// `cmux cloud web-session` (cmux-tui `cli/cloud_web_session.rs`): a page of the sign-in web origin opened signed in.
+    /// `input` is its request JSON (the tokens go on stdin, never in argv); its answer line back.
+    public func webSession(_ input: Data) async throws -> Data {
+        try await Self.run(binary, arguments: ["cloud", "web-session"], stdin: input, timeout: .seconds(15), work: work)
     }
 
     /// Runs the child with `stdin` written through a pipe after launch (a file write's request is
-    /// larger than a pipe buffer) and its stdout in an unlinked temp file. Past `timeout` the child is
-    /// killed and this throws ``NoAnswer``; so does a child that cannot start. The temp file is made and read on
-    /// `work`'s files lane; a lane that refuses (quit) throws `CancellationError`, before the launch or after the exit.
+    /// larger than a pipe buffer) and its stdout read from a pipe while it writes (``PipeOutput``; no temp file, so
+    /// no new path per call for fseventsd to record). Past `timeout` the child is killed and this throws
+    /// ``NoAnswer``; so does a child that cannot start. The pipe is made on `work`'s files lane; a lane that refuses
+    /// (quit) throws `CancellationError` before the launch.
     @concurrent static func run(_ binary: URL, arguments: [String], stdin: Data, timeout: Duration,
                                 work: BackgroundWork) async throws -> Data {
         try Task.checkCancellation()
-        let output = try await work.run(.userVisible, mayBlock: .files) { try TemporaryOutput() }
+        let output = try await work.run(.userVisible, mayBlock: .files) { () throws -> PipeOutput in
+            do { return try PipeOutput(label: "cmux.cloud.machine-io.stdout") } catch { throw NoAnswer(dispatched: false) }
+        }
         let process = Process()
         process.executableURL = binary
         process.arguments = arguments
+        process.environment = Self.childEnvironment()
         let input = Pipe()
         let reader = input.fileHandleForReading, writer = input.fileHandleForWriting
         // Close-on-exec: no other child this app starts inherits a copy of the request (Process dup2s
@@ -74,7 +103,7 @@ public struct CloudMachineIO: Sendable {
         // A child that exits before reading it all makes the write fail (EPIPE), never SIGPIPE the app.
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
-        process.standardOutput = output.handle
+        process.standardOutput = output.writer
         process.standardError = FileHandle.nullDevice
         // From here on only the child's lock touches the process.
         let child = Child(process)
@@ -84,10 +113,12 @@ public struct CloudMachineIO: Sendable {
                     await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
                         // Not started (cancelled first, or it could not start): nothing ran, and its exit
                         // handler is never set, so this is the one resume.
-                        guard child.launch(exited: { continuation.resume(returning: $0) }) else {
+                        guard child.launch(exited: { output.exited(); continuation.resume(returning: $0) }) else {
+                            output.abandon()
                             continuation.resume(returning: nil)
                             return
                         }
+                        output.launched()
                     }
                 }
                 group.addTask {
@@ -117,7 +148,20 @@ public struct CloudMachineIO: Sendable {
         guard child.started else { throw NoAnswer(dispatched: false) }
         try Task.checkCancellation()
         guard status != nil else { throw NoAnswer(dispatched: true) }
-        return try await work.run(.userVisible, mayBlock: .files) { output.contents() }
+        return await output.contents()
+    }
+
+    /// Child environment with standard Homebrew / user tool directories appended to `PATH` when a
+    /// Finder/Dock-launched macOS app lacks them (so `cmux carrier secrets` finds `gh`).
+    static func childEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var env = base
+        let home = env["HOME"] ?? NSHomeDirectory()
+        let existing = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        let extras = ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"]
+        var seen = Set(existing)
+        let combined = existing + extras.filter { !$0.isEmpty && seen.insert($0).inserted }
+        env["PATH"] = combined.joined(separator: ":")
+        return env
     }
 }
 
@@ -142,7 +186,7 @@ private final class Child: Sendable {
             if state.killed { return false }
             state.process.terminationHandler = { exited($0.terminationStatus) }
             do {
-                OpenDescriptors.noteBudgetSoon()  // every child launch: a leak shows in the log as it passes the bound
+                OpenDescriptors.noteBudgetSoon(launching: state.process)  // every child launch: a leak shows in the log as it passes the bound
                 try state.process.run()
             } catch {
                 state.process.terminationHandler = nil
@@ -163,24 +207,6 @@ private final class Child: Sendable {
             let pid = state.process.processIdentifier
             if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
         }
-    }
-}
-
-/// An unlinked temp file for the child's stdout: a large answer cannot fill a pipe and stall it.
-private struct TemporaryOutput: Sendable {
-    let handle: FileHandle
-
-    init() throws {
-        var template = Array((NSTemporaryDirectory() + "cmux-machine-io.XXXXXX").utf8CString)
-        let fd = mkstemp(&template)
-        guard fd >= 0 else { throw CloudMachineIO.NoAnswer(dispatched: false) }
-        template.withUnsafeBufferPointer { buffer in if let base = buffer.baseAddress { _ = unlink(base) } }
-        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    }
-
-    func contents() -> Data {
-        // concurrency-allow: a local temp file read once after the child exited, on the BackgroundWork files lane (run)
-        (try? handle.seek(toOffset: 0)).flatMap { _ in try? handle.blockingReadToEnd() } ?? Data()
     }
 }
 
@@ -215,6 +241,36 @@ extension CloudDaemon {
     public func exec(_ id: String, command: String, timeoutMs: Int = 30_000) async throws -> CloudExecResult {
         try await machine("exec", id, ["command": command, "timeout_ms": timeoutMs], timeout: .milliseconds(timeoutMs) + .seconds(5))
     }
+
+    /// ``exec``, asked again while the machine is still coming up: the route waits for a starting machine within the
+    /// exec's own time (cmux-platform#2326), and a boot slower than that answers `vm_not_running` (or `vm_busy` during a
+    /// snapshot or resize). Rust decides each try and the bound (cmux-cloud-machine `github_setup::retry_after_ms`, op
+    /// `cloud_model_github_setup_retry`); any other refusal is thrown as it came. These refusals come before the command
+    /// runs, so each try runs it once. Set Up GitHub during boot (Leo, 2026-12-01: "expect that new VMs on creation
+    /// already have that sort of thing there").
+    public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
+        struct Ask: Encodable { var code: String, attempt: Int, elapsedMs: Int }
+        struct Wait: Decodable { var retryAfterMs: Int? }
+        let clock = ContinuousClock(), began = clock.now
+        var backoff = Backoff(initial: .seconds(2), maximum: .seconds(8), jitter: 0.1)
+        for attempt in 1..<Self.comingUpTries {
+            do {
+                return try await exec(id, command: command, timeoutMs: timeoutMs)
+            } catch let refusal as CloudAPIError {
+                let spent = began.duration(to: clock.now).components
+                let elapsedMs = Int(spent.seconds) * 1_000 + Int(spent.attoseconds / 1_000_000_000_000_000)
+                guard case .http(_, let code?, _, _, _) = refusal,
+                      CloudMachineRules().call("cloud_model_github_setup_retry", Ask(code: code, attempt: attempt, elapsedMs: elapsedMs),
+                                               as: Wait.self)?.retryAfterMs != nil else { throw refusal }
+                // concurrency-allow: an async Backoff wait suspends this task; it never blocks the main thread
+                try await backoff.wait(owner: "cloud exec while the machine comes up")
+            }
+        }
+        return try await exec(id, command: command, timeoutMs: timeoutMs)
+    }
+
+    /// The most tries ``execWhileComingUp(_:command:timeoutMs:)`` makes; Rust's time bound ends it first.
+    static let comingUpTries = 32
 
     /// Starts the desktop closure on an existing running Cloud machine: the daemon's
     /// `machine.setup_desktop` (cmux-platform's `POST /v1/cloud/machines/{id}/desktop`). The platform route
@@ -292,6 +348,9 @@ extension CloudDaemon {
         guard !sendsStackSession else { throw CloudAPIError.http(status: 501, code: code, message: nil) }
     }
 
+    /// The `timedOut` path of a machine operation whose bound ran out: the machine never answered (still starting, or stuck).
+    public static let machineNotAnswering = "cloud.machine.io.no_answer"
+
     /// An answer whose body is not read.
     struct Ignored: Decodable {}
 
@@ -306,14 +365,28 @@ extension CloudDaemon {
         var args = fields
         args["op"] = op
         args["machine"] = id
+        // How long this waits, so Rust's resume of a paused machine (its asks again) ends inside it with the
+        // machine's own answer ("not running"), never this bound's "cmux did not answer" ("Couldn't reach cmux Cloud").
+        let (seconds, attoseconds) = timeout.components
+        args["answer_within_ms"] = Int(clamping: max(seconds, 0)) * 1000 + Int(clamping: max(attoseconds, 0) / 1_000_000_000_000_000)
         let body: Data
         do {
             // The child's own HTTP deadlines end first; this one only bounds a child that hangs.
             body = try await daemon("machine.io", args, timeout: timeout + .seconds(30))
         } catch CloudAPIError.timedOut("cloud.machine.io") {
-            throw CloudAPIError.transport("cmux did not answer; the \(op) may have run")
+            // The machine, not the network: Leo's NIGHTLY 2026-12-01 read "Check your network" on a machine stuck starting.
+            throw CloudAPIError.timedOut(Self.machineNotAnswering)
         }
         if T.self == Ignored.self, let ignored = Ignored() as? T { return ignored }
         return try CloudMachineRules().answer(body, as: T.self, context: "\(machinePath)/\(id)/\(op == "exec" ? "exec" : "fs/\(op)")")
+    }
+}
+
+extension Optional where Wrapped == CloudMachineIO {
+    /// `failure`, counted in this machine IO's ``CloudCallRefusals`` first (`error`: the answer's failure object).
+    func noting(_ failure: CloudAPIError, of call: String, _ error: Any?) -> CloudAPIError {
+        let error = error as? [String: Any]
+        self?.refusals.note(call: call, kind: error?["kind"] as? String, message: error?["message"] as? String)
+        return failure
     }
 }

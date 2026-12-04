@@ -40,11 +40,37 @@ class ChatDrawingIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         fixture.row_chat_widget_drawn.assert_called_once()
 
+    def test_experiment_off_reads_unproven_on_routes_never_passed(self):
+        # The user-only experiment is the person's gesture: an unattended run is unproven, not red, not green.
+        drawing = {"checks": {}, "unproven": "needs the person", "skipped_checks": {"drawn_capture": "x"}}
+        fixture = SimpleNamespace(row_chat_widget_drawn=Mock(return_value=drawing))
+        for route_ok, expected in ((True, None), (False, False)):
+            with self.subTest(route_ok=route_ok), \
+                    patch.object(driver, "row_chat_widget_routes", return_value={"checks": {"matched": route_ok}}), \
+                    patch.object(driver, "load", return_value=fixture), contextlib.redirect_stdout(io.StringIO()):
+                result = driver.run_rows(SimpleNamespace(control="isolated"), ["chat_widget"])["chat_widget"]
+                self.assertIs(result["ok"], expected)
+                self.assertEqual(result["skipped_checks"], {"drawn_capture": "x"})
+
     def test_headless_mode_is_skipped_not_proven(self):
         result, fixture = self.run_row({"drawn": True}, control=None)
         self.assertIsNone(result["ok"])
         self.assertIn("skipped", result)
         fixture.row_chat_widget_drawn.assert_not_called()
+
+
+class TypedSdkNpmTests(unittest.TestCase):
+    def test_unpublished_sdk_is_unproven_and_a_wrong_or_unread_version_still_fails(self):
+        package = {"version": "0.3.0"}
+        checks, extra = driver.npm_checks({"version": None, "error": "HTTP 404"}, package)
+        self.assertEqual(checks, {})
+        self.assertIn("on_npm_at_shipped_version", extra["skipped_checks"])
+        self.assertIn("unproven", extra)
+        for npm, ok in (({"version": "0.3.0"}, True), ({"version": "0.2.0"}, False),
+                        ({"version": None, "error": "HTTP 503"}, False),
+                        ({"version": None, "error": "URLError: timed out"}, False)):
+            with self.subTest(npm=npm):
+                self.assertEqual(driver.npm_checks(npm, package), ({"on_npm_at_shipped_version": ok}, {}))
 
 
 fixture = driver.load("chat_drawing_fixture_test", Path(__file__).with_name("ext-rows-chat-widget.py"))
@@ -64,13 +90,20 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                     patch.object(fixture, "_read_completed_tool", return_value={"ok": True}) as completed, \
                     patch.object(fixture.subprocess, "run", return_value=SimpleNamespace(
                         returncode=0, stdout='{"sessionId":"fixture-session"}', stderr="")) as run:
-                ctx.rpc.side_effect = [{"ok": True}, {"created": ["ws_fixture"]}, {}, {"ok": True}]
-                self.assertTrue(fixture._start_transcript(ctx)["ok"])
+                # The open does not wait, so its reply names no workspace (step 8d7d2eff62ae31fdcab55305): the
+                # fixture shows the key it gave, asking again while the app has not listed it yet.
+                not_listed = {"error": {"code": "not_found", "message": "no workspace"}}
+                ctx.rpc.side_effect = [{"ok": True}, {"ran": True, "waited": False, "created": []},
+                                       not_listed, {"ok": True}, {"ok": True}]
+                got = fixture._start_transcript(ctx)
+                self.assertTrue(got["ok"])
                 opened = ctx.rpc.call_args_list[1].args[1]
-                self.assertEqual(opened["args"], {"session": "fixture-session"})
+                self.assertEqual(opened["args"], {"session": "fixture-session", "key": got["key"]})
                 self.assertNotIn("session", opened)
-                shown = ctx.rpc.call_args_list[2].args[1]
-                self.assertEqual(shown["args"], {"workspace": "ws_fixture"})
+                self.assertEqual(got["workspace"], got["key"])
+                self.assertEqual(got["show_tries"], 2)
+                for call in ctx.rpc.call_args_list[2:4]:
+                    self.assertEqual(call.args[1]["args"], {"workspace": got["key"]})
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[:2], [str(cli), "new"])
                 self.assertEqual(argv[argv.index("--machine") + 1], "local")
@@ -78,6 +111,28 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                 run.return_value.returncode = 1
                 self.assertFalse(fixture._start_transcript(ctx)["ok"])
                 completed.assert_called_once()
+
+    def test_a_workspace_never_listed_or_a_refused_open_opens_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / "Contents/Resources/bin/acpmux"
+            cli.parent.mkdir(parents=True)
+            cli.touch(mode=0o700)
+            not_listed = {"error": {"code": "not_found"}}
+            for replies in ([{"ok": True}, {"ran": True}] + [not_listed] * 4,
+                            [{"ok": True}, {"error": {"code": "invalid_arguments"}}]):
+                ctx = SimpleNamespace(app=root, work=root, rpc=Mock(side_effect=replies))
+                with self.subTest(replies=replies[1]), \
+                        patch.object(fixture, "SHOW_WAIT_S", 0), \
+                        patch.object(fixture, "_agent_script", return_value=root / "agent.py"), \
+                        patch.object(fixture, "_acpmux_socket", return_value="isolated.sock"), \
+                        patch.object(fixture, "_read_completed_tool", return_value={"ok": True}), \
+                        patch.object(fixture.subprocess, "run", return_value=SimpleNamespace(
+                            returncode=0, stdout='{"sessionId":"s"}', stderr="")):
+                    got = fixture._start_transcript(ctx)
+                    self.assertFalse(got["ok"])
+                    self.assertIsNone(got["workspace"])
+                    self.assertIn("error", got["shown"])
 
     def test_config_check_never_writes_user_only_setting(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +153,9 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                 base = SimpleNamespace(install_customize=Mock(), capture_marker=Mock())
                 with patch.object(fixture, "_start_transcript") as start:
                     result = fixture.row_chat_widget_drawn(ctx, base)
-                self.assertFalse(result["checks"]["experiment_enabled_in_copy"])
+                self.assertEqual(result["checks"], {})
+                self.assertIn("user-only experiments.chatWidgets", result["unproven"])
+                self.assertIn("drawn_capture", result["skipped_checks"])
                 ctx.rpc.assert_called_once_with("settings.get", {"path": "experiments.chatWidgets"}, timeout=30)
                 ctx.ext.assert_not_called()
                 start.assert_not_called()

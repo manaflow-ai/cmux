@@ -5,6 +5,7 @@
 //! replays; nothing here touches AppKit.
 
 pub mod ffi;
+pub mod placement;
 pub mod plan;
 pub mod relaunch_cover;
 pub mod relaunch_cover_ffi;

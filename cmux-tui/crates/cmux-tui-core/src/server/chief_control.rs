@@ -29,6 +29,7 @@ use super::{
 use crate::chief_registry::DEFAULT_CHIEF;
 use crate::conversation_store::LOCAL_USER;
 use crate::resource_router::ParsedResourceRequest;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Advertised in identify when this daemon runs Chief brains
 /// (`CMUX_TUI_CHIEF_BRAINS`): `chief.engine.*`, `chief.stop`, `chief.continue`
@@ -290,7 +291,7 @@ fn disabled_unless_answered(
 
 /// The owner rule of `chief-inspect`, as an `origin.forbidden` refusal.
 pub(super) fn require_owner(mux: &Mux, client: u64) -> Result<(), ResourceError> {
-    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
     let principal = mux.conversation_principal(client);
     if unix && !mux.is_remote_client(client) && principal == LOCAL_USER {
         return Ok(());
@@ -348,8 +349,8 @@ pub(super) fn tool_line(
         ResourceOperation::ChiefContinue => json!({"tool": "continue"}),
         ResourceOperation::ChiefRetry => {
             let mut line = json!({"tool": "retry"});
-            if let Some(value) = fields.get("message") {
-                line["message"] = value.clone();
+            if let (Some(value), Some(line)) = (fields.get("message"), line.as_object_mut()) {
+                line.insert("message".into(), value.clone());
             }
             line
         }

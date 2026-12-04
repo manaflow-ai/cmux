@@ -236,22 +236,21 @@ enum WorkspaceStructureHandlers {
         guard let anchor = screen?.defaultPane.flatMap({ screen?.pane($0) }).flatMap({ ChatDockRules.isChatDock($0, services: services) ? nil : $0 })
             ?? ChatDockRules.workspaceDropPane(screen, services: services) else { return .refused(RefusalStrings.workspaceHasNoPane(destination.id)) }
         let selected = pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : first, rest = Array(pane.tabs.dropFirst())
-        let allowed = ActionRunScope.viewChangeAllowed(), transaction = ClientTransactionID.generate()
-        let reveal = TabHandlers.revealer(context, tab: selected, outcome: .workspace(id: destination.id), workspaceID: destination.id)
-        TabMoves.toNewColumn(first, anchor: anchor, afterColumn: daemon.store.scrollingColumn(holding: anchor), services: services, transaction: transaction) { opened in
-            guard opened else { return reveal(false) }
-            // The rest follow once the store holds the new pane (a reply comes before its events), as a merge's tabs do.
-            daemon.whenApplied(transaction) {
-                WorkspaceMerge.moveRest(rest, following: first, services: services) { _ in
-                    reveal(true)
-                    guard allowed, selected !== first else { return }
-                    daemon.whenApplied(.generate()) {
-                        guard let landed = services.locateTab(model: selected)?.1 else { return }
-                        services.paneController(for: landed)?.select(StripTabID(selected.id))
-                    }
-                }
-            }
-        }
+        let allowed = ActionRunScope.viewChangeAllowed(), transaction = ClientTransactionID.generate(), reveal = TabHandlers.revealer(context, tab: selected, outcome: .workspace(id: destination.id), workspaceID: destination.id)
+        // A workspace this empties is never refilled while the tabs move, and closes once they all landed.
+        let emptied = source.flatMap { $0.screens.flatMap(\.panes).allSatisfy { $0 === pane || $0.tabs.isEmpty } ? $0 : nil }
+        emptied.map { WorkspaceMerge.claimClosing($0, services: services) }
+        services.registry.trackOrRefuse(Task {
+            let opened = await withCheckedContinuation { done in TabMoves.toNewColumn(first, anchor: anchor, afterColumn: daemon.store.scrollingColumn(holding: anchor), services: services, transaction: transaction) { done.resume(returning: $0) } }
+            // The rest follow once the store holds the new pane (its echo), each to its end.
+            if opened { await daemon.store.applied(transaction, connection: daemon.connection) }
+            let moved = opened ? await withCheckedContinuation { done in WorkspaceMerge.moveRest(rest, following: first, services: services) { done.resume(returning: $0) } } : false
+            let failure: ActionWorkFailure? = moved ? nil : "move-tab failed (see the app log)"
+            emptied.map { WorkspaceMerge.finishClosing($0, moved: moved, services: services) }
+            reveal(opened)
+            if opened, allowed, selected !== first, let landed = daemon.store.pane(containing: selected.surface) { services.paneController(for: landed)?.select(StripTabID(selected.id)) }
+            return failure
+        })
         return .done
     }
 

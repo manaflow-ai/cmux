@@ -71,6 +71,12 @@ live_code_xcodebuild_args() { # CONFIG [LIST]
   # its symbol table held no CmuxNext Swift symbol at all, with no export flag on the link (cmux#66281's
   # report). With this flag ld keeps them global; without LTO it changes nothing.
   local ldflags='$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic'
+  # STRIP_INSTALLED_PRODUCT, STRIP_SWIFT_SYMBOLS, COPY_PHASE_STRIP: Xcode's Strip step after the link
+  # (`strip -D -S -T` once the dSYM is written) removes every global Swift symbol, the exported ones
+  # included, so the export trie kept no CmuxNext name even with -export_dynamic: NIGHTLY run
+  # 46306227313 (8c7a42b9) linked 7 CmuxNextApp objects, then "Strip .../cmux-next-exe" left 14 exports
+  # (nextdefsym 14), 0 CmuxNext. A live code binary binds patches to those names; the shipped app is
+  # stripped later by strip-release-bundle.sh, which keeps globals (-S -x) for a live code build.
   # Quoted: Xcode splits OTHER_LDFLAGS on spaces, and a fleet checkout sits under
   # "/Library/Application Support".
   [[ -n "$list" ]] && ldflags+=" -Xlinker -interposable_list -Xlinker \"$list\""
@@ -89,6 +95,9 @@ live_code_xcodebuild_args() { # CONFIG [LIST]
     "SWIFT_COMPILATION_MODE=\$(CMUX_LIVE_CODE_MODE_\$(TARGET_NAME):default=$mode)" \
     LD_EXPORT_SYMBOLS=YES \
     DEAD_CODE_STRIPPING=NO \
+    STRIP_INSTALLED_PRODUCT=NO \
+    STRIP_SWIFT_SYMBOLS=NO \
+    COPY_PHASE_STRIP=NO \
     "OTHER_LDFLAGS=$ldflags"
   while IFS= read -r target; do
     printf '%s\n' "CMUX_LIVE_CODE_OPT_$target=-Onone" "CMUX_LIVE_CODE_TESTABLE_$target=YES" "CMUX_LIVE_CODE_MODE_$target=singlefile"

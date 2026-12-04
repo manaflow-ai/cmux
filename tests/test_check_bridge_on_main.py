@@ -10,6 +10,13 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("check_bridge_on_main", ROOT / "scripts/cmux-next/check-bridge-on-main.py")
@@ -124,6 +131,22 @@ class BridgeOnMainTests(unittest.TestCase):
         # ForEach's welcomeRule; `HomeRules.callName` is not a bridge call; a tap's handler runs per tap, not per
         # frame (WorkspaceTodoRow's beginEdit); bridge-ok skips
         self.assertEqual(lines, [10])
+
+    def test_a_row_builders_press_handler_is_per_press(self):
+        """TabGroupEditorPanel's `row(_:command:)` builds an AppKit row once and sets `row.onPress = { ... }`, which
+        the row calls per press: a bridge call there runs per press, as in a Button's action. A bridge call in the
+        builder itself still counts."""
+        panel = """final class Panel {
+    private func row(_ title: String) -> EditorRow {
+        let row = EditorRow(title: title)
+        row.onPress = { [weak self] in _ = welcomeRule("welcome.commit", 1, fallback: "") }
+        row.subtitle = welcomeRule("welcome.subtitle", 1, fallback: "")
+        return row
+    }
+}
+"""
+        found = run({"WelcomeRule.swift": RULE, "Panel.swift": panel})
+        self.assertEqual([line for line, _ in found["Panel.swift"][check.ROW_RULE]], [5])
 
     def test_own_bridge_free_declaration_wins_an_unqualified_call(self):
         """HostsSidebar's `rows` calls its own pure `holdsConnect`; CloudMachineRules' `holdsConnect` calls Rust.

@@ -687,14 +687,14 @@ async fn a_guarded_finish_restores_only_the_chats_own_agent_file_without_its_mod
         assert!(r.as_ref().is_err_and(|e| e.contains("transfer.native")), "{file}: {r:?}");
     }
 
-    // A file that is not the bundle's or an agent store's is refused at receive, as is a ninth
-    // agent file.
+    // A file that is not the bundle's or an agent store's is refused at receive, as is one agent
+    // file past the cap.
     let m = meta(root.path(), claude(&sid));
     for file in ["native/claude-project/.claude/settings.json", "notes.txt", "events/x.json"] {
         let r = receive(&mut dst, g(), &m, &[(file, &b"{}"[..])]).await;
         assert!(r.as_ref().is_err_and(|e| e.contains("transfer.path")), "{file}: {r:?}");
     }
-    let many: Vec<String> = (0..9)
+    let many: Vec<String> = (0..=acpmux::native::MAX_GUARDED_FILES)
         .map(|n| format!("native/claude-project/.claude/projects/p{n}/{sid}.jsonl"))
         .collect();
     let files: Vec<(&str, &[u8])> = many.iter().map(|f| (f.as_str(), &b"{}\n"[..])).collect();

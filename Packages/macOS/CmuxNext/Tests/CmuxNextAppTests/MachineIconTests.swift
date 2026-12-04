@@ -283,9 +283,54 @@ struct MachineIconTests {
         #expect(services.machines.icon(machine: ssh.machineID) == "star.fill", "an SSH machine, by its route")
         #expect(services.machines.icon(machine: server.machineID) == "🦊", "a paired server, by its host")
         #expect(services.machines.icon(machine: "vm-other") == nil, "another machine's record is not this one's")
+        // Settings' machine rows read the records once a rebuild (176 machines: one parse, not one a row) and agree.
+        let row = services.settingsWindow.machines.first { $0.id == "vm-icon1" }
+        #expect(row?.icon == .emoji("🚀"), "the Settings row draws the stopped Cloud machine's record icon")
 
         let target = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "vm-icon1"))
         #expect(try MachineIconHandlers.machineID(target, services) == "vm-icon1", "Set/Remove aim at the recorded machine")
+    }
+
+    /// hang-watch 371c4a73e0 (cmuxterm-hq#26883): each sidebar pass looked up every machine that had not loaded by
+    /// scanning every home session record, a dictionary built per record, on main (2.4 s and 3.1 s hangs on a host
+    /// with a long registry). The machine to session index is built once per change of the records, never per pass.
+    @Test func machinesThatHaveNotLoadedLookUpTheirRecordOncePerRegistryChange() throws {
+        let services = Self.services()
+        let machines = (0..<40).map { "vm-down\($0)" }
+        for id in machines { _ = Self.cloudMachine(services, id: id) }
+        func records(icon: String) -> [SessionRecord] {
+            (0..<2_000).map { SessionRecord(id: "s-old\($0)", transport: .object(["kind": .string("cloud"), "machine": .string("vm-gone\($0)")]),
+                                            migrated: true) }
+                + machines.map { SessionRecord(id: "s-\($0)", transport: .object(["kind": .string("cloud"), "machine": .string($0)]),
+                                               migrated: true, icon: icon) }
+                + [SessionRecord(id: "s-dup", transport: .object(["kind": .string("cloud"), "machine": .string("vm-down0")]),
+                                 migrated: true, icon: "🐢")]
+        }
+        var tree = DaemonTree(registryID: "s-local")
+        tree.personal = PersonalState(sessions: records(icon: "🚀"))
+        services.machines.local.store.apply(snapshot: tree)
+
+        let before = services.machines.local.store.personal.sessionIDsByKeyBuilds
+        let elapsed = ContinuousClock().measure {
+            for _ in 0..<50 { _ = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile) }
+        }
+        // Before and after, one harness: the scan each pass ran (the old `sessionID(machine:)`) against the index.
+        let personal = services.machines.local.store.personal
+        let scan = ContinuousClock().measure {
+            for _ in 0..<50 { for id in machines { _ = personal.sessionIcons.first { MachineRegistry.machineID(transport: $0.transport) == id }?.id } }
+        }
+        let indexed = ContinuousClock().measure {
+            for _ in 0..<50 { for id in machines { _ = services.machines.sessionID(machine: id) } }
+        }
+        print("HANG-371c4a73e0 50 passes x 40 down machines, 2041 records: sections \(elapsed); lookups scan \(scan) vs index \(indexed)")
+        #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 1, "50 passes over 40 down machines build the index once")
+        #expect(services.machines.icon(machine: "vm-down7") == "🚀")
+        #expect(services.machines.sessionID(machine: "vm-down0") == "s-vm-down0", "the first record naming a machine wins, as the scan did")
+
+        tree.personal = PersonalState(sessions: records(icon: "🦊"))
+        services.machines.local.store.apply(snapshot: tree)
+        #expect(services.machines.icon(machine: "vm-down7") == "🦊", "a changed record list is read again")
+        #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 2)
     }
 
     /// Until `SessionRegistrar`'s `put-session` lands, the machine has a `registry_id` but no home

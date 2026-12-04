@@ -352,7 +352,7 @@ start_local() {
   local stopped
   stopped="$(our_pick)"
   stop_started
-  trap "forget_stopped $(printf '%q %q' "$(sed -n 1p <<<"$stopped")" "$(sed -n 2p <<<"$stopped")") $(printf '%q' "it did not start on port $port")" EXIT
+  trap "forget_stopped $(printf '%q %q' "$(sed -n 1p < <(printf '%s\n' "$stopped"))" "$(sed -n 2p < <(printf '%s\n' "$stopped"))") $(printf '%q' "it did not start on port $port")" EXIT
   answers "$port" && for _ in 1 2 3 4 5; do sleep 1; answers "$port" || break; done
   mkdir -p "$state"
   [[ -d "$tree/webviews/node_modules" ]] || (cd "$tree/webviews" && bun install --frozen-lockfile >/dev/null)
@@ -361,7 +361,7 @@ start_local() {
   # "web-overlay.sh server --local:", 2026-11-22).
   local said
   if ! said="$(cd "$tree/webviews" && bun scripts/pages/gen-strings.mjs --best-effort 2>&1)"; then
-    echo "webviews/scripts/pages/gen-strings.mjs failed in $tree: $(tail -n 20 <<<"$said")" >&2; exit 1
+    echo "webviews/scripts/pages/gen-strings.mjs failed in $tree: $(tail -n 20 < <(printf '%s\n' "$said"))" >&2; exit 1
   fi
   # Each module's React Compiler output, kept across starts (webviews/reactCompiler.mjs keys it by
   # the file's text, path and bun.lock), so a second start serves the agent pane in seconds, not
@@ -384,6 +384,15 @@ start_local() {
   if ! answers "$port" 60 || ! ours_listens "$port"; then
     # Its own last words, not only where they are: `cmux app try .` shows this line alone.
     echo "the dev server did not start: $(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
+  fi
+  # Answering is not ready: it compiles each module on first request, a minute or more cold, and an
+  # app pointed at it now reloads every open chat onto that and shows them loading the whole time.
+  # Point it there only once the pages it opens first are compiled.
+  local warmed
+  if warmed="$(cd "$tree/webviews" && bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" 2>&1)"; then
+    echo "$warmed"
+  else
+    echo "warning: $warmed; pointing the app at it anyway" >&2
   fi
   trap - EXIT
   echo "dev server: http://127.0.0.1:$port/ from $tree (log: $state/dev-server.log)"
@@ -433,7 +442,7 @@ point_at() {
   local token="${2:-}" pick
   if [[ -z "$token" && -n "${reused:-}" ]]; then
     pick="$(our_pick)"
-    [[ "$(sed -n 1p <<<"$pick")" == "http://127.0.0.1:$1/" ]] && token="$(sed -n 2p <<<"$pick")"
+    [[ "$(sed -n 1p < <(printf '%s\n' "$pick"))" == "http://127.0.0.1:$1/" ]] && token="$(sed -n 2p < <(printf '%s\n' "$pick"))"
   fi
   token="$(ensure_token "$token")"
   mkdir -p "$state"
@@ -684,7 +693,7 @@ PY
         url="$mode"
         [[ "$url" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+(/.*)?$ ]] || {
           echo "the server must be http://127.0.0.1:PORT/" >&2; exit 1; }
-        port="$(sed -E 's#^http://[^:]+:([0-9]+).*#\1#' <<<"$url")"
+        port="$(sed -E 's#^http://[^:]+:([0-9]+).*#\1#' < <(printf '%s\n' "$url"))"
         served_tree_preflight "$port"
         if ! curl -fsS -o /dev/null --max-time 5 "${url%/}/agent-pane/index.html"; then
           echo "warning: ${url%/}/agent-pane/index.html does not answer yet; the app uses the bundled pages until it does" >&2
@@ -710,7 +719,7 @@ PY
     remote=origin tree="$state/follow" repo="$ROOT"
     # Fetch into the repo that owns the checkout, which another clone may have made.
     [[ -e "$tree/.git" ]] && repo="$tree"
-    git -C "$repo" fetch -q "$remote" "refs/pull/$pr/head"
+    git -C "$repo" fetch --no-recurse-submodules -q "$remote" "refs/pull/$pr/head"
     head="$(git -C "$repo" rev-parse FETCH_HEAD)"
     # The dev server runs the head's own code (its Vite config and dev-server plugins) on this Mac.
     # A branch of the repo needs push access; a fork's head is anyone's code, so it needs --fork
@@ -799,7 +808,7 @@ PY
       abi_preflight "$out/ref-web-abi.json" "$ref"
     fi
     job_json="$(cd "$ROOT" && "$ci" build cmux --builder linux "${args[@]}")"
-    job="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$job_json")"
+    job="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < <(printf '%s\n' "$job_json"))"
     echo "fleet job $job" >&2
     "$ci" wait "$job" >&2 || { echo "job $job is not done; \`cmux-ci wait $job\` resumes, then \`web-overlay.sh install-app\`" >&2; exit 1; }
     # The per-file bundle, else the zip (artifact --bundle exits 3 when the store has no bundle).

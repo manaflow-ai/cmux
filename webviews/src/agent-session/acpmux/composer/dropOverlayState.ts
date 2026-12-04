@@ -36,7 +36,8 @@ type TransferLike = { types: readonly string[] | DOMStringList; items?: ArrayLik
 /// which the overlay leaves to the field under the pointer).
 export function summarizeDrag(transfer: TransferLike | null, allowImages: boolean): DragSummary | undefined {
   if (!dragHasFiles(transfer as DataTransfer | null)) return undefined;
-  const items = transfer?.items ? Array.from(transfer.items).filter((item) => item.kind === "file") : [];
+  const list = transfer?.items;
+  const items = list ? Array.from(list).filter((item) => item.kind === "file") : [];
   const types = items.map((item) => item.type.toLowerCase());
   const known = types.length > 0 && types.every(Boolean);
   const kind: DragKind =
@@ -69,7 +70,10 @@ export function sameDropState(a: DropOverlayState, b: DropOverlayState): boolean
 /// Whether a point is over `zone`'s box (the chat column), in client coordinates.
 export function pointInside(zone: Element | null | undefined, x: number, y: number): boolean {
   if (!zone) return true;
-  const box = zone.getBoundingClientRect();
+  return insideBox(zone.getBoundingClientRect(), x, y);
+}
+
+function insideBox(box: DOMRect, x: number, y: number): boolean {
   if (box.width === 0 && box.height === 0) return true;
   return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 }
@@ -105,14 +109,61 @@ export function stepDropOverlay(
   event: DragEvent | undefined,
   allowImages: boolean,
   zone: Element | null | undefined,
+  memo?: DragMemo,
 ): DropOverlayState {
-  if (!active) return current.phase === "landing" ? current : HIDDEN_DROP;
-  const summary = summarizeDrag(event?.dataTransfer ?? null, allowImages);
+  if (!active) {
+    memo?.clear();
+    return current.phase === "landing" ? current : HIDDEN_DROP;
+  }
+  const summary = memo
+    ? memo.summary(event?.dataTransfer ?? null, allowImages)
+    : summarizeDrag(event?.dataTransfer ?? null, allowImages);
   // A dragenter's point is where the drag came in; a dragover's is the pointer.
-  const inside = event ? pointInside(zone, event.clientX, event.clientY) : true;
+  const inside = event
+    ? memo
+      ? memo.inside(zone, event.clientX, event.clientY)
+      : pointInside(zone, event.clientX, event.clientY)
+    : true;
   const next = dragOverlayState(summary, inside);
   if (event?.dataTransfer) event.dataTransfer.dropEffect = next.phase === "refused" ? "none" : "copy";
   return sameDropState(current, next) ? current : next;
+}
+
+/// What one drag's `dragover`s share (Leo 2026-11-29: "i wonder if similar things happen with drag and
+/// drop attachments. i feel like they do."). A drag fires a `dragover` about 20 times a second, and
+/// every composer on the page (a chat parked under New Tab too) hears each one: before, each one read
+/// the drag's items again, the chat column's box (`getBoundingClientRect`, a forced layout when the
+/// page is dirty) and whether the composer's box is shown (`checkVisibility`, a style pass). None of
+/// those change while the pointer moves, so each is read once per drag and per composer; `clear` (the
+/// drag left, dropped or ended) forgets them, so the next drag reads them fresh.
+export class DragMemo {
+  private summarized: { allowImages: boolean; value: DragSummary | undefined } | undefined;
+  private zoneBox: { zone: Element; box: DOMRect } | undefined;
+  private shownBox: { box: Element | null | undefined; shown: boolean } | undefined;
+
+  summary(transfer: TransferLike | null, allowImages: boolean): DragSummary | undefined {
+    if (this.summarized?.allowImages !== allowImages) {
+      this.summarized = { allowImages, value: summarizeDrag(transfer, allowImages) };
+    }
+    return this.summarized.value;
+  }
+
+  inside(zone: Element | null | undefined, x: number, y: number): boolean {
+    if (!zone) return true;
+    if (this.zoneBox?.zone !== zone) this.zoneBox = { zone, box: zone.getBoundingClientRect() };
+    return insideBox(this.zoneBox.box, x, y);
+  }
+
+  shown(box: Element | null | undefined): boolean {
+    if (!this.shownBox || this.shownBox.box !== box) this.shownBox = { box, shown: shownForDrop(box) };
+    return this.shownBox.shown;
+  }
+
+  clear(): void {
+    this.summarized = undefined;
+    this.zoneBox = undefined;
+    this.shownBox = undefined;
+  }
 }
 
 /// The state after a drop: the ring fades as the files land, carrying what the drag showed.
@@ -133,4 +184,24 @@ function summarizeFiles(files: readonly File[]): DragSummary {
         ? "pdfs"
         : "files";
   return { count: files.length, kind, refused: false };
+}
+
+/// How long a landing may wait for its fade's animationend before it ends anyway: the fade's
+/// `animation-duration` and a margin. A fade that never ends (cancelled, or held by a webview too
+/// busy or hidden to run it) would hold the ring up until the next drag (Leo, 2026-11-29: "due to
+/// lag this composer light bar thing with attachments or whatever got super fucked it's just
+/// staying now"). `null`: no animation runs, so the landing ends now.
+export function landingDeadlineMs(animationName: string, animationDuration: string): number | null {
+  if (!animationName || animationName === "none") return null;
+  const longest = Math.max(0, ...animationDuration.split(",").map(durationMs));
+  return Math.min(LANDING_DEADLINE_CAP_MS, longest + LANDING_DEADLINE_MARGIN_MS);
+}
+const LANDING_DEADLINE_MARGIN_MS = 250;
+const LANDING_DEADLINE_CAP_MS = 2000;
+
+function durationMs(value: string): number {
+  const text = value.trim();
+  const amount = Number.parseFloat(text);
+  if (!Number.isFinite(amount)) return 0;
+  return text.endsWith("ms") ? amount : amount * 1000;
 }

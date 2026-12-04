@@ -1600,6 +1600,14 @@ export interface ListWorkspacesRequest extends CmuxRequestBase {
 }
 export type ListWorkspacesResult = T.Tree;
 
+/** Protocol v12; authority: local-admin. */
+export interface LiveAutoRequest extends CmuxRequestBase {
+  cmd: "live-auto";
+  "op": string;
+  "worktree"?: (string) | null;
+}
+export type LiveAutoResult = T.JsonValue;
+
 /** Protocol v12; authority: control. */
 export interface MachineListeningTcpRequest extends CmuxRequestBase {
   cmd: "machine-listening-tcp";
@@ -2119,6 +2127,12 @@ export type ProcessCensusResult = T.JsonValue;
 export interface ProcessInfoRequest extends CmuxRequestBase {
   cmd: "process-info";
   "surface": T.Id;
+}
+
+/** Protocol v12; authority: control. */
+export interface ProgramResumeRecordsRequest extends CmuxRequestBase {
+  cmd: "program-resume-records";
+  "terminal_id"?: (string) | null;
 }
 
 /** Protocol v12; authority: control. */
@@ -3084,6 +3098,8 @@ export type UpdateBrowserProfileResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface UpdateFrontendBrowserTabRequest extends CmuxRequestBase {
   cmd: "update-frontend-browser-tab";
+  /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
+  "engine"?: (string) | null;
   "favicon_url"?: (string) | null;
   "owner"?: (string) | null;
   /** Move the frontend browser tab to this browser profile; null clears its profile. */
@@ -3385,6 +3401,7 @@ export type CmuxRequest =
   | ListTerminalsRequest
   | ListWorkspaceGroupsRequest
   | ListWorkspacesRequest
+  | LiveAutoRequest
   | MachineListeningTcpRequest
   | MachineUsageRequest
   | MarkWorkspacesProviderManagedRequest
@@ -3432,6 +3449,7 @@ export type CmuxRequest =
   | PingRequest
   | ProcessCensusRequest
   | ProcessInfoRequest
+  | ProgramResumeRecordsRequest
   | PutBlobRequest
   | PutFrontendProjectionRequest
   | PutSessionRequest
@@ -4769,6 +4787,14 @@ export interface CmuxCommandDefinitionMap {
     capability: null;
     stream: null;
   };
+  "live-auto": {
+    request: LiveAutoRequest;
+    result: LiveAutoResult;
+    authority: "local-admin";
+    since: 12;
+    capability: "live-auto-v1";
+    stream: null;
+  };
   "machine-listening-tcp": {
     request: MachineListeningTcpRequest;
     result: T.MachineListeningTcpResult;
@@ -5142,6 +5168,14 @@ export interface CmuxCommandDefinitionMap {
     result: T.ProcessInfoResult;
     authority: "control";
     since: 6;
+    capability: null;
+    stream: null;
+  };
+  "program-resume-records": {
+    request: ProgramResumeRecordsRequest;
+    result: T.ProgramResumeRecordsResult;
+    authority: "control";
+    since: 12;
     capability: null;
     stream: null;
   };

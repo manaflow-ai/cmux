@@ -49,7 +49,7 @@ fn an_unanswered_thread_is_chased_to_the_session_that_took_it() {
 fn chases_double_their_wait_then_stall_and_a_new_send_starts_over() {
     let mut file = File::default();
     let a = saved(&mut file, "k1", "fix");
-    mark_awaiting(&mut file, &[a.clone()], "acp-1", 0);
+    mark_awaiting(&mut file, std::slice::from_ref(&a), "acp-1", 0);
     let mut now = 0;
     let mut ids = Vec::new();
     for chase in 0..MAX_CHASES {
@@ -57,13 +57,13 @@ fn chases_double_their_wait_then_stall_and_a_new_send_starts_over() {
         assert_eq!(now, BOUND * ((1 << (chase + 1)) - 1), "bound, then 2x, then 4x");
         let planned = plan(&file, "/r", now, BOUND);
         ids.push(planned[0].prompt_id.clone());
-        mark_chased(&mut file, &[a.clone()], now);
+        mark_chased(&mut file, std::slice::from_ref(&a), now);
     }
     ids.dedup();
     assert_eq!(ids.len() as u64, MAX_CHASES, "each chase is its own prompt");
     assert_eq!(comment(&file, &a)["stalled"], true);
     assert!(plan(&file, "/r", now * 100, BOUND).is_empty(), "a stalled thread is not chased");
-    mark_awaiting(&mut file, &[a.clone()], "acp-2", now);
+    mark_awaiting(&mut file, std::slice::from_ref(&a), "acp-2", now);
     assert!(comment(&file, &a).get("stalled").is_none());
     assert_eq!(plan(&file, "/r", now + BOUND, BOUND)[0].session, "acp-2");
 }
@@ -72,7 +72,7 @@ fn chases_double_their_wait_then_stall_and_a_new_send_starts_over() {
 fn a_resolved_thread_is_never_chased_and_a_page_save_keeps_the_marks() {
     let mut file = File::default();
     let a = saved(&mut file, "k1", "fix");
-    mark_awaiting(&mut file, &[a.clone()], "acp-1", 0);
+    mark_awaiting(&mut file, std::slice::from_ref(&a), "acp-1", 0);
     // A page save of the same comment keeps the daemon's chase fields.
     let (_, _) = save(&mut file, "/r", "k2", fields(json!({"id": a, "message": "fix"}))).unwrap();
     assert_eq!(comment(&file, &a)["sentTo"], "acp-1");

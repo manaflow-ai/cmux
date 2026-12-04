@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'd9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208'
+IR_SHA256 = '92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580'
 
 
 @dataclass(frozen=True)
@@ -2025,6 +2025,18 @@ COMMANDS = {
             'since': CommandFieldMetadata(None, 'workspace-list-delta-v1'),
         },
     ),
+    'live-auto': CommandMetadata(
+        'live-auto',
+        'local-admin',
+        12,
+        'live-auto-v1',
+        ('local-admin',),
+        None,
+        {
+            'op': CommandFieldMetadata(None, None),
+            'worktree': CommandFieldMetadata(None, None),
+        },
+    ),
     'machine-listening-tcp': CommandMetadata(
         'machine-listening-tcp',
         'control',
@@ -2723,6 +2735,17 @@ COMMANDS = {
         None,
         {
             'surface': CommandFieldMetadata(None, None),
+        },
+    ),
+    'program-resume-records': CommandMetadata(
+        'program-resume-records',
+        'control',
+        12,
+        None,
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'terminal_id': CommandFieldMetadata(None, None),
         },
     ),
     'put-blob': CommandMetadata(
@@ -4093,6 +4116,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'engine': CommandFieldMetadata(None, None),
             'favicon_url': CommandFieldMetadata(None, None),
             'owner': CommandFieldMetadata(None, None),
             'profile_id': CommandFieldMetadata(None, None),

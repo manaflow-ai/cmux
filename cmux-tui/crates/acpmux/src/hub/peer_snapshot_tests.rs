@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! `peer_snapshot.rs`: the store's bounds, a full disk, refused removals, a restart, and a
 //! directory that does not read; then which copy may grow: generations, joins, links, lags;
 //! purges, removed peers and the queue's losses; the hub's taps (the files: `disk_tests.rs`). The tests drive the store's thread body directly; `keep` puts a
@@ -2683,4 +2684,23 @@ fn a_copy_a_bound_evicts_is_not_read_ahead_again_until_kept_again() {
     assert!(!covers.evicted.contains_key("first"));
     store.forget_peer(PEER);
     assert!(store.evicted.keys().all(|k| k.0 != PEER), "a forgotten peer's evictions go");
+}
+
+/// Copies a bound takes before they are written are told once, then once a minute with their
+/// count and peers: one line per copy buried every other line of the daemon's log.
+#[test]
+fn bound_evictions_are_told_once_a_minute() {
+    let mut warns = BoundWarns::default();
+    warns.note("kept", &key("a"));
+    assert!(warns.last.is_some() && warns.held.is_empty());
+    for mux in ["b", "c", "d"] {
+        warns.note("kept", &key(mux));
+    }
+    warns.note("memory", &(String::from("other"), String::from("e")));
+    assert_eq!(warns.held.get(&("kept", PEER.to_owned())), Some(&3));
+    assert_eq!(warns.held.get(&("memory", String::from("other"))), Some(&1));
+    // A minute on, the next one is told with what was held, and the count starts again.
+    warns.last = warns.last.map(|at| at - BOUND_WARN_EVERY);
+    warns.note("kept", &key("f"));
+    assert!(warns.held.is_empty());
 }

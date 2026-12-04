@@ -87,6 +87,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -153,7 +154,7 @@ parser.add_argument("--move-shapes", default=",".join(MOVE_SHAPES), help="rows o
 parser.add_argument("--gate", action="store_true", help="exit 1 when a move fails its verdict (--moves)")
 parser.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
                     help="an env var for the launched app, repeatable: an A/B of an app switch on one bench build "
-                         "(CMUX_CEF_RESIZE_FENCE=0); the report's app_env lists them")
+                         "(CMUX_CEF_RESIZE_FENCE=1: the resize fence, off by default); the report's app_env lists them")
 parser.add_argument("--motion-kind", action="append", default=[], metavar="NAME=on|off",
                     help="a DesignSettings switch set after launch through debug.motion kind, repeatable: an A/B of a "
                          "default-off setting on one bench build (sideSlidePageHold=on); the report's motion_kind lists them")
@@ -161,7 +162,7 @@ parser.add_argument("--diag-arm", action="append", default=[], metavar="NAME[@CE
                     help="a diagnostic arm, repeatable: after the matrix, the app relaunches with these env vars (and once "
                          "with none, the `control` arm) and measures --diag-cell's --diag-transitions only. Its rows go "
                          "to the report's `diagnostic_arms`, never to cells, verdicts, flatness or worst, so no score "
-                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=0 on the browser close stall). NAME@CELL/T,T measures "
+                         "reads them (instant-splits: CMUX_CEF_RESIZE_FENCE=1 against the default, off, on the browser close stall). NAME@CELL/T,T measures "
                          "that cell's transitions instead (each such scope gets its own `control@CELL` arm), e.g. "
                          "keepattached@s9-browser-w30/divider_drag:CMUX_CEF_DRAG_KEEP_ATTACHED=1")
 parser.add_argument("--diag-cell", default="s9-browser-w10", help="the one cell the diagnostic arms measure")
@@ -288,9 +289,9 @@ def seed_chats(root, copies):
             sent = peer.acpmux("send", session, f"turn: {i}", timeout=180)
             if sent.returncode != 0:
                 raise SystemExit(f"split-scale: seed turn {i}: {(sent.stdout + sent.stderr).strip()[-1000:]}")
+        template = peer.read_chat(session)  # before the stop: a stopped daemon writes no session.json
     finally:
         peer.stop()
-    template = icl.read_chat(peer.home, session)
     home = os.path.join(root, "acpmux")
     icl.private_dir(home)
     icl.private_dir(os.path.join(home, "sessions"))
@@ -527,6 +528,12 @@ def background(run, count, measured):
     cell is measured. Home can't be closed and the topology carries no home flag, so a workspace whose close is
     refused is remembered as Home and left out of the count (it stays idle, as a user's Home does)."""
     stress = run.stress
+    if count > 1 and not hasattr(run, "home_workspaces"):
+        # This app's first cell: Home is learnt only from a refused close, and a cell that only adds workspaces never
+        # closes one, so Home would count as a background workspace with no pane (pane None; newSurface on `pane:None`
+        # is refused). The matrix's first cells are w1 and close down first; a diagnostic arm's fresh app starts at its
+        # own cell (s9-browser-w10's three arms in nightly a4a8e83e, step 15520823). Close down to one first, the same.
+        background(run, 1, measured)
     busy = getattr(run, "busy_workspaces", set())
     home = getattr(run, "home_workspaces", set())
     run.home_workspaces = home
@@ -584,6 +591,7 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
     reported beside the failed rounds, never as a measurement."""
     tracker0 = cef_tracker(run)
     before = unchanged() if unchanged else None
+    hangs_clear(run)
     strip, trace = record_raw(run, gesture, label, content)
     retried = False
     if timed_out(strip) and unchanged and unchanged() == before:
@@ -591,16 +599,48 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
         retried = True
         motion_ends(run, "the timed-out gesture")
         tracker0 = cef_tracker(run)
+        hangs_clear(run)
         strip, trace = record_raw(run, gesture, f"{label}-retry", content)
     row = ssm.transition(strip, trace, opts.strip_tolerance, static=static)
     if retried:
         row["retried"] = True
     if timed_out(strip):
         row["timed_out"] = True
+    stalls = hangs_read(run)
     cef = cef_delta(tracker0, cef_tracker(run))
     if cef and isinstance(row, dict):
         row["cef"] = cef
+    if stalls and isinstance(row, dict):
+        row["stalls"] = stalls
     return row
+
+
+HANG_STACKS = 3
+HANG_FRAMES = 14
+
+
+def hangs_clear(run):
+    """Empties the main-thread watchdog's ring (`debug.hangs`), untimed, so the next read holds one round's stalls."""
+    run.rpc("debug.hangs", {"clear": True})
+
+
+def hangs_read(run):
+    """The round's main-thread stalls (`debug.hangs`, each over the watchdog's threshold, default 50 ms;
+    `--app-env CMUX_NEXT_HANG_THRESHOLD_MS=8` samples one-frame stalls): their count, total and worst ms, and the
+    HANG_STACKS longest with their first HANG_FRAMES frames, so a slow cell names the main-thread code its frames
+    went to without a profiler run per guess. {} when the read failed or nothing stalled."""
+    reply = run.rpc("debug.hangs") or {}
+    if not isinstance(reply, dict) or not reply.get("count"):
+        return {}
+    records = [r for r in reply.get("records") or [] if isinstance(r, dict)]
+    def ms(r):
+        value = r.get("duration_ms", r.get("ms", 0))
+        return value if isinstance(value, (int, float)) else 0
+    top = sorted(records, key=ms, reverse=True)[:HANG_STACKS]
+    return {"count": reply.get("count"), "total_ms": round(reply.get("total_ms") or 0, 1),
+            "max_ms": round(reply.get("max_ms") or 0, 1), "max_gap_ms": round(reply.get("max_gap_ms") or 0, 1),
+            "top": [{"ms": round(ms(r), 1), "task": r.get("task"),
+                     "frames": [str(f) for f in (r.get("frames") or [])[:HANG_FRAMES]]} for r in top]}
 
 
 CEF_FIELDS = ("fence", "commit", "detaches", "attaches", "geometry_posts", "hosted_pages")

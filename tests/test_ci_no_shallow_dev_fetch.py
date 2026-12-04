@@ -64,7 +64,14 @@ FLAG_DEFINITION = re.compile(r"\badd_argument\(")
 # Scripts whose depth-limited fetches target a repository the script created
 # itself (git init into a temp or cache directory), never the caller's clone.
 OWN_REPOSITORY = {
+    "scripts/ci/cmux-next-steps/dev-daily-place-place-the-dev-compile-on-the-nearest-cache.sh":
+        "fetches only into $GAP_REPO, the `git init --bare` repository it just made",
+    "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
+        "fetches only into $GAP_REPO, the `git init --bare` repository it just made",
+    "scripts/ios-live/host.sh": "fetches only into $base_root/hostsh.git, the `git init --bare` repository ios-live's host_boot made",
     "scripts/measure/warm-tree.sh": "fetches into its own `git init --bare` scratch repository ($gitsrc)",
+    "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches pr-media into its own `git init --bare` "
+                                                  "scratch repository",
     "cmux-tui/build-support/notices/fetch_crates.py": "fetches into a fresh `git init` cache directory",
     "scripts/ci/macos-cross.sh": "fetches into a directory it just ran `git init` in",
     "scripts/measure/screen-stream-eval/rate-sweep.py": "fetches into its own `git init` source directory (work/src)",
@@ -94,11 +101,22 @@ OWN_REPOSITORY = {
     "scripts/measure/screen-stream-eval/rate-sweep.py": "build_all fetches into its own work/src, which it `git init`s on its first run",
     "scripts/cmux-next/swift-logic-pr-status.py":
         "merge_base and swift_trees fetch only into `git init --bare` repositories partial_repo just made in its work dir",
+    "scripts/ios-live/host.sh": "measure-start fetches only into $base_root/hostsh.git, the `git init --bare` "
+                                "cache repository the ios-live boot script makes for it (scripts/ios-live/ios-live)",
     "scripts/ci/ci_receipt.py": "the compare read fetches only into a `git init --bare` temporary repository it just made",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
     "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
         "fetches only into the `git init --bare` $GAP_REPO it just made",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
     "webviews/src/agent-session/acpmux/session-info/commandRules.ts":
         "runs no git: it names a shown command line in words, and lists `git clone`'s --depth as a flag to skip",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
+    "scripts/ios-live/host.sh":
+        "measure-start fetches only into $base_root/hostsh.git, the `git init --bare` scratch repository "
+        "scripts/ios-live/ios-live's host_boot made for host.sh itself, never a person's clone",
 }
 
 
@@ -106,6 +124,8 @@ OWN_REPOSITORY = {
 TESTS_NOT_IN_THE_CHECKOUT = {
     "tests/test_ci_test_execution_registry.py": "the depth fetch is workflow text it asserts on, never run",
     "tests/test_cmux_next_fast_gates.py": "its depth fetches and clones run in its own fixture repositories",
+    "tests/test_fetch_no_recurse_submodules.py":
+        "the depth fetch is an ALLOWED key, a workflow line's text it matches, never run (#73166)",
 }
 # Git run in the repository root: `-C ROOT`, `cwd=ROOT`, `-C "$ROOT"` and the like.
 IN_ROOT = re.compile(r"""-C["']?,?\s*(str\()?\s*["']?\$?\{?(ROOT|REPO_ROOT|repo_root)\b|cwd=(str\()?(ROOT|REPO_ROOT)\b""")

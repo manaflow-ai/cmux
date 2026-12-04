@@ -1432,6 +1432,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/last_replies",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/paused_files",
       "params": true,
       "result": true
@@ -2021,6 +2027,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_files_call",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_ports_call",
       "params": true,
       "result": true
     },
@@ -2997,12 +3009,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/host_overload",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/vm_host",
       "params": true,
       "result": true
@@ -3045,6 +3051,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/place_cancel",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/chat_place",
       "params": true,
       "result": true
@@ -3058,6 +3070,12 @@
     {
       "kind": "request",
       "name": "_acpmux/place_chat",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/fork_merge",
       "params": true,
       "result": true
     },
@@ -3231,6 +3249,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/machine_echo",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/share_host_status",
       "params": true,
       "result": true
@@ -3262,6 +3286,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_signed_in",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_join_apply",
       "params": true,
       "result": true
     },
@@ -3518,12 +3548,22 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/rewound",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/machine_join_progress",
       "params": true
     },
     {
       "kind": "notification",
       "name": "_acpmux/admission_waiting",
+      "params": true
+    },
+    {
+      "kind": "notification",
+      "name": "_acpmux/adopt_shown",
       "params": true
     },
     {
@@ -3583,6 +3623,7 @@
       "additionalProperties": false,
       "properties": {
         "abi": true,
+        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -3626,6 +3667,7 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
+        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,
@@ -3657,6 +3699,7 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -4805,6 +4848,13 @@
             "null"
           ]
         },
+        "cursor": {
+          "description": "With `turns`: the window before the one whose reply gave this cursor (opaque).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "inOrder": {
           "description": "True: answered in order, after every line already queued to this connection, as an attach\nis. A pane's stall check sets it: it compares the newest record with what the stream has\ndelivered, so an answer ahead of the records queued before it reads a healthy stream as\nstalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.",
           "type": [
@@ -4862,6 +4912,15 @@
             "string",
             "null"
           ]
+        },
+        "turns": {
+          "description": "A window of the chat's newest turns (1 to 200): the records from the prompt that opened\nthe `turns`-th newest turn on, read without walking the rest of the log\n(`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with\n`sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4876,6 +4935,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "cursor": {
+          "description": "With `turns`: the cursor of the window before this one; null when this one reaches the\nlog's start. Sent back as `cursor` with `turns`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "events": {
           "items": {
@@ -4899,6 +4965,15 @@
         },
         "seenSeq": {
           "description": "The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -7348,6 +7423,8 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "claudeMachineLogin": true,
+        "claudeTeamRoute": true,
         "credentials": true,
         "cwd": true,
         "harness": true,
@@ -8526,6 +8603,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -8766,6 +8847,13 @@
           "items": true,
           "type": "array"
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -8979,6 +9067,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -9518,6 +9610,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -9749,6 +9845,13 @@
             "null"
           ]
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -9959,6 +10062,10 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
+        },
+        "taint": {
+          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
+          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [

@@ -93,14 +93,15 @@ enum TabHandlers {
         // `window` group there (`window-records-v1`). With no group to reopen (an older daemon, a
         // record write that failed) the app's registry reopens the last closed window.
         registry.bind("reopenClosedBrowserPanel", invoke: { _ in
-            if let entry = DaemonClosedHistory.newest(for: ctx.services.windows.active?.state.id, in: ctx.services) {
-                return DaemonClosedHistory.reopen(entry, services: ctx.services)
-            }
-            if ctx.services.windows.reopenClosedWindow() { return }
-            guard DaemonClosedHistory.isServed(in: ctx.services) else {
-                return ctx.refuse(RefusalStrings.needsDaemonCapability(DaemonCapability.stateResources.rawValue))
-            }
-            ctx.refuseQuietly(RefusalStrings.noRecentlyClosedTab)
+            let windowID = ctx.services.windows.active?.state.id
+            DaemonClosedHistory.reopenNext(in: ctx.services, pick: { DaemonClosedHistory.newest(for: windowID, in: ctx.services) }, onEmpty: {
+                if ctx.services.windows.reopenClosedWindow() { return nil }
+                if !DaemonClosedHistory.isServed(in: ctx.services) {
+                    let reason = RefusalStrings.needsDaemonCapability(DaemonCapability.stateResources.rawValue)
+                    ctx.refuse(reason); return ActionWorkFailure(refusal: .unavailable, reason: reason)
+                }
+                ctx.refuseQuietly(RefusalStrings.noRecentlyClosedTab); return nil
+            })
         })
     }
 
@@ -159,7 +160,10 @@ enum TabHandlers {
         guard ActionRunScope.viewChangeAllowed() else { return }
         guard let paneModel = ctx.services.locateTab(tabID)?.1 ?? ctx.services.windows.controllers.lazy.compactMap({ $0.content?.panes.values.first { $0.stripModel.tab(StripTabID(tabID)) != nil }?.pane }).first ?? ctx.notFound(RefusalStrings.noTab(tabID)),
               let (workspace, screen) = owner(of: paneModel, ctx) ?? ctx.notFound(RefusalStrings.noTab(tabID)) else { return }  // a strip-only tab: local-page:mac-screen:… (run 46125220823)
+        let chat = ctx.services.locateTab(tabID)?.0, tabs = ctx.services.madeAgentTabs, key = chat.flatMap { tabs?.tabKey(of: $0) } // an agent chat's page is made at focus, not a turn later (show-tab --wait)
+        if chat?.agentSession != nil, let tabs, let key { tabs.pageStampBook.mark("focus_requested", "\(key)", page: tabs.views[key]?.model) }
         reveal(workspace: workspace, screen: screen, pane: paneModel, tab: ctx.services.locateTab(tabID)?.0.id ?? tabID, ctx: ctx)
+        if chat?.agentSession != nil, let tabs, let key, tabs.views[key] == nil, ctx.services.launchReveal.isReady(.pane), !tabs.isNewTabPage(key.key, machine: key.machine) { _ = tabs.view(for: key.key, machine: key.machine) }
     }
 
     /// pane.focus: the pane's workspace and screen shown, the pane focused.

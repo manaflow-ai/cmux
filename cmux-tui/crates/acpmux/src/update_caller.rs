@@ -225,6 +225,6 @@ pub(crate) fn record(
     line
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_caller_tests.rs"]
 mod tests;

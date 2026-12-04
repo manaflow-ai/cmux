@@ -356,13 +356,17 @@ fn serve_host(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>) {
     }
 }
 
+/// Short retries, and the product's heartbeat: a host socket is dropped only when its room
+/// stops answering, which only `a_host_socket_lost_without_a_close_is_opened_again` makes
+/// happen. A 200 ms heartbeat here dropped live sockets whenever the fake room's thread was
+/// not scheduled for 400 ms (a loaded test run), and the test then waited on the old socket.
 fn fast() -> Timing {
     Timing {
         request: Duration::from_secs(2),
         window: Duration::from_millis(400),
         backoff_min: Duration::from_millis(20),
         backoff_max: Duration::from_millis(100),
-        heartbeat: Duration::from_millis(200),
+        heartbeat: Timing::default().heartbeat,
     }
 }
 
@@ -697,7 +701,7 @@ fn a_create_without_sign_in_or_that_the_room_refuses_opens_nothing() {
 }
 
 fn shares_of(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 #[test]
@@ -1276,7 +1280,7 @@ fn closing_the_chat_closes_its_share_its_guests_and_its_room() {
     let (_, bearer, _) = room.request("DELETE");
     assert_eq!(bearer, "host-token-1");
     let deadline = Instant::now() + WAIT;
-    while !mux.control_clients.agent_sessions.proxy_authors.lock().unwrap().is_empty() {
+    while !mux.control_clients().agent_sessions.proxy_authors.lock().unwrap().is_empty() {
         assert!(Instant::now() < deadline, "the guest's connection is closed");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1535,7 +1539,9 @@ fn a_whole_chat_list_closes_the_shares_of_chats_it_left_out() {
 #[test]
 fn a_host_socket_lost_without_a_close_is_opened_again() {
     let room = FakeRoom::start(&[]);
-    let (_fake, _mux, surface, mut owner) = bridged("room-silent", &room);
+    let (_fake, mux, surface, mut owner) = bridged("room-silent", &room);
+    let heartbeat = Timing { heartbeat: Duration::from_millis(200), ..fast() };
+    assert!(shares(&mux).bridge.configure(Some(&room.url), heartbeat));
     create(&mut owner, surface);
     let (conn, _) = room.host();
     assert_eq!(room.frame(conn)["t"], "guests");
@@ -1815,7 +1821,7 @@ fn a_guest_relay_frame_of_an_unknown_type_reaches_nothing() {
     while let Some(sent) = fake.next_frame(Duration::from_millis(300)) {
         assert_eq!(sent["method"], "_acpmux/typing", "{sent}");
     }
-    assert!(!mux.control_clients.agent_sessions.sides.contains("acp_side_1"));
+    assert!(!mux.control_clients().agent_sessions.sides.contains("acp_side_1"));
     // The relay still serves what it knows.
     room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann, "client_id": "c1",
         "text": "hello"}));
@@ -1973,6 +1979,40 @@ fn a_burst_of_prompts_stops_at_the_held_cap() {
         (refused["client_id"].clone(), refused["reason"].clone()),
         (json!("c16"), json!("share.too_many_held"))
     );
+}
+
+/// A burst while acpmux is slow to accept: the daemon listens for at most 8 calls of one
+/// attachment at once (`MAX_CALLS`), and refused the 9th prompt as `agent_session.limit`
+/// though the guest was under its 16-held cap. The relay keeps the rest in the guest's ledger
+/// and sends each as a call's answer frees a slot, so every one is accepted.
+#[test]
+fn a_burst_while_acpmux_is_slow_waits_for_a_call_slot_instead_of_being_refused() {
+    let room = FakeRoom::start(&[]);
+    let (gate, gate_rx) = channel::<()>();
+    let fixture =
+        Fixture { prompt_gate: Some(Arc::new(Mutex::new(gate_rx))), ..Fixture::default() };
+    let (fake, _mux, surface, mut owner) = bridged_with("relay-slow-burst", &room, fixture);
+    let (_share, [ann, _bob], conn) = two_guests(&room, &mut owner, surface);
+    room.send(json!({"v": 1, "t": "guest_joined", "guest_id": ann}));
+    assert_eq!(room.next(conn, "snapshot")["to"], json!(ann));
+    while fake.next_frame(Duration::from_millis(300)).is_some() {}
+    for n in 0..12 {
+        room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann,
+            "client_id": format!("c{n}"), "text": "hello"}));
+    }
+    room.none("a prompt refused while acpmux has not accepted the first ones", |s| {
+        matches!(s, Seen::Frame { frame, .. }
+            if frame["t"] == "prompt_state" && frame["state"] == "refused")
+    });
+    for _ in 0..12 {
+        gate.send(()).unwrap();
+    }
+    let mut answered = std::collections::BTreeMap::new();
+    while answered.len() < 12 {
+        let state = room.next(conn, "prompt_state");
+        assert_ne!(state["state"], "refused", "{state}");
+        answered.insert(state["client_id"].as_str().unwrap().to_owned(), state["state"].clone());
+    }
 }
 
 /// A room whose `hello` gives no socket count: the guest's first `guest_left` ends its relay, so
@@ -2449,3 +2489,66 @@ fn the_access_request_refusals_a_guest_may_see_are_listed() {
 
 #[path = "agent_session_share_latency_tests.rs"]
 mod latency;
+
+/// A guest's fork (RFD 0115 step 4): a view guest, or one the share does not hold, is refused
+/// `share.forbidden`; a talk guest's bundle goes up with the host token, holding the records it is
+/// relayed through `through`, masked, and nothing the allowlist leaves out.
+#[test]
+fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
+    let room = FakeRoom::start(&[]);
+    let secret = format!("gh{}_{}", "p", "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jSaZ3k");
+    let page = vec![
+        json!({"sessionId": SESSION, "seq": 10, "dir": "in", "kind": "user_message",
+            "msg": {"text": format!("my token is {secret}")}}),
+        json!({"sessionId": SESSION, "seq": 11, "dir": "in", "kind": "agent_message",
+            "msg": {"text": "noted"}}),
+        json!({"sessionId": SESSION, "seq": 12, "dir": "in", "kind": "agent_message",
+            "msg": {"text": "later"}}),
+    ];
+    let fixture = Fixture { page, ..Fixture::default() };
+    let (_fake, mux, surface, mut owner) = bridged_with("fork-bundle", &room, fixture);
+    mux.set_share_fork_masker(acpmux::secret_scan::mask);
+    let (share, [ann, _], conn) = two_guests(&room, &mut owner, surface);
+    let id = share["share_id"].as_str().unwrap().to_owned();
+    room.send(redeem("r1", "attempt-view", &share["secret"]));
+    let viewer = room.frame(conn)["guest_id"].as_str().unwrap().to_owned();
+    for (fork, guest) in [("f1", viewer.as_str()), ("f2", "nobody")] {
+        room.send(json!({"v": 1, "t": "guest_fork", "fork_id": fork, "guest_id": guest}));
+        assert_eq!(
+            room.next(conn, "fork_refused"),
+            json!({"v": 1, "t": "fork_refused", "fork_id": fork, "reason": "share.forbidden"})
+        );
+    }
+    // A fork id unfit for the upload's path is not answered.
+    room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "../x", "guest_id": ann}));
+    room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "f3", "guest_id": ann, "through": 11}));
+    // The share's own PUTs (its create) come first; the fork's is the one at its path.
+    let fork_path = format!("/v1/chat-shares/{id}/forks/f3");
+    let (path, bearer, body) = loop {
+        let (path, bearer, body) = room.request("PUT");
+        if path.contains("/forks/") {
+            break (path, bearer, body);
+        }
+    };
+    assert_eq!(path, fork_path);
+    assert_eq!(bearer, "host-token-1");
+    let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["env", "format", "records", "source"], "no folder: no repo");
+    assert_eq!(body["format"], "cmux.share-fork.v1");
+    // The fake's attach page opens with its own prompt (seq 1, `agent_session_attach_tests`), which
+    // the guest is relayed too: two prompts through seq 11.
+    assert_eq!(
+        (body["source"]["turn"].clone(), body["source"]["through_seq"].clone()),
+        (json!(2), json!(11)),
+        "{body}"
+    );
+    let seqs: Vec<u64> =
+        body["records"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, [1, 10, 11], "through 11: not the later record 12");
+    assert!(!body.to_string().contains(&secret), "{body}");
+    room.none(
+        "a refusal of the uploaded fork",
+        |s| matches!(s, Seen::Frame { frame, .. } if frame["t"] == "fork_refused"),
+    );
+}

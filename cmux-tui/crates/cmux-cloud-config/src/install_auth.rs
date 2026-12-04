@@ -567,7 +567,12 @@ fn reply(status: u16, body: &str) -> Result<Map<String, Value>, Error> {
         });
     };
     if !(200..300).contains(&status) {
-        let code = reply.get("code").and_then(Value::as_str);
+        // A refusal names its code at the top (`{"code": ...}`, the auth routes) or inside `error`
+        // (`{"error": {"code": ...}}`, the build-space gate production answers a dev build with):
+        // either is the refusal's name, so a log says `build_space.not_allowed`, not `http_403`.
+        let code = reply.get("code").and_then(Value::as_str).or_else(|| {
+            reply.get("error").and_then(|error| error.get("code")).and_then(Value::as_str)
+        });
         if code == Some("client.too_old") {
             return Err(Error::ClientTooOld {
                 minimum_version: reply

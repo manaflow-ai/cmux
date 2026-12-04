@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -826,6 +827,17 @@ class NativeShapes(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("AgentSubagent shows a connection state ('Disconnected')", out)
 
+    def test_a_row_naming_a_qualified_action_type_is_an_action(self):
+        """A Rust view's row decoded in Swift names the action type through its owner
+        (`var action: HomeChiefConnection.Action?`, ChiefConnectionsView since #70307): still the person's action."""
+        tree = Tree(self)
+        tree.write(f"{IOS}/ChiefConnectionsView.swift",
+                   "struct ChiefConnectionsView {\n"
+                   "    struct Row { var status: String; var action: HomeChiefConnection.Action? }\n"
+                   "    var notConnected: String { \"Not connected\" }\n}\n")
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+
     def test_a_sidebar_section_that_activates_its_rows_is_an_action(self):
         """A sidebar section whose rows click through `activate(_ id: LayoutItemID)` (Mac HostsSidebar: a
         Connecting row opens the workspace once connected) carries the person's action; a section without it does not."""
@@ -1099,6 +1111,37 @@ class Allowlist(unittest.TestCase):
             ccn.main(["--root", str(tree.root), "--write-allowlist"])
         rows = ccn.read_allowlist((tree.root / ALLOWLIST).read_text(encoding="utf-8"))
         self.assertEqual(list(rows), [self.NOTICE])
+
+
+class ActionStems(unittest.TestCase):
+    def test_every_person_action_has_a_stem(self):
+        """PERSON_ACTION_STEMS skips text with no stem (#65174): an alternative of PERSON_ACTIONS with no stem in it
+        never matches (`<form onSubmit=` was skipped, 2026-11-29), so each top-level alternative names one."""
+        pattern, depth, alternatives, start = ccn.PERSON_ACTIONS.pattern, 0, [], 0
+        index, in_class = 0, False
+        while index < len(pattern):
+            char = pattern[index]
+            if char == "\\":
+                index += 2
+                continue
+            if in_class:
+                in_class = char != "]"
+            elif char == "[":
+                in_class = True
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char == "|" and depth == 1:
+                alternatives.append(pattern[start:index])
+                start = index + 1
+            index += 1
+        alternatives.append(pattern[start:])
+        self.assertGreater(len(alternatives), 10)
+        for alternative in alternatives:
+            literal = re.sub(r"\\(.)", r"\1", alternative)
+            with self.subTest(alternative=alternative):
+                self.assertTrue(any(stem in literal for stem in ccn.PERSON_ACTION_STEMS), alternative)
 
 
 class SharedBound(unittest.TestCase):

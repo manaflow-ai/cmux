@@ -339,12 +339,6 @@ pub(super) fn refused_as(e: &anyhow::Error, code: &str) -> bool {
     format!("{e:#}").contains(code)
 }
 
-/// Whether a daemon's `initialize` or `_acpmux/status` reply lists pre-copy.
-pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
-    let ids = reply.pointer(pointer).and_then(Value::as_array);
-    ids.is_some_and(|ids| ids.iter().any(|id| id == crate::capabilities::TRANSFER_PRECOPY))
-}
-
 /// The chat's history as of now staged on `dst`, with no freeze, when both daemons list
 /// pre-copy (`live` module docs: in rounds, resumed, compressed); `Ok(None)` (a full move) when
 /// either does not or a step fails; `Err` only when the copy would be too slow
@@ -782,6 +776,9 @@ async fn copy(
         // Only in the finish: never the manifest, a log or the answer (`hub/transfer_in.rs`).
         if let Some(values) = offer.to_finish() {
             finish.set(crate::chat_secrets::MOVE_FIELD, values);
+            // The names, for the target to check again against its own start env: it sets only
+            // those it lacks (`Hub::offers_lacking`), as for a move over the hub.
+            finish.set("envAsk", json!({"names": offer.names().collect::<Vec<_>>()}));
         }
         // The target rebinds the chat's namespace manifest only to its own folder
         // (`hub/transfer_in.rs`); absent, as from an older client, it records one anew.

@@ -19,6 +19,8 @@ use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceOperation;
 use crate::{AgentState, MuxEvent};
 
+pub(crate) mod input_signal;
+
 pub(crate) const CAPABILITY: &str = "vm-activity-v1";
 /// Advertised with [`CAPABILITY`] by a daemon whose activity also carries the wake-to-first-echo marks
 /// (`last_person_attach_at_ms`, `echo_input_at_ms`, `echo_at_ms`): the Cloud agent's resume timing
@@ -93,6 +95,8 @@ impl Shared {
 #[derive(Default)]
 pub(crate) struct ActivityStream {
     shared: Arc<Shared>,
+    /// `terminal.input` for extensions: the same person's keys, counted per terminal and throttled.
+    pub(crate) input: input_signal::InputSignal,
     /// The mux's stage S1 switch: a person's key notes its input time with no lock.
     lock_free: AtomicBool,
 }
@@ -104,7 +108,11 @@ fn now_ms() -> u64 {
 impl ActivityStream {
     /// A stream whose person input notes take no lock when `lock_free` (the mux's stage S1 switch).
     pub(crate) fn new(lock_free: bool) -> Self {
-        Self { shared: Arc::default(), lock_free: AtomicBool::new(lock_free) }
+        Self {
+            shared: Arc::default(),
+            input: Default::default(),
+            lock_free: AtomicBool::new(lock_free),
+        }
     }
 
     /// Turns stage S1 on or off (tests).
@@ -299,7 +307,7 @@ impl ActivityStream {
 /// attached to a surface whose `set-client-info` kind is a person's client. Agents and
 /// automation (no attach, or another kind) never count, so they cannot keep a machine awake.
 fn is_person(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
     state.clients.get(&client).is_some_and(|c| {
         c.origin.derive() == RequestOrigin::User
             || (!c.attached.is_empty()
@@ -311,7 +319,7 @@ fn is_person(mux: &Mux, client: u64) -> bool {
 /// one whose `set-client-info` kind is a person's client or a person's chat client. An observer,
 /// an agent, a timer or automation (no kind, or another kind) never counts.
 pub(super) fn is_chat_person(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
     state.clients.get(&client).is_some_and(|c| {
         c.origin.derive() == RequestOrigin::User
             || c.kind
@@ -346,6 +354,34 @@ pub(super) fn note_resource_input(
     }
 }
 
+/// The terminal id a v2 `terminal.input.write` or `terminal.input.keys` names (`term_…`), the only
+/// typing `terminal.input` counts on this path; a selector such as `current` names none.
+pub(super) fn typed_terminal(
+    operation: ResourceOperation,
+    selectors: &crate::ResourceSelectors,
+) -> Option<String> {
+    matches!(
+        operation,
+        ResourceOperation::TerminalInputWrite | ResourceOperation::TerminalInputKeys
+    )
+    .then(|| selectors.terminal.clone())
+    .flatten()
+    .filter(|terminal| terminal.starts_with("term_"))
+}
+
+/// A person's v2 typing that succeeded counts toward its terminal's next `terminal.input` event
+/// (`server/activity/input_signal.rs`); an agent's or a script's never does.
+pub(super) fn note_resource_typing(
+    mux: &Mux,
+    client: u64,
+    terminal: Option<&str>,
+    response: &Value,
+) {
+    if terminal.is_some() && response["ok"] == true && is_person(mux, client) {
+        mux.activity.input.note(terminal);
+    }
+}
+
 /// The echo marks' JSON: each is null until it happened.
 fn echo_json(echo: &EchoMarks) -> Value {
     let at = |a: &AtomicU64| Some(a.load(Ordering::Relaxed)).filter(|ms| *ms != 0);
@@ -363,7 +399,7 @@ fn snapshot(
     echo: &EchoMarks,
 ) -> Value {
     let attached_clients = {
-        let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .clients
             .values()

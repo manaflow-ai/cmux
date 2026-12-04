@@ -105,6 +105,10 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&value)?);
             Ok(())
         }
+        HarnessCmd::Route { id } => {
+            println!("{}", crate::joined_model_plane::route_word(&id));
+            Ok(())
+        }
         HarnessCmd::List { folder: None } => list(json_out),
         HarnessCmd::List { folder: Some(dir) } => super::harness_folder::list(&dir, json_out),
         HarnessCmd::Enable { id, folder, yes } => {
@@ -334,6 +338,14 @@ async fn add_endpoint_cmd(
     };
     let mut p = p.clone();
     let sources = ProfileSources::current();
+    crate::harness_admin::resolve_cmux_models(
+        &mut p,
+        value.is_some(),
+        crate::agent_tools::cmux_cli(),
+        |cmux| async move { crate::hosted_mcp::signed_in_platform(cmux.as_os_str()).await },
+    )
+    .await
+    .map_err(|e| anyhow!("{e}"))?;
     crate::harness_admin::fetch_endpoint_models(
         &mut p,
         value.as_ref().map(|v| v.as_str()),
@@ -1072,6 +1084,7 @@ pub async fn doctor(cfg: &Config, id: &str, opts: &DoctorOptions) -> DoctorRepor
         let text = if code == "keychain_locked" {
             "Unlock your Mac's keychain to use GitHub Copilot."
         } else {
+            // retry-prompt-ok: only the person can sign in to GitHub Copilot again
             "Reconnect GitHub Copilot in Settings > Models."
         };
         r.push("auth", StepStatus::Fail, text, None);
@@ -1523,7 +1536,7 @@ async fn handshake(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "harness_tests.rs"]
 mod tests;
 
@@ -1608,6 +1621,6 @@ impl StderrTail {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "harness_stderr_tail_tests.rs"]
 mod stderr_tail_tests;

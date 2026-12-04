@@ -109,9 +109,9 @@ fallback_pid=""
 phase "fallback (waited $(( SECONDS - began ))s here)" "$fallback_began"
 if (( fallback_rc == 0 )); then
   resolved="$(cat "$fallback_out")"
-  fallback_commit="$(sed -n 's/^commit=//p' <<<"$resolved" | head -1)"
-  fallback_key="$(sed -n 's/^key=//p' <<<"$resolved" | head -1)"
-  fallback_source="$(sed -n 's/^source_commit=//p' <<<"$resolved" | head -1)"
+  fallback_commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
+  fallback_key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$resolved") | head -1)"
+  fallback_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$resolved") | head -1)"
   if [[ "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ && "$fallback_key" != "$key" ]]; then
     fallback="$fallback_commit $fallback_key"
     fallback_note="tree \`$fallback_key\` of \`${fallback_source:-?}\`, published by \`$fallback_commit\`"
@@ -127,12 +127,20 @@ if [[ -n "$fallback" && "${fallback_source:-}" =~ ^[0-9a-f]{40}$ ]]; then
   fallback_depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && fallback_depth=(--depth=1)
   git cat-file -e "$fallback_source^{commit}" 2>/dev/null \
-    || bash scripts/ci/timeout.sh 90 git fetch -q --no-tags ${fallback_depth[@]+"${fallback_depth[@]}"} origin "$fallback_source" 2>/dev/null || true
+    || bash scripts/ci/timeout.sh 90 git fetch --no-recurse-submodules -q --no-tags ${fallback_depth[@]+"${fallback_depth[@]}"} origin "$fallback_source" 2>/dev/null || true
   covers_rc=0
-  covers="$(python3 scripts/ci/nightly_fallback_covers.py --app-commit "$TIP_SHA" --client-commit "$fallback_source" 2>/dev/null)" || covers_rc=$?
-  missing="$(sed -n 's/^missing=//p' <<<"$covers" | head -1)"
+  # The fallback-tree check older-tree-for-tip.sh (the nightly-next tick) and the bundle step ask too.
+  covers="$(python3 scripts/ci/nightly_fallback_covers.py --app-commit "$TIP_SHA" --client-commit "$fallback_source" \
+    --app-references . 2>/dev/null)" || covers_rc=$?
+  missing="$(sed -n 's/^missing=//p' < <(printf '%s\n' "$covers") | head -1)"
   phase "fallback capabilities (exit $covers_rc)" "$began"
-  if (( covers_rc == 1 )); then
+  if (( covers_rc == 3 )); then
+    # The tip's app fails check-app-capability-references.py: no tree passes the bundle's check, its own
+    # included, and the bundle step fails at once on it rather than wait for one.
+    echo "::warning title=cmux-tui tree::the tip's app fails check-app-capability-references.py, so no cmux-tui tree fits it; the bundle step will fail on it"
+    fallback=""
+    fallback_note="none: the tip's app fails check-app-capability-references.py, so no tree fits it"
+  elif (( covers_rc == 1 )); then
     echo "::warning title=cmux-tui tree::fallback tree $fallback_key of $fallback_source lacks ${missing}, which the tip's app needs; the bundle step waits for the tip's tree instead"
     fallback=""
     fallback_note="none: tree \`$fallback_key\` of \`$fallback_source\` lacks \`${missing}\`, which the tip's app needs; the bundle step waits for the tip's tree"

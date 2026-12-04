@@ -75,7 +75,7 @@ extension SidebarBridge {
         let apps = services.apps.client
         let store = services.machines.local.store
         let settings = services.settings
-        let refs = WorkspaceLayoutRefs(machines: services.machines)
+        let machines = services.machines // a fresh `WorkspaceLayoutRefs` per pass: its session map lives one pass
         // The default Chief's worn upload is the Chief item's picture; none keeps the plain glyph (no pet picture, Lawrence 2026-10-31).
         let chiefPicture = { [weak services] in services?.wornUpload(of: nil)?.still }
         let uploads = services.chiefAvatarUploads, pictures = services.chiefSidebarPictures
@@ -91,7 +91,7 @@ extension SidebarBridge {
         sectionsPass = SidebarSectionsPass(model: model, hold: hold, read: { () -> Inputs in
             _ = (apps.apps, ChiefSidebar.shared.status, DesignSettings.shared.appLanguage) // the language: titles are read below
             return (service.document, NotificationCenterService.unreadCount(store), home.unreadConversations.count,
-                    Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: refs, autoNames: settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, pageFace: pageFace, faces: faces), chiefPicture(), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true,
+                    Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: WorkspaceLayoutRefs(machines: machines), autoNames: settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, pageFace: pageFace, faces: faces), chiefPicture(), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true,
                     model.listedBuiltIns)
         }, values: { (inputs: Inputs) in
             let (layout, unread, homeUnread, shortcuts, workspaces, picture, showsStore, showsForum, showsFeed, listed) = inputs
@@ -153,13 +153,18 @@ extension SidebarBridge {
         return items
     }
 
-    /// The right-click menu of a layout item: Hide only on app items.
+    /// The right-click menu of a layout item: Hide only on app items. An item in Pinned leads with Unpin (Leo 2026-11-29: "there also needs to be the option to unpin").
     func layoutItemMenu(_ id: LayoutItemID) -> NSMenu? {
-        let tile = model.layout.item(id), item = tile ?? model.listedItem(id)
+        let tile = model.layout.item(id), item = tile ?? model.listedItem(id), target = ActionTargetRef(kind: .sidebarItem, id: id.rawValue)
+        let pinned = model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains(where: { $0.id == id }) == true
         let entries = services.registry.contextMenuEntries(for: .sidebarItem, removing: ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: item.map { SidebarTransientItem.chiefAnchors.contains($0.ref) } == true, isTile: tile != nil)
-            .union(Self.pendingEdits(id, document: services.sidebarDoc.store)).union(services.sidebarLayout.document.isTopRow(id) ? ["sidebar.item.remove"] : []))
-        return services.registry.makeContextMenu(for: .sidebarItem, target: ActionTargetRef(kind: .sidebarItem, id: id.rawValue),
-                                                 entries: entries, customize: true)
+            .union(Self.pendingEdits(id, document: services.sidebarDoc.store)).union(pinned || services.sidebarLayout.document.isTopRow(id) ? ["sidebar.item.remove"] : []))
+        let menu = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: entries, customize: true)
+        guard pinned else { return menu }
+        let unpin = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: [.action("sidebar.item.remove")]).items.filter { !$0.isSeparatorItem }
+        unpin.forEach { $0.menu?.removeItem($0) }
+        (unpin + (menu.items.isEmpty ? [] : [.separator()])).reversed().forEach { menu.insertItem($0, at: 0) }
+        return menu
     }
 
     /// The item menu rows an item `id` does not offer while its add waits for the daemon (a Chief just dragged in): an

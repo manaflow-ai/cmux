@@ -12,6 +12,9 @@ fn w3h_vocabulary_has_one_name_per_harness_and_source() {
     assert_eq!(harness_name("gemini-cli"), "gemini");
     assert_eq!(harness_name("ampcode"), "amp");
     assert_eq!(harness_name("agy"), "antigravity");
+    for alias in ["cursor", "cursor-agent", "cursor_agent", "Cursor CLI"] {
+        assert_eq!(harness_name(alias), "cursor", "{alias}");
+    }
     assert_eq!(harness_name("Pi"), "pi");
     assert_eq!(source_name("detected"), "plugin");
     assert_eq!(source_name("plugin"), "plugin");

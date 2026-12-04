@@ -390,7 +390,7 @@ pub(super) fn coming_home(out: &mut Out, epoch: u64, failed: bool, event: Event,
         // The laptop is the holder while it imports, so it renews; a failed import tries again.
         Event::Tick => {
             if out.due(now) {
-                if failed {
+                if failed && out.import_due(now) {
                     come_home(out, epoch);
                 }
                 out.renew(now);
@@ -405,6 +405,7 @@ pub(super) fn coming_home(out: &mut Out, epoch: u64, failed: bool, event: Event,
                     out.chat.fresh_at = sent_at;
                     // Parked and granted again while importing: import at the new epoch.
                     if answer.epoch != epoch {
+                        out.import_reset();
                         come_home(out, answer.epoch);
                     }
                 }
@@ -426,6 +427,7 @@ pub(super) fn coming_home(out: &mut Out, epoch: u64, failed: bool, event: Event,
                 out.to(State::ComingHome { epoch, failed: true });
                 out.renew(now);
             } else if done == epoch {
+                out.import_reset();
                 out.chat.snapshot = out.chat.snapshot.max(snapshot);
                 out.chat.too_large = false;
                 out.to(State::Holding { epoch });
@@ -439,6 +441,7 @@ pub(super) fn coming_home(out: &mut Out, epoch: u64, failed: bool, event: Event,
         }
         Event::ImportFailed { epoch: tried } => {
             if tried == epoch {
+                out.import_failed(now);
                 out.to(State::ComingHome { epoch, failed: true });
             }
         }

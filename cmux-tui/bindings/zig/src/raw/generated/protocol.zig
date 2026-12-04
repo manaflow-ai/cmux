@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208";
+pub const ir_sha256 = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1855,6 +1855,21 @@ pub const ProcessInfoResult = struct {
     /// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
     foreground_executable: wire.Field([]const u8) = .absent,
     pid: wire.Nullable(u32),
+};
+
+pub const ProgramResumeRecord = struct {
+    accepted_at_ms: u64,
+    argv: []const []const u8,
+    cwd: wire.Nullable([]const u8),
+    cwd_from_key: bool,
+    exited_at_ms: wire.Nullable(u64),
+    owner_pid: u32,
+    state: []const u8,
+    terminal_id: []const u8,
+};
+
+pub const ProgramResumeRecordsResult = struct {
+    records: []const ProgramResumeRecord,
 };
 
 pub const ProgramStatusState = enum {
@@ -7774,6 +7789,26 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
     );
 }
 
+pub const LiveAutoRequest = struct {
+    op: []const u8,
+    worktree: wire.Field([]const u8) = .absent,
+};
+
+pub const LiveAutoResult = JsonValue;
+
+pub fn liveAuto(client: anytype, request: LiveAutoRequest) !wire.Decoded(LiveAutoResult) {
+    return client.callTyped(
+        LiveAutoResult,
+        .{
+            .name = "live-auto",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "live-auto-v1",
+        },
+        request,
+    );
+}
+
 pub const MachineListeningTcpRequest = struct {};
 
 pub fn machineListeningTcp(client: anytype, request: MachineListeningTcpRequest) !wire.Decoded(MachineListeningTcpResult) {
@@ -8971,6 +9006,23 @@ pub fn processInfo(client: anytype, request: ProcessInfoRequest) !wire.Decoded(P
             .name = "process-info",
             .authority = "control",
             .since = 6,
+            .capability = null,
+        },
+        request,
+    );
+}
+
+pub const ProgramResumeRecordsRequest = struct {
+    terminal_id: wire.Field([]const u8) = .absent,
+};
+
+pub fn programResumeRecords(client: anytype, request: ProgramResumeRecordsRequest) !wire.Decoded(ProgramResumeRecordsResult) {
+    return client.callTyped(
+        ProgramResumeRecordsResult,
+        .{
+            .name = "program-resume-records",
+            .authority = "control",
+            .since = 12,
             .capability = null,
         },
         request,
@@ -11312,6 +11364,8 @@ pub fn updateBrowserProfile(client: anytype, request: UpdateBrowserProfileReques
 }
 
 pub const UpdateFrontendBrowserTabRequest = struct {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    engine: wire.Field([]const u8) = .absent,
     favicon_url: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     /// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -13508,7 +13562,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 317;
+pub const command_count: usize = 319;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -13662,6 +13716,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "list-terminals", .authority = "control", .since = 9, .capability = null, .stream = null },
     .{ .name = "list-workspace-groups", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "list-workspaces", .authority = "control", .since = 5, .capability = null, .stream = null },
+    .{ .name = "live-auto", .authority = "local-admin", .since = 12, .capability = "live-auto-v1", .stream = null },
     .{ .name = "machine-listening-tcp", .authority = "control", .since = 12, .capability = "machine-listening-tcp-v1", .stream = null },
     .{ .name = "machine-usage", .authority = "control", .since = 12, .capability = "machine-usage-v1", .stream = null },
     .{ .name = "mark-workspaces-provider-managed", .authority = "provider-authority", .since = 9, .capability = "provider-managed-workspace-authority-v2", .stream = null },
@@ -13709,6 +13764,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "ping", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "process-census", .authority = "local-admin", .since = 12, .capability = "process-census-v1", .stream = null },
     .{ .name = "process-info", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "program-resume-records", .authority = "control", .since = 12, .capability = null, .stream = null },
     .{ .name = "put-blob", .authority = "control", .since = 12, .capability = "icon-assets-v1", .stream = null },
     .{ .name = "put-frontend-projection", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "put-session", .authority = "control", .since = 12, .capability = "profiles-v1", .stream = null },

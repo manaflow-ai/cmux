@@ -10,7 +10,8 @@
 #     registry), the path the ios-kit step builds the kit in; its SourcePackages are the resolved SwiftPM checkouts,
 #     so a warm slot skips the package update (-skipPackageUpdates) and reads only Package.resolved's versions.
 #   - CmuxMobileLinkFFI.xcframework (gitignored): reused when its stamp names this tree's FFI key and the framework
-#     was not rewritten since; else scripts/ci/ios_link_ffi.sh (the build fleet's copy, or this Mac builds it).
+#     was not rewritten since; else scripts/ci/ios_link_ffi.sh --simulator-only (the build fleet's full copy, or this
+#     Mac builds the simulator slice alone: every test and build here is for the simulator).
 #   - xcodegen: the pinned release cmux-next-ios-sim.sh uses, checksum-verified, in the runner's tool cache.
 #
 #   PLAN='{"tests":["CmuxMobileShellTests"],"build":false,"app":false}' bash scripts/ci/ios_fast_verdict.sh
@@ -48,21 +49,45 @@ linux_pid=""
 linux_t0=$SECONDS
 linux_start() {
   [[ -n "$app" && "$linux_mode" != off ]] || return 0
-  if [[ ! -x "$linux_client" ]]; then
-    echo "app build on Linux: no build fleet client on ${RUNNER_NAME:-this Mac}; the Mac builds it"
+  local sha via
+  sha="$(git rev-parse HEAD)"
+  # A Mac off the tailnet (every Blacksmith Mac) has no client: there the job's own GitHub OIDC token submits the same
+  # build to the controller's public route (scripts/ci/fleet_ios_build.py, same exit codes). The route builds only the
+  # token's commit, so it is used only when that is the commit checked out here: a pull_request run checks out
+  # github.sha, a dispatched verdict (ios-fast-verdict-dispatch.yml) a merge commit the token does not name.
+  # Before this, 0 of 10 ios-fast runs from 05:20Z to 08:20Z on 2026-11-29 (all on Blacksmith Macs) recorded a shadow.
+  if [[ -x "$linux_client" ]]; then
+    via=client
+  elif [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && "${GITHUB_SHA:-}" == "$sha" ]]; then
+    via=oidc
+  else
+    if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+      echo "app build on Linux: no build fleet client on ${RUNNER_NAME:-this Mac}, and this checkout ($sha) is not the token's commit (${GITHUB_SHA:-none}), so the public route cannot build it; the Mac builds it"
+    else
+      echo "app build on Linux: no build fleet client on ${RUNNER_NAME:-this Mac}; the Mac builds it"
+    fi
     linux_mode=off
     return 0
   fi
-  local sha
-  sha="$(git rev-parse HEAD)"
   rm -rf "$linux_dir" && mkdir -p "$linux_dir"
   # Bounded inside the job's 40 min: 300 s for a Linux worker to claim it, 1200 s to build.
-  ( "$linux_client" ios-build --what sim-products --ref "$sha" --out "$linux_dir/out" \
-      --timeout "${IOS_FAST_LINUX_TIMEOUT:-1200}" --queue-timeout "${IOS_FAST_LINUX_QUEUE_TIMEOUT:-300}" \
-      > "$linux_dir/log" 2>&1
-    echo "$?" > "$linux_dir/exit" ) &
+  if [[ "$via" == client ]]; then
+    ( "$linux_client" ios-build --what sim-products --ref "$sha" --out "$linux_dir/out" \
+        --timeout "${IOS_FAST_LINUX_TIMEOUT:-1200}" --queue-timeout "${IOS_FAST_LINUX_QUEUE_TIMEOUT:-300}" \
+        > "$linux_dir/log" 2>&1
+      echo "$?" > "$linux_dir/exit" ) &
+  else
+    ( python3 -I "${IOS_FAST_LINUX_PUBLIC:-$GITHUB_WORKSPACE_ROOT/scripts/ci/fleet_ios_build.py}" --what sim-products \
+        --out "$linux_dir/out" --timeout "${IOS_FAST_LINUX_TIMEOUT:-1200}" \
+        --queue-timeout "${IOS_FAST_LINUX_QUEUE_TIMEOUT:-300}" > "$linux_dir/log" 2>&1
+      echo "$?" > "$linux_dir/exit" ) &
+  fi
   linux_pid=$!
-  echo "app build on Linux ($linux_mode): build fleet ios-build sim-products at $sha"
+  if [[ "$via" == client ]]; then
+    echo "app build on Linux ($linux_mode): build fleet ios-build sim-products at $sha"
+  else
+    echo "app build on Linux ($linux_mode): build fleet ios-build sim-products at $sha, by this job's OIDC token (no client on ${RUNNER_NAME:-this Mac})"
+  fi
 }
 # Echoes the Linux leg's exit (0 built, 1 failed, else no answer, `wait` past the bound). Waits up to $1 s.
 linux_collect() {
@@ -85,6 +110,14 @@ trap linux_stop EXIT
 linux_start
 
 # --- CmuxMobileLinkFFI.xcframework -------------------------------------------------------------------------------
+# The kit tests need an iPhone simulator (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest). A Mac without one failed the kit at once, but the job still fetched
+# the FFI and built the app cold until its 40 min limit cancelled it, a cancel, not a red (jobs 141164860816,
+# 141182027021, 2026-11-29). With tests planned, the verdict fails here, in seconds, with the cause.
+if [[ -n "$tests" ]] && ! python3 -I scripts/ci/ios_sim_udid.py >/dev/null; then
+  echo "::error title=iOS fast verdict::no available iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
+  exit 1
+fi
+
 t=$SECONDS
 xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
 stamp=cmux-next-ios/CmuxMobileKit/Frameworks/.ios-fast-verdict-ffi
@@ -96,7 +129,9 @@ if [[ -n "$key" && -f "$xcf/Info.plist" && -f "$stamp" && "$(cat "$stamp")" == "
 else
   rm -f "$stamp"
   (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal) || exit 1
-  bash scripts/ci/ios_link_ffi.sh 8 || exit 1
+  # The simulator slice is all this verdict runs: a Mac fallback skips the device slice and the host library build
+  # (run 46454351608 built all four in 22 min and hit the job limit before its tests finished).
+  bash scripts/ci/ios_link_ffi.sh 8 --simulator-only || exit 1
   # A Mac build rewrites the bindings, and they still typecheck when stale, so check them against the checked-in
   # copy here as ci/steps.toml's ios-kit steps do. Without this, a PR whose full ios job is skipped passes with stale
   # bindings and turns base red (cmux#62170: pane_filter_default checksum 6491 vs 37152, fixed by #64446).
@@ -148,7 +183,7 @@ app_verdict() {
 
 # --- the kit: the changed targets' tests, or its test bundle built ------------------------------------------------
 kit() {
-  local t=$SECONDS status=0 udid bundle
+  local t=$SECONDS status=0 udid bundle test_exit=0 failed_file failed_ids rerun_only id
   udid="$(python3 -I scripts/ci/ios_sim_udid.py)" || return 1
   bundle="$tmp/ios-fast.xcresult"
   rm -rf "$bundle"
@@ -184,16 +219,20 @@ kit() {
       --timeout-seconds "${IOS_FAST_TEST_TIMEOUT_SECONDS:-2100}" --stall-seconds "${IOS_FAST_TEST_STALL_SECONDS:-300}" \
       --sample-also 'iPhoneSimulator\.platform/.*xctest|CoreSimulator/Devices/'"$udid"'/.*\.xctest' \
       --label "iOS fast verdict kit tests ($tests)" -- \
-      xcodebuild test-without-building "${test_common[@]}" "${only[@]}" -resultBundlePath "$bundle") || status=1
-    # The counts and every failure, from the result bundle.
+      xcodebuild test-without-building "${test_common[@]}" "${only[@]}" -resultBundlePath "$bundle") || test_exit=$?
+    (( test_exit )) && status=1
+    # The counts and every failure, from the result bundle; the failed cases' -only-testing ids go to $failed_file.
+    failed_file="$tmp/ios-fast-failed.txt"
+    : > "$failed_file"
     xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null | python3 -I -c '
 import json, sys
-counts = {}
+counts, failed = {}, []
 def walk(node, path):
     if node.get("nodeType") == "Test Case":
         counts[node.get("result")] = counts.get(node.get("result"), 0) + 1
         if node.get("result") == "Failed":
             print("FAILED:", " / ".join(path))
+            failed.append("/".join(path[1:]))
     for child in node.get("children", []):
         if child.get("nodeType") == "Failure Message":
             print("   ", child.get("name"))
@@ -202,8 +241,42 @@ def walk(node, path):
 for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-' | tee -a "$summary" || echo "::warning::could not read the result bundle"
+if counts.get("Passed"):
+    open(sys.argv[1], "w").write("".join(f"{t}\n" for t in failed))
+' "$failed_file" | tee -a "$summary" || echo "::warning::could not read the result bundle"
     phase "kit tests ($tests)" $((SECONDS - t))
+    # FLAKE_RERUN_ALONE: a timing test that failed among a full suite (a deadline, a wait, a snapshot taken before
+    # the page drew) is run again by itself, once. Three different ones each failed one run that its rerun passed
+    # (jobs 141377553514 TabCardPreviewTests, 141345074330 WorkspaceSyncKnownTests, 141321463145 a latency test,
+    # 2026-11-29; NOW's false reds). Only a test failure: a hang or a timeout (the watchdog's 124, a signal's 128+)
+    # stays red, and so do more than IOS_FAST_FLAKE_RERUN_MAX failed cases. A pass prints a warning naming each one,
+    # so a flaky test stays visible; a second failure is the verdict.
+    # A read loop, not mapfile: the Macs run /bin/bash 3.2, which has no mapfile, and under set -u the array it never
+    # filled crashed the verdict after real failures ("mapfile: command not found", then "failed_ids: unbound
+    # variable", cmux#70817 run 46566464554), hiding which tests failed.
+    failed_ids=()
+    if [[ -s "$failed_file" ]]; then
+      while IFS= read -r id || [[ -n "$id" ]]; do [[ -n "$id" ]] && failed_ids+=("$id"); done < "$failed_file"
+    fi
+    if (( test_exit > 0 && test_exit < 124 )) && (( ${#failed_ids[@]} >= 1 &&
+      ${#failed_ids[@]} <= ${IOS_FAST_FLAKE_RERUN_MAX:-3} )); then
+      rerun_only=()
+      for id in "${failed_ids[@]}"; do rerun_only+=("-only-testing:$id"); done
+      echo "iOS fast verdict: rerunning ${#failed_ids[@]} failed case(s) alone: ${failed_ids[*]}"
+      rm -rf "$tmp/ios-fast-rerun.xcresult"
+      t=$SECONDS
+      if (cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$width" python3 -I "$GITHUB_WORKSPACE_ROOT/scripts/ci/hung_test_watchdog.py" \
+        --timeout-seconds 600 --stall-seconds "${IOS_FAST_TEST_STALL_SECONDS:-300}" \
+        --label "iOS fast verdict kit rerun (${failed_ids[*]})" -- \
+        xcodebuild test-without-building "${test_common[@]}" "${rerun_only[@]}" -resultBundlePath "$tmp/ios-fast-rerun.xcresult"); then
+        for id in "${failed_ids[@]}"; do
+          echo "::warning title=iOS fast verdict::$id failed beside the suite, then passed run alone: a flaky test (timing); fix it"
+        done
+        echo "Flaky (passed alone on rerun): ${failed_ids[*]}" >> "$summary"
+        status=0
+      fi
+      phase "kit rerun of the failed cases" $((SECONDS - t))
+    fi
   else
     (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${common[@]}") || status=1
     phase "kit build for testing" $((SECONDS - t))

@@ -73,9 +73,9 @@ const MACHINE_GRACE: Duration = Duration::from_secs(30 * 60);
 /// `--from-folder`, `--no-folder`, `--cwd` on the machine, `--wait`, `--timeout`, `--timings`,
 /// `--attach`, no prompt: each is the Cloud start's own, or its refusal).
 ///
-/// `--name` is taken: the Cloud start refuses it (a Cloud chat has no name of its own), but the
-/// chat here takes it (`agents chat new --name`), and its move carries the name to the machine
-/// (`transfer_in`'s `name`), so a named Cloud start runs at once instead of refusing.
+/// `--name` is taken: the chat here takes it (`agents chat new --name`), and its move carries the
+/// name to the machine (`transfer_in`'s `name`). `--force` is not: its `NAME-2` to `NAME-9` is the
+/// Cloud start's own (`cloud start-chat --force`).
 ///
 /// `--attach` is taken only when `attach` (the flag, [`attach_on`]) says so: the chat here gets the
 /// files with its first prompt (small ones inline, larger ones uploaded to it), and a move does not
@@ -94,7 +94,12 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
         && !start.wait
         && start.timeout.is_none()
         && !start.allow_large
-        && !start.timings;
+        && !start.timings
+        // The Cloud start's own: a chat started here first would drop them.
+        && start.account.is_none()
+        && !start.make_room
+        && !start.no_focus
+        && !start.force;
     match machine {
         _ if !plain => None,
         Machine::New => Some("new".to_owned()),
@@ -106,7 +111,7 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
 /// The plan id in a `cloud.plan.get` answer (`/v1/read` answers `{value}`; the plan is its
 /// `plan_id`): `plan_id`, `planId` or `id`, at the top, under `value` or under `plan`, or `plan`
 /// itself as text.
-pub(super) fn plan_of(answer: &Value) -> Option<String> {
+pub(in crate::cli) fn plan_of(answer: &Value) -> Option<String> {
     let answer = answer.get("value").filter(|value| value.is_object()).unwrap_or(answer);
     let inner = answer.get("plan");
     [answer, inner.unwrap_or(&Value::Null)]
@@ -138,14 +143,14 @@ pub(super) fn account(
 }
 
 /// Whether a hybrid start takes `--attach` ([`crate::feature_flags::hybrid_attach_enabled`]).
-fn attach_on() -> bool {
+pub(super) fn attach_on() -> bool {
     crate::feature_flags::hybrid_attach_enabled(
         &|name| std::env::var(name).ok(),
         &crate::feature_flags::disables,
     )
 }
 
-fn flag() -> Option<bool> {
+pub(super) fn flag() -> Option<bool> {
     crate::feature_flags::hybrid_chat_start_flag(
         &|name| std::env::var(name).ok(),
         &crate::feature_flags::disables,
@@ -157,13 +162,18 @@ fn flag() -> Option<bool> {
 /// the person's own plan), read with a token the app mints for its current team. None when either
 /// read fails: the start stays the Cloud one.
 fn read_plan() -> Option<String> {
+    plan_of(&read_plan_answer()?)
+}
+
+/// The raw `cloud.plan.get` answer for the app's current team (also what `cmux billing status`
+/// shows as the Cloud plan). None when the token or the read fails.
+pub(in crate::cli) fn read_plan_answer() -> Option<Value> {
     let token = super::super::auth_token::app_token_in(None).ok()?;
     let platform =
         super::super::Platform::new(token.api_origin, token.token.to_string(), PLAN_TIMEOUT)
             .ok()?
             .with_team(Some(token.team));
-    let answer = platform.post("/v1/read", json!({"op": "cloud.plan.get", "params": {}})).ok()?;
-    plan_of(&answer)
+    platform.post("/v1/read", json!({"op": "cloud.plan.get", "params": {}})).ok()
 }
 
 fn account_of(global: &GlobalArgs, flag: Option<bool>) -> Account {

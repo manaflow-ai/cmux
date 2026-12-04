@@ -4,7 +4,7 @@
  */
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
-import { backgroundCap, durableObjectCreateAdmission, type CreateAdmissionSettings } from "../../src/limits/create-admission.ts";
+import { durableObjectCreateAdmission, type CreateAdmissionSettings } from "../../src/limits/create-admission.ts";
 import { bearer } from "../support/endpoints.ts";
 import { makeHarness } from "../support/harness.ts";
 
@@ -14,8 +14,8 @@ afterEach(async () => { await current?.dispose(); current = undefined; });
 
 const N = 30;
 const M = 3;
-/** One tenant holds at most its share of the M slots (#64283), so a single team's burst sends this many. */
-const SHARE = backgroundCap(M);
+/** A team alone in the queue may hold all M slots: its cap-1 share (#64283) binds only while another tenant waits. */
+const SHARE = M;
 const QUEUE_WAIT_MS = 1_000;
 
 /** One queue object per test: a fresh name, so tests never share slots. */
@@ -124,6 +124,23 @@ it("queues a create behind a full queue and sends it when a slot frees within th
   expect((await first).status).toBe(201);
   expect((await second).status).toBe(201);
   expect(provider.peak).toBe(1);
+});
+
+it("refuses a create past its own deadline once, as createPastDeadline (not the retryable createQueueFull), and sends nothing", async () => {
+  // Staging 2026-11-29 11:41-17:40Z: 127 of 512 refusals were creates already past their deadline, named
+  // createQueueFull, so the platform retried each, up to attempt 8, though no retry under that deadline could finish.
+  const t = (current = await makeHarness({ createAdmission: admission({ cap: M, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 }) }));
+  const key = await t.addKey("team_alpha", ["vm:write"]);
+  const log = lines("vm_create");
+  try {
+    const made = await t.request("/v1/vms", { ...bearer(key), "idempotency-key": "late", "x-cmux-create-deadline": String(Date.now() - 1) }, { method: "POST", body: { labels: { role: "late" } } });
+    expect(made.status).toBe(503);
+    expect(await made.json()).toMatchObject({ message: "The cmux VM service is temporarily unavailable (vm-provider.createPastDeadline)" });
+    expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(0);
+    expect(log.seen.filter((line) => line["admission"] !== undefined).map((line) => line["admission"])).toEqual(["past_deadline"]);
+  } finally {
+    log.restore();
+  }
 });
 
 it("refuses a create with a retryable 503 when the queue cannot be reached, and sends nothing", async () => {

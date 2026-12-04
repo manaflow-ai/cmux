@@ -8,7 +8,7 @@ import Testing
 /// Leo 2026-11-17, on a Cloud chat's start: "when the machine gets created, this whole chat thread
 /// blinks and loads again and then starts the response". The machine's chat page now draws out of
 /// sight in the window first (``AgentPaneView/paintParked(in:size:within:)``) and shows once painted.
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 @MainActor
 struct AgentPanePaintParkedTests {
     private actor NoHost: AgentPaneHostProviding {

@@ -26,6 +26,7 @@ agentPane.display.font.proseFamily
 agentPane.display.font.size
 agentPane.display.font.ui
 agentPane.display.font.uiFamily
+agentPane.display.framesPreview
 agentPane.display.fullWidth
 agentPane.display.harnessPlacement
 agentPane.display.headerBreadcrumb
@@ -36,6 +37,8 @@ agentPane.display.layout.messages
 agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
+agentPane.display.modelMenu.accountRow
+agentPane.display.modelMenu.searchField
 agentPane.display.modelPickerOrder
 agentPane.display.modelPickerStyle
 agentPane.display.ownHarnessUpdatesOnly
@@ -137,6 +140,7 @@ agents.defaults.claude.effort
 agents.defaults.claude.model
 agents.defaults.codex.effort
 agents.defaults.codex.model
+agents.desktopSessions.enabled
 agents.env
 agents.envExclude
 agents.guidance.claude
@@ -302,6 +306,7 @@ appearance.statusIndicator.animation
 appearance.statusIndicator.color
 appearance.statusIndicator.honorStatusStyle
 appearance.statusIndicator.iconSet
+appearance.statusIndicator.pulse
 appearance.statusIndicator.showAgentWorkingOnTabs
 appearance.statusIndicator.showPageLoading
 appearance.statusIndicator.size
@@ -369,6 +374,7 @@ browser.import.cookieBanner
 browser.import.cookieSync
 browser.import.enabled
 browser.keepNeighborTabsAwake
+browser.learnedWebKitSites
 browser.links.cmdClick
 browser.links.cmdShiftClick
 browser.links.middleClick
@@ -437,6 +443,7 @@ cloud.agentMemory.follow
 cloud.agentsStartWithoutAsking
 cloud.autoCloud
 cloud.defaultImage
+cloud.defaultMachineSize
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints
@@ -546,17 +553,20 @@ experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
 experiments.feed
+experiments.findGlass
 experiments.foldSummaryCounts
 experiments.forum
 experiments.forumCallCard
 experiments.glassToolbarGroups
 experiments.hoverLook
 experiments.introWalk
+experiments.lookDescriptions
 experiments.menuRowStates
 experiments.menuStyleV2
 experiments.palettePreview
 experiments.paletteV2
 experiments.quietConnect
+experiments.quietToasts
 experiments.seeThroughDock
 experiments.setupShelf
 experiments.startedTaskTitleChip
@@ -610,6 +620,7 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.autoCloud
 labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
@@ -756,10 +767,15 @@ remoteDesktop.quality
 remoteDesktop.sharpLinuxText
 screenshots.findTools
 screenshots.folders
+sessions.agentResumeNeverAsk
 sessions.allowFullAccess
+sessions.askAgentResume
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked
+sessions.lockdown
+sessions.lockdownHarnesses
+sessions.lockdownModels
 sessions.promptSuggestions
 sessions.resumeAgents
 shortcuts.showModifierHoldHints
@@ -1012,6 +1028,7 @@ ui.reducedBackgrounds
 updates.automatic
 updates.channel
 updates.checkAutomatically
+updates.checkExtensions
 updates.checkIntervalSeconds
 updates.daemon
 updates.downloadAutomatically

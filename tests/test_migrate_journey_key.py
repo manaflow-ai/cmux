@@ -16,6 +16,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "migrate-journey-pr.yml"
@@ -29,7 +36,8 @@ spec.loader.exec_module(mjk)
 def workflow_paths() -> list[str]:
     text = WORKFLOW.read_text()
     block = text.split("pull_request:", 1)[1].split("paths:", 1)[1].split("\n\n", 1)[0]
-    return [m.group(1) for m in re.finditer(r"^\s+- (\S+)$", block, re.M)]
+    # A YAML comment may follow an item (`- a/**  # why`): GitHub reads the item, so does this.
+    return [m.group(1) for m in re.finditer(r"^\s+- (\S+)(?:\s+#.*)?$", block, re.M)]
 
 
 def job_block(name: str) -> str:

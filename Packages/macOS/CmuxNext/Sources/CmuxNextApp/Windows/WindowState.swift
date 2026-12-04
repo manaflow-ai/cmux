@@ -72,6 +72,10 @@ final class WindowState: CloseSelectionWindow {
     }
     /// The workspace last shown in each profile, restored on switching back.
     var profileWorkspaces: [ProfileID: String] = [:]
+    /// The person changed this window's space with a space action (New Space, Switch to Space) while the sidebar hid
+    /// its switcher: the window's workspaces of other spaces show by switching to their space, as with the switcher
+    /// shown, never by a pin into this one (`WindowManager.keepsView`). Not persisted.
+    var switchesSpaces = false
     /// Profiles this window showed, most recent first (the fallback when the
     /// current profile loses its last workspace here).
     var profileRecency: [ProfileID] = []

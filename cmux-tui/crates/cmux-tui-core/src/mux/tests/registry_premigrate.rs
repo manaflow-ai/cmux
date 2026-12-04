@@ -63,8 +63,7 @@ fn stale_roster_store(session: &'static str) -> Store {
             .unwrap();
         }
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let db_path = registry_file(&root, session);
     assert!(db_path.is_file(), "{}", db_path.display());
     // No saved roster at all: the restore below folds from the first record
@@ -327,8 +326,7 @@ fn a_partial_premigration_and_the_background_replay_converge_on_a_cold_fold() {
     let roster = settled(&reopened).agent_roster.lock().unwrap().roster.snapshot();
     assert_eq!(agent_states(&roster), agent_states(&store.cold));
     assert_eq!(agent_states(&store.cold).len(), 4, "{}", store.cold);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
 }
 
 /// A premigration cut short (here at about 30% of the journal) is not served:
@@ -394,8 +392,7 @@ fn a_partial_premigration_seeds_the_rebuild_and_the_start_serves_the_saved_roste
             None
         );
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     // The next open finds the roster current and drops the used side file.
     drop(WorkspaceRegistry::open(&store.root, store.session).unwrap());
     assert!(!roster_side_file(&store.db_path).exists());

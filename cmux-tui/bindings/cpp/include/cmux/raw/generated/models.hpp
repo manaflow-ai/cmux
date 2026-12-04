@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208";
+inline constexpr std::string_view kProtocolIrSha256 = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -148,6 +148,8 @@ struct PaneSurfaceResult;
 struct PhoneLinkOfferResult;
 struct PingResult;
 struct ProcessInfoResult;
+struct ProgramResumeRecord;
+struct ProgramResumeRecordsResult;
 enum class ProgramStatusState;
 struct ProviderWorkspaceMutationResult;
 struct ReadScreenResult;
@@ -482,6 +484,7 @@ struct ListTerminalCommandsRequest;
 struct ListTerminalsRequest;
 struct ListWorkspaceGroupsRequest;
 struct ListWorkspacesRequest;
+struct LiveAutoRequest;
 struct MachineListeningTcpRequest;
 struct MachineUsageRequest;
 struct MarkWorkspacesProviderManagedRequest;
@@ -531,6 +534,7 @@ struct PinWorkspaceRequest;
 struct PingRequest;
 struct ProcessCensusRequest;
 struct ProcessInfoRequest;
+struct ProgramResumeRecordsRequest;
 struct PutBlobRequest;
 struct PutFrontendProjectionRequest;
 struct PutSessionRequest;
@@ -4043,6 +4047,12 @@ struct ListWorkspacesRequest {
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
 };
 
+struct LiveAutoRequest {
+    std::string op{};
+    Field<std::string> worktree{};
+    friend bool operator==(const LiveAutoRequest&, const LiveAutoRequest&) = default;
+};
+
 enum class NotificationLevel {
     info,
     warning,
@@ -4842,6 +4852,28 @@ struct ProcessInfoResult {
     Field<std::string> foreground_executable{};
     std::optional<std::uint32_t> pid{};
     friend bool operator==(const ProcessInfoResult&, const ProcessInfoResult&) = default;
+};
+
+struct ProgramResumeRecord {
+    std::uint64_t accepted_at_ms{};
+    std::vector<std::string> argv{};
+    std::optional<std::string> cwd{};
+    bool cwd_from_key{};
+    std::optional<std::uint64_t> exited_at_ms{};
+    std::uint32_t owner_pid{};
+    std::string state{};
+    std::string terminal_id{};
+    friend bool operator==(const ProgramResumeRecord&, const ProgramResumeRecord&) = default;
+};
+
+struct ProgramResumeRecordsRequest {
+    Field<std::string> terminal_id{};
+    friend bool operator==(const ProgramResumeRecordsRequest&, const ProgramResumeRecordsRequest&) = default;
+};
+
+struct ProgramResumeRecordsResult {
+    std::vector<ProgramResumeRecord> records{};
+    friend bool operator==(const ProgramResumeRecordsResult&, const ProgramResumeRecordsResult&) = default;
 };
 
 struct ProgramStatusChangedEvent {
@@ -6841,6 +6873,7 @@ struct UpdateBrowserProfileRequest {
 };
 
 struct UpdateFrontendBrowserTabRequest {
+    Field<std::string> engine{};
     Field<std::string> favicon_url{};
     Field<std::string> owner{};
     Field<std::string> profile_id{};
@@ -7886,6 +7919,18 @@ template <>
 struct Codec<ProcessInfoResult> {
     static Result<Json> encode(const ProcessInfoResult& value);
     static Result<ProcessInfoResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecord> {
+    static Result<Json> encode(const ProgramResumeRecord& value);
+    static Result<ProgramResumeRecord> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsResult> {
+    static Result<Json> encode(const ProgramResumeRecordsResult& value);
+    static Result<ProgramResumeRecordsResult> decode(const Json& value);
 };
 
 template <>
@@ -9893,6 +9938,12 @@ struct Codec<ListWorkspacesRequest> {
 };
 
 template <>
+struct Codec<LiveAutoRequest> {
+    static Result<Json> encode(const LiveAutoRequest& value);
+    static Result<LiveAutoRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<MachineListeningTcpRequest> {
     static Result<Json> encode(const MachineListeningTcpRequest& value);
     static Result<MachineListeningTcpRequest> decode(const Json& value);
@@ -10184,6 +10235,12 @@ template <>
 struct Codec<ProcessInfoRequest> {
     static Result<Json> encode(const ProcessInfoRequest& value);
     static Result<ProcessInfoRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsRequest> {
+    static Result<Json> encode(const ProgramResumeRecordsRequest& value);
+    static Result<ProgramResumeRecordsRequest> decode(const Json& value);
 };
 
 template <>

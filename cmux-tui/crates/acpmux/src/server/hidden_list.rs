@@ -1,0 +1,134 @@
+//! Hidden-page list-update suppression (`Conn::leaves_out_row`, `Conn::sync_list_hidden_locked`,
+//! and remote attach/view helpers).
+//!
+//! When a page is hidden (either via page-level `_acpmux/view {visible: false}` notification or
+//! because all of its attached chats—local or remote—are hidden with `quietHidden: true`),
+//! `interest` stops routing other chats' watch events to this connection and `Outbound` suppresses
+//! any in-flight list notices rather than queuing them until `shed_list_notices` triggers. On
+//! show, routing resumes and one `_acpmux/lagged` (`watch: true`, `reason: "hidden"`) catch-up
+//! notice is emitted if the list moved while hidden.
+
+use super::*;
+
+impl Conn {
+    /// Whether this connection currently represents a hidden page that should receive no other
+    /// chats' list updates (never a peer daemon's link): either `page_hidden` is set, or every
+    /// attached chat (local or remote) is hidden with `quiet_hidden`.
+    pub(super) fn is_list_hidden_locked(&self, subs: &HashMap<String, SubOpts>) -> bool {
+        if view::a_link(self) {
+            return false;
+        }
+        if self.page_hidden.load(Ordering::SeqCst) {
+            return true;
+        }
+        !subs.is_empty() && subs.values().all(|sub| sub.quiet_hidden && sub.hidden)
+    }
+
+    /// Fast lock-free check for whether other chats' list updates are currently paused for hiding.
+    pub(super) fn is_list_hidden(&self) -> bool {
+        self.list_hidden_at.load(Ordering::SeqCst) != 0
+    }
+
+    /// Synchronizes `interest` watch routing and `outbound` list pausing with the connection's
+    /// hidden state under `subs`' lock. Returns the number of missed list updates when leaving the
+    /// hidden state while watching (0 otherwise), so the caller can emit one catch-up notice.
+    pub(super) fn sync_list_hidden_locked(
+        &self,
+        hub: &Hub,
+        subs: &HashMap<String, SubOpts>,
+    ) -> u64 {
+        let hidden = self.is_list_hidden_locked(subs);
+        let was_hidden = self.list_hidden_at.load(Ordering::SeqCst);
+        if hidden {
+            if was_hidden == 0 {
+                let cursor = hub.list_cursor().0;
+                self.list_hidden_at.store(cursor.saturating_add(1), Ordering::SeqCst);
+                let _ = self.out.set_list_paused(true);
+                if self.watch_all.load(Ordering::SeqCst) {
+                    self.interest.set_watching(false);
+                }
+            }
+            return 0;
+        }
+        if was_hidden != 0 {
+            self.list_hidden_at.store(0, Ordering::SeqCst);
+            let paused_dropped = self.out.set_list_paused(false);
+            let rows_dropped = self.rows_left_out.swap(0, Ordering::SeqCst);
+            let seq_at_hide = was_hidden - 1;
+            let cursor_moved = hub.list_cursor().0.saturating_sub(seq_at_hide);
+            if self.watch_all.load(Ordering::SeqCst) {
+                *self.sent_rows.lock_or_recover() =
+                    session_patch::SentRows::bounded(session_patch::bound(self.raw_text));
+                self.interest.set_watching(true);
+                return paused_dropped.saturating_add(rows_dropped).max(cursor_moved);
+            }
+            return 0;
+        }
+        self.rows_left_out.swap(0, Ordering::SeqCst)
+    }
+
+    /// Sends one catch-up `_acpmux/lagged` (`watch: true`, `reason: "hidden"`) when `dropped > 0`.
+    pub(super) fn send_hidden_list_catchup(&self, dropped: u64) {
+        if dropped > 0 {
+            let notice =
+                json!({"dropped": dropped, "reason": "hidden", "watch": true, "sessionIds": []});
+            self.send(&Message::notification("_acpmux/lagged", notice));
+        }
+    }
+
+    /// Whether another chat's `session_changed` row is left out here: every chat this connection
+    /// attached (local or remote) is hidden from a client that draws nothing then
+    /// (`SubOpts::quiet_hidden`, the app's pane), or the page itself is marked hidden
+    /// (`page_hidden`). Counted under the lock `_acpmux/view` shows a chat under (`rows_left_out`).
+    // perf-hot: 1us acpmux-row-fanout (every row change, per watching connection)
+    pub(super) fn leaves_out_row(&self) -> bool {
+        let subs = self.subs.lock_or_recover();
+        if !self.is_list_hidden_locked(&subs) {
+            let rows = self.rows_left_out.swap(0, Ordering::SeqCst);
+            self.send_hidden_list_catchup(rows);
+            return false;
+        }
+        self.rows_left_out.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    /// Turns its watch on or off (`_acpmux/watch {enabled}`): off, the other chats' changes no
+    /// longer wake its fan-out (`interest.rs`); on, it hears from the next change (unless this
+    /// page is currently hidden, in which case routing resumes on show with one catch-up notice).
+    pub(super) fn set_watching(&self, on: bool, list_seq: u64) {
+        let subs = self.subs.lock_or_recover();
+        if on {
+            self.watch_all.store(true, Ordering::SeqCst);
+            if self.is_list_hidden_locked(&subs) {
+                self.list_hidden_at.store(list_seq.saturating_add(1), Ordering::SeqCst);
+                let _ = self.out.set_list_paused(true);
+                self.interest.set_watching(false);
+            } else {
+                self.interest.set_watching(true);
+            }
+        } else {
+            self.watch_all.store(false, Ordering::SeqCst);
+            self.interest.set_watching(false);
+            self.rows_left_out.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Builds `SubOpts` for a remote `_acpmux/attach`, preserving `visible` and `quietHidden`.
+pub(super) fn remote_attach_opts(conn: &Conn, params: &Value) -> Result<SubOpts, RpcError> {
+    let filter = crate::hub::EventFilter::parse(params.get("kinds"))?;
+    let event_stream = params.get("eventStream").and_then(Value::as_bool).unwrap_or(false);
+    let hidden = !view::shows_person(conn, params.get("visible"));
+    let quiet_hidden = params.get("quietHidden") == Some(&Value::Bool(true)) && !view::a_link(conn);
+    Ok(SubOpts { event_stream, filter, hidden, quiet_hidden, ..SubOpts::default() })
+}
+
+/// Updates local remote-sub visibility when an unauthored `_acpmux/view` is forwarded to a peer.
+pub(super) fn maybe_view_remote(hub: &Hub, conn: &Conn, m: &str, id: &str, params: &Value) {
+    if m == method::MUX_VIEW
+        && !crate::author::present(params)
+        && let Some(visible) = params.get("visible").and_then(Value::as_bool)
+    {
+        view::view_remote(hub, conn, id, visible);
+    }
+}

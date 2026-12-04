@@ -99,11 +99,14 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
         # publishing and artifact attestations accept only GitHub's OIDC from a hosted runner (.github/runners.json
         # pools.provenance, hosted: true). It read the provenance pool, which held that label, before it was frozen.
         hosted_required = pools.marked_jobs(text, pools.HOSTED_MARK)
+        # A root / fresh-host job marked `# ephemeral-required: why` takes a hosted one-job label (#69303).
+        one_job = pools.marked_jobs(text, pools.ONE_JOB_MARK)
         for job_id, job in (jobs or {}).items():
             if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
                 continue
             labels = [label for label in job_hits(job)
-                      if not (job_id in hosted_required and label.startswith("ubuntu-"))]
+                      if not (job_id in hosted_required and label.startswith("ubuntu-"))
+                      and not (job_id in one_job and pools.HOSTED_ONE_JOB.match(label))]
             if labels:
                 found.append((path.name, job_id, labels))
     return found

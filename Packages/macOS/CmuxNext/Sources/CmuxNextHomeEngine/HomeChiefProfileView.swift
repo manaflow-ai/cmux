@@ -18,28 +18,26 @@ import CmuxNextHome
 @MainActor
 public final class HomeChiefProfileView: NSView {
     /// Why the Computer tab has no screen; nil when it does.
-    public enum Gate: Equatable, Sendable {
+    public enum Gate: String, Codable, Equatable, Sendable {
         case paywall, needsCloudChief, notSetUp
         /// A Chief of this Mac that uses one of the person's Cloud machines (its desktop opens on its own).
         case machine
         /// A Chief of this Mac with no computer of its own yet: Set Up Computer gives it one, as a Cloud Chief's
         /// (the move to the Cloud and the Computer Use picker stay).
         case noComputer
-        /// The app could not read the plan and the Cloud service has not said either: the tab says why, with Try Again,
-        /// rather than an upsell or a Set Up the server may refuse (cmux issue 59902).
+        /// The app could not read the plan and the Cloud service has not said either: the tab says why and reads it
+        /// again on its own, rather than an upsell or a Set Up the server may refuse (cmux issue 59902).
         case planUnreadable
     }
 
     /// The gate for a read: the plan first, since the upsell is the same wherever the Chief runs. A Chief of this
     /// Mac uses the Cloud machine picked for it, else its own computer once it has one (`hasComputer`), else
-    /// `setsUp` offers one (``localComputer``).
+    /// `setsUp` offers one (``localComputer``). Rust's `chief_settings.profileGate`.
     /// `planUnreadable`: the plan read failed and nothing else says the plan allows it; a computer on screen still shows.
     public nonisolated static func gate(paid: Bool, cloudChief: Bool, hasComputer: Bool, machine: Bool = false, setsUp: Bool = false,
                                         planUnreadable: Bool = false) -> Gate? {
-        if planUnreadable, !hasComputer { return .planUnreadable }
-        guard paid else { return .paywall }
-        guard cloudChief else { return hasComputer ? nil : machine ? .machine : setsUp ? .noComputer : .needsCloudChief }
-        return hasComputer ? nil : .notSetUp
+        HomeChiefCardRules.profileGate(paid: paid, cloudChief: cloudChief, hasComputer: hasComputer, machine: machine, setsUp: setsUp,
+                                       planUnreadable: planUnreadable)
     }
 
     /// Why a Set Up Computer ask made no computer, when asking again as it is would not help.
@@ -93,8 +91,10 @@ public final class HomeChiefProfileView: NSView {
     public var onUpgrade: () -> Void = {}
     /// Why the plan could not be read (the app's last plan read failed and none is known); nil when it was read.
     public var planError: () -> String? = { nil } { didSet { refresh() } }
-    /// Try Again, when the plan could not be read: reads it again.
+    /// Reads the plan again: ``planRetry``'s attempt while the plan could not be read.
     public var onRetryPlan: () -> Void = {}
+    /// Reads the plan again on its own while the Computer tab says it could not be read (``followPlanRead(_:)``).
+    let planRetry = AutoRetry(owner: "chief.computer.planRead")
     /// Move to Cloud, for a Chief of this Mac.
     public var onMoveToCloud: () -> Void = {}
     /// Set Up Computer, for a Cloud Chief with none: asks the Cloud service to make it one (made in the
@@ -112,7 +112,7 @@ public final class HomeChiefProfileView: NSView {
     public var machineGone: (String) -> Bool = { _ in false } { didSet { refresh() } }
     /// The Set Up Computer ask in flight, or the reason the last one failed.
     var provisionAsk: ProvisionAsk = .idle
-    enum ProvisionAsk: Equatable { case idle, asking, failed, localLimit, unavailable }
+    enum ProvisionAsk: String, Codable, Equatable { case idle, asking, failed, localLimit, unavailable }
     /// All Chief Settings…, in the expanded page's Details.
     public var onSettings: () -> Void = {}
     /// Expand, on the screen: opens the expanded page (the popover only).
@@ -174,6 +174,7 @@ public final class HomeChiefProfileView: NSView {
             self?.onResize()
         }
         computer.onStatus = { [weak self] in self?.refresh() }
+        planRetry.setAttempt { [weak self] in self?.readPlanAgain() }
         controlBar.chief = { [weak self] in self?.name() ?? "" }
         controlBar.onChange = { [weak self] in self?.followControl() }
         controlBar.beforeGiveBack = { [weak self] in
@@ -304,6 +305,7 @@ public final class HomeChiefProfileView: NSView {
         shownGate = gate
         gateBox.isHidden = gate == nil
         showGate(gate)
+        followPlanRead(gate)
         controlBar.redraw()
         followControl()
         let shape = "\(tab.rawValue) \(String(describing: gate)) \(controlBar.isHidden)"

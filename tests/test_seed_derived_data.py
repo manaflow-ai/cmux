@@ -762,6 +762,18 @@ def evaluate(expression, context):
     an array's elements (or an object's values), as in `labels.*.name`.
     """
     text = expression.strip()
+    # A template (`a-${{ x }}${{ y }}`, #62221's ready_for_review group) is its literal text with each
+    # expression's value in place, the way Actions renders one.
+    parts = re.split(r"\$\{\{(.*?)\}\}", text, flags=re.S)
+    if len(parts) > 3 or (len(parts) == 3 and (parts[0] or parts[2])):
+        out = []
+        for i, part in enumerate(parts):
+            if i % 2 == 0:
+                out.append(part)
+                continue
+            value = evaluate(part, context)
+            out.append("" if value is None else ("true" if value is True else "false" if value is False else str(value)))
+        return "".join(out)
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2]
     tokens, at = [], 0
@@ -1057,17 +1069,18 @@ class Wiring(unittest.TestCase):
         pull["inputs"]["source_parent1"] = "parent"
         self.assertEqual(evaluate(onto, pull), "parent")
 
-    def test_fork_pull_request_admission_stays_on_blacksmith(self):
+    def test_fork_pull_request_admission_takes_hosted_macos(self):
         # MACOS_RUNNER_PR (pool-pr here) may name an owned Mac. A fork pull
-        # request keeps the pool picker's choice only when it is Blacksmith,
-        # and never reads the pull-request lane's Xcode pin.
+        # request takes GitHub-hosted macos-26 whatever the pool picker named
+        # (#68244 retired the Blacksmith labels it used to keep), and never
+        # reads the pull-request lane's Xcode pin.
         admission = load("ci-macos.yml")["jobs"]["macos-compile-admission"]
         for head, picked, runner in (
-            ("someone/cmux", "", "blacksmith-6vcpu-macos-15"),
-            ("someone/cmux", "blacksmith-12vcpu-macos-26", "blacksmith-12vcpu-macos-26"),
-            ("someone/cmux", "owned-mac", "blacksmith-6vcpu-macos-15"),
+            ("someone/cmux", "", "macos-26"),
+            ("someone/cmux", "blacksmith-12vcpu-macos-26", "macos-26"),
+            ("someone/cmux", "owned-mac", "macos-26"),
             # A deleted head repository reads as null and counts as a fork.
-            (None, "", "blacksmith-6vcpu-macos-15"),
+            (None, "", "macos-26"),
             ("manaflow-ai/cmux", "", "pool-pr"),
         ):
             context = github_context("pull_request", ref="refs/pull/1/merge")

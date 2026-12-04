@@ -397,9 +397,9 @@ import CmuxNextCompat
         for key in tickets.keys { tickets[key]?.connection = connection }
     }
 
-    /// A send ticket the person's own gesture paid for, with no upload holding it.
+    /// A send ticket the person's own gesture paid for, with no upload holding it (`session/prompt` or `cloud.startChat`, cmux#73990).
     private static func isCarriedSend(_ ticket: Ticket) -> Bool {
-        ticket.intent.method == "session/prompt" && ticket.postedUnder == nil && ticket.uploads.isEmpty
+        ["session/prompt", "cloud.startChat"].contains(ticket.intent.method) && ticket.postedUnder == nil && ticket.uploads.isEmpty
     }
 
     // MARK: A send ticket held by its uploads
@@ -674,6 +674,13 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
     /// prompt.
     public func isKnownAllow(permissionId: String, optionId: String) -> Bool {
         denies.withLock { $0[permissionId]?[optionId] == false }
+    }
+
+    /// The pending permissions as the `check_frame` op reads them: each option's deny, and each
+    /// question's keys (null: seen without a question). Settled ones are already dropped.
+    var checkState: (denies: [String: [String: Bool]], questions: [String: Any]) {
+        let questions = questions.withLock { $0.mapValues { keys -> Any in keys.map(Array.init) ?? NSNull() } }
+        return (denies.withLock { $0 }, questions)
     }
 
     /// True only when `optionId` is a known deny of `permissionId`; an unknown option counts as allow.

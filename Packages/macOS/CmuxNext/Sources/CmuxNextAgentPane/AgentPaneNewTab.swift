@@ -81,9 +81,6 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// false: the page leaves its field unfocused (Cmd-L opened it for the omnibar, cx-e2aa);
     /// nil focuses it.
     public var focusesField: Bool?
-    /// The workspace's tabs to move into this page's pane (`tab.jump` `here`): set when a split
-    /// opened the page (cx-jfo7); nil shows no Open Tabs list.
-    public var openTabs: [AgentPaneOmnibar.Tab]?
     /// true: the page is agent history (Show Agent History, `agentHistory.show`, cx-zlnl), every chat on this
     /// device with nothing to type; nil is the New Tab page.
     public var history: Bool?
@@ -106,6 +103,9 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// answer from the store replaces it only when it differs. Set on the context the page gets
     /// (``AgentPaneModel/newTabForPage``), never on the tab's own, so it draws no other screen.
     public var start: AgentPaneNewTabStart?
+    /// The chat a person's Split Right or Split Down left (``AgentChatStartPick``): the page's chips start
+    /// on its agent, model and place instead of the remembered last pick. nil for every other New Tab.
+    public var startAs: AgentChatStartPick?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],

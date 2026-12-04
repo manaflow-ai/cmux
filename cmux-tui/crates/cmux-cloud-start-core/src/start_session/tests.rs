@@ -44,6 +44,44 @@ fn name_and_model_trim_to_none() {
 }
 
 #[test]
+fn connection_is_an_id_and_reads_back() {
+    let with = |id: &str| request(&Invocation { connection: Some(id.to_owned()), ..inv("codex") });
+    assert_eq!(with("  ").unwrap().connection, None);
+    assert_eq!(with(" conn_1:a@b.c-d ").unwrap().connection.as_deref(), Some("conn_1:a@b.c-d"));
+    for bad in ["a b", "x/y", "é", &"a".repeat(129)] {
+        assert_eq!(with(bad), Err(Invalid::ConnectionInvalid), "{bad:?}");
+    }
+    let run = with("c1").unwrap();
+    assert_eq!(
+        command(&run),
+        format!(
+            "cmux cloud start-session --name {} --agent codex --connection {}",
+            shell_quoted(""),
+            shell_quoted("c1")
+        )
+    );
+}
+
+/// A plain word stays bare, as the app's command text always read (`CloudStartSessionTests`,
+/// `theCommandToRunAgainKeepsEveryArgument`): only a word the shell would split or expand is quoted.
+#[test]
+fn command_leaves_plain_words_bare() {
+    let run = Request {
+        machine_id: Some("vm-a".into()),
+        agent: "codex".into(),
+        cwd: Some("/home/cmux/my work".into()),
+        model: Some("claude-haiku-5-5".into()),
+        ..Request::default()
+    };
+    assert_eq!(
+        command(&run),
+        "cmux cloud start-session --target machine:vm-a --agent codex --model claude-haiku-5-5 --cwd '/home/cmux/my work'"
+    );
+    let named = Request { name: Some("dev".into()), agent: "claude".into(), ..Request::default() };
+    assert_eq!(command(&named), "cmux cloud start-session --name dev --agent claude");
+}
+
+#[test]
 fn command_reads_back() {
     let mut run =
         Request { name: Some("dev box".into()), agent: "claude".into(), ..Request::default() };

@@ -254,6 +254,12 @@ impl RequestAdmission {
     }
 }
 
+/// The terminal-host versions a remote renderer offers in its hello.
+#[cfg(unix)]
+const RENDERER_HELLO_MIN_VERSION: u16 = PROTOCOL_VERSION;
+#[cfg(unix)]
+const RENDERER_HELLO_MAX_VERSION: u16 = PROTOCOL_VERSION;
+
 #[derive(Clone)]
 pub struct DaemonServices {
     workspace: WorkspaceService,
@@ -265,6 +271,7 @@ pub struct DaemonServices {
     acpmux_socket: Option<PathBuf>,
 }
 
+#[cfg(unix)]
 fn validate_renderer_host_hello(
     response: &Frame,
     request_id: u64,
@@ -288,7 +295,9 @@ fn validate_renderer_host_hello(
     }
     let host = HostHello::decode(&response.payload)
         .map_err(|error| ServicesError::Remote(format!("invalid terminal host hello: {error}")))?;
-    if host.selected_version != PROTOCOL_VERSION
+    // The host must pick a version from the offer. The offer is exact today because the spliced
+    // renderer speaks only this build's terminal-host protocol; widen both bounds together.
+    if !(RENDERER_HELLO_MIN_VERSION..=RENDERER_HELLO_MAX_VERSION).contains(&host.selected_version)
         || host.terminal_id != terminal_id
         || host.incarnation != incarnation
         || !host.granted_rights.contains(CapabilityRights::RENDERER)
@@ -958,8 +967,8 @@ impl DaemonServices {
 
         let mut terminal = connect_owned_unix_socket(endpoint).await?;
         let hello = ClientHello {
-            min_version: PROTOCOL_VERSION,
-            max_version: PROTOCOL_VERSION,
+            min_version: RENDERER_HELLO_MIN_VERSION,
+            max_version: RENDERER_HELLO_MAX_VERSION,
             role: ClientRole::Renderer,
             requested_rights: CapabilityRights::RENDERER,
             terminal_id,
@@ -1654,7 +1663,9 @@ where
     let (control_tx, control_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
     let (bulk_tx, bulk_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
 
-    let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::default());
+    let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::with_snapshot_resume(
+        crate::client::snapshot_resume_from_env(),
+    ));
     let upload = {
         let remote = remote.clone();
         let tracker = tracker.clone();

@@ -88,6 +88,8 @@ pub(super) async fn serve_connection_from(
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
+        page_hidden: AtomicBool::new(false),
+        list_hidden_at: AtomicU64::new(0),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -131,6 +133,8 @@ pub(super) async fn serve_connection_from(
     // A peer daemon's link mirrors the list and reads it again only when it links again: its
     // list notices are never left out (`outbound.rs`). Named again at its `initialize`.
     conn.out.describe(format!("{} {}", origin_usage_key(origin), conn.id), origin != Origin::Peer);
+    // A phone or browser reads over the network: a slow link is never cut as a stalled reader.
+    conn.out.set_network(origin.web_class());
     tracing::debug!(conn = %conn.id, "client connected");
 
     let mut fan = fanout::start(hub.clone(), conn.clone(), flushes);
@@ -234,6 +238,8 @@ pub(super) async fn serve_connection_from(
                         line_bytes,
                     );
                 }
+                // A prompt's legs are timed from its read (`gauges.promptLegs`).
+                let prompt_read = (m == method::SESSION_PROMPT).then(std::time::Instant::now);
                 // An open of a chat's view is timed from here to its reply (`gauges.attach`).
                 let attach_from = crate::gauges::opens_a_chat(&m).then(std::time::Instant::now);
                 // Once a local connection has been admitted as a trigger
@@ -355,12 +361,16 @@ pub(super) async fn serve_connection_from(
                     let cancel =
                         std::mem::replace(&mut ticket.cancel, tokio::sync::oneshot::channel().1);
                     let claim = ticket.claim();
+                    if let Some(read) = prompt_read {
+                        crate::gauges::prompt_legs().serve_wait.record(read.elapsed());
+                    }
                     let serve = async {
                         let stage = crate::hub::RequestStage::Dispatch;
                         hub.request_hold(stage, &m, &id).await;
                         list_reply::scope(id.clone(), &m, claim, route).await
                     };
                     let serve = tracing::Instrument::instrument(serve, rpc_span);
+                    let serve = crate::gauges::PROMPT_READ.scope(prompt_read, serve);
                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
                     let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
                     let serve = crate::caller_stats::polled(serve, &busy);
@@ -459,6 +469,16 @@ pub(super) async fn serve_connection_from(
                     }
                     let error = crate::request_cancel::cancelled_error();
                     conn.send_replying(&Message::err(id.clone(), error), Some(&cancelled));
+                }
+            }
+            // Page-level visibility hint from the host (`_acpmux/view {visible}` notification):
+            // pauses pushing other chats' list updates while hidden and sends one catch-up on show.
+            Message::Notification { method: m, params } if m == method::MUX_VIEW => {
+                if let Some(params) = params.as_ref()
+                    && crate::author::author(params).ok().flatten().is_none()
+                    && let Some(visible) = params.get("visible").and_then(Value::as_bool)
+                {
+                    view::set_page_visible(&hub, &conn, visible);
                 }
             }
             // A `_acpmux/v2` notification not in a frame line's form is no frame (`link_v2.rs`).

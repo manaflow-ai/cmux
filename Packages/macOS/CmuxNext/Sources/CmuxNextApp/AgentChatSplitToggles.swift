@@ -34,7 +34,7 @@ final class AgentChatSplitToggles {
     /// Whether `tab` is the panel header action `id` opens: a terminal, a browser, or a diff page.
     private static func owns(_ id: String, _ tab: TabModel) -> Bool {
         switch id {
-        case "splitRight", splitDown, AgentChatTerminalAdds.added: tab.kind == .pty
+        case "splitRight", splitDown, AgentChatTerminalAdds.added: tab.kind == .pty || tab.kind == .remoteTerminal
         case "splitBrowserRight", preview: tab.kind == .browser
         case changes: tab.page == "diff"
         case files: tab.page == InternalPageID.files.rawValue

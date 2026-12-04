@@ -33,8 +33,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_linux_archive.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_linux_archive.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_machine_channel.py"
@@ -49,6 +48,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_machine_channel_pr_head.py"
 lane = "manual"
 reason = "Checks scripts/ci/cmux_machine_channel_pr_head.py find (PR_HEAD_FAST_LANE): the merge takes its PR head's thin build only for a same-repo squash into feat-cmux-next with the same v2 tree key and both artifacts, waits a bounded time for a build still running, and otherwise builds; run python3 tests/test_cmux_machine_channel_pr_head.py yourself after changing it (no network)."
+
+[[test]]
+path = "tests/test_cmux_machine_channel_roll_request.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_machine_channel_router_plan.py"
@@ -68,6 +71,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_arch_layers.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). arch-layers.py is a report for the refactor lane, not a gate; run python3 tests/test_cmux_next_arch_layers.py yourself after changing it or architecture-layers.json (under 1 s, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_autofix_cli_requests.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_base_autofix_finishes.py"
@@ -166,6 +173,26 @@ path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fast_tier_seed_prune_deadline.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fast_tier_seed_reserved.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fast_tier_seed_timeout.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fixture_host_names.py"
 lane = "linux-guard"
 
@@ -177,6 +204,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_gate_plan_suite_steps.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks gate-plan.py's CmuxNext suite steps against the cmux-ci controller's ci-step limits; run python3 tests/test_cmux_next_gate_plan_suite_steps.py yourself after changing scripts/cmux-next/gate-plan.py or gate-run.sh (about 1 s, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_gate_plan_webviews_bun.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_generated_catch_up.py"
@@ -230,7 +261,8 @@ reason = "Unit test of a fleet bench's arm logic (no app): its owner runs it wit
 
 [[test]]
 path = "tests/test_cmux_next_ios_test_notes_retry.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_ios_test_notes_retry.py"
 
 [[test]]
 path = "tests/test_cmux_next_kill_switches.py"
@@ -509,6 +541,10 @@ path = "tests/test_cmux_tui_lane_daemon_tests.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_linux_retry_plan.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_no_bundled_webpki_roots.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that cmux-tui compiles in no webpki root list (#25452); run python3 tests/test_cmux_tui_no_bundled_webpki_roots.py yourself after changing a cmux-tui Cargo.toml, Cargo.lock or TLS setup (about 1 s, no build)."
@@ -547,6 +583,10 @@ path = "tests/test_cmux_tui_republish_same_commit.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_select_targets.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_stranded_owner_sweep.py"
 lane = "linux-guard"
 
@@ -580,7 +620,15 @@ path = "tests/test_cmux_tui_tree_request_pr.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_tree_request_rechecks_after_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_tree_request_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_request_same_key_neighbour.py"
 lane = "linux-guard"
 
 [[test]]
@@ -589,12 +637,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_autocloud_template.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_host_artifacts.py"
 lane = "linux-guard"

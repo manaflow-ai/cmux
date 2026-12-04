@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -59,9 +60,43 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
         self.assertEqual(run["result"], "fail")
 
-    def test_signed_in_step_waits(self) -> None:
-        _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
+    def test_signed_in_step_waits_without_a_deadline(self) -> None:
+        # No JOB_END_EPOCH (a coordinator's run): the signed step waits as before. Under a deadline it is bounded
+        # (tests/test_ci_ios_verify_signed_bound.py).
+        with mock.patch.dict(ios_verify.os.environ, {"JOB_END_EPOCH": ""}):
+            _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
         self.assertNotIn("--queue-timeout", cmd)
+
+
+class StepQueueBoundTest(unittest.TestCase):
+    """The others' queue bound: the flag, or the 60-min fallback beside a signed step, never unbounded."""
+    steps = [{"name": "sim1", "mode": "test"}, {"name": "sim2", "mode": "pair-e2e"}]
+    env = {"IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"}
+
+    def bound(self, flag, signed: bool, reused=None, env=None) -> int:
+        with mock.patch.object(ios_verify, "sign_in", lambda s: "agent" if signed and s["mode"] == "pair-e2e" else None):
+            return ios_verify.step_queue_bound(self.steps, reused or {}, flag, self.env if env is None else env)
+
+    def test_flag_without_a_signed_step(self) -> None:
+        self.assertEqual(self.bound(600, signed=False), 600)
+        self.assertEqual(self.bound(None, signed=False), 3600)
+
+    def test_signed_step_keeps_the_others_bounded(self) -> None:
+        # Run 46229212428: a signed step beside it left an unsigned shard queued 130 min, to the job's timeout.
+        self.assertEqual(self.bound(600, signed=True), 3600)
+
+    def test_reused_signed_step_does_not_count(self) -> None:
+        self.assertEqual(self.bound(600, signed=True, reused={"sim2": {}}), 600)
+
+    def test_the_workflow_sets_the_fallback(self) -> None:
+        # Unset, a signed run's other shards would wait unbounded again (to the job's 150 min timeout).
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+        m = re.search(r'IOS_VERIFY_QUEUE_TIMEOUT_S: "(\d+)"', text)
+        self.assertIsNotNone(m)
+        self.assertTrue(0 < int(m.group(1)) < 150 * 60 - 30 * 60, m.group(1))
+
+    def test_no_fallback_set_is_the_old_wait(self) -> None:
+        self.assertEqual(self.bound(600, signed=True, env={}), 0)
 
 
 class RequeueDecideTest(unittest.TestCase):
@@ -147,6 +182,32 @@ class RequeueDecideTest(unittest.TestCase):
         sent = next(c for c in calls if c[:2] == ("gh", "workflow"))
         self.assertIn(f"parked_since={rq.park_marks(e['key'])[0]}", sent)
         self.assertIn("park_n=3", sent)
+
+    def _main_calls(self, title_out: str, record: bool):
+        e = self.marked(3, 3, 1.5)
+        calls = []
+
+        def fake(*cmd, **kw):
+            calls.append(cmd)
+            if cmd[:2] == ("gh", "workflow"):
+                return done(0)
+            if "/runs" in " ".join(cmd):
+                return done(0, title_out)
+            return done(0)
+
+        with mock.patch.object(rq, "run", fake), mock.patch.object(rq, "parked", lambda repo: [e]), \
+                mock.patch.object(rq, "decide", lambda *a, **k: ("dispatch", "x")):
+            rq.main(["--repo", "o/r"])
+        return calls
+
+    def test_live_run_at_the_sha_is_not_dispatched_again(self) -> None:
+        calls = self._main_calls(f"cmux ios verify #65000 at {SHA}\n", False)
+        self.assertFalse([c for c in calls if c[:2] == ("gh", "workflow")])
+        self.assertFalse([c for c in calls if "DELETE" in c])  # the key stays for the next pass
+
+    def test_unread_runs_dispatch_as_before(self) -> None:
+        calls = self._main_calls("", False)
+        self.assertTrue([c for c in calls if c[:2] == ("gh", "workflow")])
 
     def test_pr_not_read_waits(self) -> None:
         bad = lambda *cmd, **kw: done(1)  # noqa: E731

@@ -84,8 +84,95 @@ fetch() { # <relative object path> <destination file>
       [[ "$lan_status" == 3 ]] && return 22
     fi
   fi
+  if [[ "$1" == */objects/* ]] && [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" ]]; then
+    local host_status=0
+    host_fetch "$1" "$2" || host_status=$?
+    [[ "$host_status" == 0 || "$host_status" == 22 ]] && return "$host_status"
+  fi
+  bucket_fetch "$1" "$2"
+}
+
+bucket_fetch() { # <relative object path> <destination file>
+  # A download that stalls is cut and retried, not waited out. A 1 GiB daemon-tests target that came in 12 s on every
+  # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
+  # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
+  # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
   curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+    --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
+}
+
+# The host's object store (CMUX_HOST_OBJECT_CACHE, a directory every runner slot on the box shares; the runner
+# pool sets it on an owned metal host when its metadata flag cmux-runner-pool-object-cache is on). Each object is
+# downloaded once per host and every later restore on the box copies it at disk speed instead of crossing the
+# internet again. Objects are write-once (save uploads only a key the bucket answers 404 for), so a whole local
+# copy is the object. One fill per object at a time: the others wait on its lock and then read the copy.
+# Returns 0 (DEST holds the object), 22 (the bucket has none) or 1 (the store is unusable: the caller downloads).
+host_object_path() { # <relative object path>
+  local bucket="${CI_CACHE_R2_PUBLIC_URL#*://}"
+  bucket="${bucket%%/*}"
+  valid_name "$bucket" || return 1
+  printf '%s/%s/%s\n' "${CMUX_HOST_OBJECT_CACHE%/}" "$bucket" "$1"
+}
+host_fetch() { # <relative object path> <destination file>
+  local path status=0
+  [[ -d "$CMUX_HOST_OBJECT_CACHE" && -w "$CMUX_HOST_OBJECT_CACHE" ]] && command -v flock >/dev/null 2>&1 || return 1
+  path="$(host_object_path "$1")" || return 1
+  mkdir -p "$(dirname "$path")" 2>/dev/null || return 1
+  # An empty file is a write that a hard stop cut short (docs/handbook pattern: a mirror borrowed with an empty
+  # object fails every reader); it holds nothing, so it is never served.
+  [[ -f "$path" && ! -s "$path" ]] && rm -f "$path"
+  if [[ ! -s "$path" ]]; then
+    exec {lock}>"$path.lock" 2>/dev/null || return 1  # bash32-parse: ok (the Linux runner pool's host store)
+    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
+    if [[ ! -s "$path" ]]; then
+      local part="$path.part.$$"
+      if bucket_fetch "$1" "$part" && [[ -s "$part" ]]; then
+        mv -f "$part" "$path" || { rm -f "$part"; exec {lock}>&-; return 1; }  # bash32-parse: ok (the Linux runner pool's host store)
+        echo "r2-cache: host store filled ${1##*/} ($(wc -c <"$path" | tr -d ' ') bytes)"
+      else
+        status=$?
+        rm -f "$part"
+        exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
+        [[ "$status" == 22 ]] && return 22
+        return 1
+      fi
+    else
+      echo "r2-cache: host store hit ${1##*/} (filled by another job while this one waited)"
+    fi
+    exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
+  else
+    echo "r2-cache: host store hit ${1##*/}"
+  fi
+  touch -c "$path" 2>/dev/null # last use, for host_prune's LRU order
+  ln -f "$path" "$2" 2>/dev/null || cp -f "$path" "$2" || return 1
+  host_prune
+  return 0
+}
+# Keeps the store under CMUX_HOST_OBJECT_CACHE_MAX_GIB (default 100), least recently used first. One pruner at a
+# time; a busy lock skips (the next restore prunes). A file another job is copying stays readable after unlink.
+host_prune() {
+  local max_kib=$(( ${CMUX_HOST_OBJECT_CACHE_MAX_GIB:-100} * 1048576 )) used plock
+  [[ "$max_kib" -gt 0 ]] || return 0
+  used="$(du -sk "$CMUX_HOST_OBJECT_CACHE" 2>/dev/null | cut -f1)" || return 0
+  [[ "${used:-0}" -gt "$max_kib" ]] || return 0
+  exec {plock}>"${CMUX_HOST_OBJECT_CACHE%/}/.prune.lock" 2>/dev/null || return 0  # bash32-parse: ok (the Linux runner pool's host store)
+  if flock -n "$plock"; then
+    local size f
+    while IFS=' ' read -r _ size f; do
+      [[ "$used" -le "$max_kib" ]] && break
+      rm -f "$f" && used=$(( used - size / 1024 ))
+    done < <(find "$CMUX_HOST_OBJECT_CACHE" -type f -path '*/objects/*' ! -name '*.lock' ! -name '*.part.*' \
+               -printf '%T@ %s %p\n' 2>/dev/null | sort -n)
+  fi
+  exec {plock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
+  return 0
+}
+host_drop() { # <relative object path>: an archive that would not unpack is never served again
+  [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" ]] || return 0
+  local path
+  path="$(host_object_path "$1")" && rm -f "$path"
+  return 0
 }
 
 unpack() { # <extension> <archive> <into>
@@ -153,6 +240,7 @@ PY2
       fi
       # A truncated or corrupt archive must not leave half a cache behind.
       rm -rf "$staging"
+      host_drop "$namespace/objects/$candidate.$extension"
       echo "r2-cache: could not unpack $candidate.$extension"
     fi
   done
@@ -226,11 +314,14 @@ request_to() { # <body file> <curl args...>
 # as a multipart upload instead; the object, its key and every restore stay the same. Parts go up
 # CI_CACHE_R2_PART_JOBS at a time: one stream moved the 5853 MB delta in 3 min 18 s (machine channel run
 # 45998862249, x86_64, 2026-11-27), all of it before the channel could point at the new build.
-multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-4294967296}"
-part_bytes="${CI_CACHE_R2_PART_BYTES:-536870912}"
+# One PUT is one stream: the cmux-tui darwin leg's 1942 MB workspace delta took 115-235 s as a single PUT
+# (~9 MB/s from the hetzner-2 runners, 2026-12-03), on the nightly's critical path because publish waits
+# on the whole build job. Anything above 256 MiB now goes up in 128 MiB parts, six at a time.
+multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-268435456}"
+part_bytes="${CI_CACHE_R2_PART_BYTES:-134217728}"
 part_jobs="${CI_CACHE_R2_PART_JOBS:-6}"
-[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=4294967296
-[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=536870912
+[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=268435456
+[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=134217728
 [[ "$part_jobs" =~ ^[0-9]+$ ]] && ((part_jobs >= 1)) || part_jobs=6
 
 # Uploads one part and writes "<status> <etag>" to <work>/part.<n>.result.
@@ -316,7 +407,12 @@ publish_pointer() { # <prefix> <work dir> <archive generation>
         echo "r2-cache: pointer $prefix names a newer save (generation $current > $generation); left as is"
         return 0
       fi
-      (( 10#$current == 10#$generation )) && return 0
+      # The same run already published it: done only if the pointer names this key. A second key that
+      # run saves under the prefix (another leg, a later step) still moves the pointer to itself.
+      if (( 10#$current == 10#$generation )); then
+        [[ "$(request_to "$work/current" "$url")" == 200 ]] || return 1
+        [[ "$(head -c 512 "$work/current" | tr -d '[:space:]')" == "$(tr -d '[:space:]' < "$work/pointer")" ]] && return 0
+      fi
       etag="$(header etag "$work/headers")"
       [[ -n "$etag" ]] || return 1
       condition="If-Match: $etag"
@@ -389,6 +485,21 @@ save() {
   work="$(mktemp -d)"
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
+  # CI_CACHE_R2_SKIP_SUPERSEDED=1: a newer run already saved under this key's deepest prefix, so every
+  # pointer would be "left as is" and the archive would never be restored by prefix. Skip archiving and
+  # uploading it (the cmux-tui workspace delta: minutes on the publish path for an orphan object).
+  if [[ "$status" == 404 && "${CI_CACHE_R2_SKIP_SUPERSEDED:-}" == 1 && "$key" == *-* ]]; then
+    local newest
+    if [[ "$(request --head --dump-header "$work/latest" \
+      "${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/latest/${key%-*}-")" == 200 ]]; then
+      newest="$(header x-amz-meta-generation "$work/latest")"
+      if valid_generation "${newest:-0}" && (( 10#${newest:-0} > 10#$generation )); then
+        rm -rf "$work"
+        echo "r2-cache: ${key%-*}- already names a newer save (generation $newest > $generation); nothing to save"
+        return 0
+      fi
+    fi
+  fi
   local room_short=""
   if [[ "$status" == 404 ]] && ! room_for_archive "$work"; then
     rm -rf "$work"

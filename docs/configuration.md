@@ -358,7 +358,7 @@ Enable routine hibernation from the command palette (`⌘⇧P` -> Enable Agent H
 
 ## `navigation.history.scope`
 
-What a Go Back / Go Forward step is (the toolbar arrows, Ctrl-- and Ctrl-Shift--, the palette, `cmux history back` / `forward`).
+What a Go Back / Go Forward step is (the toolbar arrows, Option-Cmd-, and Option-Cmd-., Ctrl-- and Ctrl-Shift--, the palette, `cmux history back` / `forward`).
 
 ```json
 {
@@ -371,7 +371,7 @@ What a Go Back / Go Forward step is (the toolbar arrows, Ctrl-- and Ctrl-Shift--
 - `workspaces` (default): a step is a workspace or a top page (Home, the App Store). Focus changes inside a workspace are not steps; going back to a workspace returns to the tab and pane it last had focused.
 - `everything`: every tab, pane and page focus is a step, as in earlier builds.
 
-A web page's own Back and Forward (⌘[ and ⌘] in a browser tab) stay the page's history. Change it in **Settings > General > History** or with `cmux settings set navigation.history.scope everything`.
+A web page's own Back and Forward (⌘[ and ⌘] in a browser tab) stay the page's history. Anywhere else ⌘[ and ⌘] do nothing: Go Back and Go Forward are ⌥⌘, and ⌥⌘. (⌥⌘[ and ⌥⌘] are Previous / Next Space). Change it in **Settings > General > History** or with `cmux settings set navigation.history.scope everything`.
 
 ## `layout.newPanePlacement` and `layout.tileBrowsers`
 
@@ -908,7 +908,7 @@ Default: `false`. Manual renames (sidebar, command palette, CLI, or `/rename`) a
 
 ## `automation.agentAutoResume`
 
-Sends `continue` to a cmux-launched agent whose turn ended on a retryable upstream error, such as the model being at capacity, an overloaded API, or a lost connection. Retries back off between attempts. When the error says when capacity returns, as Subrouter's `retry after <N>s` does once every pooled account is exhausted, the resume waits at least until then plus 30 seconds to 3 minutes, so machines sharing one pool do not all resume at once. The sidebar's **Auto-resumed ×N** marker clears once the agent finishes a turn on its own. A turn that ended waiting on a human (a question, a permission prompt, or a normal finish) is never resumed.
+Sends `continue` to a cmux-launched agent whose turn ended on a retryable upstream error, such as the model being at capacity, an overloaded API, or a lost connection. Retries back off between attempts. When the error says when capacity returns, as the account gateway's `retry after <N>s` does once every pooled account is exhausted, the resume waits at least until then plus 30 seconds to 3 minutes, so machines sharing one pool do not all resume at once. The sidebar's **Auto-resumed ×N** marker clears once the agent finishes a turn on its own. A turn that ended waiting on a human (a question, a permission prompt, or a normal finish) is never resumed.
 
 ```json
 {

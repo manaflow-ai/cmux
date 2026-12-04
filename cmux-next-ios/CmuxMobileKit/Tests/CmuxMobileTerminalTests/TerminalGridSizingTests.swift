@@ -109,28 +109,64 @@ import Testing
         #expect(sizing.keyboardPlacement(gridRows: 37, visibleHeight: 6 * 16, cursorRow: 36) == Placement(lift: 0, headerRows: 2))
     }
 
-    @Test func aShorterHostGridKeepsItsPlaceWhenTheKeyboardClipsTheArea() {
+    /// Aziz, 2026-12-04: Claude Code with the keyboard up showed a row half
+    /// hidden under the pinned header. The body is bottom-pinned, so its rows
+    /// start `visibleHeight mod cellHeight` below the area's top; a band of
+    /// exactly three rows ended inside a body row. The band ends on the
+    /// body's row boundary, its rows on the same pitch.
+    /// Aziz, 2026-12-04 (17 Pro Max, 30 fps): mid keyboard animation a row
+    /// showed with its top cut under the header for 2 to 3 frames. The cover
+    /// over the body ends on a body row boundary at or below the header for
+    /// the whole frame window, whichever way the body moves.
+    @Test func theCoverEndsOnABodyRowBoundaryBelowTheHeaderWhileTheBodyMoves() {
         let sizing = TerminalGridSizing(cellHeight: 16)
-        // A 12-row Mac grid at the top of a 45-row area, the keyboard leaving 25 rows:
-        // the 20 clipped rows are the blank ones under the grid, so the grid stays in view.
-        #expect(sizing.keyboardPlacement(gridRows: 12, visibleHeight: 25 * 16, cursorRow: 5, areaRows: 45)
-                == .init(lift: 20 * 16, headerRows: 0))
-        // Only 8 rows left: the 33 blank rows go, then the grid's own clip as it was.
-        let tight = sizing.keyboardPlacement(gridRows: 12, visibleHeight: 8 * 16, cursorRow: 11, areaRows: 45)
-        let own = sizing.keyboardPlacement(gridRows: 12, visibleHeight: 8 * 16, cursorRow: 11)
-        #expect(tight == .init(lift: 33 * 16 + own.lift, headerRows: own.headerRows))
-        // A grid as tall as the area or taller is placed as before.
-        #expect(sizing.keyboardPlacement(gridRows: 40, visibleHeight: 37 * 16, cursorRow: 36, areaRows: 37)
-                == .init(lift: 0, headerRows: 3))
+        // Still: the first boundary at or below the edge (48), rows from 7.
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 7, velocity: 0, ahead: 0.008, frame: 0.016) == 48)
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 0, velocity: 0, ahead: 0.008, frame: 0.016) == 48)
+        // Moving up 1000 pt/s: over 24 ms the row top rises 24 pt, so the
+        // boundary starts at least 24 pt lower: 7 + 80 = 87 >= 48 + 24.
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 7, velocity: -1000, ahead: 0.008, frame: 0.016) == 80)
+        // Moving down: the boundary only moves further below the edge.
+        #expect(sizing.coverEnd(edge: 48, bodyRowTop: 7, velocity: 1000, ahead: 0.008, frame: 0.016) == 48)
+        // At every offset and speed, every moment of the window has the
+        // boundary at or below the edge, and no more than one row past the travel.
+        for top in stride(from: CGFloat(-40), through: 40, by: 0.5) {
+            for velocity in [CGFloat(-2000), -500, 0, 500, 2000] {
+                let end = sizing.coverEnd(edge: 48, bodyRowTop: top, velocity: velocity, ahead: 0.008, frame: 0.016)
+                #expect(end.truncatingRemainder(dividingBy: 16) == 0)
+                for t in [CGFloat(0.008), 0.016, 0.024] {
+                    #expect(top + end + velocity * t >= 48 - 0.02)
+                }
+                let travel = min(0, velocity * 0.008, velocity * 0.024)
+                #expect(top + end < 48 - travel + 16 + 0.02)
+            }
+        }
+        #expect(TerminalGridSizing(cellHeight: 0).coverEnd(edge: 48, bodyRowTop: 7, velocity: 0, ahead: 0, frame: 0) == 0)
     }
 
-    @Test func aHostGridKeepsItsHeaderWhenThePhoneAreaIsShorter() {
+    @Test func theHeaderBandEndsOnABodyRowBoundary() {
+        typealias Band = TerminalGridSizing.HeaderBand
         let sizing = TerminalGridSizing(cellHeight: 16)
-        // The 40-row host is shifted up three rows to keep its last cursor row
-        // visible in the phone's 37-row area. Placement must still measure the
-        // host grid, so its first three rows can be pinned back above the body.
-        #expect(sizing.keyboardPlacement(gridRows: 40, visibleHeight: 37 * 16, cursorRow: 36)
-                == .init(lift: 0, headerRows: 3))
+        // Body rows at 7, 23, 39, 55...: the band covers rows down to 55.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 7) == Band(height: 55, rowsTop: 7))
+        // Any of the body's rows names the same pitch, above the area too.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 7 + 16 * 4) == Band(height: 55, rowsTop: 7))
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 7 - 16 * 9) == Band(height: 55, rowsTop: 7))
+        // On the pitch already: exactly the rows.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 32) == Band(height: 48, rowsTop: 0))
+        #expect(sizing.headerBand(rows: 2, bodyRowTop: -48) == Band(height: 32, rowsTop: 0))
+        // Layout rounding within half a point is on the boundary.
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 16.3) == Band(height: 48, rowsTop: 0))
+        #expect(sizing.headerBand(rows: 3, bodyRowTop: 15.8) == Band(height: 48, rowsTop: 0))
+        // No rows, no band.
+        #expect(sizing.headerBand(rows: 0, bodyRowTop: 7) == Band(height: 0, rowsTop: 0))
+        // Every band ends on a body row boundary.
+        for offset in stride(from: 0.0, to: 16.0, by: 0.25) {
+            let band = sizing.headerBand(rows: 3, bodyRowTop: CGFloat(offset) + 160)
+            let past = (band.height - CGFloat(offset)).truncatingRemainder(dividingBy: 16)
+            #expect(min(past, 16 - past) < 0.5, "offset \(offset): band \(band)")
+            #expect(band.height - band.rowsTop == 48, "offset \(offset): band \(band)")
+        }
     }
 
     @Test func aCursorUnderTheToolbarLiftsTheGridByWholeRows() {

@@ -170,6 +170,14 @@ fn the_allowlist_is_what_the_page_sends() {
         assert!(!sent.contains(method), "the page sends {method} again: drop this line");
         sent.insert(method.to_owned());
     }
+    // The banner that read host load is gone (#55840), but a page from an older build still polls
+    // `_acpmux/host_overload`; the relay keeps allowing it so those pages get the daemon's method
+    // not found instead of a relay refusal (scripts/ci/protocol_skew_check.py rule 3).
+    assert!(
+        !sent.contains("_acpmux/host_overload"),
+        "the page sends _acpmux/host_overload again: drop this line"
+    );
+    sent.insert("_acpmux/host_overload".to_owned());
     for method in refused_today() {
         assert!(
             sent.remove(&method),

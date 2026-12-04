@@ -83,7 +83,7 @@ impl crate::mux::Mux {
     /// ([`terminal_env`]) now, and starts the host on the first agent connect
     /// or `browser-host-provider`.
     pub fn configure_browser_host(self: &Arc<Self>, daemon_socket: &Path) {
-        let supervisor = &self.control_clients.browser_host;
+        let supervisor = &self.browser_host;
         supervisor.set_history_link(Arc::downgrade(self));
         supervisor.configure(resolve_binary(), socket_path_for(daemon_socket));
     }

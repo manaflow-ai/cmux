@@ -48,14 +48,24 @@ pub(super) struct Guard {
     /// from a request's `guard` (`parse` refuses the key), only set by the pull and kept in the
     /// receive's guard file.
     pub(super) owner: bool,
+    /// `vmBoundary: true` in a `peer` guard: the local caller (cmux-tui's `agent-transfer-receive`
+    /// on a Cloud host, after its owner gate took the move's `vm_kind: "owner"`) says this chat
+    /// is the person's own on their own VM, as a chat started there is (`vm_boundary.rs`). The
+    /// chat lands at the VM boundary while this machine takes it (`Hub::takes_vm_boundary`), so
+    /// it runs as the Cloud chats started there do, not in the bwrap sandbox, which refuses the
+    /// projected folder Move to Cloud mounts (`fuse.cmux`, a non-local filesystem).
+    pub(super) vm_boundary: bool,
 }
 
 impl Guard {
-    /// `_acpmux/transfer_receive`'s `guard`, checked: exactly `{control, roots}`.
+    /// `_acpmux/transfer_receive`'s `guard`, checked: `{control, roots}` and, for `peer` only,
+    /// `vmBoundary` (a boolean).
     pub(super) async fn parse(v: &Value) -> Result<Guard, RpcError> {
         let bad = |m: String| guard_error("guard", m);
         let obj = v.as_object().ok_or_else(|| bad("must be {control, roots}".into()))?;
-        if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots")) {
+        if let Some(k) =
+            obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots" | "vmBoundary"))
+        {
             return Err(bad(format!("unknown key {k:?}")));
         }
         let control = match obj.get("control").and_then(Value::as_str) {
@@ -81,7 +91,15 @@ impl Guard {
                 roots.push(root);
             }
         }
-        Ok(Guard { control, roots, owner: false })
+        let vm_boundary = match obj.get("vmBoundary") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) if control == Control::Peer => true,
+            Some(Value::Bool(true)) => {
+                return Err(bad("vmBoundary is only for a peer guard".into()));
+            }
+            Some(other) => return Err(bad(format!("vmBoundary must be a boolean, not {other}"))),
+        };
+        Ok(Guard { control, roots, owner: false, vm_boundary })
     }
 
     /// The guard of a same-person hub move (`transfer_pull.rs` `hub_move_guard`), built from
@@ -91,7 +109,7 @@ impl Guard {
     /// and finish are held to the same roots; nothing outside the home folder is ever a root.
     pub(super) async fn hub_move(web_roots: &[String], home: bool) -> Result<Guard, RpcError> {
         let mut guard = if web_roots.is_empty() {
-            Guard { control: Control::Peer, roots: Vec::new(), owner: true }
+            Guard { control: Control::Peer, roots: Vec::new(), owner: true, vm_boundary: false }
         } else {
             let mut g = Guard::from_config_roots(web_roots).await?;
             g.owner = true;
@@ -138,13 +156,16 @@ impl Guard {
         if !skipped.is_empty() {
             tracing::warn!("hub move guard left out webRoots: {}", skipped.join("; "));
         }
-        Ok(Guard { control: Control::Peer, roots, owner: false })
+        Ok(Guard { control: Control::Peer, roots, owner: false, vm_boundary: false })
     }
 
     pub(super) fn to_value(&self) -> Value {
         let mut v = json!({"control": self.control.as_str(), "roots": self.roots});
         if self.owner {
             v["owner"] = json!(true);
+        }
+        if self.vm_boundary {
+            v["vmBoundary"] = json!(true);
         }
         v
     }
@@ -176,7 +197,8 @@ impl Guard {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
         let owner = control == Control::Peer && v["owner"] == true;
-        Ok(Some(Guard { control, roots, owner }))
+        let vm_boundary = control == Control::Peer && v["vmBoundary"] == true;
+        Ok(Some(Guard { control, roots, owner, vm_boundary }))
     }
 
     /// The canonical form of `path` when it is a folder under one of the roots.
@@ -508,6 +530,11 @@ impl Hub {
             }
         } else {
             meta.remote_origin = true;
+            // The person's own chat on their own VM (`Guard::vm_boundary`): at the boundary, as
+            // a chat started there. A machine that does not take it now keeps the sandbox.
+            if guard.vm_boundary && self.takes_vm_boundary().await {
+                meta.vm_boundary = true;
+            }
         }
         if let Some(sid) = meta.agent_session_id.as_deref()
             && !plain_agent_session(sid)
@@ -583,63 +610,26 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_durable_harness_tests.rs"]
 mod durable_harness_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_retired_root_tests.rs"]
 mod retired_root_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_config_root_tests.rs"]
 mod config_root_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_policy_tests.rs"]
 mod policy_tests;
 
-#[cfg(test)]
-mod hub_move_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_hub_move_tests.rs"]
+mod hub_move_tests;
 
-    #[tokio::test]
-    async fn a_hub_move_takes_home_only_on_a_vm_host_and_nothing_outside_it() {
-        let home = dirs::home_dir().unwrap();
-        let home = spelled(&home).await.unwrap_or(home);
-        // No webRoots and not a VM host: no root at all.
-        assert!(Guard::hub_move(&[], false).await.is_err());
-        // A VM host with no webRoots: the home folder, as the person's own (owner) chat.
-        let g = Guard::hub_move(&[], true).await.unwrap();
-        assert_eq!(g.roots, std::slice::from_ref(&home));
-        assert!(g.owner && g.control == Control::Peer);
-        assert_eq!(g.folder(&home.to_string_lossy()).await, Some(home.clone()));
-        // Outside home stays refused, even with home as a root.
-        let tmp = std::env::temp_dir();
-        if !spelled(&tmp).await.is_some_and(|t| t.starts_with(&home)) {
-            assert_eq!(g.folder(&tmp.to_string_lossy()).await, None);
-        }
-        assert_eq!(g.folder("/").await, None);
-        assert_eq!(g.folder("relative").await, None);
-        // A hidden folder of home (a chat under `~/.local/state`) is inside the home root.
-        let hidden = home.join(format!(".acpmux-hub-move-test-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(hidden.join("state")).unwrap();
-        let inner = hidden.join("state");
-        assert!(g.folder(&inner.to_string_lossy()).await.is_some());
-        // Not a VM host: the same folder is refused, as `parse` refuses home's hidden folders.
-        let plain = home.join(format!("acpmux-hub-move-test-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&plain).unwrap();
-        let roots = [plain.to_string_lossy().into_owned()];
-        let g = Guard::hub_move(&roots, false).await.unwrap();
-        assert_eq!(g.folder(&inner.to_string_lossy()).await, None);
-        assert_eq!(g.folder(&home.to_string_lossy()).await, None);
-        assert!(g.owner);
-        // webRoots and a VM host: both, home once.
-        let g = Guard::hub_move(&roots, true).await.unwrap();
-        assert_eq!(g.roots.len(), 2);
-        // A bad webRoot still refuses, VM host or not.
-        assert!(Guard::hub_move(&["/".into()], true).await.is_err());
-        let _ = std::fs::remove_dir_all(&hidden);
-        let _ = std::fs::remove_dir_all(&plain);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_vm_boundary_tests.rs"]
+mod vm_boundary_tests;

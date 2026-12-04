@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208"
+	SDKIRSHA256        = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580"
 )
 
 type Authority string
@@ -214,6 +214,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-terminals":                     {Name: "list-terminals", GoMethod: "ListTerminals", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspace-groups":              {Name: "list-workspace-groups", GoMethod: "ListWorkspaceGroups", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1"}},
+	"live-auto":                          {Name: "live-auto", GoMethod: "LiveAuto", Authority: AuthorityLocalAdmin, Since: 12, Capability: "live-auto-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-listening-tcp":              {Name: "machine-listening-tcp", GoMethod: "MachineListeningTcp", Authority: AuthorityControl, Since: 12, Capability: "machine-listening-tcp-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-usage":                      {Name: "machine-usage", GoMethod: "MachineUsage", Authority: AuthorityControl, Since: 12, Capability: "machine-usage-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"mark-workspaces-provider-managed":   {Name: "mark-workspaces-provider-managed", GoMethod: "MarkWorkspacesProviderManaged", Authority: AuthorityProviderAuthority, Since: 9, Capability: "provider-managed-workspace-authority-v2", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -261,6 +262,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"ping":                               {Name: "ping", GoMethod: "Ping", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-census":                     {Name: "process-census", GoMethod: "ProcessCensus", Authority: AuthorityLocalAdmin, Since: 12, Capability: "process-census-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-info":                       {Name: "process-info", GoMethod: "ProcessInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"program-resume-records":             {Name: "program-resume-records", GoMethod: "ProgramResumeRecords", Authority: AuthorityControl, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-blob":                           {Name: "put-blob", GoMethod: "PutBlob", Authority: AuthorityControl, Since: 12, Capability: "icon-assets-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-frontend-projection":            {Name: "put-frontend-projection", GoMethod: "PutFrontendProjection", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-session":                        {Name: "put-session", GoMethod: "PutSession", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -529,7 +531,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 317)
+	result := make([]CommandMetadata, 0, 319)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -682,6 +684,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["list-terminals"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["list-workspace-groups"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["list-workspaces"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["live-auto"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["machine-listening-tcp"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["machine-usage"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["mark-workspaces-provider-managed"]))
@@ -729,6 +732,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["ping"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-census"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-info"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["program-resume-records"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-blob"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-frontend-projection"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-session"]))

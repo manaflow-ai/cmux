@@ -139,6 +139,11 @@ export function rowElement(container: ParentNode, key: string): HTMLElement {
   return row;
 }
 
+/** The texts the search marks inside `element` (components/Highlight.tsx), in document order. */
+export function markedTexts(element: Element): string[] {
+  return [...element.querySelectorAll("mark")].map((mark) => mark.textContent ?? "");
+}
+
 /** Sets a form control's value the way typing does, so React sees the change. */
 export async function changeValue(
   element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,

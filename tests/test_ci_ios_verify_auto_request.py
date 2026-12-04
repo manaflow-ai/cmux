@@ -21,12 +21,27 @@ STEP = next(step for step in JOB["steps"] if step.get("name") == "Dispatch the v
 FAKE_GH = """#!/usr/bin/env bash
 # `workflow run` reads its outcomes from $FAKE_DIR/dispatches (one per line: ok, ratelimit, other).
 if [ "$1" = "workflow" ]; then
+  echo "$*" >> "$FAKE_DIR/dispatched"
   n=$(cat "$FAKE_DIR/count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_DIR/count"
   case "$(sed -n "${n}p" "$FAKE_DIR/dispatches")" in
     ok) exit 0 ;;
     ratelimit) echo "HTTP 403: API rate limit exceeded for installation." >&2; exit 1 ;;
     *) echo "HTTP 422: Workflow does not have 'workflow_dispatch' trigger" >&2; exit 1 ;;
   esac
+fi
+if [ "$1" = "api" ] && [[ "$*" == *"/runs"* ]]; then
+  # The live-run lookup: $FAKE_DIR/live holds the queued-or-running count at this head, `fail` for an unreadable list.
+  echo "$*" >> "$FAKE_DIR/lookups"
+  live="$(cat "$FAKE_DIR/live" 2>/dev/null || echo 0)"
+  [ "$live" = fail ] && exit 1
+  [[ "$*" == *"status=in_progress"* ]] && echo "$live" || echo 0
+  exit 0
+fi
+if [ "$1" = "api" ] && [[ "$2" == repos/*/pulls/* ]]; then
+  # The live-head read: $FAKE_DIR/head holds the pull request's head, `fail` (or no file) an unreadable read.
+  head="$(cat "$FAKE_DIR/head" 2>/dev/null || echo fail)"
+  [ "$head" = fail ] && exit 1
+  echo "$head"; exit 0
 fi
 if [ "$1" = "api" ]; then cat "$FAKE_DIR/reset"; exit 0; fi
 exit 2
@@ -38,7 +53,7 @@ echo "$1" >> "$FAKE_DIR/slept"
 
 
 class IosVerifyAutoRequestTest(unittest.TestCase):
-    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token"):
+    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token", live=None, head=None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -48,6 +63,10 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
                 path.write_text(body)
                 path.chmod(path.stat().st_mode | stat.S_IXUSR)
             (tmp / "dispatches").write_text("\n".join(dispatches) + "\n")
+            if live is not None:
+                (tmp / "live").write_text(str(live))
+            if head is not None:
+                (tmp / "head").write_text(head)
             (tmp / "reset").write_text(str(int(time.time()) + reset_in) if reset_in is not None else "")
             summary = tmp / "summary.md"
             summary.write_text("")
@@ -59,8 +78,10 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
                        IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])
             proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
-            count = int((tmp / "count").read_text())
+            count = int((tmp / "count").read_text()) if (tmp / "count").exists() else 0
+            self.lookups = (tmp / "lookups").read_text() if (tmp / "lookups").exists() else ""
             self.output = output.read_text()
+            self.dispatched = (tmp / "dispatched").read_text() if (tmp / "dispatched").exists() else ""
             return proc, summary.read_text(), slept, count
 
     def test_requested_first_try(self):
@@ -68,6 +89,47 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("requested for #65473 at f875e01622cc", summary)
         self.assertEqual((slept, count), ([], 1))
+
+    def test_a_stale_event_head_verifies_the_live_head(self):
+        # #66206: ready-to-land's payload named 804b7f03, 72 s after 772d2fcc was pushed; 772d2fcc merged unverified.
+        live = "772d2fccefe9501f737ac868802c22a7e0f60acd"
+        proc, summary, slept, count = self.run_step(["ok"], head=live)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"sha={live}", self.dispatched)
+        self.assertIn("requested for #65473 at 772d2fccefe9", summary)
+        self.assertIn("is stale; verifying the live head 772d2fccefe9", proc.stdout)
+        self.assertIn(live, self.lookups)
+
+    def test_an_unreadable_live_head_verifies_the_event_head(self):
+        proc, summary, slept, count = self.run_step(["ok"], head="fail")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sha=f875e01622cc290358bd7fd772af709e183f2ab2", self.dispatched)
+
+    def test_a_garbled_live_head_verifies_the_event_head(self):
+        proc, summary, slept, count = self.run_step(["ok"], head="not-a-sha")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sha=f875e01622cc290358bd7fd772af709e183f2ab2", self.dispatched)
+
+    def test_a_head_already_verifying_is_not_dispatched_again(self):
+        # land-judge's ready-to-land pulse at the head it lands cancelled the verify running there (run 46313011606).
+        proc, summary, slept, count = self.run_step(["ok"], live=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("#65473 at f875e01622cc: already queued or running", summary)
+        self.assertEqual(count, 0)
+        self.assertIn('display_title == "cmux ios verify #65473 at f875e01622cc290358bd7fd772af709e183f2ab2"', self.lookups)
+
+    def test_an_unreadable_run_list_dispatches_as_before(self):
+        proc, summary, slept, count = self.run_step(["ok"], live="fail")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("requested for #65473 at f875e01622cc", summary)
+        self.assertEqual(count, 1)
+
+    def test_the_lookup_reads_queued_and_running_dispatches_of_this_head(self):
+        self.run_step(["ok"])
+        self.assertIn("status=in_progress", self.lookups)
+        self.assertIn("status=queued", self.lookups)
+        self.assertIn("event=workflow_dispatch", self.lookups)
+        self.assertIn("cmux ios verify #65473 at f875e01622cc290358bd7fd772af709e183f2ab2", self.lookups)
 
     def test_rate_limit_waits_for_reset_then_requests(self):
         proc, summary, slept, count = self.run_step(["ratelimit", "ok"], reset_in=60)
@@ -160,10 +222,16 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
 CATCH_UP = yaml.safe_load(WORKFLOW.read_text())["jobs"]["catch-up"]
 CATCH_UP_STEP = next(step for step in CATCH_UP["steps"] if step.get("name") == "Rerun the requests a spent rate limit refused")
 
-# `api rate_limit` prints $FAKE_DIR/left; `api ... runs` prints $FAKE_DIR/runs (the --jq output); `run rerun ID`
-# appends ID to $FAKE_DIR/reran.
+# `api rate_limit` prints $FAKE_DIR/left; `api .../runs/ID/jobs` prints $FAKE_DIR/jobs, or fails when
+# $FAKE_DIR/jobs_fail exists; the dispatch-run list prints $FAKE_DIR/vruns; any other `api` call prints
+# $FAKE_DIR/runs (the --jq output); `run rerun ID` appends ID to $FAKE_DIR/reran.
 FAKE_GH_CATCH_UP = """#!/usr/bin/env bash
 if [ "$1" = "api" ] && [ "$2" = "rate_limit" ]; then cat "$FAKE_DIR/left"; exit 0; fi
+if [ "$1" = "api" ] && [[ "$2" == */jobs ]]; then
+  [ -e "$FAKE_DIR/jobs_fail" ] && { echo "HTTP 502" >&2; exit 1; }
+  cat "$FAKE_DIR/jobs" 2>/dev/null; exit 0
+fi
+if [ "$1" = "api" ] && [[ "$*" == *event=workflow_dispatch* ]]; then cat "$FAKE_DIR/vruns" 2>/dev/null; exit 0; fi
 if [ "$1" = "api" ]; then echo "$*" > "$FAKE_DIR/list_args"; cat "$FAKE_DIR/runs"; exit 0; fi
 if [ "$1" = "run" ] && [ "$2" = "rerun" ]; then echo "$3" >> "$FAKE_DIR/reran"; exit 0; fi
 exit 2
@@ -174,7 +242,7 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
     """2026-11-29 01:5xZ: the installation pool reset 3576 s out, every iOS PR's request failed, and nothing reran
     them, so they stayed red (NOW: "request cmux ios verify, red on 4 PRs")."""
 
-    def run_step(self, runs, left=900):
+    def run_step(self, runs, left=900, vruns=(), jobs=None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -184,14 +252,20 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
             gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
             (tmp / "left").write_text(f"{left}\n")
             (tmp / "runs").write_text("".join("\t".join(map(str, r)) + "\n" for r in runs))
+            (tmp / "vruns").write_text("".join("\t".join(map(str, r)) + "\n" for r in vruns))
+            if jobs is None:
+                (tmp / "jobs_fail").write_text("")
+            else:
+                (tmp / "jobs").write_text("".join(f"{j}\n" for j in jobs))
             summary = tmp / "summary.md"
             summary.write_text("")
             output = tmp / "output"
             output.write_text("")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
-                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job",
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job", GITHUB_RUN_ID="1",
                        **{k: v for k, v in CATCH_UP_STEP["env"].items() if k.startswith("CATCH_UP_")})
-            proc = subprocess.run(["bash", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True)
+            # The runner's shell for a `run:` step is `bash -e {0}`.
+            proc = subprocess.run(["bash", "-e", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True)
             reran = (tmp / "reran").read_text().split() if (tmp / "reran").exists() else []
             return proc, summary.read_text(), reran
 
@@ -216,6 +290,38 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         runs = [(i, f"b{i}", "failure", 1) for i in range(30)]
         proc, _, reran = self.run_step(runs)
         self.assertEqual((proc.returncode, len(reran)), (0, int(CATCH_UP_STEP["env"]["CATCH_UP_MAX"])))
+
+    def test_reruns_the_failed_verify_job_of_a_red_dispatch(self):
+        vruns = [(46298000001, "cmux ios verify #68001 at abc", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[141456450399])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(reran, ["46298000001"])
+        self.assertIn("reran 1 red verify run(s)", summary)
+
+    def test_a_verify_red_minutes_ago_waits_out_its_backoff(self):
+        # Run 46587900962 (#71160, 12-01 06:06-06:18Z): catch-up reran each controller-probe red within a minute,
+        # all three attempts fell inside one 12 min controller outage, and the run stayed red on feat-cmux-next.
+        now = int(time.time())
+        recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 120))
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 1500))
+        vruns = [(46587900962, "cmux ios verify #71160 at 449ba1c9", "failure", 2)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{recent}"])
+        self.assertEqual((proc.returncode, reran), (0, []), proc.stdout + proc.stderr)
+        self.assertIn("waits", summary)
+        # Attempt 2 waits 20 min: 25 min after it ended, it is rerun.
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{old}"])
+        self.assertEqual((proc.returncode, reran), (0, ["46587900962"]), proc.stdout + proc.stderr)
+        self.assertIn("reran 1 red verify run(s)", summary)
+
+    def test_an_unreadable_jobs_list_skips_the_run_instead_of_failing_the_step(self):
+        # Run 46298059257 (job 141456450312, 11-29 18:56Z): a failed jobs read ended the step with exit 1 and no
+        # output under `bash -e` with pipefail, and the base went red.
+        vruns = [(46298000001, "cmux ios verify #68001 at abc", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=None)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(reran, [])
+        self.assertIn("could not read the jobs of run 46298000001", proc.stdout)
+        self.assertIn("reran 0 red verify run(s)", summary)
 
     def test_the_catch_up_reruns_on_the_bot_app_token(self):
         # The rerun spends the cmux bot App's own hour, not the job token's spent pool.

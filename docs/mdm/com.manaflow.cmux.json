@@ -207,6 +207,12 @@
       "title" : "Chat Interface Font Family",
       "type" : "string"
     },
+    "agentPane.display.framesPreview" : {
+      "default" : false,
+      "description" : "A floating window over the chat with a live picture of what the agent's turn changes.",
+      "title" : "Floating Turn Preview",
+      "type" : "boolean"
+    },
     "agentPane.display.fullWidth" : {
       "default" : false,
       "description" : "The chat fills the whole pane instead of the text width.",
@@ -290,6 +296,23 @@
       "description" : "Shows the provider's logo next to the model's name in the message box. Right-click the model to turn it off or on.",
       "title" : "Model Logo in Composer",
       "type" : "boolean"
+    },
+    "agentPane.display.modelMenu.accountRow" : {
+      "default" : true,
+      "description" : "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.",
+      "title" : "Account Row in Model Menu",
+      "type" : "boolean"
+    },
+    "agentPane.display.modelMenu.searchField" : {
+      "default" : "always",
+      "description" : "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.",
+      "enum" : [
+        "always",
+        "typed",
+        "long"
+      ],
+      "title" : "Model Menu Search Field",
+      "type" : "string"
     },
     "agentPane.display.modelPickerOrder" : {
       "default" : [
@@ -1112,6 +1135,12 @@
       "description" : "A model id such as gpt-6.2-sol. Empty starts on the last model you picked.",
       "title" : "Codex Model for New Chats",
       "type" : "string"
+    },
+    "agents.desktopSessions.enabled" : {
+      "default" : true,
+      "description" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+      "title" : "Show Desktop App Chats",
+      "type" : "boolean"
     },
     "agents.env" : {
       "default" : {
@@ -3191,6 +3220,16 @@
       "title" : "Status Icons",
       "type" : "string"
     },
+    "appearance.statusIndicator.pulse" : {
+      "default" : "smooth",
+      "description" : "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
+      "enum" : [
+        "smooth",
+        "stepped"
+      ],
+      "title" : "Pulse",
+      "type" : "string"
+    },
     "appearance.statusIndicator.showAgentWorkingOnTabs" : {
       "default" : true,
       "description" : "Three dots take the tab's icon place while an agent works.",
@@ -3669,8 +3708,19 @@
       "title" : "Keep Neighbor Tabs Awake",
       "type" : "number"
     },
+    "browser.learnedWebKitSites" : {
+      "default" : [
+
+      ],
+      "description" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+      "items" : {
+        "type" : "string"
+      },
+      "title" : "Sites Moved to WebKit",
+      "type" : "array"
+    },
     "browser.links.cmdClick" : {
-      "default" : "linkPlacement",
+      "default" : "backgroundTab",
       "description" : "In Chromium tabs, Download keeps Chrome's default.",
       "enum" : [
         "linkPlacement",
@@ -4147,6 +4197,20 @@
       "title" : "Default Image",
       "type" : "string"
     },
+    "cloud.defaultMachineSize" : {
+      "default" : "auto",
+      "description" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
+      "enum" : [
+        "auto",
+        "sm",
+        "md",
+        "lg",
+        "xl",
+        "2xl"
+      ],
+      "title" : "Default Machine Size",
+      "type" : "string"
+    },
     "cloud.newWorkspaceFolder" : {
       "default" : "inherit",
       "description" : "Current Folder copies your git working copy to the new machine.",
@@ -4171,7 +4235,7 @@
     },
     "cloud.useMyGitHubLogin" : {
       "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "description" : "Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -4337,12 +4401,6 @@
       "default" : true,
       "description" : "Inspect Element and ⌥⌘I in chats, Home, Markdown and Settings.",
       "title" : "Developer Tools for cmux Pages",
-      "type" : "boolean"
-    },
-    "developerTools.overloadNotice" : {
-      "default" : false,
-      "description" : "Shows a banner above the composer when this Mac's load or swap is too high.",
-      "title" : "Overload Warning in Chats",
       "type" : "boolean"
     },
     "deviceHub.url" : {
@@ -5003,6 +5061,12 @@
       "title" : "Feed",
       "type" : "boolean"
     },
+    "experiments.findGlass" : {
+      "default" : false,
+      "description" : "The find bar in chats sits on the same glass as the app's own find bar.",
+      "title" : "Find Glass",
+      "type" : "boolean"
+    },
     "experiments.foldSummaryCounts" : {
       "default" : false,
       "description" : "A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files.",
@@ -5039,6 +5103,17 @@
       "title" : "Intro Walk",
       "type" : "boolean"
     },
+    "experiments.lookDescriptions" : {
+      "default" : "phrase",
+      "description" : "How each look in the Looks gallery is described.",
+      "enum" : [
+        "phrase",
+        "name",
+        "tagged"
+      ],
+      "title" : "Look Descriptions",
+      "type" : "string"
+    },
     "experiments.menuRowStates" : {
       "default" : false,
       "description" : "Menu rows that are unavailable say why, and rows that start work show their progress.",
@@ -5073,6 +5148,12 @@
       "default" : false,
       "description" : "Hide Resuming… and connection waits that end within 10 seconds.",
       "title" : "Quiet Connections",
+      "type" : "boolean"
+    },
+    "experiments.quietToasts" : {
+      "default" : false,
+      "description" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
+      "title" : "Quiet Toasts",
       "type" : "boolean"
     },
     "experiments.seeThroughDock" : {
@@ -5456,6 +5537,12 @@
       "default" : false,
       "description" : "Browse, install and update apps for cmux. Still being shaped.",
       "title" : "Show App Store",
+      "type" : "boolean"
+    },
+    "labs.autoCloud" : {
+      "default" : false,
+      "description" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
+      "title" : "AutoCloud",
       "type" : "boolean"
     },
     "labs.automations" : {
@@ -6715,10 +6802,28 @@
       "title" : "More Screenshot Folders",
       "type" : "array"
     },
+    "sessions.agentResumeNeverAsk" : {
+      "description" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]. Nested; see `cmux settings schema` for its shape.",
+      "items" : {
+        "maxLength" : 64,
+        "minLength" : 1,
+        "type" : "string"
+      },
+      "maxItems" : 64,
+      "title" : "Never Offer Resume For",
+      "type" : "array",
+      "uniqueItems" : true
+    },
     "sessions.allowFullAccess" : {
       "default" : true,
       "description" : "Off, cmux won't switch an agent into a mode that skips approvals.",
       "title" : "Allow Full-Access Modes",
+      "type" : "boolean"
+    },
+    "sessions.askAgentResume" : {
+      "default" : true,
+      "description" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
+      "title" : "Offer Resume for Other Agents",
       "type" : "boolean"
     },
     "sessions.keepAwake" : {
@@ -6743,6 +6848,24 @@
       "description" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep.",
       "title" : "Keep Agents Running While Locked",
       "type" : "boolean"
+    },
+    "sessions.lockdown" : {
+      "default" : false,
+      "description" : "Turns off Cloud and computer use, and runs only the agents and models listed below.",
+      "title" : "Lockdown Mode",
+      "type" : "boolean"
+    },
+    "sessions.lockdownHarnesses" : {
+      "default" : "",
+      "description" : "Agent ids such as claude, codex, comma separated. Empty allows every agent.",
+      "title" : "Lockdown Agents",
+      "type" : "string"
+    },
+    "sessions.lockdownModels" : {
+      "default" : "",
+      "description" : "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.",
+      "title" : "Lockdown Models",
+      "type" : "string"
     },
     "sessions.promptSuggestions" : {
       "default" : true,
@@ -8461,6 +8584,12 @@
       ],
       "title" : "Update Channel",
       "type" : "string"
+    },
+    "updates.checkExtensions" : {
+      "default" : false,
+      "description" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
+      "title" : "Check for Extension Updates",
+      "type" : "boolean"
     },
     "updates.checkIntervalSeconds" : {
       "default" : 3600,

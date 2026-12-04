@@ -20,7 +20,7 @@ pub(super) fn connect_and_attach(
     author: Option<Value>,
     writer: MessageWriter,
 ) {
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let release = |sessions: &AgentSessions| sessions.lock().reserved.remove(&(client, surface));
     let newest_first = params.get("afterSeq").is_none() || params.get("beforeSeq").is_some();
     let filtered = params.get("kinds").is_some();
@@ -38,7 +38,7 @@ pub(super) fn connect_and_attach(
         if attachment.ended.load(Ordering::Acquire)
             && let Some(mux) = reader_mux.upgrade()
         {
-            mux.control_clients.agent_sessions.remove(&attachment);
+            mux.control_clients().agent_sessions.remove(&attachment);
         }
     });
     let link = match link {
@@ -349,13 +349,13 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
     // A teammate's stream holds the rebind lock from its tab check to its write, and stops once
     // the tab shows another chat, whatever the event (AgentSessions::shared).
     let mux = attachment.author.is_some().then(|| attachment.mux.upgrade()).flatten();
-    let _shared = mux.as_ref().map(|mux| mux.control_clients.agent_sessions.shared());
+    let _shared = mux.as_ref().map(|mux| mux.control_clients().agent_sessions.shared());
     if attachment.author.is_some() && (mux.is_none() || !attachment.tab_current()) {
         return attachment.end(Some("detached"));
     }
     // A link guest's stream stops once its share or the guest ended, however that was noticed.
     if let (Some(mux), Some(author)) = (&mux, &attachment.author)
-        && !mux.control_clients.agent_sessions.link_shares().guest_live(author)
+        && !mux.control_clients().agent_sessions.link_shares().guest_live(author)
     {
         return attachment.end(Some("share_ended"));
     }
@@ -376,13 +376,15 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
                 return;
             }
             let event = json!({"event": "agent-session-record", "surface": attachment.surface, "record": params});
+            // The echo mark first: a reader who got this record (the Cloud agent's wake timing, a
+            // test) then finds its mark. Marked after the send, the record could reach the
+            // client before the mark was set. A send that fails ends the stream either way.
+            attachment.note_streamed();
             // Never blocks: a client that does not keep up overflows its
             // stream, which ends with the `overflow` close (the stream's own
             // overflow text), and the client replays from what it holds.
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
-            } else {
-                attachment.note_streamed();
             }
         }
         "_acpmux/permission_pending" if same_session => {

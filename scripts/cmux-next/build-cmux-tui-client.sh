@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds this checkout's cmux-tui client set on a build host whose tree is not
 # published: cmux-tui and the companions the bundle scripts install beside it
-# (cmux-tui-host, cmux-cloud, cmux-holder,
+# (cmux-tui-host, the Cloud app server as cmux-cloud-plugin, cmux-holder,
 # cmux-agent-screen-detection, cmux-launch-preread).
 # reload.sh uses it for an
 # nx-remote build (NX_JOB_ID) or a cmux-ci fleet step (CMUX_CI_PHASE_FILE: the
@@ -96,8 +96,13 @@ if [[ "$(cat "$root_mark" 2>/dev/null || true)" != "$repo_root" ]]; then
   printf '%s\n' "$repo_root" > "$root_mark"
 fi
 
+# shellcheck source=scripts/lib/cargo-heal.sh
+source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
-(cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
+# A kept target that lost a build script's output fails every later build the
+# same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
+(cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+  env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
   CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked >&2)
 install -m 755 "$target_dir/release/cmux-tui" "$stage/cmux-tui"
 # The slim terminal host of the same build (one cargo invocation, one identity).
@@ -126,12 +131,18 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
   [[ -f "$repo_root/$dir/Cargo.toml" ]] || { echo "error: this source bundles $name but has no $dir/Cargo.toml" >&2; exit 1; }
   say "==> building $name beside cmux-tui"
   if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
-    (cd "$repo_root/$dir" && CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
+    (cd "$repo_root/$dir" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+      env CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
   else
-    (cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
+    (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+      env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
       cargo build -p "$name" --bin "$name" --release --locked >&2)
   fi
-  install -m 755 "$target_dir/release/$name" "$stage/$name"
+  # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin
+  # (cmux-cloud is the cmux Cloud CLI people type, CMUX-938).
+  staged="$name"
+  [[ "$name" == cmux-cloud ]] && staged=cmux-cloud-plugin
+  install -m 755 "$target_dir/release/$name" "$stage/$staged"
 done
 
 rm -rf "$out"

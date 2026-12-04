@@ -187,7 +187,9 @@ impl Hub {
         let leaders: std::collections::HashSet<String> = self
             .live_session_handles()
             .iter()
-            .filter_map(|s| s.meta().tags.get(super::REPORTS_TO_TAG).map(|t| t.value.clone()))
+            .filter_map(|s| {
+                s.read_meta(|m| m.tags.clone()).get(super::REPORTS_TO_TAG).map(|t| t.value.clone())
+            })
             .collect();
         let leaders = Arc::new(leaders);
         *last = Some((Instant::now(), leaders.clone()));
@@ -202,14 +204,20 @@ impl Hub {
         if !sleeps_sooner(pressure.as_ref(), crate::subrouter_priority::BACKGROUND) {
             return false;
         }
-        let meta = session.meta();
+        // Only the name and the priority tag: a whole `SessionMeta` clone here (its `lastTurn`
+        // JSON and tags) ran once per chat on every idle pass and was most of a pressed
+        // daemon's CPU (perf, 2026-11-30: 25% of samples in this function, almost all clone
+        // and drop).
+        let (name, tag) = session.read_meta(|m| {
+            // fleet-only-ok: unchanged behavior; this only borrows what the old full-meta clone read.
+            (m.name.clone(), m.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.clone()))
+        });
         let leads = usize::from(self.pool_pressure_leaders().contains(&session.id));
-        let tag = meta.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.as_str());
         let priority = crate::subrouter_priority::classify_role(
-            &meta.name,
+            &name,
             self.for_a_person(session),
             leads,
-            tag,
+            tag.as_deref(),
         );
         // One a coordinator or the person waits on stays up (`wait_edges.rs`).
         let priority = self.inherit_priority(session, priority);
@@ -217,6 +225,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pool_pressure_tests.rs"]
 mod tests;

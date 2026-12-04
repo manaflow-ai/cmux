@@ -375,6 +375,48 @@ as asked."
     }}))
 }
 
+/// Claude Code's own tool that stops its background shells and agents.
+pub const TASK_STOP_TOOL: &str = "TaskStop";
+
+/// Whether `id` is a daemon task's id ([`crate::bg_run`]): `bg-` and 12 lowercase hex digits.
+pub fn daemon_task_id(id: &str) -> bool {
+    id.strip_prefix("bg-").is_some_and(|hex| {
+        hex.len() == 12 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// The hook's answer to a TaskStop call naming a daemon task, or None to let the call run.
+///
+/// A task acpmux runs (`bg_start`, or a Bash call this hook moved into one, [`decide`]) is the
+/// daemon's, not Claude Code's: TaskStop answers that it knows no such task, and the agent had
+/// no other way to stop it when its chat lists no `bg_stop` (a Chief subagent left three CI
+/// waiters running, 2026-12-03). The call is turned away with the one that stops it: the
+/// `acpmux bg stop` CLI, which every agent's shell has and which, like `bg_stop`, reaches only a
+/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked. Claude Code
+/// 2.1.335 checks TaskStop's id before its hooks run, so a `bg-` id fails there and this answer
+/// is not asked for (measured 2026-12-03, docs/hibernation.md); the start's answer
+/// (`cli/process.rs`) and the subagent rules name `acpmux bg stop` instead.
+pub fn task_stop_answer(input: &Value) -> Option<Value> {
+    if input.get("tool_name").and_then(Value::as_str) != Some(TASK_STOP_TOOL) {
+        return None;
+    }
+    let named = |key: &str| input.pointer(&format!("/tool_input/{key}")).and_then(Value::as_str);
+    let id = named("task_id").or_else(|| named("shell_id"))?.trim();
+    if !daemon_task_id(id) {
+        return None;
+    }
+    let reason = format!(
+        "Not run: {id} is a background task the acpmux daemon runs, not one of Claude Code's, so \
+TaskStop cannot stop it. Stop it from your shell with `acpmux bg stop {id}` (Bash); it stops only \
+a task you started. `acpmux bg list` lists your tasks and `acpmux bg output {id}` reads its output."
+    );
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}))
+}
+
 /// The hook's mark on a command a Claude Code subagent runs that may run the acpmux CLI, or
 /// None: the same call with `export ACPMUX_CALLER_SUBAGENT=TYPE:ID` on a line before it
 /// (`cli::sender::SUBAGENT_ENV`), so the send says which subagent of the session sent it.
@@ -668,6 +710,12 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
             subagent_call_starts(home, session, &input);
             return None;
         }
+        // TaskStop on a daemon task: the call that does stop it ([`task_stop_answer`]).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str) == Some(TASK_STOP_TOOL) =>
+        {
+            return task_stop_answer(&input);
+        }
         // Harness magic `router` (RFD 0158 §6, `model_router.rs`): a subagent start with no
         // model names the one its kind is routed to.
         Some("PreToolUse") if crate::model_router::starts_subagent(&input) => {
@@ -691,15 +739,14 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     // Only such a call reads the policy file: its stat is the slow part of every other `Bash`.
     if crate::parked_wait::parkable(&input).is_some()
         && crate::parked_wait::aggressive(std::path::Path::new("/"))
+        && let Some(answer) = crate::parked_wait::rewrite(&input, &self_words())
     {
-        if let Some(answer) = crate::parked_wait::rewrite(&input, &self_words()) {
-            let marked = answer.pointer("/hookSpecificOutput/updatedInput").and_then(|updated| {
-                let mut call = input.clone();
-                call.set("tool_input", updated.clone());
-                subagent_mark(&call)
-            });
-            return Some(marked.unwrap_or(answer));
-        }
+        let marked = answer.pointer("/hookSpecificOutput/updatedInput").and_then(|updated| {
+            let mut call = input.clone();
+            call.set("tool_input", updated.clone());
+            subagent_mark(&call)
+        });
+        return Some(marked.unwrap_or(answer));
     }
     // Harness magic `sharedCache` (RFD 0158 §9, `ci_log_cache.rs`): a CI log read goes through
     // this machine's cache of finished logs. The rewritten call is the one every later rule
@@ -928,6 +975,6 @@ fn edit_keys<R>(
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]
 mod tests;
