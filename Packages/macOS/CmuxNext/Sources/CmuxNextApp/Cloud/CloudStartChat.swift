@@ -443,7 +443,7 @@ extension CloudStartSession {
         case .withCwd: throw ActionFailure(message: CloudStartSessionStrings.fromFolderWithCwd)
         case .check(let text, let folder):
             guard let plain = CloudMoveFolder.normalized(text) else { throw ActionFailure(message: CloudStartSessionStrings.fromFolderInvalid) }
-            if let refusal = AgentPaneCloudFolderRefusal.written(realpath(text, nil).map { path in defer { free(path) }; return String(cString: path) } ?? plain, home: home) { throw ActionFailure(message: Self.message(refusal, folder: text)) }
+            if let refusal = AgentPaneCloudFolderRefusal.written(realpath(text, nil).map { path in defer { free(path) }; return String(cString: path) } ?? plain, home: home) { throw ActionFailure(message: Self.message(refusal, folder: plain)) }
             return folder
         case .invalid: throw ActionFailure(message: CloudStartSessionStrings.fromFolderInvalid)
         }
