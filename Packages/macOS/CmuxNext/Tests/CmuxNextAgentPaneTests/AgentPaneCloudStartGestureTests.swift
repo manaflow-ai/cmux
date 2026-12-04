@@ -89,4 +89,60 @@ struct AgentPaneCloudStartGestureTests {
         #expect(await seeded.respond(to: Self.start(noFolder.merging(["key": UUID().uuidString]) { $1 }))["ok"] as? Bool == true)
         #expect(!seeded.transport.gestures.isAvailable)
     }
+
+    @MainActor private final class Clock { var now: TimeInterval = 1_000 }
+
+    /// Holds the pane's send line busy (a batch in flight) until `release`: the start then waits in it.
+    private static func busyLine(_ model: AgentPaneModel) { model.transport.draining = true }
+
+    /// The line hands its batch over after `wait` seconds of the gesture clock went by.
+    private static func release(_ model: AgentPaneModel, after wait: TimeInterval, on clock: Clock) async {
+        while model.transport.drainWaiters.isEmpty { await Task.yield() }
+        clock.now += wait
+        model.transport.draining = false
+        model.transport.drainedBatches &+= 1
+        let waiting = model.transport.drainWaiters
+        model.transport.drainWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    /// cmux#73990, Nightly 2026-12-03 21:51:02: a Send that picks a folder outside the tab's roots waited behind the
+    /// Mac's send line (load ~120) past the gesture's 30 s, so the gesture was judged too old after the wait and the
+    /// start came back `transport.gesture_required`, nothing sent. The gesture is taken as the start arrives: the
+    /// wait no longer ages it. It is still the person's one gesture, spent by this start; with none, the start is refused.
+    @Test func aStartThatWaitedInTheSendLineKeepsTheGestureItArrivedWith() async throws {
+        let starts = Starts()
+        let (root, folder) = try Self.project()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let (otherRoot, _) = try Self.project()
+        defer { try? FileManager.default.removeItem(atPath: otherRoot) }
+        let clock = Clock()
+        let model = AgentPaneModel(host: NoHost(), transport: AgentPaneTransport(gestures: AgentPaneUserGestures(now: { clock.now })))
+        model.transport.roots = { [otherRoot] }
+        model.onCloudStartChat = { start in
+            starts.seen.append(start)
+            return AgentPaneReply.success(["machine": "cloud-1"])
+        }
+        let outside = Self.good.merging(["cwd": folder]) { $1 }
+
+        model.transport.gestures.record() // the person's Send
+        Self.busyLine(model)
+        let waited = Task { Self.code(await model.respond(to: Self.start(outside))) }
+        await Self.release(model, after: AgentPaneUserGestures.lifetime + 15, on: clock)
+        #expect(await waited.value == nil, "the start waited in the line and was refused")
+        #expect(starts.seen.map(\.cwd) == [Self.canonical(folder)])
+        #expect(!model.transport.gestures.isAvailable, "the start spent the Send's gesture")
+
+        // No replay: another start of that folder, with no new gesture, is refused even after its own wait.
+        Self.busyLine(model)
+        let replayed = Task { Self.code(await model.respond(to: Self.start(outside.merging(["key": UUID().uuidString]) { $1 }))) }
+        await Self.release(model, after: 1, on: clock)
+        #expect(await replayed.value == "transport.gesture_required")
+
+        // A gesture already past its lifetime when the start arrives still pays for nothing.
+        model.transport.gestures.record()
+        clock.now += AgentPaneUserGestures.lifetime + 1
+        #expect(Self.code(await model.respond(to: Self.start(outside.merging(["key": UUID().uuidString]) { $1 }))) == "transport.gesture_required")
+        #expect(starts.seen.count == 1)
+    }
 }
