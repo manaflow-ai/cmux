@@ -61,6 +61,35 @@ export function composerCopy(
   return copy.items.length ? copy : undefined;
 }
 
+/// Pictures larger than this together stay the host's to write (base64 characters, about 24 MB).
+const IMMEDIATE_IMAGE_CHARS = 32 << 20;
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (char) => HTML_ESCAPES[char]!);
+
+/// The copy as HTML the copy event itself puts on the pasteboard, at once: the text and each image
+/// whose bytes the page holds, in order, as `data:` pictures. The host's write (`writeComposerCopy`:
+/// files written, read back and put on the pasteboard) lands later, and a refused gesture never
+/// lands. A paste before it found the text alone (https://github.com/manaflow-ai/cmux/issues/74005:
+/// "sometimes we only copy the text"); with this, every composer's paste takes both
+/// (attachments.ts `pastedImageFiles`). None when no image's bytes are here: text stays plain.
+export function immediateCopyHtml(copy: ComposerCopy): string | undefined {
+  let budget = IMMEDIATE_IMAGE_CHARS;
+  let pictures = 0;
+  const body = copy.parts
+    .map((part) => {
+      if ("text" in part) return escapeHtml(part.text);
+      const item = copy.items[part.item];
+      if (!item || !("data" in item) || !/^image\/[a-z0-9.+-]+$/i.test(item.mimeType)) return "";
+      if (/svg/i.test(item.mimeType) || item.data.length > budget) return "";
+      budget -= item.data.length;
+      pictures++;
+      // l10n-allow: clipboard HTML markup, not words a person reads
+      return `<img src="data:${item.mimeType.toLowerCase()};base64,${item.data}" alt="${escapeHtml(item.name)}">`;
+    })
+    .join("");
+  return pictures ? `<span style="white-space: pre-wrap">${body}</span>` : undefined;
+}
+
 const STORE_KEY = "cmux.composer.copy.v1";
 let pendingCopy: AbortController | undefined;
 

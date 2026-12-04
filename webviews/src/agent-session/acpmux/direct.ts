@@ -2107,6 +2107,9 @@ export class AcpmuxDirectClient {
   private shedFollowingGeneration?: number;
   /// Count of next mid-turn shed (`HELD_RETRY`)
   private shedRetryAt = 0;
+  /// A turn's end waiting for the view to draw its fold before it sheds (`shedAfterFold`): the fold draws the
+  /// turn's records in a few rows, so the row the view kept from before it is not the one it keeps from after.
+  private foldShed?: ReturnType<typeof setTimeout>;
   /// Running turn's opening seq: under `HELD_KEPT` sheds at `turn_result`. Undefined: opened unheld.
   private turnOpenedSeq?: number;
   /// Oldest held `native_history`: older end.
@@ -7854,7 +7857,7 @@ export class AcpmuxDirectClient {
     }
     if (event.dir === "mux" && event.kind === "turn_result" && event.sessionId) {
       this.checkFinishedTurn(event.sessionId, event.seq);
-      this.shedOlderHeld();
+      this.shedAfterFold();
     } else if (
       this.events.length > HELD_RECORDS &&
       this.events.length >= this.shedRetryAt &&
@@ -7932,6 +7935,54 @@ export class AcpmuxDirectClient {
   setKeepFrom(rowId: string | null, at?: number): void {
     this.keepFromRow = rowId ?? undefined;
     this.keepFromAt = rowId === null ? undefined : at;
+    // The view drew past a turn's end: shed now, below the row it shows over the fold.
+    if (rowId !== null && this.foldShed !== undefined) this.runFoldShed();
+  }
+
+  /// How long a turn's end waits for the view to say what it draws over the fold (`setKeepFrom`) before it
+  /// sheds anyway: a view whose top row did not change says nothing.
+  private static readonly FOLD_SHED_MS = 250;
+
+  /// A turn's end sheds (`shedOlderHeld`) once the view has drawn its fold. Shed at the record, the cut kept from
+  /// the row the view showed inside the running turn; the fold then drew the turn's held records in a few rows and
+  /// the view reached above them into shed history, bare until a page came back
+  /// (https://github.com/manaflow-ai/cmux/issues/73317). No view keeping rows (hidden, a test's client): at once.
+  /// Held history that holds no turn before the one that ended (the turns before it let go of while it ran, the
+  /// view's top inside it) draws nothing over the fold: the page above is read now, not once the view finds the
+  /// band bare.
+  private shedAfterFold(): void {
+    const opened = this.endedTurnPrompt();
+    if (opened !== undefined && opened > 1 && this.seqHistoryLeft())
+      // Through the record before its prompt: the turn above it, not only the turn's own steps.
+      void this.loadOlder(opened - 1, true).catch(() => {
+        // The view asks again when it finds its top bare (VirtualTranscript `checkOlder`).
+      });
+    if (this.keepFromRow === undefined) return this.shedOlderHeld();
+    if (this.foldShed !== undefined) return;
+    this.foldShed = setTimeout(() => this.runFoldShed(), AcpmuxDirectClient.FOLD_SHED_MS);
+  }
+
+  /// The seq of the prompt that opened the turn that just ended, when no turn before it is held: its own
+  /// prompt is the oldest held turn start, or the held records start inside it (`turnOpener`). Else undefined.
+  private endedTurnPrompt(): number | undefined {
+    let starts = 0;
+    let newest: number | undefined;
+    for (let index = this.events.length - 1; index >= 0 && starts < 2; index -= 1) {
+      const event = this.events[index]!;
+      if (!startsTurn(event) || !endsTurnBefore(this.events, index)) continue;
+      starts += 1;
+      newest ??= event.seq;
+    }
+    if (starts >= 2) return undefined;
+    const opener = this.turnOpener;
+    if (newest === undefined) return opener && opener.sessionId === this.selectedSessionId ? opener.seq : undefined;
+    return newest;
+  }
+
+  private runFoldShed(): void {
+    clearTimeout(this.foldShed);
+    this.foldShed = undefined;
+    if (!this.closed) this.shedOlderHeld();
   }
 
   /// Past `HELD_RECORDS`, an open chat sheds its oldest records so memory and per-update work stay flat
@@ -8030,13 +8081,23 @@ export class AcpmuxDirectClient {
       });
     cut = unspanned(cut);
     // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
-    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_IN_VIEW`
-    // extra records; else the count cuts. keepAt: held index of the view row's oldest record; rows with no id
-    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_IN_VIEW`.
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Within `HELD_IN_VIEW` extra records;
+    // past that the count cuts, so a running turn's rows (a never-ending coordinator's prompt at the view's top,
+    // its steps folded under it) keep memory flat. A row of a turn that ended is kept however many records it
+    // holds while the turn after it is young: that turn's "Worked for" fold draws thousands of records in a few
+    // rows, and a count cut under it left the view bare above them until a page came back
+    // (https://github.com/manaflow-ai/cmux/issues/73317). It no longer grows, and the next shed cuts below where
+    // the view moved. keepAt: held index of the view row's oldest record; rows with no id (fold, date line,
+    // header, turns.ts) match by start time; a row matched by neither keeps nothing (the count cuts).
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
     if (keepAt !== undefined && cut > 0 && keepAt < cut) {
       const kept = unspanned(keepAt);
-      if (cut - kept <= HELD_IN_VIEW) cut = kept;
+      const running =
+        this.turnRunning() && this.turnOpenedSeq !== undefined
+          ? firstHeldFrom(this.events, this.turnOpenedSeq)
+          : this.events.length;
+      const ended = kept < running && this.events.length - running <= HELD_RECORDS;
+      if (ended || cut - kept <= HELD_IN_VIEW) cut = kept;
     }
     // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
@@ -8171,13 +8232,14 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// Held index to keep from for `rowId`: its oldest record, else first at/after `at`, else 0.
-  private keepFromIndex(rowId: string, at: number | undefined): number {
+  /// Held index to keep from for `rowId`: its oldest record, else first at/after `at`, else undefined (no
+  /// held record says where it is).
+  private keepFromIndex(rowId: string, at: number | undefined): number | undefined {
     const seq = this.rows.orderOf(rowId);
     if (seq !== Infinity) return firstHeldFrom(this.events, seq);
-    if (at === undefined) return 0;
+    if (at === undefined) return undefined;
     const index = this.events.findIndex((event) => event.at >= at);
-    return index < 0 ? 0 : index;
+    return index < 0 ? undefined : index;
   }
 
   /// Drops held `events[start, end)` (a run at either end) and rows only they drew, in place: no refold;
@@ -14622,6 +14684,11 @@ export class AcpmuxDirectClient {
   async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
+  /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
+  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+    return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
+  }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
   async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
@@ -17597,8 +17664,11 @@ export class AcpmuxDirectClient {
     if (!this.canPageOlder()) return Promise.resolve();
     // A following view declines read-ahead of shed records: each page refolded the held window and the
     // next record shed it again (~7/s at 60 chunks, 2,000 lines/s: a third of the main thread). Scrolling
-    // up stops following; `through` and `chat.history` still read.
-    if (ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration) return Promise.resolve();
+    // up stops following; `through` and `chat.history` still read. A read for a band in sight (not `ahead`:
+    // VirtualTranscript `onLoadOlder` `near`, a turn's end) still reads, and holds the next count shed off
+    // for `HELD_KEPT` records (`shedRetryAt`), so a running turn sheds and refills at most once a shed's span.
+    const shedWhileFollowing = this.following && this.shedFollowingGeneration === this.selectionGeneration;
+    if (ahead && shedWhileFollowing) return Promise.resolve();
     // An ask while a page is still landing is for the page after it (the view asked with the rows that
     // page brought): read it once that one settles. Handing back the in-flight read settled this ask
     // with nothing, so the view waited out its recheck (VirtualTranscript.tsx OLDER_RECHECK_MS, 500 ms)
@@ -17638,6 +17708,9 @@ export class AcpmuxDirectClient {
       })
       .finally(() => {
         if (this.loadingOlder === loading) this.loadingOlder = undefined;
+        // Counted from what the page brought.
+        if (shedWhileFollowing && generation === this.selectionGeneration)
+          this.shedRetryAt = Math.max(this.shedRetryAt, this.events.length + HELD_KEPT);
       });
     this.loadingOlder = loading;
     return loading;
@@ -18572,6 +18645,8 @@ export class AcpmuxDirectClient {
   }
   /// onclose skips a let-go socket; settle here.
   close(): void {
+    clearTimeout(this.foldShed);
+    this.foldShed = undefined;
     this.browserSignInWatch?.();
     this.browserSignInWatch = undefined;
     if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
