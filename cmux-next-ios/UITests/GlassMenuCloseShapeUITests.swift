@@ -1,0 +1,298 @@
+import UIKit
+import XCTest
+
+/// A glass circle that opens a menu closes back into its circle. Aziz, 2026-12-04, on his phone:
+/// "on chief, theres a brief moment where top right more button becomes a square as it morphs back
+/// from becoming a menu." Chief's header "…" is a plain button over a glass circle, and UIKit morphs
+/// a button's menu out of the button's preview and back into it: with no preview shape that is the
+/// button's bounds, a 44 pt square, drawn on a platter of its own until the morph ends.
+///
+/// Each cycle opens the menu, closes it with a tap outside, and reads the screen as often as it can
+/// for 1.6 s. A read is square when the four corners of the button's frame (inside the frame, outside
+/// its circle) changed against the button at rest while the points just outside the frame did not:
+/// a shape the size of the frame with corners. The morph's own blob is bigger than the frame (the
+/// points outside change too), so it is not counted. Two square reads in one close fail it.
+///
+/// Every close prints `GLASSMENU name round read t=... corners=... ring=... square=...`, and
+/// `NAVT flow=glassmenu-NAME-ROUND event=stimulus|end t=<epoch>` marks the close for the fleet step's
+/// `video` (ui-video.mp4, ui-video-start.txt), so the close can be cut out and read frame by frame.
+final class GlassMenuCloseShapeUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+    }
+
+    // MARK: Chief's header "…" (the report)
+
+    @MainActor func testChiefMoreClosesIntoItsCircleLight() { chiefMore(appearance: "light") }
+    @MainActor func testChiefMoreClosesIntoItsCircleDark() { chiefMore(appearance: "dark") }
+
+    @MainActor
+    private func chiefMore(appearance: String) {
+        let app = launch(appearance: appearance, ["-cmux-mobile-demo", "chief-open"])
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
+        let more = app.buttons["conversation.header.trailing"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "Chief's header More\n\(app.debugDescription)")
+        // A tap in the transcript's middle closes the menu (the menu takes that tap).
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        for round in 1...5 {
+            cycle(app, more, item: "Invite to cmux", outside: outside, name: "chief-\(appearance)", round: round)
+        }
+        app.terminate()
+    }
+
+    // MARK: The app's other glass circles that open a menu
+
+    /// The team drawer's (+) (TeamSidebar): a SwiftUI Menu whose label is on a glass circle.
+    @MainActor func testTeamsAddClosesIntoItsCircleLight() { teamsAdd(appearance: "light") }
+    @MainActor func testTeamsAddClosesIntoItsCircleDark() { teamsAdd(appearance: "dark") }
+
+    @MainActor
+    private func teamsAdd(appearance: String) {
+        let app = launch(appearance: appearance, ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"])
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 5), app.buttons["Manaflow"].exists { app.buttons["Manaflow"].tap() }
+        let add = app.buttons["Add team"].firstMatch
+        if !add.waitForExistence(timeout: 15) || !add.isHittable {
+            let teams = app.buttons["Teams"].firstMatch
+            if teams.waitForExistence(timeout: 20) { teams.tap() }
+        }
+        guard add.waitForExistence(timeout: 10), add.isHittable else {
+            return XCTFail("\(appearance): the team drawer's (+)\n\(app.debugDescription)")
+        }
+        // The drawer's "Teams" title, left of (+) in its row: nothing there takes a tap.
+        let outside = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: add.frame.midY))
+        for round in 1...2 {
+            cycle(app, add, item: "Create team", outside: outside, name: "teams-add-\(appearance)", round: round)
+        }
+        app.terminate()
+    }
+
+    /// The tab grid's top-row More (TabOverview): a SwiftUI Menu on a glass circle.
+    @MainActor func testTabGridMoreClosesIntoItsCircleLight() { tabGridMore(appearance: "light") }
+    @MainActor func testTabGridMoreClosesIntoItsCircleDark() { tabGridMore(appearance: "dark") }
+
+    @MainActor
+    private func tabGridMore(appearance: String) {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        let launched = launch(app, appearance: appearance, ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                                            "-cmuxMobile.settings.horizontalTabs", "<true/>"])
+        launched.passFirstRunSetup(appearTimeout: 3)
+        let row = app.buttons["workspace.row.ws-web"]
+        guard app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30) else {
+            return XCTFail("\(appearance): the Workspaces list\n\(app.debugDescription)")
+        }
+        for _ in 0..<8 where !(row.exists && row.isHittable) {
+            app.swipeUp(velocity: .slow)
+            pause(0.4)
+        }
+        guard row.exists, row.isHittable else { return XCTFail("\(appearance): the ws-web row\n\(app.debugDescription)") }
+        row.tap()
+        let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
+        guard tabs.waitForExistence(timeout: 20) else { return XCTFail("\(appearance): Tabs\n\(app.debugDescription)") }
+        tabs.tap()
+        _ = app.staticTexts["workspace.grid.title"].waitForExistence(timeout: 10)
+        pause(1.5)
+        let more = app.descendants(matching: .any)["tabs.overview.more"].firstMatch
+        guard more.waitForExistence(timeout: 10), more.isHittable else {
+            return XCTFail("\(appearance): the grid's More\n\(app.debugDescription)")
+        }
+        // The middle of the top row, between the grid's title and More.
+        let outside = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.windows.firstMatch.frame.midX, dy: more.frame.maxY + 6))
+        for round in 1...2 {
+            cycle(app, more, item: "Close All Tabs", outside: outside, name: "grid-more-\(appearance)", round: round)
+        }
+        app.terminate()
+    }
+
+    /// New Task's attach (+) (TaskComposerScreen): a SwiftUI Menu whose label draws a 38 pt glass
+    /// circle in its 44 pt frame.
+    @MainActor func testNewTaskAttachClosesIntoItsCircleLight() { newTaskAttach(appearance: "light") }
+    @MainActor func testNewTaskAttachClosesIntoItsCircleDark() { newTaskAttach(appearance: "dark") }
+
+    @MainActor
+    private func newTaskAttach(appearance: String) {
+        let app = launch(appearance: appearance, ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup",
+                                                       "-cmux-mobile-open-new-task"])
+        let attach = app.buttons["taskComposer.attach"].firstMatch
+        let next = app.buttons["Continue"].firstMatch
+        if next.waitForExistence(timeout: 3), next.isHittable { next.tap() }
+        guard attach.waitForExistence(timeout: 30), attach.isHittable else {
+            return XCTFail("\(appearance): New Task's attach\n\(app.debugDescription)")
+        }
+        // The sheet's top band, under its grabber: nothing there takes a tap.
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+        for round in 1...2 {
+            cycle(app, attach, item: "Photo Library", outside: outside, name: "newtask-attach-\(appearance)", round: round)
+        }
+        app.terminate()
+    }
+
+    // MARK: One open and close
+
+    /// How far (0-255, largest channel) a patch may move and still count as unchanged.
+    static let still: Double = 6
+
+    /// Opens `button`'s menu (it shows `item`), closes it with a tap at `outside`, and reads the screen
+    /// for 1.6 s after; fails when two or more reads drew the button as a square.
+    @MainActor
+    private func cycle(_ app: XCUIApplication, _ button: XCUIElement, item: String, outside: XCUICoordinate,
+                       name: String, round: Int) {
+        pause(0.8)
+        let frame = button.frame
+        let rest = XCUIScreen.main.screenshot().image
+        if round == 1 {
+            attach(rest, "\(name)-rest")
+            print("GLASSMENU \(name) frame=\(frame) rest-luma=\(Int(Self.luma(rest, around: frame) ?? -1))")
+        }
+        button.tap()
+        let menuItem = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", item)).firstMatch
+        guard menuItem.waitForExistence(timeout: 5) else {
+            return XCTFail("\(name) round \(round): the menu (\(item)) did not open\n\(app.debugDescription)")
+        }
+        pause(0.8)
+        if round == 1 { attach(XCUIScreen.main.screenshot().image, "\(name)-open") }
+        let flow = "glassmenu-\(name)-\(round)"
+        mark(flow, "stimulus")
+        let t0 = Date()
+        outside.tap()
+        var reads: [(t: TimeInterval, image: UIImage, read: ShapeRead)] = []
+        while Date().timeIntervalSince(t0) < 1.6 {
+            let image = XCUIScreen.main.screenshot().image
+            guard let read = Self.read(image, rest: rest, frame: frame) else { continue }
+            reads.append((Date().timeIntervalSince(t0), image, read))
+        }
+        mark(flow, "end")
+        for (i, r) in reads.enumerated() {
+            print(String(format: "GLASSMENU %@ round=%d read=%d t=%.3f corners=%@ ring=%@ square=%@", name, round, i, r.t,
+                         r.read.corners.map { String(Int($0)) }.joined(separator: ","),
+                         r.read.ring.map { String(Int($0)) }.joined(separator: ","), r.read.isSquare ? "yes" : "no"))
+        }
+        let squares = reads.filter(\.read.isSquare)
+        if let first = squares.first { attach(first.image, String(format: "%@-%d-square-%.2fs", name, round, first.t)) }
+        if round == 1, let last = reads.last { attach(last.image, "\(name)-closed") }
+        XCTAssertFalse(reads.isEmpty, "\(name) round \(round): no screenshot read")
+        XCTAssertLessThan(squares.count, 2,
+                          "\(name) round \(round): the button was drawn as a square in \(squares.count) of \(reads.count) reads after its menu closed (first at \(String(format: "%.2f", squares.first?.t ?? 0)) s)")
+        XCTAssertTrue(menuItem.waitForNonExistence(timeout: 5), "\(name) round \(round): the menu closes")
+    }
+
+    // MARK: Reading the button's shape
+
+    struct ShapeRead {
+        /// How far each corner patch of the frame (inside it, outside its circle) moved from rest.
+        var corners: [Double]
+        /// How far each patch just outside the frame (left, below, right) moved from rest.
+        var ring: [Double]
+        var isSquare: Bool {
+            corners.allSatisfy { $0 > GlassMenuCloseShapeUITests.still }
+                && ring.allSatisfy { $0 <= GlassMenuCloseShapeUITests.still }
+        }
+    }
+
+    /// The button's shape in `image` against `rest` (the same screen with the button at rest).
+    static func read(_ image: UIImage, rest: UIImage, frame f: CGRect) -> ShapeRead? {
+        guard let now = Pixels(image), let before = Pixels(rest) else { return nil }
+        func moved(_ x: CGFloat, _ y: CGFloat) -> Double? {
+            guard let a = now.mean(x: x, y: y), let b = before.mean(x: x, y: y) else { return nil }
+            return zip(a, b).map { abs($0 - $1) }.max()
+        }
+        // 3 pt in from both edges: outside a circle of the frame (26.9 pt from its middle at 44 pt).
+        let inset: CGFloat = 3
+        let cornerPoints = [(f.minX + inset, f.minY + inset), (f.maxX - inset, f.minY + inset),
+                            (f.minX + inset, f.maxY - inset), (f.maxX - inset, f.maxY - inset)]
+        // 8 pt outside the frame: left, below and right (above is the status bar).
+        var ringPoints = [(f.minX - 8, f.midY), (f.midX, f.maxY + 8)]
+        if f.maxX + 10 < now.widthPoints { ringPoints.append((f.maxX + 8, f.midY)) }
+        let corners = cornerPoints.compactMap { moved($0.0, $0.1) }
+        let ring = ringPoints.compactMap { moved($0.0, $0.1) }
+        guard corners.count == 4, !ring.isEmpty else { return nil }
+        return ShapeRead(corners: corners, ring: ring)
+    }
+
+    /// The mean brightness (0-255) just outside `frame`: which appearance the screen is really in.
+    static func luma(_ image: UIImage, around f: CGRect) -> Double? {
+        guard let p = Pixels(image), let c = p.mean(x: f.minX - 8, y: f.midY) else { return nil }
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    }
+
+    /// A screenshot's RGBA bytes, read in points.
+    struct Pixels {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        let scale: CGFloat
+        var widthPoints: CGFloat { CGFloat(width) / scale }
+
+        init?(_ image: UIImage) {
+            guard let cg = image.cgImage else { return nil }
+            width = cg.width
+            height = cg.height
+            scale = CGFloat(cg.width) / max(image.size.width, 1)
+            var buffer = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+            let drawn: Bool = buffer.withUnsafeMutableBytes { raw in
+                guard let context = CGContext(data: raw.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
+                                              bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+                return true
+            }
+            guard drawn else { return nil }
+            bytes = buffer
+        }
+
+        /// The mean RGB of the 2 x 2 pt patch centered on (x, y) points.
+        func mean(x: CGFloat, y: CGFloat) -> [Double]? {
+            let x0 = Int(((x - 1) * scale).rounded()), y0 = Int(((y - 1) * scale).rounded())
+            let side = max(1, Int((2 * scale).rounded()))
+            guard x0 >= 0, y0 >= 0, x0 + side <= width, y0 + side <= height else { return nil }
+            var sum = [0.0, 0.0, 0.0]
+            for py in y0..<(y0 + side) {
+                for px in x0..<(x0 + side) {
+                    let i = (py * width + px) * 4
+                    for c in 0..<3 { sum[c] += Double(bytes[i + c]) }
+                }
+            }
+            let n = Double(side * side)
+            return sum.map { $0 / n }
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(appearance: String, _ arguments: [String]) -> XCUIApplication {
+        launch(XCUIApplication(), appearance: appearance, arguments)
+    }
+
+    @MainActor
+    private func launch(_ app: XCUIApplication, appearance: String, _ arguments: [String]) -> XCUIApplication {
+        XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", appearance,
+                                "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light"] + arguments
+        app.launch()
+        return app
+    }
+
+    private func attach(_ image: UIImage, _ name: String) {
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func mark(_ flow: String, _ event: String) {
+        print("NAVT flow=\(flow) event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
