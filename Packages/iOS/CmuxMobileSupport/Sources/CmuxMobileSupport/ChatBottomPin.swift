@@ -98,5 +98,12 @@ public protocol ChatBottomPinSource: AnyObject {
     /// The composer's top edge as drawn this frame (presentation layers), in `window`'s
     /// coordinates, including any accessory bar drawn over it; nil when no composer shows.
     func chatPinComposerTop(in window: UIWindow) -> CGFloat?
+    /// The transcript's own follow motion this frame (`ChatFollowChase`): a frame it moves is the
+    /// follow's or the jump's, not a shake.
+    var chatPinMotion: ChatFollowMotion { get }
+}
+
+public extension ChatBottomPinSource {
+    var chatPinMotion: ChatFollowMotion { .none }
 }
 #endif

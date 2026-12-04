@@ -34,6 +34,8 @@ struct ChatComposer: View {
     /// shown over the composer (the draft stays). Empty: none offered.
     var cmuxCommands: [CmuxSlashCommand] = []
     var runCmuxCommand: (@MainActor (CmuxSlashCommand, String) async -> String?)?
+    /// A prompt went to the agent (the transcript brings the reader to it, as the Mac's send does).
+    var onSent: (@MainActor () -> Void)?
     @State private var showPhotos = false
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
@@ -615,6 +617,7 @@ struct ChatComposer: View {
         text = ""
         attachments = []
         sendCount += 1
+        onSent?()
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
 

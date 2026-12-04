@@ -51,9 +51,16 @@ final class ChatOpenStillUITests: XCTestCase {
         // An agent that waits on an approval, opened cold, then warm.
         opens.append(open(app, row: "ws-cmux", "cmux cold"))
         opens.append(open(app, row: "ws-web", "cmux.com, a working Codex"))
-        // The working Codex, read at its newest row for a while.
+        // The working Codex, read at its newest row for a while, then a prompt sent from its newest
+        // row and one sent from up the transcript (I57: the transcript goes to it on the follow or the
+        // jump, never in a frame), with the keyboard up.
         if openRow(app, "ws-web") {
             opens.append(rest(app, seconds: 6, "cmux.com at rest"))
+            opens.append(send(app, "cmux.com send at the newest row", fromUp: false))
+            opens.append(send(app, "cmux.com send from up the transcript", fromUp: true))
+            opens.append(rest(app, seconds: 4, "cmux.com keyboard up at rest"))
+            opens.append(jump(app, screens: 1, "cmux.com jump from a screen up"))
+            opens.append(jump(app, screens: 6, "cmux.com jump from far up"))
             leave(app)
         }
         // The waiting agent is the workspace's second tab, after a terminal.
@@ -108,10 +115,13 @@ final class ChatOpenStillUITests: XCTestCase {
             opens.append(measure(app, name) { row.tap() })
             // A busy chat read at its newest row while it streams (I58).
             if round == 2 { opens.append(rest(app, seconds: 8, name + " at rest")) }
-            // Up the transcript and back with Jump to bottom (I57): from a screen up and from far up.
+            // Up the transcript and back with Jump to bottom while it streams (I57): from a screen up
+            // and from far up; then a prompt sent with the keyboard up, and the chat read with it up.
             if round == 3 {
                 opens.append(jump(app, screens: 1, name + " jump from a screen up"))
                 opens.append(jump(app, screens: 6, name + " jump from far up"))
+                opens.append(send(app, name + " send", fromUp: false))
+                opens.append(rest(app, seconds: 6, name + " keyboard up at rest"))
             }
             // Every other chat: the keyboard up before leaving it.
             if round % 2 == 1 { _ = raiseKeyboard(app) }
@@ -135,9 +145,36 @@ final class ChatOpenStillUITests: XCTestCase {
         var frames: Int
         var largest: String
         var log: String
+        /// The transcript's own motion meanwhile (`ChatFollowStepMeter`): frames that moved it more
+        /// than a frame of the follow or the jump may (a snap), its jump's frames, its largest steps.
+        var snaps = 0
+        var jumpFrames = 0
+        var jumpLargest = "-"
+        var followLargest = "-"
+        var snapLog = "-"
     }
 
     private static func missing(_ name: String) -> Open { Open(name: name, moves: 0, frames: 0, largest: "-", log: "-") }
+
+    /// What the probe counted between two readings.
+    private static func counted(_ name: String, rest: Bool, _ before: Reading, _ after: Reading) -> Open {
+        var open = rest
+            ? Open(name: name, moves: after.restMoves - before.restMoves, frames: after.restFrames - before.restFrames,
+                   largest: after.restLargest, log: after.restLog)
+            : Open(name: name, moves: after.moves - before.moves, frames: after.frames - before.frames,
+                   largest: after.largest, log: after.log)
+        open.snaps = after.snaps - before.snaps
+        open.jumpFrames = after.jumps > before.jumps ? after.jumpFrames : 0
+        open.jumpLargest = after.jumps > before.jumps ? after.jumpLargest : "-"
+        open.followLargest = after.followLargest
+        open.snapLog = after.snapLog
+        return open
+    }
+
+    private static func describe(_ open: Open) -> String {
+        "\(open.name): \(open.moves) moves in \(open.frames) frames (largest \(open.largest) pt, \(open.log)); "
+            + "snaps \(open.snaps), jump frames \(open.jumpFrames) (largest \(open.jumpLargest)), follow largest \(open.followLargest) (\(open.snapLog))"
+    }
 
     @MainActor
     private func launch(_ look: String, stress: Bool) -> XCUIApplication {
@@ -228,9 +265,8 @@ final class ChatOpenStillUITests: XCTestCase {
         pause(3.2)
         let after = Reading(probe(app).value as? String ?? "")
         attach(app, name)
-        let result = Open(name: name + (shown ? "" : " (no composer)"), moves: after.moves - before.moves,
-                          frames: after.frames - before.frames, largest: after.largest, log: after.log)
-        XCTContext.runActivity(named: "\(result.name): \(result.moves) moves in \(result.frames) frames (largest \(result.largest) pt, \(result.log))") { _ in }
+        let result = Self.counted(name + (shown ? "" : " (no composer)"), rest: false, before, after)
+        XCTContext.runActivity(named: Self.describe(result)) { _ in }
         return result
     }
 
@@ -241,9 +277,8 @@ final class ChatOpenStillUITests: XCTestCase {
         pause(seconds)
         let after = Reading(probe(app).value as? String ?? "")
         attach(app, name)
-        let result = Open(name: name, moves: after.restMoves - before.restMoves, frames: after.restFrames - before.restFrames,
-                          largest: after.restLargest, log: after.restLog)
-        XCTContext.runActivity(named: "\(result.name): \(result.moves) moves in \(result.frames) frames (largest \(result.largest) pt, \(result.log))") { _ in }
+        let result = Self.counted(name, rest: true, before, after)
+        XCTContext.runActivity(named: Self.describe(result)) { _ in }
         return result
     }
 
@@ -268,9 +303,37 @@ final class ChatOpenStillUITests: XCTestCase {
         pause(2)
         let after = Reading(probe(app).value as? String ?? "")
         attach(app, name)
-        let result = Open(name: name, moves: after.restMoves - before.restMoves, frames: after.restFrames - before.restFrames,
-                          largest: after.restLargest, log: after.restLog)
-        XCTContext.runActivity(named: "\(result.name): \(result.moves) moves in \(result.frames) frames") { _ in }
+        var result = Self.counted(name, rest: true, before, after)
+        if after.jumps == before.jumps { result.name += " (no jump seen)" }
+        XCTContext.runActivity(named: Self.describe(result)) { _ in }
+        return result
+    }
+
+    /// Sends a prompt from the composer (I57: the transcript goes to it on the follow, or from up
+    /// the transcript on the jump, never in a frame), keyboard up. `fromUp`: scrolled a few screens up first.
+    @MainActor
+    private func send(_ app: XCUIApplication, _ name: String, fromUp: Bool) -> Open {
+        guard raiseKeyboard(app) else { return Self.missing(name + " (no keyboard)") }
+        if fromUp {
+            for _ in 0..<3 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                    .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                           withVelocity: .default, thenHoldForDuration: 0.1)
+            }
+            pause(1)
+        }
+        let field = app.textViews["chat.composer.field"].firstMatch
+        guard field.waitForExistence(timeout: 3) else { return Self.missing(name + " (no field)") }
+        field.typeText("Check the bottom of this chat")
+        let sendButton = app.buttons["Send"].firstMatch
+        guard sendButton.waitForExistence(timeout: 3), sendButton.isHittable else { return Self.missing(name + " (no send)") }
+        let before = Reading(probe(app).value as? String ?? "")
+        sendButton.tap()
+        pause(3)
+        let after = Reading(probe(app).value as? String ?? "")
+        attach(app, name)
+        let result = Self.counted(name, rest: true, before, after)
+        XCTContext.runActivity(named: Self.describe(result)) { _ in }
         return result
     }
 
@@ -300,16 +363,21 @@ final class ChatOpenStillUITests: XCTestCase {
 
     @MainActor
     private func report(_ app: XCUIApplication, _ opens: [Open], _ label: String) {
-        let summary = opens.map { "\($0.name): \($0.moves)/\($0.frames) (max \($0.largest), \($0.log))" }.joined(separator: "\n")
+        let summary = opens.map(Self.describe).joined(separator: "\n")
         print("CHAT_OPEN_STILL \(label)\n\(summary)")
         let attachment = XCTAttachment(string: summary)
         attachment.name = "chat-open-still-\(label).txt"
         attachment.lifetime = .keepAlways
         add(attachment)
         XCTAssertGreaterThan(opens.reduce(0) { $0 + $1.frames }, 0, "the trace judged no frame: \(summary)")
-        // A jump's own animation moves the rows by design: its frames are read from the trace.
-        for open in opens where !open.name.contains(" jump ") {
-            XCTAssertEqual(open.moves, 0, "\(open.name): the chat moved on open \(open.moves) times (largest \(open.largest) pt: \(open.log))")
+        for open in opens {
+            // Nothing moves the rows but the reader, the keyboard, the composer, the follow or the jump.
+            XCTAssertEqual(open.moves, 0, "\(open.name): the chat moved \(open.moves) times (largest \(open.largest) pt: \(open.log))")
+            // The follow and the jump move it over frames, never in one (I57, I58).
+            XCTAssertEqual(open.snaps, 0, "\(open.name): the transcript snapped \(open.snaps) times (\(open.snapLog))")
+            if open.name.contains(" jump "), !open.name.contains("(no") {
+                XCTAssertGreaterThanOrEqual(open.jumpFrames, 8, "\(open.name): Jump to bottom drew \(open.jumpFrames) frames: it snapped")
+            }
         }
     }
 
@@ -325,6 +393,12 @@ final class ChatOpenStillUITests: XCTestCase {
         var restFrames = 0
         var restLargest = "-"
         var restLog = "-"
+        var jumps = 0
+        var jumpFrames = 0
+        var jumpLargest = "-"
+        var followLargest = "-"
+        var snaps = 0
+        var snapLog = "-"
 
         init(_ line: String) {
             for pair in line.split(separator: " ") {
@@ -339,6 +413,12 @@ final class ChatOpenStillUITests: XCTestCase {
                 case "rsf": restFrames = Int(kv[1]) ?? 0
                 case "rsmax": restLargest = kv[1]
                 case "rslog": restLog = kv[1]
+                case "fsj": jumps = Int(kv[1]) ?? 0
+                case "fsjf": jumpFrames = Int(kv[1]) ?? 0
+                case "fsjmax": jumpLargest = kv[1]
+                case "fsfmax": followLargest = kv[1]
+                case "fss": snaps = Int(kv[1]) ?? 0
+                case "fslog": snapLog = kv[1]
                 default: break
                 }
             }

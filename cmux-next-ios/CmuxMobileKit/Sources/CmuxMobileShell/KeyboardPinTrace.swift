@@ -57,6 +57,9 @@ final class KeyboardPinTrace: NSObject {
     /// The same rule for every frame a chat shows, not only its opening (I58: "the gui ui shakes
     /// near the bottom").
     private var resting = ChatOpenStillMeter(window: .infinity)
+    /// The transcript's own follow and jump motion, frame by frame (I57: a jump that snaps; I58: a
+    /// follow step too large for a frame).
+    private var followSteps = ChatFollowStepMeter()
     /// The transcript the last frame measured, the keyboard's top and the composer's top then.
     private var shownTranscript: ObjectIdentifier?
     private var lastKeyboardTop: CGFloat?
@@ -197,8 +200,11 @@ final class KeyboardPinTrace: NSObject {
             // A composer that appears or goes moves nothing; one that moves carries the transcript.
             var composerStill = true
             if let was = lastComposerTop, let now = composerTop { composerStill = abs(was - now) <= 0.5 }
-            let still = keyboardStill && composerStill && !transcript.isTracking && !transcript.isDecelerating
+            // The transcript's own follow or jump moves the rows on purpose: judged by `followSteps`.
+            let motion = found.source.chatPinMotion
+            let still = keyboardStill && composerStill && !transcript.isTracking && !transcript.isDecelerating && motion == .none
             let now = CACurrentMediaTime() - start
+            followSteps.add(time: now, motion: motion, offset: (transcript.layer.presentation() ?? transcript.layer).bounds.minY)
             opening.add(time: now, row: reading?.row, y: reading?.y, content: transcript.contentSize.height, still: still)
             resting.add(time: now, row: reading?.row, y: reading?.y, content: transcript.contentSize.height, still: still)
             let layer = transcript.layer
@@ -215,6 +221,7 @@ final class KeyboardPinTrace: NSObject {
                                 model.minY, drawn.minY, drawn.height, model.height, contentHeight,
                                 transcript.contentInset.bottom, stillFlag))
             parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
+            parts.append("fm=\(motion.rawValue)")
         } else if shownTranscript != nil {
             shownTranscript = nil
             opening.close()
@@ -236,6 +243,13 @@ final class KeyboardPinTrace: NSObject {
             String(format: "rsmax=%.2f", resting.largest),
             "rslog=" + restingLog,
         ]
+        let followLog: String = followSteps.log.isEmpty ? "-" : followSteps.log.joined(separator: ",")
+        let followParts: [String] = [
+            "fsj=\(followSteps.jumps)", "fsjf=\(followSteps.jumpFrames)",
+            String(format: "fsjmax=%.1f", followSteps.jumpLargest),
+            "fsf=\(followSteps.followFrames)", String(format: "fsfmax=%.1f", followSteps.followLargest),
+            "fss=\(followSteps.snaps)", "fslog=" + followLog,
+        ]
         let filePath: String = Self.traceURL.path.replacingOccurrences(of: " ", with: "%20")
         let jumpLog: String = fieldSteps.log.isEmpty ? "-" : fieldSteps.log.joined(separator: ",")
         let eventLog: String = events.isEmpty ? "-" : events.joined(separator: ",")
@@ -246,6 +260,7 @@ final class KeyboardPinTrace: NSObject {
             String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
             openingParts.joined(separator: " "),
             restingParts.joined(separator: " "),
+            followParts.joined(separator: " "),
             "demo=\(demo)",
             "file=" + filePath,
             "fjlog=" + jumpLog,

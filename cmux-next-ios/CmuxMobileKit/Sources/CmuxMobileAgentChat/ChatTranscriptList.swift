@@ -402,6 +402,15 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
 @MainActor
 final class ChatTranscriptCollectionView: UICollectionView {
     var didLayout: (() -> Void)?
+    /// The content is about to take a new height (before UIKit clamps the offset to it): a following
+    /// transcript keeps its offset in range there (`ChatTranscriptController`).
+    var willResizeContent: ((CGFloat) -> Void)?
+
+    override var contentSize: CGSize {
+        willSet {
+            if abs(newValue.height - contentSize.height) > 0.01 { willResizeContent?(newValue.height) }
+        }
+    }
 
     /// Content insets are manual; the system top edge effect needs the same top
     /// boundary as the transcript content, even when the workspace host consumes
