@@ -22,8 +22,9 @@ final class NewChatRefusedUITests: XCTestCase {
     @MainActor
     private func run(appearance a: String, size: String?) throws {
         let tag = size == nil ? a : "\(a)-axxxl"
-        // The Mac answers after 4 s: time to have the keyboard up first, as Aziz had it.
-        var extra = ["-cmux-mobile-mock-create-delay", "4", "-cmux-mobile-mock-tab-fail", Self.refusal]
+        // The Mac answers after 8 s: time to have the keyboard up first, as Aziz had it (the
+        // simulator's XCUI steps alone took over 4 s on the fleet).
+        var extra = ["-cmux-mobile-mock-create-delay", "8", "-cmux-mobile-mock-tab-fail", Self.refusal]
         if let size { extra += ["-UIPreferredContentSizeCategoryName", size] }
         let app = open(appearance: a, extra: extra)
         let strip = app.descendants(matching: .any)["tabs.strip"]
@@ -47,7 +48,7 @@ final class NewChatRefusedUITests: XCTestCase {
         shot(app, "\(tag)-0-new-chat-keyboard-up")
         let failure = app.descendants(matching: .any)["newTabNow.failure"]
         XCTAssertTrue(focusFirst && !failure.exists, "the composer has focus before the Mac answers")
-        let failed = failure.waitForExistence(timeout: 10)
+        let failed = failure.waitForExistence(timeout: 15)
         XCTAssertTrue(failed, "the refusal card shows\n\(app.debugDescription)")
         // The refusal puts the keyboard down (the composer lets go of focus), with no swipe.
         var keyboardDown = false
@@ -76,7 +77,7 @@ final class NewChatRefusedUITests: XCTestCase {
         retry.tap()
         var bound = false
         let asked = Date()
-        while !bound, Date().timeIntervalSince(asked) < 6 {
+        while !bound, Date().timeIntervalSince(asked) < 15 {
             bound = activeID(app).map { !$0.hasPrefix("pending-") } ?? false
             if !bound { pause(0.2) }
         }
