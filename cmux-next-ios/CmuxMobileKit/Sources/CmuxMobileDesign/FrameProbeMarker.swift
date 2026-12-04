@@ -16,6 +16,18 @@ public extension View {
     }
 }
 
+/// A named moment for the running frame probe's trace (`TabsKitFrameProbe.eventNotification`),
+/// from modules without CmuxTabsKit: a terminal host built or swapped, its first live rows drawn.
+/// Nothing is posted without `-cmux-frame-probe`.
+public enum CmuxFrameProbeEvent {
+    public static let notification = Notification.Name("frameprobe.event")
+
+    @MainActor public static func note(_ name: @autoclosure () -> String) {
+        guard CmuxFrameProbeMarker.isOn else { return }
+        NotificationCenter.default.post(name: notification, object: name() as NSString)
+    }
+}
+
 public struct CmuxFrameProbeMarker: UIViewRepresentable {
     /// The notification CmuxTabsKit's probe listens for (`TabsKitFrameProbe.markerNotification`).
     public static let notification = Notification.Name("frameprobe.marker")

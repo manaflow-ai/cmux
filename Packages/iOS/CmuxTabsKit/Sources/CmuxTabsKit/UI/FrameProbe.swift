@@ -11,6 +11,8 @@ import UIKit
 /// same notification name. The keyboard's host view is sampled as `keyboard`.
 public enum TabsKitFrameProbe {
     public static let markerNotification = Notification.Name("frameprobe.marker")
+    /// A named moment posted from another module (its object the name, an `NSString`).
+    public static let eventNotification = Notification.Name("frameprobe.event")
     public static let markerPrefix = "frameprobe."
     /// Whether the probe runs in this process (`-cmux-frame-probe`).
     public static var isOn: Bool { ProcessInfo.processInfo.arguments.contains("-cmux-frame-probe") }
@@ -49,6 +51,8 @@ final class FrameProbe {
         markerObserver = observer
         NotificationCenter.default.addObserver(observer, selector: #selector(MarkerObserver.marker(_:)),
                                                name: TabsKitFrameProbe.markerNotification, object: nil)
+        NotificationCenter.default.addObserver(observer, selector: #selector(MarkerObserver.event(_:)),
+                                               name: TabsKitFrameProbe.eventNotification, object: nil)
     }
 
     fileprivate func addMarker(_ view: UIView) { markers.add(view) }
@@ -104,7 +108,8 @@ final class FrameProbe {
         if let keyboard = keyboardView(), let window = keyboard.window, let mark = sample(keyboard, in: window), mark.h > 1 {
             marks["keyboard"] = mark
         }
-        trace.frames.append(FrameTrace.Frame(t: (now - started) * 1000, dt: (now - last) * 1000, marks: marks))
+        trace.frames.append(FrameTrace.Frame(t: ((now - started) * 100_000).rounded() / 100,
+                                             dt: ((now - last) * 100_000).rounded() / 100, marks: marks))
         last = now
         self.trace = trace
         if now >= until { finish() }
@@ -154,8 +159,10 @@ final class FrameProbe {
             nextInstance += 1
             instances[id] = instance
         }
-        return FrameTrace.Mark(x: Double(rect.minX), y: Double(rect.minY), w: Double(rect.width), h: Double(rect.height),
-                               alpha: alpha, instance: instance)
+        // Hundredths of a point (the report's threshold is half a point): a smaller trace label.
+        func r(_ v: CGFloat) -> Double { (Double(v) * 100).rounded() / 100 }
+        return FrameTrace.Mark(x: r(rect.minX), y: r(rect.minY), w: r(rect.width), h: r(rect.height),
+                               alpha: (alpha * 1000).rounded() / 1000, instance: instance)
     }
 
     /// The keyboard's host view (`UIInputSetHostView`) in the text effects window, found once a trace.
@@ -202,13 +209,17 @@ final class FrameProbe {
         @objc func tick(_ link: CADisplayLink) { probe?.tick(link) }
     }
 
-    /// Markers announce themselves from `didMoveToWindow`, on the main thread.
+    /// Markers announce themselves from `didMoveToWindow`, and events are posted, on the main thread.
     @MainActor private final class MarkerObserver: NSObject {
         weak var probe: FrameProbe?
         init(_ probe: FrameProbe) { self.probe = probe }
         @objc func marker(_ note: Notification) {
             guard let view = note.object as? UIView else { return }
             probe?.addMarker(view)
+        }
+        @objc func event(_ note: Notification) {
+            guard let name = note.object as? NSString else { return }
+            probe?.event(name as String)
         }
     }
 }

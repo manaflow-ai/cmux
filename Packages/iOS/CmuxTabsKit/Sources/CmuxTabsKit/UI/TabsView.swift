@@ -1121,6 +1121,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let from = activeID
         newTabPickedFrom = from
         StripProbe.note { log, now in log.newTabPicked(option.id, from: from, at: now) }
+        FrameProbe.shared?.begin("newtab-\(option.id)", seconds: 4)
         Task {
             _ = await source.createTab(option)
             try? await Task.sleep(for: .seconds(12))
@@ -1148,9 +1149,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             chrome.swiping = true
             chrome.swipeOffset = CGFloat(toIndex - fromIndex) * size.width
         }
+        TabsKitFrameProbe.event("slide-armed")
+        TabsKitFrameProbe.event("slide-start")
         withAnimation(theme.motion.resolve(theme.motion.swipe)) {
             chrome.swipeOffset = 0
         } completion: {
+            TabsKitFrameProbe.event("slide-end")
             guard stripTapTarget == nil else { return }
             endStripSwipe()
         }

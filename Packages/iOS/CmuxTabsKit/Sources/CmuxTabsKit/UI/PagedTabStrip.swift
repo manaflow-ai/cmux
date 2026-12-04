@@ -470,6 +470,7 @@ struct NewTabChipMenu: ViewModifier {
                         Text(option.title)
                             .font(.system(size: 17))
                             .lineLimit(1)
+                            .modifier(MenuTitleFitProbe(title: option.title))
                         Spacer(minLength: 12)
                     }
                     .foregroundStyle(theme.colors.label)
@@ -479,6 +480,7 @@ struct NewTabChipMenu: ViewModifier {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("\(Self.identifier).\(option.id)")
+                .modifier(MenuTitleFitValue(title: option.title))
             }
         }
         .frame(width: 270)
@@ -486,6 +488,76 @@ struct NewTabChipMenu: ViewModifier {
         .onAppear { StripProbe.note { log, now in log.newTabMenuShown(keeping: StripProbe.shared?.keptID, at: now) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(Self.identifier)
+    }
+}
+
+/// DEBUG probe (`-cmux-strip-probe`): whether each menu title is drawn whole. The title's height is
+/// compared with the height it needs at its width; a title cut short reads `truncated` as its row's
+/// accessibility value (`NewTabMenuLabelUITests`).
+@MainActor
+@Observable
+final class MenuTitleFit {
+    static let shared: MenuTitleFit? = StripProbe.shared != nil ? MenuTitleFit() : nil
+    /// Each title's drawn height and the height it needs, as last measured.
+    @ObservationIgnored private var shown: [String: CGFloat] = [:]
+    @ObservationIgnored private var needed: [String: CGFloat] = [:]
+    /// Titles with both heights known, and those drawn shorter than they need.
+    private(set) var judged: Set<String> = []
+    private(set) var cut: Set<String> = []
+
+    func drawn(_ title: String, height: CGFloat) {
+        shown[title] = height
+        judge(title)
+    }
+
+    func needs(_ title: String, height: CGFloat) {
+        needed[title] = height
+        judge(title)
+    }
+
+    /// The title's value: `fits` once both heights are known and the drawn one holds the
+    /// needed one, `truncated` when it is shorter, `measuring` before both are known.
+    func value(_ title: String) -> String {
+        cut.contains(title) ? "truncated" : (judged.contains(title) ? "fits" : "measuring")
+    }
+
+    private func judge(_ title: String) {
+        guard let shown = shown[title], let needed = needed[title] else { return }
+        let isCut = needed > shown + 0.5
+        if isCut != cut.contains(title) {
+            if isCut { cut.insert(title) } else { cut.remove(title) }
+        }
+        if !judged.contains(title) { judged.insert(title) }
+    }
+}
+
+private struct MenuTitleFitProbe: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let fit = MenuTitleFit.shared {
+            content
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { fit.drawn(title, height: $0) }
+                .overlay(alignment: .topLeading) {
+                    // The title at the same width with all the height it asks for.
+                    Text(title).font(.system(size: 17)).fixedSize(horizontal: false, vertical: true).hidden()
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { fit.needs(title, height: $0) }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+private struct MenuTitleFitValue: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let fit = MenuTitleFit.shared {
+            content.accessibilityValue(fit.value(title))
+        } else {
+            content
+        }
     }
 }
 
