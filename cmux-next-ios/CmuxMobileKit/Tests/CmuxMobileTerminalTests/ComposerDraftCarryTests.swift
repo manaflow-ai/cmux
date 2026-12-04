@@ -34,6 +34,35 @@ import Testing
         #expect(after.composerText == "half a command")
     }
 
+    /// A new tab's placeholder had the composer focused (the keyboard up) when the Mac's terminal
+    /// took it over: the live page's composer takes focus as it appears, so the keyboard stays up.
+    @Test func aReplacedPageKeepsTheComposerFocus() {
+        let before = model()
+        before.focusComposer()
+        let after = model()
+        after.adoptComposer(from: before)
+        #expect(after.composerFocusOnAppear)
+        #expect(after.keyboardVisible == before.keyboardVisible)
+        let unfocused = model()
+        let later = model()
+        later.adoptComposer(from: unfocused)
+        #expect(!later.composerFocusOnAppear, "no focus is made up for a page that had none")
+    }
+
+    /// A page takes its keyboard down only on the update it stops taking input (a zoom, a swipe,
+    /// the page menu). The tab New Tab slides in is built not taking input and its composer raises
+    /// the keyboard mid-slide; the live host a takeover puts in its place is built the same way.
+    /// Neither stopped, so the keyboard stays (I24: it rose and fell during the slide).
+    @Test func onlyAPageThatStopsTakingInputTakesTheKeyboardDown() {
+        #expect(TerminalTabPage.stopsTakingInput(wasInteractive: true, isInteractive: false))
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: nil, isInteractive: false),
+                "a page built mid-slide never took input")
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: false, isInteractive: false),
+                "a page still sliding in keeps the keyboard its composer raised")
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: true, isInteractive: true))
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: false, isInteractive: true))
+    }
+
     @Test func aSendHeldForAnUnreachableMacComesBackWhenItsSessionIsReplaced() {
         let before = model()
         before.ingest(.connection(.reattaching(mac: "cosmic")))

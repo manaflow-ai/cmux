@@ -245,6 +245,7 @@ public final class TerminalModel {
     /// the next cold launch.
     func liveOutputDrawn() {
         if connectionState.isAttached {
+            if !drewLiveOutput { CmuxFrameProbeEvent.note("live-drawn:\(self.probeTag)") }
             drewLiveOutput = true
             if coldFrame != nil { coldFrame = nil }
         }
@@ -259,8 +260,14 @@ public final class TerminalModel {
     /// held last frame goes. Without this, an attach to an empty terminal
     /// left the cached frame over the live surface until the next output.
     func mirrorPlaced() {
-        if connectionState.isAttached, coldFrame != nil { coldFrame = nil }
+        if connectionState.isAttached, coldFrame != nil {
+            CmuxFrameProbeEvent.note("mirror-placed:\(self.probeTag)")
+            coldFrame = nil
+        }
     }
+
+    /// A short name for this model in the frame probe's trace (`CmuxFrameProbeEvent`).
+    public var probeTag: String { String(UInt(bitPattern: ObjectIdentifier(self).hashValue) & 0xFFFFF, radix: 16) }
 
     /// Saves the page's frame (for the next cold launch) at most every few
     /// seconds: called when the frame is captured, it returns the writer for
@@ -589,6 +596,7 @@ public final class TerminalModel {
     @ObservationIgnored private var cardRenders = 0
 
     public func focusComposer() {
+        CmuxFrameProbeEvent.note("focus:\(self.probeTag)")
         directTyping = false
         // The field may not exist yet (a new tab whose page just appeared):
         // it then takes focus once it is in a window.

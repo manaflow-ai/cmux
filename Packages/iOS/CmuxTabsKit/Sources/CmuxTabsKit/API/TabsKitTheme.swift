@@ -158,6 +158,10 @@ public struct TabsKitTheme: Sendable {
         public var reflow = Animation(SafariCurveAnimation(curve: .reflow))
         /// Toolbar swipe snap.
         public var swipe = Animation.spring(response: 0.40, dampingFraction: 0.9)
+        /// A tab the app opens (New Tab's menu): the page slides in once and the strip's row moves
+        /// with it, on the app's 240 ms step for app-driven motion (no bounce: nothing overshoots
+        /// and comes back, so nothing moves twice).
+        public var newTab = Animation.spring(duration: 0.24, bounce: 0)
 
         public init() {}
 
