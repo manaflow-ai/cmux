@@ -454,6 +454,20 @@ jobs:
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
+      # The committed CCmuxAppFFI pin is arm64 only (app-ffi-release.yml, since 2026-11-25), and this job links
+      # ARCHS="arm64 x86_64": without an x86_64 slice the link fails with undefined _cmux_* symbols. Build the
+      # universal FFI from this commit and point the package at it in this checkout only
+      # (use-local-app-ffi.sh), as cmux-next-intel-build.yml does. A tree with no CmuxNext package skips it.
+      - name: Build the universal app FFI (arm64 + x86_64)
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && hashFiles('Packages/macOS/CmuxNext/app-ffi-pin.json') != ''
+        run: |
+          set -euo pipefail
+          (cd cmux-tui && rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+            && CMUX_APP_FFI_ARCHS=arm64,x86_64 CMUX_APP_FFI_OUT="$RUNNER_TEMP/app-ffi" ../scripts/cmux-next/build-app-ffi.sh)
+          lib="$(find "$RUNNER_TEMP/app-ffi/CCmuxAppFFI.xcframework" -path '*/macos-*/libcmux_app_ffi.dylib' | head -n 1)"
+          for arch in arm64 x86_64; do lipo "$lib" -verify_arch "$arch"; done
+          bash scripts/cmux-next/use-local-app-ffi.sh "$RUNNER_TEMP/app-ffi/CCmuxAppFFI.xcframework"
+
       - name: Build in-tree acpmux for the app bundle
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
