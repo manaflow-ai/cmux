@@ -1,7 +1,11 @@
 #if os(iOS)
+import CmuxMobileBrowserStream
 import CmuxMobileModel
+import CmuxMobileTransport
+import Darwin
 import Foundation
 import Testing
+import UIKit
 import WebKit
 @testable import CmuxMobileWorkspaces
 
@@ -186,6 +190,112 @@ import WebKit
         // Not a first list any more, and both tabs were placed: nothing moves.
         #expect(relaunched.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com")), ("new", URL(string: "https://example.org"))]).isEmpty)
         #expect(relaunched.listed(macID: "mac", browserTabs: [("later", URL(string: "https://example.net"))]) == ["later"])
+    }
+
+    /// I61: the Mac restarts (an update) and restores its tabs under new surface ids. A tab
+    /// listed before is the same tab (its `tab_` resource id): never placed again, so a tab on
+    /// a dev server that isn't running stays mirrored instead of opening on the phone.
+    @Test func aTabTheMacRestoredAfterARestartIsNotANewTab() {
+        let native = native(.automatic)
+        native.macForwardsLocalhost = { _ in true }
+        native.forwarder = LocalhostForwarder { _, _ in throw CancellationError() }
+        let dev = URL(string: "http://127.0.0.1:8791/")
+        native.listed(macID: "mac", browserTabs: [("s4", dev)], resources: ["s4": "tab-heavy"])
+        // After the restart: the same tab, a new surface id, and a tab that is really new.
+        let onPhone = native.listed(macID: "mac", browserTabs: [("s31", dev), ("s32", URL(string: "https://example.org"))],
+                                    resources: ["s31": "tab-heavy", "s32": "tab-docs"])
+        #expect(onPhone == ["s32"], "only the new tab is placed")
+        #expect(!native.isNative(tab: "s31", macID: "mac"), "the restored localhost tab stays mirrored")
+        #expect(native.isPlaced(tab: "s31", macID: "mac"))
+    }
+
+    /// Placements saved before resource ids were kept: the next list notes them, so a restart
+    /// after that still finds the tab.
+    @Test func aTabPlacedBeforeResourceIDsAreKeptLearnsItsResourceID() {
+        let saved = defaults()
+        let first = native(.automatic, saved: saved)
+        first.listed(macID: "mac", browserTabs: [("s4", URL(string: "https://example.com"))])
+        let relaunched = native(.automatic, saved: saved)
+        relaunched.listed(macID: "mac", browserTabs: [("s4", URL(string: "https://example.com"))], resources: ["s4": "tab-a"])
+        #expect(relaunched.listed(macID: "mac", browserTabs: [("s9", URL(string: "https://example.com"))],
+                                  resources: ["s9": "tab-a"]).isEmpty)
+    }
+
+    /// A page Automatic put on the phone that can't load here (the Mac's dev server isn't
+    /// running) goes back to the Mac's page, which shows what the Mac's tab shows.
+    @Test func aPageTheRulePutOnThePhoneThatCantLoadGoesBackToTheMirror() async throws {
+        let native = native(.automatic)
+        native.macForwardsLocalhost = { _ in true }
+        native.mirrorAvailable = { _ in true }
+        native.forwarder = LocalhostForwarder { _, port in
+            throw LinkError(code: "unavailable", message: "Nothing is listening on port \(port) on this Mac.")
+        }
+        native.listed(macID: "mac", browserTabs: [])
+        let port = try freePort()
+        #expect(native.listed(macID: "mac", browserTabs: [("dev", URL(string: "http://127.0.0.1:\(port)/"))]) == ["dev"])
+        let model = try #require(native.model(tab: "dev", macID: "mac"))
+        let window = UIWindow(frame: model.webView.frame)
+        window.addSubview(model.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        for _ in 0..<2000 where native.isNative(tab: "dev", macID: "mac") { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!native.isNative(tab: "dev", macID: "mac"), "the tab shows the Mac's page: \(String(describing: model.problem))")
+        #expect(model.problem == nil, "no card about the phone")
+        #expect(native.forwarder?.ports.isEmpty == true, "nothing on the phone shows the port")
+    }
+
+    /// The person put it there (Always on iPhone): the page stays, and says the server isn't running.
+    @Test func aPageThePersonPutOnThePhoneSaysTheServerIsNotRunning() async throws {
+        let native = native(.phone)
+        native.macForwardsLocalhost = { _ in true }
+        native.mirrorAvailable = { _ in true }
+        native.forwarder = LocalhostForwarder { _, port in
+            throw LinkError(code: "unavailable", message: "Nothing is listening on port \(port) on this Mac.")
+        }
+        native.listed(macID: "mac", browserTabs: [])
+        let port = try freePort()
+        #expect(native.listed(macID: "mac", browserTabs: [("dev", URL(string: "http://127.0.0.1:\(port)/"))]) == ["dev"])
+        let model = try #require(native.model(tab: "dev", macID: "mac"))
+        let window = UIWindow(frame: model.webView.frame)
+        window.addSubview(model.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        for _ in 0..<2000 where model.problem == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let problem = try #require(model.problem)
+        #expect(native.isNative(tab: "dev", macID: "mac"))
+        #expect(problem.macRefused)
+        #expect(NativeBrowserPage.title(problem, label: "127.0.0.1:\(port)", macName: "Studio") == "Server Not Running")
+        #expect(NativeBrowserPage.detail(problem, macName: "Studio")
+                == "Nothing is listening on port \(port) on Studio. Start the server on Studio, then try again.")
+        native.drop(tab: "dev", macID: "mac")
+    }
+
+    /// Before the Mac's link answers this launch, its capabilities are unknown: a restored
+    /// localhost page tries (the Mac answers for itself) instead of saying "Update cmux".
+    @Test func unknownCapabilitiesDoNotSayTheMacIsOld() {
+        let native = native(.automatic)
+        native.forwarder = LocalhostForwarder { _, _ in throw CancellationError() }
+        native.macForwardsLocalhost = { _ in nil }
+        let model = native.open(tab: "dev", macID: "mac", at: URL(string: "http://127.0.0.1:8791/"))
+        #expect(model.problem == nil)
+        native.drop(tab: "dev", macID: "mac")
+    }
+
+    /// A port nothing listens on (bound, never listening, closed at once).
+    func freePort() throws -> UInt16 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        defer { Darwin.close(fd) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = in_addr_t(UInt32(0x7f00_0001).bigEndian)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+        }
+        guard bound else { throw POSIXError(.EIO) }
+        return UInt16(bigEndian: address.sin_port)
     }
 
     @Test func aPlacedTabMakesNoWebViewUntilShown() {
