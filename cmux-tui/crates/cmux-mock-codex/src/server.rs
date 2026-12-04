@@ -304,6 +304,13 @@ impl<W: Write + Send + 'static> Server<W> {
                     lock(&self.asks).insert(ask.clone(), tx);
                     self.write(&json!({"id": n, "method": method, "params": params}));
                     let Some(answer) = self.wait_answer(&ask, &rx, cancel) else {
+                        // Withdrawn unanswered (an interrupt or the approval timeout): say so, as
+                        // Codex does, or the client keeps the approval open and the chat waits on
+                        // it after its turn ended.
+                        self.write(&json!({"method": "serverRequest/resolved", "params": {
+                            "threadId": params.get("threadId").cloned().unwrap_or(Value::Null),
+                            "requestId": n,
+                        }}));
                         return Run::Interrupted;
                     };
                     let decision =
