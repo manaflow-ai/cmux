@@ -36,8 +36,9 @@ public struct BrowserPlacementDemoRoot: View {
             .overlay(alignment: .top) { caption }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
-                // The stream page can come a moment after the switch: look again until it is there.
-                for _ in 0..<20 where !fixture.showsBackdrop {
+                // The stream page can come (or be made again) a moment after the switch: keep the
+                // Mac's page on whichever stream page shows.
+                for _ in 0..<20 {
                     do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
                     guard !Task.isCancelled else { return }
                     fixture.prepareCapture()
@@ -175,7 +176,7 @@ private final class BrowserPlacementDemoFixture {
     }
 
     /// The Mac's page is drawn behind the stream view.
-    var showsBackdrop: Bool { backdrop != nil }
+    var showsBackdrop: Bool { backdrop?.window != nil }
 
     /// The tab's page is the phone's own now (else it is mirrored from the Mac).
     var isOnPhone: Bool { native.isNative(tab: "placement-tab", macID: "demo") }
@@ -188,6 +189,8 @@ private final class BrowserPlacementDemoFixture {
 
     /// A streamed page shows the Mac's synthetic page inside the real stream view.
     func prepareCapture() {
+        // A backdrop on the phone's own page, which went away when the page went back to the mirror.
+        if let backdrop, backdrop.window == nil { backdrop.removeFromSuperview(); self.backdrop = nil }
         guard !isOnPhone, backdrop == nil,
               let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                 .flatMap(\.windows).first(where: \.isKeyWindow),
@@ -225,7 +228,7 @@ private final class BrowserPlacementDemoFixture {
     }
 
     private func findPage(in view: UIView) -> UIView? {
-        if view.accessibilityIdentifier == "browser.page" { return view }
+        if view.accessibilityIdentifier == "browser.page", !view.isHidden, view.window != nil { return view }
         for child in view.subviews { if let page = findPage(in: child) { return page } }
         return nil
     }
