@@ -335,9 +335,6 @@ public final class AgentChatSurface {
     }
 
     public func scrollToBottom(animated: Bool = true) {
-        #if DEBUG
-        ChatBench.noteJump()
-        #endif
         following = true
         if let scroller {
             scroller.scrollTranscript(toTop: false, animated: animated)
@@ -778,6 +775,9 @@ struct AgentChatJumpButton: View {
         ZStack {
             if surface.showJump {
                 Button {
+                    #if DEBUG
+                    ChatBench.noteJump()
+                    #endif
                     surface.scrollToBottom()
                 } label: {
                     Image(systemName: "arrow.down")

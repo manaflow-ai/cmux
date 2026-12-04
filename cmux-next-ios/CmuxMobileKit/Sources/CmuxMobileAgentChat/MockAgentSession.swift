@@ -30,6 +30,8 @@ public final class MockAgentSession: AgentSessionSource {
     private let richFirstTurn: Bool
     /// false: a brand-new session (no earlier turns to replay).
     private let history: Bool
+    /// The oldest turn of the bench's transcript sent so far (`MockAgentSession+Bench`).
+    var benchOldestTurn: Int?
     /// Events collected while replaying, sent as one `.batch`.
     private var batch: [AgentSessionEvent]?
     /// Checkpoints recorded around turns (newest last).
@@ -37,8 +39,6 @@ public final class MockAgentSession: AgentSessionSource {
     /// Characters per streamed chunk and the delay between chunks (≈ 40 chars / 50 ms).
     public var chunkSize = 6
     public var chunkDelay: Duration = .milliseconds(16)
-    /// The oldest turn of the bench's transcript sent so far (`MockAgentSession+Bench`).
-    var benchOldestTurn: Int?
 
     public init(
         summary: AgentSessionSummary, richFirstTurn: Bool = true, history: Bool = true,

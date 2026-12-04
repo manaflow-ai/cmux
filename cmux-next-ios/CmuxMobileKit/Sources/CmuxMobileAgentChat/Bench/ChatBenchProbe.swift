@@ -117,7 +117,7 @@ enum ChatBench {
         chat.surface = surface
     }
 
-    /// When Jump to Bottom last ran (`AgentChatSurface.scrollToBottom`), for the recorder's landing time.
+    /// When Jump to Bottom was last tapped (`AgentChatJumpButton`), for the recorder's landing time.
     private(set) static var jumpedAt: CFTimeInterval?
 
     static func noteJump() { jumpedAt = CACurrentMediaTime() }
