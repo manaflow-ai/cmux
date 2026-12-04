@@ -13,11 +13,43 @@ import {
   hostsValid,
   rowId,
   secretHosts,
+  type CloudEnvironment,
   type EnvironmentDraft,
   type EnvironmentSecret,
   type SecretDraft,
 } from "./environmentModel";
 import type { EnvironmentState, EnvironmentStore } from "./environmentStore";
+
+/** The environment's name. The Default keeps its name: it is the one every account has. */
+export function EnvironmentName({
+  draft,
+  original,
+  store,
+  strings,
+}: {
+  draft: EnvironmentDraft;
+  original: CloudEnvironment;
+  store: EnvironmentStore;
+  strings: Strings;
+}) {
+  const { t } = strings;
+  return (
+    <div className="env-group">
+      <div className="env-rows">
+        <label className="env-field env-row">
+          <span className="env-row-title">{t(L.envName)}</span>
+          <input
+            aria-label={t(L.envName)}
+            value={draft.name}
+            readOnly={original.is_default}
+            onChange={(event) => store.edit({ name: event.target.value })}
+          />
+        </label>
+      </div>
+      {original.is_default && <small className="env-help">{t(L.envDefaultLocked)}</small>}
+    </div>
+  );
+}
 
 export function EnvironmentNetwork({
   draft,

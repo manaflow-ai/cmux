@@ -1,7 +1,8 @@
-// Settings > Cloud > Cloud Environments (#47676): the page lists the account's Cloud environments through
+// Settings > Cloud > Project & Setup (#47676): the page lists the account's Cloud environments through
 // `cmux.settings.cloud_environment` (the composer's editor requests, served by the platform), the Default
-// first, and opens each in the shared editor; a save sends only what changed and the list follows. Add
-// Environment creates one by name and opens it. With Cloud off or signed out the card explains instead.
+// first and open, and shows the picked one's whole setup beside the list; a save sends only what changed and
+// the list follows. New environment creates one by name and opens it. Signed out, the page asks for nothing
+// and offers the account's sign-in; with Cloud off it explains instead.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import type { MockSettingsProvider } from "./mockProvider";
@@ -11,12 +12,19 @@ const restore = installDom();
 afterAll(() => restore());
 const { renderPage, settle, changeValue, click } = await import("./testing");
 const { mockDefaultEnvironment, mockTeamEnvironment } = await import("./mockCloudEnvironments");
+const { mockCmuxAccount } = await import("./mockProvider");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="cloudEnvironments"]')!;
 const methods = (provider: MockSettingsProvider) => provider.cloudEnvironments.calls.map((call) => call.method);
-// The sheet's footer: Cancel and the primary Save (each also draws its key hint, so match by role, not text).
-const sheetSave = () => document.querySelector<HTMLButtonElement>(".env-actions .env-primary")!;
-const sheetCancel = () => document.querySelector<HTMLButtonElement>(".env-actions .env-button:not(.env-primary)")!;
+// The editor's footer: Discard and Save.
+const editorSave = () =>
+  document.querySelector<HTMLButtonElement>('.project-setup-actions [data-environments="save"]')!;
+const editorDiscard = () =>
+  document.querySelector<HTMLButtonElement>('.project-setup-actions button:not([data-environments="save"])')!;
+const nameField = () =>
+  document.querySelector<HTMLInputElement>('[data-project-setup-part="overview"] .env-field input')!;
+const row = (container: HTMLElement, id: string) =>
+  card(container).querySelector<HTMLButtonElement>(`[data-environment="${id}"]`)!;
 
 async function open(setup?: (provider: MockSettingsProvider) => void) {
   const page = await renderPage({ path: "/settings/cloud", setup });
@@ -24,53 +32,69 @@ async function open(setup?: (provider: MockSettingsProvider) => void) {
   return page;
 }
 
-test("the card lists the Default first, marked, then the team's environments", async () => {
+test("the page lists the Default first, marked, and opens it with every part on one page", async () => {
   const page = await open();
-  expect(methods(page.provider)).toEqual(["cloud.environment.list"]);
+  expect(methods(page.provider)).toEqual(["cloud.environment.list", "cloud.environment.get"]);
   const rows = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-environment]"));
   expect(rows.map((row) => row.dataset.environment)).toEqual([mockDefaultEnvironment.id, mockTeamEnvironment.id]);
   expect(rows[0]!.querySelector('[data-environment-badge="default"]')!.textContent).toContain("Default");
   expect(rows[0]!.querySelector("[data-environment-details]")!.textContent).toBe(
     "Personal · Setup worked out per repository",
   );
+  expect(rows[0]!.getAttribute("aria-current")).toBe("true");
   expect(rows[1]!.querySelector('[data-environment-badge="default"]')).toBeNull();
   expect(rows[1]!.querySelector("[data-environment-details]")!.textContent).toBe("Team · Custom setup script");
+  const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
+  expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual([
+    "overview",
+    "script",
+    "variables",
+    "secrets",
+    "network",
+  ]);
+  // The Default keeps its name.
+  expect(nameField().readOnly).toBe(true);
+  // Values never go into a web swap's hand-off.
+  expect(card(page.container).querySelector(".project-setup-editor")!.hasAttribute("data-cmux-sensitive")).toBe(true);
   page.unmount();
 });
 
-test("Edit on the Default opens the editor, and Save sends only the changed setup script", async () => {
+test("Save sends only the changed setup script, then the list follows and the editor stays open", async () => {
   const page = await open();
-  await click(
-    card(page.container).querySelector<HTMLButtonElement>(
-      `[data-environment="${mockDefaultEnvironment.id}"] [data-environment-action="edit"]`,
-    )!,
-  );
-  await settle();
-  expect(page.provider.cloudEnvironments.calls.at(-1)).toEqual({
-    method: "cloud.environment.get",
-    params: { id: mockDefaultEnvironment.id },
-  });
-  // The Default keeps its name.
-  expect(document.querySelector<HTMLInputElement>(".env-field input")!.readOnly).toBe(true);
-  await click(document.querySelectorAll<HTMLButtonElement>(".env-drill")[2]!);
   await changeValue(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!, "pnpm install\n");
-  await click(sheetSave());
+  await click(editorSave());
   await settle();
   expect(page.provider.cloudEnvironments.calls).toContainEqual({
     method: "cloud.environment.update",
     params: { id: mockDefaultEnvironment.id, patch: { setup_script: "pnpm install\n" } },
   });
-  // Saved: the editor closed and the list was read again, now with the Default's own script.
-  expect(document.querySelector(".env-code textarea")).toBeNull();
-  expect(methods(page.provider).at(-1)).toBe("cloud.environment.list");
-  expect(
-    card(page.container).querySelector(`[data-environment="${mockDefaultEnvironment.id}"] [data-environment-details]`)!
-      .textContent,
-  ).toBe("Personal · Custom setup script");
+  expect(methods(page.provider).slice(-2).sort()).toEqual(["cloud.environment.get", "cloud.environment.list"]);
+  expect(row(page.container, mockDefaultEnvironment.id).querySelector("[data-environment-details]")!.textContent).toBe(
+    "Personal · Custom setup script",
+  );
+  expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe("pnpm install\n");
   page.unmount();
 });
 
-test("Add Environment creates one by name, opens it, and lists it when the editor closes", async () => {
+test("picking another environment opens it; Discard reads it again", async () => {
+  const page = await open();
+  await click(row(page.container, mockTeamEnvironment.id));
+  await settle();
+  expect(page.provider.cloudEnvironments.calls.at(-1)).toEqual({
+    method: "cloud.environment.get",
+    params: { id: mockTeamEnvironment.id },
+  });
+  expect(row(page.container, mockTeamEnvironment.id).getAttribute("aria-current")).toBe("true");
+  expect(nameField().readOnly).toBe(false);
+  await changeValue(nameField(), "renamed");
+  await click(editorDiscard());
+  await settle();
+  expect(methods(page.provider)).not.toContain("cloud.environment.update");
+  expect(nameField().value).toBe(mockTeamEnvironment.name);
+  page.unmount();
+});
+
+test("New environment creates one by name, lists it and opens it", async () => {
   const page = await open();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="add"]')!);
   const form = () => card(page.container).querySelector<HTMLElement>('[data-environments-form="new"]');
@@ -83,24 +107,54 @@ test("Add Environment creates one by name, opens it, and lists it when the edito
     params: { environment: { name: "docs", setup_script: null } },
   });
   expect(form()).toBeNull();
-  // The editor is open on the new environment, its name editable.
-  expect(document.querySelector<HTMLInputElement>(".env-field input")!.value).toBe("docs");
-  await click(sheetCancel());
-  await settle();
   const names = Array.from(card(page.container).querySelectorAll("[data-environment] .row-title")).map(
     (title) => title.firstChild?.textContent,
   );
   expect(names).toContain("docs");
+  // The editor is open on the new environment, its name editable.
+  expect(nameField().value).toBe("docs");
+  expect(nameField().readOnly).toBe(false);
   page.unmount();
 });
 
-test("with Cloud off or signed out the card explains instead of listing", async () => {
+test("signed out, the page asks for nothing and offers the account's sign-in", async () => {
+  const page = await open((provider) => {
+    provider.accounts = { ...provider.accounts, cmux: mockCmuxAccount.signedOut };
+  });
+  expect(card(page.container).dataset.access).toBe("signIn");
+  expect(page.provider.cloudEnvironments.calls).toEqual([]);
+  expect(card(page.container).querySelector("[data-environment]")).toBeNull();
+  expect(card(page.container).querySelector(".project-setup-editor")).toBeNull();
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-account-button="cmux.signIn"]')!);
+  await settle();
+  expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signIn" });
+  // Still signing in: still nothing read.
+  expect(page.provider.cloudEnvironments.calls).toEqual([]);
+  page.unmount();
+});
+
+test("signing out while open closes the editor and drops what was typed", async () => {
+  const page = await open();
+  await click(document.querySelector<HTMLButtonElement>('[data-project-setup-part="secrets"] .env-add')!);
+  const secretValue = () =>
+    document.querySelector<HTMLInputElement>('[data-project-setup-part="secrets"] input[type="password"]');
+  await changeValue(secretValue()!, "sk-live-123");
+  await act(async () => {
+    await page.store.runAccounts({ action: "cmux.signOut" });
+  });
+  await settle();
+  expect(card(page.container).dataset.access).toBe("signIn");
+  expect(secretValue()).toBeNull();
+  expect(card(page.container).innerHTML).not.toContain("sk-live-123");
+  page.unmount();
+});
+
+test("with Cloud off the page explains instead of listing, and Refresh asks again", async () => {
   const page = await open((provider) => {
     provider.cloudEnvironments.disabled = true;
   });
   expect(card(page.container).querySelector("[data-environments-unavailable]")).not.toBeNull();
   expect(card(page.container).querySelector('[data-environments="add"]')).toBeNull();
-  // Signed in again: Refresh lists without leaving the page.
   page.provider.cloudEnvironments.disabled = false;
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
@@ -128,13 +182,7 @@ test("a failed read says so, and Refresh reads again", async () => {
 
 test("an older list reply that lands after a newer one does not overwrite it", async () => {
   const page = await open();
-  await click(
-    card(page.container).querySelector<HTMLButtonElement>(
-      `[data-environment="${mockDefaultEnvironment.id}"] [data-environment-action="edit"]`,
-    )!,
-  );
-  await settle();
-  // The read the editor's close starts stalls and answers a stale, empty list; Refresh's answers at once.
+  // The read Discard starts stalls and answers a stale, empty list; Refresh's answers at once.
   let answerStale: (rows: unknown) => void = () => {};
   let reads = 0;
   const fresh = page.provider.cloudEnvironments.run.bind(page.provider.cloudEnvironments);
@@ -145,7 +193,7 @@ test("an older list reply that lands after a newer one does not overwrite it", a
       });
     return fresh(call);
   };
-  await click(sheetCancel());
+  await click(editorDiscard());
   await settle();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
