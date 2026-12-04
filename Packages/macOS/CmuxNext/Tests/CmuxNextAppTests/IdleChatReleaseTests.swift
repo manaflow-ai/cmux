@@ -81,6 +81,7 @@ import Testing
         let planner = HiddenChatPages(host: host, deadline: Deadline(), freezeDeadline: Deadline())
         host.planner = planner
         planner.pairedFace = { [weak host] in host?.paired.contains($0) ?? false }
+        planner.memoryBytes = 48 << 30 // a 48 GB Mac: a budget of 7 hidden pages at normal pressure
         planner.update(setting: setting, pressure: pressure)
         return (planner, host)
     }
@@ -239,14 +240,14 @@ import Testing
         #expect(Set(host.pages.keys) == ["tab_busy"], "the warm set outlived the idle wait: \(host.pages.keys.sorted())")
     }
 
-    /// Hidden working chats past the warm working set give their page back after ``HiddenChatPages/workingRelease``,
-    /// the least recently seen first; the most recently hidden keep it. Leo's Mac, 2026-12-03: every hidden working
-    /// chat kept its page, 143 chat renderers (Leo: "so idk why the daemon/the gui itself being interactive is so
-    /// dependent on ram/swap").
-    @Test func workingChatsPastTheWarmWorkingSetGiveBackTheirPages() {
+    /// Hidden chat pages share a memory budget, about 6% of the Mac's memory (7 pages on 48 GB): working chats past it,
+    /// the least recently viewed first, give their page back after ``HiddenChatPages/workingRelease``; it halves under
+    /// warning pressure and is 0 under critical. Leo, 2026-12-04, on the count: "what should the number be?".
+    @Test func workingChatsPastTheBudgetGiveBackTheirPages() {
         let (planner, host) = Self.make()
-        let warm = HiddenChatPages<Host>.warmWorking(.normal)
-        let keys = (0..<(warm + 3)).map { "tab_work\($0)" }
+        let budget = HiddenChatPages<Host>.hiddenPageBudget(.normal, memory: 48 << 30)
+        #expect(budget == 7)
+        let keys = (0..<(budget + 3)).map { "tab_work\($0)" }
         host.busy = Set(keys)
         for key in keys {
             Self.hide(key, planner, host)
@@ -257,14 +258,21 @@ import Testing
         #expect(planner.isWorkingOverflow("tab_work0"))
 
         Self.advance(31, planner, host)
-        #expect(host.released == Array(keys.prefix(3)), "working chats past the warm working set kept their page: \(host.released)")
-        #expect(Set(host.pages.keys) == Set(keys.suffix(warm)), "the warm working set lost a page: \(host.pages.keys.sorted())")
-        #expect(planner.keepsPage(keys[warm + 2]) == .agentBusy)
+        #expect(host.released == Array(keys.prefix(3)), "working chats past the budget kept their page: \(host.released)")
+        #expect(Set(host.pages.keys) == Set(keys.suffix(budget)), "the budget lost a page: \(host.pages.keys.sorted())")
+        #expect(planner.keepsPage(keys[budget + 2]) == .agentBusy)
 
-        // Under critical pressure the warm working set shrinks and the rest go after the composer's short wait.
+        // Shown again after its page went: counted as a reopen, a quick one inside 30 s of the release.
+        planner.pageVisibility("tab_work0", visible: true)
+        #expect(planner.reopens == 1 && planner.quickReopens == 1)
+
+        // Warning pressure halves the budget; critical takes it to 0.
+        planner.update(setting: .fallback, pressure: .warning)
+        Self.advance(HiddenChatPages<Host>.idleReleaseUnderWarning + 1, planner, host)
+        #expect(host.pages.count == budget / 2, "warning pressure kept \(host.pages.keys.sorted())")
         planner.update(setting: .fallback, pressure: .critical)
         Self.advance(HiddenChatPages<Host>.minimumHidden + 1, planner, host)
-        #expect(host.pages.count == HiddenChatPages<Host>.warmWorking(.critical), "critical pressure kept \(host.pages.keys.sorted())")
+        #expect(host.pages.isEmpty, "critical pressure kept \(host.pages.keys.sorted())")
     }
 
     /// A chat due at once (archived) takes no place in the warm set: the newest idle chats it would have
