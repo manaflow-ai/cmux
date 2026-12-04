@@ -80,5 +80,17 @@ class GracefulSwapVfrEndTests(unittest.TestCase):
         self.assertIsNone(res["first_change_ms"])
 
 
+    def test_before_end_keeps_the_frames_after_the_save(self):
+        """Step 180c6e4d's composer film: 87 frames before the save, 2 after. The end frame is the last one after the
+        save (the window film's check in graceful-swap-fleet.py reads the same frames), never len - 4."""
+        times = [i * 0.05 for i in range(87)] + [4.40, 4.60]
+        before, end, post = GS.before_end(times, 4.35)
+        self.assertEqual(post, [87, 88])
+        self.assertEqual(end, 88)
+        self.assertLessEqual(times[before], 4.25)
+        dense = [i / 60 for i in range(600)]
+        _, end, _ = GS.before_end(dense, 2.0)
+        self.assertEqual(end, 596)
+
 if __name__ == "__main__":
     unittest.main()
