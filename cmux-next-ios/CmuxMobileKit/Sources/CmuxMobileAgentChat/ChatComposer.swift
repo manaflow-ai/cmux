@@ -26,9 +26,6 @@ struct ChatComposer: View {
     var placeholderOverride: String?
     /// Sending answers the pending permission with a denial plus this message.
     var denyingPermission = false
-    /// Window y the slash-command list may not rise above (under the chat's header and
-    /// what the bottom stack shows over the composer); nil when the host does not say.
-    var suggestionsCeiling: CGFloat?
     /// The cmux commands this chat offers (`/status`, `/fork`, `/continue`), listed before the
     /// agent's own, and what runs one when it is sent alone: nil when it ran, else the refusal
     /// shown over the composer (the draft stays). Empty: none offered.
@@ -43,14 +40,16 @@ struct ChatComposer: View {
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
     @State private var planMode = false
+    /// Accessibility sizes give the model pill its own row (`card`).
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var ranOfflineSendDemo = false
     #endif
     /// Set by a tap on the collapsed capsule: the text field only exists
     /// when expanded, so focus can only move into it after it is built.
     @State private var expandRequested = false
-    /// The slash-command list's bottom edge, window y (its height bound's floor).
-    @State private var suggestionsBottom: CGFloat?
+    /// Accessibility sizes put a slash command's description under its name.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasContent: Bool { !trimmed.isEmpty || !attachments.isEmpty }
@@ -65,7 +64,10 @@ struct ChatComposer: View {
     @State private var placedCollapsible: Bool?
 
     var body: some View {
-        VStack(spacing: 8) {
+        // The list over the card, sized from the height the composer is offered (the bottom
+        // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
+        // height alone (`ComposerSuggestionsLayout`); the @ mention list keeps its own height.
+        ComposerSuggestionsLayout(spacing: 8) {
             if !slashMatches.isEmpty {
                 slashSuggestions
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -79,7 +81,7 @@ struct ChatComposer: View {
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 let (files, refused) = Self.readFiles(urls)
@@ -230,6 +232,14 @@ struct ChatComposer: View {
                     .padding(.top, ChatComposerMetrics.textTop)
                     .padding(.bottom, ChatComposerMetrics.textBottom)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
+                // At accessibility sizes the pill takes a row of its own over the controls: beside
+                // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
+                if pillOwnRow {
+                    pickerMenu
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
+                }
             }
             HStack(spacing: 8) {
                 plusMenu
@@ -246,16 +256,17 @@ struct ChatComposer: View {
                         // The label is the chat's name, so tests find the capsule by this id.
                         .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
-                    if store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
-                        || store.effortOption?.options.isEmpty == false { pickerMenu }
+                    if hasPicker, !pillOwnRow { pickerMenu }
                     Spacer(minLength: 0)
                     if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
                 // button (ChatGPT's composer); while the agent runs it sits beside Stop.
+                // With voice mode hidden (UnfinishedFeature.voice, v1) an empty composer ends
+                // with nothing: the send arrow comes with a draft, as ChatGPT's does.
                 if primaryState == .empty || primaryState == .stop, voice.isAvailable { voiceButton }
-                if primaryState != .empty || !voice.isAvailable { primaryButton }
+                if primaryState != .empty { primaryButton }
             }
             // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
             // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
@@ -361,6 +372,14 @@ struct ChatComposer: View {
         .accessibilityLabel("Add")
     }
 
+    /// The agent offers a model, a mode or an effort to pick.
+    private var hasPicker: Bool {
+        store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty || store.effortOption?.options.isEmpty == false
+    }
+
+    /// The pill on its own row: the field is open and the text is an accessibility size.
+    private var pillOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
+
     /// The one picker button after +: its menu holds three nested submenus, the harness with
     /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
     /// row naming its current value. The button names the model and, when they fit, the effort.
@@ -379,7 +398,7 @@ struct ChatComposer: View {
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
-            .lineLimit(1)
+            .lineLimit(pillOwnRow ? 2 : 1)
             .padding(.leading, 10)
             .padding(.trailing, 12)
             .frame(minHeight: 34)
@@ -655,40 +674,53 @@ struct ChatComposer: View {
         return prefix.isEmpty ? commands.filter { $0.name.lowercased().contains(query) } : prefix
     }
 
-    /// Every matching command, in a list as tall as its rows while they fit between the
-    /// ceiling and the composer card, scrolling past that (`SlashSuggestionsBound`).
+    /// Every matching command, in a list as tall as its rows while they fit in the room over
+    /// the composer card, scrolling past that (`ComposerSuggestionsLayout`).
     private var slashSuggestions: some View {
-        let bound = SlashSuggestionsBound(ceiling: suggestionsCeiling, bottom: suggestionsBottom)
-        return CappedHeightLayout(maxHeight: bound.maxHeight) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(slashMatches) { command in
-                        Button {
-                            text = "/\(command.name) "
-                        } label: {
-                            HStack {
-                                Text("/\(command.name)").font(.body.monospaced())
-                                Text(command.description).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                Spacer()
-                            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(slashMatches) { command in
+                    Button {
+                        text = "/\(command.name) "
+                    } label: {
+                        slashRow(command)
                             .padding(.horizontal, 16)
                             .frame(minHeight: SlashSuggestionsBound.minRowHeight)
                             .contentShape(.rect)
-                        }
-                        .buttonStyle(.cmuxPressFill)
                     }
+                    .buttonStyle(.cmuxPressFill)
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
-        // The card's top, which only the keyboard or the resting place moves (the
-        // stack is bottom-aligned), so the list's own height never feeds back here.
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { bottom in
-            if suggestionsBottom != bottom { suggestionsBottom = bottom }
-        }
         .padding(.horizontal, 12)
+        .layoutValue(key: CappedSuggestionList.self, value: true)
+    }
+
+    /// A command's name stays whole on one line (it shrinks before it would break), and its
+    /// description gives way first: truncated beside the name, or under it at accessibility
+    /// sizes, where "/status" broke into "sta-" and "tus" (I35 audit).
+    @ViewBuilder
+    private func slashRow(_ command: ACPAvailableCommand) -> some View {
+        let name = Text("/\(command.name)").font(.body.monospaced())
+            .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
+        let description = Text(command.description).font(.footnote).foregroundStyle(.secondary)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                description.lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } else {
+            HStack {
+                name
+                description.lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private func mentionMatches(_ mention: ComposerMention) -> [TerminalArtifact] {
@@ -802,6 +834,7 @@ struct QueuedPromptsView: View {
     /// Edit queued prompt: which one, and its text while editing.
     @State private var editing: QueuedPrompt?
     @State private var editText = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 4) {
@@ -864,35 +897,39 @@ struct QueuedPromptsView: View {
 
     /// The Mac's note over a paused queue (ComposerQueue.tsx): why it waits, and Resume, which
     /// lets acpmux run the held messages (`_acpmux/queue_edit {op: resume}`).
+    /// At an accessibility size the reason wraps in a rounded rect, as the queued rows under it do,
+    /// and Resume goes under it: side by side at AX5 the reason read "Pause d aft…" and the button
+    /// "Re-su-me", one syllable a line.
     private var pausedNote: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "pause.circle.fill").font(.footnote).foregroundStyle(Color.cmuxMobileWarning)
-            Text(pausedText).font(.footnote.weight(.semibold)).lineLimit(2)
-            Spacer(minLength: 4)
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 8) {
+                Image(systemName: "pause.circle.fill").font(.footnote).foregroundStyle(Color.cmuxMobileWarning)
+                Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
+            }
+            if !large { Spacer(minLength: 4) }
             Button("Resume", systemImage: "play.fill") { store.resumeQueue() }
                 .font(.footnote.weight(.semibold))
+                .lineLimit(1)
                 .buttonStyle(.cmuxPressFill)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("chat.queue.resume")
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, large ? 6 : 0)
         .frame(minHeight: 40)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.regular, in: large ? AnyShape(.rect(cornerRadius: 20, style: .continuous)) : AnyShape(.capsule))
         .accessibilityElement(children: .contain)
     }
 
-    private var pausedText: String {
-        if store.queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
-        guard let error = store.turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !error.isEmpty else { return String(localized: "Paused after an error") }
-        return String(localized: "Paused after an error: \(error)")
-    }
 
     private func row(_ item: QueuedPrompt) -> some View {
         Group {
                 HStack(spacing: 8) {
                     Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary)
-                    Text(item.text).font(.subheadline).lineLimit(1)
+                    // Wraps at accessibility sizes: one line read "Then ru…" at AX5 (I35 audit).
+                    Text(item.text).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     Spacer()
                     Button {
                         if let restored = store.takeBackQueued(item.id, draft: text) {
@@ -910,8 +947,11 @@ struct QueuedPromptsView: View {
                     .accessibilityLabel("Remove queued message")
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 40)
-                .glassEffect(.regular, in: .capsule)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
+                // 40 pt at standard sizes (the 44 pt X overhangs it); as tall as its lines at
+                // accessibility sizes, in a rounded card rather than a stretched capsule.
+                .frame(minHeight: 40, maxHeight: typeSize.isAccessibilitySize ? nil : 40)
+                .glassEffect(.regular, in: typeSize.isAccessibilitySize ? AnyShape(.rect(cornerRadius: 20, style: .continuous)) : AnyShape(.capsule))
         }
         .accessibilityIdentifier("chat.queued")
     }

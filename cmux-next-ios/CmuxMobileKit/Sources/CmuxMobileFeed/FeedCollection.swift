@@ -967,11 +967,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// A row on screen animates from the main thread (a UIKit view animation in flight: a row
-    /// growing, a swipe settling, an insert). The rows' spinners turn in the render server (a
-    /// Core Animation rotation), which main-thread work does not stop, so they do not count.
+    /// growing, a swipe settling, an insert). The rows' spinners loop in the render server (Core
+    /// Animation, every key under `CmuxSpinnerLayer.keyPrefix`), which main-thread work does not stop,
+    /// so they do not count.
     private func rowAnimating(in view: UITableView) -> Bool {
         func animating(_ layer: CALayer) -> Bool {
-            if let keys = layer.animationKeys(), keys.contains(where: { $0 != CmuxSpinnerLayer.turnKey }) { return true }
+            if let keys = layer.animationKeys(), keys.contains(where: { !$0.hasPrefix(CmuxSpinnerLayer.keyPrefix) }) { return true }
             return layer.sublayers?.contains(where: animating) ?? false
         }
         return visibleCells.contains { animating($0.layer) }
