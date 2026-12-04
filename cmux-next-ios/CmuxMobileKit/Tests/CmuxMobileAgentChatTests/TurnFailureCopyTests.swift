@@ -65,6 +65,37 @@ import Testing
         #expect(TurnFailureCopy(message: nil).sentence == "The turn ended with an error.")
     }
 
+    /// I35 audit: Codex's dropped stream printed its raw URL under "Agent stopped". It is a
+    /// network failure, and reads like the unreachable one.
+    @Test func codexDroppedStreamIsANetworkFailure() {
+        let raw = "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"
+        let copy = TurnFailureCopy(message: raw, harness: "codex", harnessName: "Codex")
+        #expect(copy.kind == .unreachable)
+        #expect(copy.sentence == "Codex could not reach its server.")
+        #expect(copy.detail == raw)
+    }
+
+    /// An error no kind matches never shows a URL or a JSON body as its sentence; the raw text
+    /// stays under Details.
+    @Test func theFallbackNeverShowsAURLOrJSON() {
+        let withURL = "upstream said no: see https://example.com/status/123 for details"
+        let url = TurnFailureCopy(message: withURL, harness: "codex", harnessName: "Codex")
+        #expect(url.kind == .other)
+        #expect(url.sentence == "Codex stopped with an error.")
+        #expect(url.detail == withURL)
+
+        let withJSON = #"turn failed: [{"code":"E42","detail":"bad state"}]"#
+        let json = TurnFailureCopy(message: withJSON, harness: "claude", harnessName: "Claude")
+        #expect(json.kind == .other)
+        #expect(json.sentence == "Claude stopped with an error.")
+        #expect(json.detail == withJSON)
+
+        let innerURL = #"API Error: 400 {"error":{"type":"invalid_request_error","message":"see https://docs.example.com/errors"}}"#
+        let inner = TurnFailureCopy(message: innerURL)
+        #expect(inner.sentence == "The agent stopped with an error.")
+        #expect(inner.detail == innerURL)
+    }
+
     @MainActor @Test func retryShowsWhileTheTurnRuns() {
         final class Silent: AgentSessionSource {
             let summary = AgentSessionSummary(id: "s", name: "S", harness: "cmux", agentName: "Cmux", cwd: "~", workspaceTitle: "w", macName: "m")

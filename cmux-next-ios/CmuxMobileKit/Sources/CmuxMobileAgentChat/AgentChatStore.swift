@@ -248,6 +248,17 @@ public final class AgentChatStore {
     public private(set) var queuePaused = false
     /// The pause's reason as acpmux logged it (`stop`: a person's Stop held agent messages).
     public private(set) var queuePauseReason: String?
+    /// The paused queue's note. After an error it says why in the failure card's plain words
+    /// (`TurnFailureCopy`), never the agent's raw message: it read "Paused after an error: API
+    /// Error: 529 {"type":"error",…" (I35 audit).
+    public var queuePausedNote: String {
+        if queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
+        guard let error = turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !error.isEmpty,
+              let reason = TurnFailureCopy(message: error, harness: summary.harness, harnessName: summary.agentName).reason
+        else { return String(localized: "Paused after an error") }
+        return String(localized: "Paused after an error: \(reason)")
+    }
 
     /// The chat's title: the agent's session title, else the session's name, else (a new
     /// session) the first prompt trimmed to 40 characters, as ChatGPT and Claude do.
