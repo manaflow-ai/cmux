@@ -124,11 +124,6 @@ extension WindowRules {
     /// tree, a New Tab workspace when no saved window is open, and nothing while Home is not ensured yet. When the FFI
     /// does not answer (one pinned before `window_launch_fresh_landing`), the launch's path before the rule: it waited
     /// only for an `ensure_home` in flight (`ensureInFlight`), not for one this launch had not asked yet.
-    ///
-    /// The reply is `{"kind": ...}`, which the generated ``FreshLanding`` decodes itself (its `kind` tag): wrapped in a
-    /// `{kind: FreshLanding}` reply it never decoded, so every launch took the fallback, which lands a fresh first run on
-    /// a New Tab workspace before Home is ensured: Home's Chief chat never opened, so Meet Chief and Chief's welcome
-    /// never showed (walk 47241517648, goal agent-shortcut-found).
     public func freshLanding(_ facts: FreshFacts, ensureInFlight: Bool) -> FreshLanding {
         if let landing = call("window_launch_fresh_landing", facts, as: FreshLanding.self) { return landing }
         if ensureInFlight { return .waitForHome }

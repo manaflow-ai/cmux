@@ -12,18 +12,12 @@ public nonisolated struct WindowRules: Sendable {
 
     /// One JSON call of the app FFI; nil when it does not answer (a pinned FFI without the op).
     public func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request), let reply = callData(operation, data) else {
+        guard let data = try? JSONEncoder().encode(request), let reply = callData(operation, data),
+              let decoded = try? JSONDecoder().decode(Reply.self, from: reply) else {
             Self.log.fault("window rule \(operation, privacy: .public) did not answer")
             return nil
         }
-        do {
-            return try JSONDecoder().decode(Reply.self, from: reply)
-        } catch {
-            // The rule answered, but not in the reply shape asked for: a Swift wrapper that disagrees with the generated
-            // wire type, not a pinned FFI without the op (window_launch_fresh_landing, walk 47241517648).
-            Self.log.fault("window rule \(operation, privacy: .public) answered a reply that did not decode as \(String(describing: Reply.self), privacy: .public): \(String(describing: error), privacy: .public)")
-            return nil
-        }
+        return decoded
     }
 
     private func callData(_ operation: String, _ data: Data) -> Data? {
