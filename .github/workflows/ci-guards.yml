@@ -1015,6 +1015,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_release_changelog_lines.py
 
+      - name: Test the cmux-next release candidate cutter
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_cmux_next_release_candidate.py
+
       - name: Test the PR media uploader
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_pr_media.py

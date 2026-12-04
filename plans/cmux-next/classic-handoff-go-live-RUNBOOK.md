@@ -99,7 +99,10 @@ one classic already reads.
 Preconditions: every **Blocker** below closed; the RC passed the end-to-end test on a clean classic install
 for the current classic release and one older release; one Intel classic run shows no update offered (B0b).
 
-1. Land the build-number bump on feat-cmux-next: `CURRENT_PROJECT_VERSION` above both the newest classic
+0. Preferred path now: `scripts/cmux-next/release_candidate.py cut`, `publish`, test, then `promote --rc N`
+   ([release candidates](../../docs/cmux-next/release-candidates.md)). An RC pins its version and build in
+   Info.plist, so steps 1 and 5 below need no pbxproj slot; `promote` pushes the tag.
+1. (Manual path) Land the build-number bump on feat-cmux-next: `CURRENT_PROJECT_VERSION` above both the newest classic
    build and every RC build handed out (the RCs used 114, 115 and 116, so ≥ 117). The exact change, in
    `cmux.xcodeproj/project.pbxproj` on feat-cmux-next: both `CURRENT_PROJECT_VERSION = 108;` lines (the
    Debug and Release configs of the cmux target) become `CURRENT_PROJECT_VERSION = 117;`
