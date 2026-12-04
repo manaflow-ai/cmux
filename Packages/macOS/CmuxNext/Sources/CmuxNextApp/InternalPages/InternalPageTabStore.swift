@@ -407,9 +407,3 @@ final class InternalPageTabStore {
         }
     }
 }
-
-/// The store tab a page tab's `new-conversation-tab` created.
-struct PageTabCreated: Sendable, Equatable {
-    var key: String
-    var surface: SurfaceID
-}
