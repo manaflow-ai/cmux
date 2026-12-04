@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextWakeups
 public import CmuxNextWindowRules
 import Observation
+import os
 
 extension Array where Element == WorkspaceModel {
     /// Whether launch gives the tree its first workspace (`WindowManager.restore`, `FirstWorkspaceLaunch`):
@@ -58,14 +59,28 @@ public struct FirstWorkspaceLanding: Sendable {
     public func opens(_ facts: @escaping @MainActor @Sendable () -> (WindowRules.FreshFacts, ensureInFlight: Bool),
                       listed: @escaping @MainActor @Sendable () -> String?) async -> Opens? {
         for await (read, inFlight) in ObservationStream(facts) {
-            switch WindowRules().freshLanding(read, ensureInFlight: inFlight) {
+            let landing = WindowRules().freshLanding(read, ensureInFlight: inFlight)
+            switch landing {
             case .waitForHome: continue
             case .saved: return nil
-            case .newTab: return .newTab
-            case .home: return await home(listed: listed).map(Opens.home) ?? .newTab
+            case .newTab: Self.log(landing, read, homeListedInTime: nil); return .newTab
+            case .home:
+                let id = await home(listed: listed)
+                Self.log(landing, read, homeListedInTime: id != nil)
+                return id.map(Opens.home) ?? .newTab
             }
         }
         return nil
+    }
+
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "launch.landing")
+
+    /// Where a launch landed and why, for the onboarding walk (cmuxterm-hq onboarding_golden_path_probe
+    /// `landing_log`): a fresh install that lands on a New Tab workspace never shows Home's Meet Chief or Chief's
+    /// welcome (walk 47241517648). `homeListedInTime` is nil when the rule did not answer Home.
+    private static func log(_ landing: WindowRules.FreshLanding, _ facts: WindowRules.FreshFacts, homeListedInTime: Bool?) {
+        let listed = homeListedInTime.map { $0 ? "listed in time" : "not listed within the deadline: newTab" } ?? "-"
+        logger.notice("fresh landing: \(String(describing: landing), privacy: .public) (emptyTree \(facts.emptyTree, privacy: .public), classicHome \(facts.classicHome, privacy: .public), homeEnsured \(facts.homeEnsured, privacy: .public), homeListed \(facts.homeListed, privacy: .public), home \(listed, privacy: .public))")
     }
 
     /// What the launch window opens when no saved window is open (#31514) and the launch made no first
