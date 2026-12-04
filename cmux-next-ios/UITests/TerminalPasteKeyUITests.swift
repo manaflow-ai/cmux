@@ -151,8 +151,10 @@ final class TerminalPasteKeyUITests: XCTestCase {
             return true
         }
         XCTAssertTrue(drawn)
-        return stride(from: 0, to: data.count, by: 4).map {
-            0.2126 * Double(data[$0]) + 0.7152 * Double(data[$0 + 1]) + 0.0722 * Double(data[$0 + 2])
+        // Typed parts: the one-expression sum took the Linux type checker past its limit.
+        return stride(from: 0, to: data.count, by: 4).map { i -> Double in
+            let r = Double(data[i]), g = Double(data[i + 1]), b = Double(data[i + 2])
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
         }
     }
 
