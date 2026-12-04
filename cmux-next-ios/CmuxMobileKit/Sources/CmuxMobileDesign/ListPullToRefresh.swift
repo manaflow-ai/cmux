@@ -168,7 +168,6 @@ public final class ListPullToRefresh {
                       fromOffset: scrollView.contentOffset.y, written: scrollView.contentOffset.y)
         guard steppedClock == nil else { return }
         let link = CADisplayLink(target: SlideTarget(self), selector: #selector(SlideTarget.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         slideLink = link
     }

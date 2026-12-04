@@ -31,6 +31,7 @@ const DEFAULT_FRESH_SECS: u64 = 30;
 /// A marks file past this is not read (it is one small object).
 const MARKS_MAX_BYTES: u64 = 1 << 20;
 /// How long an append waits for the log's lock before the line is dropped (never the read).
+// timeout: a caller-log append only; past it the line is dropped, never the read (`append_log`).
 const LOG_LOCK_WAIT: Duration = Duration::from_millis(250);
 /// The longest caller, id or cwd a log line keeps.
 const LOG_FIELD_MAX: usize = 300;

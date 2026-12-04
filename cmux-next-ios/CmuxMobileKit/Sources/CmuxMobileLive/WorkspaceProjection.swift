@@ -49,18 +49,7 @@ public actor WorkspaceProjection {
         var index: Int
     }
 
-    /// Each row under an ID it keeps while it lives (`rowID`), and the rows' order as a list of
-    /// those IDs. The key, handle and surface indexes name row IDs, not positions, so a workspace
-    /// added, closed or moved changes its own entries and one ID in `order`; it does not rebuild
-    /// every row's entries (RFD 0227 fix 5).
-    private var rows: [Int: Row] = [:]
-    private var order: [Int] = []
-    private var nextRowID = 0
-    /// No two rows share a key, a handle or a surface, so every index entry is the only row with
-    /// it and a removed row's entries can simply go. A collision (a re-key, a surface listed by
-    /// two rows) makes every topology change rebuild the indexes, as before, until the next
-    /// rebuild finds none.
-    private var indexesUnique = true
+    private var rows: [Row] = []
     private var tree: DaemonTree?
     private var macID = ""
     private var agents = AgentStates()
@@ -71,7 +60,7 @@ public actor WorkspaceProjection {
     private var metadata: [String: RowMetadata] = [:]
     private var removedMetadata: [String: RowMetadata] = [:]
     private var surfaceRows: [Int: Int] = [:]
-    /// Row IDs by key and by daemon handle (the first row in order with it), so a
+    /// Row positions by key and by daemon handle (the first row with it), so a
     /// delta finds its row without reading the list.
     private var keyRows: [String: Int] = [:]
     private var handleRows: [Int: Int] = [:]
@@ -87,9 +76,6 @@ public actor WorkspaceProjection {
     /// beyond its own row. `WorkspaceProjectionCostTests` holds a one-row
     /// delta's share of it the same at 1,000 workspaces as at 200.
     private(set) var scannedRows = 0
-    /// Rows written into the key, handle and surface indexes by whole rebuilds. A workspace
-    /// added, closed or moved adds none (RFD 0227 fix 5).
-    private(set) var reindexedRows = 0
     /// What this projection holds of the daemon's tree, sent back as `known`
     /// (`list-workspaces-known-v1`): the identity and revisions of the last
     /// whole list that carried a `tree_revision`. Nil until one did.
@@ -118,12 +104,10 @@ public actor WorkspaceProjection {
               Set(nextRows.map(\.key)).count == nextRows.count else { throw ProjectionError.malformedSnapshot }
         var parsed = try DaemonTree(reply: snapshot, macID: macID, previous: previous, agents: agents, activity: activity)
         parsed.apply(arrangement)
-        rows = [:]
-        order = []
-        for row in nextRows { order.append(insertRow(row)) }
+        rows = nextRows
         metadata = [:]
         sessionSurfaces = [:]
-        for row in nextRows { setMetadata(Self.metadata(for: row.value), for: row.key) }
+        for row in rows { setMetadata(Self.metadata(for: row.value), for: row.key) }
         removedMetadata = [:]
         rebuildRowIndexes()
         rowsReordered = false
@@ -153,19 +137,6 @@ public actor WorkspaceProjection {
         return current
     }
 
-    /// The tree for a line that takes this projection back (a redial whose list the Mac answered
-    /// `unchanged` for `known`): what this projection holds, with that line's roster and
-    /// arrangement. Its own tree, not the one last published from it, so a write that landed with
-    /// no publication after it (a call in flight as its line went) shows too. Nil, and nothing
-    /// changed, when the projection no longer holds `known`. One call: nothing lands in between.
-    public func adopt(known sent: KnownTree, agents: AgentStates, activity: [Int: Date],
-                      arrangement: SidebarArrangement?) throws -> DaemonTree? {
-        guard known == sent, tree != nil else { return nil }
-        _ = try updateAgents(agents: agents, activity: activity)
-        _ = rearrange(arrangement)
-        return tree
-    }
-
     /// Applies one typed tree/title/agent event. `nil` means the event changes
     /// no workspace row (for example a replayed add).
     public func apply(_ event: DaemonEvent, agents: AgentStates, activity: [Int: Date]) throws -> Update? {
@@ -181,7 +152,7 @@ public actor WorkspaceProjection {
                 return try publish(changed: changed.ids, topology: changed.topology)
             case .titleChanged(let surface, let title):
                 guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
-                rows[rowIndex]!.setTitle(surface: surface, title: title)
+                rows[rowIndex].setTitle(surface: surface, title: title)
                 let id = try rowID(at: rowIndex)
                 return try publish(changed: [id], topology: false)
             case .agentChanged(let surface, _, _, _, _):
@@ -260,16 +231,16 @@ public actor WorkspaceProjection {
             // Close events need no entity; all other events do.
             guard delta.kind.isClose else { throw ProjectionError.needsSnapshot }
             let id = try rowID(at: workspaceIndex)
-            let changed = try patchNested(delta, in: &rows[workspaceIndex]!.value, entity: nil)
-            if changed { removedMetadata[id] = metadata[id] }
-            refreshMetadata(for: id, at: workspaceIndex)
+            let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: nil)
+            if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
+            refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
             if !changed { return ([], false) }
             return (Set([id]), changed)
         }
         let id = try rowID(at: workspaceIndex)
-        let changed = try patchNested(delta, in: &rows[workspaceIndex]!.value, entity: entity)
-        if changed { removedMetadata[id] = metadata[id] }
-        refreshMetadata(for: id, at: workspaceIndex)
+        let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: entity)
+        if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
+        refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
         if !changed && (delta.kind.isAdd || delta.kind.isClose) { return ([], false) }
         // Renames keep structure intact. Changed entities may replace children
         // or change tab kind, so retain the full consumer reconciliation there.
@@ -285,11 +256,11 @@ public actor WorkspaceProjection {
             }
             guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
             let row = Row(value: entity, key: Self.rowKey(entity), handle: entity["id"] as? Int)
-            let index = min(max(delta.index ?? order.count, 0), order.count)
-            let added = insertRow(row)
-            order.insert(added, at: index)
+            let index = min(max(delta.index ?? rows.count, 0), rows.count)
+            rows.insert(row, at: index)
             setMetadata(Self.metadata(for: row.value), for: row.key)
-            indexAdded(added)
+            // Insertion shifts every later row's index.
+            rebuildRowIndexes()
             return (Set([row.key]), true)
         }
         guard let index = rowIndex(workspace: delta.workspace, key: delta.workspaceKey) else {
@@ -298,25 +269,24 @@ public actor WorkspaceProjection {
         }
         let oldID = try rowID(at: index)
         if delta.kind == .workspaceClosed {
-            let surfaces = metadata[oldID]?.surfaces ?? []
             removedMetadata[oldID] = setMetadata(nil, for: oldID)
-            removeRow(index, surfaces: surfaces)
+            rows.remove(at: index)
+            rebuildRowIndexes()
             return (Set([oldID]), true)
         }
         guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
         let row = Row(value: entity, key: Self.rowKey(entity), handle: entity["id"] as? Int)
-        let oldHandle = rows[index]!.handle
+        let oldHandle = rows[index].handle
         rows[index] = row
         removedMetadata[oldID] = metadata[oldID]
         if row.key != oldID { setMetadata(nil, for: oldID) }
         refreshMetadata(for: row.key, at: index)
-        if row.key != oldID || row.handle != oldHandle {
-            if delta.kind == .workspaceMoved, let target = delta.index { moveRow(index, to: target) }
+        if delta.kind == .workspaceMoved, let target = delta.index {
+            let moved = rows.remove(at: index)
+            rows.insert(moved, at: min(max(target, 0), rows.count))
             rebuildRowIndexes()
-        } else if delta.kind == .workspaceMoved, let target = delta.index {
-            moveRow(index, to: target)
-            // The first row with a shared key or handle can change with the order.
-            if !indexesUnique { rebuildRowIndexes() }
+        } else if row.key != oldID || row.handle != oldHandle {
+            rebuildRowIndexes()
         }
         return (Set([oldID, row.key]), true)
     }
@@ -439,7 +409,7 @@ public actor WorkspaceProjection {
             }
             let slot = slot(of: id, in: current)
             let old = slot.map { Self.workspace(at: $0, in: current) }
-            let parsed = try parseRow(rows[index]!, previous: old)
+            let parsed = try parseRow(rows[index], previous: old)
             switch replace(parsed, id: id, old: old, slot: slot, in: &current) {
             case .inPlace(let sameArrangement): if !sameArrangement { rearranged = true }
             case .moved:
@@ -592,11 +562,10 @@ public actor WorkspaceProjection {
     }
 
     private func reorder(_ tree: inout DaemonTree) {
-        scannedRows += order.count + tree.workspaces.count + tree.homeWorkspaces.count
+        scannedRows += rows.count + tree.workspaces.count + tree.homeWorkspaces.count
         let byID = Dictionary((tree.workspaces + tree.homeWorkspaces).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        let ordered = order.compactMap { rows[$0] }
-        tree.workspaces = ordered.filter { !$0.isHome }.compactMap { byID[$0.key] }
-        tree.homeWorkspaces = ordered.filter(\.isHome).compactMap { byID[$0.key] }
+        tree.workspaces = rows.filter { !$0.isHome }.compactMap { byID[$0.key] }
+        tree.homeWorkspaces = rows.filter(\.isHome).compactMap { byID[$0.key] }
     }
 
     // MARK: Raw lookup helpers
@@ -606,22 +575,17 @@ public actor WorkspaceProjection {
     private func rowIndex(workspace: Int?, key: String?) -> Int? {
         let byKey = key.flatMap { keyRows[$0] }
         let byHandle = workspace.flatMap { handleRows[$0] }
-        // The indexes follow every insert, remove, move and re-key; one that
-        // disagrees with the rows falls back to reading them.
-        let stale = byKey.map { rows[$0]?.key != key } == true
-            || byHandle.map { rows[$0]?.handle != workspace } == true
+        // The indexes are rebuilt with every insert, remove, move and re-key;
+        // one that disagrees with the rows falls back to reading them.
+        let stale = byKey.map { !rows.indices.contains($0) || rows[$0].key != key } == true
+            || byHandle.map { !rows.indices.contains($0) || rows[$0].handle != workspace } == true
         if stale {
-            scannedRows += order.count
-            return order.first { id in
-                guard let row = rows[id] else { return false }
-                return (key != nil && row.key == key) || (workspace != nil && row.handle == workspace)
+            scannedRows += rows.count
+            return rows.firstIndex { row in
+                (key != nil && row.key == key) || (workspace != nil && row.handle == workspace)
             }
         }
-        if let byKey, let byHandle, byKey != byHandle {
-            // Two rows: the one a scan meets first.
-            scannedRows += order.count
-            return order.first { $0 == byKey || $0 == byHandle }
-        }
+        if let byKey, let byHandle { return min(byKey, byHandle) }
         return byKey ?? byHandle
     }
 
@@ -634,8 +598,8 @@ public actor WorkspaceProjection {
     }
 
     private func rowID(at index: Int) throws -> String {
-        guard let row = rows[index] else { throw ProjectionError.needsSnapshot }
-        return row.key
+        guard rows.indices.contains(index) else { throw ProjectionError.needsSnapshot }
+        return rows[index].key
     }
 
     private static func rowKey(_ row: [String: Any]) -> String {
@@ -673,64 +637,15 @@ public actor WorkspaceProjection {
     /// Rebuilds the key, handle and surface indexes after rows were inserted,
     /// removed, moved or re-keyed, from the cached row metadata.
     private func rebuildRowIndexes() {
-        scannedRows += order.count
-        reindexedRows += order.count
+        scannedRows += rows.count
         keyRows = [:]
         handleRows = [:]
         surfaceRows = [:]
-        indexesUnique = true
-        for id in order {
-            guard let row = rows[id] else { continue }
-            if keyRows[row.key] == nil { keyRows[row.key] = id } else { indexesUnique = false }
-            if let handle = row.handle {
-                if handleRows[handle] == nil { handleRows[handle] = id } else { indexesUnique = false }
-            }
-            for surface in metadata[row.key]?.surfaces ?? [] {
-                if surfaceRows[surface] != nil { indexesUnique = false }
-                surfaceRows[surface] = id
-            }
+        for (index, row) in rows.enumerated() {
+            if keyRows[row.key] == nil { keyRows[row.key] = index }
+            if let handle = row.handle, handleRows[handle] == nil { handleRows[handle] = index }
+            for surface in metadata[row.key]?.surfaces ?? [] { surfaceRows[surface] = index }
         }
-        rowsReordered = true
-    }
-
-    /// Stores a row under a new row ID, not yet in `order` or the indexes.
-    private func insertRow(_ row: Row) -> Int {
-        let id = nextRowID
-        nextRowID += 1
-        rows[id] = row
-        return id
-    }
-
-    /// Indexes a row just placed in `order`: its own entries when it shares nothing with
-    /// another row, else a rebuild (which row comes first, or last, depends on the order).
-    private func indexAdded(_ id: Int) {
-        rowsReordered = true
-        guard indexesUnique, let row = rows[id] else { return rebuildRowIndexes() }
-        let surfaces = metadata[row.key]?.surfaces ?? []
-        guard keyRows[row.key] == nil, row.handle.map({ handleRows[$0] == nil }) ?? true,
-              surfaces.allSatisfy({ surfaceRows[$0] == nil }) else { return rebuildRowIndexes() }
-        keyRows[row.key] = id
-        if let handle = row.handle { handleRows[handle] = id }
-        for surface in surfaces { surfaceRows[surface] = id }
-    }
-
-    /// Drops a row (its metadata already removed) from `order`, the rows and the indexes.
-    private func removeRow(_ id: Int, surfaces: Set<Int>) {
-        let row = rows.removeValue(forKey: id)
-        if let position = order.firstIndex(of: id) { order.remove(at: position) }
-        guard indexesUnique, let row else { return rebuildRowIndexes() }
-        rowsReordered = true
-        if keyRows[row.key] == id { keyRows.removeValue(forKey: row.key) }
-        if let handle = row.handle, handleRows[handle] == id { handleRows.removeValue(forKey: handle) }
-        for surface in surfaces where surfaceRows[surface] == id { surfaceRows.removeValue(forKey: surface) }
-    }
-
-    /// Moves a row to `target` in `order`, clamped as an insert clamps it. The indexes name row
-    /// IDs, so they stay.
-    private func moveRow(_ id: Int, to target: Int) {
-        guard let position = order.firstIndex(of: id) else { return }
-        order.remove(at: position)
-        order.insert(id, at: min(max(target, 0), order.count))
         rowsReordered = true
     }
 
@@ -763,17 +678,12 @@ public actor WorkspaceProjection {
     }
 
     private func refreshMetadata(for id: String, at index: Int) {
-        guard let row = rows[index] else { return }
-        let old = setMetadata(Self.metadata(for: row.value), for: id)
+        let old = setMetadata(Self.metadata(for: rows[index].value), for: id)
         let next = metadata[id]
         for surface in old?.surfaces ?? [] where next?.surfaces.contains(surface) == false {
             surfaceRows.removeValue(forKey: surface)
         }
-        for surface in next?.surfaces ?? [] {
-            // Another row lists it too: which one a rebuild names depends on the order.
-            if let holder = surfaceRows[surface], holder != index { indexesUnique = false }
-            surfaceRows[surface] = index
-        }
+        for surface in next?.surfaces ?? [] { surfaceRows[surface] = index }
     }
 
     /// Sets (or with nil removes) a row's metadata and keeps the session

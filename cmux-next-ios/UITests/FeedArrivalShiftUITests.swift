@@ -130,14 +130,18 @@ final class FeedArrivalShiftUITests: XCTestCase {
         if which != .restJustBelowTop {
             for _ in 0..<4 { app.swipeUp(velocity: .fast) }
         }
-        // OnScreenResize needs a Show more below the first row on screen: rows are placed by their
-        // estimates first (feat-cmux-next), so four swipes land in different places (green 3e646d74
-        // found none); it scrolls on a little until one shows.
+        // OnScreenResize needs a Show more below the first row on screen: four swipes land in different
+        // places (green 3e646d74 found none), so it scrolls on until one shows. It steps by 160 pt drags held
+        // at their end (no fling), shorter than any row, so every row comes second on screen on the way: on
+        // this tree's exact heights, eight slow swipes kept a Show more row first on screen each time they
+        // stopped (rows 8 to 32, three runs of three found none).
         var resized: String?
         if which == .onScreenResize {
             resized = Self.rowWithShowMoreBelowFirstRow(app, list)
-            for _ in 0..<8 where resized == nil {
-                app.swipeUp(velocity: .slow)
+            for _ in 0..<24 where resized == nil {
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -160)),
+                           withVelocity: XCUIGestureVelocity(400), thenHoldForDuration: 0.3)
                 resized = Self.rowWithShowMoreBelowFirstRow(app, list)
             }
         }

@@ -51,7 +51,7 @@ import Testing
         #expect(feed.rows?.count == 4)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
     /// faster/percievably load faster". A relaunch draws the kept rows in the first frame: they
     /// are on the feed in the same turn as `showKeptRows`, with no await. Before, they came from a
     /// disk read off the main thread, so Home's first frame said "Connecting to <Mac>…".
@@ -188,24 +188,6 @@ import Testing
                                   searching: true, failing: false) == .none)
         #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
                                   searching: false, failing: true) == .none)
-    }
-
-    @Test func aKnownEmptyMacHomeStaysOutOfTheWarmupState() {
-        let directory = Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let key = MacHomeRowsCache.key(account: "user-a", macID: "mac-empty")
-        let writer = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
-        writer.save(key, rows: [])
-        writer.flush()
-
-        let cache = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
-        let feed = Self.feed(cache, account: Account())
-        feed.showKeptRows(of: "mac-empty")
-
-        #expect(feed.rows?.isEmpty == true)
-        #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-empty",
-                                  macsMayExist: true, searching: false, failing: false) == .none)
     }
 
     /// A conversation opened from Home shows its kept messages before its channel opens, under

@@ -1,7 +1,4 @@
-//! Seeded secrets through hostd's Stack refresh, on the wire (cmux_egress::capture): the refresh
-//! token rides only in `x-stack-refresh-token` and the publishable key only in its own header, to
-//! the Stack API and nowhere else. tests/egress_seeded.json names this test for the
-//! `cmux_mobile_host::auth` gate site.
+//! Seeded secrets through hostd's Stack refresh, on the wire (cmux_egress::capture).
 
 use cmux_egress::capture;
 use cmux_mobile_host::auth::{TokenSource, Tokens};
@@ -20,7 +17,6 @@ async fn the_refresh_token_rides_only_in_its_header() {
         publishable_key: Some(key.to_owned()),
         api: format!("https://{HOST}"),
     });
-    // The capture server answers `200 {}`: no access token, so the refresh fails after it was sent.
     assert!(tokens.access_token().await.is_err());
 
     let sent = capture::requests_to(HOST);

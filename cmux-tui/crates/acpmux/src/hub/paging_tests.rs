@@ -794,29 +794,37 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
     let root =
         std::env::temp_dir().join(format!("acpmux-prompt-index-copies-{}", uuid::Uuid::now_v7()));
     let store = LocalStore::new(root.clone(), 16 << 10).unwrap();
-    store.save(&meta("c")).unwrap();
-    for rec in codex_chat(40, 6, 400, false) {
-        store.append("c", &rec).unwrap();
+    // Two chats with the same log: a page's replies read the blanked segments raw and note that
+    // they hold no prompt (`store/segment_kinds.rs`), which only a segment blanked under its copy
+    // makes untrue. So the whole page and the `before` page each read a chat of their own.
+    for id in ["c", "d"] {
+        store.save(&meta(id)).unwrap();
+        for rec in codex_chat(40, 6, 400, false) {
+            store.append(id, &rec).unwrap();
+        }
     }
     store.flush().unwrap();
     let hub = hub(Box::new(store));
     let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(all.len(), 40);
-    // A daemon's log load makes the copies (`hub/log_load.rs`); this scan stands for it.
-    hub.store.scan_kinds("c", &["user_message"], &mut |_| true).unwrap();
-    let events = root.join("c").join("events");
-    let segments: Vec<_> = std::fs::read_dir(&events).unwrap().map(|e| e.unwrap().path()).collect();
-    assert!(segments.len() > 3, "{} segments", segments.len());
-    for path in &segments {
-        let len = std::fs::metadata(path).unwrap().len() as usize;
-        let mut blank = " ".repeat(len - 1);
-        blank.push('\n');
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .write_all(blank.as_bytes())
-            .unwrap();
+    for id in ["c", "d"] {
+        // A daemon's log load makes the copies (`hub/log_load.rs`); this scan stands for it.
+        hub.store.scan_kinds(id, &["user_message"], &mut |_| true).unwrap();
+        let events = root.join(id).join("events");
+        let segments: Vec<_> =
+            std::fs::read_dir(&events).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(segments.len() > 3, "{} segments", segments.len());
+        for path in &segments {
+            let len = std::fs::metadata(path).unwrap().len() as usize;
+            let mut blank = " ".repeat(len - 1);
+            blank.push('\n');
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .write_all(blank.as_bytes())
+                .unwrap();
+        }
     }
     let read = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(
@@ -825,7 +833,7 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
     );
     assert_eq!(read[0].msg["text"], "prompt 0");
     // `before` still bounds it.
-    let older = hub.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
+    let older = hub.prompt_index("d", Some(all[10].seq), 5000, None).unwrap().events;
     assert_eq!(older.len(), 10);
     let _ = std::fs::remove_dir_all(&root);
 }
