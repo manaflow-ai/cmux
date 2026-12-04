@@ -163,7 +163,11 @@ pub fn removing(topology: &Topology, pane: &str) -> Topology {
                 .collect()
         })
         .collect();
-    let hidden = topology.hidden.iter().filter(|id| *id != pane).cloned().collect();
+    let hidden = topology
+        .hidden
+        .iter()
+        .map(|ids| ids.iter().filter(|id| *id != pane).cloned().collect())
+        .collect();
     Topology::new(topology.workspace.clone(), panes, screens).hiding(hidden)
 }
 

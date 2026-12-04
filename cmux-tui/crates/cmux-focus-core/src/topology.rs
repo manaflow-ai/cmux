@@ -84,14 +84,15 @@ pub struct Topology {
     /// one column holding `panes` in order.
     #[serde(default)]
     pub screens: Vec<Vec<Column>>,
-    /// The workspace's panes that exist and are not shown: Toggle Pane Zoom
-    /// shows one pane of a screen alone and hides the others, it closes none.
-    /// A hidden pane is in no column and not in `panes`, and it is never a
-    /// focus target. Its only reader is the focus history, which keeps it
-    /// (plans/cmux-next/close-focus.md, "Zoom"). The C topology sends them as
-    /// a column flagged `reserved = 1`.
+    /// Per screen (parallel to `screens`), the panes that exist and are not
+    /// shown: Toggle Pane Zoom shows one pane of a screen alone and hides the
+    /// others, it closes none. A hidden pane is in no column and not in
+    /// `panes`, and it is never a focus target. The focus history keeps it,
+    /// and a close on a zoomed screen picks on that screen
+    /// (plans/cmux-next/close-focus.md, "Zoom"). The C topology sends
+    /// a screen's hidden panes as a column flagged `reserved = 1`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hidden: Vec<String>,
+    pub hidden: Vec<Vec<String>>,
     /// Pane id -> index in `panes`; tab id -> (pane index, tab index).
     /// Derived from `panes` by `index`; not part of the value. Build a
     /// topology with `new` (or decode it); after any direct edit of `panes`
@@ -116,7 +117,7 @@ struct TopologyWire {
     #[serde(default)]
     screens: Vec<Vec<Column>>,
     #[serde(default)]
-    hidden: Vec<String>,
+    hidden: Vec<Vec<String>>,
 }
 
 impl From<TopologyWire> for Topology {
@@ -151,10 +152,14 @@ impl Topology {
         topology
     }
 
-    /// This topology with `hidden` as the panes that exist and are not shown.
-    pub fn hiding(mut self, hidden: Vec<String>) -> Topology {
+    /// This topology with `hidden` (per screen) as the panes that exist and
+    /// are not shown; none hidden is empty (no screen listed).
+    pub fn hiding(mut self, mut hidden: Vec<Vec<String>>) -> Topology {
+        while hidden.last().is_some_and(Vec::is_empty) {
+            hidden.pop();
+        }
         self.hidden = hidden;
-        self.hidden_ids = self.hidden.iter().cloned().collect();
+        self.hidden_ids = self.hidden.iter().flatten().cloned().collect();
         self
     }
 
@@ -163,7 +168,7 @@ impl Topology {
     pub fn index(&mut self) {
         self.panes_by_id.clear();
         self.tabs_by_id.clear();
-        self.hidden_ids = self.hidden.iter().cloned().collect();
+        self.hidden_ids = self.hidden.iter().flatten().cloned().collect();
         for (p, pane) in self.panes.iter().enumerate() {
             self.panes_by_id.entry(pane.id.clone()).or_insert(p);
             for (t, tab) in pane.tabs.iter().enumerate() {
@@ -215,6 +220,22 @@ impl Topology {
     /// A pane of the workspace that exists and is not shown (`hidden`).
     pub fn hides_pane(&self, id: &str) -> bool {
         self.hidden_ids.contains(id)
+    }
+
+    /// The panes screen `screen` hides (a zoom).
+    pub fn hidden_on(&self, screen: usize) -> &[String] {
+        self.hidden.get(screen).map_or(&[], Vec::as_slice)
+    }
+
+    /// The index of the screen whose columns hold `pane`; 0 for a shown pane
+    /// when there are no screens (one screen of `panes`).
+    pub fn screen_of(&self, pane: &str) -> Option<usize> {
+        if self.screens.is_empty() {
+            return self.contains_pane(pane).then_some(0);
+        }
+        self.screens
+            .iter()
+            .position(|screen| screen.iter().any(|column| column.panes.iter().any(|p| p == pane)))
     }
 
     pub fn contains_tab(&self, id: &str) -> bool {

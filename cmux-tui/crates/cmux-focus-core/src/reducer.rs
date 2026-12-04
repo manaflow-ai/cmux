@@ -332,8 +332,9 @@ fn apply_topology(topology: Topology, state: &mut FocusState, effects: &mut Vec<
 /// The pane that takes focus after the focused `pane` left the topology:
 /// the close-focus rule over the columns of the screen that showed it, so a
 /// successor on another (hidden) screen is chosen only when that screen has
-/// no pane left. Then the newest surviving pane in the history, else the
-/// first pane.
+/// no pane left. On a zoomed screen the panes the zoom hid count as the rest
+/// of that screen (close-focus.md, C2/C3). Then the newest
+/// surviving pane in the history, else the first pane.
 pub fn successor(
     pane: &str,
     history: &[String],
@@ -348,7 +349,10 @@ pub fn successor(
             ..Column::default()
         }]
     });
-    let before: Vec<Vec<String>> = columns.iter().map(|c| c.panes.clone()).collect();
+    let mut before: Vec<Vec<String>> = columns.iter().map(|c| c.panes.clone()).collect();
+    // The panes a zoom hid on the old screen: they exist, so the new screen
+    // is found through them too, and the pick stays on it.
+    let zoom_hid = old.screen_of(pane).map_or(&[][..], |screen| old.hidden_on(screen));
     // Aligned by column id: a pane that moved to another column is not in
     // its old column any more (close-focus.md; LayoutRows.tla).
     let now = new.columns_by_id();
@@ -358,12 +362,27 @@ pub fn successor(
         screen
             .iter()
             .flat_map(|column| &column.panes)
-            .any(|p| before.iter().flatten().any(|q| q == p))
+            .any(|p| before.iter().flatten().any(|q| q == p) || zoom_hid.contains(p))
     });
-    let after: Vec<Vec<String>> = columns
+    let mut after: Vec<Vec<String>> = columns
         .iter()
         .map(|c| now.get(&c.id).cloned().unwrap_or_else(|| renamed_column(c, screen)))
         .collect();
+    if !zoom_hid.is_empty() {
+        // A zoomed screen: the zoomed topology knows only the zoomed pane's
+        // column. The hidden panes are the rest of the screen, one column
+        // after it; after the change that column holds the new screen's
+        // panes that no aligned column holds.
+        let aligned: std::collections::HashSet<&String> = after.iter().flatten().collect();
+        let rest: Vec<String> = match screen {
+            Some(screen) => screen.iter().flat_map(|column| &column.panes).cloned().collect(),
+            None if new.screens.is_empty() => new.panes.iter().map(|p| p.id.clone()).collect(),
+            None => Vec::new(),
+        };
+        let rest = rest.into_iter().filter(|p| !aligned.contains(p)).collect();
+        before.push(zoom_hid.to_vec());
+        after.push(rest);
+    }
     let on_screen: std::collections::HashSet<&String> = after.iter().flatten().collect();
     let shown_history: Vec<String> =
         history.iter().filter(|p| on_screen.contains(p)).cloned().collect();

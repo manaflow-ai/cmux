@@ -283,7 +283,8 @@ pub(crate) unsafe fn decode_topology(
         return Err(());
     }
     let mut screens: Vec<Vec<Column>> = (0..topology.screen_count).map(|_| Vec::new()).collect();
-    let mut hidden: Vec<String> = Vec::new();
+    // Per screen, the panes a zoom hides there.
+    let mut hidden: Vec<Vec<String>> = (0..topology.screen_count).map(|_| Vec::new()).collect();
     for column in columns {
         let start = column.pane_start as usize;
         let end = start.checked_add(column.pane_count as usize).ok_or(())?;
@@ -293,8 +294,7 @@ pub(crate) unsafe fn decode_topology(
         match column.reserved {
             0 => {}
             1 => {
-                screens.get(column.screen as usize).ok_or(())?;
-                hidden.extend(panes);
+                hidden.get_mut(column.screen as usize).ok_or(())?.extend(panes);
                 continue;
             }
             _ => return Err(()),
@@ -320,7 +320,7 @@ pub(crate) unsafe fn decode_topology(
         topology.contains_pane(id)
             || topology.screens.iter().flatten().any(|c| c.panes.contains(id))
     };
-    if hidden.iter().any(|id| !seen.insert(id) || shown(id)) {
+    if hidden.iter().flatten().any(|id| !seen.insert(id) || shown(id)) {
         return Err(());
     }
     Ok(topology.hiding(hidden))

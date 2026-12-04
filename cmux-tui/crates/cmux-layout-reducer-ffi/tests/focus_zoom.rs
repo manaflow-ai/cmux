@@ -146,9 +146,46 @@ fn shown(panes: &[&str]) -> Topology {
     .unwrap()
 }
 
-/// `zoomed` shown alone; `hidden` sent as its screen's flagged column.
+/// `zoomed` shown alone; `hidden` sent as its screen's flagged column, whose id is the screen's
+/// first real column's id with `#hidden` (no real column shares it).
 fn zoomed(zoomed: &str, hidden: &[&str]) -> Wire {
-    Wire::of(&shown(&[zoomed])).flagged("screen", 0, hidden, 1)
+    Wire::of(&shown(&[zoomed])).flagged(&format!("col-{zoomed}#hidden"), 0, hidden, 1)
+}
+
+/// Workspace `w` with two screens, one column per pane: `first` and `second`. With `zoom`
+/// (screen, pane), that screen shows only that pane, and its other panes go in its flagged
+/// column, as the app encodes a zoom.
+fn two_screens(first: &[&str], second: &[&str], zoom: Option<(u32, &str)>) -> Wire {
+    let all = [first, second];
+    let shown_on = |screen: usize| -> Vec<&str> {
+        match zoom {
+            Some((zoomed, pane)) if zoomed as usize == screen => vec![pane],
+            _ => all[screen].to_vec(),
+        }
+    };
+    let screens: Vec<Value> = (0..2)
+        .map(|screen| {
+            let columns = shown_on(screen)
+                .iter()
+                .map(|id| serde_json::json!({"id": format!("col-{id}"), "panes": [id]}))
+                .collect();
+            Value::Array(columns)
+        })
+        .collect();
+    let listed: Vec<Value> = (0..2).flat_map(shown_on).map(pane).collect();
+    let topology: Topology = serde_json::from_value(
+        serde_json::json!({"workspace": "w", "panes": listed, "screens": screens}),
+    )
+    .unwrap();
+    let wire = Wire::of(&topology);
+    match zoom {
+        Some((screen, zoomed)) => {
+            let hidden: Vec<&str> =
+                all[screen as usize].iter().copied().filter(|p| *p != zoomed).collect();
+            wire.flagged(&format!("col-{zoomed}#hidden"), screen, &hidden, 1)
+        }
+        None => wire,
+    }
 }
 
 struct Handle(*mut Focus);
@@ -275,6 +312,39 @@ fn a_hidden_pane_that_closes_leaves_the_history() {
     assert_eq!(handle.state().full_history(), ["b", "a"]);
 }
 
+/// Two screens: S1 holds A B C D, S2 holds X. The keys visit A B D X C, C is zoomed, then Cmd-W
+/// closes C. The successor is on C's own screen while it has a pane left (C2/C3):
+/// D, the pane of S1 used last, not X.
+#[test]
+fn a_zoomed_pane_closes_to_a_pane_of_its_own_screen() {
+    let handle = Handle::new();
+    two_screens(&["a", "b", "c", "d"], &["x"], None).send_to(handle.0);
+    for pane in ["a", "b", "d", "x", "c"] {
+        handle.event(0, pane);
+    }
+    assert_eq!(two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "c"))).send_to(handle.0).ok, 1);
+    assert_eq!(handle.focused(), Some("c"));
+    assert_eq!(handle.state().full_history(), ["c", "x", "d", "b", "a"]);
+    two_screens(&["a", "b", "d"], &["x"], None).send_to(handle.0);
+    assert_eq!(handle.focused(), Some("d"), "the close left the zoomed pane's screen");
+}
+
+/// The zoom moves from C to D with no unzoom between: the focus goes to D, on the same screen,
+/// and the close of D (the screen unzoomed) goes to C, the pane of that screen used last.
+#[test]
+fn a_zoom_that_moves_to_another_pane_keeps_the_focus_on_its_screen() {
+    let handle = Handle::new();
+    two_screens(&["a", "b", "c", "d"], &["x"], None).send_to(handle.0);
+    for pane in ["a", "b", "d", "x", "c"] {
+        handle.event(0, pane);
+    }
+    two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "c"))).send_to(handle.0);
+    two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "d"))).send_to(handle.0);
+    assert_eq!(handle.focused(), Some("d"), "the moved zoom left its screen");
+    two_screens(&["a", "b", "c"], &["x"], None).send_to(handle.0);
+    assert_eq!(handle.focused(), Some("c"), "the close left the zoomed pane's screen");
+}
+
 /// A hidden pane is no focus target: FocusPane is ignored, SelectTab is remembered only.
 #[test]
 fn a_hidden_pane_is_not_a_focus_target() {
@@ -300,7 +370,7 @@ fn a_floating_pane_is_still_a_focus_target() {
 }
 
 /// The decode refuses a `reserved` other than 0 or 1, a hidden pane that is also listed or
-/// shown, and a pane hidden two times.
+/// in a column (listed or not), and a pane hidden two times.
 #[test]
 fn a_flagged_column_that_breaks_the_encoding_is_refused() {
     let cases = [
@@ -308,12 +378,22 @@ fn a_flagged_column_that_breaks_the_encoding_is_refused() {
         ("hidden and listed", zoomed("c", &["c"])),
         ("hidden two times", zoomed("c", &["a"]).flagged("again", 0, &["a"], 1)),
         ("hidden on no screen", Wire::of(&shown(&["c"])).flagged("screen", 4, &["a"], 1)),
+        ("hidden and in a column, not listed", {
+            let mut wire = Wire::of(&shown(&["c"]));
+            wire.column("col-a", 0, &["a"], &[None], 0);
+            wire.flagged("col-c#hidden", 0, &["a"], 1)
+        }),
     ];
     for (case, wire) in cases {
         let handle = Handle::walked(&["a"]);
         assert_eq!(wire.send_to(handle.0).ok, 0, "{case}");
         assert_eq!(handle.focused(), Some("a"), "{case}: the state changed");
     }
+    // The control: the same column without the flagged one decodes.
+    let mut wire = Wire::of(&shown(&["c"]));
+    wire.column("col-a", 0, &["a"], &[None], 0);
+    let handle = Handle::walked(&["a"]);
+    assert_eq!(wire.send_to(handle.0).ok, 1, "a column pane that is not listed");
 }
 
 /// Every topology of the recorded focus corpus, sent through the C topology with every column

@@ -1,15 +1,15 @@
-//! A zoom is a view state (plans/cmux-next/close-focus.md, "Zoom"): Toggle Pane Zoom shows one
-//! pane of a screen alone and hides the others; it closes none of them. The topology lists the
-//! shown panes in `panes` and the columns, and the panes that exist and are not shown in
-//! `hidden`. The focus history keeps a hidden pane; nothing else reads `hidden`, so a hidden pane
-//! is never a focus target.
+//! A zoom is a view state (plans/cmux-next/close-focus.md, "Zoom"): Toggle Pane Zoom
+//! shows one pane of a screen alone and hides the others; it closes none of them. The topology
+//! lists the shown panes in `panes` and the columns, and per screen the panes that exist and are
+//! not shown in `hidden`. The focus history keeps a hidden pane, a close on a zoomed screen picks
+//! on that screen, and a hidden pane is never a focus target.
 //!
 //! Driven at the reducer's own boundary: events in, state and effects out. The same cases run
 //! through the C topology in cmux-layout-reducer-ffi's focus_zoom.rs.
 
 use cmux_focus_core::event::FocusEffect;
 use cmux_focus_core::reducer;
-use cmux_focus_core::state::FocusState;
+use cmux_focus_core::state::{CloseFocusPolicy, FocusState};
 use cmux_focus_core::topology::Topology;
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ fn layout(workspace: &str, all: &[&str], zoomed: Option<&str>) -> Topology {
         shown.iter().map(|id| json!({"id": format!("col-{id}"), "panes": [id]})).collect();
     let panes: Vec<Value> = shown.iter().map(|id| pane(id)).collect();
     serde_json::from_value(
-        json!({"workspace": workspace, "panes": panes, "screens": [columns], "hidden": hidden}),
+        json!({"workspace": workspace, "panes": panes, "screens": [columns], "hidden": [hidden]}),
     )
     .unwrap()
 }
@@ -150,12 +150,12 @@ fn no_fallback_picks_a_hidden_pane() {
     let two: Topology = serde_json::from_value(json!({"workspace": "w",
         "panes": [pane("s"), pane("z")],
         "screens": [[{"id": "one", "panes": ["s"]}], [{"id": "two", "panes": ["z"]}]],
-        "hidden": ["a"]}))
+        "hidden": [[], ["a"]]}))
     .unwrap();
     show(&mut state, two);
     assert_eq!(focused(&state), Some("s"));
     let one: Topology = serde_json::from_value(json!({"workspace": "w", "panes": [pane("z")],
-        "screens": [[{"id": "two", "panes": ["z"]}]], "hidden": ["a"]}))
+        "screens": [[{"id": "two", "panes": ["z"]}]], "hidden": [["a"]]}))
     .unwrap();
     show(&mut state, one);
     assert_eq!(focused(&state), Some("z"), "the fallback picked a pane the zoom hides");
@@ -174,3 +174,81 @@ fn a_floating_pane_is_still_a_focus_target() {
     focus(&mut state, "a");
     assert_eq!(state.recent_panes(), ["a", "f"]);
 }
+
+/// Workspace `w` with two screens, one column per pane: `first` and `second`. With `zoom`
+/// (screen, pane), that screen shows only that pane and hides its others.
+fn two_screens(first: &[&str], second: &[&str], zoom: Option<(usize, &str)>) -> Topology {
+    let all = [first, second];
+    let shown_on = |screen: usize| -> Vec<&str> {
+        match zoom {
+            Some((zoomed, pane)) if zoomed == screen => vec![pane],
+            _ => all[screen].to_vec(),
+        }
+    };
+    let screens: Vec<Value> = (0..2)
+        .map(|screen| {
+            shown_on(screen)
+                .iter()
+                .map(|id| json!({"id": format!("col-{id}"), "panes": [id]}))
+                .collect()
+        })
+        .collect();
+    let panes: Vec<Value> = (0..2).flat_map(shown_on).map(pane).collect();
+    let hidden: Vec<Vec<&str>> = (0..2)
+        .map(|screen| {
+            all[screen].iter().copied().filter(|p| !shown_on(screen).contains(p)).collect()
+        })
+        .collect();
+    serde_json::from_value(
+        json!({"workspace": "w", "panes": panes, "screens": screens, "hidden": hidden}),
+    )
+    .unwrap()
+}
+
+/// S1 holds A B C D, S2 holds X; the keys visit A B D X C.
+fn two_screens_walked() -> FocusState {
+    let mut state = FocusState::default();
+    show(&mut state, two_screens(&["a", "b", "c", "d"], &["x"], None));
+    for pane in ["a", "b", "d", "x", "c"] {
+        focus(&mut state, pane);
+    }
+    state
+}
+
+/// C2/C3 on a zoomed screen: C is zoomed, then Cmd-W closes C. The successor is on C's own screen
+/// while it has a pane left: D, the pane of that screen used last, not X on the other screen,
+/// though X was used after D.
+#[test]
+fn a_zoomed_pane_closes_to_a_pane_of_its_own_screen() {
+    let mut state = two_screens_walked();
+    show(&mut state, two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "c"))));
+    assert_eq!(focused(&state), Some("c"));
+    assert_eq!(state.full_history(), ["c", "x", "d", "b", "a"]);
+    show(&mut state, two_screens(&["a", "b", "d"], &["x"], None));
+    assert_eq!(focused(&state), Some("d"), "the close left the zoomed pane's screen");
+}
+
+/// The zoom moves from C to D with no unzoom between: the focus follows to D on the same screen,
+/// and Cmd-W on D (the screen unzoomed) goes to C, the pane of that screen used last.
+#[test]
+fn a_zoom_that_moves_to_another_pane_keeps_the_focus_on_its_screen() {
+    let mut state = two_screens_walked();
+    show(&mut state, two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "c"))));
+    show(&mut state, two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "d"))));
+    assert_eq!(focused(&state), Some("d"), "the moved zoom left its screen");
+    show(&mut state, two_screens(&["a", "b", "c"], &["x"], None));
+    assert_eq!(focused(&state), Some("c"), "the close left the zoomed pane's screen");
+}
+
+/// The limit under `previousNeighbor`: the zoomed topology has only the zoomed pane's column, so
+/// the close sees no neighbor column and enters the rest of the same screen at its most recently
+/// focused pane.
+#[test]
+fn under_previous_neighbor_a_zoomed_close_enters_the_rest_of_its_screen() {
+    let mut state = two_screens_walked();
+    state.close_focus = CloseFocusPolicy::PreviousNeighbor;
+    show(&mut state, two_screens(&["a", "b", "c", "d"], &["x"], Some((0, "c"))));
+    show(&mut state, two_screens(&["a", "b", "d"], &["x"], None));
+    assert_eq!(focused(&state), Some("d"), "the close left the zoomed pane's screen");
+}
+
