@@ -41,6 +41,9 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
+    /// bottom inset follows that zoom (`TranscriptZoomHold`).
+    @ObservationIgnored public var zoomCardScale: CGFloat?
     /// Bumped to apply what arrived while held, in one reload (the grid's
     /// card refresh, at most once a second after a change).
     private(set) var heldRefresh = 0
@@ -413,6 +416,12 @@ public struct AgentChatScreen: View {
 
     public init(store: AgentChatStore) {
         self.store = store
+    }
+
+    /// A chat on a surface its host prepared (the DEBUG gallery's draft, attachments and open rows).
+    init(store: AgentChatStore, surface: AgentChatSurface) {
+        self.store = store
+        _surface = State(initialValue: surface)
     }
 
     public var body: some View {
